@@ -7,11 +7,11 @@
 const uiNetGraphJs = r'''
 import {sv, icon, compact, agoMs, size} from '/js/core.js';
 
+// Round 2 R1: two lenses; what moves (sync, streams, transfers) always
+// moves on its edge.
 export const LENSES = [
   ['links', 'Connections'],
-  ['sync', 'Sync'],
   ['music', 'Music'],
-  ['activity', 'Activity'],
 ];
 
 /// The path in words; [computer]: a computer's LAN is not always Wi-Fi.
@@ -86,6 +86,10 @@ function nodeLine(n, e, lens) {
     return f.length === 1 ? (f[0].what === 'stream' ? 'Streaming' : 'Sending') : f.length + ' moving';
   }
   if (n.here) return 'This ' + (n.role === 'phone' ? 'phone' : 'computer');
+  const fl = (e && e.flows) || [];
+  if (fl.some(f => f.what === 'sync')) return 'Syncing…';
+  if (fl.some(f => f.what === 'stream')) return 'Streaming';
+  if (fl.length) return 'Sending';
   if (n.state === 'up') return 'Online';
   if (n.state === 'asleep') return 'Asleep · can be woken';
   return n.seen ? 'Seen ' + agoMs(n.seen) : 'Not seen yet';
@@ -100,13 +104,6 @@ function edgeLabel(e, n, lens) {
   }
   if (e.path === 'asleep' || e.path === 'none') return '';
   return [e.path === 'cable' ? 'cable' : e.path === 'relay' ? 'relay' : e.path === 'direct' ? 'direct' : '', msText(e.rtt_ms), rateText(e.rate)].filter(Boolean).join(' · ');
-}
-
-/// The ring: full when in sync, a gap for changes not yet seen.
-function ringPart(n) {
-  if (n.here) return 1;
-  if (n.behind == null) return 0;
-  return n.behind === 0 ? 1 : Math.max(0.12, 1 / (1 + n.behind / 150));
 }
 
 /// Particle pace from bytes a second: a slow trickle to a quick stream.
@@ -128,10 +125,12 @@ const f1 = v => v.toFixed(1);
 
 /// Something that runs along [path] for ever: SMIL, so it needs no timer.
 /// It starts [begin] seconds into its run (a negative begin), so nothing
-/// waits parked at the corner for its turn.
+/// waits parked at the corner for its turn. It stays hidden until its
+/// motion is running, so a paused timeline never shows it at the corner.
 function rider(shape, path, dur, begin, extra) {
-  const m = sv('animateMotion', Object.assign({path, dur: dur + 's', begin: (+begin ? '-' + begin : '0') + 's', repeatCount: 'indefinite', rotate: 'auto'}, extra || {}));
-  shape.append(m);
+  const m = sv('animateMotion', Object.assign({path, dur: dur + 's', begin: '-' + (+begin || 0.01) + 's', repeatCount: 'indefinite', rotate: 'auto'}, extra || {}));
+  shape.setAttribute('visibility', 'hidden');
+  shape.append(m, sv('set', {attributeName: 'visibility', to: 'visible', begin: '0s'}));
   return shape;
 }
 
@@ -276,8 +275,8 @@ function cue(svg, c, ms) {
       for (const h of (ge ? ge.querySelectorAll('.ng-half') : [])) h.animate([{opacity: 1}, {opacity: 0.35}], {duration: ms, easing: ease});
       break;
     case 'synced': {
-      const ring = gn && gn.querySelector('.ng-ring');
-      if (ring) ring.animate([{strokeWidth: '7px', opacity: 1}, {strokeWidth: '3px'}], {duration: ms, easing: ease});
+      const dot = gn && gn.querySelector('.ng-dot');
+      if (dot) dot.animate([{stroke: css('--ok'), strokeWidth: '4px'}, {}], {duration: ms, easing: ease});
       ripple();
       break;
     }
@@ -301,10 +300,18 @@ export function drawGraph(host, g, lens, on, opts = {}) {
   }
   svg.dataset.lens = lens;
   const [E, N] = svg.children;
-  const pos = layout(g.nodes);
+  // Core's layout (round 2 D2) when the Companion sent one for this box.
+  const L = g.layout && g.layout.w === W && g.layout.h === H && g.layout.nodes ? g.layout : null;
+  const pos = L ? new Map(Object.entries(L.nodes).map(([k, p]) => [k, [p.x, p.y]])) : layout(g.nodes);
   const byUid = new Map(g.nodes.map(n => [n.uid, n]));
   const edgeOf = new Map(g.edges.map(e => [e.b, e]));
   const maxSongs = Math.max(1, ...g.nodes.map(n => n.songs || 0));
+  const rOf = n => (L && n && L.nodes[n.uid]) ? L.nodes[n.uid].r : nodeR(n, maxSongs);
+  const crowded = g.nodes.length > 5;
+  svg.classList.toggle('dense', !!L && L.scale < 1);
+  svg.classList.toggle('crowded', crowded);
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const hereUid = (g.nodes.find(n => n.here) || {}).uid;
   const selNode = opts.selectedNode || null;
   const selEdge = opts.selectedEdge || null;
   const nodeMeta = opts.nodeMeta || {};
@@ -320,6 +327,7 @@ export function drawGraph(host, g, lens, on, opts = {}) {
       x.addEventListener('click', ev => { ev.stopPropagation(); on.edge(x.__e, x.__n, x); });
       x.addEventListener('contextmenu', ev => { if (on.edgeMenu) { ev.preventDefault(); ev.stopPropagation(); on.edgeMenu(x.__e, x.__n, x); } });
       x.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); on.edge(x.__e, x.__n, x); } });
+      x.__new = true;
       return x;
     });
     ge.__e = e; ge.__n = n;
@@ -332,10 +340,11 @@ export function drawGraph(host, g, lens, on, opts = {}) {
     // A relayed link bends through its relay.
     const [mx, my] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-    const bend = e.path === 'relay' ? 42 : 0;
-    // Bend away from the middle, so a relayed edge bows outwards.
+    // Bend away from the middle, so a relayed edge bows outwards; crowded
+    // spokes bow a little either way (core's `bend`), so they fan out.
     const nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len, out = ny > 0 ? -1 : 1;
-    const ctl = [mx + nx * bend * out, my + ny * bend * out];
+    const bend = (e.path === 'relay' ? 42 : 0) * out + ((L && L.nodes[e.b] && L.nodes[e.b].bend) || 0) * len;
+    const ctl = [mx + nx * bend, my + ny * bend];
     const d = `M${a[0]} ${a[1]} Q${ctl[0]} ${ctl[1]} ${b[0]} ${b[1]}`;
     const dBack = `M${b[0]} ${b[1]} Q${ctl[0]} ${ctl[1]} ${a[0]} ${a[1]}`;
     const hit = keyed(ge, 'hit', () => sv('path', {class: 'ng-hit'}));
@@ -344,7 +353,7 @@ export function drawGraph(host, g, lens, on, opts = {}) {
     const line = keyed(ge, 'line', () => sv('path', {class: 'ng-line'}));
     line.setAttribute('d', d);
     const f0 = (e.flows || [])[0];
-    const G = {a, b, c: ctl, d, dBack, len, ra: nodeR(byUid.get(e.a), maxSongs), rb: nodeR(n, maxSongs), moving, rate: e.rate, toThem: f0 ? !!f0.to_them : true};
+    const G = {a, b, c: ctl, d, dBack, len, ra: rOf(byUid.get(e.a)), rb: rOf(n), moving, rate: e.rate, toThem: f0 ? !!f0.to_them : true};
     const over = keyed(ge, 'over', () => sv('g', {class: 'ng-over'}));
     const dsig = [look, d, moving ? pace(e.rate).toFixed(1) : '-', G.toThem, f1(G.ra), f1(G.rb)].join('|');
     if (over.dataset.sig !== dsig) {
@@ -361,6 +370,14 @@ export function drawGraph(host, g, lens, on, opts = {}) {
       fl.dataset.sig = sig;
       const kids = [];
       (e.flows || []).slice(0, 3).forEach((f, i) => {
+        if (f.what === 'sync') {
+          // Changes go both ways: green beads each way at once.
+          for (let j = 0; j < 3; j++) {
+            kids.push(rider(sv('circle', {class: 'ng-bead', r: '2.6'}), d, '1.8', (j * 0.6).toFixed(2)));
+            kids.push(rider(sv('circle', {class: 'ng-bead back', r: '2.6'}), dBack, '1.8', (j * 0.6 + 0.3).toFixed(2)));
+          }
+          return;
+        }
         const pathD = f.to_them ? d : dBack;
         const durSec = pace(f.rate).toFixed(2) + 's';
         const delaySec = (-i * 0.35).toFixed(2) + 's';
@@ -383,7 +400,7 @@ export function drawGraph(host, g, lens, on, opts = {}) {
     const relay = keyed(ge, 'relay', () => sv('circle', {class: 'ng-relay', r: '5'}));
     relay.setAttribute('cx', lx); relay.setAttribute('cy', ly);
     relay.style.display = e.path === 'relay' ? '' : 'none';
-    text(ge, 'ng-elabel', lx, ly - (e.path === 'relay' ? 11 : 7), edgeLabel(e, n, lens) + (e.path === 'relay' && lens === 'links' && relayName ? ' · ' + relayName : ''));
+    text(ge, 'ng-elabel', lx, ly - (e.path === 'relay' ? 11 : 7), (crowded && !isSel) ? '' : edgeLabel(e, n, lens) + (e.path === 'relay' && lens === 'links' && relayName ? ' · ' + relayName : ''));
     // A sleeping phone that a push can reach: a small bell.
     const bell = keyed(ge, 'bell', () => {
       const s = icon('bell');
@@ -392,6 +409,15 @@ export function drawGraph(host, g, lens, on, opts = {}) {
     });
     bell.setAttribute('x', lx - 7); bell.setAttribute('y', ly - 7);
     bell.style.display = e.path === 'asleep' ? '' : 'none';
+    // The first time an edge is drawn it grows out from the middle.
+    if (ge.__new) {
+      ge.__new = false;
+      if (!still) {
+        const o = overlay(ge, 'ng-cue-draw');
+        ge.animate([{opacity: 0}, {opacity: 1}], {duration: 520, easing: 'ease-out'});
+        if (o) o.animate([{strokeDashoffset: 100, opacity: 1}, {strokeDashoffset: 0, opacity: 0}], {duration: 760, easing: 'cubic-bezier(.22,1,.36,1)'}).onfinish = () => o.remove();
+      }
+    }
   }
   prune(E, keepE);
 
@@ -410,6 +436,7 @@ export function drawGraph(host, g, lens, on, opts = {}) {
       x.addEventListener('click', ev => { ev.stopPropagation(); on.node(x.__n, x); });
       x.addEventListener('contextmenu', ev => { if (on.nodeMenu) { ev.preventDefault(); ev.stopPropagation(); on.nodeMenu(x.__n, x); } });
       x.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); on.node(x.__n, x); } });
+      x.__new = true;
       x.append(
         sv('circle', {class: 'ng-aura'}),
         sv('circle', {class: 'ng-sel-ring'}),
@@ -430,16 +457,38 @@ export function drawGraph(host, g, lens, on, opts = {}) {
     gn.setAttribute('aria-pressed', String(isSel));
     gn.setAttribute('aria-label', n.name + ': ' + nodeLine(n, e, 'links'));
     gn.style.transform = `translate(${p[0].toFixed(1)}px,${p[1].toFixed(1)}px)`;
-    const r = 20 + 13 * Math.sqrt((n.songs || 0) / maxSongs);
+    const r = rOf(n);
+    // A device that joins slides in from the middle.
+    if (gn.__new) {
+      gn.__new = false;
+      const c = pos.get(hereUid);
+      if (!still && c && !n.here) {
+        gn.animate([{transform: `translate(${c[0].toFixed(1)}px,${c[1].toFixed(1)}px) scale(.3)`, opacity: 0}, {transform: gn.style.transform, opacity: 1}], {duration: 620, easing: 'cubic-bezier(.22,1,.36,1)'});
+      }
+    }
     const [aura, selRing, bg, ring, dot] = gn.children;
     aura.setAttribute('r', (r + 13).toFixed(1));
     selRing.setAttribute('r', (r + 9).toFixed(1));
     for (const c of [bg, ring]) c.setAttribute('r', (r + 5).toFixed(1));
     dot.setAttribute('r', r.toFixed(1));
-    const part = ringPart(n);
-    ring.style.strokeDasharray = `${(part * 100).toFixed(1)} 100`;
-    ring.classList.toggle('behind', !n.here && (n.behind || 0) > 0);
-    ring.style.display = part > 0 ? '' : 'none';
+    // Round 2 R2: no rings. Changes not yet seen: a small amber count.
+    ring.style.display = 'none';
+    bg.style.display = 'none';
+    const behind = !n.here && (n.behind || 0) > 0 ? compact(n.behind) : '';
+    const bd = keyed(gn, 'behind', () => {
+      const x = sv('g', {class: 'ng-behind'});
+      x.append(sv('rect', {height: '16', rx: '8'}), sv('text', {'text-anchor': 'middle'}));
+      return x;
+    });
+    if (behind) {
+      const w = 10 + behind.length * 6;
+      const [br, bt] = bd.children;
+      br.setAttribute('x', (r * 0.6).toFixed(1)); br.setAttribute('y', (r * 0.45).toFixed(1)); br.setAttribute('width', w.toFixed(1));
+      bt.setAttribute('x', (r * 0.6 + w / 2).toFixed(1)); bt.setAttribute('y', (r * 0.45 + 11.5).toFixed(1));
+      bt.textContent = behind;
+      bd.setAttribute('aria-label', behind + ' changes behind');
+    }
+    bd.classList.toggle('gone', !behind);
     const ic = keyed(gn, 'ic', () => {
       const s = icon(ROLE_ICON[n.role] || 'chip');
       s.setAttribute('class', 'ng-ic'); s.setAttribute('x', '-10'); s.setAttribute('y', '-10'); s.setAttribute('width', '20'); s.setAttribute('height', '20');
