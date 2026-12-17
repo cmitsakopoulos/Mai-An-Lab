@@ -1,6 +1,11 @@
 import 'dart:math' as math;
+import 'dart:ui' show PathMetric, Tangent;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show Ticker;
+import 'package:mai_an_core/catalogue.dart'
+    show EdgeLook, GraphCue, flowPace, graphCues, withLooks;
 import 'package:mai_an_core/formats.dart'
     show FormatProfile, parseDeviceKeepFormat;
 
@@ -64,8 +69,15 @@ class GEdge {
     this.flows = const [],
     this.rate,
     this.shared,
+    this.look = EdgeLook.none,
+    this.was,
   });
   final String a, b, path;
+
+  /// What the link is drawn as (core's `edgeLook`), and the way it was
+  /// last up while it is down.
+  final EdgeLook look;
+  final String? was;
   final double? rttMs, rate;
   final String? relay;
   final List<GFlow> flows;
@@ -74,13 +86,23 @@ class GEdge {
 
 /// A [graph] JSON read; null when it has no node.
 class HouseholdModel {
-  HouseholdModel(this.here, this.nodes, this.edges);
+  HouseholdModel(this.here, this.nodes, this.edges, [this.raw = const {}]);
   final String here;
   final List<GNode> nodes;
   final List<GEdge> edges;
 
-  static HouseholdModel? parse(Object? json) {
-    if (json is! Map) return null;
+  /// The JSON it was read from (with looks): what cues are diffed on.
+  final Map<String, Object?> raw;
+
+  static HouseholdModel? parse(Object? source) {
+    if (source is! Map) return null;
+    var json = source.cast<String, Object?>();
+    // A Companion before 5.3 sends no looks: core gives them.
+    if (((json['edges'] as List?) ?? const []).any(
+      (e) => e is Map && e['look'] == null,
+    )) {
+      json = withLooks(json);
+    }
     DateTime? at(Object? v) =>
         v is num ? DateTime.fromMillisecondsSinceEpoch(v.toInt()) : null;
     int? n(Object? v) => v is num ? v.toInt() : null;
@@ -115,6 +137,8 @@ class HouseholdModel {
             relay: x['relay'] as String?,
             rate: d(x['rate']),
             shared: n(x['shared']),
+            look: EdgeLook.parse(x['look']),
+            was: x['was'] as String?,
             flows: [
               for (final f in (x['flows'] as List?) ?? const [])
                 if (f is Map)
@@ -130,7 +154,7 @@ class HouseholdModel {
     final here = json['here'] is String
         ? json['here'] as String
         : nodes.first.uid;
-    return HouseholdModel(here, nodes, edges);
+    return HouseholdModel(here, nodes, edges, json);
   }
 
   GEdge? edgeTo(String uid) {
@@ -325,6 +349,28 @@ String? hitHousehold(HouseholdModel g, Size size, Offset at) {
   return null;
 }
 
+/// A cue playing on the graph: what happened to [uid], since [start]
+/// (seconds on the graph's clock).
+class LiveCue {
+  LiveCue(this.uid, this.cue, this.start);
+  final String uid;
+  final GraphCue cue;
+  final double start;
+
+  double progress(double now) =>
+      ((now - start) / (cue.ms / 1000)).clamp(0.0, 1.0);
+}
+
+/// Looks that move on their own while the link is up.
+const _ambient = {
+  EdgeLook.cable,
+  EdgeLook.wifi,
+  EdgeLook.ethernet,
+  EdgeLook.internet,
+  EdgeLook.relay,
+  EdgeLook.asleep,
+};
+
 class HouseholdGraph extends StatefulWidget {
   const HouseholdGraph({
     super.key,
@@ -332,6 +378,9 @@ class HouseholdGraph extends StatefulWidget {
     this.selfName,
     this.useComputer,
     this.height = 250,
+    this.stale = false,
+    this.initialLens,
+    this.onLens,
   });
 
   final HouseholdModel model;
@@ -344,43 +393,90 @@ class HouseholdGraph extends StatefulWidget {
 
   final double height;
 
+  /// The household as it was when the link went: dimmed, nothing ambient.
+  final bool stale;
+
+  /// The lens last picked (its name), and where a new pick is kept.
+  final String? initialLens;
+  final ValueChanged<String>? onLens;
+
   @override
   State<HouseholdGraph> createState() => _HouseholdGraphState();
 }
 
 class _HouseholdGraphState extends State<HouseholdGraph>
     with SingleTickerProviderStateMixin {
-  GraphLens lens = GraphLens.links;
-  late final AnimationController _flow = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 1),
-  );
+  late GraphLens lens =
+      GraphLens.values.asNameMap()[widget.initialLens] ?? GraphLens.links;
+
+  /// The graph's clock: particles and cues are placed by it, so they keep
+  /// their place when the ticker stops and starts.
+  double _base = 0, _run = 0;
+  final _time = ValueNotifier<double>(0);
+  late final Ticker _ticker = createTicker((elapsed) {
+    _run = elapsed.inMicroseconds / 1e6;
+    _time.value = _now;
+    _expire();
+  });
+  final _cues = <LiveCue>[];
+  bool _still = false;
+
+  double get _now => _base + _run;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _still = MediaQuery.disableAnimationsOf(context);
+    if (_still) _cues.clear();
     _sync();
   }
 
   @override
   void didUpdateWidget(HouseholdGraph old) {
     super.didUpdateWidget(old);
+    if (!identical(old.model.raw, widget.model.raw) && !_still) {
+      final now = _now;
+      for (final c in graphCues(old.model.raw, widget.model.raw)) {
+        _cues.add(LiveCue(c.uid, c.cue, now));
+      }
+    }
     _sync();
   }
 
-  /// Particles tick only while something moves.
+  bool get _wants =>
+      !_still &&
+      (_cues.isNotEmpty ||
+          widget.model.moving ||
+          (!widget.stale &&
+              widget.model.edges.any((e) => _ambient.contains(e.look))));
+
+  void _expire() {
+    if (_cues.isEmpty) return;
+    final now = _now;
+    _cues.removeWhere((c) => c.progress(now) >= 1);
+    if (!_wants) _stop();
+  }
+
+  /// The clock ticks only while something moves or plays.
   void _sync() {
-    final moving = widget.model.moving;
-    if (moving && !_flow.isAnimating) {
-      _flow.repeat();
-    } else if (!moving && _flow.isAnimating) {
-      _flow.stop();
+    if (_wants && !_ticker.isActive) {
+      _ticker.start();
+    } else if (!_wants && _ticker.isActive) {
+      _stop();
     }
+  }
+
+  void _stop() {
+    _ticker.stop();
+    _base += _run;
+    _run = 0;
+    _time.value = _now;
   }
 
   @override
   void dispose() {
-    _flow.dispose();
+    _ticker.dispose();
+    _time.dispose();
     super.dispose();
   }
 
@@ -416,7 +512,10 @@ class _HouseholdGraphState extends State<HouseholdGraph>
                 ),
             ],
             selected: {lens},
-            onSelectionChanged: (s) => setState(() => lens = s.first),
+            onSelectionChanged: (s) {
+              setState(() => lens = s.first);
+              widget.onLens?.call(s.first.name);
+            },
           ),
         ),
         SizedBox(
@@ -437,7 +536,10 @@ class _HouseholdGraphState extends State<HouseholdGraph>
                       lens: lens,
                       selfName: widget.selfName,
                       colors: colors,
-                      flow: _flow,
+                      time: _time,
+                      cues: _cues,
+                      stale: widget.stale,
+                      still: _still,
                     ),
                   ),
                 ),
@@ -450,6 +552,7 @@ class _HouseholdGraphState extends State<HouseholdGraph>
   }
 
   String _describe() => [
+    if (widget.stale) 'As last seen',
     for (final n in widget.model.nodes)
       '${n.name}: ${nodeLine(n, widget.model.edgeTo(n.uid), GraphLens.links, self: n.name == widget.selfName)}',
   ].join('. ');
@@ -495,6 +598,7 @@ class _HouseholdGraphState extends State<HouseholdGraph>
       pathWord(e.path, computer: !n.isPhone),
       msText(e.rttMs),
     ].where((s) => s.isNotEmpty).join(' · '),
+    if (e.look == EdgeLook.cut) 'The cable was unplugged',
     if (e.relay != null) 'Relay: ${relayPlace(e.relay)} (${e.relay})',
     for (final f in e.flows)
       '${f.what == 'stream' ? 'Streaming' : 'Sending'}'
@@ -550,82 +654,319 @@ class GraphColors {
   static const blue = Color(0xFF0A84FF);
   static const violet = Color(0xFFBF5AF2);
   static const teal = Color(0xFF40C8E0);
+  static const spark = Color(0xFFFFF8D6);
+  static const burst = Color(0xFFFFD56B);
 }
 
+double _ease(double t) => Curves.easeOutCubic.transform(t.clamp(0.0, 1.0));
+
+/// Draws the household: each link by its look (PLAN_5.3_HUB_POLISH), as
+/// the Companion's page draws it in SVG, and the cues playing on it.
 class HouseholdPainter extends CustomPainter {
   HouseholdPainter({
     required this.model,
     required this.lens,
     required this.colors,
-    required this.flow,
+    required this.time,
+    this.cues = const [],
     this.selfName,
-  }) : super(repaint: flow);
+    this.stale = false,
+    this.still = false,
+  }) : super(repaint: time);
 
   final HouseholdModel model;
   final GraphLens lens;
   final String? selfName;
   final GraphColors colors;
-  final Animation<double> flow;
+  final ValueListenable<double> time;
+  final List<LiveCue> cues;
+  final bool stale, still;
+
+  LiveCue? _cue(String uid, Set<GraphCue> kinds) {
+    for (final c in cues) {
+      if (c.uid == uid && kinds.contains(c.cue)) return c;
+    }
+    return null;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
+    final now = time.value;
+    if (stale) {
+      canvas.saveLayer(
+        Offset.zero & size,
+        Paint()..color = const Color(0xA0000000),
+      );
+    }
     final pos = layoutHousehold(model, size);
     final maxSongs = model.nodes.fold<int>(
       1,
       (m, n) => math.max(m, n.songs ?? 0),
     );
     final byUid = {for (final n in model.nodes) n.uid: n};
+    final particles = !still && !stale;
 
     for (final e in model.edges) {
       final a = pos[e.a], b = pos[e.b], n = byUid[e.b];
       if (a == null || b == null || n == null) continue;
       final (curve, mid) = _curve(a, b, e.path == 'relay');
+      final metric = curve.computeMetrics().firstOrNull;
+      if (metric == null) continue;
+      final len = metric.length;
+      Tangent tan(double f) =>
+          metric.getTangentForOffset(f.clamp(0.0, 1.0) * len)!;
+      Offset at(double f) => tan(f).position;
+      double dir(double f) {
+        final v = tan(f).vector;
+        return math.atan2(v.dy, v.dx);
+      }
+
       final moving = e.flows.isNotEmpty;
       final dim = lens == GraphLens.activity && !moving;
-      final paint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round;
-      List<double>? dash;
-      switch (e.path) {
-        case 'cable':
-          paint
-            ..color = colors.ok
-            ..strokeWidth = 4.5;
-        case 'lan':
-          paint
-            ..color = colors.ok
-            ..strokeWidth = 2.2;
-        case 'direct':
-          paint
-            ..color = GraphColors.blue
-            ..strokeWidth = 2;
-          dash = [7, 5];
-        case 'relay':
-          paint
-            ..color = GraphColors.violet
-            ..strokeWidth = 2.4;
-          dash = [0.5, 5];
-        case 'asleep':
-          paint
-            ..color = GraphColors.teal.withValues(alpha: 0.5)
-            ..strokeWidth = 1.4;
-          dash = [2, 6];
-        default:
-          paint
-            ..color = Tokens.border
-            ..strokeWidth = 1;
+      final fade = dim
+          ? 0.18
+          : lens == GraphLens.sync
+          ? 0.55
+          : 1.0;
+      final decoFade = dim
+          ? 0.0
+          : lens == GraphLens.music || lens == GraphLens.sync
+          ? 0.35
+          : 1.0;
+      final look = e.look;
+      final musicLine = lens == GraphLens.music && e.shared != null;
+      final toThem = e.flows.isEmpty || e.flows.first.toThem;
+      final ra = _radius(byUid[e.a] ?? n, maxSongs), rb = _radius(n, maxSongs);
+
+      // ── Under the line: the cord, or the halves of a cut / lost link ──
+      if (look == EdgeLook.cable && !musicLine) {
+        canvas.drawPath(
+          curve,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = 9
+            ..color = Color.alphaBlend(
+              colors.ok.withValues(alpha: 0.30),
+              Tokens.surface2,
+            ).withValues(alpha: fade),
+        );
       }
-      if (lens == GraphLens.music && e.shared != null) {
-        paint
-          ..color = GraphColors.blue.withValues(alpha: 0.8)
-          ..strokeWidth = 1.5 + 6 * math.sqrt(e.shared! / maxSongs);
-        dash = null;
+      final broken =
+          (look == EdgeLook.cut || look == EdgeLook.lost) && !musicLine;
+      if (broken) {
+        final unplug = _cue(e.b, {GraphCue.unplugged});
+        final drop = look == EdgeLook.cut
+            ? 18 * (unplug == null ? 1.0 : _ease(unplug.progress(now)))
+            : 0.0;
+        final drop1 = _cue(e.b, {GraphCue.dropped});
+        final flick = drop1 == null
+            ? 1.0
+            : 1 - 0.65 * math.sin(math.pi * drop1.progress(now));
+        final paint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round;
+        if (look == EdgeLook.cut) {
+          paint
+            ..strokeWidth = 6
+            ..color = Color.alphaBlend(
+              Tokens.dim.withValues(alpha: 0.35),
+              Tokens.surface2,
+            ).withValues(alpha: fade * flick);
+        } else {
+          paint
+            ..strokeWidth = 1.4
+            ..color = Tokens.border.withValues(alpha: fade * flick);
+        }
+        for (final (from, f) in [(a, 0.42), (b, 0.58)]) {
+          final end = at(f);
+          final hang = end + Offset(0, drop);
+          final ctl = (from + end) / 2 + Offset(0, drop * 0.2);
+          final half = Path()
+            ..moveTo(from.dx, from.dy)
+            ..quadraticBezierTo(ctl.dx, ctl.dy, hang.dx, hang.dy);
+          _stroke(canvas, half, paint, look == EdgeLook.lost ? [3, 4] : null);
+          if (look == EdgeLook.cut) {
+            final fray = Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeCap = StrokeCap.round
+              ..strokeWidth = 1.2
+              ..color = colors.warn.withValues(alpha: 0.7 * fade);
+            for (final d in const [Offset(-3, 5), Offset(0, 6), Offset(3, 5)]) {
+              canvas.drawLine(hang, hang + d, fray);
+            }
+          }
+        }
       }
-      if (dim) paint.color = paint.color.withValues(alpha: 0.18);
-      if (lens == GraphLens.sync) {
-        paint.color = paint.color.withValues(alpha: 0.55);
+
+      // ── The line ──
+      if (!broken) {
+        final paint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round;
+        List<double>? dash;
+        switch (look) {
+          case EdgeLook.cable:
+            paint
+              ..color = colors.ok
+              ..strokeWidth = 3;
+          case EdgeLook.wifi:
+            paint
+              ..color = colors.ok.withValues(alpha: moving ? 1 : 0.75)
+              ..strokeWidth = 1.6;
+            dash = [1, 5];
+          case EdgeLook.ethernet:
+            paint
+              ..color = colors.ok
+              ..strokeWidth = 2.4;
+          case EdgeLook.internet:
+            paint
+              ..color = GraphColors.blue
+              ..strokeWidth = 2;
+            dash = [7, 5];
+          case EdgeLook.relay:
+            paint
+              ..color = GraphColors.violet
+              ..strokeWidth = 2.4;
+            dash = [0.5, 5];
+          case EdgeLook.asleep:
+            final doze = still || stale
+                ? 0.45
+                : 0.3 + 0.35 * (0.5 + 0.5 * math.sin(2 * math.pi * now / 4.2));
+            paint
+              ..color = GraphColors.teal.withValues(alpha: doze)
+              ..strokeWidth = 1.4;
+            dash = [2, 6];
+          default:
+            paint
+              ..color = Tokens.border
+              ..strokeWidth = 1;
+        }
+        if (musicLine) {
+          paint
+            ..color = GraphColors.blue.withValues(alpha: 0.8)
+            ..strokeWidth = 1.5 + 6 * math.sqrt(e.shared! / maxSongs);
+          dash = null;
+        }
+        paint.color = paint.color.withValues(alpha: paint.color.a * fade);
+        _stroke(canvas, curve, paint, dash);
+        if (_cue(e.b, {GraphCue.downgraded}) case final c?) {
+          canvas.drawPath(
+            curve,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeCap = StrokeCap.round
+              ..strokeWidth = paint.strokeWidth + 0.6
+              ..color = colors.warn.withValues(
+                alpha: (1 - c.progress(now)) * fade,
+              ),
+          );
+        }
       }
-      _stroke(canvas, curve, paint, dash);
+
+      // ── Over the line: plugs, current, radio, packets ──
+      if (decoFade > 0 && !musicLine) {
+        if (look == EdgeLook.cable || look == EdgeLook.cut) {
+          final plugged = _cue(e.b, {GraphCue.plugged});
+          var snap = 1.0;
+          if (plugged != null) {
+            final t = ((now - plugged.start) / 0.42).clamp(0.0, 1.0);
+            snap = t < 0.6
+                ? 1.6 + (0.9 - 1.6) * (t / 0.6)
+                : 0.9 + 0.1 * ((t - 0.6) / 0.4);
+          }
+          final ta = math.min(0.3, (ra + 9) / len);
+          final tb = math.max(0.7, 1 - (rb + 9) / len);
+          for (final f in [ta, tb]) {
+            _plug(
+              canvas,
+              at(f),
+              dir(f),
+              snap,
+              look == EdgeLook.cable,
+              decoFade,
+            );
+          }
+        }
+        if (particles) {
+          double run(double frac) => toThem ? frac : 1 - frac;
+          switch (look) {
+            case EdgeLook.cable:
+              final k = moving ? 4 : 1;
+              final dur = moving ? flowPace(e.rate) * 0.8 : 2.6;
+              for (var i = 0; i < k; i++) {
+                final p = at(run(((now + i * dur / k) / dur) % 1));
+                canvas.drawCircle(
+                  p,
+                  moving ? 5.5 : 4.5,
+                  Paint()
+                    ..color = colors.ok.withValues(alpha: 0.35 * decoFade)
+                    ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+                );
+                canvas.drawCircle(
+                  p,
+                  moving ? 2.6 : 2,
+                  Paint()
+                    ..color = GraphColors.spark.withValues(
+                      alpha: (moving ? 1 : 0.7) * decoFade,
+                    ),
+                );
+              }
+            case EdgeLook.wifi when !moving:
+              final arc = Paint()
+                ..style = PaintingStyle.stroke
+                ..strokeCap = StrokeCap.round
+                ..strokeWidth = 1.6
+                ..color = colors.ok.withValues(alpha: 0.8 * decoFade);
+              for (var i = 0; i < 3; i++) {
+                final f = ((now + i * 0.7) / 2.1) % 1;
+                canvas
+                  ..save()
+                  ..translate(at(f).dx, at(f).dy)
+                  ..rotate(dir(f))
+                  ..drawArc(
+                    Rect.fromCircle(center: const Offset(-6, 0), radius: 7),
+                    -math.pi / 3,
+                    2 * math.pi / 3,
+                    false,
+                    arc,
+                  )
+                  ..restore();
+              }
+            case EdgeLook.ethernet when !moving:
+              final p = at((now / 3.4) % 1);
+              canvas.drawCircle(
+                p,
+                5,
+                Paint()
+                  ..color = colors.ok.withValues(alpha: 0.35 * decoFade)
+                  ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+              );
+              canvas.drawCircle(
+                p,
+                3,
+                Paint()..color = colors.ok.withValues(alpha: decoFade),
+              );
+            case EdgeLook.internet when !moving:
+              for (var i = 0; i < 3; i++) {
+                final f = ((now + i * 0.8) / 2.4) % 1;
+                _packet(canvas, at(f), dir(f), GraphColors.blue, decoFade);
+              }
+            case EdgeLook.relay when !moving:
+              // Packets wait a moment at the relay, then go on.
+              for (var i = 0; i < 2; i++) {
+                final u = ((now + i * 1.6) / 3.2) % 1;
+                final f = u < 0.4
+                    ? u / 0.4 * 0.5
+                    : u < 0.6
+                    ? 0.5
+                    : 0.5 + (u - 0.6) / 0.4 * 0.5;
+                _packet(canvas, at(f), dir(f), GraphColors.violet, decoFade);
+              }
+            default:
+          }
+        }
+      }
 
       if (e.path == 'relay') {
         canvas.drawCircle(mid, 4.5, Paint()..color = Tokens.surface);
@@ -647,31 +988,81 @@ class HouseholdPainter extends CustomPainter {
           GraphColors.teal,
         );
       }
-      // Particles: the dashes' phase runs with [flow], in the direction
-      // things move, faster as more moves.
-      if (moving) {
-        for (final m in curve.computeMetrics()) {
-          var i = 0;
-          for (final f in e.flows.take(3)) {
-            final speed =
-                (math.log(math.max(1, (f.rate ?? 1e4) / 1e4)) /
-                            math.ln10 *
-                            0.75 +
-                        1)
-                    .clamp(0.4, 3.5);
-            final dot = Paint()
-              ..color = f.what == 'stream' ? colors.accent : GraphColors.teal;
-            const gap = 22.0;
-            final phase = ((flow.value * speed) % 1) * gap + i * 7;
-            for (var t = phase; t < m.length; t += gap) {
-              final at = f.toThem ? t : m.length - t;
-              final p = m.getTangentForOffset(at)?.position;
-              if (p != null) canvas.drawCircle(p, 2, dot);
-            }
-            i++;
+      // What moves (not on a cable: its current is the sparks): dashes
+      // that run the way things go, faster as more moves.
+      if (moving && look != EdgeLook.cable) {
+        var i = 0;
+        for (final f in e.flows.take(3)) {
+          final dur = flowPace(f.rate);
+          final dot = Paint()
+            ..color = f.what == 'stream' ? colors.accent : GraphColors.teal;
+          const gap = 22.0;
+          final phase = (still ? 0.0 : (now / dur) % 1) * gap + i * 7;
+          for (var t = phase; t < len; t += gap) {
+            final p = metric
+                .getTangentForOffset(f.toThem ? t : len - t)
+                ?.position;
+            if (p != null) canvas.drawCircle(p, 2, dot);
+          }
+          i++;
+        }
+      }
+
+      // ── Cues on the link ──
+      final arrive = _cue(e.b, {
+        GraphCue.plugged,
+        GraphCue.connected,
+        GraphCue.woke,
+      });
+      if (arrive != null) {
+        final p = arrive.progress(now);
+        final drawn = math.min(1.0, p / 0.7) * len;
+        final alpha = p < 0.7 ? 1.0 : 1 - (p - 0.7) / 0.3;
+        final part = metric.extractPath(0, drawn);
+        canvas.drawPath(
+          part,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = 8
+            ..color = colors.ok.withValues(alpha: 0.45 * alpha)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+        );
+        canvas.drawPath(
+          part,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = 3.5
+            ..color = Colors.white.withValues(alpha: alpha),
+        );
+        if (arrive.cue == GraphCue.plugged && p > 0.55) {
+          _sweep(canvas, metric, (p - 0.55) / 0.45);
+        }
+      }
+      if (_cue(e.b, {GraphCue.upgraded}) case final c?) {
+        _sweep(canvas, metric, c.progress(now));
+      }
+      if (_cue(e.b, {GraphCue.unplugged}) case final c?) {
+        final q = (c.progress(now) / 0.6).clamp(0.0, 1.0);
+        if (q < 1) {
+          final centre = at(0.5);
+          final ray = Paint()
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = 1.6
+            ..color = GraphColors.burst.withValues(alpha: 1 - q);
+          final reach = 9 * (0.4 + 1.1 * q);
+          for (var i = 0; i < 7; i++) {
+            final ang = i * 2 * math.pi / 7 - math.pi / 2;
+            canvas.drawLine(
+              centre + Offset(math.cos(ang), math.sin(ang)) * reach * 0.3,
+              centre + Offset(math.cos(ang), math.sin(ang)) * reach,
+              ray,
+            );
           }
         }
       }
+
       final label = edgeLabel(e, n, lens);
       if (label.isNotEmpty && !dim) {
         _text(
@@ -691,6 +1082,31 @@ class HouseholdPainter extends CustomPainter {
       final self = n.name == selfName && n.isPhone;
       final away = n.state == 'away';
       final ringFaint = lens != GraphLens.sync;
+      // A device that just joined grows in.
+      final joined = _cue(n.uid, {GraphCue.joined});
+      if (joined != null) {
+        final g = _ease(joined.progress(now));
+        canvas
+          ..saveLayer(
+            Rect.fromCircle(center: p, radius: r + 160),
+            Paint()..color = Colors.black.withValues(alpha: g),
+          )
+          ..translate(p.dx, p.dy)
+          ..scale(0.3 + 0.7 * g)
+          ..translate(-p.dx, -p.dy);
+      }
+      if (_cue(n.uid, {GraphCue.woke, GraphCue.synced}) case final c?) {
+        final q = c.progress(now);
+        canvas.drawCircle(
+          p,
+          r * (1 + 1.2 * q),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2
+            ..color = (c.cue == GraphCue.woke ? GraphColors.teal : colors.ok)
+                .withValues(alpha: 0.8 * (1 - q)),
+        );
+      }
       // The ring: sync, full when in sync, a gap and amber when behind.
       canvas.drawCircle(
         p,
@@ -709,6 +1125,8 @@ class HouseholdPainter extends CustomPainter {
           : math.max(0.12, 1 / (1 + n.behind! / 150));
       if (part > 0) {
         final c = (n.behind ?? 0) > 0 && !n.here ? colors.warn : colors.ok;
+        final synced = _cue(n.uid, {GraphCue.synced});
+        final flash = synced == null ? 0.0 : 1 - synced.progress(now);
         canvas.drawArc(
           Rect.fromCircle(center: p, radius: r + 4),
           -math.pi / 2,
@@ -716,9 +1134,11 @@ class HouseholdPainter extends CustomPainter {
           false,
           Paint()
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 2.5
+            ..strokeWidth = 2.5 + 4.5 * flash
             ..strokeCap = StrokeCap.round
-            ..color = c.withValues(alpha: ringFaint ? 0.35 : 1),
+            ..color = c.withValues(
+              alpha: math.max(ringFaint ? 0.35 : 1, flash),
+            ),
         );
       }
       final edgeColor = n.here
@@ -807,7 +1227,90 @@ class HouseholdPainter extends CustomPainter {
         );
         tp.paint(canvas, rect.topLeft + Offset(5, (16 - tp.height) / 2));
       }
+      if (joined != null) canvas.restore();
     }
+    if (stale) canvas.restore();
+  }
+
+  /// A plug at [at], pointing along the cord.
+  void _plug(
+    Canvas c,
+    Offset at,
+    double angle,
+    double scale,
+    bool live,
+    double alpha,
+  ) {
+    c
+      ..save()
+      ..translate(at.dx, at.dy)
+      ..rotate(angle)
+      ..scale(scale);
+    final body = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-6, -4.5, 12, 9),
+      const Radius.circular(2.5),
+    );
+    c.drawRRect(
+      body,
+      Paint()..color = Tokens.surface2.withValues(alpha: alpha),
+    );
+    c.drawRRect(
+      body,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = (live ? colors.ok.withValues(alpha: 0.7) : Tokens.border)
+            .withValues(alpha: (live ? 0.7 : 1) * alpha),
+    );
+    final pin = Paint()
+      ..strokeWidth = 1.2
+      ..strokeCap = StrokeCap.round
+      ..color = Tokens.dim.withValues(alpha: alpha);
+    c
+      ..drawLine(const Offset(-2, -2.2), const Offset(-2, 2.2), pin)
+      ..drawLine(const Offset(2, -2.2), const Offset(2, 2.2), pin)
+      ..restore();
+  }
+
+  static void _packet(
+    Canvas c,
+    Offset at,
+    double angle,
+    Color color,
+    double a,
+  ) {
+    c
+      ..save()
+      ..translate(at.dx, at.dy)
+      ..rotate(angle)
+      ..drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTWH(-3, -2, 6, 4),
+          const Radius.circular(1),
+        ),
+        Paint()..color = color.withValues(alpha: 0.9 * a),
+      )
+      ..restore();
+  }
+
+  /// A bright band running the length of the link, [q] of the way along.
+  void _sweep(Canvas c, PathMetric m, double q) {
+    final head = q * 1.18 * m.length;
+    final tail = head - 0.18 * m.length;
+    final from = tail.clamp(0.0, m.length), to = head.clamp(0.0, m.length);
+    if (to <= from) return;
+    c.drawPath(
+      m.extractPath(from, to),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = 5
+        ..color = Color.lerp(
+          Colors.white,
+          colors.ok,
+          0.2,
+        )!.withValues(alpha: 0.9),
+    );
   }
 
   static void _stroke(Canvas c, Path p, Paint paint, List<double>? dash) {
@@ -880,5 +1383,9 @@ class HouseholdPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(HouseholdPainter old) =>
-      old.model != model || old.lens != lens || old.selfName != selfName;
+      old.model != model ||
+      old.lens != lens ||
+      old.selfName != selfName ||
+      old.stale != stale ||
+      old.still != still;
 }

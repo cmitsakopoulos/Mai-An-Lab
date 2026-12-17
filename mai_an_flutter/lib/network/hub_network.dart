@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show ActiveStream, DeviceRole, parseDeviceKeepFormat;
+    show ActiveStream, DeviceRole, parseDeviceKeepFormat, staleGraph;
 
 import '../library/grey_actions.dart' show sizeLabel;
 import '../settings/settings_kit.dart';
@@ -37,6 +37,11 @@ class _HubNetworkState extends State<HubNetwork> {
   Object? _netFor;
   bool _netLoading = false;
   Timer? _netTimer;
+
+  /// The remembered graph as it stood when the link went, made once per
+  /// memory (so a rebuild plays no cue).
+  Map<String, Object?>? _stale;
+  Object? _staleFor;
 
   @override
   void initState() {
@@ -74,7 +79,10 @@ class _HubNetworkState extends State<HubNetwork> {
     try {
       await m.refreshStreamCache(c);
       final n = await c.network();
-      if (mounted && identical(m.client, c)) setState(() => _net = n);
+      if (mounted && identical(m.client, c)) {
+        if (n != null) m.graphMemory.remember(n, self: c.deviceName);
+        setState(() => _net = n);
+      }
     } catch (e) {
       if (mounted && identical(m.client, c)) _net = null;
       debugPrint('network: $e');
@@ -166,6 +174,12 @@ class _HubNetworkState extends State<HubNetwork> {
       _netTimer = null;
       _net = null;
       _netFor = null;
+      // The graph as it was when the link went, dimmed (5.3 hub polish);
+      // the list of devices only when no graph was ever seen.
+      final mem = m.graphMemory;
+      if (mem.net case final last? when last['graph'] is Map) {
+        return _framed(_networkSection(last, staleAt: mem.at, self: mem.self));
+      }
       final section = _householdSection();
       return section == null ? const SizedBox.shrink() : _framed(section);
     }
@@ -174,14 +188,20 @@ class _HubNetworkState extends State<HubNetwork> {
       _netFor = m.client;
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadNet());
     }
-    final n = _net;
+    // Drawn at once from memory while the first answer comes.
+    final n = _net ?? m.graphMemory.net;
     if (n == null) return const SizedBox.shrink();
     return _framed(_networkSection(n));
   }
 
   /// Every device sharing the library (5.0 C2.3): the computer this phone
   /// is connected to, the others, and the phones.
-  Widget _networkSection(Map<String, Object?> n) {
+  Widget _networkSection(
+    Map<String, Object?> n, {
+    DateTime? staleAt,
+    String? self,
+  }) {
+    final stale = staleAt != null;
     final me = (n['me'] as Map?) ?? const {};
     final computers = [
       for (final c in (n['computers'] as List?) ?? const [])
@@ -191,16 +211,19 @@ class _HubNetworkState extends State<HubNetwork> {
       for (final p in (n['phones'] as List?) ?? const [])
         if (p is Map) p,
     ];
-    final self = m.client?.deviceName;
+    self = stale ? (self ?? m.client?.deviceName) : m.client?.deviceName;
     bool isSelf(Map<Object?, Object?> p) =>
         p['self'] == null ? p['name'] == self : p['self'] == true;
-    final streams = <String, ActiveStream>{
-      for (final row in (n['streams'] as List?) ?? const [])
-        if (row is Map<String, Object?> && row['id'] is String)
-          row['id'] as String: ActiveStream.fromJson(row),
-      for (final r in m.streamer?.activity.active() ?? const <ActiveStream>[])
-        r.id: r,
-    };
+    final streams = stale
+        ? const <String, ActiveStream>{}
+        : <String, ActiveStream>{
+            for (final row in (n['streams'] as List?) ?? const [])
+              if (row is Map<String, Object?> && row['id'] is String)
+                row['id'] as String: ActiveStream.fromJson(row),
+            for (final r
+                in m.streamer?.activity.active() ?? const <ActiveStream>[])
+              r.id: r,
+          };
     String phoneLine(Map<Object?, Object?> p) {
       if (p['online'] == true) {
         final via = switch (p['via']) {
@@ -228,26 +251,47 @@ class _HubNetworkState extends State<HubNetwork> {
         SettingsIcon(i, color: on ? context.success : Tokens.dim);
     // 5.1 N6: the household as a graph, which takes the place of a row per
     // device (a tap on a device or a link says the rest).
-    final graph = HouseholdModel.parse(n['graph']);
+    var graphJson = n['graph'];
+    if (stale && graphJson is Map) {
+      if (!identical(_staleFor, graphJson)) {
+        _staleFor = graphJson;
+        _stale = staleGraph(
+          graphJson.cast<String, Object?>(),
+          selfName: self,
+          at: staleAt,
+        );
+      }
+      graphJson = _stale;
+    }
+    final graph = HouseholdModel.parse(graphJson);
     return SettingsSection(
       header: 'Network',
-      info:
-          'Every device that shares your library, as the computer this phone '
-          'is connected to sees it: how each is reached, what it holds and '
-          'how far behind it is. Tap a device or a link for more. The delay '
-          'is the time for one round trip. '
-          "Remove a device on the computer's page, Network.",
+      headerTrailing: stale ? _open : null,
+      info: stale
+          ? 'Every device that shares your library, as the computer this '
+                'phone was connected to last saw it. It comes alive again '
+                'when this phone links.'
+          : 'Every device that shares your library, as the computer this phone '
+                'is connected to sees it: how each is reached, what it holds and '
+                'how far behind it is. Tap a device or a link for more. The delay '
+                'is the time for one round trip. '
+                "Remove a device on the computer's page, Network.",
       children: [
         SettingsTile(
           leading: dotIcon(Icons.computer_rounded, true),
           title: '${me['name'] ?? 'This computer'}',
           subtitle: [
             _roleOf(me),
-            'Connected',
+            if (stale)
+              'Not connected · as of ${_when(staleAt)}'
+            else
+              'Connected',
             ?formatNote(me['keep_format']),
             if (_amounts(me).isNotEmpty) _amounts(me),
           ].join(' · '),
-          trailing: _netLoading
+          trailing: stale
+              ? null
+              : _netLoading
               ? const SizedBox(
                   width: 18,
                   height: 18,
@@ -261,7 +305,14 @@ class _HubNetworkState extends State<HubNetwork> {
           onTap: widget.onOpenDevices,
         ),
         if (graph != null)
-          HouseholdGraph(model: graph, selfName: self, useComputer: _useTap),
+          HouseholdGraph(
+            model: graph,
+            selfName: self,
+            useComputer: _useTap,
+            stale: stale,
+            initialLens: m.graphMemory.lens,
+            onLens: (l) => m.graphMemory.lens = l,
+          ),
         if (graph == null)
           for (final c in computers)
             SettingsTile(

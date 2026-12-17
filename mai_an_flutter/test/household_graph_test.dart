@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show EdgeLook, staleGraph;
 import 'package:mai_an_core/formats.dart' show FormatProfile;
+import 'package:mai_an_lab/network/graph_memory.dart';
 import 'package:mai_an_lab/network/household_graph.dart';
 
 /// The graph as the Companion serves it (core's NetworkGraph JSON).
@@ -146,5 +148,95 @@ void main() {
     expect(find.text('1224 songs, 1224 only here'), findsOneWidget);
     expect(find.text('Keeps files as: High'), findsOneWidget);
     expect(find.text('Use this computer'), findsNothing);
+  });
+
+  test('a graph without looks gets them from core; looks and was read', () {
+    final m = HouseholdModel.parse(sample())!;
+    expect(m.edgeTo('pix')!.look, EdgeLook.relay);
+    expect(m.edgeTo('srv')!.look, EdgeLook.none);
+    final cut = HouseholdModel.parse({
+      ...sample(),
+      'edges': [
+        {'a': 'mac', 'b': 'pix', 'path': 'none', 'was': 'cable'},
+      ],
+    })!;
+    expect(cut.edgeTo('pix')!.look, EdgeLook.cut);
+    expect(cut.edgeTo('pix')!.was, 'cable');
+  });
+
+  testWidgets('every look draws; plugged → unplugged plays and settles', (
+    tester,
+  ) async {
+    Map<String, Object?> withPath(String path, {String? was}) => {
+      ...sample(),
+      'edges': [
+        {'a': 'mac', 'b': 'pix', 'path': path, 'was': ?was},
+        {'a': 'mac', 'b': 'srv', 'path': 'lan'},
+      ],
+    };
+    Widget app(Map<String, Object?> g, {bool stale = false}) => MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 360,
+          child: HouseholdGraph(
+            model: HouseholdModel.parse(g)!,
+            selfName: 'Pixel 8',
+            stale: stale,
+          ),
+        ),
+      ),
+    );
+    for (final p in ['lan', 'direct', 'relay', 'asleep', 'none']) {
+      await tester.pumpWidget(app(withPath(p)));
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    // Plugged: the cable draws in.
+    await tester.pumpWidget(app(withPath('cable')));
+    await tester.pump(const Duration(milliseconds: 300));
+    // The link goes: as the Hub shows it, from memory, the cord cut.
+    final stale = staleGraph(
+      withPath('cable'),
+      selfName: 'Pixel 8',
+      at: DateTime.now(),
+    );
+    final model = HouseholdModel.parse(stale)!;
+    expect(model.edgeTo('pix')!.look, EdgeLook.cut);
+    await tester.pumpWidget(app(stale, stale: true));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(seconds: 2));
+    // Stale, nothing ambient and no cue left: the ticker stops.
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('the graph memory keeps the last network, writes on change', () {
+    final store = <String, Object?>{};
+    var writes = 0;
+    GraphMemory mem() => GraphMemory((k) => store[k], (k, v) async {
+      writes++;
+      store[k] = v;
+    });
+    final a = mem();
+    expect(a.net, isNull);
+    final t = DateTime(2026, 12, 17, 9);
+    a.remember(
+      {
+        'me': {'name': 'MacBook'},
+        'graph': sample(),
+      },
+      self: 'Pixel 8',
+      now: t,
+    );
+    a.remember({
+      'me': {'name': 'MacBook'},
+      'graph': sample(),
+    }, now: t.add(const Duration(seconds: 5)));
+    expect(writes, 1, reason: 'same shape, within a minute');
+    final b = mem();
+    expect((b.net!['me'] as Map)['name'], 'MacBook');
+    expect(b.at, t);
+    expect(b.self, 'Pixel 8');
+    a.lens = 'sync';
+    expect(mem().lens, 'sync');
   });
 }

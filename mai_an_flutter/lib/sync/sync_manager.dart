@@ -24,6 +24,7 @@ import 'party_phone.dart';
 import 'household_login_bridge.dart';
 import 'companion_library.dart';
 import 'keep_here.dart';
+import '../network/graph_memory.dart';
 import 'known_computers.dart';
 import 'library_sync.dart';
 import 'problem_reports.dart';
@@ -642,6 +643,9 @@ class CompanionSyncManager extends ChangeNotifier {
     () => _pref(KnownComputers.pref),
     (v) => _savePref(KnownComputers.pref, v),
   );
+
+  /// The Hub's graph as last seen, and its lens (5.3 hub polish).
+  late final GraphMemory graphMemory = GraphMemory(_pref, _savePref);
 
   /// What this phone keeps of the library (5.0 D.3, 5.2 C7).
   late final KeepHere keepHere = KeepHere(_pref, _savePref);

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/friends.dart' show FriendActionRefused;
+import 'package:mai_an_core/hub_lines.dart';
 
 import '../assistant/assistant_controller.dart';
 import '../assistant/assistant_screen.dart';
@@ -374,15 +375,16 @@ class TogetherScreenState extends State<TogetherScreen> {
       0,
       (n, c) => n + ((c['unread'] as num?)?.toInt() ?? 0),
     );
-    if (unread > 0) return unread == 1 ? '1 unread' : '$unread unread';
     for (final c in _chats) {
       if (c['last'] case final String last when last.isNotEmpty) {
-        return '${c['name']}: $last';
+        return hubMessagesLine(
+          unread: unread,
+          lastName: '${c['name']}',
+          last: last,
+        );
       }
     }
-    return widget.assistant != null
-        ? 'Jarvis and your friends'
-        : 'Chats with your friends';
+    return hubMessagesLine(unread: unread, jarvis: widget.assistant != null);
   }
 
   List<Widget> _household() {
@@ -402,13 +404,7 @@ class TogetherScreenState extends State<TogetherScreen> {
         _navTile(
           Icons.people_alt_rounded,
           'Friends',
-          asks > 0
-              ? (asks == 1 ? '1 request' : '$asks requests')
-              : switch (n) {
-                  0 => 'Name your household, invite friends',
-                  1 => '1 friend · invites and what they see',
-                  _ => '$n friends · invites and what they see',
-                },
+          hubFriendsLine(friends: n, requests: asks),
           () => _page(SettingsPage.friends),
         ),
       if (sync != null)
@@ -435,10 +431,8 @@ class TogetherScreenState extends State<TogetherScreen> {
       if (party != null)
         _navTile(
           Icons.celebration_rounded,
-          party.on ? 'Party is on' : 'Party',
-          party.on
-              ? 'Guests add songs from their phones'
-              : 'Let guests add songs to what plays here',
+          hubPartyTitle(on: party.on),
+          hubPartyLine(on: party.on),
           () => _page(SettingsPage.party),
           dot: party.on ? Tokens.accentGreen : null,
         ),
