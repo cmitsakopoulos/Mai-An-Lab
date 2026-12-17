@@ -1274,7 +1274,7 @@ void main() {
         event: 'completed',
       );
 
-      final v = await friendAction(bp.rt, 'taste', const {});
+      final v = (await friendAction(bp.rt, 'taste', const {}))['taste']! as Map;
       final f = (v['friends']! as List).single as Map;
       expect(f['name'], 'Ana');
       expect(f['state'], 'ok');
@@ -1303,7 +1303,9 @@ void main() {
         ap.store.friends.single.identity,
         const FriendGrants(taste: true, library: true),
       );
-      final w = await friendAction(bp.rt, 'taste', const {'refresh': true});
+      final w =
+          (await friendAction(bp.rt, 'taste', const {'refresh': true}))['taste']!
+              as Map;
       final g = (w['friends']! as List).single as Map;
       expect(g['of'], 5);
       expect(g['songs'], 5);
@@ -1313,7 +1315,7 @@ void main() {
     test('without the grant they get nothing', () async {
       final (ap, bp) = await friends(grant: false);
       played(ap, 'Glass', 'Nia', 3);
-      final v = await friendAction(bp.rt, 'taste', const {});
+      final v = (await friendAction(bp.rt, 'taste', const {}))['taste']! as Map;
       final f = (v['friends']! as List).single as Map;
       expect(f['state'], 'not_shared');
       expect(f.containsKey('top'), false);
@@ -1342,6 +1344,141 @@ void main() {
       expect(s.keys, {'AAAAAAAAAAA'});
       expect(s.top.single.plays, 0);
       expect(tasteKey('a\u0000b'), hasLength(11));
+    });
+  });
+
+  group('presets (F7)', () {
+    const caps = [FriendCap.songCard, FriendCap.presets];
+    const eq = {
+      'kind': 'eq',
+      'name': '  Late night  ',
+      'note': 'for headphones',
+      'gains': [3, 2, 1, 0, 0, -1, -2, 0, 1, 99],
+    };
+    const punch = {
+      'kind': 'punch',
+      'name': 'Drums',
+      'punch': {
+        'crossovers_hz': [500, 120, 3000],
+        'amounts': [0.6, 0.3, 0.1, 0.0],
+        'attack_ms': 5,
+        'release_ms': 60,
+        'memory_ms': 400,
+        'max_boost_db': 8,
+        'floor_db': -50,
+        'smooth_ms': 3,
+        'output_db': -1,
+        'ceiling_db': -0.3,
+        'limiter_release_ms': 80,
+        'path': '/secret/file.flac',
+      },
+    };
+
+    Future<(RtDev, RtDev)> friends({List<String> bCaps = caps}) async {
+      final ap = a.add('a', caps: caps);
+      final bp = b.add('b', caps: bCaps);
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      return (ap, bp);
+    }
+
+    test('an EQ and a Punch preset arrive, checked and clamped', () async {
+      final (ap, bp) = await friends();
+      final to = ap.store.friends.single.identity;
+      final r = await friendAction(ap.rt, 'presets/send', {
+        'to': [to],
+        'preset': eq,
+      });
+      expect(r, {'sent': 1, 'held': 0});
+      await friendAction(ap.rt, 'presets/send', {'to': to, 'preset': punch});
+      expect(bp.rt.toJson()['presets_new'], 2);
+      final got = (await friendAction(bp.rt, 'presets', const {}))['inbox']!
+          as List;
+      expect(got, hasLength(2));
+      final e = got.firstWhere((x) => (x as Map)['kind'] == 'eq') as Map;
+      expect(e['name'], 'Late night');
+      expect(e['note'], 'for headphones');
+      expect(e['from'], 'Ana');
+      expect((e['gains']! as List).last, 12.0);
+      final p = got.firstWhere((x) => (x as Map)['kind'] == 'punch') as Map;
+      expect((p['punch']! as Map)['crossovers_hz'], [120.0, 500.0, 3000.0]);
+      expect('$got', isNot(contains('secret')));
+      await friendAction(bp.rt, 'presets/read', const {});
+      expect(bp.rt.toJson()['presets_new'], 0);
+      await friendAction(bp.rt, 'presets/delete', {'key': e['key']});
+      expect(bp.rt.presets.inbox(), hasLength(1));
+      final sent = (await friendAction(ap.rt, 'presets', const {}))['sent']!
+          as List;
+      expect(sent.map((x) => (x as Map)['state']), everyElement('delivered'));
+    });
+
+    test('refused without the cards grant; bad presets never go', () async {
+      final (ap, bp) = await friends();
+      bp.rt.setGrants(
+        bp.store.friends.single.identity,
+        const FriendGrants(cards: false),
+      );
+      final to = ap.store.friends.single.identity;
+      await ap.rt.sendPreset([to], eq);
+      expect(bp.rt.presets.inbox(), isEmpty);
+      expect(ap.rt.presets.sent().single['state'], 'refused');
+      await expectLater(
+        friendAction(ap.rt, 'presets/send', {
+          'to': [to],
+          'preset': {'kind': 'eq', 'name': 'x', 'gains': [1, 2]},
+        }),
+        throwsA(isA<FriendActionRefused>()),
+      );
+    });
+
+    test('a friend on an older Mai An gets nothing until they update', () async {
+      final (ap, bp) = await friends(bCaps: const [FriendCap.songCard]);
+      final to = ap.store.friends.single.identity;
+      expect(await ap.rt.sendPreset([to], eq), 0);
+      expect(ap.rt.presets.sent().single['state'], 'waiting');
+      expect(bp.rt.presets.inbox(), isEmpty);
+    });
+
+    test('strict parsing', () {
+      expect(SoundPreset.fromJson({'kind': 'lyrics', 'name': 'x'}), isNull);
+      expect(SoundPreset.fromJson({...eq, 'name': '  '}), isNull);
+      expect(
+        SoundPreset.fromJson({
+          ...punch,
+          'punch': {
+            ...punch['punch']! as Map,
+            'crossovers_hz': [100, 110],
+            'amounts': [0, 0, 0],
+          },
+        }),
+        isNull,
+      );
+      final long = SoundPreset.fromJson({...eq, 'name': 'n' * 300})!;
+      expect(long.name, hasLength(kPresetNameMax));
+    });
+
+    test("what can be sent: own EQ presets, a moved EQ, the Punch", () {
+      final out = sendablePresets({
+        'eq': {
+          'activePreset': 'Custom',
+          'gains': List.filled(10, 1.0),
+          'customPresets': {
+            'Mine': List.filled(10, 2.0),
+            'Broken': [1, 2],
+          },
+          'systemPresets': {'Rock': List.filled(10, 3.0)},
+        },
+        'punch': {
+          ...punch['punch']! as Map,
+          'preset': 'Heavy',
+          'ranges': {'x': 1},
+        },
+      });
+      expect(out.map((p) => p['name']), ['Mine', 'My EQ', 'Heavy']);
+      expect('${out.last}', isNot(contains('ranges')));
     });
   });
 }

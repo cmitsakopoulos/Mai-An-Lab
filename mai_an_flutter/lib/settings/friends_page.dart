@@ -9,6 +9,7 @@ import '../library/library_dialogs.dart' show confirmDelete;
 import '../sync/friends_phone.dart';
 import 'friend_cards_ui.dart';
 import 'friend_playlists_ui.dart';
+import 'friend_presets_ui.dart';
 import 'friend_taste_ui.dart';
 import '../sync/qr_scan_page.dart';
 import '../ui/frost.dart';
@@ -133,6 +134,16 @@ class _FriendsGroupState extends State<FriendsGroup> {
                 title: 'Taste',
                 subtitle: 'How your tastes match, and what your circle plays',
                 onTap: () => showFriendTaste(context, f),
+              ),
+              SettingsTile.nav(
+                leading: const SettingsIcon(Icons.equalizer_rounded),
+                title: 'Presets',
+                subtitle: switch ((s['presets_new'] as num?)?.toInt() ?? 0) {
+                  0 => 'EQ and Punch presets, from friends and to them',
+                  1 => '1 new preset',
+                  final n => '$n new presets',
+                },
+                onTap: () => showFriendPresets(context, f),
               ),
             ],
           ),
@@ -632,9 +643,9 @@ class _FriendSheetState extends State<_FriendSheet> {
   static const _grants = [
     (
       'cards',
-      'Send me song cards',
-      'A song they think you should hear: its name and artist, never the '
-          'file.',
+      'Send me songs and presets',
+      'A song they think you should hear, its name and artist, never the '
+          'file; or an EQ or Punch preset of theirs.',
     ),
     (
       'library',

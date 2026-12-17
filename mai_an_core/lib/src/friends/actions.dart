@@ -184,9 +184,38 @@ Future<Map<String, Object?>> friendAction(
         await rt.listen.stopLeading();
       case 'listen/handover':
         await rt.listen.handOver('${body['device'] ?? ''}');
+      case 'presets':
+        return {'inbox': rt.presets.inbox(), 'sent': rt.presets.sent()};
+      case 'presets/send':
+        final to = body['to'];
+        final who = [
+          if (to is List)
+            for (final t in to)
+              if (t is String) t,
+          if (to is String) to,
+        ];
+        if (who.isEmpty) throw const FriendActionRefused('Pick a friend', 400);
+        final preset = body['preset'];
+        if (preset is! Map) {
+          throw const FriendActionRefused('No preset to send', 400);
+        }
+        final now = await rt.sendPreset(who, preset.cast<String, Object?>());
+        return {'sent': now, 'held': who.toSet().length - now};
+      case 'presets/read':
+        if (body['key'] case final String k) {
+          rt.presets.markRead(k);
+        } else {
+          rt.presets.markAllRead();
+        }
+        rt.inboxChanged();
+      case 'presets/delete':
+        rt.presets.delete('${body['key'] ?? ''}');
+        rt.inboxChanged();
       case 'taste':
         await rt.taste.fetch(refresh: body['refresh'] == true);
-        return rt.taste.view();
+        // Nested: the pages merge replies into their state, which has its
+        // own 'friends'.
+        return {'taste': rt.taste.view()};
       case 'taste/walk':
         return {'songs': rt.taste.walk(id)};
       default:

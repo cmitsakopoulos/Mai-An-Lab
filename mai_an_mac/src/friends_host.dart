@@ -22,6 +22,7 @@ class FriendsHost {
     this.log,
     this.onChange,
     this.onCard,
+    this.onPreset,
     this.onShared,
     this.onListenNote,
   });
@@ -39,6 +40,9 @@ class FriendsHost {
 
   /// A friend sent a song.
   final void Function(String from, SongCard card)? onCard;
+
+  /// A friend sent an EQ or Punch preset (F7).
+  final void Function(String from, SoundPreset preset)? onPreset;
 
   /// A friend shared a playlist.
   final void Function(String from, String title)? onShared;
@@ -159,6 +163,7 @@ class FriendsHost {
       rt = _rt = made;
       _rtRole = r;
       rt.onCard = onCard;
+      rt.onPreset = onPreset;
       rt.onShared = onShared;
       rt.onListenNote = onListenNote;
       rt.onListenWake = () {
@@ -200,6 +205,7 @@ class FriendsHost {
               FriendCap.songCard,
               FriendCap.sharedPlaylist,
               FriendCap.taste,
+              FriendCap.presets,
             ]
           : const [
               FriendCap.songCard,
@@ -207,6 +213,7 @@ class FriendsHost {
               FriendCap.nowPlaying,
               FriendCap.listenAlong,
               FriendCap.taste,
+              FriendCap.presets,
             ],
       start: lib == null
           ? null

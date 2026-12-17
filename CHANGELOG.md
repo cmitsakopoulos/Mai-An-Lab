@@ -78,6 +78,13 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   Auto-Play carrying on. The circle's shared favourites show too. Only
   names and counts are shared, and only after you turn on "See my taste"
   for that friend; it's off by default.
+- **Presets from friends (F7).** Settings → Friends → Presets, on the
+  phone and the Companion: send one of your EQ presets or your Punch
+  settings to friends with a note, and save theirs to your EQ or try their
+  Punch settings (after a confirmation). Only names and numbers travel. A
+  friend can send presets when they may send you songs; that switch is now
+  called "Send me songs and presets". Smart rules and seed walks already go
+  as shared playlists.
 
 ### Security
 

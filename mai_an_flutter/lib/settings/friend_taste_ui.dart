@@ -58,7 +58,9 @@ class _TasteState extends State<_Taste> {
     setState(() => _busy = true);
     try {
       final r = await f.act('taste', {'refresh': refresh});
-      if (mounted) setState(() => _v = r);
+      if (mounted) {
+        setState(() => _v = (r['taste'] as Map?)?.cast<String, Object?>());
+      }
     } on FriendActionRefused catch (e) {
       notify('Friends', e.message, kind: NoticeKind.problem);
     } catch (_) {

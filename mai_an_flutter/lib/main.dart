@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mai_an_core/soulseek/notifier.dart' show soulseekLog;
+import 'package:mai_an_core/friends.dart' show PresetKind, sendablePresets;
 import 'package:maian_native/maian_native.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -539,7 +540,7 @@ Future<void> main() async {
     sync: sync,
     reachability: reach,
   ).registerRpc(sync.rpc);
-  RemoteDspService(
+  final dsp = RemoteDspService(
     config: settings,
     player: player,
     featureCoverage: () async {
@@ -547,7 +548,25 @@ Future<void> main() async {
       if (repo == null) return (0, 0);
       return repo.featureCoverage();
     },
-  ).registerRpc(sync.rpc);
+  )..registerRpc(sync.rpc);
+  // Presets from and to friends (PLAN_FRIENDS F7), through the same checks
+  // as the Companion's sound page.
+  friends
+    ..sendablePresets = (() async => sendablePresets(await dsp.state()))
+    ..usePreset = (p) async {
+      if (p['kind'] == PresetKind.eq) {
+        await dsp.applyPreset({
+          'target': 'eq',
+          'action': 'save',
+          'name': p['name'],
+          'gains': p['gains'],
+        });
+      } else if (p['punch'] case final Map<Object?, Object?> punch) {
+        await dsp.applySet({
+          'punch': {...punch.cast<String, Object?>(), 'preset': 'Custom'},
+        });
+      }
+    };
   // MusicBrainz covers for the Mac's tag editor (4.2.0), rate-limited.
   final coverFetcher = ReleaseFetcher();
   RemoteMetadataService(

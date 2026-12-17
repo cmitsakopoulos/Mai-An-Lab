@@ -6,6 +6,7 @@ const uiFriendsJs = r'''
 import {el, fill, badge, btn, post, get, notify, agoMs, copyText, fieldError, clock} from '/js/core.js';
 import {confirmAction, confirmPrompt, openSheet} from '/js/components.js';
 import {app} from '/js/state.js';
+import {rpcCall, rpcCan} from '/js/rpc.js';
 
 let rev = null, info = null, loading = false, invite = null, adding = false, busy = false, renaming = false;
 
@@ -31,7 +32,7 @@ async function act(action, body, done) {
 }
 
 const GRANTS = [
-  ['cards', 'Send me song cards', 'A song they think you should hear: its name and artist, never the file.'],
+  ['cards', 'Send me songs and presets', 'A song they think you should hear, its name and artist, never the file; or an EQ or Punch preset of theirs.'],
   ['library', 'See my whole song list', 'Every song name in your library. Off, they see only playlists you share.'],
   ['now_playing', 'See what I\'m playing', 'The song playing here right now, while it plays.'],
   ['listen_along', 'Listen along', 'They play the same song on their own copy, in step with you.'],
@@ -385,6 +386,7 @@ export async function openTaste() {
     let r;
     try { r = await post('/api/friends/taste', {refresh: !!refresh}); } catch (_) { return; }
     if (!r._ok) return;
+    r = r.taste || {};
     const you = r.you || [], circle = r.circle || [];
     const body = [];
     if (circle.length) {
@@ -436,6 +438,98 @@ function tasteFriend(f, sheet) {
     }));
   }
   return out;
+}
+
+/// Presets (F7): EQ and Punch presets friends sent, saved or used on the
+/// phone (whose sound settings these are), and sending yours.
+const kindName = k => k === 'eq' ? 'EQ' : 'Punch';
+
+/// The phone's presets that can be sent, as core's sendablePresets.
+function sendable(dsp) {
+  const out = [];
+  const eq = dsp.eq || {};
+  for (const [name, gains] of Object.entries(eq.customPresets || {})) out.push({kind: 'eq', name, gains});
+  if (eq.activePreset === 'Custom' && eq.gains) out.push({kind: 'eq', name: 'My EQ', gains: eq.gains});
+  if (dsp.punch) out.push({kind: 'punch', name: dsp.punch.preset && dsp.punch.preset !== 'Custom' ? dsp.punch.preset : 'My Punch', punch: dsp.punch});
+  return out;
+}
+
+export async function openPresets() {
+  let tab = 'in';
+  const sheet = openSheet({title: 'Presets', subtitle: 'EQ and Punch presets: names and numbers, made by you and your friends.', body: el('div', {class: 'small mute'}, 'Loading…'), width: '600px'});
+  const phone = () => rpcCan(app.S, 'dsp.preset');
+  const use = async p => {
+    if (!phone()) { notify('Connect your phone first: presets are its sound settings', {kind: 'problem'}); return; }
+    const eq = p.kind === 'eq';
+    if (!eq && !await confirmPrompt({title: 'Use ' + p.from + '\'s Punch settings?', message: 'They replace your Punch settings on the phone. Punch stays on or off as it is.', confirm: 'Use them'})) return;
+    try {
+      if (eq) await rpcCall('dsp.preset', {target: 'eq', action: 'save', name: p.name, gains: p.gains}, {timeoutMs: 8000});
+      else await rpcCall('dsp.set', {punch: {...p.punch, preset: 'Custom'}}, {timeoutMs: 8000});
+      notify(eq ? 'Saved to your EQ presets: “' + p.name + '”' : 'Punch settings used');
+      await post('/api/friends/presets/read', {key: p.key});
+      sheet.reload();
+    } catch (e) { notify(e.message || 'Couldn\'t use it', {kind: 'problem'}); }
+  };
+  const received = p => el('div', {style: line + ';flex-direction:column;align-items:stretch'},
+    el('div', {style: p.read ? '' : 'font-weight:600'}, p.name + ' · ' + kindName(p.kind)),
+    el('div', {class: 'tiny mute'}, 'From ' + p.from + ' · ' + agoMs(p.at)),
+    p.note ? el('div', {class: 'small'}, '“' + p.note + '”') : null,
+    el('div', {class: 'row', style: 'gap:6px;padding-top:4px'},
+      btn(p.kind === 'eq' ? 'Save to my EQ' : 'Use these settings', () => use(p), 'ghost', p.kind === 'eq' ? 'save' : null),
+      btn('Delete', async () => { await post('/api/friends/presets/delete', {key: p.key}); sheet.reload(); }, 'ghost')));
+  const sentRow = p => el('div', {class: 'row', style: line},
+    el('div', {class: 'grow'}, p.name + ' · ' + kindName(p.kind)),
+    el('div', {class: 'tiny mute'}, 'To ' + p.to + ' · ' + agoMs(p.at) + ' · ' + ({delivered: 'delivered', refused: 'they don\'t take presets'}[p.state] || 'goes when they\'re online')));
+  sheet.reload = async () => {
+    let r;
+    try { r = await post('/api/friends/presets', {}); } catch (_) { return; }
+    if (!r._ok) return;
+    const inc = r.inbox || [], out = r.sent || [];
+    const tabs = el('div', {class: 'row', style: 'gap:6px;padding-bottom:8px'},
+      btn('Received' + (inc.length ? ' (' + inc.length + ')' : ''), () => { tab = 'in'; sheet.reload(); }, tab === 'in' ? 'chip on' : 'chip'),
+      btn('Sent' + (out.length ? ' (' + out.length + ')' : ''), () => { tab = 'out'; sheet.reload(); }, tab === 'out' ? 'chip on' : 'chip'));
+    const list = tab === 'in'
+      ? (inc.length ? inc.map(received) : [empty('Nothing yet. When a friend sends you a preset, it shows here.')])
+      : (out.length ? out.map(sentRow) : [empty('Nothing sent yet.')]);
+    sheet.setBody([tabs, ...list, phone() ? null : el('div', {class: 'tiny mute', style: 'padding-top:8px'}, 'Presets are the phone\'s sound settings: connect it to save or send one.')]);
+    sheet.setActions([btn('Send one of yours', () => sendPreset(sheet), 'ghost', 'send'), btn('Done', () => sheet.close())]);
+  };
+  sheet.reload();
+}
+
+async function sendPreset(parent) {
+  if (!rpcCan(app.S, 'dsp.state')) { notify('Connect your phone first: presets are its sound settings', {kind: 'problem'}); return; }
+  const to = ((info && info.friends) || []).filter(f => f.state === 'friend' && f.presets !== false && (f.grants || {}).cards !== false);
+  if (!to.length) { notify('Add a friend first', {kind: 'problem'}); return; }
+  let mine;
+  try { mine = sendable(await rpcCall('dsp.state', {}, {timeoutMs: 8000})); } catch (e) { notify(e.message || 'Couldn\'t read the phone\'s presets', {kind: 'problem'}); return; }
+  if (!mine.length) { notify('Save an EQ preset first', {kind: 'problem'}); return; }
+  let which = 0;
+  const picked = new Set(to.length === 1 ? [to[0].identity] : []);
+  const note = el('input', {type: 'text', maxlength: '500', placeholder: 'A note (optional)', style: 'width:100%'});
+  const sheet = openSheet({title: 'Send a preset', body: el('div', {}), width: '480px'});
+  const draw = () => {
+    sheet.setBody([
+      ...mine.map((p, i) => el('label', {class: 'row', style: 'gap:8px;padding:4px 0'},
+        el('input', {type: 'radio', name: 'presetPick', checked: i === which ? true : null, onchange: () => { which = i; }}),
+        el('div', {class: 'grow'}, p.name, ' ', badge(kindName(p.kind), 'dev')))),
+      el('div', {class: 'tiny mute', style: 'padding:10px 0 4px'}, 'To'),
+      ...to.map(f => el('label', {class: 'row', style: 'gap:8px;padding:4px 0'},
+        el('input', {type: 'checkbox', checked: picked.has(f.identity) ? true : null, onchange: e => { e.target.checked ? picked.add(f.identity) : picked.delete(f.identity); }}),
+        el('div', {class: 'grow'}, f.name))),
+      note,
+      el('div', {class: 'tiny mute', style: 'padding-top:6px'}, 'They get its name and numbers, to save or try on their own player.'),
+    ]);
+    sheet.setActions([btn('Cancel', () => sheet.close(), 'ghost'), btn('Send', async () => {
+      if (!picked.size) { notify('Pick a friend', {kind: 'problem'}); return; }
+      const r = await post('/api/friends/presets/send', {to: [...picked], preset: {...mine[which], note: note.value}});
+      if (!r._ok) return;
+      sheet.close();
+      notify(r.held ? 'Sent. It goes to the others when they\'re online.' : 'Sent');
+      parent.reload();
+    }, '', 'send')]);
+  };
+  draw();
 }
 
 /// Playlists friends shared here, and this household's shared ones.
@@ -590,6 +684,9 @@ function draw() {
     friends.length ? el('div', {class: 'row', style: 'gap:8px;padding:0 0 8px'},
       el('div', {class: 'grow small'}, 'Taste'),
       btn('Open', () => openTaste(), 'ghost')) : null,
+    friends.length ? el('div', {class: 'row', style: 'gap:8px;padding:0 0 8px'},
+      el('div', {class: 'grow small'}, 'Presets', info.presets_new ? ' ' : '', info.presets_new ? badge(info.presets_new + ' new', 'acc') : null),
+      btn('Open', () => openPresets(), 'ghost')) : null,
     rows.length ? rows.map(friendRow) : el('div', {class: 'small mute', style: 'padding:6px 0'}, 'No friends yet. Friends see song names and what you choose to share. Music never leaves your household.'),
     invite ? inviteBox() : adding ? addForm()
       : info.can_sign ? el('div', {class: 'row', style: 'gap:8px;padding:8px 0'},

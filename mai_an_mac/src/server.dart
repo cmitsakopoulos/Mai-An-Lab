@@ -1717,6 +1717,13 @@ class CompanionServer {
             : '${card.song.title} · ${card.song.artist}',
       );
     },
+    onPreset: (from, p) {
+      if (role == DeviceRole.server) return;
+      _notify(
+        '$from sent you a preset',
+        '${p.name} · ${p.kind == 'eq' ? 'EQ' : 'Punch'}',
+      );
+    },
     onShared: (from, title) {
       if (role == DeviceRole.server) return;
       _notify('$from shared a playlist', title);

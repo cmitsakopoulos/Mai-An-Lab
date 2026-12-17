@@ -194,6 +194,11 @@ class AppShellState extends State<AppShell> {
               : '$n playlists from friends are new or changed',
           navigateTo: 'friends',
         ))
+        ..onNewPresets = ((n) => notify(
+          'Presets from friends',
+          n == 1 ? 'A friend sent you a preset' : '$n presets from friends',
+          navigateTo: 'friends',
+        ))
         ..playerNow = _playerForFriends
         ..obey = _obeyListen
         ..onListenNote = (t) =>
@@ -519,6 +524,7 @@ class AppShellState extends State<AppShell> {
         ..findOnline = null
         ..onNewCards = null
         ..playSongs = null
+        ..onNewPresets = null
         ..onNewShared = null
         ..playerNow = null
         ..obey = null

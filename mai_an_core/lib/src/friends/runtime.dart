@@ -4,6 +4,7 @@ import 'dart:convert';
 import '../../household_logins.dart' show HouseholdKey;
 import '../roles.dart';
 import 'cards.dart';
+import 'presets.dart';
 import 'listen.dart';
 import 'protocol.dart';
 import 'service.dart';
@@ -71,6 +72,8 @@ class FriendsRuntime {
     service.on(FriendType.listen, listen.takeListen);
     taste = FriendTaste(store, service);
     service.on(FriendType.taste, taste.takeTaste);
+    presets = FriendPresets(store);
+    service.on(FriendType.preset, _takePreset);
   }
 
   final FriendStore store;
@@ -98,6 +101,10 @@ class FriendsRuntime {
   late final FriendShares shares;
   late final FriendListen listen;
   late final FriendTaste taste;
+  late final FriendPresets presets;
+
+  /// A friend sent a preset (for a notification): their name and it.
+  void Function(String from, SoundPreset preset)? onPreset;
 
   /// Listening along needs the player to report now (F4).
   void Function()? onListenWake;
@@ -295,6 +302,43 @@ class FriendsRuntime {
       } catch (_) {}
     }
     return FriendMessage.ok();
+  }
+
+  // ── Presets (F7) ──
+
+  /// Presets ride the song-cards grant: both are things a friend sends.
+  Future<FriendMessage> _takePreset(
+    FriendRecord f,
+    FriendMessage m,
+    String _,
+  ) async {
+    if (!f.grants.cards) throw const FriendProtocolError('not_allowed');
+    if (m.id.isEmpty) throw const FriendProtocolError('malformed');
+    final p = SoundPreset.fromJson(m.body);
+    if (p == null) throw const FriendProtocolError('bad_preset');
+    if (presets.receive(f, m.id, p)) {
+      _changed();
+      try {
+        onPreset?.call(f.name, p);
+      } catch (_) {}
+    }
+    return FriendMessage.ok();
+  }
+
+  /// Sends [preset] to each of [friends], like [sendSong]. Returns how
+  /// many went now.
+  Future<int> sendPreset(
+    List<String> friends,
+    Map<String, Object?> preset,
+  ) async {
+    final queued = presets.queue(friends, preset);
+    await tick(deliverNow: true);
+    _changed();
+    final keys = {for (final m in queued) m.key};
+    return store
+        .messages(outgoing: true)
+        .where((m) => keys.contains(m.key) && m.delivered)
+        .length;
   }
 
   // ── Shared playlists (F3) ──
@@ -553,6 +597,7 @@ class FriendsRuntime {
       'rotate_suggested': store.rotateSuggested,
       'inviting': service.addWindowOpen,
       'unread': cards.unread,
+      'presets_new': presets.unread,
       'shared_new': shared.where((c) => c['new'] == true).length,
       'can_add_shared': shared.any(
         (c) => c['editable'] == true && c['state'] == 'shared',
@@ -584,6 +629,9 @@ class FriendsRuntime {
             'playlists':
                 f.isFriend &&
                 (f.caps.isEmpty || f.caps.contains(FriendCap.sharedPlaylist)),
+            'presets':
+                f.isFriend &&
+                (f.caps.isEmpty || f.caps.contains(FriendCap.presets)),
             'waiting': store
                 .messages(outgoing: true)
                 .where((m) => m.friend == f.identity && m.waiting)

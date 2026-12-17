@@ -16,4 +16,5 @@ export 'src/friends/runtime.dart';
 export 'src/friends/service.dart';
 export 'src/friends/shares.dart';
 export 'src/friends/store.dart';
+export 'src/friends/presets.dart';
 export 'src/friends/taste.dart';

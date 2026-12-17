@@ -60,6 +60,16 @@ class PhoneFriends extends ChangeNotifier {
   /// the app shell.
   Future<void> Function(List<String> uids, int index)? playSongs;
 
+  /// This phone's EQ and Punch presets that can be sent (F7); set at
+  /// startup from the sound settings.
+  Future<List<Map<String, Object?>>> Function()? sendablePresets;
+
+  /// Saves a friend's EQ preset here, or uses their Punch settings (F7).
+  Future<void> Function(Map<String, Object?> preset)? usePreset;
+
+  /// Says when friends send presets.
+  void Function(int fresh)? onNewPresets;
+
   /// Says when friends share playlists or change shared ones.
   void Function(int fresh)? onNewShared;
 
@@ -201,7 +211,9 @@ class PhoneFriends extends ChangeNotifier {
       ..remove('added')
       ..remove('inbox')
       ..remove('sent')
-      ..remove('held');
+      ..remove('held')
+      ..remove('taste')
+      ..remove('songs');
     _show(shown);
     return r;
   }
@@ -217,6 +229,11 @@ class PhoneFriends extends ChangeNotifier {
     final nowShared = (s['shared_new'] as num?)?.toInt() ?? 0;
     if (wasShared != null && nowShared > wasShared) {
       onNewShared?.call(nowShared - wasShared);
+    }
+    final wasPresets = (state['presets_new'] as num?)?.toInt();
+    final nowPresets = (s['presets_new'] as num?)?.toInt() ?? 0;
+    if (wasPresets != null && nowPresets > wasPresets) {
+      onNewPresets?.call(nowPresets - wasPresets);
     }
     final wasNote = ((state['listen'] as Map?)?['note'] as Map?)?['seq'];
     final note = (s['listen'] as Map?)?['note'] as Map?;
@@ -397,6 +414,7 @@ Future<Map<String, Object?>> _run(
         FriendCap.nowPlaying,
         FriendCap.listenAlong,
         FriendCap.taste,
+        FriendCap.presets,
       ],
       householdKey: () => made.key,
       relay: () => made.relay,

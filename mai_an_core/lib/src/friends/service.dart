@@ -507,6 +507,7 @@ class FriendService {
   static const _final = {
     'not_allowed',
     'bad_card',
+    'bad_preset',
     'malformed',
     'too_large',
     'not_shared',
