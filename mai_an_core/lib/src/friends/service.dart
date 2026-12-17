@@ -281,6 +281,11 @@ class FriendService {
     if (r == null || !r.hasDevice(peer) || !await r.verify()) {
       throw const FriendProtocolError('bad_roster');
     }
+    // Verification yields to the event loop. Respect a window closed or
+    // replaced while the signature was being checked.
+    if (!addWindowOpen || token != _addToken) {
+      throw const FriendProtocolError('not_open');
+    }
     if (r.identity == store.identityPublic) {
       throw const FriendProtocolError('self');
     }
@@ -489,8 +494,9 @@ class FriendService {
 
   /// Tells every friend about a new roster (best effort; a later hello
   /// carries it too).
-  Future<void> pushRoster(Roster r) async {
+  Future<void> pushRoster(Roster r, {bool acceptedOnly = false}) async {
     for (final f in store.friends) {
+      if (acceptedOnly && !f.isFriend) continue;
       try {
         await send(
           f,

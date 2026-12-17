@@ -49,12 +49,17 @@ class FriendsRuntime {
     List<String> caps = const [],
     this.deliverEvery = const Duration(minutes: 5),
     this.log,
+    this.invitationsOnly = false,
   }) {
     service = FriendService(store, transport: _Forward(this), caps: caps);
     service.onChange = _changed;
   }
 
   final FriendStore store;
+
+  /// Invitation-only phones must not deliver a synced outbox or retry an
+  /// acceptance in the background. Other hosts retain upstream behaviour.
+  final bool invitationsOnly;
 
   /// This device's friend key (public): what goes on the roster.
   final String deviceKey;
@@ -134,10 +139,10 @@ class FriendsRuntime {
       if (_endpoint == null) return;
       if (_rosterToPush && store.roster != null) {
         _rosterToPush = false;
-        await service.pushRoster(store.roster!);
+        await service.pushRoster(store.roster!, acceptedOnly: invitationsOnly);
       }
       final due = store.nowMs - _lastDeliver >= deliverEvery.inMilliseconds;
-      if (deliverNow || due) {
+      if (!invitationsOnly && (deliverNow || due)) {
         _lastDeliver = store.nowMs;
         if (await service.deliver() > 0) _changed();
       }
@@ -292,16 +297,54 @@ class FriendsRuntime {
     _mustSign();
     await tick();
     if (store.roster == null) throw StateError('Not ready yet');
-    final f = await service.addFromInvite(inv);
-    await tick();
-    _changed();
-    return f;
+    if (invitationsOnly) {
+      if (inv.device == null || store.friend(inv.roster.identity) != null) {
+        throw const FriendProtocolError('duplicate');
+      }
+      final own = store.roster!;
+      if (own.identity != store.identityPublic ||
+          !own.hasDevice(deviceKey) ||
+          await store.identity(householdKey()) == null ||
+          !await own.verify()) {
+        throw const FriendProtocolError('bad_roster');
+      }
+    }
+    try {
+      return await service.addFromInvite(inv);
+    } finally {
+      // A failed first request removed the provisional record. Close the
+      // endpoint immediately and restore its gate even on refusal.
+      await tick();
+      _changed();
+    }
   }
 
   Future<void> accept(String identity) async {
     await tick();
-    await service.accept(identity);
-    await tick(deliverNow: true);
+    if (invitationsOnly) {
+      final f = store.friend(identity);
+      if (f == null || f.state != FriendState.pendingIn) {
+        throw const FriendProtocolError('not_asked');
+      }
+      final reply = await service.send(
+        f,
+        FriendMessage(
+          FriendType.addAccept,
+          id: store.newId(),
+          body: {'roster': store.roster!.toJson()},
+        ),
+      );
+      if (reply.type != FriendType.ok) {
+        throw const FriendProtocolError('refused');
+      }
+      final latest = store.friend(identity);
+      if (latest?.state == FriendState.pendingIn) {
+        store.putFriend(latest!.copyWith(state: FriendState.friend));
+      }
+    } else {
+      await service.accept(identity);
+      await tick(deliverNow: true);
+    }
     _changed();
   }
 

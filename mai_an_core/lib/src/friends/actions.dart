@@ -110,7 +110,8 @@ String friendErrorText(Object e) => switch (e) {
     "That isn't a Mai An friend invite",
   FriendProtocolError(reason: 'bad_roster') =>
     "That invite couldn't be checked",
-  FriendProtocolError(:final reason) => 'Refused: $reason',
+  FriendProtocolError(reason: 'duplicate') => 'Already listed in Friends.',
+  FriendProtocolError() => 'The other device refused this request.',
   FriendUnreachable() =>
     "Couldn't reach them. The device that showed the invite must be online.",
   StateError(:final message) => message,

@@ -41,7 +41,9 @@ class LoopEndpoint implements FriendEndpointPort {
     final to = net.up[key];
     if (to == null || to.handler == null) throw StateError('unreachable');
     if (!to.allow.contains(id) && !to.open) throw StateError('refused');
-    return to.handler!(id, body);
+    final reply = to.handler!(id, body);
+    net.onDispatch?.call();
+    return reply;
   }
 
   @override
@@ -53,6 +55,9 @@ class LoopEndpoint implements FriendEndpointPort {
 class LoopNet2 {
   final up = <String, LoopEndpoint>{};
   int starts = 0;
+
+  /// Runs once a request reached the far handler, before it answers.
+  void Function()? onDispatch;
 }
 
 class RtDev {
@@ -71,7 +76,11 @@ class RtHouse {
   final devs = <RtDev>[];
   int now = 1700000000000;
 
-  RtDev add(String devName, {DeviceRole role = DeviceRole.phone}) {
+  RtDev add(
+    String devName, {
+    DeviceRole role = DeviceRole.phone,
+    bool invitationsOnly = false,
+  }) {
     final dev = Dev(devName, seed: devName.codeUnitAt(0) + _r.nextInt(1000));
     final key = randomKey(_r);
     final store = FriendStore(
@@ -84,6 +93,7 @@ class RtHouse {
       deviceKey: key,
       role: role,
       householdKey: () => role == DeviceRole.server ? null : hk,
+      invitationsOnly: invitationsOnly,
       start: ({required allow, required open, required relayOnly}) async {
         net.starts++;
         return LoopEndpoint(net, key, relayOnly, {
@@ -241,5 +251,101 @@ void main() {
     expect(seen.name, 'Ben & co');
     expect(seen.grants.library, isTrue);
     expect(seen.grants.nowPlaying, isFalse);
+  });
+
+  group('invitation-only phone', () {
+    test('asks once; a second add of the same household is refused', () async {
+      final ap = a.add('a', invitationsOnly: true), bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      final link = await bp.rt.invite();
+      final f = await ap.rt.add(link);
+      expect(f.state, FriendState.pendingOut);
+      expect(bp.store.friends.single.state, FriendState.pendingIn);
+      await expectLater(
+        ap.rt.add(link),
+        throwsA(
+          isA<FriendProtocolError>().having((e) => e.reason, 'r', 'duplicate'),
+        ),
+      );
+      expect(ap.store.friends, hasLength(1));
+      await bp.rt.accept(bp.store.friends.single.identity);
+      expect(ap.store.friends.single.state, FriendState.friend);
+      // Default grants: song cards only.
+      final g = ap.store.friends.single.grants.toJson();
+      expect(g.entries.every((e) => e.value == (e.key == 'cards')), isTrue);
+    });
+
+    test('a refused or unreachable request leaves no friend behind', () async {
+      final ap = a.add('a', invitationsOnly: true), bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      await bp.rt.invite();
+      // An expired window: the endpoint still runs, the token is closed.
+      final expired = bp.rt.service
+          .openAddWindow(ttl: Duration.zero, device: bp.rt.deviceKey)
+          .toUri();
+      await expectLater(
+        ap.rt.add(expired),
+        throwsA(
+          isA<FriendProtocolError>().having((e) => e.reason, 'r', 'not_open'),
+        ),
+      );
+      expect(ap.store.friends, isEmpty);
+      expect(bp.store.friends, isEmpty);
+      expect(ap.rt.running, isFalse);
+
+      final link = await bp.rt.invite();
+      await bp.rt.closeInvite();
+      await expectLater(ap.rt.add(link), throwsA(isA<FriendUnreachable>()));
+      expect(ap.store.friends, isEmpty);
+      expect(ap.store.messages(outgoing: true), isEmpty);
+    });
+
+    test('accepting answers directly and is never queued to retry', () async {
+      final ap = a.add('a', invitationsOnly: true), bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      await bp.rt.add(await ap.rt.invite());
+      final asked = ap.store.friends.single;
+      expect(asked.state, FriendState.pendingIn);
+
+      // The inviter is offline: the accept fails visibly and stays pending.
+      final away = net.up.remove(bp.rt.deviceKey)!;
+      await expectLater(ap.rt.accept(asked.identity), throwsA(anything));
+      expect(ap.store.friends.single.state, FriendState.pendingIn);
+      expect(ap.store.messages(outgoing: true), isEmpty);
+      net.up[bp.rt.deviceKey] = away;
+      await ap.rt.tick(deliverNow: true);
+      expect(bp.store.friends.single.state, FriendState.pendingOut);
+
+      // An explicit second tap goes through.
+      await ap.rt.accept(asked.identity);
+      expect(ap.store.friends.single.state, FriendState.friend);
+      expect(bp.store.friends.single.state, FriendState.friend);
+      expect(ap.store.messages(outgoing: true), isEmpty);
+      await expectLater(
+        ap.rt.accept(asked.identity),
+        throwsA(isA<FriendProtocolError>()),
+      );
+    });
+
+    test('a window closed while the roster is checked refuses', () async {
+      final ap = a.add('a'), bp = b.add('b', invitationsOnly: true);
+      await a.settleAll();
+      await b.settleAll();
+      final link = await bp.rt.invite();
+      net.onDispatch = () {
+        net.onDispatch = null;
+        bp.rt.service.closeAddWindow();
+      };
+      await expectLater(
+        ap.rt.add(link),
+        throwsA(
+          isA<FriendProtocolError>().having((e) => e.reason, 'r', 'not_open'),
+        ),
+      );
+      expect(bp.store.friends, isEmpty);
+    });
   });
 }
