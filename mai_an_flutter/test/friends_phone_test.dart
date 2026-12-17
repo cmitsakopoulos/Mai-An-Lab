@@ -1,0 +1,118 @@
+// PLAN_FRIENDS F1: the phone's friends run on the library's database
+// isolate; this side keeps the friend key and the household key.
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/friends.dart' show FriendActionRefused;
+import 'package:mai_an_lab/core/config_file.dart';
+import 'package:mai_an_lab/core/db_worker.dart';
+import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/settings/config_controller.dart';
+import 'package:mai_an_lab/settings/friends_page.dart';
+import 'package:mai_an_lab/sync/friends_phone.dart';
+import 'package:mai_an_lab/sync/household_login_bridge.dart';
+import 'package:mai_an_lab/sync/p2p_link.dart';
+
+import 'support/p2p_test_library.dart';
+
+void main() {
+  test('a database job may wait, and its error comes back', () async {
+    final dir = Directory.systemTemp.createTempSync('db_async');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final w = await DbWorker.open('${dir.path}/x.db', readOnly: false);
+    addTearDown(w.close);
+    final v = await w.runAsync((db) async {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      return db.select('SELECT 41 + 1 AS v').first['v'] as int;
+    });
+    expect(v, 42);
+    await expectLater(
+      w.runAsync<int>((db) async => throw StateError('no')),
+      throwsA(isA<DbWorkerException>()),
+    );
+    // A plain job still runs after them.
+    expect(await w.run((db) => 7), 7);
+  });
+
+  group('PhoneFriends', () {
+    late Directory dir;
+    late LibraryRepository repo;
+    late Map<String, Object?> prefs;
+    late HouseholdLoginBridge logins;
+
+    setUp(() async {
+      dir = Directory.systemTemp.createTempSync('phone_friends');
+      repo = await LibraryRepository.open(
+        '${dir.path}/library.db',
+        writable: true,
+      );
+      prefs = {};
+      logins = HouseholdLoginBridge(
+        repository: () => repo,
+        settings: await ConfigController.load(
+          ConfigStore(dir.path, template: () async => ''),
+        ),
+        pref: (k) => prefs[k],
+        savePref: (k, v) async => prefs[k] = v,
+      );
+    });
+    tearDown(() async {
+      await repo.close();
+      dir.deleteSync(recursive: true);
+    });
+
+    PhoneFriends make({P2pLib? Function()? lib}) => PhoneFriends(
+      repository: () => repo,
+      logins: logins,
+      pref: (k) => prefs[k],
+      savePref: (k, v) async => prefs[k] = v,
+      lib: lib ?? () => P2pLib.open([p2pTestLibrary]),
+    );
+
+    test('no link library: the page says so', () async {
+      final f = make(lib: () => null);
+      await f.tick();
+      expect(f.state['available'], isFalse);
+    });
+
+    test(
+      'naming makes the household key; the secret stays in prefs',
+      () async {
+        final f = make();
+        await f.tick();
+        expect(f.state['available'], isNot(false));
+        expect(f.state['name'], isNull);
+        expect(f.state['can_sign'], isTrue);
+        expect(await logins.key(), isNull);
+        final secret = prefs[PhoneFriends.secretPref] as String;
+        expect(f.state.toString(), isNot(contains(secret)));
+
+        await f.act('name', {'name': '  The Mitsas '});
+        expect(await logins.key(), isNotNull);
+        expect(f.state['name'], 'The Mitsas');
+        expect(f.state['identity'], isA<String>());
+        expect(f.state['devices'], 1);
+        expect(f.state['running'], isFalse, reason: 'no friends, no invite');
+
+        await expectLater(
+          f.act('add', {'link': 'maian://friend?nonsense'}),
+          throwsA(isA<FriendActionRefused>()),
+        );
+        // The same friend key after a restart.
+        final again = make();
+        await again.tick();
+        expect(prefs[PhoneFriends.secretPref], secret);
+        await f.stop();
+      },
+      skip: p2pTestSkip(),
+    );
+  });
+
+  test('the QR code is drawn from maian_p2p\'s SVG', () async {
+    final lib = P2pLib.open([p2pTestLibrary]);
+    if (lib == null) return;
+    final svg = lib.qrSvg('maian://friend?v=1&t=abc');
+    expect(QrSvg(svg), isNotNull);
+    expect(RegExp(r'M(\d+) (\d+)h(\d+)').allMatches(svg), isNotEmpty);
+  }, skip: p2pTestSkip());
+}

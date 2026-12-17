@@ -72,6 +72,12 @@ class DbWorker {
     return done.future.then((value) => value as T);
   }
 
+  /// Runs [job], which may wait (a network call between its own reads and
+  /// writes): the answer goes back when its future completes. Other jobs
+  /// run while it waits, so each of its database steps must stand alone.
+  Future<T> runAsync<T>(Future<T> Function(Database db) job) =>
+      run<Object?>(job).then((value) => value as T);
+
   /// Stops accepting jobs, lets the ones already queued finish (a write
   /// submitted before close() still commits and still reports its result),
   /// then closes the connection. Completes when the isolate has exited.
@@ -140,8 +146,24 @@ class DbWorker {
         return;
       }
       final (id, job) = message as (int, Object? Function(Database));
+      void fail(Object e, StackTrace st) {
+        final text = e is SqliteException ? e.message : '$e';
+        out.send((id, false, (text, '$st')));
+      }
+
       try {
-        out.send((id, true, job(db)));
+        final r = job(db);
+        if (r is Future) {
+          r.then((v) {
+            try {
+              out.send((id, true, v));
+            } catch (e, st) {
+              fail(e, st);
+            }
+          }, onError: fail);
+        } else {
+          out.send((id, true, r));
+        }
       } catch (e, st) {
         // Covers both a failing query and a result that can't cross isolates.
         // SQLite's own message alone ("UNIQUE constraint failed: …"), as

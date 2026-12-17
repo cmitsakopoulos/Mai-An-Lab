@@ -64,11 +64,20 @@ pub struct Gate {
     pub any: bool,
     /// While pairing is open: where other keys' streams go.
     pub pairing: Option<SocketAddr>,
+    /// Keys always refused, even while pairing is open: friends' device
+    /// keys (Friends plan, section 5). Adding a friend never opens the
+    /// tunnel.
+    pub deny: HashSet<EndpointId>,
 }
 
 impl Gate {
     fn admits(&self, id: &EndpointId) -> bool {
-        self.any || self.allow.contains(id)
+        !self.deny.contains(id) && (self.any || self.allow.contains(id))
+    }
+
+    /// Whether `id` may reach the pairing socket.
+    fn may_pair(&self, id: &EndpointId) -> bool {
+        self.pairing.is_some() && !self.deny.contains(id)
     }
 }
 
@@ -335,7 +344,7 @@ async fn serve(endpoint: Endpoint, target: SocketAddr, s: Arc<Shared>) {
             let peer = conn.remote_id();
             let (admitted, pairing) = {
                 let g = s.gate.lock().unwrap();
-                (g.admits(&peer), g.pairing.is_some())
+                (g.admits(&peer), g.may_pair(&peer))
             };
             if !admitted && !pairing {
                 s.error(format!("refused unpaired key {}", peer.fmt_short()));
@@ -360,7 +369,7 @@ async fn serve(endpoint: Endpoint, target: SocketAddr, s: Arc<Shared>) {
                     Ok((send, mut recv)) => {
                         let (admitted, pairing) = {
                             let g = s.gate.lock().unwrap();
-                            (g.admits(&peer), g.pairing)
+                            (g.admits(&peer), if g.may_pair(&peer) { g.pairing } else { None })
                         };
                         if admitted {
                             current(&s, &conn);
@@ -459,4 +468,25 @@ async fn pipe(tcp: TcpStream, mut send: SendStream, mut recv: RecvStream, s: &Ar
     s.bytes_up.fetch_add(u, Ordering::Relaxed);
     s.bytes_down.fetch_add(d, Ordering::Relaxed);
     s.streams_open.fetch_sub(1, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn denied_keys_never_pair_or_pass() {
+        let friend = SecretKey::generate().public();
+        let other = SecretKey::generate().public();
+        let g = Gate {
+            allow: [friend].into_iter().collect(),
+            any: true,
+            pairing: Some("127.0.0.1:9".parse().unwrap()),
+            deny: [friend].into_iter().collect(),
+        };
+        assert!(!g.admits(&friend));
+        assert!(!g.may_pair(&friend));
+        assert!(g.admits(&other));
+        assert!(g.may_pair(&other));
+    }
 }

@@ -227,6 +227,13 @@ class LibraryRepository {
   }
 
   // The library scan's reads and writes (scan_writes.dart).
+  /// Friends (PLAN_FRIENDS F1) run beside the catalogue on its isolate:
+  /// [job] may wait on the network between its own reads and writes.
+  Future<T> friends<T>(Future<T> Function(Database db) job) {
+    if (!writable) throw StateError('library opened read-only');
+    return _db.runAsync(job);
+  }
+
   Future<Map<String, double?>> pathMtimeMap() => _db.run(pathMtimeMapJob);
   Future<Map<String, String>> artistAliases() => _db.run(artistAliasesJob);
 

@@ -14,12 +14,38 @@ import 'p2p_link.dart';
 /// maian_p2p's (rqrr): no Google Play services, no ML Kit. Android asks for
 /// the camera permission here, the first time, and only here.
 class QrScanPage extends StatefulWidget {
-  const QrScanPage({super.key, required this.lib});
+  const QrScanPage({
+    super.key,
+    required this.lib,
+    this.accept = P2pPairCode.parse,
+    this.notThis = "That QR code isn't a Mai An pairing code.",
+    this.title = "Scan your computer's code",
+  });
   final P2pLib lib;
+
+  /// What a scanned text means, or null when it isn't the code wanted.
+  final Object? Function(String text) accept;
+
+  /// Shown when a QR code isn't the one wanted.
+  final String notThis;
+  final String title;
 
   static Future<P2pPairCode?> open(BuildContext context, P2pLib lib) =>
       Navigator.of(context).push<P2pPairCode>(
         MaterialPageRoute(builder: (_) => QrScanPage(lib: lib)),
+      );
+
+  /// Reads a friend's invite (PLAN_FRIENDS F1): pops with its link.
+  static Future<String?> friendInvite(BuildContext context, P2pLib lib) =>
+      Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          builder: (_) => QrScanPage(
+            lib: lib,
+            accept: (t) => t.startsWith('maian://friend?') ? t : null,
+            notThis: "That QR code isn't a Mai An friend invite.",
+            title: "Scan your friend's invite",
+          ),
+        ),
       );
 
   @override
@@ -65,7 +91,7 @@ class _QrScanPageState extends State<QrScanPage> {
       if (!mounted) return;
       setState(
         () => _error = e.code.contains('Denied') || e.code.contains('ermission')
-            ? 'Mai An needs the camera to read the code on your computer. '
+            ? 'Mai An needs the camera to read the QR code. '
                   'Allow it in Settings, then try again.'
             : "The camera didn't start: ${e.description ?? e.code}",
       );
@@ -88,9 +114,9 @@ class _QrScanPageState extends State<QrScanPage> {
 
   void _onText(String? text) {
     if (text == null || _done || !mounted) return;
-    final code = P2pPairCode.parse(text);
+    final code = widget.accept(text);
     if (code == null) {
-      setState(() => _hint = "That QR code isn't a Mai An pairing code.");
+      setState(() => _hint = widget.notThis);
       return;
     }
     _done = true;
@@ -156,7 +182,7 @@ class _QrScanPageState extends State<QrScanPage> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
-        title: const Text("Scan your computer's code"),
+        title: Text(widget.title),
       ),
       body: Column(
         children: [

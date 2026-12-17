@@ -1,0 +1,649 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:cryptography/cryptography.dart';
+import 'package:cryptography/dart.dart';
+
+import '../../household_logins.dart' show HouseholdKey;
+import '../catalogue.dart';
+import '../roles.dart';
+import 'cells.dart';
+import 'identity.dart';
+import 'roster.dart';
+
+/// The cells friend data lives in (Friends plan, section 6). All are
+/// household-only: synced between the household's devices, never sent over
+/// the friend link.
+abstract final class FriendEntity {
+  /// key `self`: the identity key, sealed under the household key.
+  static const identity = 'friend_identity';
+
+  /// key `self`: this household's latest signed roster.
+  static const roster = 'friend_roster';
+
+  /// key = device uid: that device's device friend key, role and relay.
+  static const device = 'friend_device';
+
+  /// key = friend identity: one friend (or a pending request).
+  static const friend = 'friend';
+
+  /// key `out:<id>` or `in:<friend>:<id>`: inbox and outbox.
+  static const message = 'friend_message';
+
+  /// key `<playlist uid>|<friend identity>`: a playlist shared with a friend.
+  static const share = 'friend_share';
+
+  /// key `self`: household-wide friend settings (Relay only).
+  static const settings = 'friend_settings';
+
+  static const all = [
+    identity,
+    roster,
+    device,
+    friend,
+    message,
+    share,
+    settings,
+  ];
+}
+
+/// Held per friend: past these, new messages are refused (section 5).
+const kFriendOutboxCap = 500;
+const kFriendInboxCap = 1000;
+
+enum FriendState {
+  /// They asked; we haven't accepted.
+  pendingIn,
+
+  /// We asked; they haven't accepted.
+  pendingOut,
+  friend;
+
+  static FriendState parse(Object? v) => switch (v) {
+    'pending_in' => pendingIn,
+    'pending_out' => pendingOut,
+    _ => friend,
+  };
+
+  String get wire => switch (this) {
+    pendingIn => 'pending_in',
+    pendingOut => 'pending_out',
+    friend => 'friend',
+  };
+}
+
+/// What a friend may see and do (Q1, Q10). Everything off by default but
+/// song cards; playlists are granted one by one ([FriendStore.share]).
+class FriendGrants {
+  const FriendGrants({
+    this.cards = true,
+    this.library = false,
+    this.nowPlaying = false,
+    this.listenAlong = false,
+  });
+
+  /// They may send song cards.
+  final bool cards;
+
+  /// They may see the whole list of songs (opt-in, Q1).
+  final bool library;
+
+  /// They see what's playing here.
+  final bool nowPlaying;
+
+  /// They may lead a listen-along here (and see the timing).
+  final bool listenAlong;
+
+  FriendGrants copyWith({
+    bool? cards,
+    bool? library,
+    bool? nowPlaying,
+    bool? listenAlong,
+  }) => FriendGrants(
+    cards: cards ?? this.cards,
+    library: library ?? this.library,
+    nowPlaying: nowPlaying ?? this.nowPlaying,
+    listenAlong: listenAlong ?? this.listenAlong,
+  );
+
+  Map<String, Object?> toJson() => {
+    'cards': cards,
+    'library': library,
+    'now_playing': nowPlaying,
+    'listen_along': listenAlong,
+  };
+
+  static FriendGrants fromJson(Object? v) {
+    if (v is! Map) return const FriendGrants();
+    return FriendGrants(
+      cards: v['cards'] != false,
+      library: v['library'] == true,
+      nowPlaying: v['now_playing'] == true,
+      listenAlong: v['listen_along'] == true,
+    );
+  }
+}
+
+/// One friend household as this household keeps it.
+class FriendRecord {
+  const FriendRecord({
+    required this.identity,
+    required this.name,
+    required this.roster,
+    this.state = FriendState.friend,
+    this.grants = const FriendGrants(),
+    this.addedAt = 0,
+    this.caps = const [],
+    this.lastSeen,
+  });
+
+  final String identity;
+
+  /// The name shown here (starts as theirs, may be renamed here).
+  final String name;
+  final Roster roster;
+  final FriendState state;
+  final FriendGrants grants;
+  final int addedAt;
+
+  /// What their side said it can do in its last hello.
+  final List<String> caps;
+  final int? lastSeen;
+
+  bool get isFriend => state == FriendState.friend;
+
+  FriendRecord copyWith({
+    String? name,
+    Roster? roster,
+    FriendState? state,
+    FriendGrants? grants,
+    List<String>? caps,
+    int? lastSeen,
+    String? identity,
+  }) => FriendRecord(
+    identity: identity ?? this.identity,
+    name: name ?? this.name,
+    roster: roster ?? this.roster,
+    state: state ?? this.state,
+    grants: grants ?? this.grants,
+    addedAt: addedAt,
+    caps: caps ?? this.caps,
+    lastSeen: lastSeen ?? this.lastSeen,
+  );
+
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'roster': roster.toJson(),
+    'state': state.wire,
+    'grants': grants.toJson(),
+    'added_at': addedAt,
+    if (caps.isNotEmpty) 'caps': caps,
+    if (lastSeen != null) 'last_seen': lastSeen,
+  };
+
+  static FriendRecord? fromJson(String identity, Map<String, Object?> m) {
+    final roster = Roster.fromJson(m['roster']);
+    if (roster == null || roster.identity != identity) return null;
+    return FriendRecord(
+      identity: identity,
+      name: m['name'] is String ? m['name'] as String : roster.name,
+      roster: roster,
+      state: FriendState.parse(m['state']),
+      grants: FriendGrants.fromJson(m['grants']),
+      addedAt: (m['added_at'] as num?)?.toInt() ?? 0,
+      caps: [
+        if (m['caps'] case final List l)
+          for (final c in l)
+            if (c is String) c,
+      ],
+      lastSeen: (m['last_seen'] as num?)?.toInt(),
+    );
+  }
+}
+
+/// One message in the inbox or outbox.
+class FriendMessageRecord {
+  const FriendMessageRecord({
+    required this.key,
+    required this.friend,
+    required this.outgoing,
+    required this.type,
+    required this.id,
+    required this.body,
+    required this.at,
+    this.deliveredAt,
+    this.read = false,
+    this.tries = 0,
+  });
+
+  /// Its cell key.
+  final String key;
+  final String friend;
+  final bool outgoing;
+  final String type;
+  final String id;
+  final Map<String, Object?> body;
+
+  /// Created (outgoing) or received (incoming), ms.
+  final int at;
+  final int? deliveredAt;
+  final bool read;
+  final int tries;
+
+  bool get delivered => deliveredAt != null;
+
+  Map<String, Object?> toJson() => {
+    'friend': friend,
+    'dir': outgoing ? 'out' : 'in',
+    'type': type,
+    'id': id,
+    'body': body,
+    'at': at,
+    if (deliveredAt != null) 'delivered_at': deliveredAt,
+    if (read) 'read': true,
+    if (tries > 0) 'tries': tries,
+  };
+
+  static FriendMessageRecord? fromJson(String key, Map<String, Object?> m) {
+    if (m['friend'] is! String || m['type'] is! String || m['id'] is! String) {
+      return null;
+    }
+    return FriendMessageRecord(
+      key: key,
+      friend: m['friend'] as String,
+      outgoing: m['dir'] == 'out',
+      type: m['type'] as String,
+      id: m['id'] as String,
+      body: m['body'] is Map
+          ? (m['body'] as Map).cast<String, Object?>()
+          : const {},
+      at: (m['at'] as num?)?.toInt() ?? 0,
+      deliveredAt: (m['delivered_at'] as num?)?.toInt(),
+      read: m['read'] == true,
+      tries: (m['tries'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// A playlist shared with a friend (F3).
+class FriendShare {
+  const FriendShare({
+    required this.playlist,
+    required this.friend,
+    this.editable = false,
+    this.since = 0,
+  });
+  final String playlist;
+  final String friend;
+  final bool editable;
+  final int since;
+}
+
+final _aes = DartAesGcm.with256bits();
+
+/// The household's friend data in [catalogue]'s sync log.
+class FriendStore {
+  FriendStore(this.catalogue, {DateTime Function()? now, Random? random})
+    : cells = FriendCells(catalogue),
+      _now = now ?? DateTime.now,
+      _random = random ?? Random.secure();
+
+  final Catalogue catalogue;
+  final FriendCells cells;
+  final DateTime Function() _now;
+  final Random _random;
+
+  int get nowMs => _now().millisecondsSinceEpoch;
+  DateTime nowAsDate() => _now();
+  String get deviceUid => cells.deviceUid;
+
+  String newId() => hex(List<int>.generate(12, (_) => _random.nextInt(256)));
+
+  // ── Identity ──
+
+  /// The identity sealed in the cell, when [key] opens it. A server (no
+  /// household key) always gets null.
+  Future<FriendIdentity?> identity(HouseholdKey? key) async {
+    final m = cells.read(FriendEntity.identity, 'self');
+    if (key == null || m == null || m['k'] != key.id || m['b'] is! String) {
+      return null;
+    }
+    try {
+      final box = SecretBox.fromConcatenation(
+        base64Url.decode(m['b'] as String),
+        nonceLength: _aes.nonceLength,
+        macLength: _aes.macAlgorithm.macLength,
+      );
+      final plain = _aes.decryptSync(
+        box,
+        secretKeyData: SecretKeyData(key.bytes),
+        aad: utf8.encode(FriendEntity.identity),
+      );
+      return FriendIdentity.decodeSecret(utf8.decode(plain));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Whether an identity cell exists, readable here or not.
+  bool get hasIdentity => cells.read(FriendEntity.identity, 'self') != null;
+
+  void _writeIdentity(FriendIdentity id, HouseholdKey key) {
+    final sealed = _aes
+        .encryptSync(
+          utf8.encode(id.encodeSecret()),
+          secretKeyData: SecretKeyData(key.bytes),
+          aad: utf8.encode(FriendEntity.identity),
+        )
+        .concatenation();
+    cells.write(FriendEntity.identity, 'self', {
+      'k': key.id,
+      'b': base64Url.encode(sealed),
+      'pub': id.publicHex,
+    });
+  }
+
+  /// The identity, made on first use. Null when one exists that [key]
+  /// can't open yet (sealed under a key this device hasn't got).
+  Future<FriendIdentity?> ensureIdentity(HouseholdKey key) async {
+    final held = await identity(key);
+    if (held != null) return held;
+    if (hasIdentity) return null;
+    final id = await FriendIdentity.generate(now: _now(), random: _random);
+    _writeIdentity(id, key);
+    return id;
+  }
+
+  /// Seals the identity again under [to] ([from] is being given up for the
+  /// household's older key, like [HouseholdLogins.reseal]).
+  Future<bool> reseal(HouseholdKey from, HouseholdKey to) async {
+    if (from.id == to.id) return false;
+    final id = await identity(from);
+    if (id == null) return false;
+    _writeIdentity(id, to);
+    return true;
+  }
+
+  /// The identity's public key, readable on every device (the server too).
+  String? get identityPublic {
+    final p = cells.read(FriendEntity.identity, 'self')?['pub'];
+    return isKeyHex(p) ? p as String : null;
+  }
+
+  // ── Devices and roster ──
+
+  /// Says this household's device [uid] runs a friend endpoint with [key].
+  bool registerDevice(
+    String uid, {
+    required String key,
+    required DeviceRole role,
+    String? relay,
+  }) {
+    if (!isKeyHex(key)) throw ArgumentError.value(key, 'key');
+    return cells.write(
+      FriendEntity.device,
+      uid,
+      RosterDevice(key: key, role: role, relay: relay).toJson(),
+    );
+  }
+
+  /// Takes device [uid] off the roster (unpaired or removed).
+  bool removeDevice(String uid) => cells.write(FriendEntity.device, uid, null);
+
+  /// The household device ids with a roster entry.
+  List<String> get deviceUids => [
+    for (final e in cells.all(FriendEntity.device).entries)
+      if (e.value.isNotEmpty) e.key,
+  ];
+
+  List<RosterDevice> get devices => [
+    for (final v in cells.all(FriendEntity.device).values)
+      ?RosterDevice.fromJson(v),
+  ];
+
+  /// This household's own latest roster.
+  Roster? get roster =>
+      Roster.fromJson(cells.read(FriendEntity.roster, 'self')?['roster']);
+
+  /// Signs a new roster when the devices or [name] changed, or the held one
+  /// isn't [id]'s. Returns the new roster (to push to friends) or null.
+  Future<Roster?> refreshRoster(FriendIdentity id, String name) async {
+    final held = roster;
+    final devs = devices;
+    if (held != null &&
+        held.identity == id.publicHex &&
+        held.sameContent(name, devs)) {
+      return null;
+    }
+    final version = max(
+      (held?.identity == id.publicHex ? held!.version : 0) + 1,
+      nowMs,
+    );
+    final r = await Roster.sign(
+      id,
+      name: name,
+      version: version,
+      devices: devs,
+      now: _now(),
+    );
+    cells.write(FriendEntity.roster, 'self', {'roster': r.toJson()});
+    return r;
+  }
+
+  /// Rotates the identity key: a new key, a roster signed by it, and a
+  /// statement signed by both for friends. Returns the statement to push.
+  Future<IdentityRotation?> rotate(HouseholdKey key, String name) async {
+    final old = await identity(key);
+    if (old == null) return null;
+    final fresh = await FriendIdentity.generate(now: _now(), random: _random);
+    final r = await Roster.sign(
+      fresh,
+      name: name,
+      version: max((roster?.version ?? 0) + 1, nowMs),
+      devices: devices,
+      now: _now(),
+    );
+    final stmt = await IdentityRotation.make(old, fresh, r);
+    _writeIdentity(fresh, key);
+    cells.write(FriendEntity.roster, 'self', {'roster': r.toJson()});
+    return stmt;
+  }
+
+  // ── Settings ──
+
+  /// Keep every friend connection on the relay, so friends never learn
+  /// this household's addresses (Q10: on by default). iroh can't keep one
+  /// friend on the relay and another direct from the same endpoint, so
+  /// this is the household's setting, not each friend's.
+  bool get relayOnly =>
+      cells.read(FriendEntity.settings, 'self')?['relay_only'] != false;
+
+  set relayOnly(bool on) => cells.write(FriendEntity.settings, 'self', {
+    ...?cells.read(FriendEntity.settings, 'self'),
+    'relay_only': on,
+  });
+
+  /// What friends see this household called; null until someone names it
+  /// (the Friends page asks before the first invite).
+  String? get householdName {
+    final n = cells.read(FriendEntity.settings, 'name')?['name'];
+    return n is String && n.trim().isNotEmpty ? n : null;
+  }
+
+  set householdName(String? name) {
+    final n = name?.trim() ?? '';
+    cells.write(
+      FriendEntity.settings,
+      'name',
+      n.isEmpty ? null : {'name': n.length > 80 ? n.substring(0, 80) : n},
+    );
+  }
+
+  /// A device left the roster and may still know the identity key: the
+  /// Friends page offers rotating it until done or dismissed.
+  bool get rotateSuggested =>
+      cells.read(FriendEntity.settings, 'rotate')?['suggested'] == true;
+
+  set rotateSuggested(bool on) => cells.write(
+    FriendEntity.settings,
+    'rotate',
+    on ? {'suggested': true} : null,
+  );
+
+  // ── Friends ──
+
+  List<FriendRecord> get friends => [
+    for (final e in cells.all(FriendEntity.friend).entries)
+      ?FriendRecord.fromJson(e.key, e.value),
+  ];
+
+  FriendRecord? friend(String identity) {
+    final m = cells.read(FriendEntity.friend, identity);
+    return m == null ? null : FriendRecord.fromJson(identity, m);
+  }
+
+  /// The friend (or pending one) whose roster lists device key [key].
+  FriendRecord? friendByDevice(String key) {
+    for (final f in friends) {
+      if (f.roster.hasDevice(key)) return f;
+    }
+    return null;
+  }
+
+  void putFriend(FriendRecord f) =>
+      cells.write(FriendEntity.friend, f.identity, f.toJson());
+
+  /// Removes a friend: their record, every message and share, on every
+  /// device of the household (the removal syncs like any delete).
+  void removeFriend(String identity) {
+    cells.write(FriendEntity.friend, identity, null);
+    for (final m in messages(friend: identity)) {
+      cells.write(FriendEntity.message, m.key, null);
+    }
+    for (final s in shares(friend: identity)) {
+      cells.write(FriendEntity.share, '${s.playlist}|${s.friend}', null);
+    }
+  }
+
+  /// The device keys the friend endpoint lets in: every device of every
+  /// friend's (and pending friend's) roster.
+  Set<String> get allowedKeys => {
+    for (final f in friends)
+      for (final d in f.roster.devices) d.key,
+  };
+
+  // ── Messages ──
+
+  List<FriendMessageRecord> messages({String? friend, bool? outgoing}) {
+    final out = <FriendMessageRecord>[];
+    for (final e in cells.all(FriendEntity.message).entries) {
+      final m = FriendMessageRecord.fromJson(e.key, e.value);
+      if (m == null) continue;
+      if (friend != null && m.friend != friend) continue;
+      if (outgoing != null && m.outgoing != outgoing) continue;
+      out.add(m);
+    }
+    out.sort((a, b) => b.at.compareTo(a.at));
+    return out;
+  }
+
+  /// Queues a message for [friend]. Throws [StateError] past the cap.
+  FriendMessageRecord queue(
+    String friend,
+    String type,
+    Map<String, Object?> body,
+  ) {
+    final pending = messages(
+      friend: friend,
+      outgoing: true,
+    ).where((m) => !m.delivered).length;
+    if (pending >= kFriendOutboxCap) {
+      throw StateError('Too many messages waiting for this friend');
+    }
+    final id = newId();
+    final rec = FriendMessageRecord(
+      key: 'out:$id',
+      friend: friend,
+      outgoing: true,
+      type: type,
+      id: id,
+      body: body,
+      at: nowMs,
+    );
+    cells.write(FriendEntity.message, rec.key, rec.toJson());
+    return rec;
+  }
+
+  void markDelivered(FriendMessageRecord m) => cells.write(
+    FriendEntity.message,
+    m.key,
+    {...m.toJson(), 'delivered_at': nowMs},
+  );
+
+  void markTried(FriendMessageRecord m) => cells.write(
+    FriendEntity.message,
+    m.key,
+    {...m.toJson(), 'tries': m.tries + 1},
+  );
+
+  /// Keeps a message from [friend]. Returns false for a repeat (same id)
+  /// or past the inbox cap.
+  bool receive(
+    String friend,
+    String type,
+    String id,
+    Map<String, Object?> body,
+  ) {
+    final key = 'in:$friend:$id';
+    if (cells.clockOf(FriendEntity.message, key) != null) return false;
+    if (messages(friend: friend, outgoing: false).length >= kFriendInboxCap) {
+      return false;
+    }
+    cells.write(
+      FriendEntity.message,
+      key,
+      FriendMessageRecord(
+        key: key,
+        friend: friend,
+        outgoing: false,
+        type: type,
+        id: id,
+        body: body,
+        at: nowMs,
+      ).toJson(),
+    );
+    return true;
+  }
+
+  void markRead(FriendMessageRecord m) =>
+      cells.write(FriendEntity.message, m.key, {...m.toJson(), 'read': true});
+
+  void deleteMessage(FriendMessageRecord m) =>
+      cells.write(FriendEntity.message, m.key, null);
+
+  // ── Shares ──
+
+  List<FriendShare> shares({String? friend, String? playlist}) => [
+    for (final e in cells.all(FriendEntity.share).entries)
+      if (e.key.split('|') case [final p, final f]
+          when (friend == null || f == friend) &&
+              (playlist == null || p == playlist))
+        FriendShare(
+          playlist: p,
+          friend: f,
+          editable: e.value['editable'] == true,
+          since: (e.value['since'] as num?)?.toInt() ?? 0,
+        ),
+  ];
+
+  void share(String playlist, String friend, {bool editable = false}) {
+    final held = cells.read(FriendEntity.share, '$playlist|$friend');
+    cells.write(FriendEntity.share, '$playlist|$friend', {
+      'editable': editable,
+      'since': (held?['since'] as num?)?.toInt() ?? nowMs,
+    });
+  }
+
+  void unshare(String playlist, String friend) =>
+      cells.write(FriendEntity.share, '$playlist|$friend', null);
+}
