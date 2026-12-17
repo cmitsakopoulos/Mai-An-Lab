@@ -285,12 +285,14 @@ function syncLensBar(slot) {
   }
 }
 
-const LEGEND = [['cable', 'Cable'], ['lan', 'Wi-Fi'], ['direct', 'Direct'], ['relay', 'Relay'], ['asleep', 'Asleep'], ['none', 'Not reached']];
+// [look, path, label]: the swatch wears the same classes as a real edge.
+const LEGEND = [['cable', 'cable', 'Cable'], ['wifi', 'lan', 'Wi-Fi'], ['ethernet', 'lan', 'Same network'], ['internet', 'direct', 'Internet'], ['relay', 'relay', 'Relay'], ['asleep', 'asleep', 'Asleep'], ['', 'none', 'Not reached']];
 
 function legend() {
-  return el('div', {class: 'ng-legend'}, LEGEND.map(([p, label]) => {
-    const s = sv('svg', {viewBox: '0 0 26 8', width: '26', height: '8', class: 'ng-edge p-' + p});
-    s.append(sv('path', {class: 'ng-line', d: 'M1 4H25'}));
+  return el('div', {class: 'ng-legend'}, LEGEND.map(([look, p, label]) => {
+    const s = sv('svg', {viewBox: '0 0 26 10', width: '26', height: '10', class: 'ng-edge p-' + p + (look ? ' l-' + look : '')});
+    if (look === 'cable') s.append(sv('path', {class: 'ng-cord', d: 'M3 5H23', style: 'stroke-width:6'}));
+    s.append(sv('path', {class: 'ng-line', d: 'M1 5H25'}));
     return el('span', {}, s, label);
   }));
 }

@@ -1140,6 +1140,42 @@ svg.ng[data-lens="activity"] .ng-edge:not(.moving) .ng-elabel{display:none}
 @keyframes ng-orbit{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 @keyframes ng-ping{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.8);opacity:0}}
 @media (prefers-reduced-motion:reduce){.ng-flow,.ng-flow-glow{animation:none;stroke-dasharray:none;stroke-width:1.5;opacity:.7}.ng-aura,.ng-sel-ring,.ng-relay-pulse{animation:none}.ng-node,.ng-dot{transition:none}}
+/* Edge looks (PLAN_5.3_HUB_POLISH): what the link is, drawn as a thing */
+.ng-under,.ng-over{pointer-events:none}
+.ng-cord{fill:none;stroke:color-mix(in srgb,var(--ok) 30%,var(--card3));stroke-width:9;stroke-linecap:round}
+.l-cable .ng-line{stroke:var(--ok);stroke-width:3}
+.l-cable .ng-flows{display:none}
+.ng-plug rect{fill:var(--card3);stroke:var(--line2);stroke-width:1.2;transform-box:fill-box;transform-origin:center}
+.ng-plug path{fill:none;stroke:var(--mute);stroke-width:1.2;stroke-linecap:round}
+.l-cable .ng-plug rect{stroke:color-mix(in srgb,var(--ok) 70%,transparent)}
+.ng-spark{fill:#fff8d6;filter:drop-shadow(0 0 3px var(--ok)) drop-shadow(0 0 6px color-mix(in srgb,var(--ok) 60%,transparent))}
+.ng-spark.idle{opacity:.7}
+.l-wifi .ng-line{stroke:var(--ok);stroke-width:1.6;stroke-dasharray:1 5;opacity:.75}
+.ng-arc{fill:none;stroke:var(--ok);stroke-width:1.6;stroke-linecap:round;opacity:.8}
+.l-ethernet .ng-line{stroke:var(--ok);stroke-width:2.4}
+.ng-pulse{fill:var(--ok);filter:drop-shadow(0 0 4px var(--ok))}
+.l-internet .ng-line{stroke:var(--blue);stroke-width:2;stroke-dasharray:7 5}
+.ng-packet{fill:var(--blue);opacity:.9}
+.ng-packet.relay{fill:var(--violet)}
+.l-relay .ng-line{stroke:var(--violet)}
+.l-asleep .ng-line{animation:ng-doze 4.2s ease-in-out infinite}
+.l-cut .ng-line,.l-lost .ng-line{opacity:0}
+.ng-half{fill:none;stroke:var(--line2);stroke-width:1.4;stroke-linecap:round;stroke-dasharray:3 4}
+.ng-cord.ng-half{stroke:color-mix(in srgb,var(--mute) 35%,var(--card3));stroke-width:6;stroke-dasharray:none}
+.l-cut .ng-plug rect{fill:var(--card2);stroke:var(--line2)}
+.ng-fray{fill:none;stroke:var(--warn);stroke-width:1.2;stroke-linecap:round;opacity:.7}
+.l-cut .ng-elabel,.l-lost .ng-elabel{fill:var(--warn)}
+.ng-edge.moving.l-wifi .ng-line,.ng-edge.moving.l-internet .ng-line{opacity:1}
+svg.ng[data-lens="music"] .ng-over,svg.ng[data-lens="sync"] .ng-over{opacity:.35}
+svg.ng[data-lens="activity"] .ng-edge:not(.moving) .ng-over{display:none}
+/* Cues: one-shot, played by the page from core's cue list */
+.ng-cue-draw{fill:none;stroke:#fff;stroke-width:4;stroke-linecap:round;stroke-dasharray:100 100;filter:drop-shadow(0 0 5px var(--ok));pointer-events:none}
+.ng-cue-sweep{fill:none;stroke:color-mix(in srgb,#fff 80%,var(--ok));stroke-width:5;stroke-linecap:round;stroke-dasharray:18 118;opacity:.9;pointer-events:none}
+.ng-cue-ripple{fill:none;stroke:var(--teal);stroke-width:2;transform-origin:0 0;pointer-events:none}
+.ng-burst path{stroke:#ffd56b;stroke-width:1.6;stroke-linecap:round}
+.ng-burst{pointer-events:none}
+@keyframes ng-doze{0%,100%{opacity:.3}50%{opacity:.65}}
+@media (prefers-reduced-motion:reduce){.ng-spark,.ng-arc,.ng-pulse,.ng-packet{display:none}.l-asleep .ng-line{animation:none}}
 
 /* Docked node / edge inspector */
 .net-ins{display:flex;flex-direction:column;gap:12px;min-width:0;padding:16px}
