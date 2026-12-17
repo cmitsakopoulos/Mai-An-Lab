@@ -329,6 +329,48 @@ void main() {
     expect(wire.calls.last, 'soulseekEngineConnect');
   });
 
+  test(
+    'an old Direct engine cannot silently drop a reviewed track digest',
+    () async {
+      final part = {
+        'part': 0,
+        'parts': 1,
+        'root': '/s',
+        'files': [
+          {
+            'virtualPath': r'@@maian\A\x.wav',
+            'path': '/s/A/x.wav',
+            'size': 1,
+            'sha256': 'a' * 64,
+          },
+        ],
+      };
+      wire.callReplies['storageAccess'] = '{"granted":true}';
+      wire.callReplies['setReviewedShares'] =
+          '{"error":"Unknown call: setReviewedShares."}';
+      await expectLater(
+        engine.connect(
+          username: 'me',
+          password: 'secret',
+          listenPort: 50300,
+          networkId: '100',
+          setup: EngineSetup(shareParts: [part]),
+        ),
+        throwsA(isA<SoulseekEngineException>()),
+      );
+      expect(wire.calls, isNot(contains('soulseekEngineConnect')));
+      expect(wire.engineCalls.single, ('setReviewedShares', jsonEncode(part)));
+      // Live publication uses the same check. Dynamic Android/folder entries
+      // and withdrawal still work with the existing engine method.
+      await expectLater(
+        engine.call('setShares', part),
+        throwsA(isA<SoulseekEngineException>()),
+      );
+      await engine.call('setShares', {...part, 'files': []});
+      expect(wire.engineCalls.last.$1, 'setShares');
+    },
+  );
+
   test('setup: no read access yet: Android asks, nothing logs in', () async {
     final part = {
       'part': 0,

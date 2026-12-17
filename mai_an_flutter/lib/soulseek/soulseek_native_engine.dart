@@ -281,8 +281,16 @@ class NativeSoulseekEngine implements SoulseekEngine, DirectSearchEngine {
           'Too much to send to the Soulseek engine at once.',
         );
       }
+      // An older Direct framework ignores extra fields on setShares.
+      // Require a method it will reject for a part carrying reviewed files.
+      final reviewed =
+          method == 'setShares' &&
+          args['files'] is List &&
+          (args['files'] as List).any(
+            (f) => f is Map && f.containsKey('sha256'),
+          );
       reply = await wire.call('soulseekEngineCall', {
-        'method': method,
+        'method': reviewed ? 'setReviewedShares' : method,
         'args': json,
       });
     }

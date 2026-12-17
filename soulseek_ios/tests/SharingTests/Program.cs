@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using MaiAn.SoulseekEngine;
@@ -83,27 +84,27 @@ async Task<List<(string Name, long Size)>> BrowseNames()
     var r = await remote.BrowseAsync(user, cancellationToken: ct);
     return r.Directories.SelectMany(d => d.Files.Select(f => ($"{d.Name}\\{f.Filename}", f.Size))).OrderBy(x => x.Item1).ToList();
 }
-async Task<byte[]> Fetch(string path, Stream? sink = null)
+async Task<byte[]> Fetch(string path, Stream? sink = null, long offset = 0)
 {
     var output = sink ?? new MemoryStream();
-    await remote.DownloadAsync(user, V(path), () => Task.FromResult(output), size: new FileInfo(path).Length,
+    await remote.DownloadAsync(user, V(path), () => Task.FromResult(output), size: new FileInfo(path).Length, startOffset: offset,
         options: new TransferOptions(disposeOutputStreamOnCompletion: false), cancellationToken: ct);
     return ((MemoryStream)output).ToArray();
 }
 async Task<bool> Refused(string virtualPath, long size)
 {
+    using var output = new MemoryStream();
     try
     {
-        using var output = new MemoryStream();
         using var quick = CancellationTokenSource.CreateLinkedTokenSource(ct);
         quick.CancelAfter(TimeSpan.FromSeconds(15));
         await remote.DownloadAsync(user, virtualPath, () => Task.FromResult<Stream>(output), size: size,
             options: new TransferOptions(disposeOutputStreamOnCompletion: false), cancellationToken: quick.Token);
         return false;
     }
-    catch (Exception e) when (e is TransferRejectedException or TransferException or OperationCanceledException or SoulseekClientException)
+    catch (TransferRejectedException)
     {
-        return true;
+        return output.Length == 0;
     }
 }
 DirectSession? second = null;
@@ -202,11 +203,61 @@ try
     Check(Call("shareStatus", new {})!["files"]!.GetValue<int>() == 0, "shareStatus 0 after stop");
     Pass($"stop sharing cancels the active upload mid-transfer (peer had {before} bytes), empties browse and refuses files");
 
+    // ── Content-identity pinning: equal-length A -> B replacement tests ──
+    var bytesA = Wav(1, 701);
+    var bytesB = Wav(1, 702);
+    Check(bytesA.Length == bytesB.Length && !bytesA.SequenceEqual(bytesB), "A and B have equal length and distinct bytes");
+    var pinPath = Path.Combine(album, "07 - PinnedTrack.wav");
+    var fixedMtime = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+    void WriteWithMtime(string p, byte[] data)
+    {
+        File.WriteAllBytes(p, data);
+        File.SetLastWriteTimeUtc(p, fixedMtime);
+    }
+    void AtomicReplaceWithMtime(string target, byte[] data)
+    {
+        var staged = Path.Combine(root, $"staged-{Guid.NewGuid():N}.wav");
+        WriteWithMtime(staged, data);
+        File.Move(staged, target, overwrite: true);
+    }
+    void InPlaceRewriteWithMtime(string target, byte[] data)
+    {
+        using (var fs = new FileStream(target, FileMode.Open, FileAccess.Write, FileShare.None))
+        {
+            fs.Write(data, 0, data.Length);
+            fs.Flush(true);
+        }
+        File.SetLastWriteTimeUtc(target, fixedMtime);
+    }
+    string HexSha256(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+    object PinnedEntry(string path, string sha256Hex)
+    {
+        var fi = new FileInfo(path);
+        return new
+        {
+            virtualPath = V(path),
+            path,
+            size = fi.Length,
+            sha256 = sha256Hex,
+        };
+    }
+    async Task<bool> SearchHits(string queryText, string fileNameSuffix)
+    {
+        var (_, responses) = await remote.SearchAsync(SearchQuery.FromText(queryText),
+            options: new SearchOptions(searchTimeout: 1500), cancellationToken: ct);
+        return responses.SelectMany(r => r.Files).Any(f => f.Filename.EndsWith(fileNameSuffix));
+    }
+
+    var shaA = HexSha256(bytesA);
+    var shaB = HexSha256(bytesB);
     // Restart: a new engine session with a fresh explicit selection.
     await direct.Stop();
     second = new DirectSession(1);
     direct = second;
-    Share(b);
+    // Simulate a stale pre-login list approved for A while B is on disk.
+    WriteWithMtime(pinPath, bytesB);
+    Call("setReviewedShares", new { part = 0, parts = 2, root = share, files = new[] { PinnedEntry(pinPath, shaA) } });
+    Call("setShares", new { part = 1, parts = 2, root = share, files = new[] { Entry(b) } });
     Call("setClientVersion", new { version = 7602 });
     Call("setUploadLimits", new { wifi = 1, cellular = 1 });
     await Task.Delay(1500, ct);
@@ -215,7 +266,123 @@ try
     Check(seen.Count == 1 && seen[0].Name.EndsWith("02 - Beta.wav"), "after restart only the new selection is visible");
     Check((await Fetch(b)).SequenceEqual(File.ReadAllBytes(b)), "byte-exact after restart");
     Check(await Refused(V(a), new FileInfo(a).Length), "old selection refused after restart");
-    Pass("restart: only the new selection is browsable and transferable");
+    Check(await Refused(V(pinPath), bytesB.Length), "cold stale A pin refuses B on restart");
+    Pass("restart: new selection transfers, stale A pin in multipart setup hides and refuses B");
+
+    WriteWithMtime(pinPath, bytesA);
+    Call("setReviewedShares", new { part = 0, parts = 1, root = share, files = new[] { Entry(slow), PinnedEntry(pinPath, shaA) } });
+
+    // Control: unchanged pinned A is browsable, searchable, and transfers byte-exact.
+    uploadEvents.Clear();
+    seen = await BrowseNames();
+    Check(seen.Any(s => s.Name.EndsWith("07 - PinnedTrack.wav")), "unchanged pinned A is browsable");
+    Check(await SearchHits("PinnedTrack", "07 - PinnedTrack.wav"), "unchanged pinned A hits search");
+    Check((await Fetch(pinPath)).SequenceEqual(bytesA), "unchanged pinned A transfers byte-exact");
+    await Upload(pinPath, Terminal);
+    uploadEvents.Clear();
+    using var partial = new MemoryStream();
+    partial.Write(bytesA, 0, 1001);
+    Check((await Fetch(pinPath, partial, offset: 1001)).SequenceEqual(bytesA), "resumed A returns its exact suffix");
+    await Upload(pinPath, Terminal);
+    Pass("unchanged A is browsable, searchable and transfers byte-exact, including resume at byte 1001");
+
+    // Malformed sha256 in setShares is rejected without disturbing current shares.
+    try
+    {
+        Call("setReviewedShares", new { part = 0, parts = 1, root = share, files = new[] { new { virtualPath = V(pinPath), path = pinPath, size = bytesA.Length, sha256 = "not-valid-hex" } } });
+        throw new Exception("FAIL malformed sha256 accepted");
+    }
+    catch (Exception e) when (!e.Message.StartsWith("FAIL")) { }
+    Check(Call("shareStatus", new {})!["files"]!.GetValue<int>() == 2, "rejected malformed digest keeps previous shares");
+
+    async Task<bool> FolderListsTrack()
+    {
+        var directory = V(pinPath)[..V(pinPath).LastIndexOf('\\')];
+        var folders = await remote.GetDirectoryContentsAsync(user, directory, cancellationToken: ct);
+        return folders.SelectMany(d => d.Files).Any(f => f.Filename.EndsWith(Path.GetFileName(pinPath)));
+    }
+    Check(await FolderListsTrack(), "folder shows A");
+    foreach (var (kind, replace) in new (string, Action<string, byte[]>)[] {
+        ("atomic rename", AtomicReplaceWithMtime), ("in-place rewrite", InPlaceRewriteWithMtime)
+    })
+    {
+        // Warm cached A. Preserve both size and modification time on B.
+        WriteWithMtime(pinPath, bytesA);
+        Check((await BrowseNames()).Any(x => x.Name == V(pinPath)), "restored A visible");
+        replace(pinPath, bytesB);
+        Check(File.GetLastWriteTimeUtc(pinPath) == fixedMtime, $"{kind} preserved mtime");
+        Check((await BrowseNames()).All(x => x.Name != V(pinPath)), $"{kind} hidden on browse");
+        Check(!await FolderListsTrack(), $"{kind} hidden in directory");
+        Check(!await SearchHits("PinnedTrack", "07 - PinnedTrack.wav"), $"{kind} hidden in search");
+        Check(await Refused(V(pinPath), bytesB.Length), $"{kind} direct request explicitly refused");
+        Check(Call("shareStatus", new {})!["files"]!.GetValue<int>() == 1, $"{kind} absent from status");
+        Pass($"{kind} A->B with preserved mtime: browse, directory, search, direct rejection and status before rescan");
+
+        // Queue behind a slow real upload. No browse or rescan intervenes.
+        WriteWithMtime(pinPath, bytesA);
+        uploadEvents.Clear();
+        var busyRun = Fetch(slow, new SlowSink(25));
+        var busy = await Upload(slow, u => u["state"]!.GetValue<string>() == "transferring");
+        using var sink = new MemoryStream();
+        var waiting = Fetch(pinPath, sink);
+        await Upload(pinPath, u => u["state"]!.GetValue<string>() == "queued");
+        replace(pinPath, bytesB);
+        Check(File.GetLastWriteTimeUtc(pinPath) == fixedMtime, "queued replacement preserved mtime");
+        Call("cancelUpload", new { id = busy["id"]!.GetValue<int>() });
+        try { await busyRun; } catch (SoulseekClientException) { }
+        var result = await Upload(pinPath, Terminal);
+        Check(result["state"]!.GetValue<string>() == "cancelled" && result["reason"]?.GetValue<string>() == "revoked",
+            $"queued {kind} revoked at open");
+        try { await waiting; throw new Exception($"FAIL queued {kind} completed"); }
+        catch (SoulseekClientException) { }
+        Check(sink.Length == 0 && result["bytes"]!.GetValue<long>() == 0, "no queued replacement bytes");
+        Pass($"queued {kind} A->B: revoked at point of use, 0 bytes sent and received");
+    }
+
+    // Control: deliberately reviewing and pinning B makes B browsable, searchable and transferable byte-exact.
+    uploadEvents.Clear();
+    Call("setReviewedShares", new { part = 0, parts = 1, root = share, files = new[] { Entry(slow), PinnedEntry(pinPath, shaB) } });
+    seen = await BrowseNames();
+    Check(seen.Any(s => s.Name.EndsWith("07 - PinnedTrack.wav")), "deliberately reviewed B is browsable");
+    Check(await SearchHits("PinnedTrack", "07 - PinnedTrack.wav"), "deliberately reviewed B hits search");
+    Check((await Fetch(pinPath)).SequenceEqual(bytesB), "deliberately reviewed B transfers byte-exact");
+    await Upload(pinPath, Terminal);
+    Pass("deliberately reviewing B pins sha256(B) and makes B browsable, searchable and transferable byte-exact");
+
+    // Changing live bytes cannot splice B into an already verified upload.
+    var longA = Wav(240, 3);
+    var longB = Wav(240, 4);
+    WriteWithMtime(slow, longA);
+    void ShareLong(byte[] reviewed) => Call("setReviewedShares", new { part = 0, parts = 1, root = share,
+        files = new[] { PinnedEntry(slow, HexSha256(reviewed)) } });
+    ShareLong(longA);
+    uploadEvents.Clear();
+    var active = Fetch(slow, new SlowSink(5));
+    await Upload(slow, u => u["state"]!.GetValue<string>() == "transferring");
+    InPlaceRewriteWithMtime(slow, longB);
+    Check((await BrowseNames()).Count == 0, "new requests cannot see B while A is sending");
+    Check((await active).SequenceEqual(longA), "in-flight A cannot be spliced with B");
+    await Upload(slow, Terminal);
+    Pass("live in-place rewrite: peer received only the approved 3,840,044 bytes of A");
+
+    ShareLong(longB);
+    uploadEvents.Clear();
+    var stopSink = new SlowSink(25);
+    var stopRun = Fetch(slow, stopSink);
+    await Upload(slow, u => u["state"]!.GetValue<string>() == "transferring");
+    ShareLong(longA); // same path and length, changed grant
+    var stopped = await Upload(slow, Terminal);
+    Check(stopped["state"]!.GetValue<string>() == "cancelled" && stopped["reason"]?.GetValue<string>() == "revoked",
+        "replacing a pin cancels active upload");
+    try { await stopRun; throw new Exception("FAIL revoked snapshot completed"); }
+    catch (SoulseekClientException) { }
+    Check(stopSink.Length < longB.Length, "active cancellation reached peer");
+    Pass($"replacing a grant cancels the live snapshot upload, peer stopped at {stopSink.Length} bytes");
+
+    Share(pinPath);
+    AtomicReplaceWithMtime(pinPath, bytesA);
+    Check((await Fetch(pinPath)).SequenceEqual(bytesA), "explicit unpinned folder remains dynamic");
+    Pass("dynamic folder continues serving intentionally replaced content");
 
     Console.WriteLine($"SharingTests: {passed.Count} checks passed.");
 }

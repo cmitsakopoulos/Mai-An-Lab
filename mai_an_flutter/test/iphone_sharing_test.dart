@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show CheckedState;
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/downloads/completion_pipeline.dart';
@@ -301,7 +303,10 @@ void main() {
       expect(withUnknown.unknownOriginLeftOut, 0);
       expect(withUnknown.downloadsLeftOut, 3);
 
-      // Enforced approvedUnknown map only includes the exact approved snapshot.
+      // Enforced approvedUnknown map only includes the exact approved content
+      // identity (size + sha256).
+      final approvedPreManual = withUnknown
+          .approvedUnknownMap()['Artist/Album/02 - PreUpgrade Manual.mp3']!;
       final enforced = evaluateLibraryScope(
         LibraryScopeInput(
           root: w.music,
@@ -309,11 +314,22 @@ void main() {
           downloaded: {ledgered},
           verifiedManual: {manual},
           includeUnknownOrigin: true,
-          approvedUnknown: {'Artist/Album/02 - PreUpgrade Manual.mp3': 1000},
+          approvedUnknown: {
+            'Artist/Album/02 - PreUpgrade Manual.mp3': approvedPreManual,
+          },
         ),
       );
       expect(enforced.entries.map((e) => e.path), [manual, preManual]..sort());
       expect(enforced.unknownOriginLeftOut, 1);
+      // Verified manual entry is NOT content-pinned; reviewed unknown entry IS.
+      expect(
+        enforced.entries.firstWhere((e) => e.path == manual).sha256,
+        isNull,
+      );
+      expect(
+        enforced.entries.firstWhere((e) => e.path == preManual).sha256,
+        approvedPreManual.sha256,
+      );
 
       // Including both downloads and unknown origin shares all 6 valid files.
       final withAll = evaluateLibraryScope(
@@ -360,6 +376,186 @@ void main() {
       expect(s.fileCount, 0);
       expect(Directory(s.root).existsSync(), isFalse);
     });
+
+    test('equal-length A->B replacement (atomic rename and in-place rewrite '
+        'with preserved mtime) never inherits unknown-origin consent across '
+        'preview, rescan, restart, or evicted download at old path', () async {
+      final pathA = '${w.music}/Artist/Album/01 - EqualLen.wav';
+      putWav(pathA, samples: 70000);
+      final bytesA = File(pathA).readAsBytesSync();
+      final bytesB = [...bytesA]..last = 99;
+      final fixedMtime = DateTime.utc(2026, 1, 1, 12, 0, 0);
+
+      void writeWithMtime(String p, List<int> bytes) {
+        final f = File(p)..parent.createSync(recursive: true);
+        f.writeAsBytesSync(bytes, flush: true);
+        f.setLastModifiedSync(fixedMtime);
+      }
+
+      void atomicReplace(String target, List<int> bytes) {
+        final staged = '${w.tmp.path}/staged-${bytes.first}.wav';
+        writeWithMtime(staged, bytes);
+        File(staged).renameSync(target);
+      }
+
+      void inPlaceRewrite(String target, List<int> bytes) {
+        final raf = File(target).openSync(mode: FileMode.writeOnly);
+        raf.writeFromSync(bytes);
+        raf.flushSync();
+        raf.closeSync();
+        File(target).setLastModifiedSync(fixedMtime);
+      }
+
+      writeWithMtime(pathA, bytesA);
+      w.libraryPaths.add(pathA);
+
+      final s = await w.sharing(ledgerMaxEntries: 2);
+
+      // 1. Replacement during preview: atomic rename with preserved mtime.
+      final previewAtomic = await s.previewLibrary(includeUnknownOrigin: true);
+      final shaA = previewAtomic.entries.single.sha256!;
+      atomicReplace(pathA, bytesB);
+      await expectLater(
+        s.enableLibrary(
+          previewAtomic,
+          includeDownloads: false,
+          includeUnknownOrigin: true,
+        ),
+        throwsA(isA<LibraryPreviewChangedException>()),
+      );
+      expect(s.libraryStore.enabled, isFalse);
+
+      // 2. Replacement during preview: in-place rewrite with preserved mtime.
+      writeWithMtime(pathA, bytesA);
+      final previewInPlace = await s.previewLibrary(includeUnknownOrigin: true);
+      inPlaceRewrite(pathA, bytesB);
+      await expectLater(
+        s.enableLibrary(
+          previewInPlace,
+          includeDownloads: false,
+          includeUnknownOrigin: true,
+        ),
+        throwsA(isA<LibraryPreviewChangedException>()),
+      );
+      expect(s.libraryStore.enabled, isFalse);
+
+      // 3. Control: approve unchanged A cleanly.
+      writeWithMtime(pathA, bytesA);
+      final previewA = await s.previewLibrary(includeUnknownOrigin: true);
+      await s.enableLibrary(
+        previewA,
+        includeDownloads: false,
+        includeUnknownOrigin: true,
+      );
+      expect(s.fileCount, 1);
+      expect(s.shares.entries!.single.sha256, shaA);
+      expect(shaA, sha256.convert(bytesA).toString());
+      expect(s.shares.entries!.single.toJson()['sha256'], shaA);
+
+      // 4. After approval: atomic rename A->B (equal length, preserved mtime)
+      //    must be excluded on rescan and restart.
+      atomicReplace(pathA, bytesB);
+      await s.rescan();
+      expect(s.fileCount, 0);
+      expect(s.libraryScope!.unknownOriginLeftOut, 1);
+      var restarted = await w.sharing(ledgerMaxEntries: 2);
+      await restarted.rescan();
+      expect(restarted.fileCount, 0);
+      expect(restarted.libraryScope!.unknownOriginLeftOut, 1);
+
+      // 5. After approval: in-place rewrite A->B (equal length, preserved mtime)
+      //    must be excluded on rescan and restart.
+      writeWithMtime(pathA, bytesA);
+      await restarted.rescan();
+      expect(restarted.fileCount, 1); // Control: unchanged A qualifies again.
+      inPlaceRewrite(pathA, bytesB);
+      await restarted.rescan();
+      expect(restarted.fileCount, 0);
+      expect(restarted.libraryScope!.unknownOriginLeftOut, 1);
+      restarted = await w.sharing(ledgerMaxEntries: 2);
+      await restarted.rescan();
+      expect(restarted.fileCount, 0);
+
+      // 6. Newly recorded download using A's old path with equal-length B,
+      //    followed by eviction of that download record: B STILL stays private!
+      writeWithMtime(pathA, bytesA);
+      await restarted.rescan();
+      expect(restarted.fileCount, 1);
+      await restarted.recordDownloads([pathA]);
+      atomicReplace(pathA, bytesB);
+      await restarted.rescan();
+      expect(restarted.fileCount, 0);
+      expect(restarted.libraryScope!.downloadsLeftOut, 1);
+      final dl2 = w.lib('Artist/Album/02 - Dl2.wav', 4096);
+      final dl3 = w.lib('Artist/Album/03 - Dl3.wav', 4096);
+      await restarted.recordDownloads([dl2, dl3]); // evicts pathA!
+      expect(restarted.ledger.downloadsEvicted, isTrue);
+      expect(restarted.ledger.paths.contains(pathA), isFalse);
+      await restarted.recordLibraryAdditions([pathA]);
+      await restarted.rescan();
+      expect(restarted.fileCount, 0);
+      expect(restarted.libraryScope!.unknownOriginLeftOut, 1);
+      final afterEvictRestart = await w.sharing(ledgerMaxEntries: 2);
+      await afterEvictRestart.rescan();
+      expect(afterEvictRestart.fileCount, 0);
+      expect(afterEvictRestart.libraryScope!.unknownOriginLeftOut, 1);
+
+      // 7. Control: deliberately reviewing B makes B available with sha256(B).
+      final previewB = await afterEvictRestart.previewLibrary(
+        includeDownloads: false,
+        includeUnknownOrigin: true,
+      );
+      expect(previewB.files, 1);
+      final shaB = previewB.entries.single.sha256!;
+      expect(shaB, isNot(shaA));
+      expect(shaB, sha256.convert(bytesB).toString());
+      await afterEvictRestart.enableLibrary(
+        previewB,
+        includeDownloads: false,
+        includeUnknownOrigin: true,
+      );
+      expect(afterEvictRestart.fileCount, 1);
+      expect(afterEvictRestart.shares.entries!.single.sha256, shaB);
+      final approvedB = await w.sharing(ledgerMaxEntries: 2);
+      await approvedB.rescan();
+      expect(approvedB.shares.entries!.single.sha256, shaB);
+
+      // A truncated digest must hold sharing instead of falling back to size.
+      final saved = File('${w.data}/iphone-soulseek-library-share.json');
+      saved.writeAsStringSync(
+        saved.readAsStringSync().replaceFirst(shaB, 'bad'),
+      );
+      final corrupt = await w.sharing(ledgerMaxEntries: 2);
+      await corrupt.rescan();
+      expect(corrupt.reviewReason, isNotNull);
+      expect(corrupt.fileCount, 0);
+    });
+
+    test(
+      'v2 consent with no unknown files keeps future manual additions dynamic',
+      () async {
+        final session = await w.sharing();
+        await session.enableLibrary(
+          await session.previewLibrary(),
+          includeDownloads: false,
+        );
+        final saved = File('${w.data}/iphone-soulseek-library-share.json');
+        final old =
+            jsonDecode(saved.readAsStringSync()) as Map<String, dynamic>;
+        old['version'] = 2;
+        saved.writeAsStringSync(jsonEncode(old));
+        final restored = await w.sharing();
+        expect(restored.reviewReason, isNull);
+        final path = w.lib('New/Track.wav');
+        await restored.recordLibraryAdditions([path]);
+        await restored.rescan();
+        expect(restored.shares.entries!.single.path, path);
+        expect(
+          restored.shares.entries!.single.toJson().containsKey('sha256'),
+          isFalse,
+        );
+      },
+    );
 
     test('older untracked download mixed with manual files stays private by '
         'default; preview and effective set agree on consent, rescan, import '
@@ -481,7 +677,7 @@ void main() {
       expect(s.fileCount, 0);
       w.musicPath = w.music;
 
-      // Legacy v1 consent from 8eb924d holds sharing (no silent fallback).
+      // Legacy v1 and v2 consents hold sharing (no silent fallback).
       File('${w.data}/iphone-soulseek-library-share.json').writeAsStringSync(
         '{"version":1,"scope":"Music","includeDownloads":false,'
         '"account":"x","container":"y","confirmedAtMs":1,"files":1,"bytes":10}',
@@ -490,6 +686,16 @@ void main() {
       expect(legacy.source, IPhoneShareSource.library);
       expect(legacy.reviewReason, contains('updated'));
       expect(legacy.root, '');
+
+      File('${w.data}/iphone-soulseek-library-share.json').writeAsStringSync(
+        '{"version":2,"scope":"Music","includeDownloads":false,'
+        '"includeUnknownOrigin":true,"approvedUnknown":{"Artist/01.flac":600},'
+        '"account":"x","container":"y","confirmedAtMs":1,"files":1,"bytes":600}',
+      );
+      final legacyV2 = await w.sharing();
+      expect(legacyV2.source, IPhoneShareSource.library);
+      expect(legacyV2.reviewReason, contains('updated'));
+      expect(legacyV2.root, '');
 
       // Corrupt consent file holds sharing (never falls back).
       File(
@@ -1169,6 +1375,25 @@ void main() {
       await tester.pump();
       await waitLoaded();
 
+      // The first preview is reviewable even before ticking the option.
+      // A silent reload here would turn the original choice into consent for B.
+      await tester.runAsync(() async {
+        final file = File(w.libraryPaths.first);
+        final modified = file.lastModifiedSync();
+        file.writeAsBytesSync(file.readAsBytesSync()..last = 77);
+        file.setLastModifiedSync(modified);
+      });
+      final optIn = find.text('Also share existing music with unknown origin');
+      await reveal(optIn, find.byType(Scrollable).last);
+      await tester.tap(optIn);
+      await tester.pump();
+      await waitLoaded();
+      expect(
+        find.textContaining('Your library changed while the preview was open'),
+        findsOneWidget,
+      );
+      expect(find.text('0 songs shared now'), findsOneWidget);
+      expect(s.libraryStore.enabled, isFalse);
       await reveal(
         find.text('Also share existing music with unknown origin'),
         find.byType(Scrollable).last,
@@ -1197,13 +1422,39 @@ void main() {
       await tester.pump();
       await waitLoaded();
 
-      // Sheet stays open, nothing enabled yet, warning shown, count refreshed to 3!
+      // A stale preview also clears the unknown-origin choice. Deliberate
+      // review of the three current files still permits opting back in.
       expect(s.libraryStore.enabled, isFalse);
       final warning = find.textContaining(
         'Your library changed while the preview was open',
       );
       await reveal(warning, find.byType(Scrollable).last, delta: -150);
       expect(warning, findsOneWidget);
+      expect(find.text('0 songs shared now'), findsOneWidget);
+      await reveal(optIn, find.byType(Scrollable).last);
+      expect(find.text('See 3 songs with unknown origin'), findsOneWidget);
+      bool checked(Finder title) => tester
+          .widget<CheckboxListTile>(
+            find.ancestor(of: title, matching: find.byType(CheckboxListTile)),
+          )
+          .value!;
+      expect(checked(optIn), isFalse);
+      expect(checked(rights), isFalse);
+      expect(checked(find.text('Also share downloaded music')), isFalse);
+      await tester.tap(optIn);
+      await tester.pump();
+      await waitLoaded();
+      final previewList = find.text('See 3 songs to share');
+      await reveal(previewList, find.byType(Scrollable).last, delta: -150);
+      await tester.tap(previewList);
+      await tester.pumpAndSettle();
+      expect(find.text('Songs to share'), findsOneWidget);
+      expect(find.text('01 - Old Manual.flac'), findsOneWidget);
+      expect(find.text('02 - Old Untracked.flac'), findsOneWidget);
+      expect(find.text('04 - Sneaky.flac'), findsOneWidget);
+      expect(find.text('03 - Slsk.flac'), findsNothing);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
       final refreshedConfirm = find.widgetWithText(
         FilledButton,
         'Share 3 songs',
@@ -1211,6 +1462,55 @@ void main() {
       await reveal(refreshedConfirm, find.byType(Scrollable).last);
       expect(refreshedConfirm, findsOneWidget);
       expect(tester.widget<FilledButton>(refreshedConfirm).onPressed, isNull);
+      await reveal(rights, find.byType(Scrollable).last, delta: -150);
+      await tester.tap(rights);
+      await tester.pump();
+      await reveal(refreshedConfirm, find.byType(Scrollable).last);
+      await tester.tap(refreshedConfirm);
+      await tester.pump();
+      await waitLoaded();
+      expect(s.libraryStore.enabled, isTrue);
+      expect(s.libraryStore.consent!.includeDownloads, isFalse);
+      expect(s.libraryStore.consent!.includeUnknownOrigin, isTrue);
+      expect(s.totalBytes, 1500 + 2200 + 3000);
+      expect(find.text('3 songs ready'), findsOneWidget);
+      expect(
+        find.text('Source: library (Music), known downloads left out'),
+        findsOneWidget,
+      );
+      final reviewed = {
+        'Synthetic Artist/Album/01 - Old Manual.flac',
+        'Fixture Ensemble/Suite/02 - Old Untracked.flac',
+        'Third Band/Album/04 - Sneaky.flac',
+      };
+      expect(
+        s.libraryStore.consent!.approvedUnknown.keys,
+        unorderedEquals(reviewed),
+      );
+      expect(
+        s.shares.entries!.map((e) => e.path),
+        unorderedEquals([for (final rel in reviewed) '${w.music}/$rel']),
+      );
+      await tester.runAsync(() async {
+        final restored = await w.sharing();
+        await restored.rescan();
+        for (final rel in reviewed) {
+          final path = '${w.music}/$rel';
+          final digest = sha256
+              .convert(File(path).readAsBytesSync())
+              .toString();
+          expect(
+            restored.libraryStore.consent!.approvedUnknown[rel]!.sha256,
+            digest,
+          );
+          expect(
+            restored.shares.entries!.singleWhere((e) => e.path == path).sha256,
+            digest,
+          );
+        }
+        expect(restored.fileCount, reviewed.length);
+      });
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('Mac Companion and off states say nothing is shared here', (

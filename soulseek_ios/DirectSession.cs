@@ -61,14 +61,26 @@ sealed class DirectSession
         public volatile TaskCompletionSource? Writing;
         public void Request(string reason) => Interlocked.CompareExchange(ref Reason, reason, null);
     }
-    readonly ShareIndex.Builder shareBuilder = new();
+    readonly record struct FileStamp(
+        int Dev, ulong Ino, long Size, long MtimeSec, long MtimeNsec, long CtimeSec, long CtimeNsec);
+    sealed class Pin(byte[] sha256)
+    {
+        public readonly byte[] Sha256 = sha256;
+        public (FileStamp Stamp, bool Valid)? Verified;
+    }
+    sealed record LiveShares(ShareIndex Index, IReadOnlyDictionary<string, Pin> Pins);
+
+    readonly object shareGate = new();
+    ShareIndex.Builder shareBuilder = new();
+    Dictionary<string, Pin> pendingPins = new(StringComparer.Ordinal);
     readonly object gate = new();
     // Replaced whole on each committed setShares. Browse, search answers and
-    // every upload open read the current index, so a revocation is immediate.
-    volatile ShareIndex shares = ShareIndex.Empty;
-    // Uploads by job, with the entry they were accepted for. A new index
-    // that no longer lists that exact file cancels the upload, queued or not.
-    readonly ConcurrentDictionary<int, (string Name, ShareIndex.Entry Entry)> uploads = new();
+    // every upload open read the current snapshot, so revocation is immediate.
+    volatile LiveShares liveShares = new(ShareIndex.Empty, new Dictionary<string, Pin>());
+    // Uploads by job, with the entry (and optional content digest) they were
+    // accepted for. A new index that no longer lists that exact file/digest
+    // cancels the upload, queued or not.
+    readonly ConcurrentDictionary<int, (string Name, ShareIndex.Entry Entry, byte[]? Sha256)> uploads = new();
     readonly ConcurrentDictionary<int, byte> revoked = new();
     SoulseekClient? client;
     DownloadJournal journal = null!;
@@ -184,8 +196,9 @@ sealed class DirectSession
                                 discarded.Discard();
                             }
                             break;
+                        case "setReviewedShares":
                         case "setShares":
-                            if (shareBuilder.Add(p) is { } next) ApplyShares(next);
+                            lock (shareGate) AddSharesPart(p);
                             break;
                         case "shareStatus":
                             return ShareStatus();
@@ -331,6 +344,9 @@ sealed class DirectSession
         var user = args.GetProperty("username").GetString()!;
         music = Path.GetFullPath(args.GetProperty("music").GetString()!);
         documents = Path.GetDirectoryName(Path.GetFullPath(args.GetProperty("downloadsRoot").GetString()!))!;
+        // The setup and connect commands run in a worker isolate. Verify
+        // initial pins here, before peers can ask to browse the library.
+        var initialShares = Listed(liveShares);
         journal = new DownloadJournal(Path.Combine(args.GetProperty("queueRoot").GetString()!,
             DownloadJournal.Key(journalHost, user)), music, args.GetProperty("downloadsRoot").GetString()!);
         policy = args.TryGetProperty("routePolicy", out var requested) && requested.GetString() == Policies.ContinueOverVpn
@@ -415,15 +431,27 @@ sealed class DirectSession
             // only the token, so don't restart the sequence at zero each login.
             startingToken: RandomNumberGenerator.GetInt32(1, int.MaxValue),
             autoAcknowledgePrivateMessages: false, acceptPrivateRoomInvitations: false,
-            browseResponseResolver: (_, _) => Task.FromResult(new BrowseResponse(hidden ? [] :
-                shares.Browse(excluded).Select(g => g.Where(Present).ToList()).Where(g => g.Count > 0)
-                    .Select(g => DirectoryEntry(g[0].Folder, g)))),
-            directoryContentsResolver: (_, _, _, folder) => Task.FromResult<IEnumerable<Soulseek.Directory>>(
-                !hidden && shares.Folder(folder, excluded).Where(Present).ToList() is { Count: > 0 } entries ? [DirectoryEntry(folder, entries)] : []),
+            browseResponseResolver: (_, _) =>
+            {
+                if (hidden) return Task.FromResult(new BrowseResponse([]));
+                var now = liveShares;
+                return Task.FromResult(new BrowseResponse(
+                    now.Index.Browse(excluded).Select(g => g.Where(e => Present(now, e)).ToList())
+                        .Where(g => g.Count > 0)
+                        .Select(g => DirectoryEntry(g[0].Folder, g))));
+            },
+            directoryContentsResolver: (_, _, _, folder) =>
+            {
+                if (hidden) return Task.FromResult<IEnumerable<Soulseek.Directory>>([]);
+                var now = liveShares;
+                var entries = now.Index.Folder(folder, excluded).Where(e => Present(now, e)).ToList();
+                return Task.FromResult<IEnumerable<Soulseek.Directory>>(
+                    entries.Count > 0 ? [DirectoryEntry(folder, entries)] : []);
+            },
             userInfoResolver: (_, _) => Task.FromResult(new UserInfo("Mai An for iPhone", uploadSlots: slots,
                 queueLength: 0, hasFreeUploadSlot: !hidden && jobs.Keys.Count(i => i < 0) < slots)),
             listenPort: listenPort > 0 ? listenPort : 50000,
-            enableListener: listenPort > 0, enableDistributedNetwork: shares.FileCount > 0,
+            enableListener: listenPort > 0, enableDistributedNetwork: initialShares.Files > 0,
             acceptDistributedChildren: false, distributedChildLimit: 0, messageTimeout: 12000,
             maximumConcurrentUploads: slots,
             serverConnectionOptions: guard == null ? null : Bound(),
@@ -435,7 +463,8 @@ sealed class DirectSession
             searchResponseResolver: (_, token, query) =>
             {
                 if (hidden) return Task.FromResult<SearchResponse>(null!);
-                var files = shares.Search(query.SearchText, excluded).Where(Present).Select(e =>
+                var now = liveShares;
+                var files = now.Index.Search(query.SearchText, excluded).Where(e => Present(now, e)).Select(e =>
                     new Soulseek.File(1, e.VirtualPath, e.Size, Path.GetExtension(e.RealPath).TrimStart('.'))).ToList();
                 return Task.FromResult(files.Count == 0 ? null! : new SearchResponse(user, token, true, 0, 0, files));
             },
@@ -474,7 +503,8 @@ sealed class DirectSession
             var address = serverAddress ?? (await Dns.GetHostAddressesAsync(host, login.Token)).First();
             await c.ConnectAsync(address.ToString(), port, user, args.GetProperty("password").GetString()!, login.Token);
             lock (gate) if (!hidden && !lifetime.IsCancellationRequested) community.Online(c, () => !hidden);
-            await c.SetSharedCountsAsync(shares.FolderCount, shares.FileCount, login.Token);
+            var counts = Listed(liveShares);
+            await c.SetSharedCountsAsync(counts.Folders, counts.Files, login.Token);
         }
         catch (LoginRejectedException)
         {
@@ -1273,12 +1303,32 @@ sealed class DirectSession
         });
     }
 
-    // Darwin sys/fcntl.h. openat confines the kernel lookup to this app's
-    // Documents directory and refuses symlinks in every selected component.
+    // Darwin sys/fcntl.h & sys/stat.h (arm64 64-bit struct stat, 144 bytes).
+    // openat confines the kernel lookup to the allowed base directory and
+    // refuses symlinks in every selected component.
     [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "open")]
     static extern int OpenDirectory(string path, int flags);
     [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "openat")]
     static extern int OpenRelative(SafeFileHandle directory, string path, int flags);
+    [StructLayout(LayoutKind.Explicit, Size = 144)]
+    struct DarwinStat
+    {
+        [FieldOffset(0)] public int Dev;
+        [FieldOffset(4)] public ushort Mode;
+        [FieldOffset(8)] public ulong Ino;
+        [FieldOffset(48)] public long MtimeSec;
+        [FieldOffset(56)] public long MtimeNsec;
+        [FieldOffset(64)] public long CtimeSec;
+        [FieldOffset(72)] public long CtimeNsec;
+        [FieldOffset(96)] public long Size;
+        public readonly bool Regular => (Mode & 0xF000) == 0x8000;
+        public readonly FileStamp Stamp => new(Dev, Ino, Size, MtimeSec, MtimeNsec, CtimeSec, CtimeNsec);
+    }
+
+    [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "lstat")]
+    static extern int Lstat(string path, out DarwinStat stat);
+    [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fstat")]
+    static extern int Fstat(SafeFileHandle fd, out DarwinStat stat);
 
     FileStream OpenSharedAudio(string path)
     {
@@ -1294,62 +1344,168 @@ sealed class DirectSession
         catch { handle.Dispose(); throw; }
     }
 
-    /// <summary>The file is still the regular, unlinked file of this size that was listed.</summary>
-    static bool Present(ShareIndex.Entry e)
+    void AddSharesPart(JsonElement p)
+    {
+        // Keep iPhone-only metadata and the shared builder transactional.
+        // A rejected part must never leave a sequence that can lose its pins.
+        try
+        {
+            if (Calls.Num(p, "part", 0, 10_000) == 0) pendingPins.Clear();
+            var next = shareBuilder.Add(p);
+            foreach (var f in p.GetProperty("files").EnumerateArray())
+            {
+                if (!f.TryGetProperty("sha256", out var value)) continue;
+                if (value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: 64 } hex)
+                    throw new CallException("A shared file has an invalid digest.");
+                byte[] digest;
+                try { digest = Convert.FromHexString(hex); }
+                catch (FormatException) { throw new CallException("A shared file has an invalid digest."); }
+                var name = Calls.Str(f, "virtualPath", ShareIndex.MaxVirtualPathLength);
+                pendingPins[name] = liveShares.Pins.TryGetValue(name, out var old) &&
+                    old.Sha256.AsSpan().SequenceEqual(digest) ? old : new Pin(digest);
+            }
+            if (next == null) return;
+            var committed = new LiveShares(next, pendingPins);
+            pendingPins = new(StringComparer.Ordinal);
+            ApplyShares(committed);
+        }
+        catch
+        {
+            shareBuilder = new();
+            pendingPins.Clear();
+            throw;
+        }
+    }
+
+    // Only cache a digest we verified ourselves. Darwin's inode and
+    // nanosecond change time invalidate it even when mtime is restored.
+    // The cache is for visibility only, never permission to send bytes.
+    bool Present(LiveShares current, ShareIndex.Entry e)
     {
         try
         {
-            var info = new FileInfo(e.RealPath);
-            return info.Exists && info.LinkTarget == null && info.Length == e.Size;
+            if (!current.Pins.TryGetValue(e.VirtualPath, out var pin))
+                return Lstat(e.RealPath, out var file) == 0 && file.Regular && file.Size == e.Size;
+            lock (pin)
+            {
+                if (Lstat(e.RealPath, out var st) != 0 || !st.Regular || st.Size != e.Size) return false;
+                if (pin.Verified is { } cached && cached.Stamp == st.Stamp) return cached.Valid;
+                if (documents.Length == 0) return false;
+                using var stream = OpenSharedAudio(e.RealPath);
+                if (Fstat(stream.SafeFileHandle, out var opened) != 0 || !opened.Regular ||
+                    opened.Stamp != st.Stamp) return false;
+                var hash = SHA256.HashData(stream);
+                if (Fstat(stream.SafeFileHandle, out var end) != 0 || end.Stamp != st.Stamp ||
+                    Lstat(e.RealPath, out var path) != 0 || path.Stamp != st.Stamp) return false;
+                var valid = stream.Position == e.Size && hash.AsSpan().SequenceEqual(pin.Sha256);
+                pin.Verified = (st.Stamp, valid);
+                return valid;
+            }
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    static bool Same(ShareIndex.Entry? now, ShareIndex.Entry accepted) =>
-        now != null && now.RealPath == accepted.RealPath && now.Size == accepted.Size;
-
-    void ApplyShares(ShareIndex next)
+    static bool Same(LiveShares now, string name, ShareIndex.Entry accepted, byte[]? acceptedSha256)
     {
-        shares = next;
+        if (now.Index.Lookup(name) is not { } current ||
+            current.RealPath != accepted.RealPath ||
+            current.Size != accepted.Size)
+            return false;
+        now.Pins.TryGetValue(name, out var pin);
+        if (acceptedSha256 == null) return pin == null;
+        return pin != null && CryptographicOperations.FixedTimeEquals(pin.Sha256, acceptedSha256);
+    }
+
+    void ApplyShares(LiveShares committed)
+    {
+        liveShares = committed;
         foreach (var (id, upload) in uploads)
-            if (!Same(next.Lookup(upload.Name), upload.Entry))
+            if (!Same(committed, upload.Name, upload.Entry, upload.Sha256))
             {
                 revoked.TryAdd(id, 0);
                 Cancel(-id);
             }
         var c = client;
         if (c == null || !c.State.HasFlag(SoulseekClientStates.LoggedIn)) return;
-        _ = c.SetSharedCountsAsync(next.FolderCount, next.FileCount).ContinueWith(
+        var counts = Listed(committed);
+        _ = c.SetSharedCountsAsync(counts.Folders, counts.Files).ContinueWith(
             t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+    }
+
+    (int Files, int Folders, long Bytes) Listed(LiveShares now)
+    {
+        var listed = now.Index.Browse([]).SelectMany(g => g).Where(e => Present(now, e)).ToList();
+        return (listed.Count, listed.Select(e => e.Folder).Distinct(StringComparer.Ordinal).Count(), listed.Sum(e => e.Size));
     }
 
     // What a peer can be offered right now: counts only, never a path.
     JsonObject ShareStatus()
     {
-        var now = shares;
-        var listed = now.Browse([]).SelectMany(g => g).ToList();
-        return new JsonObject { ["files"] = listed.Count, ["folders"] = now.FolderCount,
-            ["bytes"] = listed.Sum(e => e.Size), ["paused"] = hidden,
-            ["active"] = uploads.Count };
+        var counts = Listed(liveShares);
+        return new JsonObject { ["files"] = counts.Files, ["folders"] = counts.Folders,
+            ["bytes"] = counts.Bytes, ["paused"] = hidden, ["active"] = uploads.Count };
     }
 
     Task EnqueueUpload(string user, IPEndPoint endpoint, string name)
     {
         if (hidden) throw new DownloadEnqueueException("Sharing is paused.");
-        var index = shares;
+        var now = liveShares;
         if (excluded.Any(x => name.Contains(x, StringComparison.OrdinalIgnoreCase))) throw new DownloadEnqueueException("File not shared.");
-        var entry = index.Lookup(name) ?? throw new DownloadEnqueueException("File not shared.");
-        if (!Present(entry)) throw new DownloadEnqueueException("File not shared.");
+        var entry = now.Index.Lookup(name) ?? throw new DownloadEnqueueException("File not shared.");
+        if (!Present(now, entry)) throw new DownloadEnqueueException("File not shared.");
+        var expectedSha256 = now.Pins.TryGetValue(name, out var pin) ? pin.Sha256 : null;
         var id = Interlocked.Increment(ref nextUpload);
-        uploads[id] = (name, entry);
+        uploads[id] = (name, entry, expectedSha256);
         // A revocation committed between the lookup and the registration.
-        if (!Same(shares.Lookup(name), entry)) { uploads.TryRemove(id, out _); throw new DownloadEnqueueException("File not shared."); }
-        try { StartUpload(id, user, name, entry); }
+        if (!Same(liveShares, name, entry, expectedSha256))
+        {
+            uploads.TryRemove(id, out _);
+            throw new DownloadEnqueueException("File not shared.");
+        }
+        try { StartUpload(id, user, name, entry, expectedSha256); }
         catch { uploads.TryRemove(id, out _); throw; }
         return Task.CompletedTask;
     }
 
-    void StartUpload(int id, string user, string name, ShareIndex.Entry entry)
+    // An open descriptor prevents rename substitution, but an in-place
+    // writer can still change unread bytes. Hash while copying into an
+    // anonymous file and give the protocol that same verified snapshot.
+    // Only active pinned uploads use scratch space, never a browse or queue.
+    static Stream ReviewedSnapshot(FileStream source, long size, byte[] expected, CancellationToken ct)
+    {
+        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        var path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        var snapshot = new FileStream(path, new FileStreamOptions {
+            Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.Delete,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+        });
+        try
+        {
+            System.IO.File.Delete(path); // unlink before any music is written
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var buffer = new byte[64 * 1024];
+            for (long remaining = size; remaining > 0;)
+            {
+                ct.ThrowIfCancellationRequested();
+                var n = source.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
+                if (n == 0) throw new InvalidDataException("Shared file changed.");
+                hash.AppendData(buffer, 0, n);
+                snapshot.Write(buffer, 0, n);
+                remaining -= n;
+            }
+            if (source.ReadByte() != -1 || !hash.GetHashAndReset().AsSpan().SequenceEqual(expected))
+                throw new InvalidDataException("Shared file changed.");
+            snapshot.Position = 0;
+            return snapshot;
+        }
+        catch
+        {
+            snapshot.Dispose();
+            throw;
+        }
+    }
+
+    void StartUpload(int id, string user, string name, ShareIndex.Entry entry, byte[]? expectedSha256)
     {
         StartJob(-id, async (ct, job) =>
         {
@@ -1367,19 +1523,40 @@ sealed class DirectSession
                 Report("queued");
                 var t = await client!.UploadAsync(user, name, entry.Size, offset =>
                 {
-                    // Open time: the file must still be listed, unchanged, inside
-                    // the current root, with no link anywhere on its path.
-                    var now = shares;
-                    if (hidden || !Same(now.Lookup(name), entry))
+                    // This callback runs after the slot is granted. Never
+                    // reopen by name between verification and transmission.
+                    var now = liveShares;
+                    if (hidden || !Same(now, name, entry, expectedSha256))
                     {
                         revoked.TryAdd(id, 0);
                         throw new IOException("No longer shared.");
                     }
-                    DownloadJournal.CheckPath(now.Root, entry.RealPath);
-                    var stream = OpenSharedAudio(entry.RealPath);
-                    if (stream.Length != entry.Size) { stream.Dispose(); throw new IOException("Shared file changed."); }
-                    stream.Position = offset;
-                    return Task.FromResult<Stream>(stream);
+                    if (offset < 0 || offset > entry.Size) throw new IOException("Invalid upload offset.");
+                    DownloadJournal.CheckPath(now.Index.Root, entry.RealPath);
+                    var source = OpenSharedAudio(entry.RealPath);
+                    Stream stream = source;
+                    try
+                    {
+                        if (Fstat(source.SafeFileHandle, out var st) != 0 || !st.Regular || st.Size != entry.Size)
+                            throw new InvalidDataException("Shared file changed.");
+                        if (expectedSha256 != null)
+                        {
+                            stream = ReviewedSnapshot(source, entry.Size, expectedSha256, ct);
+                            source.Dispose();
+                            if (Lstat(entry.RealPath, out var latest) != 0 || latest.Stamp != st.Stamp ||
+                                hidden || !Same(liveShares, name, entry, expectedSha256))
+                                throw new InvalidDataException("Shared file changed.");
+                        }
+                        ct.ThrowIfCancellationRequested();
+                        stream.Position = offset;
+                        return Task.FromResult(stream);
+                    }
+                    catch (Exception error)
+                    {
+                        stream.Dispose();
+                        if (error is InvalidDataException) revoked.TryAdd(id, 0);
+                        throw;
+                    }
                 }, options: new TransferOptions(disposeInputStreamOnCompletion: true, progressUpdated: e =>
                 {
                     bytes = e.Transfer.BytesTransferred;

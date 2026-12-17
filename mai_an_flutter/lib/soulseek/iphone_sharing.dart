@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
@@ -65,6 +66,85 @@ bool _safeRelative(String r) =>
         .split('/')
         .any((p) => p.isEmpty || p == '.' || p == '..' || p.contains(r'\'));
 
+final _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
+
+/// Content identity of one individually reviewed unknown-origin file:
+/// exact byte length plus SHA-256 content digest.
+@immutable
+class ApprovedUnknownFile {
+  const ApprovedUnknownFile({required this.size, required this.sha256});
+
+  final int size;
+  final String sha256;
+
+  Map<String, Object?> toJson() => {'size': size, 'sha256': sha256};
+
+  static ApprovedUnknownFile? fromJson(Object? m) {
+    if (m is! Map) return null;
+    final size = m['size'];
+    final digest = m['sha256'];
+    if (size is! int ||
+        size <= 0 ||
+        digest is! String ||
+        !_sha256Hex.hasMatch(digest)) {
+      return null;
+    }
+    return ApprovedUnknownFile(size: size, sha256: digest);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ApprovedUnknownFile &&
+      other.size == size &&
+      other.sha256 == sha256;
+
+  @override
+  int get hashCode => Object.hash(size, sha256);
+}
+
+class _DigestSink implements Sink<Digest> {
+  Digest? value;
+  @override
+  void add(Digest data) => value = data;
+  @override
+  void close() {}
+}
+
+// Runs in the scope isolate. Bound both the buffer and the total read,
+// including if another writer appends while the track is being reviewed.
+String? _hashRegularFile(String path, FileStat before) {
+  try {
+    final file = File(path);
+    final reader = file.openSync();
+    try {
+      final sink = _DigestSink();
+      final hash = sha256.startChunkedConversion(sink);
+      final buffer = Uint8List(64 * 1024);
+      var total = 0;
+      while (total < before.size) {
+        final n = reader.readIntoSync(buffer);
+        total += n;
+        if (n == 0 || total > before.size) return null;
+        hash.add(Uint8List.sublistView(buffer, 0, n));
+      }
+      hash.close();
+      final after = file.statSync();
+      if (after.type != FileSystemEntityType.file ||
+          after.size != before.size ||
+          after.changed != before.changed ||
+          after.modified != before.modified ||
+          FileSystemEntity.isLinkSync(path)) {
+        return null;
+      }
+      return sink.value?.toString();
+    } finally {
+      reader.closeSync();
+    }
+  } on FileSystemException {
+    return null;
+  }
+}
+
 /// Library sharing consent. Bound to what it was given for: the Music folder
 /// (relative to Documents), the Soulseek account, this app container and the
 /// exact reviewed unknown-origin files (when the user chose to include them).
@@ -83,7 +163,7 @@ class LibraryShareConsent {
     required this.bytes,
   });
 
-  static const version = 2;
+  static const version = 3;
 
   /// The Music folder, relative to Documents (e.g. `Music`).
   final String scope;
@@ -91,9 +171,9 @@ class LibraryShareConsent {
   final bool includeUnknownOrigin;
 
   /// Exact reviewed unknown-origin files the user chose to include: path
-  /// relative to the Music folder -> exact file size in bytes. Always empty
-  /// when [includeUnknownOrigin] is false.
-  final Map<String, int> approvedUnknown;
+  /// relative to the Music folder -> exact byte length and SHA-256 digest.
+  /// Always empty when [includeUnknownOrigin] is false.
+  final Map<String, ApprovedUnknownFile> approvedUnknown;
 
   /// SHA-256 of the account identity; '' when no account was saved.
   final String account;
@@ -111,7 +191,9 @@ class LibraryShareConsent {
     'scope': scope,
     'includeDownloads': includeDownloads,
     'includeUnknownOrigin': includeUnknownOrigin,
-    'approvedUnknown': approvedUnknown,
+    'approvedUnknown': {
+      for (final e in approvedUnknown.entries) e.key: e.value.toJson(),
+    },
     'account': account,
     'container': container,
     'confirmedAtMs': confirmedAt.millisecondsSinceEpoch,
@@ -120,7 +202,13 @@ class LibraryShareConsent {
   };
 
   static LibraryShareConsent? fromJson(Object? m) {
-    if (m is! Map || m['version'] != version) return null;
+    if (m is! Map) return null;
+    // A v2 choice without unknown-origin consent has no path-only grants.
+    // Keep its dynamic rules, but never upgrade a path-only grant in place.
+    if (m['version'] != version &&
+        !(m['version'] == 2 && m['includeUnknownOrigin'] == false)) {
+      return null;
+    }
     final scope = m['scope'],
         account = m['account'],
         container = m['container'];
@@ -139,11 +227,11 @@ class LibraryShareConsent {
         rawApproved is! Map) {
       return null;
     }
-    final approved = <String, int>{};
+    final approved = <String, ApprovedUnknownFile>{};
     for (final entry in rawApproved.entries) {
       final k = entry.key;
-      final v = entry.value;
-      if (k is! String || !_safeRelative(k) || v is! int || v <= 0) {
+      final v = ApprovedUnknownFile.fromJson(entry.value);
+      if (k is! String || !_safeRelative(k) || v == null) {
         return null;
       }
       approved[k] = v;
@@ -184,8 +272,11 @@ class IPhoneLibraryShareStore {
       final text = await _file.readAsString();
       _present = true;
       final decoded = jsonDecode(text);
-      _legacyVersion = decoded is Map && decoded['version'] == 1;
       _consent = LibraryShareConsent.fromJson(decoded);
+      _legacyVersion =
+          _consent == null &&
+          decoded is Map &&
+          (decoded['version'] == 1 || decoded['version'] == 2);
     } on PathNotFoundException {
       _present = false;
       _legacyVersion = false;
@@ -503,10 +594,11 @@ class LibraryScopeInput {
   final Set<String> verifiedManual;
 
   /// When non-null and [includeUnknownOrigin] is true, only unknown-origin
-  /// files whose `(relativePath -> size)` matches this map are included.
-  /// When null and [includeUnknownOrigin] is true (preview mode), all current
-  /// unknown-origin files are included in [LibraryShareScope.entries].
-  final Map<String, int>? approvedUnknown;
+  /// files whose `(relativePath -> {size, sha256})` matches this map are
+  /// included. When null (preview mode), all current unknown-origin files are
+  /// hashed on the background isolate and included in [LibraryShareScope.entries]
+  /// when [includeUnknownOrigin] is true.
+  final Map<String, ApprovedUnknownFile>? approvedUnknown;
 
   final List<String> excludedDirs;
   final bool includeDownloads;
@@ -534,6 +626,7 @@ class LibraryShareScope {
     this.provenanceUnreadable = false,
     this.provenanceIncomplete = false,
     this.fingerprint = '',
+    this.unknownFingerprint = '',
   });
 
   final String root;
@@ -573,17 +666,26 @@ class LibraryShareScope {
   /// and exact files for preview-to-confirmation verification.
   final String fingerprint;
 
+  /// Independent of the checkboxes, so changing a sharing option cannot
+  /// implicitly replace tracks that were already previewed.
+  final String unknownFingerprint;
+
   int get files => entries.length;
   int get bytes => entries.fold(0, (n, e) => n + e.size);
   int get unknownOriginBytes => unknownOrigin.fold(0, (n, e) => n + e.size);
 
-  /// Relative-path -> byte-size snapshot of the reviewed unknown-origin files.
-  Map<String, int> approvedUnknownMap() {
+  /// Relative-path -> content identity snapshot of the reviewed unknown-origin
+  /// files.
+  Map<String, ApprovedUnknownFile> approvedUnknownMap() {
     if (root.isEmpty) return const {};
     final prefix = '$root/';
     return {
-      for (final e in unknownOrigin)
-        if (e.path.startsWith(prefix)) e.path.substring(prefix.length): e.size,
+      for (final e in entries)
+        if (e.path.startsWith(prefix) && e.sha256 != null)
+          e.path.substring(prefix.length): ApprovedUnknownFile(
+            size: e.size,
+            sha256: e.sha256!,
+          ),
     };
   }
 
@@ -606,7 +708,8 @@ bool isSoulseekDownloadFolder(String name) =>
 /// path component, are listed. Known downloads stay out unless
 /// [LibraryScopeInput.includeDownloads] is set. Files without positive
 /// non-download provenance are treated as unknown origin and stay private
-/// unless deliberately included. Pure apart from `lstat` calls.
+/// unless deliberately included. Run on an isolate: reviewing or checking
+/// unknown-origin files reads their contents.
 LibraryShareScope evaluateLibraryScope(LibraryScopeInput input) {
   final root = input.root.endsWith('/')
       ? input.root.substring(0, input.root.length - 1)
@@ -711,14 +814,36 @@ LibraryShareScope evaluateLibraryScope(LibraryScopeInput input) {
       continue;
     }
 
-    // Ambiguous / unknown-origin file: neither a known download nor positively
-    // verified as a post-opt-in manual file.
-    unknownOrigin.add(entry);
-    final approved =
-        input.includeUnknownOrigin &&
-        (input.approvedUnknown == null ||
-            input.approvedUnknown![rel] == stat.size);
-    if (!approved) {
+    // A preview can be inspected even before the option is ticked. On
+    // subsequent scans only read files that could match a reviewed grant.
+    final preview = input.approvedUnknown == null;
+    final expected = input.approvedUnknown?[rel];
+    if (!preview &&
+        (!input.includeUnknownOrigin || expected?.size != stat.size)) {
+      unknownOrigin.add(entry);
+      unknownLeftOut++;
+      continue;
+    }
+    final digest = _hashRegularFile(path, stat);
+    if (digest == null || (!preview && expected?.sha256 != digest)) {
+      if (preview) {
+        other++;
+      } else {
+        unknownOrigin.add(entry);
+        unknownLeftOut++;
+      }
+      continue;
+    }
+    final pinned = ShareEntry(
+      virtualPath: v,
+      path: path,
+      size: stat.size,
+      length: length,
+      bitRate: bitRate,
+      sha256: digest,
+    );
+    unknownOrigin.add(pinned);
+    if (!input.includeUnknownOrigin) {
       unknownLeftOut++;
       continue;
     }
@@ -726,7 +851,7 @@ LibraryShareScope evaluateLibraryScope(LibraryScopeInput input) {
       other++;
       continue;
     }
-    entries.add(entry);
+    entries.add(pinned);
     final top = parts.length > 1 ? parts.first : '';
     folders[top] = (folders[top] ?? 0) + 1;
   }
@@ -746,15 +871,18 @@ LibraryShareScope evaluateLibraryScope(LibraryScopeInput input) {
     ..writeln('$downloads|$unknownLeftOut|$other')
     ..writeln('E');
   for (final e in entries) {
-    fpBuf.writeln('${e.path}|${e.size}');
+    fpBuf.writeln('${e.path}|${e.size}|${e.sha256 ?? ''}');
   }
-  fpBuf.writeln('U');
+  final unknown = StringBuffer();
   for (final e in unknownOrigin) {
-    fpBuf.writeln('${e.path}|${e.size}');
+    unknown.writeln('${e.path}|${e.size}|${e.sha256 ?? ''}');
   }
 
+  final unknownFingerprint = _digest(unknown.toString());
+  fpBuf.writeln(unknownFingerprint);
   return LibraryShareScope(
     root: root,
+    unknownFingerprint: unknownFingerprint,
     relativeScope: input.relativeScope,
     account: input.account,
     container: input.container,
@@ -1199,7 +1327,7 @@ class IPhoneSharing extends ChangeNotifier {
   Future<LibraryShareScope> _evaluate({
     required bool includeDownloads,
     required bool includeUnknownOrigin,
-    Map<String, int>? approvedUnknown,
+    Map<String, ApprovedUnknownFile>? approvedUnknown,
   }) async {
     final rel = _relativeMusic();
     if (rel == null || !_musicAccessible()) {

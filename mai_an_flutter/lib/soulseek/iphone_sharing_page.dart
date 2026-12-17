@@ -979,6 +979,7 @@ class _LibraryConsentState extends State<_LibraryConsent> {
   String? _error;
   String? _notice;
   int _request = 0;
+  String? _previewedUnknown;
 
   @override
   void initState() {
@@ -997,7 +998,24 @@ class _LibraryConsentState extends State<_LibraryConsent> {
         includeDownloads: _downloads,
         includeUnknownOrigin: _includeUnknown,
       );
-      if (mounted && mine == _request) setState(() => _scope = scope);
+      if (!mounted || mine != _request) return;
+      // A change of options must not silently replace the list that was
+      // already available for inspection in the open consent sheet.
+      final previous = _previewedUnknown;
+      _previewedUnknown = scope.unknownFingerprint;
+      if (previous != null && previous != scope.unknownFingerprint) {
+        setState(() {
+          _rights = false;
+          _includeUnknown = false;
+          _notice ??=
+              'Your library changed while the preview was open. Review the updated list.';
+        });
+        if (scope.includeUnknownOrigin) {
+          await _load();
+          return;
+        }
+      }
+      setState(() => _scope = scope);
     } on FileSystemException catch (e) {
       if (mounted && mine == _request) setState(() => _error = e.message);
     } catch (e) {
