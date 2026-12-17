@@ -26,7 +26,22 @@ abstract interface class FriendEndpointPort implements FriendTransport {
   /// Answers friends' requests with [handler] until [stop].
   void serve(Future<List<int>> Function(String peer, List<int> body) handler);
 
+  /// True once the endpoint is gone: [stop] was called, or the library
+  /// dropped it underneath (its handle became unknown). The runtime then
+  /// starts a new one instead of holding a dead handle.
+  bool get stopped;
+
   Future<void> stop();
+}
+
+/// What a [FriendEndpointPort]'s [FriendEndpointPort.set] or
+/// [FriendTransport.request] throws when the library no longer knows its
+/// handle: nothing was sent, so the runtime starts a new endpoint and may
+/// send once more.
+class FriendEndpointGone implements Exception {
+  const FriendEndpointGone();
+  @override
+  String toString() => 'friend link stopped';
 }
 
 /// Starts this device's friend endpoint with its own friend key (the host
@@ -149,7 +164,7 @@ class FriendsRuntime {
   bool _closed = false;
 
   bool get available => start != null;
-  bool get running => _endpoint != null;
+  bool get running => _endpoint?.stopped == false;
 
   /// Why the endpoint isn't running when it should be, or null.
   String? get error => _error;
@@ -249,13 +264,25 @@ class FriendsRuntime {
     }
   }
 
-  Future<void> _applyEndpointNow() async {
+  /// Forgets [ep], which the library dropped, so the next apply starts a
+  /// new endpoint.
+  void _forget(FriendEndpointPort ep) {
+    if (!identical(_endpoint, ep)) return;
+    _endpoint = null;
+    _gateSent = null;
+    log?.call('friends: endpoint stopped underneath; restarting');
+    _changed();
+  }
+
+  Future<void> _applyEndpointNow({bool retry = true}) async {
     final relayOnly = store.relayOnly;
     final ep = _endpoint;
-    if (ep != null && (!_wanted || relayOnly != _endpointRelayOnly)) {
+    if (ep != null && ep.stopped) _forget(ep);
+    final live = _endpoint;
+    if (live != null && (!_wanted || relayOnly != _endpointRelayOnly)) {
       _endpoint = null;
       _gateSent = null;
-      await ep.stop();
+      await live.stop();
     }
     if (_wanted && _endpoint == null) {
       final g = service.gate;
@@ -285,7 +312,15 @@ class FriendsRuntime {
       final g = service.gate;
       final s = jsonEncode(g);
       if (s != _gateSent) {
-        now.set(g);
+        try {
+          now.set(g);
+        } on FriendEndpointGone {
+          // A handle the library no longer knows: start a new endpoint
+          // (once) rather than keep a dead one.
+          _forget(now);
+          if (!retry) rethrow;
+          return _applyEndpointNow(retry: false);
+        }
         _gateSent = s;
       }
     }
@@ -543,6 +578,14 @@ class FriendsRuntime {
       () => unawaited(tick()),
     );
     await tick();
+    if (!running) {
+      // Never show an invite nobody can reach.
+      service.closeAddWindow();
+      _windowEnd?.cancel();
+      await tick();
+      _changed();
+      throw StateError("Couldn't start the friend link. Try again.");
+    }
     _changed();
     return inv.toUri();
   }
@@ -766,12 +809,22 @@ class _Forward implements FriendTransport {
 
   @override
   Future<List<int>> request(String key, List<int> body, {String? relay}) async {
-    if (_rt._endpoint == null) await _rt._applyEndpoint();
-    final ep = _rt._endpoint;
-    if (ep == null) {
-      throw FriendUnreachable(key, _rt._error ?? 'friend link not running');
+    for (var attempt = 0; ; attempt++) {
+      final before = _rt._endpoint;
+      if (before == null || before.stopped) await _rt._applyEndpoint();
+      final ep = _rt._endpoint;
+      if (ep == null || ep.stopped) {
+        throw FriendUnreachable(key, _rt._error ?? 'friend link not running');
+      }
+      try {
+        return await ep.request(key, body, relay: relay);
+      } on FriendEndpointGone catch (e) {
+        // The library dropped the endpoint before the request left (its
+        // handle was unknown): start a new one and send once more.
+        _rt._forget(ep);
+        if (attempt > 0) throw FriendUnreachable(key, e);
+      }
     }
-    return ep.request(key, body, relay: relay);
   }
 }
 

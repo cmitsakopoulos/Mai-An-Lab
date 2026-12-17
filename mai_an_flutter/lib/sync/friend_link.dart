@@ -138,6 +138,14 @@ class FriendLib {
   }
 }
 
+/// The library no longer knows a [FriendEndpoint]'s handle: it was stopped
+/// underneath (by an older library's `maian_p2p_stop_all`, say), and nothing
+/// was sent. The endpoint reports [FriendEndpoint.stopped] from then on, so
+/// its owner can start a new one.
+class FriendHandleLost extends P2pError {
+  FriendHandleLost() : super('unknown handle');
+}
+
 /// A running friend endpoint. Also the [FriendTransport] the friend
 /// service sends through (it satisfies the interface structurally; the
 /// Companion and app wrap it in one line).
@@ -151,6 +159,10 @@ class FriendEndpoint {
   final String id;
 
   bool _stopped = false;
+
+  /// True after [stop], and once the library has dropped the handle
+  /// underneath (the serve loop saw `{"stopped": true}`, or a call came
+  /// back `unknown handle`).
   bool get stopped => _stopped;
   Isolate? _loop;
   ReceivePort? _port;
@@ -158,9 +170,25 @@ class FriendEndpoint {
   /// Who is let in: `{"allow": [keys], "open": bool}`. A key dropped from
   /// allow is cut off at once.
   void set(Map<String, Object?> gate) {
-    if (_stopped) throw P2pError('stopped');
+    if (_stopped) throw FriendHandleLost();
     final r = _lib._withString(jsonEncode(gate), (c) => _lib._set(handle, c));
-    if (r['error'] case final e?) throw P2pError('$e');
+    if (r['error'] case final e?) throw _failed(e);
+  }
+
+  /// The error for a call that came back [e]; an unknown handle marks
+  /// this endpoint stopped.
+  P2pError _failed(Object e) {
+    if (e != 'unknown handle') return P2pError('$e');
+    _lost();
+    return FriendHandleLost();
+  }
+
+  /// The library dropped the handle: stop the serve loop, keep the rest.
+  void _lost() {
+    if (_stopped) return;
+    _stopped = true;
+    _loop?.kill(priority: Isolate.immediate);
+    _port?.close();
   }
 
   Map<String, Object?> status() =>
@@ -174,7 +202,8 @@ class FriendEndpoint {
     if (_stopped || _loop != null) return;
     final port = _port = ReceivePort();
     port.listen((m) async {
-      if (m is! (int, String, String)) return port.close();
+      // The loop ended without [stop]: the library dropped the handle.
+      if (m is! (int, String, String)) return _lost();
       final (id, peer, body) = m;
       List<int> out;
       try {
@@ -222,7 +251,7 @@ class FriendEndpoint {
     String? relay,
     Duration timeout = const Duration(seconds: 15),
   }) async {
-    if (_stopped) throw P2pError('stopped');
+    if (_stopped) throw FriendHandleLost();
     final req = jsonEncode({
       'peer': key,
       'relay': ?relay,
@@ -234,7 +263,7 @@ class FriendEndpoint {
       final lib = FriendLib.open(p)!;
       return lib._withString(req, (c) => lib._request(h, c));
     });
-    if (r['error'] case final e?) throw P2pError('$e');
+    if (r['error'] case final e?) throw _failed(e);
     final b = r['body'];
     if (b is! String) throw P2pError('bad reply');
     return utf8.encode(b);
@@ -244,7 +273,8 @@ class FriendEndpoint {
   Future<void> networkChanged() async {
     if (_stopped) return;
     final p = _lib.path, h = handle;
-    await Isolate.run(() => FriendLib.open(p)!._netChange(h));
+    final r = await Isolate.run(() => FriendLib.open(p)!._netChange(h));
+    if (r == -1) _lost();
   }
 
   Future<void> stop() async {

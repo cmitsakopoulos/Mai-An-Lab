@@ -690,15 +690,33 @@ class _Port implements FriendEndpointPort {
   String get id => _ep.id;
 
   @override
-  void set(Map<String, Object?> gate) => _ep.set(gate);
+  bool get stopped => _ep.stopped;
+
+  @override
+  void set(Map<String, Object?> gate) {
+    try {
+      _ep.set(gate);
+    } on FriendHandleLost {
+      throw const FriendEndpointGone();
+    }
+  }
 
   @override
   void serve(Future<List<int>> Function(String, List<int>) handler) =>
       _ep.serve(handler);
 
   @override
-  Future<List<int>> request(String key, List<int> body, {String? relay}) =>
-      _ep.request(key, body, relay: relay);
+  Future<List<int>> request(
+    String key,
+    List<int> body, {
+    String? relay,
+  }) async {
+    try {
+      return await _ep.request(key, body, relay: relay);
+    } on FriendHandleLost {
+      throw const FriendEndpointGone();
+    }
+  }
 
   @override
   Future<void> stop() => _ep.stop();
