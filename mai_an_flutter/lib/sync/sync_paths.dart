@@ -65,6 +65,9 @@ extension SyncPaths on CompanionSyncManager {
     _lookAfresh();
     _homeCheckedAt = null;
     if (remote case final r? when r.active) unawaited(r.networkChanged());
+    if (friends case final f? when f.state['running'] == true) {
+      unawaited(f.networkChanged());
+    }
     if (!_enabled || isAsleep) return;
     final c = client;
     if (isConnected && c != null) {

@@ -27,6 +27,8 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
     let link = FlutterMethodChannel(name: "mai_an/link_watch", binaryMessenger: registrar.messenger())
     plugin.linkChannel = link
     registrar.addMethodCallDelegate(plugin, channel: link)
+    let haptics = FlutterMethodChannel(name: "mai_an/haptics", binaryMessenger: registrar.messenger())
+    registrar.addMethodCallDelegate(plugin, channel: haptics)
     plugin.network.pathUpdateHandler = { [weak plugin] path in
       DispatchQueue.main.async { plugin?.publishPath(path) }
     }
@@ -227,6 +229,16 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
         result(FlutterError(code: "KEYCHAIN", message: "Saved pairing is unavailable", details: nil))
       }
       return
+    case "play":
+      guard let args = call.arguments as? [String: Any],
+            let steps = args["steps"] as? [[Any]] else {
+        result(false)
+        return
+      }
+      let strength = max(0.0, min(1.0, (args["strength"] as? NSNumber)?.doubleValue ?? 1.0))
+      Self.playHaptics(steps: steps, strength: strength)
+      result(true)
+      return
     case "activeNetworkMetered":
       let path = network.currentPath
       result(path.status != .satisfied || path.isExpensive || path.isConstrained)
@@ -252,6 +264,40 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
         DispatchQueue.main.async {
           result(FlutterError(code: "DECODE_FAILED", message: error.localizedDescription, details: nil))
         }
+      }
+    }
+  }
+
+  private static func playHaptics(steps: [[Any]], strength: Double) {
+    var offsetMs = 0
+    for step in steps.prefix(8) {
+      guard step.count >= 3,
+            let prim = step[0] as? String else { continue }
+      let scale = max(0.0, min(1.0, (step[1] as? NSNumber)?.doubleValue ?? 1.0))
+      let delayMs = max(0, min(500, (step[2] as? NSNumber)?.intValue ?? 0))
+      offsetMs = min(1000, offsetMs + delayMs)
+      let (style, weight): (UIImpactFeedbackGenerator.FeedbackStyle, Double) = {
+        switch prim {
+        case "low_tick": return (.soft, 0.75)
+        case "tick": return (.light, 0.65)
+        case "click": return (.rigid, 0.85)
+        case "thud": return (.heavy, 1.0)
+        case "quick_rise", "slow_rise": return (.medium, 0.8)
+        case "quick_fall": return (.soft, 0.85)
+        case "spin": return (.medium, 0.9)
+        default: return (.light, 0.75)
+        }
+      }()
+      let intensity = CGFloat(max(0.15, min(1.0, scale * strength * weight)))
+      let fire = {
+        let gen = UIImpactFeedbackGenerator(style: style)
+        gen.prepare()
+        gen.impactOccurred(intensity: intensity)
+      }
+      if offsetMs == 0 {
+        DispatchQueue.main.async(execute: fire)
+      } else {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(offsetMs), execute: fire)
       }
     }
   }

@@ -190,7 +190,7 @@ class Haptics {
   /// on/off switch: Settings samples call this.
   Future<void> play(HapticPattern p, {double? strength}) async {
     final s = strength ?? config.strength;
-    if (_native && !kIsWeb && Platform.isAndroid) {
+    if (_native && !kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
       try {
         final ok = await _channel.invokeMethod<bool>('play', {
           'steps': [
