@@ -657,22 +657,6 @@ class AppShellState extends State<AppShell> {
     return ([SettingsPage? page]) => openSettings(context, deps, initial: page);
   }
 
-  /// Opens Settings from a tab that has a primary relevant hub entry (e.g. AI
-  /// Assistant or Search Authentication): direct subpage calls still jump in,
-  /// while the header gear icon opens the hub scrolled to & highlighting [entry].
-  void Function([SettingsPage?])? _openSettingsHighlighting(
-    SettingsPage entry,
-  ) {
-    final deps = widget.settings;
-    if (deps == null) return null;
-    return ([SettingsPage? page]) => openSettings(
-      context,
-      deps,
-      initial: page,
-      highlight: page == null ? entry : null,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final searchTheme = widget.searchTheme ?? Theme.of(context);
@@ -717,9 +701,7 @@ class AppShellState extends State<AppShell> {
                   active: tab == AppTab.jarvis,
                   child: AssistantScreen(
                     controller: widget.assistant!,
-                    onOpenSettings: _openSettingsHighlighting(
-                      SettingsPage.assistant,
-                    ),
+                    onOpenSettings: _openSettings,
                   ),
                 ),
               _FadeTab(
@@ -735,9 +717,7 @@ class AppShellState extends State<AppShell> {
                       onPlayTrack: _playPath,
                       onOpenInLibrary: openInLibrary,
                       searchHistory: widget.searchHistory,
-                      onOpenSettings: _openSettingsHighlighting(
-                        SettingsPage.account,
-                      ),
+                      onOpenSettings: _openSettings,
                     ),
                   ),
                 ),
