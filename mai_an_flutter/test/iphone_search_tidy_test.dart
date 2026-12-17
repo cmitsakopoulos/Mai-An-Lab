@@ -23,6 +23,7 @@ import 'package:mai_an_lab/soulseek/iphone_direct_search.dart';
 import 'package:mai_an_lab/soulseek/iphone_soulseek_account.dart';
 import 'package:mai_an_lab/soulseek/soulseek_native_engine.dart';
 import 'package:mai_an_lab/soulseek/soulseek_session.dart';
+import 'package:mai_an_lab/soulseek/soulseek_through_mac.dart';
 import 'package:mai_an_lab/sources/source_config.dart';
 import 'package:mai_an_lab/sources/streamrip_search.dart';
 import 'package:mai_an_lab/ui/frost.dart';
@@ -466,6 +467,33 @@ void main() {
       await Future.wait([next, retry]);
       expect(wire.searches, hasLength(3));
       expect(wire.connects, 1);
+    });
+
+    test('switching to Soulseek while the linked Mac is online never '
+        'sends a query until an explicit submission', () async {
+      final calls = <String>[];
+      search.throughMac = () => SoulseekThroughMac(
+        name: 'Fixture',
+        pollEvery: Duration.zero,
+        call: (method, _) async {
+          calls.add(method);
+          return switch (method) {
+            'state' => {'connected': true},
+            'search' => {'searchId': 's1'},
+            'poll' => {'responses': [], 'next': 0, 'done': true},
+            _ => {},
+          };
+        },
+      );
+      await search.setSource('qobuz');
+      await search.search('Björk Jóga');
+      await search.setSource('soulseek');
+      expect(calls, isNot(contains('search')));
+      expect(search.remoteError, contains('Not searched on Soulseek yet'));
+      await search.retrySearch();
+      expect(calls.where((name) => name == 'search'), hasLength(1));
+      expect(wire.connects, 0);
+      expect(wire.searches, isEmpty);
     });
 
     test('locked files shown with usable ones are counted', () async {

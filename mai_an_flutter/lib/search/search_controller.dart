@@ -699,7 +699,9 @@ class SearchTabController extends ChangeNotifier {
         }
       }
     }
-    if (switching && isSoulseek && soulseek!.connectedRoute != null) {
+    // This includes a linked Mac that is online without a local session.
+    // Switching sources must not dispatch a search through that route either.
+    if (switching && isSoulseek) {
       _restoreSoulseek(query);
       await _runLocalSearch(query, id);
       return;
