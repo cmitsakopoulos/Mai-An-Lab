@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:mai_an_lab/app_shell.dart';
@@ -264,7 +265,23 @@ void main() {
         await capture(shot);
         if (search) {
           final up = find.byTooltip('Back to the top');
-          expect(box.bottom, lessThan(t.getTopLeft(up).dy));
+          // On a short phone the action shares the header with the source.
+          expect(up.hitTestable(), findsOneWidget);
+          expect(box.overlaps(t.getRect(up)), isFalse);
+          for (final (parent, label) in [
+            (find.byType(SourcePickerChip), 'Soulseek'),
+            (status, 'Downloads'),
+          ]) {
+            final text = find.descendant(
+              of: parent,
+              matching: find.text(label),
+            );
+            expect(text.hitTestable(), findsOneWidget);
+            expect(
+              t.renderObject<RenderParagraph>(text).didExceedMaxLines,
+              isFalse,
+            );
+          }
           final button = find.descendant(
             of: row,
             matching: find.byIcon(Icons.arrow_circle_down_rounded),

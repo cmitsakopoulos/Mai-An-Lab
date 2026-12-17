@@ -53,6 +53,32 @@ void narrow(WidgetTester t) {
 }
 
 void main() {
+  testWidgets('Search keeps whole metadata fields and speaks all at 200%', (
+    t,
+  ) async {
+    narrow(t);
+    const description = 'Tides  ·  A very long record title  ·  4 sources';
+    await t.pumpWidget(
+      fixture(
+        const SizedBox(
+          height: 144,
+          child: MediaRow(
+            look: RowLook.search,
+            title: 'Waves',
+            badge: 'FLAC',
+            subtitle: description,
+            trailing: SizedBox(width: 88),
+          ),
+        ),
+      ),
+    );
+    final subtitle = find.text('Tides');
+    expect(t.widget<Text>(subtitle).semanticsLabel, description);
+    final line = find.descendant(of: subtitle, matching: find.byType(RichText));
+    expect(t.renderObject<RenderParagraph>(line).didExceedMaxLines, isFalse);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('Local matches wrap and stay tappable at 200% text', (t) async {
     narrow(t);
     const track = Track(
@@ -199,12 +225,27 @@ void main() {
         );
         expect(queue.isIdle, isTrue);
         final entry = find.bySemanticsLabel('Downloads');
+        expect(
+          find.descendant(
+            of: find.byType(SourceCapsule),
+            matching: find.text('Downloads'),
+          ),
+          findsOneWidget,
+        );
         expect(t.getSemantics(entry).value, '1 failed');
         expect(t.getSize(entry).height, greaterThanOrEqualTo(44));
         await t.tap(entry);
         await t.pumpAndSettle();
         expect(find.text('1 failed'), findsOneWidget);
-        expect(find.textContaining('Computer offline.'), findsOneWidget);
+        final failure = find.textContaining('Computer offline.');
+        expect(failure, findsOneWidget);
+        expect(
+          DockMaterial.contrast(
+            t.widget<Text>(failure).style!.color!,
+            t.element(failure).tones.surface2,
+          ),
+          greaterThanOrEqualTo(7),
+        );
         expect(find.text('1 finished'), findsNothing);
         await t.tap(find.byTooltip('Retry'));
         await t.pumpAndSettle();

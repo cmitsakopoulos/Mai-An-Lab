@@ -13,7 +13,7 @@ enum RowLook { library, search }
 /// format badge (or a checkbox while selecting), a title, one subtitle
 /// line and a trailing slot. The playing row is tinted and drawn in the
 /// accent; a row for something not on this phone is dimmed. Kept light:
-/// one InkWell, one Row.
+/// one InkWell with metadata below the title at large iPhone text sizes.
 ///
 /// Shared since 5.2 R4: [TrackRow] builds it from a library track, and
 /// Search builds it from a result with its own trailing (source count,
@@ -99,6 +99,40 @@ class MediaRow extends StatelessWidget {
     final ink = iphone
         ? DockMaterial.legible(accent, tint, min: 4.5, ink: context.tones.text)
         : accent;
+    final reflow =
+        iphone && isSearch && MediaQuery.textScalerOf(context).scale(16) > 20;
+    final titleText = Text(
+      title,
+      maxLines: reflow ? 2 : 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: playing
+            ? ink
+            : dimmed && iphone
+            ? context.tones.dimOnTint
+            : context.tones.text,
+        fontSize: iphone || isSearch ? 16 : 14,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+    final style = TextStyle(
+      color: playing ? ink : context.tones.dim,
+      fontSize: iphone || isSearch ? 13 : 12,
+    );
+    final detail = iphone
+        ? _IPhoneSubtitle(subtitle, style)
+        : Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          );
+    final format = FormatBadge(
+      label: badge,
+      tone: badgeTone,
+      highlighted: badgeHighlighted ?? playing,
+      compact: reflow,
+    );
     final row = Material(
       color: playing ? accent.withValues(alpha: 0.1) : Colors.transparent,
       child: InkWell(
@@ -117,64 +151,59 @@ class MediaRow extends StatelessWidget {
                 ? 8
                 : 16,
           ),
-          child: Row(
-            children: [
-              if (selected case final ticked?)
-                SizedBox(
-                  width: 42,
-                  child: Checkbox(
-                    value: ticked,
-                    onChanged: onTap == null ? null : (_) => onTap!(),
-                  ),
-                )
-              else
-                FormatBadge(
-                  label: badge,
-                  tone: badgeTone,
-                  highlighted: badgeHighlighted ?? playing,
-                ),
-              SizedBox(
-                width: iphone
-                    ? 10
-                    : isSearch
-                    ? 12
-                    : 16,
-              ),
-              Expanded(
-                child: Column(
+          child: reflow && selected == null
+              ? Column(
                   mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: playing
-                            ? ink
-                            : dimmed && iphone
-                            ? context.tones.dimOnTint
-                            : context.tones.text,
-                        fontSize: iphone || isSearch ? 16 : 14,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(child: titleText),
+                        ?trailing,
+                      ],
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: playing ? ink : context.tones.dim,
-                        fontSize: iphone || isSearch ? 13 : 12,
-                      ),
+                    Row(
+                      children: [
+                        format,
+                        const SizedBox(width: 8),
+                        Expanded(child: detail),
+                      ],
                     ),
                   ],
+                )
+              : Row(
+                  children: [
+                    if (selected case final ticked?)
+                      SizedBox(
+                        width: 42,
+                        child: Checkbox(
+                          value: ticked,
+                          onChanged: onTap == null ? null : (_) => onTap!(),
+                        ),
+                      )
+                    else
+                      format,
+                    SizedBox(
+                      width: iphone
+                          ? 10
+                          : isSearch
+                          ? 12
+                          : 16,
+                    ),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          titleText,
+                          const SizedBox(height: 2),
+                          detail,
+                        ],
+                      ),
+                    ),
+                    ?trailing,
+                  ],
                 ),
-              ),
-              ?trailing,
-            ],
-          ),
         ),
       ),
     );
@@ -184,4 +213,48 @@ class MediaRow extends StatelessWidget {
     }
     return dimmed ? Opacity(opacity: 0.55, child: row) : row;
   }
+}
+
+/// Never end a metadata line with a separator or a fragment of the next
+/// field. VoiceOver still gets the whole description, even on narrow phones.
+class _IPhoneSubtitle extends StatelessWidget {
+  const _IPhoneSubtitle(this.text, this.style);
+  final String text;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final parts = text.split(' · ');
+      var visible = text;
+      if (parts.length > 1) {
+        var effective = DefaultTextStyle.of(context).style.merge(style);
+        if (MediaQuery.boldTextOf(context)) {
+          effective = effective.copyWith(fontWeight: FontWeight.bold);
+        }
+        final measure = TextPainter(
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          locale: Localizations.maybeLocaleOf(context),
+          maxLines: 1,
+        );
+        visible = parts.first.trim();
+        for (final part in parts.skip(1)) {
+          final candidate = '$visible · ${part.trim()}';
+          measure.text = TextSpan(text: candidate, style: effective);
+          measure.layout();
+          if (measure.width > constraints.maxWidth) break;
+          visible = candidate;
+        }
+        measure.dispose();
+      }
+      return Text(
+        visible,
+        semanticsLabel: text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    },
+  );
 }

@@ -282,29 +282,36 @@ class _SourceCapsuleState extends State<SourceCapsule> {
           if (summary != null) {
             // Keep the page reachable even with an idle or paused queue.
             // Each half has one hit target and a complete VoiceOver label.
-            final status = active > 0
-                ? [
-                    if (companionHost != null) 'On $companionHost',
-                    summary.activeLabel,
-                    if (_overallProgress(q!) case final fraction?)
-                      '${(fraction * 100).round()}%',
-                  ].join(' · ')
-                : summary.needsAttention
-                ? summary.label
-                : _justDone
-                ? 'Done'
-                : 'Downloads';
-            final source = [
-              leftTitle,
-              leftStatus,
-              if (unread > 0) '$unread new',
+            final progress = active > 0 ? _overallProgress(q!) : null;
+            final percent = progress == null
+                ? null
+                : '${(progress * 100).round()}%';
+            final detail = [
+              if (companionHost != null) 'On $companionHost',
+              summary.label,
+              ?percent,
             ].join(' · ');
+            final status = switch (summary) {
+              DownloadSummary(failed: final n) when n > 0 => '$n failed',
+              DownloadSummary(paused: final n) when n > 0 => '$n paused',
+              DownloadSummary(downloading: final n) when n > 0 =>
+                percent ?? '$n active',
+              DownloadSummary(queued: final n) when n > 0 => '$n queued',
+              _ => _justDone ? 'Done' : '',
+            };
+            final large = MediaQuery.textScalerOf(context).scale(12) > 16;
+            // The full counts remain in the spoken value. At large text,
+            // let the other half describe active downloads.
+            final connection =
+                large && isSlsk && s?.phase == SoulseekPhase.online
+                ? (s!.uploadingCount > 0 ? 'Sharing' : 'Online')
+                : leftStatus;
             Widget half(
               String label,
               String value,
               IconData icon,
               Color color,
-              String text,
+              String caption,
               VoidCallback? tap,
             ) => Expanded(
               child: Semantics(
@@ -318,26 +325,50 @@ class _SourceCapsuleState extends State<SourceCapsule> {
                   child: Container(
                     constraints: const BoxConstraints(minHeight: 44),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
+                      horizontal: 4,
                       vertical: 4,
                     ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
+                    alignment: Alignment.center,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(icon, color: color, size: 17),
-                        const SizedBox(width: 5),
-                        Flexible(
-                          child: Text(
-                            text,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            if (!large ||
+                                icon == Icons.circle ||
+                                icon == Icons.mark_chat_unread_rounded) ...[
+                              Icon(
+                                icon,
+                                color: color,
+                                size: icon == Icons.circle ? 9 : 17,
+                              ),
+                              const SizedBox(width: 5),
+                            ],
+                            Flexible(
+                              child: Text(
+                                label,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: context.tones.text,
+                                  fontSize: 12,
+                                  height: 1.2,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (caption.isNotEmpty)
+                          Text(
+                            caption,
+                            textAlign: TextAlign.center,
                             style: TextStyle(
-                              color: context.tones.text,
+                              color: context.tones.dimOnTint,
                               fontSize: 12,
-                              fontWeight: FontWeight.w600,
+                              height: 1.2,
                             ),
                           ),
-                        ),
                       ],
                     ),
                   ),
@@ -362,7 +393,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
                             ? Icons.mark_chat_unread_rounded
                             : Icons.circle,
                         dotColor,
-                        source,
+                        unread > 0 ? '$unread new' : connection,
                         isSlsk && s != null ? tapLeft : null,
                       ),
                       Container(
@@ -372,7 +403,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
                       ),
                       half(
                         'Downloads',
-                        summary.label,
+                        detail,
                         summary.needsAttention
                             ? Icons.error_outline_rounded
                             : _justDone

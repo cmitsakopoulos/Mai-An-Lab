@@ -33,7 +33,8 @@ import '../soulseek/iphone_soulseek_transfer.dart';
 import '../soulseek/iphone_file_destination.dart';
 import '../soulseek/soulseek_models.dart';
 import '../soulseek/soulseek_session.dart';
-import '../soulseek/soulseek_ui.dart' show showSoulseekSheet;
+import '../soulseek/soulseek_ui.dart'
+    show ResumeDirectDownloads, showSoulseekSheet;
 
 /// Search the library and connected sources, preview and get results.
 class SearchScreen extends StatefulWidget {
@@ -414,6 +415,15 @@ class _SearchScreenState extends State<SearchScreen> {
         // Keep the first result and its Retry/Get targets below live iPhone
         // status. The floating banner can otherwise intercept their taps.
         final phoneSession = ctrl.soulseek?.isIPhone == true;
+        // Keep the entire source name and leave the query its own line at
+        // accessibility sizes. Reuse the title row instead of stacking bars.
+        final size = MediaQuery.sizeOf(context);
+        final separateSource =
+            context.isIPhone &&
+            ctrl.remoteEnabled &&
+            MediaQuery.textScalerOf(context).scale(13) * 5 + 48 >
+                size.width * .36;
+        final short = separateSource && size.height < 700;
         final banners = <Widget>[
           if (ctrl.searchBanner case final m?)
             ProgressBanner(
@@ -446,7 +456,27 @@ class _SearchScreenState extends State<SearchScreen> {
             Expanded(
               child: PageHeader(
                 title: 'Search',
+                titleControl: separateSource
+                    ? Semantics(
+                        header: true,
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: SourcePickerChip(ctrl: ctrl, compact: true),
+                        ),
+                      )
+                    : null,
                 actions: [
+                  if (short && ctrl.hasActiveQuery)
+                    ValueListenableBuilder(
+                      valueListenable: _showTop,
+                      builder: (_, show, _) => show
+                          ? HeaderAction(
+                              icon: Icons.arrow_upward_rounded,
+                              tooltip: 'Back to the top',
+                              onPressed: _scrollToTop,
+                            )
+                          : const SizedBox.shrink(),
+                    ),
                   if (counts != null) SearchFilterAction(ctrl: ctrl),
                   if (hasHistory && !ctrl.hasActiveQuery)
                     HeaderAction(
@@ -464,7 +494,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 bottom: [
                   GlassSearchBar(
                     controller: _queryController,
-                    leading: !ctrl.remoteEnabled
+                    leading: !ctrl.remoteEnabled || separateSource
                         ? null
                         : context.isIPhone
                         ? ConstrainedBox(
@@ -579,11 +609,16 @@ class _SearchScreenState extends State<SearchScreen> {
                     final inset = ctrl.hasActiveQuery && phoneSession
                         ? topChromeHeight
                         : 0.0;
+                    // At large type the dock can cover an entire result.
+                    // Exclude it from the viewport and count the inset once.
+                    final dock = ShellInsets.bottomOf(context);
+                    final clipDock = separateSource && ctrl.hasActiveQuery;
                     return Stack(
                       fit: StackFit.expand,
                       children: [
                         Positioned.fill(
                           top: inset,
+                          bottom: clipDock ? dock : 0,
                           child: ctrl.hasActiveQuery
                               ? AnimatedSwitcher(
                                   duration: noMotion
@@ -593,6 +628,8 @@ class _SearchScreenState extends State<SearchScreen> {
                                     context,
                                     ctrl,
                                     topPadding: topChromeHeight - inset,
+                                    bottomPadding: clipDock ? 0 : dock,
+                                    floatingTop: !short,
                                   ),
                                 )
                               : ListenableBuilder(
@@ -649,7 +686,7 @@ class _SearchScreenState extends State<SearchScreen> {
                             ),
                           ),
                         ),
-                        if (ctrl.hasActiveQuery)
+                        if (ctrl.hasActiveQuery && !short)
                           Positioned(
                             left: 0,
                             right: 0,
@@ -703,7 +740,9 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget _buildSearchResults(
     BuildContext context,
     SearchTabController ctrl, {
+    required bool floatingTop,
     required double topPadding,
+    required double bottomPadding,
   }) {
     final openAuth = widget.onOpenSettings == null
         ? null
@@ -728,7 +767,7 @@ class _SearchScreenState extends State<SearchScreen> {
           Tokens.pagePad(context),
           topPadding + 6,
           Tokens.pagePad(context),
-          24 + ShellInsets.bottomOf(context),
+          24 + bottomPadding,
         ),
         children: [
           if (hasLocalForMode)
@@ -757,7 +796,7 @@ class _SearchScreenState extends State<SearchScreen> {
           Tokens.pagePad(context),
           topPadding + 6,
           Tokens.pagePad(context),
-          24 + ShellInsets.bottomOf(context),
+          24 + bottomPadding,
         ),
         children: [_problemState(ctrl, openAuth: openAuth, compact: false)],
       );
@@ -837,7 +876,16 @@ class _SearchScreenState extends State<SearchScreen> {
       );
     }
 
-    if (iphone) {
+    if (iphone &&
+        session!.iphoneMode == IPhoneSoulseekMode.direct &&
+        session.directQueue?.paused == true &&
+        widget.downloads?.soulseek == session &&
+        session.transfers.every((t) => t.state == TransferState.paused) &&
+        MediaQuery.textScalerOf(context).scale(16) > 20) {
+      // Keep Resume in the list. The dock opens the same paused receipts,
+      // including their progress, cancel and peer actions, in Downloads.
+      children.add(ResumeDirectDownloads(session: session));
+    } else if (iphone) {
       children.add(
         IPhoneSoulseekTransfers(
           session: session!,
@@ -958,7 +1006,7 @@ class _SearchScreenState extends State<SearchScreen> {
             hPad,
             0,
             hPad,
-            24 + ShellInsets.bottomOf(context) + (ctrl.selectionMode ? 60 : 0),
+            24 + bottomPadding + (ctrl.selectionMode ? 60 : 0),
           ),
           sliver: SliverList.builder(
             key: ValueKey(_placeKey),
@@ -1086,13 +1134,14 @@ class _SearchScreenState extends State<SearchScreen> {
         ),
         // The back-to-top action floats 16 px above the measured dock.
         // Leave its tap target plus the usual 8 px gap below the last Get.
-        SliverToBoxAdapter(
-          child: ValueListenableBuilder(
-            valueListenable: _showTop,
-            builder: (context, show, _) =>
-                SizedBox(height: show ? kMinInteractiveDimension : 0),
+        if (floatingTop)
+          SliverToBoxAdapter(
+            child: ValueListenableBuilder(
+              valueListenable: _showTop,
+              builder: (context, show, _) =>
+                  SizedBox(height: show ? kMinInteractiveDimension : 0),
+            ),
           ),
-        ),
       ],
     );
   }

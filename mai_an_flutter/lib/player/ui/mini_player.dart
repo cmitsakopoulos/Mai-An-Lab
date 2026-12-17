@@ -58,6 +58,12 @@ class MiniPlayer extends StatelessWidget {
         final secondary = contrast ? const Color(0xFFD1D1D6) : Tokens.dim;
         final title = transport.title ?? 'Unknown';
         final artist = transport.artist ?? '';
+        // Leave space for the results above the dock. The player button
+        // still speaks both fields and opens the full artwork and metadata.
+        final compact =
+            dock &&
+            context.isIPhone &&
+            MediaQuery.textScalerOf(context).scale(14) > 18;
         return ArtTint(
           path: transport.art,
           fallback: base,
@@ -103,32 +109,35 @@ class MiniPlayer extends StatelessWidget {
                         }
                       },
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 10, 6, 8),
+                        padding: compact
+                            ? const EdgeInsets.fromLTRB(12, 3, 4, 3)
+                            : const EdgeInsets.fromLTRB(10, 10, 6, 8),
                         child: Row(
                           children: [
-                            Hero(
-                              tag: 'now_playing_artwork',
-                              child: DecoratedBox(
-                                position: DecorationPosition.foreground,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(
-                                    Tokens.radiusThumb,
+                            if (!compact)
+                              Hero(
+                                tag: 'now_playing_artwork',
+                                child: DecoratedBox(
+                                  position: DecorationPosition.foreground,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(
+                                      Tokens.radiusThumb,
+                                    ),
+                                    border: similar
+                                        ? Border.all(color: base, width: 1.5)
+                                        : null,
                                   ),
-                                  border: similar
-                                      ? Border.all(color: base, width: 1.5)
-                                      : null,
-                                ),
-                                child: Artwork(
-                                  path: transport.art,
-                                  size: 42,
-                                  radius: Tokens.radiusThumb,
-                                  placeholder: Icons.music_note_rounded,
-                                  placeholderSize: 22,
-                                  cacheWidth: 128,
+                                  child: Artwork(
+                                    path: transport.art,
+                                    size: 42,
+                                    radius: Tokens.radiusThumb,
+                                    placeholder: Icons.music_note_rounded,
+                                    placeholderSize: 22,
+                                    cacheWidth: 128,
+                                  ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 10),
+                            if (!compact) const SizedBox(width: 10),
                             Expanded(
                               child: Semantics(
                                 // VoiceOver: one stop that names the song
@@ -158,16 +167,17 @@ class MiniPlayer extends StatelessWidget {
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      artist,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: secondary,
-                                        fontSize: 12,
+                                    if (!compact) const SizedBox(height: 2),
+                                    if (!compact)
+                                      Text(
+                                        artist,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: secondary,
+                                          fontSize: 12,
+                                        ),
                                       ),
-                                    ),
                                   ],
                                 ),
                               ),

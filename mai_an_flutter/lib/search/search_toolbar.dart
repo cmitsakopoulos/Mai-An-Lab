@@ -69,6 +69,13 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
   Widget build(BuildContext context) {
     final src = widget.ctrl.selectedSource;
     final color = context.source(src);
+    // On a narrow phone the scrolled header also holds Back to the top.
+    // Spend the decorative dot's space on the name, keeping the menu arrow.
+    final tight =
+        context.isIPhone &&
+        widget.compact &&
+        MediaQuery.sizeOf(context).width < 360 &&
+        MediaQuery.textScalerOf(context).scale(13) > 16;
     final duration = context.reduceMotion ? Duration.zero : Tokens.motionBase;
     return Semantics(
       button: true,
@@ -95,7 +102,9 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                 context.tones.surface,
               ),
               borderColor: c.withValues(alpha: _open ? 0.65 : 0.4),
-              padding: widget.compact
+              padding: tight
+                  ? const EdgeInsets.symmetric(horizontal: 5)
+                  : widget.compact
                   ? const EdgeInsets.fromLTRB(10, 0, 6, 0)
                   : const EdgeInsets.fromLTRB(14, 0, 10, 0),
               child: SizedBox(
@@ -108,8 +117,10 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    _SourceDot(color: c, size: widget.compact ? 7 : 8),
-                    SizedBox(width: widget.compact ? 6 : 8),
+                    if (!tight) ...[
+                      _SourceDot(color: c, size: widget.compact ? 7 : 8),
+                      SizedBox(width: widget.compact ? 6 : 8),
+                    ],
                     Flexible(
                       child: AnimatedSize(
                         duration: duration,

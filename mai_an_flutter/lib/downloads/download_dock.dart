@@ -270,11 +270,12 @@ class DownloadJobRow extends StatelessWidget {
   Widget _iPhoneRow(BuildContext context) {
     final cyan = Theme.of(context).colorScheme.primary;
     final state = job.state;
+    final large = MediaQuery.textScalerOf(context).scale(14) > 18;
     final (icon, statusColor) = _stateVisual(context, state, cyan);
     final tint = DockMaterial.legible(
       statusColor,
       context.tones.surface2,
-      min: 4.5,
+      min: state == JobState.failed ? 7 : 4.5,
       ink: context.tones.text,
     );
     final downloading = state == JobState.downloading;
@@ -346,15 +347,14 @@ class DownloadJobRow extends StatelessWidget {
         children: [
           Row(
             children: [
-              thumb,
-              const SizedBox(width: 10),
+              if (!large) ...[thumb, const SizedBox(width: 10)],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       job.title,
-                      maxLines: 1,
+                      maxLines: large ? 3 : 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: context.tones.text,
@@ -366,7 +366,7 @@ class DownloadJobRow extends StatelessWidget {
                     if (job.artist.isNotEmpty)
                       Text(
                         job.artist,
-                        maxLines: 1,
+                        maxLines: large ? 2 : 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: context.tones.dimOnTint,

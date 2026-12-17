@@ -31,6 +31,7 @@ class PageHeader extends StatefulWidget {
   const PageHeader({
     super.key,
     required this.title,
+    this.titleControl,
     this.leading,
     this.caption,
     this.captionBelow = false,
@@ -43,6 +44,9 @@ class PageHeader extends StatefulWidget {
   static const titleRowHeight = 52.0;
 
   final String title;
+
+  /// A control that doubles as the heading when the page needs more space.
+  final Widget? titleControl;
 
   /// Before the title; a [HeaderBackButton] on pushed pages.
   final Widget? leading;
@@ -131,11 +135,13 @@ class _PageHeaderState extends State<PageHeader> {
                           children: [
                             ?widget.leading,
                             Expanded(
-                              child: _Title(
-                                title: widget.title,
-                                caption: widget.caption,
-                                below: widget.captionBelow,
-                              ),
+                              child:
+                                  widget.titleControl ??
+                                  _Title(
+                                    title: widget.title,
+                                    caption: widget.caption,
+                                    below: widget.captionBelow,
+                                  ),
                             ),
                             ...widget.actions,
                           ],
