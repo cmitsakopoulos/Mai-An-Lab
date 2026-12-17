@@ -1309,8 +1309,8 @@ void main() {
         await waitLoaded();
 
         expect(find.text('Share your library?'), findsOneWidget);
-        // Conservative default: 0 songs shared now, 2 unknown-origin left out.
-        expect(find.text('0 songs shared now'), findsOneWidget);
+        // Conservative default: 0 songs selected, 2 unknown-origin left out.
+        expect(find.text('0 songs selected'), findsOneWidget);
         expect(
           find.textContaining('Known downloads left out: 1 file.'),
           findsOneWidget,
@@ -1392,7 +1392,7 @@ void main() {
         find.textContaining('Your library changed while the preview was open'),
         findsOneWidget,
       );
-      expect(find.text('0 songs shared now'), findsOneWidget);
+      expect(find.text('0 songs selected'), findsOneWidget);
       expect(s.libraryStore.enabled, isFalse);
       await reveal(
         find.text('Also share existing music with unknown origin'),
@@ -1430,7 +1430,7 @@ void main() {
       );
       await reveal(warning, find.byType(Scrollable).last, delta: -150);
       expect(warning, findsOneWidget);
-      expect(find.text('0 songs shared now'), findsOneWidget);
+      expect(find.text('0 songs selected'), findsOneWidget);
       await reveal(optIn, find.byType(Scrollable).last);
       expect(find.text('See 3 songs with unknown origin'), findsOneWidget);
       bool checked(Finder title) => tester
@@ -1510,6 +1510,18 @@ void main() {
         }
         expect(restored.fileCount, reviewed.length);
       });
+      // A new review starts unchecked. Previously approved music stays
+      // available until the user confirms a change or stops sharing.
+      await reveal(find.text('Review'), find.byType(Scrollable).first);
+      await tester.tap(find.text('Review'));
+      await tester.pump();
+      await waitLoaded();
+      expect(find.text('0 songs selected'), findsOneWidget);
+      expect(
+        find.text('This preview does not change what peers can see.'),
+        findsOneWidget,
+      );
+      expect(s.fileCount, reviewed.length);
       expect(tester.takeException(), isNull);
     });
 

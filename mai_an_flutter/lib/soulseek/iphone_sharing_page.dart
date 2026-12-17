@@ -1148,8 +1148,8 @@ class _LibraryConsentState extends State<_LibraryConsent> {
           ],
           const SizedBox(height: 12),
           Text(
-            'While a session on this iPhone is online, Soulseek users will be '
-            'able to browse and download:',
+            'If you confirm, Soulseek users can browse and download these '
+            'songs during an online session on this iPhone.',
             style: text,
           ),
           const SizedBox(height: 10),
@@ -1177,7 +1177,7 @@ class _LibraryConsentState extends State<_LibraryConsent> {
                     children: [
                       Text(
                         s.files == 0
-                            ? '0 songs shared now'
+                            ? '0 songs selected'
                             : '${_songs(s.files)} · ${_size(s.bytes)}',
                         style: TextStyle(
                           color: context.tones.text,
@@ -1187,7 +1187,13 @@ class _LibraryConsentState extends State<_LibraryConsent> {
                       ),
                       const SizedBox(height: 4),
                       Text('From Files › Mai An › Music', style: dim),
-                      if (s.files == 0 &&
+                      if (reviewing) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'This preview does not change what peers can see.',
+                          style: dim,
+                        ),
+                      ] else if (s.files == 0 &&
                           (s.unknownOrigin.isNotEmpty ||
                               s.downloadsLeftOut > 0)) ...[
                         const SizedBox(height: 4),
