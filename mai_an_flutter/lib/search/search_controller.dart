@@ -469,6 +469,14 @@ class SearchTabController extends ChangeNotifier {
     }
 
     if (results.isFresh(src, _activeQuery)) {
+      // iPhone: the kept Soulseek answers come back with their summary.
+      if (src == 'soulseek' &&
+          soulseek?.isIPhone == true &&
+          _kept?.query == _activeQuery &&
+          identical(_kept?.answers, _soulseekResults)) {
+        _restoreSoulseek(_activeQuery);
+        return;
+      }
       _notify();
       return;
     }
@@ -629,10 +637,15 @@ class SearchTabController extends ChangeNotifier {
 
     final iphone = soulseek?.isIPhone == true;
     Future<void>? earlyLocal;
+    // iPhone: a source switch re-running the query ([connect] false) sends
+    // no Soulseek request; the last finished answers for it are kept.
+    final switching = iphone && !connect;
     if (iphone) {
-      results.put('soulseek', emptyBuckets());
-      _soulseekResults = null;
-      if (!isSoulseek && soulseek!.connectedRoute != null) {
+      if (!switching) {
+        results.put('soulseek', emptyBuckets());
+        _soulseekResults = null;
+      }
+      if (!isSoulseek && soulseek!.connectedRoute != null && !switching) {
         unawaited(_runSoulseekSearch(query, id, supplemental: true));
       }
       // D23 "Use it there": no session started on this iPhone, but the
@@ -672,6 +685,11 @@ class SearchTabController extends ChangeNotifier {
           return;
         }
       }
+    }
+    if (switching && isSoulseek && soulseek!.connectedRoute != null) {
+      _restoreSoulseek(query);
+      await _runLocalSearch(query, id);
+      return;
     }
     if (isSoulseek && soulseek != null) {
       _showSoulseekConnecting(
@@ -772,6 +790,56 @@ class SearchTabController extends ChangeNotifier {
       buckets[mType]?.add(item);
     }
     results.put(_selectedSource, buckets, query: query);
+    _notify();
+  }
+
+  /// The last finished Soulseek answers on this iPhone and what the page
+  /// said about them, so switching source back shows them without asking
+  /// Soulseek again.
+  ({
+    SoulseekResultSet answers,
+    String query,
+    SearchMessage? summary,
+    bool confirmedEmpty,
+    bool offerRetry,
+    bool partial,
+    bool complete,
+    int locked,
+  })?
+  _kept;
+
+  /// Shows the kept answers for [query] after a source switch, or says that
+  /// a search is needed. Sends nothing.
+  void _restoreSoulseek(String query) {
+    final kept = _kept;
+    _remotePending = false;
+    _searchProgressVisible = false;
+    if (kept == null ||
+        kept.query != query ||
+        !identical(kept.answers, _soulseekResults)) {
+      _soulseekResults = null;
+      results.put('soulseek', emptyBuckets());
+      _signal = const SignalState();
+      _remoteError = 'Not searched on Soulseek yet. Search to ask once.';
+      _localExpanded = true;
+      _notify();
+      return;
+    }
+    final answers = kept.answers;
+    results.put('soulseek', {
+      'track': answers.ungrouped(folders: false),
+      'album': answers.ungrouped(folders: true),
+      'artist': [],
+    });
+    if (kept.complete) results.markComplete('soulseek', query);
+    _searchSummary = kept.summary;
+    _confirmedEmpty = kept.confirmedEmpty;
+    _offerSearchRetry = kept.offerRetry;
+    _soulseekPartial = kept.partial;
+    _lockedHidden = kept.locked;
+    _signal = answers.fileCount > 0
+        ? const SignalState(visible: true, level: 4, connected: true)
+        : const SignalState();
     _notify();
   }
 
@@ -1360,6 +1428,18 @@ class SearchTabController extends ChangeNotifier {
     // Done: one re-sort, unless the user has scrolled (P3).
     _syncHold();
     publish();
+    if (session.isIPhone) {
+      _kept = (
+        answers: answers,
+        query: query,
+        summary: null,
+        confirmedEmpty: false,
+        offerRetry: false,
+        partial: false,
+        complete: false,
+        locked: 0,
+      );
+    }
     if (!supplemental) {
       _remotePending = false;
       _searchProgressVisible = false;
@@ -1404,6 +1484,18 @@ class SearchTabController extends ChangeNotifier {
           truncated: capped,
           locked: control?.locked,
         );
+        if (session.isIPhone) {
+          _kept = (
+            answers: answers,
+            query: query,
+            summary: _searchSummary,
+            confirmedEmpty: _confirmedEmpty,
+            offerRetry: _offerSearchRetry,
+            partial: _soulseekPartial,
+            complete: !stopped && !capped && !_soulseekPartial,
+            locked: _lockedHidden,
+          );
+        }
       } else {
         _searchSummary = null;
       }

@@ -373,14 +373,16 @@ void main() {
       },
     );
 
-    test('typing and a quiet outcome send nothing more', () async {
+    test('typing, source switches and quiet send nothing more', () async {
       final done = search.search('Radiohead  —  Creep');
       await sent(1);
       wire.quiet();
       await done;
       await settle();
       expect(search.confirmedEmpty, isTrue);
-
+      await search.setSource('qobuz');
+      await search.setSource('soulseek');
+      await settle(30);
       await search.editQuery('Radiohead  —  Cree');
       await search.editQuery('Radiohead  —  Creep');
       await settle(30);
@@ -401,6 +403,45 @@ void main() {
       expect(search.typedQuery, 'Radiohead  —  Creep');
       wire.quiet();
       await retry;
+      expect(wire.connects, 1);
+    });
+
+    test('switching source keeps finished answers and their summary and '
+        'never asks Soulseek again; an unfinished one needs an explicit '
+        'search', () async {
+      final done = search.search('Radiohead  —  Creep');
+      await sent(1);
+      wire.answer('Creep.flac', peers: 2, locked: 1);
+      await done;
+      await settle();
+      final summary = search.searchSummary;
+      expect(summary?.line, contains('2 people answered'));
+      await search.setSource('qobuz');
+      await settle(30);
+      expect(wire.searches, hasLength(1), reason: 'no supplemental resend');
+      expect(search.iphoneMatches, hasLength(2), reason: 'still listed');
+      await search.setSource('soulseek');
+      await settle(30);
+      expect(wire.searches, hasLength(1));
+      expect(search.iphoneMatches, hasLength(2));
+      expect(search.searchSummary, summary);
+      expect(search.lockedHidden, 1);
+      expect(search.typedQuery, 'Radiohead  —  Creep');
+
+      // A search interrupted by the switch is not reused or resent.
+      final next = search.search('Fixture tone');
+      await sent(2);
+      await search.setSource('qobuz');
+      await search.setSource('soulseek');
+      await settle(30);
+      expect(wire.searches, hasLength(2));
+      expect(search.remoteError, contains('Not searched on Soulseek yet'));
+      final retry = search.retrySearch();
+      await sent(3);
+      expect(queries().last, 'Fixture tone');
+      wire.answer('tone.flac');
+      await Future.wait([next, retry]);
+      expect(wire.searches, hasLength(3));
       expect(wire.connects, 1);
     });
 
