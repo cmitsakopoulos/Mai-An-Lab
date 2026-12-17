@@ -27,6 +27,7 @@ import 'search/search_controller.dart';
 import 'search/search_history.dart';
 import 'search/search_screen.dart';
 import 'settings/settings_page.dart';
+import 'settings/friend_invitation.dart';
 import 'soulseek/soulseek_ui.dart';
 import 'ui/activity_pill.dart';
 import 'ui/source_capsule.dart';
@@ -201,10 +202,17 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         if (mounted) unawaited(showSoulseekSheet(context, s));
       });
     }
-    if (widget.onboarding case final flow?) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _onboard(flow));
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (widget.onboarding case final flow?) await _onboard(flow);
+      if (!mounted) return;
+      if (widget.settings?.sync?.friends case final friends?) {
+        _friendLinks = FriendLinks();
+        await _friendLinks!.start(context, friends);
+      }
+    });
   }
+
+  FriendLinks? _friendLinks;
 
   /// `_finish_onboarding`'s `restart_ui(target_tab, post_message)`: the
   /// chosen accent and views apply as config.toml changes; this lands on
@@ -341,6 +349,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     if (_iphoneDock) WidgetsBinding.instance.removeObserver(this);
+    _friendLinks?.dispose();
     presence?.dispose();
     _dockHeight.dispose();
     widget.router?.unregister('home');

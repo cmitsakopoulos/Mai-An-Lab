@@ -24,6 +24,19 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>FlutterDeepLinkingEnabled</key>
+	<false/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER).friends</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>maian</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<!-- AVPlayer reads Companion streams from just_audio's in-process proxy. -->
@@ -53,7 +66,7 @@
 		<string>processing</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan the pairing code shown on your Mac Companion.</string>
+	<string>Scan a friend invitation or the pairing code shown on your Mac Companion.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Use the microphone when you speak to Jarvis.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

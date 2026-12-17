@@ -16,6 +16,7 @@ import Security
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    FriendURLs.shared.install(on: engineBridge.applicationRegistrar.messenger())
     TranscodeBridge.install(on: engineBridge.applicationRegistrar.messenger())
     DirectDownloads.shared.install(on: engineBridge.applicationRegistrar.messenger())
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)

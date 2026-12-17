@@ -305,6 +305,37 @@ final class CompanionDownloadExecution {
   }
 }
 
+// Never pass invitation tokens through Flutter routes, logs or preferences.
+// Retain at most one cold-start URL until Dart is ready after onboarding.
+final class FriendURLs {
+  static let shared = FriendURLs()
+  private var channel: FlutterMethodChannel?
+  private var pending: String?
+  private var ready = false
+
+  func install(on messenger: FlutterBinaryMessenger) {
+    let ch = FlutterMethodChannel(name: "mai_an/friend_links", binaryMessenger: messenger)
+    ready = false
+    channel = ch
+    ch.setMethodCallHandler { [weak self] call, result in
+      guard let self, call.method == "take" else { result(FlutterMethodNotImplemented); return }
+      self.ready = true
+      let initial = self.pending
+      self.pending = nil
+      result(initial)
+    }
+  }
+
+  @discardableResult
+  func receive(_ url: URL) -> Bool {
+    guard url.scheme?.lowercased() == "maian", url.host?.lowercased() == "friend" else { return false }
+    let link = url.absoluteString.utf8.count <= 32768 ? url.absoluteString : ""
+    if ready { channel?.invokeMethod("preview", arguments: link) }
+    else { pending = link }
+    return true
+  }
+}
+
 class SceneDelegate: FlutterSceneDelegate {
   private let companionDownloads = CompanionDownloadExecution(application: UIApplication.shared)
   private var companionChannel: FlutterMethodChannel?
@@ -319,7 +350,13 @@ class SceneDelegate: FlutterSceneDelegate {
       }
       companionChannel = channel
     }
+    for item in connectionOptions.urlContexts { FriendURLs.shared.receive(item.url) }
     if let response = connectionOptions.notificationResponse { MaianNotifications.shared.receive(response, launching: true) }
+  }
+
+  override func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+    let rest = contexts.filter { !FriendURLs.shared.receive($0.url) }
+    if !rest.isEmpty { super.scene(scene, openURLContexts: rest) }
   }
 
   override func sceneDidBecomeActive(_ scene: UIScene) {
