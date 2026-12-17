@@ -662,20 +662,17 @@ class _Hub extends StatelessWidget {
               ),
             if ((Platform.isIOS || context.isIPhone) &&
                 sharing?.pickFolder != null)
-              SettingsAnchor(
-                id: 'account.soulseek_sharing',
-                child: SettingsTile.nav(
-                  leading: SettingsIcon(
-                    Icons.ios_share_rounded,
-                    color: _badgeColor(context, SettingsPage.account),
-                  ),
-                  title: 'Sharing',
-                  subtitle: 'Soulseek',
-                  onTap: () => showIPhoneSharing(
-                    context,
-                    sharing!,
-                    pickFolder: sharing!.pickFolder!,
-                  ),
+              SettingsTile.nav(
+                leading: SettingsIcon(
+                  Icons.ios_share_rounded,
+                  color: _badgeColor(context, SettingsPage.account),
+                ),
+                title: 'Sharing',
+                subtitle: 'Soulseek',
+                onTap: () => showIPhoneSharing(
+                  context,
+                  sharing!,
+                  pickFolder: sharing!.pickFolder!,
                 ),
               ),
           ],
