@@ -166,6 +166,7 @@ class LibraryScanner {
     required String targetFolder,
     required this.repo,
     this.onProgress,
+    this.onInsertedNew,
     String? home,
   }) : targetFolder = targetFolder.isEmpty
            ? ''
@@ -174,6 +175,7 @@ class LibraryScanner {
   final String targetFolder;
   final LibraryRepository repo;
   final ScanProgress? onProgress;
+  final Future<void> Function(List<String> paths)? onInsertedNew;
   bool _stop = false;
 
   static const batchSize = 500; // database insert granularity
@@ -282,6 +284,13 @@ class LibraryScanner {
         }
         if (results.isNotEmpty) {
           await repo.insertTracksBatch(results, aliases);
+          if (onInsertedNew != null) {
+            final newlyAdded = [
+              for (final r in results)
+                if (!dbState.containsKey(r.path)) r.path,
+            ];
+            if (newlyAdded.isNotEmpty) await onInsertedNew!(newlyAdded);
+          }
         }
       }
     } finally {

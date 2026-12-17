@@ -273,10 +273,19 @@ Future<void> startApp({
   await syncPrefs.load();
   FormatProfile currentDeviceFormat() =>
       parseDeviceKeepFormat(syncPrefs[KeepHere.formatPref]);
+  final iphoneSharingReady = Completer<IPhoneSharing?>();
+  Future<void> recordDownloadBeforeFile(List<String> paths) async {
+    final sharing = await iphoneSharingReady.future;
+    await sharing?.recordDownloads(paths);
+  }
+
   final downloadCompletion = DownloadCompletionPipeline(
     isPhone: Platform.isAndroid || Platform.isIOS,
     catalogueInsert: library.catalogueTracks,
     mediaScan: Platform.isAndroid ? AppDownloadHost.mediaScan : null,
+    onBeforeFile: Platform.isIOS
+        ? (path) => recordDownloadBeforeFile([path])
+        : null,
   );
   final downloadHost = AppDownloadHost(
     dataDir: dataDir,
@@ -287,6 +296,7 @@ Future<void> startApp({
     history: downloadHistory,
     completion: downloadCompletion,
     deviceFormat: currentDeviceFormat,
+    onBeforeDownloadFile: Platform.isIOS ? recordDownloadBeforeFile : null,
   );
   final downloads = DownloadQueue(
     downloadHost,
@@ -394,6 +404,7 @@ Future<void> startApp({
           },
         );
   await iphoneSharing?.load();
+  iphoneSharingReady.complete(iphoneSharing);
   if (iphoneSharing != null) {
     iphoneSharing.pickFolder = (context) async {
       final sp = await storagePathsFor(dataDir);
@@ -405,8 +416,8 @@ Future<void> startApp({
         documentsDir: iphoneDocuments!.path,
       );
     };
-    library.onDownloadedFiles = (paths) =>
-        unawaited(iphoneSharing.ledger.record(paths));
+    library.onDownloadedFiles = iphoneSharing.recordDownloads;
+    library.onScannedNewFiles = iphoneSharing.recordLibraryAdditions;
     var generation = library.scanGeneration;
     library.addListener(() {
       if (library.scanGeneration == generation) return;

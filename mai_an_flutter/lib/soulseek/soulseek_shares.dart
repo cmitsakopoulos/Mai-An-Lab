@@ -58,10 +58,12 @@ class IPhoneShareFolder {
     if (!_safe(relative)) return false;
     try {
       final canonical = documents.resolveSymbolicLinksSync();
-      return Directory(
-            '${documents.path}/$relative',
-          ).resolveSymbolicLinksSync() ==
-          '$canonical/$relative';
+      final dir = Directory('${documents.path}/$relative');
+      if (dir.resolveSymbolicLinksSync() != '$canonical/$relative') {
+        return false;
+      }
+      dir.listSync(followLinks: false);
+      return true;
     } on FileSystemException {
       return false;
     }
@@ -131,8 +133,8 @@ List<ShareEntry> _scan(String root) {
       sampleRate = tag.samplerate;
       bitDepth = tag.bitdepth;
     } catch (e) {
-      // Shared all the same, without its audio details.
-      debugPrint('Soulseek share: no tags for $path: $e');
+      // Shared all the same, without its audio details. Never log full paths.
+      debugPrint('Soulseek share: tags unreadable (${e.runtimeType})');
     }
     out.add(
       ShareEntry(

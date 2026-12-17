@@ -55,6 +55,7 @@ Future<List<String>> resumeCatalogue({
   bool Function()? isCancelled,
   required SourceClientFactory clientFactory,
   TrackTagWriter? tagWriter,
+  Future<void> Function(String path)? onBeforeFileSaved,
   Future<void> Function(String path)? onFileSaved,
   Directory? tempDir,
   CatalogueReceipt? receipt,
@@ -344,6 +345,7 @@ Future<List<String>> resumeCatalogue({
               checkCancelled();
               // Same-volume rename publishes the complete tagged file in
               // one operation and preserves any prior copy through failure.
+              if (onBeforeFileSaved != null) await onBeforeFileSaved(destPath);
               partial.renameSync(destPath);
               if (receipt != null) {
                 receipt.store.record(

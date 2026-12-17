@@ -387,8 +387,8 @@ class LibraryController extends ChangeNotifier
   Future<bool> catalogueTracks(List<ScannedTrack> tracks) async {
     final repo = _repo;
     if (tracks.isEmpty || repo == null || !repo.writable) return false;
+    await onDownloadedFiles?.call([for (final t in tracks) t.path]);
     await repo.insertTracksBatch(tracks, const {});
-    onDownloadedFiles?.call([for (final t in tracks) t.path]);
     // The transaction committed. A view refresh error must not make the
     // caller roll back a file already referenced by the catalogue.
     try {
@@ -446,6 +446,9 @@ class LibraryController extends ChangeNotifier
         scanner = LibraryScanner(
           targetFolder: target,
           repo: repo,
+          onInsertedNew: onScannedNewFiles == null
+              ? null
+              : (paths) async => await onScannedNewFiles!(paths),
           onProgress: (percent, message) {
             if (quiet) return;
             execution?.progress(percent.clamp(0, 100).toInt(), 100, message);
@@ -517,8 +520,8 @@ class LibraryController extends ChangeNotifier
       return readTagsBatch(batch, imported: true);
     });
     if (rows.isEmpty) throw const FormatException('Unreadable audio');
+    await onDownloadedFiles?.call(paths);
     await repo.insertTracksBatch(rows, await repo.artistAliases());
-    onDownloadedFiles?.call(paths);
     await reload();
     onIndexed?.call();
   }
@@ -532,9 +535,13 @@ class LibraryController extends ChangeNotifier
   /// A scan indexed something (main.py `schedule_metadata_enrichment`).
   void Function()? onIndexed;
 
-  /// Downloaded files that were just added to the library (iPhone sharing
-  /// keeps them private unless the user includes downloads).
-  void Function(List<String> paths)? onDownloadedFiles;
+  /// Downloaded files about to be added to the library (awaited before the
+  /// catalogue insert so iPhone sharing classifies them before any refresh).
+  FutureOr<void> Function(List<String> paths)? onDownloadedFiles;
+
+  /// Truly new files discovered in the library folder by [LibraryScanner]
+  /// (iPhone sharing uses this to keep eligible post-opt-in additions shared).
+  FutureOr<void> Function(List<String> paths)? onScannedNewFiles;
 
   /// Bumped whenever a library scan completes so Jarvis can re-greet if
   /// needed (assistant.py `_init_greeted = False`).

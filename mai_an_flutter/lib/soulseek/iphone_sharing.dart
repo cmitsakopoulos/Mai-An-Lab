@@ -6,6 +6,7 @@ import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
 
+import '../scan/library_scanner.dart' show diskFiles;
 import 'soulseek_models.dart';
 import 'soulseek_session.dart';
 import 'soulseek_shares.dart';
@@ -39,22 +40,42 @@ enum IPhoneShareState {
   /// Online: peers can browse and download what is listed.
   available,
 
-  /// Library sharing was confirmed for another account, folder or install.
-  /// Nothing is shared until it is reviewed again.
+  /// Library sharing was confirmed for another account, folder, install or
+  /// provenance state. Nothing is shared until it is reviewed again.
   review,
 
   /// The folder or library could not be read, or the engine refused it.
   error,
 }
 
+/// Thrown when the account, library folder, provenance state or file set
+/// changed between previewing library sharing and confirming it.
+class LibraryPreviewChangedException implements Exception {
+  const LibraryPreviewChangedException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+bool _safeRelative(String r) =>
+    r.isNotEmpty &&
+    !r.startsWith('/') &&
+    !r
+        .split('/')
+        .any((p) => p.isEmpty || p == '.' || p == '..' || p.contains(r'\'));
+
 /// Library sharing consent. Bound to what it was given for: the Music folder
-/// (relative to Documents), the Soulseek account and this app container.
+/// (relative to Documents), the Soulseek account, this app container and the
+/// exact reviewed unknown-origin files (when the user chose to include them).
 /// Any difference stops library sharing until the user confirms again.
 @immutable
 class LibraryShareConsent {
   const LibraryShareConsent({
     required this.scope,
     required this.includeDownloads,
+    this.includeUnknownOrigin = false,
+    this.approvedUnknown = const {},
     required this.account,
     required this.container,
     required this.confirmedAt,
@@ -62,11 +83,17 @@ class LibraryShareConsent {
     required this.bytes,
   });
 
-  static const version = 1;
+  static const version = 2;
 
   /// The Music folder, relative to Documents (e.g. `Music`).
   final String scope;
   final bool includeDownloads;
+  final bool includeUnknownOrigin;
+
+  /// Exact reviewed unknown-origin files the user chose to include: path
+  /// relative to the Music folder -> exact file size in bytes. Always empty
+  /// when [includeUnknownOrigin] is false.
+  final Map<String, int> approvedUnknown;
 
   /// SHA-256 of the account identity; '' when no account was saved.
   final String account;
@@ -83,6 +110,8 @@ class LibraryShareConsent {
     'version': version,
     'scope': scope,
     'includeDownloads': includeDownloads,
+    'includeUnknownOrigin': includeUnknownOrigin,
+    'approvedUnknown': approvedUnknown,
     'account': account,
     'container': container,
     'confirmedAtMs': confirmedAt.millisecondsSinceEpoch,
@@ -97,18 +126,34 @@ class LibraryShareConsent {
         container = m['container'];
     final at = m['confirmedAtMs'], files = m['files'], bytes = m['bytes'];
     final include = m['includeDownloads'];
+    final includeUnknown = m['includeUnknownOrigin'];
+    final rawApproved = m['approvedUnknown'];
     if (scope is! String ||
         account is! String ||
         container is! String ||
         at is! int ||
         files is! int ||
         bytes is! int ||
-        include is! bool) {
+        include is! bool ||
+        includeUnknown is! bool ||
+        rawApproved is! Map) {
       return null;
     }
+    final approved = <String, int>{};
+    for (final entry in rawApproved.entries) {
+      final k = entry.key;
+      final v = entry.value;
+      if (k is! String || !_safeRelative(k) || v is! int || v <= 0) {
+        return null;
+      }
+      approved[k] = v;
+    }
+    if (!includeUnknown && approved.isNotEmpty) return null;
     return LibraryShareConsent(
       scope: scope,
       includeDownloads: include,
+      includeUnknownOrigin: includeUnknown,
+      approvedUnknown: Map.unmodifiable(approved),
       account: account,
       container: container,
       confirmedAt: DateTime.fromMillisecondsSinceEpoch(at),
@@ -119,31 +164,39 @@ class LibraryShareConsent {
 }
 
 /// The stored consent. Off unless the file exists; a file that cannot be
-/// read keeps library sharing on hold (shares nothing) until reviewed.
+/// read or uses an older schema keeps library sharing on hold (shares
+/// nothing) until reviewed.
 class IPhoneLibraryShareStore {
   IPhoneLibraryShareStore(String dataDir)
     : _file = File('$dataDir/iphone-soulseek-library-share.json');
   final File _file;
   LibraryShareConsent? _consent;
   bool _present = false;
+  bool _legacyVersion = false;
 
   /// The user turned library sharing on (and has not turned it off).
   bool get enabled => _present;
   LibraryShareConsent? get consent => _consent;
+  bool get legacyVersion => _legacyVersion;
 
   Future<void> load() async {
     try {
       final text = await _file.readAsString();
       _present = true;
-      _consent = LibraryShareConsent.fromJson(jsonDecode(text));
+      final decoded = jsonDecode(text);
+      _legacyVersion = decoded is Map && decoded['version'] == 1;
+      _consent = LibraryShareConsent.fromJson(decoded);
     } on PathNotFoundException {
       _present = false;
+      _legacyVersion = false;
       _consent = null;
     } on FileSystemException {
       _present = true;
+      _legacyVersion = false;
       _consent = null;
     } on FormatException {
       _present = true;
+      _legacyVersion = false;
       _consent = null;
     }
   }
@@ -153,6 +206,7 @@ class IPhoneLibraryShareStore {
     await tmp.writeAsString(jsonEncode(consent.toJson()), flush: true);
     await tmp.rename(_file.path);
     _present = true;
+    _legacyVersion = false;
     _consent = consent;
   }
 
@@ -163,62 +217,244 @@ class IPhoneLibraryShareStore {
       // Already off.
     }
     _present = false;
+    _legacyVersion = false;
     _consent = null;
   }
 }
 
-/// Files a download put in the library, relative to Documents. Library
-/// sharing leaves them out unless the user includes downloads explicitly.
+/// Local provenance for files in Documents: known downloads, positively
+/// verified post-opt-in manual additions, and files already on disk at opt-in.
+///
+/// Safety is never inferred from the absence of a download record: any file
+/// not positively verified as manual (including pre-upgrade files, evicted
+/// downloads, or anything when provenance is missing/partially written/corrupt)
+/// is treated as unknown origin and kept private unless explicitly reviewed.
 class IPhoneDownloadLedger {
-  IPhoneDownloadLedger(this.documents, String dataDir)
-    : _file = File('$dataDir/iphone-downloaded-files.json');
-  final String documents;
-  final File _file;
-  final _relative = <String>{};
-  static const maxEntries = 50000;
+  IPhoneDownloadLedger(
+    this.documents,
+    String dataDir, {
+    this.maxEntries = defaultMaxEntries,
+  }) : _file = File('$dataDir/iphone-downloaded-files.json') {
+    String canonical = documents;
+    try {
+      canonical = Directory(documents).resolveSymbolicLinksSync();
+    } on FileSystemException {
+      // Use documents as given when not yet created.
+    }
+    _canonicalDocuments = canonical;
+  }
 
-  Set<String> get paths => {for (final r in _relative) '$documents/$r'};
+  static const defaultMaxEntries = 50000;
+  static const version = 2;
+
+  final String documents;
+  late final String _canonicalDocuments;
+  final File _file;
+  final int maxEntries;
+
+  final _downloads = <String>{};
+  final _manual = <String>{};
+  final _preExisting = <String>{};
+  bool _present = false;
+  bool _unreadable = false;
+  bool _downloadsEvicted = false;
+
+  /// Absolute paths known to be downloads.
+  Set<String> get paths => {for (final r in _downloads) '$documents/$r'};
+
+  /// Absolute paths positively verified as non-download additions after
+  /// opt-in. Always empty when provenance is unreadable.
+  Set<String> get manualPaths =>
+      _unreadable ? const {} : {for (final r in _manual) '$documents/$r'};
+
+  /// Whether a provenance file existed on disk (or was persisted).
+  bool get present => _present;
+
+  /// Whether provenance could not be read (corrupt, partially written,
+  /// invalid schema, IO failure, or interrupted write).
+  bool get unreadable => _unreadable;
+
+  /// Whether the download set ever reached [maxEntries] and evicted an entry.
+  bool get downloadsEvicted => _downloadsEvicted;
+
+  /// True only when provenance is readable and has no evicted download entries.
+  bool get healthy => !_unreadable && !_downloadsEvicted;
+
+  File get _tmpFile => File('${_file.path}.tmp');
 
   Future<void> load() async {
+    _downloads.clear();
+    _manual.clear();
+    _preExisting.clear();
+    _downloadsEvicted = false;
     try {
-      final decoded = jsonDecode(await _file.readAsString());
+      final text = await _file.readAsString();
+      _present = true;
+      final decoded = jsonDecode(text);
       if (decoded is List) {
-        _relative
-          ..clear()
-          ..addAll(decoded.whereType<String>().where(_safe));
+        // Legacy v1 list of relative download paths.
+        final list = <String>[];
+        for (final item in decoded) {
+          if (item is! String || !_safeRelative(item)) {
+            _markUnreadable();
+            return;
+          }
+          list.add(item);
+        }
+        _downloads.addAll(list);
+        _unreadable = false;
+        return;
       }
+      if (decoded is! Map || decoded['version'] != version) {
+        _markUnreadable();
+        return;
+      }
+      final rawDownloads = decoded['downloads'];
+      final rawManual = decoded['manual'];
+      final rawPreExisting = decoded['preExisting'];
+      final evicted = decoded['downloadsEvicted'];
+      if (rawDownloads is! List ||
+          rawManual is! List ||
+          rawPreExisting is! List ||
+          evicted is! bool) {
+        _markUnreadable();
+        return;
+      }
+      List<String>? parseList(List<Object?> raw) {
+        final out = <String>[];
+        for (final item in raw) {
+          if (item is! String || !_safeRelative(item)) return null;
+          out.add(item);
+        }
+        return out;
+      }
+
+      final dl = parseList(rawDownloads);
+      final manual = parseList(rawManual);
+      final pre = parseList(rawPreExisting);
+      if (dl == null || manual == null || pre == null) {
+        _markUnreadable();
+        return;
+      }
+      _downloads.addAll(dl);
+      _preExisting.addAll(pre);
+      _manual
+        ..addAll(manual)
+        ..removeAll(_downloads)
+        ..removeAll(_preExisting);
+      _downloadsEvicted = evicted;
+      _unreadable = false;
+    } on PathNotFoundException {
+      _present = false;
+      // An orphaned temp file with no committed provenance file indicates an
+      // interrupted/partial write.
+      _unreadable = await _tmpFile.exists();
     } on FileSystemException {
-      // None recorded yet.
+      _present = true;
+      _markUnreadable();
     } on FormatException {
-      // Unreadable: Soulseek folders are still left out by name.
+      _present = true;
+      _markUnreadable();
     }
   }
 
-  static bool _safe(String r) =>
-      r.isNotEmpty &&
-      !r.startsWith('/') &&
-      !r.split('/').any((p) => p.isEmpty || p == '.' || p == '..');
+  void _markUnreadable() {
+    _downloads.clear();
+    _manual.clear();
+    _preExisting.clear();
+    _downloadsEvicted = false;
+    _unreadable = true;
+  }
 
+  String? _toRelative(String path) {
+    String? rel;
+    if (path.startsWith('$documents/')) {
+      rel = path.substring(documents.length + 1);
+    } else if (_canonicalDocuments != documents &&
+        path.startsWith('$_canonicalDocuments/')) {
+      rel = path.substring(_canonicalDocuments.length + 1);
+    }
+    return rel != null && _safeRelative(rel) ? rel : null;
+  }
+
+  /// Record [absolute] paths as known downloads. Updates in-memory state
+  /// synchronously before any await so concurrent scans/publishes see the
+  /// classification immediately, then persists atomically.
   Future<void> record(Iterable<String> absolute) async {
     var changed = false;
     for (final p in absolute) {
-      if (!p.startsWith('$documents/')) continue;
-      final r = p.substring(documents.length + 1);
-      if (_safe(r) && _relative.add(r)) changed = true;
+      final r = _toRelative(p);
+      if (r == null) continue;
+      if (_manual.remove(r)) changed = true;
+      if (_downloads.remove(r)) {
+        _downloads.add(r);
+        changed = true;
+      } else if (_downloads.add(r)) {
+        changed = true;
+      }
+    }
+    while (_downloads.length > maxEntries) {
+      _downloads.remove(_downloads.first);
+      _downloadsEvicted = true;
+      changed = true;
     }
     if (!changed) return;
-    // Oldest first; a library with more downloads than this keeps the
-    // Soulseek folder rule for the rest.
-    while (_relative.length > maxEntries) {
-      _relative.remove(_relative.first);
-    }
-    await (_saving = _saving.then((_) async {
-      final tmp = File('${_file.path}.tmp');
-      await tmp.writeAsString(jsonEncode(_relative.toList()), flush: true);
-      await tmp.rename(_file.path);
-    }));
+    // If the file on disk was unreadable/corrupt, keep the in-memory download
+    // entries active and do not silently overwrite the unreadable state on
+    // disk until the user reviews.
+    if (_unreadable) return;
+    await _persist();
   }
 
+  /// Record [absolute] paths positively observed as new non-download additions
+  /// after informed opt-in. Refuses to classify anything when provenance is
+  /// unreadable or download history has evictions.
+  Future<void> recordManual(Iterable<String> absolute) async {
+    if (_unreadable || _downloadsEvicted) return;
+    var changed = false;
+    for (final p in absolute) {
+      final r = _toRelative(p);
+      if (r == null) continue;
+      if (_downloads.contains(r) || _preExisting.contains(r)) continue;
+      if (_manual.add(r)) changed = true;
+    }
+    if (!changed) return;
+    await _persist();
+  }
+
+  /// Called when the user confirms a reviewed Library sharing preview.
+  /// Snapshots existing on-disk paths so unindexed pre-upgrade files cannot
+  /// later be auto-promoted to manual additions, and writes a clean v2 file.
+  Future<void> initializeForConsent({
+    Iterable<String> existingOnDisk = const [],
+  }) async {
+    _unreadable = false;
+    for (final p in existingOnDisk) {
+      final r = _toRelative(p);
+      if (r == null) continue;
+      if (!_downloads.contains(r) && !_manual.contains(r)) {
+        _preExisting.add(r);
+      }
+    }
+    await _persist();
+  }
+
+  Future<void> _persist() => _saving = _saving.then((_) async {
+    final tmp = _tmpFile;
+    final payload = {
+      'version': version,
+      'downloads': _downloads.toList(),
+      'manual': _manual.toList(),
+      'preExisting': _preExisting.toList(),
+      'downloadsEvicted': _downloadsEvicted,
+    };
+    await tmp.writeAsString(jsonEncode(payload), flush: true);
+    await tmp.rename(_file.path);
+    _present = true;
+  });
+
+  /// Completes when every queued provenance write has finished.
+  Future<void> get saved => _saving;
   Future<void> _saving = Future.value();
 }
 
@@ -245,32 +481,80 @@ class LibraryScopeInput {
   const LibraryScopeInput({
     required this.root,
     required this.facts,
+    this.relativeScope = '',
+    this.account = '',
+    this.container = '',
     this.downloaded = const {},
+    this.verifiedManual = const {},
+    this.approvedUnknown,
     this.excludedDirs = const [],
     this.includeDownloads = false,
+    this.includeUnknownOrigin = false,
+    this.provenanceUnreadable = false,
+    this.provenanceIncomplete = false,
   });
+
   final String root;
   final LibraryFacts facts;
+  final String relativeScope;
+  final String account;
+  final String container;
   final Set<String> downloaded;
+  final Set<String> verifiedManual;
+
+  /// When non-null and [includeUnknownOrigin] is true, only unknown-origin
+  /// files whose `(relativePath -> size)` matches this map are included.
+  /// When null and [includeUnknownOrigin] is true (preview mode), all current
+  /// unknown-origin files are included in [LibraryShareScope.entries].
+  final Map<String, int>? approvedUnknown;
+
   final List<String> excludedDirs;
   final bool includeDownloads;
+  final bool includeUnknownOrigin;
+  final bool provenanceUnreadable;
+  final bool provenanceIncomplete;
 }
 
-/// Library sharing's scope: the eligible files and what was left out.
+/// Library sharing's scope: the eligible files, unknown-origin files and what
+/// was left out.
 class LibraryShareScope {
   const LibraryShareScope({
     required this.root,
+    this.relativeScope = '',
+    this.account = '',
+    this.container = '',
+    this.includeDownloads = false,
+    this.includeUnknownOrigin = false,
     required this.entries,
+    this.unknownOrigin = const [],
     required this.downloadsLeftOut,
+    this.unknownOriginLeftOut = 0,
     required this.otherLeftOut,
     required this.folders,
+    this.provenanceUnreadable = false,
+    this.provenanceIncomplete = false,
+    this.fingerprint = '',
   });
+
   final String root;
+  final String relativeScope;
+  final String account;
+  final String container;
+  final bool includeDownloads;
+  final bool includeUnknownOrigin;
+
+  /// Exact eligible files that will be offered to peers.
   final List<ShareEntry> entries;
 
-  /// Downloads in Music that stay private (Soulseek folders and recorded
-  /// downloads) unless the user includes them.
+  /// All valid regular audio files in Music whose origin is unknown (neither
+  /// a known download nor positively verified as a post-opt-in manual file).
+  final List<ShareEntry> unknownOrigin;
+
+  /// Known downloads in Music that stay private unless included.
   final int downloadsLeftOut;
+
+  /// Unknown-origin files currently kept private (not in [entries]).
+  final int unknownOriginLeftOut;
 
   /// Library files not eligible: hidden, partial, unsupported, linked,
   /// empty or deleted songs.
@@ -279,8 +563,29 @@ class LibraryShareScope {
   /// Eligible files by top folder in Music, largest first.
   final List<(String, int)> folders;
 
+  /// True when provenance on disk could not be read or was partially written.
+  final bool provenanceUnreadable;
+
+  /// True when older download records were evicted from the ledger.
+  final bool provenanceIncomplete;
+
+  /// Deterministic digest of the evaluated scope, account, container, options
+  /// and exact files for preview-to-confirmation verification.
+  final String fingerprint;
+
   int get files => entries.length;
   int get bytes => entries.fold(0, (n, e) => n + e.size);
+  int get unknownOriginBytes => unknownOrigin.fold(0, (n, e) => n + e.size);
+
+  /// Relative-path -> byte-size snapshot of the reviewed unknown-origin files.
+  Map<String, int> approvedUnknownMap() {
+    if (root.isEmpty) return const {};
+    final prefix = '$root/';
+    return {
+      for (final e in unknownOrigin)
+        if (e.path.startsWith(prefix)) e.path.substring(prefix.length): e.size,
+    };
+  }
 
   static const empty = LibraryShareScope(
     root: '',
@@ -298,7 +603,10 @@ bool isSoulseekDownloadFolder(String name) =>
 
 /// The eligible library files under [LibraryScopeInput.root]. Only regular
 /// audio files the library indexes, with no hidden, linked or traversing
-/// path component, are listed. Pure apart from `lstat` calls.
+/// path component, are listed. Known downloads stay out unless
+/// [LibraryScopeInput.includeDownloads] is set. Files without positive
+/// non-download provenance are treated as unknown origin and stay private
+/// unless deliberately included. Pure apart from `lstat` calls.
 LibraryShareScope evaluateLibraryScope(LibraryScopeInput input) {
   final root = input.root.endsWith('/')
       ? input.root.substring(0, input.root.length - 1)
@@ -317,13 +625,15 @@ LibraryShareScope evaluateLibraryScope(LibraryScopeInput input) {
   }
 
   final entries = <ShareEntry>[];
+  final unknownOrigin = <ShareEntry>[];
   final folders = <String, int>{};
-  var downloads = 0, other = 0;
+  var downloads = 0, unknownLeftOut = 0, other = 0;
   final seen = <String>{};
   final paths = [...input.facts.paths]..sort();
   for (final path in paths) {
     if (!path.startsWith('$root/') || !seen.add(path)) continue;
-    final parts = path.substring(root.length + 1).split('/');
+    final rel = path.substring(root.length + 1);
+    final parts = rel.split('/');
     if (parts.any(
       (p) =>
           p.isEmpty ||
@@ -335,21 +645,9 @@ LibraryShareScope evaluateLibraryScope(LibraryScopeInput input) {
       other++;
       continue;
     }
-    final isDownload =
-        (parts.length > 1 && isSoulseekDownloadFolder(parts.first)) ||
-        input.downloaded.contains(path) ||
-        input.excludedDirs.any((d) => path.startsWith('$d/'));
-    if (isDownload && !input.includeDownloads) {
-      downloads++;
-      continue;
-    }
     final lower = path.toLowerCase();
     if (input.facts.ignored.contains(path) ||
         !kShareExtensions.any(lower.endsWith)) {
-      other++;
-      continue;
-    }
-    if (entries.length >= kMaxSharedFiles) {
       other++;
       continue;
     }
@@ -373,26 +671,104 @@ LibraryShareScope evaluateLibraryScope(LibraryScopeInput input) {
       continue;
     }
     final (length, bitRate) = input.facts.details[path] ?? (null, null);
-    entries.add(
-      ShareEntry(
-        virtualPath: v,
-        path: path,
-        size: stat.size,
-        length: length,
-        bitRate: bitRate,
-      ),
+    final entry = ShareEntry(
+      virtualPath: v,
+      path: path,
+      size: stat.size,
+      length: length,
+      bitRate: bitRate,
     );
+
+    final isDownload =
+        (parts.length > 1 && isSoulseekDownloadFolder(parts.first)) ||
+        input.downloaded.contains(path) ||
+        input.excludedDirs.any((d) => path.startsWith('$d/'));
+    if (isDownload) {
+      if (!input.includeDownloads) {
+        downloads++;
+        continue;
+      }
+      if (entries.length >= kMaxSharedFiles) {
+        other++;
+        continue;
+      }
+      entries.add(entry);
+      final top = parts.length > 1 ? parts.first : '';
+      folders[top] = (folders[top] ?? 0) + 1;
+      continue;
+    }
+
+    final isVerifiedManual =
+        !input.provenanceUnreadable && input.verifiedManual.contains(path);
+    if (isVerifiedManual) {
+      if (entries.length >= kMaxSharedFiles) {
+        other++;
+        continue;
+      }
+      entries.add(entry);
+      final top = parts.length > 1 ? parts.first : '';
+      folders[top] = (folders[top] ?? 0) + 1;
+      continue;
+    }
+
+    // Ambiguous / unknown-origin file: neither a known download nor positively
+    // verified as a post-opt-in manual file.
+    unknownOrigin.add(entry);
+    final approved =
+        input.includeUnknownOrigin &&
+        (input.approvedUnknown == null ||
+            input.approvedUnknown![rel] == stat.size);
+    if (!approved) {
+      unknownLeftOut++;
+      continue;
+    }
+    if (entries.length >= kMaxSharedFiles) {
+      other++;
+      continue;
+    }
+    entries.add(entry);
     final top = parts.length > 1 ? parts.first : '';
     folders[top] = (folders[top] ?? 0) + 1;
   }
+
   final byCount = folders.entries.toList()
-    ..sort((a, b) => b.value.compareTo(a.value));
+    ..sort((a, b) {
+      final c = b.value.compareTo(a.value);
+      return c != 0 ? c : a.key.compareTo(b.key);
+    });
+
+  final fpBuf = StringBuffer()
+    ..writeln(input.relativeScope)
+    ..writeln(input.account)
+    ..writeln(input.container)
+    ..writeln('${input.includeDownloads}|${input.includeUnknownOrigin}')
+    ..writeln('${input.provenanceUnreadable}|${input.provenanceIncomplete}')
+    ..writeln('$downloads|$unknownLeftOut|$other')
+    ..writeln('E');
+  for (final e in entries) {
+    fpBuf.writeln('${e.path}|${e.size}');
+  }
+  fpBuf.writeln('U');
+  for (final e in unknownOrigin) {
+    fpBuf.writeln('${e.path}|${e.size}');
+  }
+
   return LibraryShareScope(
     root: root,
+    relativeScope: input.relativeScope,
+    account: input.account,
+    container: input.container,
+    includeDownloads: input.includeDownloads,
+    includeUnknownOrigin: input.includeUnknownOrigin,
     entries: entries,
+    unknownOrigin: unknownOrigin,
     downloadsLeftOut: downloads,
+    unknownOriginLeftOut: unknownLeftOut,
     otherLeftOut: other,
     folders: [for (final e in byCount) (e.key, e.value)],
+    provenanceUnreadable: input.provenanceUnreadable,
+    provenanceIncomplete: input.provenanceIncomplete,
+    fingerprint: _digest(fpBuf.toString()),
   );
 }
 
@@ -565,7 +941,7 @@ class IPhoneUploadHistory extends ChangeNotifier {
       );
       await tmp.rename(file.path);
     } on FileSystemException catch (e) {
-      debugPrint('Upload history: $e');
+      debugPrint('Upload history: ${e.message}');
     }
   }
 }
@@ -705,8 +1081,47 @@ class IPhoneSharing extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Record downloaded paths before they enter the library or appear in Music.
+  Future<void> recordDownloads(Iterable<String> paths) async {
+    final list = paths.toList(growable: false);
+    if (list.isEmpty) return;
+    await ledger.record(list);
+    // If a currently shared file was overwritten by a download while downloads
+    // are excluded, schedule an immediate rescan to revoke it.
+    if (source == IPhoneShareSource.library &&
+        libraryStore.consent?.includeDownloads == false &&
+        _scope != null &&
+        _scope!.entries.any((e) => list.contains(e.path))) {
+      libraryChanged();
+    }
+  }
+
+  /// Record newly scanned non-download files added to Music after informed
+  /// opt-in, so eligible new music continues to share automatically.
+  Future<void> recordLibraryAdditions(Iterable<String> paths) async {
+    if (source != IPhoneShareSource.library ||
+        _review != null ||
+        !ledger.healthy) {
+      return;
+    }
+    final root = music();
+    final excluded = excludedDirs?.call() ?? const [];
+    final eligible = <String>[];
+    for (final p in paths) {
+      if (!p.startsWith('$root/')) continue;
+      final rel = p.substring(root.length + 1);
+      final parts = rel.split('/');
+      if (parts.length > 1 && isSoulseekDownloadFolder(parts.first)) continue;
+      if (excluded.any((d) => p.startsWith('$d/'))) continue;
+      eligible.add(p);
+    }
+    if (eligible.isEmpty) return;
+    await ledger.recordManual(eligible);
+  }
+
   /// Library changed (a scan, an import, a deletion): follow it while
-  /// sharing the library, so new music is offered and removed music is not.
+  /// sharing the library, so eligible new music is offered and removed music
+  /// is not.
   void libraryChanged() {
     if (source != IPhoneShareSource.library || _review != null) return;
     _libraryDebounce?.cancel();
@@ -732,7 +1147,8 @@ class IPhoneSharing extends ChangeNotifier {
     return m.startsWith('$d/') ? m.substring(d.length + 1) : null;
   }
 
-  /// Fails closed: any difference from what was confirmed holds sharing.
+  /// Fails closed: any difference from what was confirmed, or missing/corrupt
+  /// provenance, holds sharing.
   Future<bool> _checkConsent() async {
     if (!libraryStore.enabled) {
       _review = null;
@@ -741,13 +1157,19 @@ class IPhoneSharing extends ChangeNotifier {
     final c = libraryStore.consent;
     final String? why;
     if (c == null) {
-      why = 'Library sharing settings could not be read.';
-    } else if (c.scope != _relativeMusic() || !_musicInsideDocuments()) {
-      why = 'The library folder changed.';
+      why = libraryStore.legacyVersion
+          ? 'Library sharing rules were updated.'
+          : 'Library sharing settings could not be read.';
+    } else if (c.scope != _relativeMusic() || !_musicAccessible()) {
+      why = 'The library folder changed or is unavailable.';
     } else if (c.account != await _accountId()) {
       why = 'The Soulseek account changed.';
     } else if (c.container != await _containerId()) {
       why = 'Mai An was restored or reinstalled.';
+    } else if (ledger.unreadable) {
+      why = 'Download history could not be read.';
+    } else if (!ledger.present) {
+      why = 'Download history is missing.';
     } else {
       why = null;
     }
@@ -758,30 +1180,49 @@ class IPhoneSharing extends ChangeNotifier {
     return why == null;
   }
 
-  bool _musicInsideDocuments() {
+  bool _musicAccessible() {
     final relative = _relativeMusic();
     if (relative == null || relative == '.') return false;
     try {
       final canonical = documents.resolveSymbolicLinksSync();
-      return Directory(music()).resolveSymbolicLinksSync() ==
-          '$canonical/$relative';
+      final dir = Directory(music());
+      if (dir.resolveSymbolicLinksSync() != '$canonical/$relative') {
+        return false;
+      }
+      dir.listSync(followLinks: false);
+      return true;
     } on FileSystemException {
       return false;
     }
   }
 
-  Future<LibraryShareScope> _evaluate({required bool includeDownloads}) async {
-    if (!_musicInsideDocuments()) {
+  Future<LibraryShareScope> _evaluate({
+    required bool includeDownloads,
+    required bool includeUnknownOrigin,
+    Map<String, int>? approvedUnknown,
+  }) async {
+    final rel = _relativeMusic();
+    if (rel == null || !_musicAccessible()) {
       throw const FileSystemException(
-        'Library sharing needs the library in Mai An’s Files folder.',
+        'Library sharing needs access to your library in Mai An’s Files folder.',
       );
     }
+    final account = await _accountId();
+    final container = await _containerId();
     final input = LibraryScopeInput(
       root: music(),
+      relativeScope: rel,
+      account: account,
+      container: container,
       facts: await libraryFacts(),
       downloaded: ledger.paths,
+      verifiedManual: ledger.manualPaths,
+      approvedUnknown: approvedUnknown,
       excludedDirs: excludedDirs?.call() ?? const [],
       includeDownloads: includeDownloads,
+      includeUnknownOrigin: includeUnknownOrigin,
+      provenanceUnreadable: ledger.unreadable,
+      provenanceIncomplete: ledger.downloadsEvicted,
     );
     return Isolate.run(() => evaluateLibraryScope(input));
   }
@@ -792,23 +1233,33 @@ class IPhoneSharing extends ChangeNotifier {
         return const [];
       case IPhoneShareSource.folder:
         try {
+          if (!folder.accessible) {
+            _error =
+                'The shared folder is missing or was moved. Choose it again.';
+            return const [];
+          }
           final list = await folder.scan(selected);
           _error = folder.accessible
               ? null
               : 'The shared folder is missing or was moved. Choose it again.';
-          return list;
+          return _error == null ? list : const [];
         } on FileSystemException catch (e) {
           _error = e.message;
           return const [];
         }
       case IPhoneShareSource.library:
         if (!await _checkConsent() || selected != music()) return const [];
+        final c = libraryStore.consent!;
         try {
           final scope = await _evaluate(
-            includeDownloads: libraryStore.consent!.includeDownloads,
+            includeDownloads: c.includeDownloads,
+            includeUnknownOrigin: c.includeUnknownOrigin,
+            approvedUnknown: c.approvedUnknown,
           );
           // Revalidate after the (slow) read: nothing changed meanwhile.
-          if (!await _checkConsent() || source != IPhoneShareSource.library) {
+          if (!await _checkConsent() ||
+              source != IPhoneShareSource.library ||
+              libraryStore.consent != c) {
             return const [];
           }
           _scope = scope;
@@ -822,29 +1273,83 @@ class IPhoneSharing extends ChangeNotifier {
   }
 
   /// What library sharing would offer now, for the opt-in preview.
-  Future<LibraryShareScope> previewLibrary({bool includeDownloads = false}) =>
-      _evaluate(includeDownloads: includeDownloads);
+  Future<LibraryShareScope> previewLibrary({
+    bool includeDownloads = false,
+    bool includeUnknownOrigin = false,
+  }) => _evaluate(
+    includeDownloads: includeDownloads,
+    includeUnknownOrigin: includeUnknownOrigin,
+    approvedUnknown: null,
+  );
 
-  /// The user confirmed [preview]. Replaces any folder choice.
+  /// The user confirmed [preview]. Verifies that the account, folder,
+  /// container, provenance state and exact file set still match [preview]
+  /// before saving consent or publishing. Replaces any folder choice.
   Future<void> enableLibrary(
     LibraryShareScope preview, {
     required bool includeDownloads,
+    bool includeUnknownOrigin = false,
   }) async {
-    final scope = _relativeMusic();
-    if (scope == null || !_musicInsideDocuments()) {
+    final rel = _relativeMusic();
+    if (rel == null || !_musicAccessible()) {
       throw const FileSystemException(
-        'Library sharing needs the library in Mai An’s Files folder.',
+        'Library sharing needs access to your library in Mai An’s Files folder.',
       );
     }
+    final account = await _accountId();
+    if (preview.account != account) {
+      throw const LibraryPreviewChangedException(
+        'The Soulseek account changed while the preview was open. '
+        'Review the updated list.',
+      );
+    }
+    final container = await _containerId();
+    if (preview.relativeScope != rel || preview.container != container) {
+      throw const LibraryPreviewChangedException(
+        'The library folder changed while the preview was open. '
+        'Review the updated list.',
+      );
+    }
+    if (preview.includeDownloads != includeDownloads ||
+        preview.includeUnknownOrigin != includeUnknownOrigin) {
+      throw const LibraryPreviewChangedException(
+        'Sharing options changed. Review the updated list.',
+      );
+    }
+    final fresh = await previewLibrary(
+      includeDownloads: includeDownloads,
+      includeUnknownOrigin: includeUnknownOrigin,
+    );
+    if (fresh.fingerprint != preview.fingerprint) {
+      throw const LibraryPreviewChangedException(
+        'Your library changed while the preview was open. '
+        'Review the updated list.',
+      );
+    }
+    // Snapshot all audio files currently on disk in Music so pre-existing
+    // unindexed files cannot later be auto-promoted to manual additions.
+    final m = music();
+    final onDisk = await Isolate.run(() => diskFiles(m).keys.toList());
+    await ledger.initializeForConsent(
+      existingOnDisk: [
+        ...onDisk,
+        for (final e in fresh.entries) e.path,
+        for (final e in fresh.unknownOrigin) e.path,
+      ],
+    );
     await libraryStore.save(
       LibraryShareConsent(
-        scope: scope,
+        scope: rel,
         includeDownloads: includeDownloads,
-        account: await _accountId(),
-        container: await _containerId(),
+        includeUnknownOrigin: includeUnknownOrigin,
+        approvedUnknown: includeUnknownOrigin
+            ? fresh.approvedUnknownMap()
+            : const {},
+        account: account,
+        container: container,
         confirmedAt: _now(),
-        files: preview.files,
-        bytes: preview.bytes,
+        files: fresh.files,
+        bytes: fresh.bytes,
       ),
     );
     await folder.clear();
@@ -892,15 +1397,27 @@ class IPhoneSharing extends ChangeNotifier {
       }
       final r = root;
       final list = await shares.rescan();
-      if (online && _online && identical(s, _session) && r == root) {
+      if (online && _online && identical(s, _session)) {
+        // Revalidate account, scope, provenance and access right before
+        // publishing so a change during scanning never publishes stale files.
+        var canPublish = r == root && r.isNotEmpty && _error == null;
+        if (canPublish && source == IPhoneShareSource.library) {
+          canPublish = await _checkConsent() && r == root && _review == null;
+        } else if (canPublish && source == IPhoneShareSource.folder) {
+          if (!folder.accessible) {
+            _error =
+                'The shared folder is missing or was moved. Choose it again.';
+            canPublish = false;
+          }
+        }
         await s!.publishDirectShares(
-          r.isEmpty ? [_nothing] : shareParts(r, list),
+          canPublish ? shareParts(r, list) : [_nothing],
         );
         await _refreshLive();
       }
     } on Object catch (e) {
       _error = 'Could not update what peers see. Sharing is stopped.';
-      debugPrint('Sharing update: $e');
+      debugPrint('Sharing update: ${e.runtimeType}');
       await _withdraw();
     } finally {
       _publishing = false;

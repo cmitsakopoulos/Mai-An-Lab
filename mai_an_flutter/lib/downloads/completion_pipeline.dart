@@ -153,6 +153,7 @@ class DownloadCompletionPipeline {
     this.catalogueInsert,
     this.mediaScan,
     this.isAppPrivate,
+    this.onBeforeFile,
     this.isPhone = true,
   }) : _transcoder = transcoder ?? Transcoder();
 
@@ -161,6 +162,7 @@ class DownloadCompletionPipeline {
   final CatalogueTracksInserter? catalogueInsert;
   final MediaFileScanner? mediaScan;
   final bool Function(String path)? isAppPrivate;
+  final Future<void> Function(String path)? onBeforeFile;
   final bool isPhone;
 
   /// Encodes a cache hit without consuming the cache's verified original.
@@ -495,6 +497,7 @@ class DownloadCompletionPipeline {
           );
         }
       }
+      if (onBeforeFile != null) await onBeforeFile!(finalPath);
       if (_canonicalPath(finalPath) == _canonicalPath(srcFile.path)) {
         backupPath = srcFile
             .renameSync('${scratch.path}/original.$srcExt')
