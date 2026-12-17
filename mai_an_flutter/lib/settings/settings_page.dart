@@ -29,6 +29,7 @@ import '../soulseek/soulseek_shares.dart';
 import '../soulseek/soulseek_session.dart';
 import '../soulseek/soulseek_ui.dart';
 import '../soulseek/iphone_sharing.dart' show IPhoneSharing;
+import '../soulseek/iphone_sharing_page.dart' show showIPhoneSharing;
 import '../soulseek/companion_lab_engine.dart';
 import '../soulseek/companion_lab_page.dart';
 import '../soulseek/iphone_direct_search.dart';
@@ -221,6 +222,12 @@ class SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // A Companion-only iPhone can have the local store but no Direct engine.
+    // Match the Account page's capability gate before offering this shortcut.
+    final d = widget.deps;
+    final sharing = d.soulseekShares != null && d.iphoneSoulseek != null
+        ? d.iphoneSharing
+        : null;
     // main.py `navigate_back`: a sub-page goes back to the hub, the hub
     // leaves Settings.
     return PopScope(
@@ -241,6 +248,7 @@ class SettingsScreenState extends State<SettingsScreen> {
                     search: _search,
                     onOpen: open,
                     onOpenRow: openRow,
+                    sharing: sharing,
                     hasSync: widget.deps.sync != null,
                     hasIPhoneSoulseek: widget.deps.iphoneSoulseek != null,
                     hasWorkbench: widget.deps.workbench != null,
@@ -446,6 +454,7 @@ class _Hub extends StatelessWidget {
     required this.search,
     required this.onOpen,
     required this.onOpenRow,
+    required this.sharing,
     required this.hasSync,
     required this.hasIPhoneSoulseek,
     this.hasWorkbench = false,
@@ -459,6 +468,7 @@ class _Hub extends StatelessWidget {
   final TextEditingController search;
   final ValueChanged<SettingsPage> onOpen;
   final ValueChanged<SettingRow> onOpenRow;
+  final IPhoneSharing? sharing;
   final bool hasSync;
   final bool hasIPhoneSoulseek;
   final bool hasWorkbench;
@@ -492,7 +502,6 @@ class _Hub extends StatelessWidget {
 
   static const _hiddenIosRows = {
     'account.soulseek',
-    'account.soulseek_sharing',
     'permissions.access',
     'companion.reachable',
     'companion.updates',
@@ -576,6 +585,14 @@ class _Hub extends StatelessWidget {
         ]),
       ]);
     } else {
+      final phoneSharing = sharing;
+      final picker = phoneSharing?.pickFolder;
+      final openSharing = phoneSharing == null || picker == null
+          ? null
+          : () => showIPhoneSharing(context, phoneSharing, pickFolder: picker);
+      bool sharingResult(SettingRow row) =>
+          row.id == 'account.soulseek_sharing' &&
+          (Platform.isIOS || context.isIPhone);
       final matches = [
         for (final e in searchSettings(query))
           if (_has(e.page)) e,
@@ -583,6 +600,7 @@ class _Hub extends StatelessWidget {
       final rows = [
         for (final r in searchSettingRows(query))
           if (_has(r.page) &&
+              (!sharingResult(r) || openSharing != null) &&
               (hasIPhoneSoulseek ||
                   r.id != 'account.soulseek_download_confirmation') &&
               (!Platform.isIOS || !_hiddenIosRows.contains(r.id)))
@@ -611,7 +629,7 @@ class _Hub extends StatelessWidget {
                   ),
                   title: r.title,
                   subtitle: r.page.title,
-                  onTap: () => onOpenRow(r),
+                  onTap: sharingResult(r) ? openSharing : () => onOpenRow(r),
                 ),
             ],
           ),

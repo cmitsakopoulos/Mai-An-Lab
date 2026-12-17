@@ -20,10 +20,13 @@ import 'package:mai_an_lab/player/queue_store.dart' show Prefs;
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/settings/settings_kit.dart';
 import 'package:mai_an_lab/settings/settings_page.dart';
+import 'package:mai_an_lab/soulseek/iphone_sharing.dart';
+import 'package:mai_an_lab/soulseek/iphone_sharing_page.dart';
 import 'package:mai_an_lab/soulseek/iphone_soulseek_preference.dart';
 import 'package:mai_an_lab/soulseek/iphone_soulseek_transfer.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
 import 'package:mai_an_lab/soulseek/soulseek_session.dart';
+import 'package:mai_an_lab/soulseek/soulseek_shares.dart';
 import 'package:mai_an_lab/sources/source_config.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 import 'support/fake_soulseek_platform.dart';
@@ -158,6 +161,8 @@ void main() {
       WidgetTester tester, {
       SettingsPage? initial,
       SoulseekSession? iphoneSoulseek,
+      IPhoneSharing? sharing,
+      bool directAvailable = false,
       double height = 844,
     }) async {
       tester.view.physicalSize = Size(390 * 3, height * 3);
@@ -180,6 +185,8 @@ void main() {
             deps: SettingsDeps(
               dataDir: dir.path,
               iphoneSoulseek: iphoneSoulseek,
+              iphoneSharing: sharing,
+              soulseekShares: directAvailable ? sharing?.shares : null,
               config: config,
               library: library,
               player: ValueNotifier<PlayerController?>(null),
@@ -203,6 +210,63 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
         if (done == null && i >= 25) break;
       }
+    }
+
+    for (final direct in [false, true]) {
+      testWidgets(
+        'iPhone Sharing search requires Direct ($direct) and preserves Off',
+        (tester) async {
+          debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          final phone = SoulseekSession(
+            platform: FakePlatform(),
+            config: () => const SoulseekConfig(),
+            engineFor: (_) => null,
+            initialIPhoneMode: IPhoneSoulseekMode.direct,
+          );
+          addTearDown(phone.dispose);
+          final folder = IPhoneShareFolder(dir, dir.path);
+          final sharing = IPhoneSharing(
+            documents: dir,
+            folder: folder,
+            libraryStore: IPhoneLibraryShareStore(dir.path),
+            ledger: IPhoneDownloadLedger(dir.path, dir.path),
+            history: IPhoneUploadHistory(dir.path),
+            music: () => '${dir.path}/Music',
+            libraryFacts: () async => const LibraryFacts(paths: []),
+            accountIdentity: () async => null,
+          )..pickFolder = (_) async => fail('Unexpected folder picker');
+          await tester.runAsync(() async {
+            File('${dir.path}/iphone-soulseek-share').writeAsStringSync('');
+            await folder.load();
+            await sharing.load();
+          });
+          sharing.attach(phone);
+          await pumpSettings(
+            tester,
+            iphoneSoulseek: phone,
+            sharing: sharing,
+            directAvailable: direct,
+            height: 1200,
+          );
+          for (final query in ['Sharing', 'Soulseek']) {
+            await tester.enterText(find.byType(TextField), query);
+            await tester.pumpAndSettle();
+            final result = find.text('Soulseek sharing');
+            expect(result, direct ? findsOneWidget : findsNothing);
+            if (!direct) continue;
+            await tester.tap(result);
+            await tester.pumpAndSettle();
+            expect(find.byType(IPhoneSharingPage), findsOneWidget);
+            expect(sharing.source, IPhoneShareSource.off);
+            expect(sharing.libraryStore.enabled, isFalse);
+            expect(phone.isConnected, isFalse);
+            await tester.tap(find.byTooltip('Back'));
+            await tester.pumpAndSettle();
+          }
+          debugDefaultTargetPlatformOverride = null;
+        },
+      );
     }
 
     testWidgets('Soulseek settings restore confirmations after a relaunch', (
