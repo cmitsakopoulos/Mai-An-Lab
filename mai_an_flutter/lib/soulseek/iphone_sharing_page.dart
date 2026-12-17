@@ -107,6 +107,18 @@ class _IPhoneSharingPageState extends State<IPhoneSharingPage> {
     await _run(() => _s.chooseFolder(path));
   }
 
+  Future<void> _dedicatedFolder() async {
+    final ok = await _confirm(
+      title: 'Share this folder?',
+      body:
+          'Peers can browse and download audio in Files › Mai An › '
+          'Soulseek Share, including files you add later. '
+          'Mai An will create this folder if it’s missing.',
+      action: 'Share folder',
+    );
+    if (ok && mounted) await _run(_s.chooseDedicatedFolder);
+  }
+
   Future<void> _library() async {
     await showLibrarySharingConsent(context, _s);
   }
@@ -132,6 +144,7 @@ class _IPhoneSharingPageState extends State<IPhoneSharingPage> {
       await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
+          scrollable: true,
           title: Text(title),
           content: Text(body),
           actions: [
@@ -191,13 +204,20 @@ class _IPhoneSharingPageState extends State<IPhoneSharingPage> {
                     _SourceChoice(
                       sharing: _s,
                       busy: _busy,
-                      onNothing:
-                          _s.source == IPhoneShareSource.off && _s.error == null
-                          ? null
-                          : _stop,
+                      onNothing: _s.source != IPhoneShareSource.off
+                          ? _stop
+                          : _s.error != null
+                          ? () => _run(_s.stopSharing)
+                          : null,
                       onFolder: _chooseFolder,
                       onLibrary: _library,
                     ),
+                    if (_s.source == IPhoneShareSource.off)
+                      OutlinedButton.icon(
+                        onPressed: _busy ? null : _dedicatedFolder,
+                        icon: const Icon(Icons.folder_outlined),
+                        label: const Text('Use Soulseek Share'),
+                      ),
                     _SourceDetails(
                       sharing: _s,
                       busy: _busy,
@@ -494,7 +514,9 @@ class _SourceChoice extends StatelessWidget {
           children: [
             option(
               IPhoneShareSource.off,
-              'Nothing',
+              source == IPhoneShareSource.off && sharing.error != null
+                  ? 'Stay off'
+                  : 'Nothing',
               'Share no files.',
               onNothing,
             ),

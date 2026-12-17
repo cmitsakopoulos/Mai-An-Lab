@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show CheckedState;
@@ -167,6 +168,24 @@ List<int> _le32(int v) => [
   (v >> 24) & 0xff,
 ];
 
+class _PausedFolder extends IPhoneShareFolder {
+  _PausedFolder(super.documents, super.dataDir);
+  final saving = Completer<void>();
+  final resume = Completer<void>();
+
+  @override
+  Future<void> commitChange(
+    String? consent, {
+    required bool Function() stillCurrent,
+  }) async {
+    if (!saving.isCompleted) {
+      saving.complete();
+      await resume.future;
+    }
+    await super.commitChange(consent, stillCurrent: stillCurrent);
+  }
+}
+
 class World {
   World._(this.tmp, this.docs, this.data, this.music);
   final Directory tmp;
@@ -202,27 +221,28 @@ class World {
   }) async {
     final folder = IPhoneShareFolder(docs, data);
     await folder.load();
-    final s = IPhoneSharing(
-      documents: docs,
-      folder: folder,
-      libraryStore: IPhoneLibraryShareStore(data),
-      ledger: IPhoneDownloadLedger(
-        docs.path,
-        data,
-        maxEntries: ledgerMaxEntries,
-      ),
-      history: IPhoneUploadHistory(data),
-      music: () => musicPath,
-      libraryFacts: () async {
-        await beforeFacts?.call();
-        return LibraryFacts(paths: [...libraryPaths], ignored: {...ignored});
-      },
-      accountIdentity: () async => 'direct/fixture/$account',
-      container: () async => container,
-    );
+    final s = controller(folder, ledgerMaxEntries);
     await s.load();
     return s;
   }
+
+  IPhoneSharing controller(
+    IPhoneShareFolder folder, [
+    int ledgerMaxEntries = IPhoneDownloadLedger.defaultMaxEntries,
+  ]) => IPhoneSharing(
+    documents: docs,
+    folder: folder,
+    libraryStore: IPhoneLibraryShareStore(data),
+    ledger: IPhoneDownloadLedger(docs.path, data, maxEntries: ledgerMaxEntries),
+    history: IPhoneUploadHistory(data),
+    music: () => musicPath,
+    libraryFacts: () async {
+      await beforeFacts?.call();
+      return LibraryFacts(paths: [...libraryPaths], ignored: {...ignored});
+    },
+    accountIdentity: () async => 'direct/fixture/$account',
+    container: () async => container,
+  );
 }
 
 void main() {
@@ -349,33 +369,219 @@ void main() {
   });
 
   group('choices, provenance and consent', () {
-    test('upgrade keeps build 27 default, explicit folder and off', () async {
-      var s = await w.sharing();
-      expect(s.source, IPhoneShareSource.folder);
-      expect(s.root, '${w.docs.path}/Soulseek Share');
-      await s.rescan();
-      expect(s.error, isNull);
-      expect(Directory(s.root).existsSync(), isTrue);
-      expect(s.fileCount, 0);
-      expect(s.libraryStore.enabled, isFalse);
+    for (final original in ['', 'Mine/A']) {
+      test(
+        'binds inherited "$original" across warm and cold marker swaps',
+        () async {
+          final marker = File('${w.data}/iphone-soulseek-share');
+          final state = File('${marker.path}.state');
+          final a = '${w.docs.path}/Mine/A/one.wav';
+          final b = '${w.docs.path}/Mine/B/one.wav';
+          putWav(a);
+          putWav(b);
+          File(b).writeAsBytesSync(File(b).readAsBytesSync()..last = 1);
+          marker.writeAsStringSync(original);
+          final expected = original.isEmpty ? <String>[] : [a];
+          for (var i = 0; i < 2; i++) {
+            final s = await w.sharing();
+            expect((await s.shares.current()).map((e) => e.path), expected);
+            expect(s.error, isNull);
+            expect(s.libraryStore.enabled, isFalse);
+          }
+          final warm = await w.sharing();
+          await warm.rescan();
+          marker.writeAsStringSync('Mine/B');
+          // Check a cold opener before the warm one can remediate anything.
+          final cold = await w.sharing();
+          expect(await cold.shares.rescan(), isEmpty);
+          expect(cold.root, isEmpty);
+          expect(cold.error, isNotNull);
+          expect(await warm.shares.current(), isEmpty);
+          expect(warm.shares.fileCount, 0);
+          expect(warm.root, isEmpty);
+          expect(
+            state.readAsStringSync(),
+            original.isEmpty ? 'off' : 'folder:Mine/A',
+          );
+          expect(marker.readAsStringSync(), 'Mine/B');
+          // Explicitly reselecting B is the only way to publish B.
+          await cold.chooseFolder('${w.docs.path}/Mine/B');
+          final confirmed = await w.sharing();
+          expect((await confirmed.shares.rescan()).single.path, b);
+          Directory(confirmed.root).deleteSync(recursive: true);
+          await confirmed.rescan();
+          expect(confirmed.error, isNotNull);
+          expect(confirmed.fileCount, 0);
+          expect(Directory('${w.docs.path}/Mine/B').existsSync(), isFalse);
+        },
+      );
+    }
 
-      File('${w.data}/iphone-soulseek-share').writeAsStringSync('');
-      s = await w.sharing();
-      expect(s.source, IPhoneShareSource.off);
-      expect(s.root, '');
+    test(
+      'an exact pre-existing choice stays relative after a container move',
+      () async {
+        final marker = File('${w.data}/iphone-soulseek-share')
+          ..writeAsStringSync('Album/A');
+        File('${marker.path}.state').writeAsStringSync('folder:Album/A');
+        putWav('${w.docs.path}/Album/A/one.wav');
+        putWav('${w.docs.path}/Album/B/one.wav');
+        expect(
+          (await (await w.sharing()).shares.current()).single.path,
+          '${w.docs.path}/Album/A/one.wav',
+        );
+        final moved = await World.make();
+        addTearDown(() => moved.tmp.delete(recursive: true));
+        moved.container = 'container-b';
+        moved.account = 'second';
+        Directory(w.data).renameSync(moved.data);
+        Directory(
+          '${w.docs.path}/Album',
+        ).renameSync('${moved.docs.path}/Album');
+        final s = await moved.sharing();
+        expect(
+          (await s.shares.current()).single.path,
+          '${moved.docs.path}/Album/A/one.wav',
+        );
+        expect(s.libraryStore.enabled, isFalse);
+      },
+    );
 
-      Directory('${w.docs.path}/Mine').createSync();
-      File('${w.data}/iphone-soulseek-share').writeAsStringSync('Mine');
-      s = await w.sharing();
-      expect(s.source, IPhoneShareSource.folder);
-      expect(s.root, '${w.docs.path}/Mine');
-      expect(s.libraryStore.enabled, isFalse);
-      Directory(s.root).deleteSync();
-      await s.rescan();
-      expect(s.error, isNotNull);
-      expect(s.fileCount, 0);
-      expect(Directory(s.root).existsSync(), isFalse);
-    });
+    for (final problem in [
+      'missing',
+      'legacy',
+      'invalid',
+      'partial',
+      'unavailable',
+      'conflict',
+      'lost',
+      'interrupted',
+    ]) {
+      test(
+        'unverified choice stays closed ($problem) until confirmed',
+        () async {
+          final marker = File('${w.data}/iphone-soulseek-share');
+          final state = File('${marker.path}.state');
+          putWav('${w.docs.path}/Soulseek Share/one.wav');
+          putWav('${w.docs.path}/A/one.wav');
+          putWav('${w.docs.path}/B/one.wav');
+          if (problem != 'missing') marker.writeAsStringSync('A');
+          switch (problem) {
+            case 'legacy':
+              state.writeAsStringSync('legacy');
+            case 'invalid':
+              marker.writeAsBytesSync([255]);
+            case 'conflict':
+              File(
+                '${w.data}/iphone-soulseek-library-share.json.tmp',
+              ).writeAsStringSync('{');
+            case 'unavailable':
+              Directory(state.path).createSync();
+            case 'partial':
+              File('${state.path}.tmp').writeAsStringSync('folder:A');
+            case 'lost':
+              final bound = await w.sharing();
+              expect(
+                (await bound.shares.rescan()).single.path,
+                '${w.docs.path}/A/one.wav',
+              );
+              state.deleteSync();
+            case 'interrupted':
+              Directory('${state.path}.tmp').createSync();
+          }
+          final first = await w.sharing();
+          expect(await first.shares.rescan(), isEmpty);
+          expect(first.root, isEmpty);
+          expect(first.error, isNotNull);
+          if (problem == 'conflict') {
+            File(
+              '${w.data}/iphone-soulseek-library-share.json.tmp',
+            ).deleteSync();
+          }
+          if (problem == 'unavailable') Directory(state.path).deleteSync();
+          if (problem == 'interrupted') {
+            Directory('${state.path}.tmp').deleteSync();
+          }
+          marker.writeAsStringSync('B');
+          final restart = await w.sharing();
+          expect(await restart.shares.rescan(), isEmpty);
+          expect(restart.error, isNotNull);
+          await restart.stopSharing();
+          final off = await w.sharing();
+          expect(off.root, isEmpty);
+          expect(off.error, isNull);
+          expect(marker.readAsStringSync(), isEmpty);
+          expect(state.readAsStringSync(), 'off');
+        },
+      );
+    }
+
+    for (final action in ['replace', 'select', 'stop']) {
+      test('inheritance cannot publish during a concurrent $action', () async {
+        final marker = File('${w.data}/iphone-soulseek-share')
+          ..writeAsStringSync('A');
+        putWav('${w.docs.path}/A/song.wav');
+        final b = '${w.docs.path}/B';
+        putWav('$b/song.wav');
+        final folder = _PausedFolder(w.docs, w.data);
+        await folder.load();
+        final s = w.controller(folder);
+        final loading = s.load();
+        await folder.saving.future;
+        expect(s.root, isEmpty);
+        expect(await s.shares.current(), isEmpty);
+        Future<void>? change;
+        switch (action) {
+          case 'replace':
+            marker.writeAsStringSync('B');
+          case 'select':
+            change = s.chooseFolder(b);
+          case 'stop':
+            change = s.stopSharing();
+        }
+        folder.resume.complete();
+        await loading;
+        expect(
+          File('${marker.path}.state').readAsStringSync(),
+          isNot('folder:A'),
+        );
+        await change;
+        for (final current in [s, await w.sharing()]) {
+          final entries = await current.shares.current();
+          expect(
+            entries.map((e) => e.path),
+            action == 'select' ? ['$b/song.wav'] : <String>[],
+          );
+          expect(current.error != null, action == 'replace');
+        }
+      });
+    }
+
+    test(
+      'both files gone or an unfinished library save requires a new choice',
+      () async {
+        final marker = File('${w.data}/iphone-soulseek-share')
+          ..writeAsStringSync('');
+        final state = File('${marker.path}.state');
+        putWav('${w.docs.path}/Soulseek Share/one.wav');
+        final initial = await w.sharing();
+        expect(initial.error, isNull);
+        marker.deleteSync();
+        state.deleteSync();
+        final missing = await w.sharing();
+        expect(await missing.shares.current(), isEmpty);
+        expect(missing.error, isNotNull);
+        await missing.chooseDedicatedFolder();
+        expect(
+          (await (await w.sharing()).shares.current()).single.path,
+          '${w.docs.path}/Soulseek Share/one.wav',
+        );
+        final tmp = File('${w.data}/iphone-soulseek-library-share.json.tmp')
+          ..writeAsStringSync('{');
+        expect(await missing.shares.current(), isEmpty);
+        expect((await w.sharing()).root, isEmpty);
+        tmp.deleteSync();
+      },
+    );
 
     test('equal-length A->B replacement (atomic rename and in-place rewrite '
         'with preserved mtime) never inherits unknown-origin consent across '
@@ -924,7 +1130,12 @@ void main() {
         w.lib('Artist/song.wav');
         var s = await w.sharing();
         await s.rescan();
-        expect(s.fileCount, 1); // The untouched dedicated folder still works.
+        expect(s.fileCount, 0); // No marker proves this folder was selected.
+        await s.chooseDedicatedFolder();
+        expect(
+          s.shares.entries!.single.path,
+          '${w.docs.path}/Soulseek Share/default.wav',
+        );
         await s.enableLibrary(
           await s.previewLibrary(includeUnknownOrigin: true),
           includeDownloads: false,
@@ -1075,7 +1286,9 @@ void main() {
     late ShareEngine engine;
     late SoulseekSession phone;
     late IPhoneSharing s;
+    Future<void> Function()? afterSetup;
     setUp(() async {
+      afterSetup = null;
       engine = ShareEngine();
       s = await w.sharing();
       phone = SoulseekSession(
@@ -1089,15 +1302,57 @@ void main() {
         initialIPhoneMode: IPhoneSoulseekMode.direct,
         iphoneAccount: _Account('synthetic-user'),
         iphoneDirectEngine: () => engine,
-        setup: (_) async => EngineSetup(
-          shareParts: s.root.isEmpty
-              ? const []
-              : shareParts(s.root, await s.shares.rescan()),
-        ),
+        setup: (_) async {
+          final setup = EngineSetup(
+            shareParts: s.root.isEmpty
+                ? const []
+                : shareParts(s.root, await s.shares.rescan()),
+          );
+          await afterSetup?.call();
+          return setup;
+        },
       );
       s.attach(phone);
     });
     tearDown(() => phone.dispose());
+
+    test('Stop invalidates a login holding a previous setup list', () async {
+      putWav('${w.docs.path}/A/one.wav');
+      await s.chooseFolder('${w.docs.path}/A');
+      afterSetup = () async {
+        expect(s.shares.entries!.single.path, '${w.docs.path}/A/one.wav');
+        await s.stopSharing();
+      };
+      await expectLater(
+        phone.goOnline(explicitStart: true),
+        throwsA(isA<SoulseekBlockedException>()),
+      );
+      expect(phone.phase, SoulseekPhase.offline);
+      expect(engine.published, isEmpty);
+      expect((await w.sharing()).root, isEmpty);
+    });
+
+    test('a warm marker mismatch withdraws cached and live offers', () async {
+      final a = '${w.docs.path}/A';
+      final b = '${w.docs.path}/B';
+      putWav('$a/song.wav');
+      putWav('$b/song.wav');
+      await s.chooseFolder(a);
+      await phone.goOnline(explicitStart: true);
+      await settle();
+      expect(engine.live.single['path'], '$a/song.wav');
+      engine.published.clear();
+      File('${w.data}/iphone-soulseek-share').writeAsStringSync('B');
+      expect(await s.shares.current(), isEmpty);
+      expect(engine.live, isEmpty);
+      expect(s.shares.fileCount, 0);
+      expect(s.state, IPhoneShareState.error);
+      await Future.wait([s.chooseFolder(b), s.stopSharing()]);
+      expect(engine.published.expand((p) => p), isEmpty);
+      expect((await w.sharing()).root, isEmpty);
+      await s.chooseFolder(b);
+      expect(engine.live.single['path'], '$b/song.wav');
+    });
 
     test(
       'a failing Stop withdraws live and cached offers and survives restart',
@@ -1194,7 +1449,7 @@ void main() {
         'recheck and stop', () async {
       put('${w.docs.path}/Soulseek Share/A/01.flac', 700);
       put('${w.docs.path}/Soulseek Share/A/notes.txt', 50);
-      await s.rescan();
+      await s.chooseDedicatedFolder();
       expect(s.state, IPhoneShareState.offline);
       expect((s.fileCount, s.totalBytes), (1, 700));
 
@@ -1351,7 +1606,7 @@ void main() {
         addTearDown(() => debugPrint = origPrint);
 
         put('${w.docs.path}/Soulseek Share/A/01.flac', 700);
-        await s.rescan();
+        await s.chooseDedicatedFolder();
         await phone.goOnline(explicitStart: true);
         await settle();
         engine.upload(1, 'queued');
@@ -1458,12 +1713,92 @@ void main() {
       iphoneDirectEngine: () => engine,
     );
 
+    testWidgets('recover sharing explicitly or stay off, including at 2x', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final s = (await tester.runAsync(w.sharing))!;
+      final phone = direct(ShareEngine());
+      addTearDown(phone.dispose);
+      s.attach(phone);
+      final dir = Directory('${w.docs.path}/Soulseek Share');
+      final use = find.text('Use Soulseek Share');
+      Future<void> show(Finder item) async {
+        await tester.scrollUntilVisible(
+          item,
+          180,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await Scrollable.ensureVisible(tester.element(item), alignment: 0.5);
+        await tester.pumpAndSettle();
+        expect(item.hitTestable(), findsOneWidget);
+      }
+
+      Future<void> waitFor(bool Function() until) async {
+        for (var i = 0; i < 150 && !until(); i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+        expect(until(), isTrue);
+      }
+
+      for (final b in Brightness.values) {
+        await pump(tester, s, brightness: b, width: 320, scale: 2);
+        expect(find.textContaining('couldn’t verify'), findsOneWidget);
+        expect(sharingSummary(s), contains('Not sharing'));
+        await show(use);
+        await tester.tap(use);
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('including files you add later'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(dir.existsSync(), isFalse);
+        expect(s.root, isEmpty);
+        await pump(tester, s, brightness: b);
+        await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+      }
+      await show(find.text('Stay off'));
+      await tester.tap(find.text('Stay off'));
+      await waitFor(
+        () =>
+            s.state == IPhoneShareState.disabled &&
+            tester
+                    .widget<OutlinedButton>(
+                      find.widgetWithText(OutlinedButton, 'Use Soulseek Share'),
+                    )
+                    .onPressed !=
+                null,
+      );
+      expect(sharingSummary(s), 'Not sharing');
+      expect(File('${w.data}/iphone-soulseek-share').readAsStringSync(), '');
+      await show(use);
+      await tester.tap(use);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Share folder'));
+      await waitFor(() => s.state == IPhoneShareState.offline);
+      expect(s.root, dir.path);
+      expect(dir.existsSync(), isTrue);
+      expect(s.libraryStore.enabled, isFalse);
+      semantics.dispose();
+    });
+
     testWidgets('scrolled uploads and controls at 2x in both themes: no '
         'overflow, accessible targets and contrast', (tester) async {
       final semantics = tester.ensureSemantics();
       final engine = ShareEngine();
       final s = await tester.runAsync(() async {
         put('${w.docs.path}/Soulseek Share/A/01.flac', 700);
+        File(
+          '${w.data}/iphone-soulseek-share',
+        ).writeAsStringSync('Soulseek Share');
         final s = await w.sharing();
         await s.rescan();
         return s;

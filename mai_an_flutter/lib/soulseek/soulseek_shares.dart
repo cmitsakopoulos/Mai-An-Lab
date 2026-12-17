@@ -23,13 +23,40 @@ class IPhoneShareFolder {
     : _marker = File('$dataDir/iphone-soulseek-share');
   final Directory documents;
   final File _marker;
-  String _relative = 'Soulseek Share';
-  bool _missing = true;
-  bool _readable = true;
+  String _relative = '';
+  bool _readable = false;
+  bool _canInherit = false;
 
-  // 41 knows only the marker. A separate commit record distinguishes an
-  // untouched legacy install from an interrupted change or a lost marker.
+  // 41 knows only the marker. Reserve the one opportunity to inherit it
+  // *before* reading it. The empty receipt never grants access. If saving the
+  // choice is interrupted or the choice is lost, a replacement marker must
+  // not look like a fresh upgrade on the next launch.
+  File get _seen => File('${_marker.path}.seen');
   File get _state => File('${_marker.path}.state');
+  File get _staged => File('${_state.path}.tmp');
+
+  Future<FileSystemEntityType> _type(String path) =>
+      FileSystemEntity.type(path, followLinks: false);
+
+  Future<void> load() async {
+    _relative = '';
+    _readable = _canInherit = false;
+    try {
+      if (await _type(_seen.path) == FileSystemEntityType.notFound) {
+        await _seen.create(exclusive: true);
+        _canInherit = await _type(_state.path) == FileSystemEntityType.notFound;
+      }
+      if (await _type(_marker.path) != FileSystemEntityType.file) return;
+      final saved = await _marker.readAsString();
+      if (saved.isNotEmpty && !_safe(saved)) return;
+      _relative = saved;
+      _readable = true;
+    } on FileSystemException {
+      // Unavailable settings cannot establish a choice.
+    } on FormatException {
+      // Invalid marker.
+    }
+  }
 
   String _choice(String? consent) => consent != null
       ? 'library:$consent'
@@ -37,42 +64,41 @@ class IPhoneShareFolder {
       ? 'off'
       : 'folder:$_relative';
 
-  Future<bool> agreesWith(String? consent, {bool restoring = false}) async {
-    if (!_readable || (consent != null && (_missing || _relative.isNotEmpty))) {
-      return false;
-    }
+  Future<bool> _markerMatches(String relative) async =>
+      _readable &&
+      await _type(_seen.path) == FileSystemEntityType.file &&
+      await _type('${_marker.path}.tmp') == FileSystemEntityType.notFound &&
+      await _type(_marker.path) == FileSystemEntityType.file &&
+      await _marker.readAsString() == relative &&
+      _relative == relative;
+
+  Future<bool> agreesWith(String? consent, {bool Function()? inheritIf}) async {
+    final inherit = _canInherit;
+    _canInherit = false;
+    final relative = _relative;
+    if (consent != null && relative.isNotEmpty) return false;
     try {
-      if (await FileSystemEntity.isLink(_state.path) ||
-          await FileSystemEntity.isLink(_marker.path)) {
+      if (await _type(_staged.path) != FileSystemEntityType.notFound) {
         return false;
       }
-      if (_missing
-          ? await _marker.exists()
-          : await _marker.readAsString() != _relative) {
-        return false;
-      }
-      final String saved;
-      try {
-        saved = await _state.readAsString();
-      } on PathNotFoundException {
-        // A pending legacy write is not evidence of first use.
-        if (consent != null ||
-            await FileSystemEntity.type(
-                  '${_marker.path}.tmp',
-                  followLinks: false,
-                ) !=
-                FileSystemEntityType.notFound) {
+      if (inherit) {
+        if (inheritIf == null ||
+            !inheritIf() ||
+            consent != null ||
+            (relative.isNotEmpty && !_accessible(relative)) ||
+            !await _markerMatches(relative)) {
           return false;
         }
-        if (!_missing) {
-          if (!restoring) return false;
-          await _writeState('legacy');
-        }
-        return true;
+        // Do not replace another writer's choice. An empty reservation is
+        // also a closed state if the process stops before the rename.
+        await _state.create(exclusive: true);
+        await commitChange(null, stillCurrent: inheritIf);
       }
-      if (_missing) return false;
-      if (saved == 'legacy') return consent == null;
-      return saved == _choice(consent);
+      // Includes existing exact choices. Neither "legacy" nor a missing
+      // choice is evidence for any particular folder.
+      return await _type(_state.path) == FileSystemEntityType.file &&
+          await _state.readAsString() == _choice(consent) &&
+          await _markerMatches(relative);
     } on FileSystemException {
       return false;
     } on FormatException {
@@ -80,24 +106,34 @@ class IPhoneShareFolder {
     }
   }
 
-  // A torn write (including an empty file) grants nothing. Invalidate the
-  // previous choice before touching either of the two legacy files.
-  Future<void> _writeState(String value) async {
+  Future<void> beginChange() async {
+    _canInherit = false;
     if (await FileSystemEntity.isLink(_state.path)) {
       throw const FileSystemException('Cannot save sharing settings.');
     }
-    await _state.writeAsString(value, flush: true);
+    await _state.writeAsString('pending', flush: true);
+    if (await _type(_seen.path) == FileSystemEntityType.notFound) {
+      await _seen.create(exclusive: true);
+    }
   }
 
-  Future<void> beginChange() => _writeState('pending');
-
-  Future<void> commitChange(String? consent) async {
-    if (_missing ||
-        (consent != null && _relative.isNotEmpty) ||
-        await _marker.readAsString() != _relative) {
+  Future<void> commitChange(
+    String? consent, {
+    required bool Function() stillCurrent,
+  }) async {
+    final relative = _relative;
+    if ((consent != null && relative.isNotEmpty) ||
+        await FileSystemEntity.isLink(_staged.path)) {
+      throw const FileSystemException('Cannot save sharing settings.');
+    }
+    // Never expose a partially written folder name as a complete choice.
+    await _staged.writeAsString(_choice(consent), flush: true);
+    if (!await _markerMatches(relative)) {
       throw const FileSystemException('The shared folder changed.');
     }
-    await _writeState(_choice(consent));
+    // A later tap may have superseded this save during the flush. Keep
+    // the final check and the same-directory rename in one event turn.
+    if (stillCurrent()) _staged.renameSync(_state.path);
   }
 
   // A failed write to the normal staging path must not leave 41 pointing
@@ -105,29 +141,10 @@ class IPhoneShareFolder {
   Future<void> emergencyOff() => _save('', suffix: '.off');
 
   String get path => _safe(_relative) ? '${documents.path}/$_relative' : '';
-  Future<void> load() async {
-    _readable = true;
-    _missing = false;
-    try {
-      _relative = await _marker.readAsString();
-    } on PathNotFoundException {
-      _missing = true;
-      _relative =
-          await FileSystemEntity.type(_state.path, followLinks: false) ==
-              FileSystemEntityType.notFound
-          ? 'Soulseek Share'
-          : '';
-    } on FileSystemException {
-      _readable = false;
-      _relative = '';
-    } on FormatException {
-      _readable = false;
-      _relative = '';
-    }
-  }
 
   bool _safe(String relative) =>
       relative.isNotEmpty &&
+      !relative.contains(RegExp(r'[\x00-\x1f\x7f]')) &&
       relative
           .split('/')
           .every(
@@ -178,19 +195,12 @@ class IPhoneShareFolder {
     }
     await tmp.writeAsString(relative, flush: true);
     await tmp.rename(_marker.path);
-    _missing = false;
     _readable = true;
     _relative = relative;
   }
 
   Future<List<ShareEntry>> scan(String selected) async {
     if (selected != path || !_safe(_relative)) return [];
-    if (_relative == 'Soulseek Share' &&
-        !await _marker.exists() &&
-        await FileSystemEntity.type(path, followLinks: false) ==
-            FileSystemEntityType.notFound) {
-      await Directory(path).create();
-    }
     return _accessible(_relative) ? scanShareFolder(selected) : [];
   }
 }
@@ -272,7 +282,11 @@ class ShareLibrary extends ChangeNotifier {
 
   /// The current list, scanning first when there's none for this folder.
   Future<List<ShareEntry>> current() async {
-    if (_entries != null && _scannedFolder == folder()) return _entries!;
+    if (iphoneFolder == null &&
+        _entries != null &&
+        _scannedFolder == folder()) {
+      return _entries!;
+    }
     return rescan();
   }
 
@@ -284,7 +298,13 @@ class ShareLibrary extends ChangeNotifier {
     late final Future<List<ShareEntry>> next;
     next = scan(root)
         .then((list) {
-          if (!identical(_running, next) || folder() != root) {
+          if (!identical(_running, next)) return <ShareEntry>[];
+          if (folder() != root) {
+            if (iphoneFolder != null) {
+              _entries = null;
+              _scannedFolder = null;
+              _scannedAt = null;
+            }
             return <ShareEntry>[];
           }
           _entries = list;

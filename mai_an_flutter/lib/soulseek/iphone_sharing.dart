@@ -1170,13 +1170,13 @@ class IPhoneSharing extends ChangeNotifier {
   bool _publishing = false;
   SoulseekPhase? _lastPhase;
   Timer? _libraryDebounce;
-  bool _blocked = false;
+  bool _blocked = true;
   bool _changing = false;
   int _generation = 0;
-  Future<void> _writes = Future.value();
+  Future<void>? _writes;
 
   static const _interrupted =
-      'Sharing settings are incomplete. Choose what to share again.';
+      'We couldn’t verify your sharing choice. Choose a folder or keep sharing off.';
 
   /// Why library sharing is on hold, or null.
   String? get reviewReason => _review;
@@ -1230,13 +1230,32 @@ class IPhoneSharing extends ChangeNotifier {
   int? get liveBytes => _online ? (_live?['bytes'] as int?) : null;
 
   Future<void> load() async {
-    await libraryStore.load();
-    _blocked =
-        await libraryStore.unfinished ||
-        !await folder.agreesWith(libraryStore.choice, restoring: true);
-    await ledger.load();
-    await history.load();
-    await _checkConsent();
+    // Restoration may commit the exact 41 choice. Serialize it with explicit
+    // changes and keep the engine closed until validation finishes.
+    final generation = _generation;
+    final previous = _writes;
+    final done = Completer<void>();
+    _writes = done.future;
+    _blocked = true;
+    try {
+      if (previous != null) await previous;
+      await libraryStore.load();
+      await ledger.load();
+      await history.load();
+      if (generation != _generation) return;
+      final current =
+          await libraryStore.unchanged &&
+          await folder.agreesWith(
+            libraryStore.choice,
+            inheritIf: () => generation == _generation,
+          ) &&
+          await libraryStore.unchanged;
+      if (generation != _generation) return;
+      _blocked = !current;
+      await _checkConsent();
+    } finally {
+      done.complete();
+    }
   }
 
   /// The folder picker Settings uses, for the same choice elsewhere.
@@ -1420,9 +1439,10 @@ class IPhoneSharing extends ChangeNotifier {
     final current =
         await folder.agreesWith(libraryStore.choice) &&
         await libraryStore.unchanged;
-    if (generation != _generation || _changing) return false;
+    if (generation != _generation || _changing || _blocked) return false;
     if (!current) {
       _blocked = true;
+      await _withdraw();
       await _checkConsent();
     }
     return current;
@@ -1436,8 +1456,6 @@ class IPhoneSharing extends ChangeNotifier {
         return const [];
       case IPhoneShareSource.folder:
         try {
-          // scan creates the empty first-run folder only when no choice
-          // exists. It checks access before reading any files.
           final list = await folder.scan(selected);
           if (!await _choiceIsCurrent(generation)) return const [];
           _error = folder.accessible
@@ -1570,6 +1588,13 @@ class IPhoneSharing extends ChangeNotifier {
   /// Share one folder in Mai An's Files folder. Replaces library sharing.
   Future<void> chooseFolder(String path) => _change(() => folder.select(path));
 
+  /// Only create or use the dedicated folder after explicit confirmation.
+  Future<void> chooseDedicatedFolder() => _change(() async {
+    final dir = Directory('${documents.path}/Soulseek Share');
+    await dir.create();
+    await folder.select(dir.path);
+  });
+
   /// Share nothing. Active and queued uploads stop at once.
   Future<void> stopSharing() => _change(() async {});
 
@@ -1586,7 +1611,7 @@ class IPhoneSharing extends ChangeNotifier {
     _scope = null;
     notifyListeners();
     try {
-      await previous;
+      if (previous != null) await previous;
       final withdrawal = _withdraw();
       try {
         await folder.beginChange();
@@ -1598,8 +1623,11 @@ class IPhoneSharing extends ChangeNotifier {
       if (generation != _generation) return;
       await save();
       if (generation != _generation) return;
-      await folder.commitChange(libraryStore.choice);
-      _blocked = false;
+      await folder.commitChange(
+        libraryStore.choice,
+        stillCurrent: () => generation == _generation,
+      );
+      if (generation == _generation) _blocked = false;
     } on Object {
       // Independent attempts. An unwritable container can prevent persistence
       // entirely, so never report success or resume a previous live share.
@@ -1658,6 +1686,7 @@ class IPhoneSharing extends ChangeNotifier {
             canPublish = false;
           }
         }
+        if (canPublish && !await _choiceIsCurrent(generation)) return;
         if (_changing || generation != _generation) return;
         await s!.publishDirectShares(
           canPublish ? shareParts(r, list) : [_nothing],
@@ -1678,7 +1707,14 @@ class IPhoneSharing extends ChangeNotifier {
   // end the session if even that is refused.
   Future<void> _withdraw() async {
     final s = _session;
-    if (s == null || !_online) return;
+    if (s == null || !_direct) return;
+    // A connecting session may already hold a setup list. It cannot accept
+    // a replacement until connected, so cancel that login on withdrawal.
+    if (s.phase == SoulseekPhase.connecting) {
+      await s.goOffline(OfflineReason.user);
+      return;
+    }
+    if (!_online) return;
     try {
       await s.publishDirectShares([_nothing]);
       await _refreshLive();
