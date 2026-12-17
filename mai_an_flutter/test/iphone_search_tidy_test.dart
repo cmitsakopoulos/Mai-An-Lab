@@ -16,6 +16,7 @@ import 'package:mai_an_lab/data/browse_queries.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/search/landing_controller.dart';
+import 'package:mai_an_lab/search/search_cards.dart';
 import 'package:mai_an_lab/search/search_controller.dart';
 import 'package:mai_an_lab/search/search_screen.dart';
 import 'package:mai_an_lab/search/soulseek_query.dart';
@@ -594,9 +595,7 @@ void main() {
         t.widget<CustomScrollView>(scroll).controller!.jumpTo(0);
         await frames(t);
         expect(
-          find.textContaining(
-            'No replies received this time. That doesn’t mean nobody has it.',
-          ),
+          find.textContaining('No replies received this time.'),
           findsOneWidget,
         );
 
@@ -742,7 +741,7 @@ void main() {
         await frames(t);
         expect(find.text('Stop'), findsNothing);
         expect(
-          find.textContaining('That doesn’t mean nobody has it.'),
+          find.textContaining('No replies received this time.'),
           findsOneWidget,
         );
         expect(
@@ -799,6 +798,45 @@ void main() {
         await t.pumpWidget(const SizedBox.shrink());
       });
     }
+
+    testWidgets('Public Search keeps the query, answers, position and chat '
+        'across Community, and dismisses the keyboard on submit', (t) async {
+      await mountPublic(t, width: 320, height: 568, scale: 2);
+      final field = find.byType(TextField).first;
+      final community = find.bySemanticsLabel('Community');
+      final list = find.byType(ListView).first;
+      final chat = phone.chat;
+      expect(community.hitTestable(), findsOneWidget);
+      expect(find.text('Messages'), findsNothing);
+      t.view.viewInsets = const FakeViewPadding(bottom: 600);
+      await submitField(t, 'Björk "Jóga" -live');
+      expect(t.testTextInput.isVisible, isFalse);
+      t.view.resetViewInsets();
+      wire.answer('Björk - Jóga.flac', peers: 12);
+      await frames(t);
+      final rows = find.byType(SearchResultRow);
+      expect(rows.first.hitTestable(), findsOneWidget);
+      await t.drag(list, const Offset(0, -320));
+      await frames(t);
+      final offset = t.widget<ListView>(list).controller!.offset;
+      expect(offset, greaterThan(0));
+      await t.tap(community);
+      await frames(t);
+      expect(find.text('Messages').hitTestable(), findsOneWidget);
+      expect(find.text('Rooms').hitTestable(), findsOneWidget);
+      expect(find.text('Wishlist').hitTestable(), findsOneWidget);
+      await t.pageBack();
+      await frames(t);
+      expect(phone.chat, same(chat));
+      expect(t.widget<ListView>(list).controller!.offset, offset);
+      expect(rows.hitTestable(), findsWidgets);
+      t.widget<ListView>(list).controller!.jumpTo(0);
+      await frames(t);
+      expect(t.widget<TextField>(field).controller!.text, 'Björk "Jóga" -live');
+      expect(queries(), ['Björk "Jóga" -live']);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox.shrink());
+    });
 
     testWidgets('screen switching: General then Public then General shares '
         'the as-typed choice and sends one request per submission', (t) async {

@@ -40,66 +40,59 @@ class SoulseekChatSection extends StatelessWidget {
       listenable: Listenable.merge([session.listenable, chat.listenable]),
       builder: (context, _) {
         final unread = chat.store.unreadCount;
+        final columns = onOpenDownloads == null ? 3 : 4;
+        final stacked =
+            session.isIPhone &&
+            (MediaQuery.textScalerOf(context).scale(11) * 5.5 + 16) * columns >
+                MediaQuery.sizeOf(context).width - 24;
+        final links = <Widget>[
+          _SheetIconTile(
+            icon: Icons.chat_bubble_outline_rounded,
+            label: 'Messages',
+            badge: unread,
+            onTap: () =>
+                _push(context, session, SoulseekMessagesPage(session: session)),
+          ),
+          _SheetIconTile(
+            icon: Icons.forum_outlined,
+            label: 'Rooms',
+            badge: chat.roomUnread,
+            onTap: () =>
+                _push(context, session, SoulseekRoomsPage(session: session)),
+          ),
+          _SheetIconTile(
+            icon: Icons.bookmark_border_rounded,
+            label: 'Wishlist',
+            badge: chat.newHitCount,
+            onTap: () =>
+                _push(context, session, SoulseekWishlistPage(session: session)),
+          ),
+          if (onOpenDownloads != null)
+            _SheetIconTile(
+              icon: Icons.arrow_circle_down_rounded,
+              label: 'Downloads',
+              badge: activeDownloads,
+              onTap: () {
+                Navigator.of(context).pop();
+                onOpenDownloads!();
+              },
+            ),
+        ];
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: _SheetIconTile(
-                    icon: Icons.chat_bubble_outline_rounded,
-                    label: 'Messages',
-                    badge: unread,
-                    onTap: () => _push(
-                      context,
-                      session,
-                      SoulseekMessagesPage(session: session),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _SheetIconTile(
-                    icon: Icons.forum_outlined,
-                    label: 'Rooms',
-                    badge: chat.roomUnread,
-                    onTap: () => _push(
-                      context,
-                      session,
-                      SoulseekRoomsPage(session: session),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _SheetIconTile(
-                    icon: Icons.bookmark_border_rounded,
-                    label: 'Wishlist',
-                    badge: chat.newHitCount,
-                    onTap: () => _push(
-                      context,
-                      session,
-                      SoulseekWishlistPage(session: session),
-                    ),
-                  ),
-                ),
-                if (onOpenDownloads != null) ...[
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _SheetIconTile(
-                      icon: Icons.arrow_circle_down_rounded,
-                      label: 'Downloads',
-                      badge: activeDownloads,
-                      onTap: () {
-                        Navigator.of(context).pop();
-                        onOpenDownloads!();
-                      },
-                    ),
-                  ),
-                ],
-              ],
-            ),
+            if (stacked)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 8,
+                children: links,
+              )
+            else
+              Row(
+                spacing: 8,
+                children: [for (final link in links) Expanded(child: link)],
+              ),
             if (session.isIPhone && session.communityAvailable)
               _NavRow(
                 icon: Icons.folder_open,
@@ -219,6 +212,28 @@ Future<void> _push(
   Widget page,
 ) => Navigator.of(context).push(_communityRoute(session, page));
 
+/// Keep the same chat and session guards as Messages, Rooms and Wishlist.
+/// Pushing leaves the public query, results and scroll position in place.
+Future<void> openIPhoneCommunity(
+  BuildContext context,
+  SoulseekSession session,
+) => _push(
+  context,
+  session,
+  Theme(
+    data: Theme.of(context),
+    child: Scaffold(
+      appBar: AppBar(title: const Text('Community')),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          children: [SoulseekChatSection(session: session)],
+        ),
+      ),
+    ),
+  ),
+);
+
 class _NavRow extends StatelessWidget {
   const _NavRow({
     required this.icon,
@@ -243,8 +258,8 @@ class _NavRow extends StatelessWidget {
     ),
     subtitle: Text(
       subtitle,
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
+      maxLines: context.isIPhone ? null : 2,
+      overflow: context.isIPhone ? TextOverflow.visible : TextOverflow.ellipsis,
       style: TextStyle(color: context.tones.dim, fontSize: 12),
     ),
     trailing: Row(

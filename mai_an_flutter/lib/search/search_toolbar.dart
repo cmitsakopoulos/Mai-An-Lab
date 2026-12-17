@@ -70,7 +70,7 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
     final src = widget.ctrl.selectedSource;
     final color = context.source(src);
     // On a narrow phone the scrolled header also holds Back to the top.
-    // Spend the decorative dot's space on the name, keeping the menu arrow.
+    // Spend decorative space on the full name at accessibility sizes.
     final tight =
         context.isIPhone &&
         widget.compact &&
@@ -159,17 +159,20 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                         ),
                       ),
                     ),
-                    SizedBox(width: widget.compact ? 2 : 4),
-                    AnimatedRotation(
-                      turns: _open ? 0.5 : 0,
-                      duration: duration,
-                      curve: Tokens.curveIn,
-                      child: Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        color: c,
-                        size: widget.compact ? 16 : 18,
+                    if (!tight ||
+                        MediaQuery.textScalerOf(context).scale(13) < 36) ...[
+                      SizedBox(width: widget.compact ? 2 : 4),
+                      AnimatedRotation(
+                        turns: _open ? 0.5 : 0,
+                        duration: duration,
+                        curve: Tokens.curveIn,
+                        child: Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          color: c,
+                          size: widget.compact ? 16 : 18,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),

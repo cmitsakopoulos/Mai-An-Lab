@@ -30,6 +30,7 @@ import 'search_history.dart';
 import 'search_toolbar.dart';
 import 'soulseek_query.dart';
 import 'soulseek_query_ui.dart';
+import '../ui/keyboard_guard.dart';
 import '../soulseek/soulseek_chat_ui.dart';
 import '../soulseek/iphone_soulseek_transfer.dart';
 import '../soulseek/iphone_file_destination.dart';
@@ -225,6 +226,7 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Future<void> _submitSearch(String raw, {SearchViewMode? mode}) async {
+    if (context.isIPhone) dropTextFocus();
     final query = raw.trim();
     if (query.isEmpty) {
       _clearSearch();
@@ -427,6 +429,22 @@ class _SearchScreenState extends State<SearchScreen> {
             MediaQuery.textScalerOf(context).scale(13) * 5 + 48 >
                 size.width * .36;
         final short = separateSource && size.height < 700;
+        // At maximum type the title row has room for just two actions.
+        // Put Back to the top in the query bar's magnifier slot instead.
+        final topInBar =
+            short &&
+            ctrl.hasActiveQuery &&
+            MediaQuery.textScalerOf(context).scale(13) * 5 + 164 > size.width;
+        Widget backToTop(Widget fallback) => ValueListenableBuilder(
+          valueListenable: _showTop,
+          builder: (_, show, _) => show
+              ? HeaderAction(
+                  icon: Icons.arrow_upward_rounded,
+                  tooltip: 'Back to the top',
+                  onPressed: _scrollToTop,
+                )
+              : fallback,
+        );
         final banners = <Widget>[
           if (ctrl.searchBanner case final m?)
             ProgressBanner(
@@ -469,17 +487,8 @@ class _SearchScreenState extends State<SearchScreen> {
                       )
                     : null,
                 actions: [
-                  if (short && ctrl.hasActiveQuery)
-                    ValueListenableBuilder(
-                      valueListenable: _showTop,
-                      builder: (_, show, _) => show
-                          ? HeaderAction(
-                              icon: Icons.arrow_upward_rounded,
-                              tooltip: 'Back to the top',
-                              onPressed: _scrollToTop,
-                            )
-                          : const SizedBox.shrink(),
-                    ),
+                  if (short && ctrl.hasActiveQuery && !topInBar)
+                    backToTop(const SizedBox.shrink()),
                   if (counts != null) SearchFilterAction(ctrl: ctrl),
                   if (hasHistory && !ctrl.hasActiveQuery)
                     HeaderAction(
@@ -497,7 +506,9 @@ class _SearchScreenState extends State<SearchScreen> {
                 bottom: [
                   GlassSearchBar(
                     controller: _queryController,
-                    leading: !ctrl.remoteEnabled || separateSource
+                    leading: topInBar
+                        ? backToTop(const Icon(Icons.search, size: 20))
+                        : !ctrl.remoteEnabled || separateSource
                         ? null
                         : context.isIPhone
                         ? ConstrainedBox(
@@ -542,7 +553,14 @@ class _SearchScreenState extends State<SearchScreen> {
                       duration: MediaQuery.disableAnimationsOf(context)
                           ? Duration.zero
                           : Tokens.motionFast,
-                      child: hiddenByFilters > 0
+                      // Direct results already include filter counts and a
+                      // Clear filters action in their scrollable query notes.
+                      child:
+                          hiddenByFilters > 0 &&
+                              !(phoneSession &&
+                                  ctrl.isSoulseek &&
+                                  !ctrl.soulseekSearching &&
+                                  !ctrl.editingQuery)
                           ? Padding(
                               key: const ValueKey('filters-hidden-bar'),
                               padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 4),
@@ -616,25 +634,33 @@ class _SearchScreenState extends State<SearchScreen> {
                     // Exclude it from the viewport and count the inset once.
                     final dock = ShellInsets.bottomOf(context);
                     final clipDock = separateSource && ctrl.hasActiveQuery;
+                    final results = ctrl.hasActiveQuery
+                        ? _buildSearchResults(
+                            context,
+                            ctrl,
+                            topPadding: topChromeHeight - inset,
+                            bottomPadding: clipDock ? 0 : dock,
+                            floatingTop: !short,
+                          )
+                        : null;
                     return Stack(
                       fit: StackFit.expand,
                       children: [
                         Positioned.fill(
                           top: inset,
                           bottom: clipDock ? dock : 0,
-                          child: ctrl.hasActiveQuery
-                              ? AnimatedSwitcher(
-                                  duration: noMotion
-                                      ? Duration.zero
-                                      : const Duration(milliseconds: 150),
-                                  child: _buildSearchResults(
-                                    context,
-                                    ctrl,
-                                    topPadding: topChromeHeight - inset,
-                                    bottomPadding: clipDock ? 0 : dock,
-                                    floatingTop: !short,
-                                  ),
-                                )
+                          // The loading and results lists share a controller.
+                          // A crossfade would attach both while restoring the
+                          // iPhone's query and scroll position.
+                          child: results != null
+                              ? phoneSession
+                                    ? results
+                                    : AnimatedSwitcher(
+                                        duration: noMotion
+                                            ? Duration.zero
+                                            : const Duration(milliseconds: 150),
+                                        child: results,
+                                      )
                               : ListenableBuilder(
                                   listenable: widget.landing,
                                   builder: (context, _) => ListView(
@@ -768,7 +794,7 @@ class _SearchScreenState extends State<SearchScreen> {
           Tokens.pagePad(context),
           topPadding + 6,
           Tokens.pagePad(context),
-          24 + ShellInsets.bottomOf(context),
+          24 + bottomPadding,
         ),
         children: [
           SearchEmptyState(icon: Icons.edit_outlined, message: problem),
@@ -826,8 +852,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
     final children = <Widget>[];
     if (ctrl.searchSummary case final done? when ctrl.offerSearchRetry) {
-      // iPhone Direct: a quiet window says what silence does not prove, in
-      // the same card as the line it explains.
+      // Only a completed, quiet Direct window gets query-specific tips.
       final quiet =
           iphone &&
           ctrl.confirmedEmpty &&
@@ -835,9 +860,7 @@ class _SearchScreenState extends State<SearchScreen> {
       children.add(
         SearchEmptyState(
           icon: Icons.info_outline_rounded,
-          message: quiet
-              ? '${done.line} ${soulseekQuietNote(ctrl.activeQuery)}'
-              : done.line,
+          message: quiet ? soulseekQuietNote(ctrl.activeQuery) : done.line,
           actionLabel: 'Try again',
           onAction: () => unawaited(ctrl.retrySearch()),
           compact: true,

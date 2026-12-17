@@ -300,6 +300,13 @@ class _SourceCapsuleState extends State<SourceCapsule> {
               _ => _justDone ? 'Done' : '',
             };
             final large = MediaQuery.textScalerOf(context).scale(12) > 16;
+            // When neither label fits a half, the Search header already
+            // names the source. Keep the session action, and give Downloads
+            // the rest of the row so the player leaves room for results.
+            final compact =
+                widget.onSearchTab &&
+                MediaQuery.textScalerOf(context).scale(12) * 11.5 + 32 >
+                    MediaQuery.sizeOf(context).width;
             // The full counts remain in the spoken value. At large text,
             // let the other half describe active downloads.
             final connection =
@@ -336,6 +343,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             if (!large ||
+                                (compact && summary.needsAttention) ||
                                 icon == Icons.circle ||
                                 icon == Icons.mark_chat_unread_rounded) ...[
                               Icon(
@@ -386,16 +394,42 @@ class _SourceCapsuleState extends State<SourceCapsule> {
                   type: MaterialType.transparency,
                   child: Row(
                     children: [
-                      half(
-                        leftTitle,
-                        leftStatus + (unread > 0 ? ', $unread new' : ''),
-                        unread > 0
-                            ? Icons.mark_chat_unread_rounded
-                            : Icons.circle,
-                        dotColor,
-                        unread > 0 ? '$unread new' : connection,
-                        isSlsk && s != null ? tapLeft : null,
-                      ),
+                      if (compact)
+                        Tooltip(
+                          message: '$leftTitle · $leftStatus',
+                          excludeFromSemantics: true,
+                          child: Semantics(
+                            label: leftTitle,
+                            value:
+                                leftStatus +
+                                (unread > 0 ? ', $unread new' : ''),
+                            button: isSlsk && s != null,
+                            onTap: isSlsk && s != null ? tapLeft : null,
+                            excludeSemantics: true,
+                            child: IconButton(
+                              onPressed: isSlsk && s != null ? tapLeft : null,
+                              color: dotColor,
+                              icon: Icon(
+                                unread > 0
+                                    ? Icons.mark_chat_unread_rounded
+                                    : ended
+                                    ? Icons.cloud_off_rounded
+                                    : Icons.hub_outlined,
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        half(
+                          leftTitle,
+                          leftStatus + (unread > 0 ? ', $unread new' : ''),
+                          unread > 0
+                              ? Icons.mark_chat_unread_rounded
+                              : Icons.circle,
+                          dotColor,
+                          unread > 0 ? '$unread new' : connection,
+                          isSlsk && s != null ? tapLeft : null,
+                        ),
                       Container(
                         width: 1,
                         height: 24,
@@ -412,7 +446,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
                         summary.needsAttention
                             ? context.warning
                             : context.tones.text,
-                        status,
+                        compact ? '' : status,
                         openDownloads,
                       ),
                     ],

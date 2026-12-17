@@ -310,11 +310,11 @@ void main() {
     test('quiet, locked and filtered outcomes say only what is known', () {
       expect(
         soulseekQuietNote('Artist Song'),
-        'That doesn’t mean nobody has it.',
+        'No replies received this time.',
       );
       expect(
         soulseekQuietNote('one two three four -live'),
-        'That doesn’t mean nobody has it. Fewer words can match more files. '
+        'No replies received this time. Try fewer words. '
         'Words starting with - leave matching files out.',
       );
       expect(soulseekSearchHints(), isEmpty);

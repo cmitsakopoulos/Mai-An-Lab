@@ -680,15 +680,12 @@ int _distance(String a, String b, int limit) {
 
 // ── Outcome hints ──────────────────────────────────────────────────────────
 
-/// What follows "No replies received this time." for a quiet Direct search
-/// window, from the search text alone. Silence is never called a ban or a
-/// missing artist.
+/// A quiet Direct window only tells us what reached this phone.
 String soulseekQuietNote(String query) {
   final words = query.split(_anySpace).where((w) => w.isNotEmpty);
   return [
-    'That doesn’t mean nobody has it.',
-    if (words.where(_isPositive).length >= 4)
-      'Fewer words can match more files.',
+    'No replies received this time.',
+    if (words.where(_isPositive).length >= 4) 'Try fewer words.',
     if (words.any(_isExclusion))
       'Words starting with - leave matching files out.',
   ].join(' ');

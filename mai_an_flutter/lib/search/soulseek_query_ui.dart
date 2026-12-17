@@ -148,6 +148,7 @@ class SoulseekQueryNotes extends StatelessWidget {
               button: true,
               label: 'Search as typed: $typed',
               excludeSemantics: true,
+              onTap: onSearchAsTyped,
               child: TextButton.icon(
                 key: const ValueKey('soulseek-search-as-typed'),
                 onPressed: onSearchAsTyped,
@@ -161,6 +162,7 @@ class SoulseekQueryNotes extends StatelessWidget {
     }
 
     if (choices.isNotEmpty && onChoose != null) {
+      final large = MediaQuery.textScalerOf(context).scale(15) > 20;
       if (children.isNotEmpty) children.add(const SizedBox(height: 4));
       children.add(
         Semantics(header: true, child: Text('Did you mean', style: body)),
@@ -171,6 +173,7 @@ class SoulseekQueryNotes extends StatelessWidget {
             button: true,
             label: 'Search for ${c.query}. ${c.evidence.label}',
             excludeSemantics: true,
+            onTap: () => onChoose!(c),
             child: TextButton(
               key: ValueKey('soulseek-did-you-mean-${c.query}'),
               onPressed: () => onChoose!(c),
@@ -184,8 +187,10 @@ class SoulseekQueryNotes extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Icon(Icons.spellcheck_rounded, size: 18, color: accent),
-                  const SizedBox(width: 10),
+                  if (!large) ...[
+                    Icon(Icons.spellcheck_rounded, size: 18, color: accent),
+                    const SizedBox(width: 10),
+                  ],
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -198,7 +203,7 @@ class SoulseekQueryNotes extends StatelessWidget {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        Text(c.evidence.label, style: dim),
+                        if (!large) Text(c.evidence.label, style: dim),
                       ],
                     ),
                   ),
@@ -207,6 +212,18 @@ class SoulseekQueryNotes extends StatelessWidget {
             ),
           ),
         );
+        // Keep even a long choice tappable in a short viewport. Its
+        // provenance is already part of the spoken action.
+        if (large) {
+          children.add(
+            ExcludeSemantics(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                child: Text(c.evidence.label, style: dim),
+              ),
+            ),
+          );
+        }
       }
     }
 

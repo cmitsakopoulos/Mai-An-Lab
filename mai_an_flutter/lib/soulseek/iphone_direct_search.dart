@@ -5,6 +5,7 @@ import '../search/search_cards.dart';
 import '../search/search_messages.dart';
 import '../search/soulseek_query.dart';
 import '../search/soulseek_query_ui.dart';
+import '../ui/keyboard_guard.dart';
 import '../ui/tokens.dart';
 import 'soulseek_engine.dart';
 import 'iphone_soulseek_transfer.dart';
@@ -36,6 +37,7 @@ class IPhoneDirectSearch extends StatefulWidget {
 
 class _DirectSearchState extends State<IPhoneDirectSearch> {
   final query = TextEditingController();
+  final scroll = ScrollController();
   StreamSubscription<SoulseekResponse>? subscription;
   var results = SoulseekResultSet(includeAllFiles: true);
   String status = '';
@@ -64,6 +66,7 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
   /// The submitted text had nothing to search for; nothing was sent.
   String? problem;
   bool problemTone = false;
+  bool incomplete = false;
   List<String> hints = const [];
 
   bool get running => control != null;
@@ -73,6 +76,7 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
     stopTimeout?.cancel();
     unawaited(subscription?.cancel());
     query.dispose();
+    scroll.dispose();
     super.dispose();
   }
 
@@ -90,6 +94,8 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
   }) async {
     final raw = (text ?? query.text).trim();
     if (raw.isEmpty || route != widget.session.connectedRoute) return;
+    dropTextFocus();
+    if (scroll.hasClients) scroll.jumpTo(0);
     if (asTyped) memory.keepAsTyped(raw);
     // A chosen spelling is searched exactly as shown on its button.
     final tidy = asTyped || choice != null || memory.asTyped(raw)
@@ -124,6 +130,7 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
       retry = false;
       problem = null;
       problemTone = false;
+      incomplete = false;
       hints = const [];
       searched = tidy.wire;
       typed = tidy.showsChange ? tidy.original : null;
@@ -180,7 +187,7 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
       final partial =
           error is SoulseekSearchIncomplete && (people > 0 || error.answered);
       final stopped = control.stopped || control.requested == SearchStop.stop;
-      final incomplete = partial || control.incomplete;
+      incomplete = partial || control.incomplete;
       this.control = null;
       stopping = false;
       retry = error != null || control.truncated || files == 0 || stopped;
@@ -206,8 +213,7 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
           !stopped &&
           !control.truncated &&
           !incomplete;
-      // The quiet explanation belongs with the line it explains.
-      if (quiet) status = '$status ${soulseekQuietNote(term)}';
+      if (quiet) status = soulseekQuietNote(term);
       hints = soulseekSearchHints(locked: files > 0 ? control.locked : 0);
       if (chosen case final c? when files > 0 && c.query == term) {
         memory.rememberChoice(c.from, c.query);
@@ -271,7 +277,55 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Soulseek on this iPhone')),
+    appBar: AppBar(
+      titleSpacing: 0,
+      title: const Text('Public Search', style: TextStyle(fontSize: 17)),
+      actions: [
+        ListenableBuilder(
+          listenable: Listenable.merge([
+            widget.session.listenable,
+            widget.session.chat.listenable,
+          ]),
+          builder: (context, _) {
+            final session = widget.session;
+            if (route == null ||
+                route != session.connectedRoute ||
+                !session.communityAvailable) {
+              return const SizedBox.shrink();
+            }
+            final unread = session.chat.badgeCount;
+            final icon = Badge(
+              isLabelVisible: unread > 0,
+              label: Text('$unread'),
+              child: const Icon(Icons.forum_outlined),
+            );
+            void open() {
+              dropTextFocus();
+              unawaited(openIPhoneCommunity(context, session));
+            }
+
+            return Semantics(
+              button: true,
+              label: 'Community',
+              value: unread > 0 ? '$unread new' : null,
+              excludeSemantics: true,
+              onTap: open,
+              child: MediaQuery.textScalerOf(context).scale(14) > 17
+                  ? IconButton(
+                      tooltip: 'Community',
+                      icon: icon,
+                      onPressed: open,
+                    )
+                  : TextButton.icon(
+                      onPressed: open,
+                      icon: icon,
+                      label: const Text('Community'),
+                    ),
+            );
+          },
+        ),
+      ],
+    ),
     body: SafeArea(
       child: ListenableBuilder(
         listenable: widget.session.listenable,
@@ -282,83 +336,120 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
               ? results.tracks
               : const <Map<String, Object?>>[];
           return ListView.builder(
+            controller: scroll,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             // SafeArea keeps the home indicator clear; the extra space keeps
             // the last row above it with room to tap.
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-            itemCount: tracks.length + 1,
+            itemCount: tracks.length + 2,
             itemBuilder: (context, index) {
+              if (index == tracks.length + 1) {
+                return IPhoneSoulseekTransfers(
+                  session: widget.session,
+                  library: widget.library,
+                  play: widget.play,
+                );
+              }
               if (index == 0) {
+                final notes = SoulseekQueryNotes(
+                  searched: typed == null ? null : searched,
+                  typed: typed,
+                  onSearchAsTyped: asTypedOffered ? _searchAsTyped : null,
+                  choices: choices,
+                  onChoose: _choose,
+                  hints: running ? const [] : hints,
+                );
+                // Extra detail must not push answers off a small screen.
+                // Keep incomplete results, failures and retries explicit.
+                final compact =
+                    tracks.isNotEmpty &&
+                    !running &&
+                    !retry &&
+                    !problemTone &&
+                    !incomplete &&
+                    MediaQuery.textScalerOf(context).scale(16) > 20;
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (online) ...[
                       TextField(
                         controller: query,
-                        decoration: const InputDecoration(
-                          labelText: 'Search public Soulseek',
+                        decoration: InputDecoration(
+                          labelText: 'Soulseek',
+                          suffixIcon: compact
+                              ? IconButton(
+                                  icon: const Icon(Icons.search),
+                                  tooltip: 'Search',
+                                  onPressed: () => unawaited(search()),
+                                )
+                              : null,
                         ),
                         textInputAction: TextInputAction.search,
                         onSubmitted: (_) => unawaited(search()),
                       ),
-                      Wrap(
-                        spacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          TextButton.icon(
-                            onPressed: () => unawaited(search()),
-                            icon: const Icon(Icons.search),
-                            label: Text(retry ? 'Try again' : 'Search'),
-                          ),
-                          if (running)
+                      if (!compact)
+                        Wrap(
+                          spacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
                             TextButton.icon(
-                              onPressed: stopping ? null : _stop,
-                              icon: const Icon(Icons.stop_rounded),
-                              label: const Text('Stop'),
+                              onPressed: () => unawaited(search()),
+                              icon: const Icon(Icons.search),
+                              label: Text(retry ? 'Try again' : 'Search'),
                             ),
-                        ],
-                      ),
+                            if (running)
+                              TextButton.icon(
+                                onPressed: stopping ? null : _stop,
+                                icon: const Icon(Icons.stop_rounded),
+                                label: const Text('Stop'),
+                              ),
+                          ],
+                        ),
                       if (problem case final why?)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           child: Semantics(liveRegion: true, child: Text(why)),
                         ),
-                      if (status.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Semantics(
+                      if (compact)
+                        ExpansionTile(
+                          key: ValueKey(generation),
+                          tilePadding: EdgeInsets.zero,
+                          title: Semantics(
                             liveRegion: true,
                             child: Text(
-                              status,
-                              style: problemTone
-                                  ? TextStyle(
-                                      color: context.status(
-                                        const Color(0xFFFF6B6B),
-                                      ),
-                                    )
-                                  : null,
+                              tracks.length == 1
+                                  ? '1 file'
+                                  : '${tracks.length} files',
+                              semanticsLabel: '$status. Search details',
                             ),
                           ),
-                        ),
-                      SoulseekQueryNotes(
-                        searched: typed == null ? null : searched,
-                        typed: typed,
-                        onSearchAsTyped: asTypedOffered ? _searchAsTyped : null,
-                        choices: choices,
-                        onChoose: _choose,
-                        hints: running ? const [] : hints,
-                      ),
+                          children: [Text(status), notes],
+                        )
+                      else ...[
+                        if (status.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                status,
+                                style: problemTone
+                                    ? TextStyle(
+                                        color: context.status(
+                                          const Color(0xFFFF6B6B),
+                                        ),
+                                      )
+                                    : null,
+                              ),
+                            ),
+                          ),
+                        notes,
+                      ],
                     ] else
                       Text(
                         widget.session.note ??
                             'The session ended. Go back to start a session.',
                       ),
-                    if (online && widget.session.communityAvailable)
-                      SoulseekChatSection(session: widget.session),
-                    IPhoneSoulseekTransfers(
-                      session: widget.session,
-                      library: widget.library,
-                      play: widget.play,
-                    ),
                   ],
                 );
               }

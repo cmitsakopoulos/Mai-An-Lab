@@ -48,7 +48,12 @@ class MediaRow extends StatelessWidget {
     RowLook look = RowLook.library,
   }) {
     if (look == RowLook.library) return heightOf(context);
-    final scale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.0);
+    // iPhone reflows into two title lines plus metadata. At accessibility
+    // sizes the row must grow with the actual title beyond 200% as well.
+    final scaler = MediaQuery.textScalerOf(context);
+    final scale = context.isIPhone
+        ? scaler.scale(16) / 16
+        : scaler.scale(1.0).clamp(1.0, 2.0);
     final scaled = searchHeight * scale;
     final minimum = heightOf(context);
     return scaled < minimum ? minimum : scaled;

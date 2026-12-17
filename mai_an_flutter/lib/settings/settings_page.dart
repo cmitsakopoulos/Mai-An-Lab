@@ -118,12 +118,24 @@ CompanionLabPage companionLabPageFor(
 Future<void> showDirectSoulseekSearch(NavigatorState nav, SettingsDeps d) =>
     nav.push(
       MaterialPageRoute<void>(
-        builder: (_) => IPhoneDirectSearch(
-          session: d.iphoneSoulseek!,
-          defaultQuality: d.config.config.sources.defaultQuality,
-          library: d.library,
-          play: (path) => _playSoulseekTrack(d, path),
-        ),
+        builder: (context) {
+          final config = d.config.config;
+          return Theme(
+            data: Tokens.theme(
+              brightness:
+                  config.themeBrightness ??
+                  MediaQuery.platformBrightnessOf(context),
+              accentColor: config.accent ?? Tokens.accent,
+              categoryStyle: config.libraryTabs.categoryStyle,
+            ),
+            child: IPhoneDirectSearch(
+              session: d.iphoneSoulseek!,
+              defaultQuality: config.sources.defaultQuality,
+              library: d.library,
+              play: (path) => _playSoulseekTrack(d, path),
+            ),
+          );
+        },
       ),
     );
 
