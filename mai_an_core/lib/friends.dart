@@ -4,6 +4,7 @@
 /// lives in.
 library;
 
+export 'src/friends/actions.dart';
 export 'src/friends/cells.dart';
 export 'src/friends/identity.dart';
 export 'src/friends/match.dart';

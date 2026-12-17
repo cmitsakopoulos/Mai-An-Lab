@@ -24,6 +24,7 @@ class SettingEntry {
 /// The hub's groups the port has (settings.py `open_subpage` names).
 enum SettingsPage {
   companion('Companion & Sync'),
+  friends('Friends'),
   storage('Storage'),
   account('Account'),
   assistant('AI Assistant'),
@@ -54,6 +55,17 @@ const kSettingEntries = [
     keywords: [
       'companion', 'sync', 'offload', 'dsp', 'mac', 'android', 'wireless', //
       'bluetooth', 'p2p', 'remote', 'pairing', 'pin', 'server',
+    ],
+  ),
+  SettingEntry(
+    page: SettingsPage.friends,
+    title: 'Friends',
+    subtitle: 'Other households you share song names with',
+    category: 'LIBRARY & SYNC',
+    icon: Icons.people_alt_rounded,
+    keywords: [
+      'friends', 'friend', 'invite', 'share', 'sharing', 'household', //
+      'people', 'song cards', 'listen along', 'relay',
     ],
   ),
   SettingEntry(

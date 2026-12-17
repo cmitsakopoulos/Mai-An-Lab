@@ -16,14 +16,14 @@ import 'package:mai_an_core/catalogue.dart'
         projectSongsArtwork,
         songIdForRef,
         storedLyrics;
-import 'package:mai_an_core/friends.dart' show FriendGrants;
+import 'package:mai_an_core/friends.dart'
+    show FriendActionRefused, friendAction;
 import 'package:mai_an_core/song_graph.dart';
 import 'package:mai_an_core/provider_credentials.dart';
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'home.dart';
 import 'folder_browser.dart';
-import 'friends_host.dart';
 import 'library_link.dart';
 import 'library_where.dart';
 import 'lookup.dart';
@@ -844,66 +844,28 @@ class UiServer {
     await host.tick();
     final rt = host.runtime;
     if (rt == null) {
-      return _bad(req, "Friends can't run here: the link library is missing", 503);
+      return _bad(
+        req,
+        "Friends can't run here: the link library is missing",
+        503,
+      );
     }
-    final b = await _body(req);
-    final id = b['identity'] is String ? b['identity']! as String : '';
-    Map<String, Object?> extra = const {};
+    final Map<String, Object?> extra;
     try {
-      switch (action) {
-        case 'name':
-          final n = b['name'];
-          if (n is! String || n.trim().isEmpty) {
-            return _bad(req, 'Type a name for your household');
-          }
-          // The identity is sealed under the household key; a Companion
-          // that never had one makes it now.
+      extra = await friendAction(
+        rt,
+        action,
+        await _body(req),
+        // A Companion that never had the household key makes it now.
+        makeKey: () async {
           if (server.role != DeviceRole.server) {
             server.downloadCredentials.ensureKey();
           }
-          await rt.setName(n);
-        case 'invite':
-          extra = friendInviteJson(await rt.invite(), host.p2p);
-        case 'invite/close':
-          await rt.closeInvite();
-        case 'add':
-          final link = b['link'];
-          if (link is! String) return _bad(req, 'Paste an invite link');
-          final f = await rt.add(link);
-          extra = {'added': f.name};
-        case 'accept':
-          await rt.accept(id);
-        case 'decline':
-          await rt.decline(id);
-        case 'remove':
-          await rt.remove(id);
-        case 'rename':
-          rt.rename(id, b['name'] is String ? b['name']! as String : '');
-        case 'grants':
-          final f = rt.store.friend(id);
-          if (f == null) return _bad(req, 'No such friend', 404);
-          final g = f.grants;
-          bool pick(String k, bool v) => b[k] is bool ? b[k]! as bool : v;
-          rt.setGrants(
-            id,
-            FriendGrants(
-              cards: pick('cards', g.cards),
-              library: pick('library', g.library),
-              nowPlaying: pick('now_playing', g.nowPlaying),
-              listenAlong: pick('listen_along', g.listenAlong),
-            ),
-          );
-        case 'relay_only':
-          await rt.setRelayOnly(b['on'] != false);
-        case 'rotate':
-          await rt.rotate();
-        case 'rotate/dismiss':
-          rt.store.rotateSuggested = false;
-        default:
-          return _bad(req, 'Unknown action', 404);
-      }
-    } catch (e) {
-      return _bad(req, friendErrorText(e), 409);
+        },
+        qrSvg: host.p2p?.qrSvg,
+      );
+    } on FriendActionRefused catch (e) {
+      return _bad(req, e.message, e.status);
     }
     return _ok(req, {...host.toJson(), ...extra});
   }
@@ -1900,10 +1862,7 @@ class UiServer {
               if (r['path'] is String && (r['path'] as String).isNotEmpty)
                 r['path'] as String,
           ];
-          final refs = [
-            ...phonePaths,
-            for (final id in songIds) 'song:$id',
-          ];
+          final refs = [...phonePaths, for (final id in songIds) 'song:$id'];
           if (remove) {
             server.covers.forget(refs);
           } else if (artKey != null) {

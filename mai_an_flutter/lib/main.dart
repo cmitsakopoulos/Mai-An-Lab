@@ -80,6 +80,7 @@ import 'sync/update_check.dart';
 import 'sync/art_rpc.dart';
 import 'sync/assistant_rpc.dart';
 import 'sync/p2p_link.dart';
+import 'sync/friends_phone.dart';
 import 'sync/household_login_bridge.dart';
 import 'sync/remote_link.dart';
 import 'sync/problem_reports.dart';
@@ -423,6 +424,18 @@ Future<void> main() async {
   );
   sync.householdLogins = householdLogins;
   settings.addListener(() => unawaited(householdLogins.reconcile()));
+  // Friends (PLAN_FRIENDS F1): the same on the phone as on the Companion.
+  final friends = PhoneFriends(
+    repository: () => sync.librarySync?.repository(),
+    logins: householdLogins,
+    pref: syncHost.pref,
+    savePref: syncHost.savePref,
+    vault: mobileVault,
+    relay: () => sync.remote?.relay,
+  );
+  sync.friends = friends;
+  householdLogins.onReseal = friends.reseal;
+  friends.begin();
   // Heavy jobs away from home (A5): what a transfer costs, and asking.
   if (Platform.isAndroid || Platform.isIOS) {
     const ch = MethodChannel('mai_an/app');

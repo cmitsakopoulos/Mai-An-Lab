@@ -58,6 +58,20 @@ class HouseholdLoginBridge {
     return _key;
   }
 
+  /// The household key, made now if this phone never had one (naming the
+  /// household for friends seals its identity under it).
+  Future<HouseholdKey> ensureKey() async {
+    final k = await key();
+    if (k != null) return k;
+    final made = HouseholdKey.generate();
+    await _keep(made);
+    return made;
+  }
+
+  /// The key was traded for an older one: what else is sealed under the
+  /// old one (the friend identity) follows.
+  Future<void> Function(HouseholdKey from, HouseholdKey to)? onReseal;
+
   Future<void> _keep(HouseholdKey k) async {
     final text = k.encode();
     await _savePref(keyPref, vault == null ? text : await vault!.seal(text));
@@ -244,6 +258,7 @@ class HouseholdLoginBridge {
           await repo.householdLoginReseal(mine.encode(), kept.encode());
         }
         await _keep(kept);
+        await onReseal?.call(mine, kept);
       }
     }
     await reconcile();

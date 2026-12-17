@@ -19,6 +19,7 @@ import '../stream/streamer.dart' show SongStreamer;
 import 'app_update.dart';
 import 'update_check.dart';
 import 'companion_client.dart';
+import 'friends_phone.dart';
 import 'household_login_bridge.dart';
 import 'companion_library.dart';
 import 'keep_here.dart';
@@ -1098,6 +1099,9 @@ class CompanionSyncManager extends ChangeNotifier {
   /// The household's logins (5.2 F11): traded keys and reconciled after
   /// each round with a Companion. Null in tests that don't need it.
   HouseholdLoginBridge? householdLogins;
+
+  /// This phone's friends (PLAN_FRIENDS F1); null when not set up.
+  PhoneFriends? friends;
 
   /// What this phone shares with a v2 Mac (health, playlists) and the
   /// playlist edits it applies from there. Null in tests that don't need it.

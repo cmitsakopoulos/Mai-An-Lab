@@ -28,7 +28,13 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   household. When a device leaves, the Companion suggests a new friend
   key and friends move to it. The friend endpoint runs only while you
   have friends or an invite is showing. The household server joins the
-  roster but never signs it or adds friends. The phone page follows.
+  roster but never signs it or adds friends.
+- **Friends on the phone (F1).** Settings → Friends on Android does the
+  same: name the household, show an invite as a QR code or link, scan a
+  friend's QR code or paste their link, answer requests, rename, set what
+  each friend sees, remove, and turn Hide our address on or off. The
+  phone's friend key is sealed on the phone. Friends never wake the
+  phone; it answers only while the app runs.
 
 ### Security
 

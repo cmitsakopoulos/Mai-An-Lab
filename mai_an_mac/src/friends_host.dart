@@ -186,28 +186,3 @@ class _Port implements FriendEndpointPort {
   @override
   Future<void> stop() => _ep.stop();
 }
-
-/// The invite as JSON for the page: the link and its QR code.
-Map<String, Object?> friendInviteJson(String link, P2pLib? lib) {
-  String? svg;
-  try {
-    svg = lib?.qrSvg(link);
-  } catch (_) {}
-  return {'link': link, 'svg': ?svg};
-}
-
-/// [e] as the words the Friends card shows.
-String friendErrorText(Object e) => switch (e) {
-  FriendNameNeeded() => 'Name your household first',
-  FriendProtocolError(reason: 'not_open') =>
-    'That invite has run out or was closed. Ask for a new one.',
-  FriendProtocolError(reason: 'self') => "That's this household's own invite",
-  FriendProtocolError(reason: 'not_an_invite') =>
-    "That isn't a Mai An friend invite",
-  FriendProtocolError(reason: 'bad_roster') => "That invite couldn't be checked",
-  FriendProtocolError(:final reason) => 'Refused: $reason',
-  FriendUnreachable() =>
-    "Couldn't reach them. The device that showed the invite must be online.",
-  StateError(:final message) => message,
-  _ => '$e',
-};

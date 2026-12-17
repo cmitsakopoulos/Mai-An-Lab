@@ -17,6 +17,7 @@ import 'auth_settings.dart';
 import 'config_controller.dart';
 import 'groups.dart';
 import 'settings_kit.dart';
+import 'friends_page.dart';
 import 'settings_search.dart';
 import 'sync_hub.dart';
 import 'updates_page.dart';
@@ -150,6 +151,7 @@ class SettingsScreenState extends State<SettingsScreen> {
                     onOpen: open,
                     onOpenRow: openRow,
                     hasSync: widget.deps.sync != null,
+                    hasFriends: widget.deps.sync?.friends != null,
                     hasWorkbench: widget.deps.workbench != null,
                     updater: widget.deps.sync?.updateChecker?.app,
                     highlight: widget.highlight,
@@ -173,6 +175,10 @@ class SettingsScreenState extends State<SettingsScreen> {
           releasePath: (p) => d.player.value?.removePath(p),
         ),
         null => const Center(child: Dim('Companion & Sync is not running.')),
+      },
+      SettingsPage.friends => switch (d.sync?.friends) {
+        final f? => FriendsGroup(friends: f),
+        null => const Center(child: Dim('Friends are not running.')),
       },
       SettingsPage.storage => StorageGroup(deps: d),
       SettingsPage.account => AuthGroup(deps: d),
@@ -348,6 +354,7 @@ class _Hub extends StatelessWidget {
     required this.onOpen,
     required this.onOpenRow,
     required this.hasSync,
+    this.hasFriends = false,
     this.hasWorkbench = false,
     this.highlight,
     this.updater,
@@ -360,6 +367,7 @@ class _Hub extends StatelessWidget {
   final ValueChanged<SettingsPage> onOpen;
   final ValueChanged<SettingRow> onOpenRow;
   final bool hasSync;
+  final bool hasFriends;
   final bool hasWorkbench;
 
   /// Scrolled to and pulsed once (the header gear's entry).
@@ -379,6 +387,7 @@ class _Hub extends StatelessWidget {
       SettingsPage.storage => palette.playlist,
       SettingsPage.metadata => palette.track,
       SettingsPage.companion => palette.decor(const Color(0xFF64D2FF)),
+      SettingsPage.friends => palette.decor(const Color(0xFFFF9F0A)),
       SettingsPage.account => palette.warning,
       SettingsPage.assistant => Theme.of(context).colorScheme.primary,
       SettingsPage.permissions => palette.success,
@@ -399,6 +408,7 @@ class _Hub extends StatelessWidget {
 
   bool _has(SettingsPage p) =>
       (hasSync || p != SettingsPage.companion) &&
+      (hasFriends || p != SettingsPage.friends) &&
       (hasWorkbench || p != SettingsPage.metadata) &&
       (updater != null || p != SettingsPage.updates);
 
@@ -461,6 +471,7 @@ class _Hub extends StatelessWidget {
           _entry(SettingsPage.storage),
           if (hasWorkbench) _entry(SettingsPage.metadata),
           if (hasSync) _entry(SettingsPage.companion),
+          if (hasFriends) _entry(SettingsPage.friends),
         ]),
         _group(context, 'Services & AI', [
           _entry(SettingsPage.account),
