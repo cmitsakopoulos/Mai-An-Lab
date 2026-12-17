@@ -21,6 +21,8 @@ import 'package:mai_an_core/friends.dart' show friendErrorText;
 import 'package:maian_native/maian_native.dart';
 
 import 'core/progress_notify.dart';
+import 'settings/friend_invite_preview.dart' show showFriendInvitePreview;
+import 'sync/friend_link_inbox.dart';
 import 'sync/friends_phone.dart' show FriendNotice, PhoneFriends;
 import 'sync/party_phone.dart' show PartyPlayerNow;
 import 'library/library_screen.dart';
@@ -219,10 +221,27 @@ class AppShellState extends State<AppShell> {
       widget.player.addListener(_watchPlayer);
       _watchPlayer();
     }
-    if (widget.onboarding case final flow?) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _onboard(flow));
+    final friends = widget.settings?.sync?.friends;
+    if (widget.onboarding != null || friends != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (widget.onboarding case final flow?) await _onboard(flow);
+        // A tapped maian://friend link (Android): its preview, once the
+        // first run is over and the library is open.
+        if (friends != null && mounted) {
+          final inbox = _friendLinks = FriendLinkInbox(
+            onLink: (link) {
+              if (mounted) {
+                unawaited(showFriendInvitePreview(context, friends, link));
+              }
+            },
+          );
+          await inbox.start(friends.whenReady());
+        }
+      });
     }
   }
+
+  FriendLinkInbox? _friendLinks;
 
   final _together = GlobalKey<TogetherScreenState>();
   StreamSubscription<NotificationAction>? _replies;
@@ -579,6 +598,7 @@ class AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    _friendLinks?.dispose();
     _dockHeight.dispose();
     widget.router?.unregister('library');
     widget.router?.unregister('soulseek');

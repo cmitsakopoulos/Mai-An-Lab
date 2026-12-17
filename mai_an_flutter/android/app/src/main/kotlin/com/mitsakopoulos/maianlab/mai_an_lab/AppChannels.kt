@@ -51,6 +51,8 @@ object AppChannels {
         TranscodeBridge.attach(messenger, app)
         DownloadVpn.attach(messenger, app)
         HapticsBridge.attach(messenger, app)
+        // Friend invitation links (maian://friend), taken by Dart.
+        FriendLinks.attach(messenger)
 
         val channel = MethodChannel(messenger, "mai_an/app")
         // Install results arrive on a receiver; Dart hears them here.

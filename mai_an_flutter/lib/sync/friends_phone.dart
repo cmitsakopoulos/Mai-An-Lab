@@ -32,9 +32,11 @@ class PhoneFriends extends ChangeNotifier {
     this.vault,
     this.relay,
     P2pLib? Function()? lib,
+    Future<void>? ready,
   }) : _pref = pref,
        _savePref = savePref,
-       _libOf = lib ?? P2pLib.platform;
+       _libOf = lib ?? P2pLib.platform,
+       _ready = ready ?? Future.value();
 
   final LibraryRepository? Function() repository;
   final HouseholdLoginBridge logins;
@@ -45,6 +47,16 @@ class PhoneFriends extends ChangeNotifier {
   /// The household's own relay, or null for n0's.
   final String? Function()? relay;
   final P2pLib? Function() _libOf;
+  final Future<void> _ready;
+
+  /// Completes once the library has opened (or failed to): an invite link
+  /// that cold-started the app waits for it, so its request never meets a
+  /// database that isn't there yet. Never throws.
+  Future<void> whenReady() => _ready.then((_) {}, onError: (_) {});
+
+  /// A friend invitation is on screen: a second link waits its turn
+  /// rather than replace it under the user's finger.
+  bool previewing = false;
 
   /// Plays song [uid] (a friend's song card), from [startMs] when given;
   /// set by the app shell, which has the player.

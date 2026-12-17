@@ -1,0 +1,239 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:mai_an_core/friends.dart';
+
+import '../core/notify.dart';
+import '../sync/friend_link_inbox.dart';
+import '../sync/friends_phone.dart';
+import '../ui/tokens.dart';
+import 'settings_kit.dart' show ModernTextField;
+import 'settings_page.dart' show Dim;
+
+/// Shows the invitation in [link] (a tapped `maian://friend` link,
+/// PLAN_FRIENDS P0) and sends a request only when the user says so:
+/// Cancel, or closing it, sends nothing. A link that arrives while one is
+/// on screen is dropped rather than swapped in under the user's finger.
+Future<void> showFriendInvitePreview(
+  BuildContext context,
+  PhoneFriends friends,
+  String link,
+) async {
+  if (friends.previewing) return;
+  friends.previewing = true;
+  try {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => FriendInvitePreview(friends: friends, link: link),
+    );
+  } finally {
+    friends.previewing = false;
+  }
+}
+
+/// The invitation: whose it is (checked offline against its signature),
+/// what being friends shares, and the name this household sends as.
+class FriendInvitePreview extends StatefulWidget {
+  const FriendInvitePreview({
+    super.key,
+    required this.friends,
+    required this.link,
+  });
+
+  final PhoneFriends friends;
+  final String link;
+
+  @override
+  State<FriendInvitePreview> createState() => _FriendInvitePreviewState();
+}
+
+class _FriendInvitePreviewState extends State<FriendInvitePreview> {
+  final _name = TextEditingController();
+  bool _checking = true;
+  bool _busy = false;
+  FriendInvite? _invite;
+  String? _ownName;
+  String? _problem;
+  String? _nameError;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_check());
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  /// Checks the link without sending anything: its shape, its roster's
+  /// signature, and whether it is this household's own or already listed.
+  Future<void> _check() async {
+    String? problem;
+    FriendInvite? invite;
+    try {
+      final link = widget.link.trim();
+      final inv = link.length > FriendLinkInbox.maxLength
+          ? null
+          : FriendInvite.parse(link);
+      if (inv == null) {
+        problem = friendErrorText(const FriendProtocolError('not_an_invite'));
+      } else if (!await inv.roster.verify()) {
+        problem = friendErrorText(const FriendProtocolError('bad_roster'));
+      } else {
+        final f = widget.friends;
+        await f.whenReady();
+        if (f.state['starting'] == true) await f.tick();
+        final s = f.state;
+        final listed = [
+          for (final x in (s['friends'] as List?) ?? const [])
+            if (x is Map) x['identity'],
+        ];
+        if (s['available'] == false) {
+          problem =
+              "Friends can't run on this phone: its link library is missing.";
+        } else if (s['identity'] == inv.roster.identity) {
+          problem = friendErrorText(const FriendProtocolError('self'));
+        } else if (listed.contains(inv.roster.identity)) {
+          problem = friendErrorText(const FriendProtocolError('duplicate'));
+        } else {
+          invite = inv;
+          _ownName = s['name'] as String?;
+        }
+      }
+    } catch (_) {
+      problem = friendErrorText(const FriendProtocolError('bad_roster'));
+    }
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _invite = invite;
+      _problem = problem;
+    });
+  }
+
+  Future<void> _send() async {
+    final invite = _invite;
+    if (_busy || invite == null) return;
+    final name = _name.text.trim();
+    if (_ownName == null && name.isEmpty) {
+      setState(() => _nameError = 'Type a name for your household');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _problem = null;
+      _nameError = null;
+    });
+    try {
+      if (_ownName == null) {
+        await widget.friends.act('name', {'name': name});
+        _ownName = name;
+      }
+      final r = await widget.friends.act('add', {'link': widget.link.trim()});
+      if (!mounted) return;
+      // Nothing ran (the library isn't open for writing): not a success.
+      if (r['added'] == null) {
+        setState(
+          () => _problem =
+              'Friends are still starting on this phone. Try again in a '
+              'moment.',
+        );
+        return;
+      }
+      Navigator.of(context).pop();
+      notify(
+        'Friends',
+        'Asked ${r['added'] ?? invite.roster.name}. Once they accept, you '
+            'become friends the next time both of your Mai Ans are open.',
+      );
+    } on FriendActionRefused catch (e) {
+      if (mounted) setState(() => _problem = e.message);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _problem =
+              "Friends couldn't send the request. Check Settings → Friends "
+              'and try again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final invite = _invite;
+    return PopScope(
+      canPop: !_busy,
+      child: AlertDialog(
+        backgroundColor: Tokens.surface,
+        title: const Text(
+          'Friend invitation',
+          style: TextStyle(color: Tokens.text),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 12,
+            children: [
+              if (_checking) const LinearProgressIndicator(),
+              if (invite != null) ...[
+                Text(
+                  '“${invite.roster.name}” wants to be friends',
+                  style: const TextStyle(
+                    color: Tokens.text,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const Dim(
+                  'The invitation is signed by that household. Check you '
+                  'know who sent you the link.',
+                  size: 13,
+                ),
+                const Dim(
+                  'Friends see song names and what you choose to share. '
+                  'Music never leaves your household, and friends never '
+                  'learn your files, logins or where your devices are.',
+                  size: 13,
+                ),
+                if (_ownName case final own?)
+                  Dim('Sending as “$own”', size: 13)
+                else
+                  ModernTextField(
+                    fieldKey: const ValueKey('friend-invite-name'),
+                    label: 'Your household',
+                    hint: 'What friends call your household',
+                    controller: _name,
+                    error: _nameError,
+                  ),
+              ],
+              if (_problem case final p?)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(p, style: const TextStyle(color: Tokens.amber)),
+                ),
+              if (_busy) const LinearProgressIndicator(),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _busy ? null : () => Navigator.of(context).pop(),
+            child: Text(invite == null && !_checking ? 'Close' : 'Cancel'),
+          ),
+          if (invite != null)
+            FilledButton(
+              onPressed: _busy ? null : _send,
+              child: const Text('Send request'),
+            ),
+        ],
+      ),
+    );
+  }
+}

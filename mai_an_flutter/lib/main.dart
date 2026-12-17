@@ -435,6 +435,8 @@ Future<void> main() async {
     savePref: syncHost.savePref,
     vault: Platform.isIOS ? const MobileSecretVault.friend() : mobileVault,
     relay: () => sync.remote?.relay,
+    // A maian://friend link that started the app waits for the library.
+    ready: loaded,
   );
   sync.friends = friends;
   // Party queue (PLAN_FRIENDS F5): guests in the room add songs here.
