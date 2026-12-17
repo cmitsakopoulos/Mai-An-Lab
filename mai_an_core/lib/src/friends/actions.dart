@@ -283,6 +283,7 @@ String friendErrorText(Object e) => switch (e) {
     'That playlist is no longer shared with you',
   FriendProtocolError(reason: 'read_only') =>
     'Only the owner can change this playlist',
+  FriendProtocolError(reason: 'duplicate') => 'Already listed in Friends.',
   FriendProtocolError(:final reason) => 'Refused: $reason',
   FriendUnreachable() =>
     "Couldn't reach them. The device that showed the invite must be online.",

@@ -517,8 +517,9 @@ class FriendService {
 
   /// Tells every friend about a new roster (best effort; a later hello
   /// carries it too).
-  Future<void> pushRoster(Roster r) async {
+  Future<void> pushRoster(Roster r, {bool acceptedOnly = false}) async {
     for (final f in store.friends) {
+      if (acceptedOnly && !f.isFriend) continue;
       try {
         await send(
           f,

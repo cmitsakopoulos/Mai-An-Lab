@@ -55,6 +55,7 @@ class FriendsRuntime {
     List<String> caps = const [],
     this.deliverEvery = const Duration(minutes: 5),
     this.log,
+    this.invitationsOnly = false,
   }) {
     service = FriendService(store, transport: _Forward(this), caps: caps);
     service.onChange = _changed;
@@ -80,6 +81,12 @@ class FriendsRuntime {
   }
 
   final FriendStore store;
+
+  /// A device that only answers invitations it was shown: it never
+  /// delivers a synced outbox or retries an acceptance in the background,
+  /// and pushes new rosters only to accepted friends. Off by default, so
+  /// the phone and the Companion keep the full runtime.
+  final bool invitationsOnly;
 
   /// This device's friend key (public): what goes on the roster.
   final String deviceKey;
@@ -188,10 +195,10 @@ class FriendsRuntime {
       listen.heartbeat();
       if (_rosterToPush && store.roster != null) {
         _rosterToPush = false;
-        await service.pushRoster(store.roster!);
+        await service.pushRoster(store.roster!, acceptedOnly: invitationsOnly);
       }
       final due = store.nowMs - _lastDeliver >= deliverEvery.inMilliseconds;
-      if (deliverNow || due) {
+      if (!invitationsOnly && (deliverNow || due)) {
         _lastDeliver = store.nowMs;
         if (await service.deliver() > 0) _changed();
         await _pushShares();
@@ -556,16 +563,64 @@ class FriendsRuntime {
     _mustSign();
     await tick();
     if (store.roster == null) throw StateError('Not ready yet');
-    final f = await service.addFromInvite(inv);
-    await tick();
-    _changed();
-    return f;
+    if (!invitationsOnly) {
+      final f = await service.addFromInvite(inv);
+      await tick();
+      _changed();
+      return f;
+    }
+    if (inv.device == null || store.friend(inv.roster.identity) != null) {
+      throw const FriendProtocolError('duplicate');
+    }
+    final own = store.roster!;
+    if (own.identity != store.identityPublic ||
+        !own.hasDevice(deviceKey) ||
+        await store.identity(householdKey()) == null ||
+        !await own.verify()) {
+      throw const FriendProtocolError('bad_roster');
+    }
+    try {
+      return await service.addFromInvite(inv);
+    } finally {
+      // A refused or unreachable first request removed the provisional
+      // record: close the endpoint again and restore its gate.
+      await tick();
+      _changed();
+    }
   }
 
   Future<void> accept(String identity) async {
     await tick();
-    await service.accept(identity);
-    await tick(deliverNow: true);
+    if (!invitationsOnly) {
+      await service.accept(identity);
+      await tick(deliverNow: true);
+      _changed();
+      return;
+    }
+    // Answer the asking household directly and report a failure, rather
+    // than queue an add-accept for background retries.
+    final f = store.friend(identity);
+    if (f == null || f.state != FriendState.pendingIn) {
+      throw const FriendProtocolError('not_asked');
+    }
+    // A friend synced in before this household's roster: nothing to send.
+    final own = store.roster;
+    if (own == null) throw StateError('Not ready yet');
+    final reply = await service.send(
+      f,
+      FriendMessage(
+        FriendType.addAccept,
+        id: store.newId(),
+        body: {'roster': own.toJson()},
+      ),
+    );
+    if (reply.type != FriendType.ok) {
+      throw const FriendProtocolError('refused');
+    }
+    final latest = store.friend(identity);
+    if (latest?.state == FriendState.pendingIn) {
+      store.putFriend(latest!.copyWith(state: FriendState.friend));
+    }
     _changed();
   }
 
