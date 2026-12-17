@@ -43,6 +43,7 @@ abstract final class FriendType {
   static const rotate = 'rotate';
   static const addRequest = 'add_request';
   static const addAccept = 'add_accept';
+  static const addCancel = 'add_cancel';
   static const ping = 'ping';
 
   // Features (each behind a capability).
@@ -60,12 +61,17 @@ abstract final class FriendType {
   static const ok = 'ok';
   static const error = 'error';
 
+  /// Handshake message types that may be delivered for non-friends and by
+  /// invitation-only devices (PLAN_FRIENDS P2 §7.4).
+  static const handshake = {addRequest, addAccept, addCancel};
+
   static const requests = {
     hello,
     roster,
     rotate,
     addRequest,
     addAccept,
+    addCancel,
     ping,
     songCard,
     shareOffer,

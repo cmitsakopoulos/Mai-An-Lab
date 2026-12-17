@@ -112,6 +112,10 @@ class FriendService {
   /// Called after something friends changed arrived (refresh the screens).
   void Function()? onChange;
 
+  /// Called when any inbound request arrives from a known friend household
+  /// (P2 §7.3: trigger immediate delivery of queued items waiting for them).
+  void Function(String identity)? onPeerHeard;
+
   void on(String type, FriendHandler h) {
     if (!FriendType.requests.contains(type) ||
         FriendType.capFor(type) == null) {
@@ -196,7 +200,9 @@ class FriendService {
       if (f == null) throw const FriendProtocolError('unknown_peer');
     }
     if (m.type == FriendType.addAccept) return _addAccept(f, m);
+    if (m.type == FriendType.addCancel) return _addCancel(f, m);
     if (!f.isFriend) throw const FriendProtocolError('not_friends');
+    onPeerHeard?.call(f.identity);
 
     f = f.copyWith(lastSeen: store.nowMs);
     switch (m.type) {
@@ -439,8 +445,19 @@ class FriendService {
       throw const FriendProtocolError('not_asked');
     }
     final updated = await _takeRoster(f, m.body['roster'], '') ?? f;
-    store.putFriend(updated.copyWith(state: FriendState.friend));
+    store.removePendingMessages(f.identity, type: FriendType.addRequest);
+    store.putFriend(updated.copyWith(state: FriendState.friend, clearAsk: true));
     onChange?.call();
+    return FriendMessage.ok();
+  }
+
+  /// Requester withdrew a pending incoming request (PLAN_FRIENDS P2 §7.1).
+  Future<FriendMessage> _addCancel(FriendRecord f, FriendMessage m) async {
+    if (f.state == FriendState.pendingIn) {
+      store.removeFriend(f.identity);
+      _log('', 'add cancelled', friend: f.identity);
+      onChange?.call();
+    }
     return FriendMessage.ok();
   }
 
@@ -594,10 +611,15 @@ class FriendService {
     return done.future;
   }
 
-  /// Adds the household in [invite]: verifies its roster, keeps it as
-  /// asked, and sends our request (dialing `d` first, then racing the rest
-  /// of the signed roster so an always-on Companion can answer). Returns
-  /// the pending (or mutually accepted) friend.
+  /// Adds the household in [invite]: verifies its roster, handles mutual-link
+  /// rendezvous when they already asked us (`pendingIn` → immediate accept),
+  /// otherwise stores `pendingOut` + durable `add_request` outbox entry and
+  /// tries immediate race delivery.
+  ///
+  /// On transient unreachable / `unknown_token` / `busy`, `pendingOut` and the
+  /// outbox entry are KEPT (PLAN_FRIENDS P2 §7.3) so any household device
+  /// retries automatically. Final refusals (`revoked`, `expired`, `used`,
+  /// `not_open`, `self`, `bad_roster`) and local [FriendLinkDown] throw.
   Future<FriendRecord> addFromInvite(FriendInvite invite) async {
     final r = invite.roster;
     if (!await r.verify()) throw const FriendProtocolError('bad_roster');
@@ -607,47 +629,226 @@ class FriendService {
     final own = store.roster;
     if (own == null) throw StateError('No roster yet');
     final held = store.friend(r.identity);
+
+    // Mutual-link rendezvous: they already asked us -> promote to friend now
+    // and queue add_accept instead of duplicating an outgoing request.
+    if (held != null && held.state == FriendState.pendingIn) {
+      final newer = await Roster.accept(held.roster, r);
+      if (newer != null) store.putFriend(held.copyWith(roster: newer));
+      await accept(held.identity);
+      onChange?.call();
+      return store.friend(r.identity)!;
+    }
+    if (held != null && held.isFriend) {
+      final newer = await Roster.accept(held.roster, r);
+      if (newer != null) store.putFriend(held.copyWith(roster: newer));
+      onChange?.call();
+      return store.friend(r.identity)!;
+    }
+
+    final ask = FriendAskState(
+      inviteDevice: invite.device,
+      firstAt: held?.ask?.firstAt ?? store.nowMs,
+      lastAt: held?.ask?.lastAt,
+      tries: held?.ask?.tries ?? 0,
+      expiresAt: held?.ask?.expiresAt,
+    );
     var f =
-        held ??
+        held?.copyWith(
+          roster: (await Roster.accept(held.roster, r)) ?? held.roster,
+          ask: ask,
+        ) ??
         FriendRecord(
           identity: r.identity,
           name: r.name,
           roster: r,
           state: FriendState.pendingOut,
           addedAt: store.nowMs,
+          ask: ask,
         );
-    if (held != null && (await Roster.accept(held.roster, r)) != null) {
-      f = held.copyWith(roster: r);
-    }
     store.putFriend(f);
-    final FriendMessage reply;
+    // Replace any older waiting add_request for this household with this link.
+    store.removePendingMessages(r.identity, type: FriendType.addRequest);
+    final queued = store.queue(r.identity, FriendType.addRequest, {
+      'token': invite.token,
+      'roster': own.toJson(),
+      if (invite.device != null) 'd': invite.device,
+    });
+
+    final outcome = await _deliverOneAddRequest(f, queued, interactive: true);
+    if (outcome.linkDown case final FriendLinkDown down) {
+      if (held == null) {
+        store.removeFriend(r.identity);
+      } else {
+        store.deleteMessage(queued);
+      }
+      throw FriendUnreachable(r.identity, down);
+    }
+    if (outcome.finalRefusal case final String reason) {
+      if (held == null) {
+        store.removeFriend(r.identity);
+      } else {
+        store.markRefused(queued, reason);
+      }
+      throw FriendProtocolError(reason);
+    }
+    onChange?.call();
+    return store.friend(r.identity)!;
+  }
+
+  /// Withdraws an outgoing pending request: drops queued `add_request`, sends
+  /// best-effort `add_cancel` to the peer, and deletes the local pending record.
+  Future<void> cancelRequest(String identity) async {
+    final f = store.friend(identity);
+    if (f == null || f.state != FriendState.pendingOut) return;
+    store.removePendingMessages(identity, type: FriendType.addRequest);
+    if (f.ask?.delivered == true || f.ask == null) {
+      try {
+        await send(
+          f,
+          FriendMessage(FriendType.addCancel, id: store.newId()),
+          prefer: f.ask?.inviteDevice,
+          race: true,
+        );
+      } catch (_) {
+        // Best-effort: local cancellation still completes immediately.
+      }
+    }
+    store.removeFriend(identity);
+    onChange?.call();
+  }
+
+  /// Marks any expired undelivered `pendingOut` requests as failed(expired)
+  /// so they stop retrying after their invite expiry or 30-day default.
+  bool expirePendingAdds() {
+    var changed = false;
+    final now = store.nowMs;
+    for (final f in store.friends) {
+      if (f.state != FriendState.pendingOut) continue;
+      final ask = f.ask;
+      if (ask == null || ask.failed != null) continue;
+      if (!ask.isExpired(now)) continue;
+      for (final m in store.messages(friend: f.identity, outgoing: true)) {
+        if (m.waiting && m.type == FriendType.addRequest) {
+          store.markRefused(m, 'expired');
+        }
+      }
+      store.putFriend(f.copyWith(ask: ask.copyWith(failed: 'expired')));
+      changed = true;
+    }
+    return changed;
+  }
+
+  static const _finalAddRequestRefusals = {
+    'expired',
+    'revoked',
+    'used',
+    'not_open',
+    'self',
+    'bad_roster',
+  };
+
+  Future<({bool delivered, String? finalRefusal, FriendLinkDown? linkDown})>
+  _deliverOneAddRequest(
+    FriendRecord f,
+    FriendMessageRecord m, {
+    bool interactive = false,
+  }) async {
+    final token = m.body['token'];
+    final prefer = m.body['d'] is String
+        ? m.body['d'] as String
+        : f.ask?.inviteDevice;
+    final own = store.roster;
+    if (token is! String || own == null) {
+      return (delivered: false, finalRefusal: null, linkDown: null);
+    }
+    final ask =
+        f.ask ??
+        FriendAskState(inviteDevice: prefer, firstAt: m.at, tries: m.tries);
     try {
-      reply = await send(
+      final reply = await send(
         f,
         FriendMessage(
           FriendType.addRequest,
-          id: store.newId(),
-          body: {'token': invite.token, 'roster': own.toJson()},
+          id: m.id,
+          body: {'token': token, 'roster': own.toJson()},
         ),
-        prefer: invite.device,
+        prefer: prefer,
         race: true,
       );
-    } catch (_) {
-      if (held == null) store.removeFriend(r.identity);
-      rethrow;
+      if (reply.type == FriendType.ok) {
+        store.markDelivered(m);
+        final latest = store.friend(f.identity) ?? f;
+        var updated =
+            await _takeRoster(latest, reply.body['roster'], '') ?? latest;
+        final exp = (reply.body['exp'] as num?)?.toInt();
+        if (reply.body['mutual'] == true) {
+          updated = updated.copyWith(state: FriendState.friend, clearAsk: true);
+        } else {
+          updated = updated.copyWith(
+            ask: ask.copyWith(
+              lastAt: store.nowMs,
+              tries: ask.tries + 1,
+              clearLastError: true,
+              expiresAt: exp ?? ask.expiresAt,
+              delivered: true,
+            ),
+          );
+        }
+        store.putFriend(updated);
+        return (delivered: true, finalRefusal: null, linkDown: null);
+      }
+      final reason = '${reply.body['reason'] ?? 'refused'}';
+      if (_finalAddRequestRefusals.contains(reason)) {
+        if (!interactive) {
+          store.markRefused(m, reason);
+          final latest = store.friend(f.identity) ?? f;
+          store.putFriend(
+            latest.copyWith(
+              ask: ask.copyWith(
+                lastAt: store.nowMs,
+                tries: ask.tries + 1,
+                failed: reason,
+              ),
+            ),
+          );
+        }
+        _log('', 'refused: $reason', friend: f.identity);
+        return (delivered: false, finalRefusal: reason, linkDown: null);
+      }
+      // Retryable protocol refusal (`unknown_token`, `busy`, `rate_limited`).
+      store.markTried(m);
+      final latest = store.friend(f.identity) ?? f;
+      store.putFriend(
+        latest.copyWith(
+          ask: ask.copyWith(
+            lastAt: store.nowMs,
+            tries: ask.tries + 1,
+            lastError: reason,
+          ),
+        ),
+      );
+      _log('', 'retryable: $reason', friend: f.identity);
+      return (delivered: false, finalRefusal: null, linkDown: null);
+    } on FriendUnreachable catch (e) {
+      for (Object? c = e; c != null; c = c is FriendUnreachable ? c.cause : null) {
+        if (c is FriendLinkDown) {
+          return (delivered: false, finalRefusal: null, linkDown: c);
+        }
+      }
+      store.markTried(m);
+      final latest = store.friend(f.identity) ?? f;
+      store.putFriend(
+        latest.copyWith(
+          ask: ask.copyWith(
+            lastAt: store.nowMs,
+            tries: ask.tries + 1,
+            lastError: 'offline',
+          ),
+        ),
+      );
+      return (delivered: false, finalRefusal: null, linkDown: null);
     }
-    if (reply.type != FriendType.ok) {
-      if (held == null) store.removeFriend(r.identity);
-      throw FriendProtocolError('${reply.body['reason'] ?? 'refused'}');
-    }
-    final latest = store.friend(r.identity) ?? f;
-    var updated = await _takeRoster(latest, reply.body['roster'], '') ?? latest;
-    if (reply.body['mutual'] == true && !updated.isFriend) {
-      updated = updated.copyWith(state: FriendState.friend);
-    }
-    store.putFriend(updated);
-    onChange?.call();
-    return store.friend(r.identity)!;
   }
 
   /// Accepts a pending request, marks its source invite done (one person per
@@ -704,13 +905,20 @@ class FriendService {
 
   /// Delivers what waits in the outbox, oldest first, friend by friend.
   /// Any device of the household may run it; receivers drop repeats.
+  /// When [onlyTypes] is given, only messages whose type is in [onlyTypes]
+  /// are delivered (used by `invitationsOnly` for handshake-only delivery).
   /// Returns how many went.
-  Future<int> deliver({String? only}) async {
+  Future<int> deliver({String? only, Set<String>? onlyTypes}) async {
     var n = 0;
     final waiting =
         store
             .messages(outgoing: true)
-            .where((m) => m.waiting && (only == null || m.friend == only))
+            .where(
+              (m) =>
+                  m.waiting &&
+                  (only == null || m.friend == only) &&
+                  (onlyTypes == null || onlyTypes.contains(m.type)),
+            )
             .toList()
           ..sort((a, b) => a.at.compareTo(b.at));
     final byFriend = <String, List<FriendMessageRecord>>{};
@@ -720,17 +928,66 @@ class FriendService {
     for (final e in byFriend.entries) {
       var f = store.friend(e.key);
       if (f == null) continue;
-      final needsFriend = e.value.any((m) => m.type != FriendType.addAccept);
-      if (needsFriend && !f.isFriend) continue;
+      final handshakes = [
+        for (final m in e.value)
+          if (FriendType.handshake.contains(m.type)) m,
+      ];
+      final features = [
+        for (final m in e.value)
+          if (!FriendType.handshake.contains(m.type)) m,
+      ];
+      // Deliver handshake messages first (allowed for non-friends, race-dialed,
+      // with roster refreshed at send time).
+      for (final m in handshakes) {
+        if (m.type == FriendType.addRequest) {
+          if (f!.isFriend) {
+            store.markDelivered(m);
+            continue;
+          }
+          final r = await _deliverOneAddRequest(f, m);
+          if (r.delivered) {
+            n++;
+            f = store.friend(e.key) ?? f;
+          }
+          continue;
+        }
+        try {
+          final body = m.type == FriendType.addAccept
+              ? {
+                  ...m.body,
+                  if (store.roster case final own?) 'roster': own.toJson(),
+                }
+              : m.body;
+          final reply = await send(
+            f!,
+            FriendMessage(m.type, id: m.id, body: body),
+            race: true,
+          );
+          if (reply.type == FriendType.ok) {
+            store.markDelivered(m);
+            n++;
+          } else if (reply.body['reason'] == 'not_asked' ||
+              _final.contains(reply.body['reason'])) {
+            store.markRefused(m, '${reply.body['reason']}');
+            _log('', 'refused: ${reply.body['reason']}', friend: f.identity);
+          } else {
+            store.markTried(m);
+            _log('', 'refused: ${reply.body['reason']}', friend: f.identity);
+          }
+        } on FriendUnreachable {
+          store.markTried(m);
+        }
+      }
+      if (features.isEmpty || f == null || !f.isFriend) continue;
       try {
         // Ask again what they can do when a message needs more than they
         // said (they may have updated).
-        final missing = e.value.any((m) {
+        final missing = features.any((m) {
           final cap = FriendType.capFor(m.type);
           return cap != null && !f!.caps.contains(cap);
         });
-        if (needsFriend && (f.caps.isEmpty || missing)) f = await hello(f);
-        for (final m in e.value) {
+        if (f.caps.isEmpty || missing) f = await hello(f);
+        for (final m in features) {
           final cap = FriendType.capFor(m.type);
           if (cap != null && !f.caps.contains(cap)) continue; // they can't
           final reply = await send(
@@ -753,7 +1010,7 @@ class FriendService {
           }
         }
       } on FriendUnreachable {
-        for (final m in e.value) {
+        for (final m in features) {
           store.markTried(m);
         }
       }

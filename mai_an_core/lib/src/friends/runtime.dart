@@ -87,6 +87,9 @@ class FriendsRuntime {
   }) {
     service = FriendService(store, transport: _Forward(this), caps: caps);
     service.onChange = _changed;
+    service.onPeerHeard = (_) {
+      if (!_closed) unawaited(tick(deliverNow: true));
+    };
     cards = FriendCards(store);
     service.on(FriendType.songCard, _takeCard);
     chats = FriendChats(store);
@@ -171,10 +174,29 @@ class FriendsRuntime {
   String? _error;
   bool _rosterToPush = false;
   int _lastDeliver = 0;
+  int _lastHandshakeDeliver = 0;
   Future<void> _queue = Future.value();
   Timer? _windowEnd;
   Timer? _ticker;
   bool _closed = false;
+
+  /// Foreground retry backoff for pending handshakes (P2 §7.3):
+  /// 15 s, 30 s, 1 min, 2 min, then 5 min.
+  static const _handshakeBackoffMs = [15000, 30000, 60000, 120000, 300000];
+
+  bool _handshakeDue() {
+    final waiting = store
+        .messages(outgoing: true)
+        .where((m) => m.waiting && FriendType.handshake.contains(m.type))
+        .toList();
+    if (waiting.isEmpty) return false;
+    var minTries = waiting.first.tries;
+    for (final m in waiting) {
+      if (m.tries < minTries) minTries = m.tries;
+    }
+    final idx = minTries.clamp(0, _handshakeBackoffMs.length - 1);
+    return store.nowMs - _lastHandshakeDeliver >= _handshakeBackoffMs[idx];
+  }
 
   bool get available => start != null;
   bool get running => _endpoint?.stopped == false;
@@ -207,10 +229,12 @@ class FriendsRuntime {
 
   /// Brings everything up to date: this device on the roster, a new
   /// roster signed and pushed when it changed, the endpoint started,
-  /// stopped or re-gated, and the outbox tried when due (or [deliverNow]).
+  /// stopped or re-gated, expired pending adds cleaned up, and the outbox
+  /// tried when due (or [deliverNow], or on endpoint start).
   Future<void> tick({bool deliverNow = false}) => _serial(() async {
     if (_closed) return;
     try {
+      if (service.expirePendingAdds()) _changed();
       store.registerDevice(
         store.deviceUid,
         key: deviceKey,
@@ -220,8 +244,10 @@ class FriendsRuntime {
         onlineAt: running ? store.nowMs : null,
       );
       await _sign();
+      final wasRunning = running;
       await _applyEndpoint();
       if (_endpoint == null) return;
+      final justStarted = !wasRunning && running;
       // Record online_at once the endpoint has started on this tick too.
       store.registerDevice(
         store.deviceUid,
@@ -236,16 +262,37 @@ class FriendsRuntime {
         _rosterToPush = false;
         await service.pushRoster(store.roster!, acceptedOnly: invitationsOnly);
       }
+      final immediate = deliverNow || justStarted;
       final due = store.nowMs - _lastDeliver >= deliverEvery.inMilliseconds;
-      if (!invitationsOnly && (deliverNow || due)) {
+      final handshakeDue = _handshakeDue();
+      if (invitationsOnly) {
+        // P2 §7.4: iPhone invitationsOnly delivers handshake types ONLY
+        // (add_request, add_accept, add_cancel) — never feature traffic.
+        if (immediate || handshakeDue) {
+          _lastHandshakeDeliver = store.nowMs;
+          if (await service.deliver(onlyTypes: FriendType.handshake) > 0) {
+            _changed();
+          }
+        }
+      } else if (immediate || due) {
         _lastDeliver = store.nowMs;
+        _lastHandshakeDeliver = store.nowMs;
         if (await service.deliver() > 0) _changed();
         await _pushShares();
+      } else if (handshakeDue) {
+        _lastHandshakeDeliver = store.nowMs;
+        if (await service.deliver(onlyTypes: FriendType.handshake) > 0) {
+          _changed();
+        }
       }
     } catch (e) {
       log?.call('friends: $e');
     }
   });
+
+  /// Household catalogue sync arrived from another device (P2 §7.3): pick up
+  /// new invites/pending requests and deliver waiting items at once.
+  Future<void> syncArrived() => tick(deliverNow: true);
 
   /// The OS says the network changed: the friend endpoint re-checks its
   /// paths now, a dead one is replaced, and while [online] the outbox is
@@ -788,11 +835,16 @@ class FriendsRuntime {
     if (store.roster == null) throw StateError('Not ready yet');
     if (!invitationsOnly) {
       final f = await service.addFromInvite(inv);
+      _lastDeliver = store.nowMs;
+      _lastHandshakeDeliver = store.nowMs;
       await tick();
       _changed();
       return f;
     }
-    if (inv.device == null || store.friend(inv.roster.identity) != null) {
+    final existing = store.friend(inv.roster.identity);
+    // Mutual-link rendezvous works on invitationsOnly too: if they already
+    // asked us (`pendingIn`), let addFromInvite promote directly to friend.
+    if (existing != null && existing.state != FriendState.pendingIn) {
       throw const FriendProtocolError('duplicate');
     }
     final own = store.roster!;
@@ -803,47 +855,44 @@ class FriendsRuntime {
       throw const FriendProtocolError('bad_roster');
     }
     try {
-      return await service.addFromInvite(inv);
+      final f = await service.addFromInvite(inv);
+      _lastHandshakeDeliver = store.nowMs;
+      return f;
     } finally {
-      // A refused or unreachable first request removed the provisional
-      // record: close the endpoint again and restore its gate.
       await tick();
       _changed();
     }
   }
 
+  /// Accepts a pending request (marking any source invite done, queueing
+  /// `add_accept`, and trying immediately — async on every platform including
+  /// `invitationsOnly` so offline requesters finish automatically, P2 §7.4).
   Future<void> accept(String identity) async {
     await tick();
-    if (!invitationsOnly) {
-      await service.accept(identity);
-      await tick(deliverNow: true);
-      _changed();
-      return;
-    }
-    // Answer the asking household directly and report a failure, rather
-    // than queue an add-accept for background retries.
     final f = store.friend(identity);
     if (f == null || f.state != FriendState.pendingIn) {
-      throw const FriendProtocolError('not_asked');
+      if (invitationsOnly) throw const FriendProtocolError('not_asked');
+      return;
     }
-    // A friend synced in before this household's roster: nothing to send.
-    final own = store.roster;
-    if (own == null) throw StateError('Not ready yet');
-    final reply = await service.send(
-      f,
-      FriendMessage(
-        FriendType.addAccept,
-        id: store.newId(),
-        body: {'roster': own.toJson()},
-      ),
-    );
-    if (reply.type != FriendType.ok) {
-      throw const FriendProtocolError('refused');
+    if (invitationsOnly && store.roster == null) {
+      throw StateError('Not ready yet');
     }
-    final latest = store.friend(identity);
-    if (latest?.state == FriendState.pendingIn) {
-      store.putFriend(latest!.copyWith(state: FriendState.friend));
-    }
+    await service.accept(identity);
+    await tick(deliverNow: true);
+    _changed();
+  }
+
+  /// Withdraws an outgoing pending request (drops queued `add_request`, sends
+  /// best-effort `add_cancel`, and deletes the pending record).
+  Future<void> cancelRequest(String identity) async {
+    await service.cancelRequest(identity);
+    await tick();
+    _changed();
+  }
+
+  /// Triggers an immediate retry of waiting handshake/outbox items.
+  Future<void> retryPending([String? identity]) async {
+    await tick(deliverNow: true);
     _changed();
   }
 
@@ -975,6 +1024,13 @@ class FriendsRuntime {
               if (viaInv != null && viaInv.label.isNotEmpty)
                 'via_label': viaInv.label,
               if (viaUses > 0) 'via_uses': viaUses,
+              if (f.ask != null) 'ask': f.ask!.toJson(),
+              if (f.state == FriendState.pendingOut)
+                'pending_status': f.ask?.failed != null
+                    ? 'failed'
+                    : (f.ask?.delivered == true || f.ask == null
+                          ? 'waiting_accept'
+                          : 'waiting_peer'),
               'caps': f.caps,
               'cards':
                   f.isFriend &&

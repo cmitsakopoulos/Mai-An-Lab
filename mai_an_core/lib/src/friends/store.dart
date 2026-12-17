@@ -323,6 +323,97 @@ class FriendGrants {
   }
 }
 
+/// Default expiry for an undelivered or unanswered outgoing add request when
+/// the invite's own expiry isn't known (PLAN_FRIENDS P2 §7.1).
+const kPendingAddDefaultExpiry = Duration(days: 30);
+
+/// Requester-side delivery and retry metadata for an outgoing friend request
+/// (`pending_out`, PLAN_FRIENDS P2 §7.2). Serialized under optional `ask` on
+/// [FriendRecord]; older builds ignore it.
+class FriendAskState {
+  const FriendAskState({
+    this.inviteDevice,
+    required this.firstAt,
+    this.lastAt,
+    this.tries = 0,
+    this.lastError,
+    this.expiresAt,
+    this.failed,
+    this.delivered = false,
+  });
+
+  /// Preferred device key (`d=`) from the invite link.
+  final String? inviteDevice;
+  final int firstAt;
+  final int? lastAt;
+  final int tries;
+
+  /// Transient last delivery issue (`offline`, `unknown_token`, `busy`), or null.
+  final String? lastError;
+
+  /// Epoch ms when this pending request expires; null defaults to 30 days.
+  final int? expiresAt;
+
+  /// Final refusal reason (`expired`, `revoked`, `used`, `not_open`), if any.
+  final String? failed;
+
+  /// True once the inviter acknowledged receipt of `add_request`.
+  final bool delivered;
+
+  bool isExpired(int nowMs) {
+    final limit = expiresAt ?? (firstAt + kPendingAddDefaultExpiry.inMilliseconds);
+    return limit > 0 && nowMs >= limit;
+  }
+
+  FriendAskState copyWith({
+    String? inviteDevice,
+    int? lastAt,
+    int? tries,
+    String? lastError,
+    bool clearLastError = false,
+    int? expiresAt,
+    String? failed,
+    bool? delivered,
+  }) => FriendAskState(
+    inviteDevice: inviteDevice ?? this.inviteDevice,
+    firstAt: firstAt,
+    lastAt: lastAt ?? this.lastAt,
+    tries: tries ?? this.tries,
+    lastError: clearLastError ? null : (lastError ?? this.lastError),
+    expiresAt: expiresAt ?? this.expiresAt,
+    failed: failed ?? this.failed,
+    delivered: delivered ?? this.delivered,
+  );
+
+  Map<String, Object?> toJson() => {
+    if (inviteDevice != null && inviteDevice!.isNotEmpty)
+      'invite_d': inviteDevice,
+    'first': firstAt,
+    'last': ?lastAt,
+    if (tries > 0) 'tries': tries,
+    'last_error': ?lastError,
+    'exp': ?expiresAt,
+    'failed': ?failed,
+    if (delivered) 'delivered': true,
+  };
+
+  static FriendAskState? fromJson(Object? v) {
+    if (v is! Map) return null;
+    final first = (v['first'] as num?)?.toInt();
+    if (first == null) return null;
+    return FriendAskState(
+      inviteDevice: v['invite_d'] is String ? v['invite_d'] as String : null,
+      firstAt: first,
+      lastAt: (v['last'] as num?)?.toInt(),
+      tries: (v['tries'] as num?)?.toInt() ?? 0,
+      lastError: v['last_error'] is String ? v['last_error'] as String : null,
+      expiresAt: (v['exp'] as num?)?.toInt(),
+      failed: v['failed'] is String ? v['failed'] as String : null,
+      delivered: v['delivered'] == true,
+    );
+  }
+}
+
 /// One friend household as this household keeps it.
 class FriendRecord {
   const FriendRecord({
@@ -335,6 +426,7 @@ class FriendRecord {
     this.caps = const [],
     this.lastSeen,
     this.via,
+    this.ask,
   });
 
   final String identity;
@@ -353,6 +445,9 @@ class FriendRecord {
   /// Which household invite id created this incoming request, if any (P1).
   final String? via;
 
+  /// Requester-side delivery/retry metadata for `pendingOut` (P2).
+  final FriendAskState? ask;
+
   bool get isFriend => state == FriendState.friend;
 
   FriendRecord copyWith({
@@ -364,6 +459,8 @@ class FriendRecord {
     int? lastSeen,
     String? identity,
     String? via,
+    FriendAskState? ask,
+    bool clearAsk = false,
   }) => FriendRecord(
     identity: identity ?? this.identity,
     name: name ?? this.name,
@@ -374,6 +471,7 @@ class FriendRecord {
     caps: caps ?? this.caps,
     lastSeen: lastSeen ?? this.lastSeen,
     via: via ?? this.via,
+    ask: clearAsk ? null : (ask ?? this.ask),
   );
 
   Map<String, Object?> toJson() => {
@@ -385,6 +483,7 @@ class FriendRecord {
     if (caps.isNotEmpty) 'caps': caps,
     if (lastSeen != null) 'last_seen': lastSeen,
     if (via != null && via!.isNotEmpty) 'via': via,
+    if (ask != null) 'ask': ask!.toJson(),
   };
 
   static FriendRecord? fromJson(String identity, Map<String, Object?> m) {
@@ -406,6 +505,7 @@ class FriendRecord {
       via: m['via'] is String && (m['via'] as String).isNotEmpty
           ? m['via'] as String
           : null,
+      ask: FriendAskState.fromJson(m['ask']),
     );
   }
 }
@@ -933,6 +1033,15 @@ class FriendStore {
 
   void deleteMessage(FriendMessageRecord m) =>
       cells.write(FriendEntity.message, m.key, null);
+
+  /// Removes waiting outgoing messages for [friend] (optionally matching [type]).
+  void removePendingMessages(String friend, {String? type}) {
+    for (final m in messages(friend: friend, outgoing: true)) {
+      if (m.waiting && (type == null || m.type == type)) {
+        cells.write(FriendEntity.message, m.key, null);
+      }
+    }
+  }
 
   // ── Shares ──
 

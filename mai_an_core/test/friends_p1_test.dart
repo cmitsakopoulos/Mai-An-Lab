@@ -309,22 +309,20 @@ void main() {
       expect(other.invite.id, isNot(created.invite.id));
       net.up.remove(chrisPhone.rt.deviceKey);
 
-      // Companion doesn't have the invite cell yet -> unknown_token (retryable).
-      await expectLater(
-        raulPhone.rt.add(created.link),
-        throwsA(
-          isA<FriendProtocolError>().having(
-            (e) => e.reason,
-            'reason',
-            'unknown_token',
-          ),
-        ),
-      );
+      // Companion doesn't have the invite cell yet -> unknown_token (retryable:
+      // saved as pendingOut in the P2 outbox with lastError == 'unknown_token').
+      final pending = await raulPhone.rt.add(created.link);
+      expect(pending.state, FriendState.pendingOut);
+      expect(pending.ask?.delivered, isFalse);
+      expect(pending.ask?.lastError, 'unknown_token');
 
-      // After household sync, Companion verifies and accepts the same link.
+      // After household sync, Companion verifies and accepts the queued retry.
       await chris.syncAll();
-      final added = await raulPhone.rt.add(created.link);
-      expect(added.state, FriendState.pendingOut);
+      await raulPhone.rt.retryPending();
+      expect(
+        raulPhone.store.friend(chrisMac.store.identityPublic!)!.ask?.delivered,
+        isTrue,
+      );
       expect(
         chrisMac.store.friend(raulPhone.store.identityPublic!)!.state,
         FriendState.pendingIn,

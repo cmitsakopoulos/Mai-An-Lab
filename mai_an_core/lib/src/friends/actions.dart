@@ -113,9 +113,21 @@ Future<Map<String, Object?>> friendAction(
           throw const FriendActionRefused('Paste an invite link', 400);
         }
         final f = await rt.add(link.trim());
-        return {'added': f.name};
+        return {
+          'added': f.name,
+          'delivered': f.isFriend || f.ask?.delivered == true,
+          'mutual': f.isFriend,
+        };
       case 'accept':
         await rt.accept(id);
+        final delivered = !rt.store
+            .messages(friend: id, outgoing: true)
+            .any((m) => m.type == FriendType.addAccept && m.waiting);
+        return {'accepted': true, 'delivered': delivered};
+      case 'cancel':
+        await rt.cancelRequest(id);
+      case 'retry':
+        await rt.retryPending(id.isEmpty ? null : id);
       case 'decline':
         await rt.decline(id);
       case 'remove':

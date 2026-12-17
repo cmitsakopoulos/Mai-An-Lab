@@ -1719,12 +1719,16 @@ void main() {
 
       final link = await bp.rt.invite();
       await bp.rt.closeInvite();
-      await expectLater(ap.rt.add(link), throwsA(isA<FriendUnreachable>()));
-      expect(ap.store.friends, isEmpty);
-      expect(ap.store.messages(outgoing: true), isEmpty);
+      // P2 (§7.3): when the peer is unreachable (offline/closed), the request
+      // is saved as pendingOut in the handshake outbox rather than discarded.
+      final queued = await ap.rt.add(link);
+      expect(queued.state, FriendState.pendingOut);
+      expect(queued.ask?.delivered, isFalse);
+      expect(queued.ask?.lastError, 'offline');
+      expect(ap.store.messages(outgoing: true), hasLength(1));
     });
 
-    test('accepting answers directly and is never queued to retry', () async {
+    test('accepting queues add_accept in handshake-only outbox when offline (P2)', () async {
       final ap = a.add('a', invitationsOnly: true), bp = b.add('b');
       await a.settleAll();
       await b.settleAll();
@@ -1732,20 +1736,19 @@ void main() {
       final asked = ap.store.friends.single;
       expect(asked.state, FriendState.pendingIn);
 
-      // The inviter is offline: the accept fails visibly and stays pending.
+      // P2 (§7.4, F13): accepting while requester is offline succeeds locally
+      // and queues add_accept in the handshake-only outbox.
       final away = net.up.remove(bp.rt.deviceKey)!;
-      await expectLater(ap.rt.accept(asked.identity), throwsA(anything));
-      expect(ap.store.friends.single.state, FriendState.pendingIn);
-      expect(ap.store.messages(outgoing: true), isEmpty);
-      net.up[bp.rt.deviceKey] = away;
-      await ap.rt.tick(deliverNow: true);
-      expect(bp.store.friends.single.state, FriendState.pendingOut);
-
-      // An explicit second tap goes through.
       await ap.rt.accept(asked.identity);
       expect(ap.store.friends.single.state, FriendState.friend);
+      expect(
+        ap.store.messages(outgoing: true).map((m) => m.type),
+        [FriendType.addAccept],
+      );
+      // Once the requester comes back online, deliverNow completes it.
+      net.up[bp.rt.deviceKey] = away;
+      await ap.rt.tick(deliverNow: true);
       expect(bp.store.friends.single.state, FriendState.friend);
-      expect(ap.store.messages(outgoing: true), isEmpty);
       await expectLater(
         ap.rt.accept(asked.identity),
         throwsA(isA<FriendProtocolError>()),
@@ -2037,13 +2040,16 @@ void main() {
         contains("isn't a Mai An friend invite"),
       );
       // Ben's invite, then his phone goes away (Mai An closed there).
+      // P2 (§7.3): request is saved as pendingOut (delivered: false) to retry
+      // automatically instead of throwing away the invite.
       final link = await bp.rt.invite();
       net.up.remove(bp.rt.deviceKey);
-      expect(
-        await refusal(friendAction(ap.rt, 'add', {'link': link})),
-        contains("Couldn't reach them"),
-      );
-      expect(ap.store.friend(bp.store.identityPublic!), isNull);
+      final res = await friendAction(ap.rt, 'add', {'link': link});
+      expect(res['added'], 'Ben');
+      expect(res['delivered'], isFalse);
+      final saved = ap.store.friend(bp.store.identityPublic!)!;
+      expect(saved.state, FriendState.pendingOut);
+      expect(saved.ask?.lastError, 'offline');
     });
 
     test('this device\'s own link down is not blamed on them', () async {
