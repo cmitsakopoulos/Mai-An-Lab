@@ -422,7 +422,8 @@ Future<void> main() async {
     settings: settings,
     pref: syncHost.pref,
     savePref: syncHost.savePref,
-    vault: mobileVault,
+    // iOS: its own Keychain item, never the pairing identity's.
+    vault: Platform.isIOS ? const MobileSecretVault.household() : mobileVault,
   );
   sync.householdLogins = householdLogins;
   settings.addListener(() => unawaited(householdLogins.reconcile()));
@@ -432,7 +433,7 @@ Future<void> main() async {
     logins: householdLogins,
     pref: syncHost.pref,
     savePref: syncHost.savePref,
-    vault: mobileVault,
+    vault: Platform.isIOS ? const MobileSecretVault.friend() : mobileVault,
     relay: () => sync.remote?.relay,
   );
   sync.friends = friends;

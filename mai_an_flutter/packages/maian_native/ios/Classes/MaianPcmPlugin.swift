@@ -25,16 +25,30 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
     case "deviceModel":
       result(UIDevice.current.model)
       return
-    case "sealSecret", "openSecret":
+    case "sealSecret", "openSecret", "sealHousehold", "openHousehold", "sealFriend", "openFriend":
       guard let input = call.arguments as? String else {
         result(FlutterError(code: "INVALID_ARGUMENT", message: "Expected an identity string", details: nil))
         return
       }
       do {
-        if call.method == "sealSecret" {
-          result(try RemoteIdentityStore.seal(input))
+        // Separate device-only items: the pairing identity keeps
+        // iroh.identity. A household or friend handle sealed before the
+        // split is still read from iroh.identity (only when the handle
+        // matches what is stored there), but nothing new is written there.
+        let account: String
+        switch call.method {
+        case "sealHousehold", "openHousehold": account = RemoteIdentityStore.householdAccount
+        case "sealFriend", "openFriend": account = RemoteIdentityStore.friendAccount
+        default: account = RemoteIdentityStore.pairingAccount
+        }
+        if call.method.hasPrefix("seal") {
+          result(try RemoteIdentityStore.seal(input, account: account))
+        } else if let value = try RemoteIdentityStore.open(input, account: account) {
+          result(value)
+        } else if account != RemoteIdentityStore.pairingAccount {
+          result(try RemoteIdentityStore.open(input, account: RemoteIdentityStore.pairingAccount))
         } else {
-          result(try RemoteIdentityStore.open(input))
+          result(nil)
         }
       } catch {
         result(FlutterError(code: "KEYCHAIN", message: error.localizedDescription, details: nil))
