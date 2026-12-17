@@ -90,6 +90,7 @@ class FriendGrants {
     this.library = false,
     this.nowPlaying = false,
     this.listenAlong = false,
+    this.taste = false,
   });
 
   /// They may send song cards.
@@ -104,16 +105,22 @@ class FriendGrants {
   /// They may lead a listen-along here (and see the timing).
   final bool listenAlong;
 
+  /// They see your top artists and most played songs, and how your
+  /// tastes match (F6). Counts and song names only.
+  final bool taste;
+
   FriendGrants copyWith({
     bool? cards,
     bool? library,
     bool? nowPlaying,
     bool? listenAlong,
+    bool? taste,
   }) => FriendGrants(
     cards: cards ?? this.cards,
     library: library ?? this.library,
     nowPlaying: nowPlaying ?? this.nowPlaying,
     listenAlong: listenAlong ?? this.listenAlong,
+    taste: taste ?? this.taste,
   );
 
   Map<String, Object?> toJson() => {
@@ -121,6 +128,7 @@ class FriendGrants {
     'library': library,
     'now_playing': nowPlaying,
     'listen_along': listenAlong,
+    'taste': taste,
   };
 
   static FriendGrants fromJson(Object? v) {
@@ -130,6 +138,7 @@ class FriendGrants {
       library: v['library'] == true,
       nowPlaying: v['now_playing'] == true,
       listenAlong: v['listen_along'] == true,
+      taste: v['taste'] == true,
     );
   }
 }

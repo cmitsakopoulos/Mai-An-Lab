@@ -35,6 +35,7 @@ const GRANTS = [
   ['library', 'See my whole song list', 'Every song name in your library. Off, they see only playlists you share.'],
   ['now_playing', 'See what I\'m playing', 'The song playing here right now, while it plays.'],
   ['listen_along', 'Listen along', 'They play the same song on their own copy, in step with you.'],
+  ['taste', 'See my taste', 'Your top artists and most played songs of the last year, as names and counts, so you can see how your tastes match.'],
 ];
 
 /// What [f] may see, in one line.
@@ -44,6 +45,7 @@ function canSee(f) {
   if (g.library) parts.push('your whole song list'); else parts.push('only playlists you share');
   if (g.now_playing) parts.push('what you\'re playing');
   if (g.listen_along) parts.push('listening along');
+  if (g.taste) parts.push('your taste');
   if (g.cards === false) parts.push('no song cards');
   return parts.join(' · ');
 }
@@ -374,6 +376,68 @@ function ownRow(o, sheet) {
     btn('Change', async () => { await sharePlaylist(o.id, o.title); setTimeout(() => sheet.reload(), 600); }, 'ghost'));
 }
 
+/// Taste (F6): how each friend's listening matches yours, the circle's
+/// shared favourites, and a walk from a friend's most played songs.
+export async function openTaste() {
+  const sheet = openSheet({title: 'Taste', subtitle: 'From the last year of listening: names and counts only.', body: el('div', {class: 'small mute'}, 'Asking your friends…'), width: '640px'});
+  const head = t => el('div', {style: 'font-weight:600;padding:12px 0 4px'}, t);
+  sheet.reload = async refresh => {
+    let r;
+    try { r = await post('/api/friends/taste', {refresh: !!refresh}); } catch (_) { return; }
+    if (!r._ok) return;
+    const you = r.you || [], circle = r.circle || [];
+    const body = [];
+    if (circle.length) {
+      body.push(head('Your circle'), el('div', {class: 'tiny mute'}, 'Artists played across you and the friends who share their taste.'));
+      body.push(...circle.map(c => el('div', {class: 'row', style: line},
+        el('div', {class: 'grow'}, c.name), el('div', {class: 'tiny mute'}, c.people > 1 ? c.who.join(', ') : c.who[0]))));
+    }
+    for (const f of r.friends || []) body.push(...tasteFriend(f, sheet));
+    body.push(head('You'), you.length
+      ? el('div', {class: 'small'}, you.map(a => a.name).join(' · '))
+      : empty('Play some music and your top artists show here.'));
+    sheet.setBody(body);
+    sheet.setActions([btn('Ask again', () => sheet.reload(true), 'ghost'), btn('Done', () => sheet.close())]);
+  };
+  sheet.reload(false);
+}
+
+function tasteFriend(f, sheet) {
+  const out = [el('div', {style: 'font-weight:600;padding:12px 0 4px'}, f.name,
+    f.match != null ? ' ' : '', f.match != null ? badge(f.match + '% match', 'acc') : null)];
+  const say = {
+    not_shared: f.name + ' doesn\'t share their taste with you.',
+    old: f.name + '\'s Mai An is too old for Taste.',
+    offline: 'Couldn\'t reach ' + f.name + ' just now.',
+    error: 'Something went wrong asking ' + f.name + '.',
+    waiting: 'Not asked yet.',
+  }[f.state];
+  if (say && f.state !== 'ok' && f.top == null) { out.push(empty(say)); return out; }
+  if (f.state === 'offline') out.push(el('div', {class: 'tiny mute'}, 'Couldn\'t reach them just now: this is from ' + agoMs(f.at) + '.'));
+  if ((f.artists || []).length) out.push(el('div', {class: 'small'}, 'You both play: ' + f.artists.join(', ')));
+  if (f.of) out.push(el('div', {class: 'tiny mute'}, 'You have ' + f.common + ' of ' + (f.whole_list ? 'their ' + f.of + ' songs' : 'the ' + f.of + ' songs they played this year') + '.'));
+  const top = f.top || [];
+  const refs = top.filter(t => t.song_uid).map(t => 'song:' + t.song_uid);
+  if (top.length) {
+    out.push(el('div', {class: 'row', style: 'gap:8px;padding:6px 0'},
+      el('div', {class: 'grow tiny mute'}, 'Their most played'),
+      refs.length ? btn('Walk their taste', async () => {
+        const r = await post('/api/friends/taste/walk', {identity: f.identity});
+        if (!r._ok) return;
+        app.playPaths(r.songs.map(u => 'song:' + u), 0, f.name + '\'s taste');
+        sheet.close();
+      }, '', 'play') : null));
+    out.push(...top.slice(0, 10).map(t => {
+      const ref = t.song_uid ? 'song:' + t.song_uid : null;
+      return el('div', {class: 'row', style: line + (ref ? '' : ';opacity:.75')},
+        el('div', {class: 'grow'}, t.title, t.artist ? ' · ' + t.artist : '', ' ', ref ? null : badge('Not in your library', 'dev')),
+        ref ? btn('Play', () => app.playPaths([ref], 0, '“' + t.title + '”'), 'ghost', 'play')
+          : btn('Find this', () => { sheet.close(); app.searchOnline([t.artist, t.title].filter(Boolean).join(' '), 'qobuz'); }, 'ghost', 'search'));
+    }));
+  }
+  return out;
+}
+
 /// Playlists friends shared here, and this household's shared ones.
 export async function openShared() {
   let tab = 'in';
@@ -523,6 +587,9 @@ function draw() {
     friends.length ? el('div', {class: 'row', style: 'gap:8px;padding:0 0 8px'},
       el('div', {class: 'grow small'}, 'Shared playlists', info.shared_new ? ' ' : '', info.shared_new ? badge(info.shared_new + ' new', 'acc') : null),
       btn('Open', () => openShared(), 'ghost')) : null,
+    friends.length ? el('div', {class: 'row', style: 'gap:8px;padding:0 0 8px'},
+      el('div', {class: 'grow small'}, 'Taste'),
+      btn('Open', () => openTaste(), 'ghost')) : null,
     rows.length ? rows.map(friendRow) : el('div', {class: 'small mute', style: 'padding:6px 0'}, 'No friends yet. Friends see song names and what you choose to share. Music never leaves your household.'),
     invite ? inviteBox() : adding ? addForm()
       : info.can_sign ? el('div', {class: 'row', style: 'gap:8px;padding:8px 0'},

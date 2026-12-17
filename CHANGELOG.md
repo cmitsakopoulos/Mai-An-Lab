@@ -71,6 +71,13 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   files or where anything is. You choose what guests may do, remove a
   guest, add an hour, or end it; the link stops working when it ends. The
   server never hosts a party.
+- **Taste (F6).** Settings → Friends → Taste, on the phone and the
+  Companion: for each friend who lets you see their taste, how well your
+  tastes match, the artists you both play, how many of their songs you
+  have, and their most played songs to play, find, or walk through, with
+  Auto-Play carrying on. The circle's shared favourites show too. Only
+  names and counts are shared, and only after you turn on "See my taste"
+  for that friend; it's off by default.
 
 ### Security
 

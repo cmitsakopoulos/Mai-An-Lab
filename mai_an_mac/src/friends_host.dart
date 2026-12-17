@@ -196,12 +196,17 @@ class FriendsHost {
       log: log,
       // The server never plays (5.0 D2): nothing to show or follow.
       caps: r == DeviceRole.server
-          ? const [FriendCap.songCard, FriendCap.sharedPlaylist]
+          ? const [
+              FriendCap.songCard,
+              FriendCap.sharedPlaylist,
+              FriendCap.taste,
+            ]
           : const [
               FriendCap.songCard,
               FriendCap.sharedPlaylist,
               FriendCap.nowPlaying,
               FriendCap.listenAlong,
+              FriendCap.taste,
             ],
       start: lib == null
           ? null

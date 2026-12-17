@@ -9,6 +9,7 @@ import 'protocol.dart';
 import 'service.dart';
 import 'shares.dart';
 import 'store.dart';
+import 'taste.dart';
 
 /// The friend endpoint as the runtime needs it: maian_p2p's on devices
 /// (`FriendEndpoint` in friend_link.dart, wrapped in one line), a loopback
@@ -68,6 +69,8 @@ class FriendsRuntime {
           ..onNote = ((t) => onListenNote?.call(t));
     service.on(FriendType.nowPlaying, listen.takeNowPlaying);
     service.on(FriendType.listen, listen.takeListen);
+    taste = FriendTaste(store, service);
+    service.on(FriendType.taste, taste.takeTaste);
   }
 
   final FriendStore store;
@@ -94,6 +97,7 @@ class FriendsRuntime {
   late final FriendCards cards;
   late final FriendShares shares;
   late final FriendListen listen;
+  late final FriendTaste taste;
 
   /// Listening along needs the player to report now (F4).
   void Function()? onListenWake;
@@ -491,6 +495,7 @@ class FriendsRuntime {
   /// the household, and their devices are cut off.
   Future<void> remove(String identity) async {
     listen.forget(identity);
+    taste.forget(identity);
     store.removeFriend(identity);
     await tick();
     _changed();

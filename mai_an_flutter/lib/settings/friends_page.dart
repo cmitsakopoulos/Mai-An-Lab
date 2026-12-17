@@ -9,6 +9,7 @@ import '../library/library_dialogs.dart' show confirmDelete;
 import '../sync/friends_phone.dart';
 import 'friend_cards_ui.dart';
 import 'friend_playlists_ui.dart';
+import 'friend_taste_ui.dart';
 import '../sync/qr_scan_page.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
@@ -126,6 +127,12 @@ class _FriendsGroupState extends State<FriendsGroup> {
                   final n => '$n new or changed',
                 },
                 onTap: () => showSharedPlaylists(context, f),
+              ),
+              SettingsTile.nav(
+                leading: const SettingsIcon(Icons.insights_rounded),
+                title: 'Taste',
+                subtitle: 'How your tastes match, and what your circle plays',
+                onTap: () => showFriendTaste(context, f),
               ),
             ],
           ),
@@ -302,6 +309,7 @@ class _FriendsGroupState extends State<FriendsGroup> {
           : 'only playlists you share',
       if (g['now_playing'] == true) "what you're playing",
       if (g['listen_along'] == true) 'listening along',
+      if (g['taste'] == true) 'your taste',
       if (g['cards'] == false) 'no song cards',
     ].join(' · ');
   }
@@ -643,6 +651,12 @@ class _FriendSheetState extends State<_FriendSheet> {
       'listen_along',
       'Listen along',
       'They play the same song on their own copy, in step with you.',
+    ),
+    (
+      'taste',
+      'See my taste',
+      'Your top artists and most played songs of the last year, as names '
+          'and counts, so you can see how your tastes match.',
     ),
   ];
 

@@ -1214,4 +1214,134 @@ void main() {
       );
     });
   });
+
+  group('taste (F6)', () {
+    const caps = [FriendCap.songCard, FriendCap.taste];
+
+    Future<(RtDev, RtDev)> friends({
+      bool grant = true,
+      bool library = false,
+    }) async {
+      b.now = a.now;
+      final ap = a.add('a', caps: caps);
+      final bp = b.add('b', caps: caps);
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      if (grant) {
+        ap.rt.setGrants(
+          ap.store.friends.single.identity,
+          FriendGrants(taste: true, library: library),
+        );
+      }
+      return (ap, bp);
+    }
+
+    /// [d] has [title] by [artist], played [n] times.
+    void played(RtDev d, String title, String artist, int n) {
+      final id = d.dev.addSong('/${d.dev.cat.hashCode}/$title.flac', {
+        'title': title,
+        'artist': artist,
+      });
+      for (var i = 0; i < n; i++) {
+        d.dev.cat.recordPlay(
+          id,
+          at: a.now / 1000 - 3600 - i,
+          event: 'completed',
+        );
+      }
+    }
+
+    test('overlap, circle and a walk, from counts and names only', () async {
+      final (ap, bp) = await friends();
+      played(ap, 'Glass', 'Nia', 9);
+      played(ap, 'Stone', 'Nia', 4);
+      played(ap, 'River', 'Odo', 3);
+      played(ap, 'Quiet', 'Pell', 0);
+      played(bp, 'Glass', 'Nia', 2);
+      played(bp, 'River', 'Odo', 5);
+      played(bp, 'Moss', 'Quin', 7);
+      // A year-old play doesn't count.
+      final old = ap.dev.addSong('/a/old.flac', {
+        'title': 'Old',
+        'artist': 'Zed',
+      });
+      ap.dev.cat.recordPlay(
+        old,
+        at: a.now / 1000 - 400 * 86400,
+        event: 'completed',
+      );
+
+      final v = await friendAction(bp.rt, 'taste', const {});
+      final f = (v['friends']! as List).single as Map;
+      expect(f['name'], 'Ana');
+      expect(f['state'], 'ok');
+      expect(f['match'], inInclusiveRange(1, 99));
+      expect(f['artists'], ['Odo', 'Nia']); // by the smaller share
+      // Without the whole-list grant only played songs count: 3 of them,
+      // and Ben has 2.
+      expect(f['of'], 3);
+      expect(f['common'], 2);
+      expect(f['whole_list'], false);
+      final top = (f['top']! as List).cast<Map>();
+      expect(top.map((t) => t['title']), ['Glass', 'Stone', 'River']);
+      expect(top.map((t) => t['where']), ['here', 'none', 'here']);
+      expect(v['circle'], isNotEmpty);
+      expect(((v['circle']! as List).first as Map)['people'], 2);
+      // Nothing about files crossed.
+      expect('$v', isNot(contains('.flac')));
+
+      final walk = await friendAction(bp.rt, 'taste/walk', {
+        'identity': bp.store.friends.single.identity,
+      });
+      expect((walk['songs']! as List), hasLength(2));
+
+      // The whole list: Quiet (never played) counts too.
+      ap.rt.setGrants(
+        ap.store.friends.single.identity,
+        const FriendGrants(taste: true, library: true),
+      );
+      final w = await friendAction(bp.rt, 'taste', const {'refresh': true});
+      final g = (w['friends']! as List).single as Map;
+      expect(g['of'], 5);
+      expect(g['songs'], 5);
+      expect(g['whole_list'], true);
+    });
+
+    test('without the grant they get nothing', () async {
+      final (ap, bp) = await friends(grant: false);
+      played(ap, 'Glass', 'Nia', 3);
+      final v = await friendAction(bp.rt, 'taste', const {});
+      final f = (v['friends']! as List).single as Map;
+      expect(f['state'], 'not_shared');
+      expect(f.containsKey('top'), false);
+      await expectLater(
+        friendAction(bp.rt, 'taste/walk', {
+          'identity': bp.store.friends.single.identity,
+        }),
+        throwsA(isA<FriendActionRefused>()),
+      );
+    });
+
+    test('a summary parses strictly and stays small', () {
+      expect(TasteSummary.fromJson('x'), isNull);
+      final s = TasteSummary.fromJson({
+        'artists': [
+          {'name': 'A', 'plays': 3},
+          {'name': 7},
+          {'name': '', 'plays': 1},
+        ],
+        'keys': ['short', 'AAAAAAAAAAA', 'BBBBBBBBBBB/'],
+        'top': [
+          {'title': 'T', 'artist': 'A', 'plays': -4},
+        ],
+      })!;
+      expect(s.artists.map((x) => x.name), ['A']);
+      expect(s.keys, {'AAAAAAAAAAA'});
+      expect(s.top.single.plays, 0);
+      expect(tasteKey('a\u0000b'), hasLength(11));
+    });
+  });
 }

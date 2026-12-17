@@ -396,6 +396,7 @@ Future<Map<String, Object?>> _run(
         FriendCap.sharedPlaylist,
         FriendCap.nowPlaying,
         FriendCap.listenAlong,
+        FriendCap.taste,
       ],
       householdKey: () => made.key,
       relay: () => made.relay,

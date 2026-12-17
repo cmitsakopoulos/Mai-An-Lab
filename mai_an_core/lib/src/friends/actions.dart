@@ -80,6 +80,7 @@ Future<Map<String, Object?>> friendAction(
             library: pick('library', g.library),
             nowPlaying: pick('now_playing', g.nowPlaying),
             listenAlong: pick('listen_along', g.listenAlong),
+            taste: pick('taste', g.taste),
           ),
         );
       case 'relay_only':
@@ -183,6 +184,11 @@ Future<Map<String, Object?>> friendAction(
         await rt.listen.stopLeading();
       case 'listen/handover':
         await rt.listen.handOver('${body['device'] ?? ''}');
+      case 'taste':
+        await rt.taste.fetch(refresh: body['refresh'] == true);
+        return rt.taste.view();
+      case 'taste/walk':
+        return {'songs': rt.taste.walk(id)};
       default:
         throw const FriendActionRefused('Unknown action', 404);
     }
