@@ -13,8 +13,9 @@
 //!                                               // {"events", "next", "missed"?, "stopped"?}
 //! int32_t maian_p2p_network_change(int64_t handle); // 0, -1 unknown
 //! int32_t maian_p2p_stop(int64_t handle);       // 0, -1 for an unknown handle
-//! int32_t maian_p2p_stop_all(void);             // how many were running
-//!                                               // (both -2 if they failed)
+//! int32_t maian_p2p_stop_all(void);             // how many tunnels were running
+//!                                               // (both -2 if they failed);
+//!                                               // friend endpoints keep running
 //! char* maian_p2p_qr_svg(const char* text);     // {"svg"} | {"error"}
 //! char* maian_p2p_qr_scan(const uint8_t* luma, int32_t w, int32_t h, int32_t stride);
 //!                                               // {"text"} | {}
@@ -394,17 +395,18 @@ pub extern "C" fn maian_p2p_stop(handle: i64) -> i32 {
 /// (and this library) lives on, and a tunnel left behind by the old one
 /// would hold the same key and fight the new one at the relay. -2 if
 /// stopping failed.
+///
+/// Tunnels only: the remote link sweeps when it first starts, which can be
+/// long after this engine's friend endpoint came up (falling back from the
+/// LAN, pairing), and stopping that would leave Friends holding a dead
+/// handle. A friend endpoint is stopped by its own `maian_friends_stop`.
 #[unsafe(no_mangle)]
 pub extern "C" fn maian_p2p_stop_all() -> i32 {
     guard_i32(-2, || {
         let all: Vec<Tunnel> = tunnels().drain().map(|(_, t)| t).collect();
-        let fs: Vec<_> = friend_map().drain().map(|(_, f)| f).collect();
-        let n = (all.len() + fs.len()) as i32;
+        let n = all.len() as i32;
         for t in all {
             runtime().block_on(t.stop());
-        }
-        for f in fs {
-            stop_friend(f);
         }
         n
     })
@@ -585,5 +587,62 @@ fn stop_friend(f: Arc<friends::Friends>) {
 pub unsafe extern "C" fn maian_p2p_free(s: *mut c_char) {
     if !s.is_null() {
         drop(unsafe { CString::from_raw(s) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reads and frees a string this library returned.
+    fn call(p: *mut c_char) -> Value {
+        let s = unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
+        unsafe { maian_p2p_free(p) };
+        serde_json::from_str(&s).unwrap()
+    }
+
+    fn with(v: Value, f: impl FnOnce(*const c_char) -> *mut c_char) -> Value {
+        let c = CString::new(v.to_string()).unwrap();
+        call(f(c.as_ptr()))
+    }
+
+    // A relay nobody runs: nothing here needs the network.
+    const RELAY: &str = "http://127.0.0.1:9";
+
+    #[test]
+    fn sweeping_tunnels_leaves_friend_endpoints_running() {
+        let fk = call(maian_p2p_keygen());
+        let started = with(
+            json!({ "secret": fk["secret"], "allow": [], "open": true, "relay": RELAY, "relay_only": false }),
+            |c| unsafe { maian_friends_start(c) },
+        );
+        let h = started["handle"].as_i64().unwrap_or_else(|| panic!("friends start: {started}"));
+
+        let tk = call(maian_p2p_keygen());
+        let tunnel = with(
+            json!({ "secret": tk["secret"], "serve": "127.0.0.1:9", "allow": [], "relay": RELAY }),
+            |c| unsafe { maian_p2p_start(c) },
+        );
+        let t = tunnel["handle"].as_i64().unwrap_or_else(|| panic!("tunnel start: {tunnel}"));
+
+        // What RemoteLink._start does once per engine.
+        assert!(maian_p2p_stop_all() >= 1);
+        assert_eq!(maian_p2p_stop(t), -1, "the tunnel was swept");
+
+        // The friend endpoint is still there and still serving.
+        assert!(call(maian_friends_status(h)).get("error").is_none());
+        assert_ne!(call(maian_friends_next(h, 0))["stopped"], true);
+        let set = with(json!({ "allow": [], "open": false }), |c| unsafe { maian_friends_set(h, c) });
+        assert_eq!(set["ok"], true, "{set}");
+        assert_eq!(maian_friends_network_change(h), 0);
+
+        // Until stopped on purpose; then its handle is unknown.
+        assert_eq!(maian_friends_stop(h), 0);
+        let next = call(maian_friends_next(h, 0));
+        assert_eq!(next["stopped"], true);
+        assert_eq!(next["error"], "unknown handle");
+        let set = with(json!({ "allow": [], "open": false }), |c| unsafe { maian_friends_set(h, c) });
+        assert_eq!(set["error"], "unknown handle");
+        assert_eq!(maian_friends_network_change(h), -1);
     }
 }
