@@ -33,6 +33,14 @@ abstract final class FriendEntity {
   /// key `<playlist uid>|<friend identity>`: a playlist shared with a friend.
   static const share = 'friend_share';
 
+  /// key `<friend identity>|<their playlist uid>`: a playlist a friend
+  /// shared with this household (F3), kept as they last sent it.
+  static const copy = 'friend_copy';
+
+  /// key = friend identity: what they last said is playing (F4), with the
+  /// device to listen along with and when it came (this household's clock).
+  static const now = 'friend_now';
+
   /// key `self`: household-wide friend settings (Relay only).
   static const settings = 'friend_settings';
 
@@ -43,6 +51,8 @@ abstract final class FriendEntity {
     friend,
     message,
     share,
+    copy,
+    now,
     settings,
   ];
 }
@@ -80,6 +90,7 @@ class FriendGrants {
     this.library = false,
     this.nowPlaying = false,
     this.listenAlong = false,
+    this.taste = false,
   });
 
   /// They may send song cards.
@@ -94,16 +105,22 @@ class FriendGrants {
   /// They may lead a listen-along here (and see the timing).
   final bool listenAlong;
 
+  /// They see your top artists and most played songs, and how your
+  /// tastes match (F6). Counts and song names only.
+  final bool taste;
+
   FriendGrants copyWith({
     bool? cards,
     bool? library,
     bool? nowPlaying,
     bool? listenAlong,
+    bool? taste,
   }) => FriendGrants(
     cards: cards ?? this.cards,
     library: library ?? this.library,
     nowPlaying: nowPlaying ?? this.nowPlaying,
     listenAlong: listenAlong ?? this.listenAlong,
+    taste: taste ?? this.taste,
   );
 
   Map<String, Object?> toJson() => {
@@ -111,6 +128,7 @@ class FriendGrants {
     'library': library,
     'now_playing': nowPlaying,
     'listen_along': listenAlong,
+    'taste': taste,
   };
 
   static FriendGrants fromJson(Object? v) {
@@ -120,6 +138,7 @@ class FriendGrants {
       library: v['library'] == true,
       nowPlaying: v['now_playing'] == true,
       listenAlong: v['listen_along'] == true,
+      taste: v['taste'] == true,
     );
   }
 }
@@ -214,6 +233,7 @@ class FriendMessageRecord {
     this.deliveredAt,
     this.read = false,
     this.tries = 0,
+    this.refused,
   });
 
   /// Its cell key.
@@ -230,7 +250,13 @@ class FriendMessageRecord {
   final bool read;
   final int tries;
 
+  /// Why the friend turned it down for good (it is no longer tried).
+  final String? refused;
+
   bool get delivered => deliveredAt != null;
+
+  /// Still to go: not delivered and not turned down.
+  bool get waiting => deliveredAt == null && refused == null;
 
   Map<String, Object?> toJson() => {
     'friend': friend,
@@ -242,6 +268,7 @@ class FriendMessageRecord {
     if (deliveredAt != null) 'delivered_at': deliveredAt,
     if (read) 'read': true,
     if (tries > 0) 'tries': tries,
+    'refused': ?refused,
   };
 
   static FriendMessageRecord? fromJson(String key, Map<String, Object?> m) {
@@ -261,6 +288,7 @@ class FriendMessageRecord {
       deliveredAt: (m['delivered_at'] as num?)?.toInt(),
       read: m['read'] == true,
       tries: (m['tries'] as num?)?.toInt() ?? 0,
+      refused: m['refused'] is String ? m['refused'] as String : null,
     );
   }
 }
@@ -523,6 +551,18 @@ class FriendStore {
     for (final s in shares(friend: identity)) {
       cells.write(FriendEntity.share, '${s.playlist}|${s.friend}', null);
     }
+    cells.write(FriendEntity.now, identity, null);
+    // What they shared stays, No longer shared (Q12).
+    for (final e
+        in cells.all(FriendEntity.copy, prefix: '$identity|').entries) {
+      cells.write(
+        FriendEntity.copy,
+        e.key,
+        e.value['state'] == 'left'
+            ? null
+            : {...e.value, 'state': 'ended', 'editable': false},
+      );
+    }
   }
 
   /// The device keys the friend endpoint lets in: every device of every
@@ -556,7 +596,7 @@ class FriendStore {
     final pending = messages(
       friend: friend,
       outgoing: true,
-    ).where((m) => !m.delivered).length;
+    ).where((m) => m.waiting).length;
     if (pending >= kFriendOutboxCap) {
       throw StateError('Too many messages waiting for this friend');
     }
@@ -578,6 +618,13 @@ class FriendStore {
     FriendEntity.message,
     m.key,
     {...m.toJson(), 'delivered_at': nowMs},
+  );
+
+  /// The friend said no for good ([reason]): it stops being tried.
+  void markRefused(FriendMessageRecord m, String reason) => cells.write(
+    FriendEntity.message,
+    m.key,
+    {...m.toJson(), 'refused': reason},
   );
 
   void markTried(FriendMessageRecord m) => cells.write(

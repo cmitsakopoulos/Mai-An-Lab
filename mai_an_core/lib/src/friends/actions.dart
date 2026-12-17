@@ -75,6 +75,7 @@ Future<Map<String, Object?>> friendAction(
         rt.setGrants(
           id,
           FriendGrants(
+            taste: g.taste,
             cards: pick('cards', g.cards),
             library: pick('library', g.library),
             nowPlaying: pick('now_playing', g.nowPlaying),
