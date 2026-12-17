@@ -363,18 +363,7 @@ body.dragging:not([data-page=transfers]) .veil{display:grid}
 .hbar .n{text-align:right;white-space:nowrap;min-width:92px;color:var(--mute);font-variant-numeric:tabular-nums}
 
 /* playlists */
-.pl{display:grid;grid-template-columns:300px 1fr;gap:16px;align-items:start}
-@media (max-width:980px){.pl{grid-template-columns:1fr}}
-.pl-list{position:sticky;top:20px;max-height:calc(100vh - 140px);display:flex;flex-direction:column;padding:12px}
-.pl-list .scroll{overflow:auto;margin:8px -4px 0;padding:0 4px}
-.pl-row{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;cursor:pointer;min-width:0}
-.pl-row:hover{background:var(--card2)}
-.pl-row.on{background:var(--card2);box-shadow:inset 0 0 0 1px var(--line2)}
-.pl-row .sw{width:12px;height:12px;border-radius:4px;flex:none;background:#ff9f0a}
-.pl-row .t{flex:1;min-width:0}
-.pl-row .t b{display:block;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pl-row .t small{font-size:11.5px;color:var(--mute)}
-.pl-row.deleting{opacity:.45;text-decoration:line-through}
+.pl{display:block}
 .pl-head{display:flex;gap:16px;align-items:center;margin-bottom:14px}
 .cover.pl-cover{width:112px;height:112px;border-radius:18px;flex:none}
 .pl-rule{margin-top:4px;display:flex;gap:6px;align-items:center}

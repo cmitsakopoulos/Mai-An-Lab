@@ -119,6 +119,9 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   it filled half the page beside a tiny cover. The icon is small again, the
   cover is larger, and walk actions (Rebuild, Size, Make plain) sit in one
   Walk menu beside Play and Shuffle.
+- Companion: an open playlist fills the page; the list of playlists beside
+  it is gone. All playlists, or the browser's or mouse's Back, returns to
+  the grid.
 - Phone: a playlist's cover tried only its first four albums for art, so it
   often fell back to the icon; it now tries a dozen and takes the first four
   with art. The fallback icon is smaller.

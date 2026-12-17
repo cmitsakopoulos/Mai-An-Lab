@@ -10,10 +10,10 @@ import {confirmAction, openSheet} from '/js/components.js';
 import {mosaic} from '/js/covers.js';
 import {sharePlaylist} from '/js/friends.js';
 
-let plSel = null, plData = null, plKey = '', plFilter = '', plSearch = '', plResults = [], plDrag = null;
+let plSel = null, plData = null, plKey = '', plSearch = '', plResults = [], plDrag = null;
 let plPicked = new Set(), plAnchor = null, plUndo = null, plSub = '';
 let plMode = 'grid', plTileQ = '', plTileSort = 'name', plGridSig = '';
-let plAddMode = '', plAddCount = 10;
+let plAddMode = '', plAddCount = 10, plFromGrid = false;
 
 const PL_SORTS = [
   {v: 'name', label: 'Name (A–Z)'},
@@ -88,6 +88,7 @@ export function renderPlaylists(s, targetId) {
   // `#library/playlists` explicitly opens the tiled playlist grid.
   if (targetId === '') {
     plMode = 'grid';
+    plFromGrid = false;
   } else if (sub && sub !== plSub && L.playlists.some(p => String(p.id) === sub)) {
     plSel = sub; plKey = ''; plPicked.clear(); plMode = 'detail';
   }
@@ -108,10 +109,6 @@ export function renderPlaylists(s, targetId) {
   if ($('plBackGrid')) $('plBackGrid').hidden = false;
   $('plMain').hidden = false;
   if (plSel == null && L.playlists.length) plSel = L.playlists[0].id;
-  const q = plFilter.toLowerCase();
-  fill('plRows', L.playlists.filter(p => !q || String(p.name).toLowerCase().includes(q)).map(p => el('div', {class: 'pl-row' + (String(p.id) === String(plSel) ? ' on' : '') + (p.deleting ? ' deleting' : ''), onclick: () => { plSel = p.id; plKey = ''; plPicked.clear(); plAnchor = null; plUndo = null; app.render(app.S); }},
-    mosaic(p.art || [], {color: p.color || '#FF9F0A', size: 34, cls: 'pl-mini', glyph: p.smart ? 'spark' : 'note'}), el('div', {class: 't'}, el('b', {}, p.name), el('small', {}, (p.smart ? (SMART[p.smart.kind] || 'Smart') + ' · ' : '') + p.count + ' track' + (p.count === 1 ? '' : 's') + (p.seconds ? ' · ' + dur(p.seconds) : ''))),
-    p.waiting ? badge(p.new ? 'New' : 'Edited', 'acc') : null)));
   if (!L.playlists.length) { fill('plDetail', empty('list', 'No playlists on the phone', 'Make one here and it appears on the phone.')); return; }
   const key = plSel + '|' + L.rev + '|' + L.at + '|' + L.pending + '|' + L.playlists.length;
   if (key !== plKey && !plDrag) {
@@ -150,11 +147,11 @@ function drawPlaylistGrid(L) {
   }
   const canPlay = app.canDo('play_paths');
   grid.replaceChildren(...list.map((p, idx) => {
+    // A history step, so the browser's or the mouse's Back returns here.
     const open = () => {
-      plSel = p.id; plKey = ''; plPicked.clear(); plAnchor = null; plUndo = null; plMode = 'detail';
-      app.sub = 'playlists/' + p.id;
-      history.replaceState(null, '', '#library/playlists/' + p.id);
-      if (app.S) renderPlaylists(app.S, String(p.id));
+      plSel = p.id; plKey = ''; plPicked.clear(); plAnchor = null; plUndo = null;
+      plFromGrid = true;
+      go('library/playlists/' + p.id);
     };
     const play = async e => {
       e.stopPropagation();
@@ -614,7 +611,6 @@ function sizeItems(p) {
 }
 
 export function initPlaylists() {
-  $('plFilter').addEventListener('input', e => { plFilter = e.target.value; if (app.S) renderPlaylists(app.S); });
   if ($('plTileQ')) $('plTileQ').addEventListener('input', e => { plTileQ = e.target.value; if (app.S) renderPlaylists(app.S); });
   if ($('plTileSort')) {
     popper($('plTileSort'), b => openPicker(b, {
@@ -624,15 +620,13 @@ export function initPlaylists() {
   }
   if ($('plBackGrid')) {
     $('plBackGrid').addEventListener('click', () => {
-      plMode = 'grid';
-      plSub = '';
-      app.sub = 'playlists';
-      history.replaceState(null, '', '#library/playlists');
-      if (app.S) renderPlaylists(app.S, '');
+      if (plFromGrid) { plFromGrid = false; history.back(); return; }
+      if (location.hash === '#library/playlists') { plMode = 'grid'; if (app.S) renderPlaylists(app.S, ''); }
+      else go('library/playlists');
     });
   }
   popper($('plNew'), b => openMenu(b, [
-    {label: 'New playlist…', icon: 'plus', run: () => newPlaylistPop(b, [], r => { plSel = r.op.id; plMode = 'detail'; plKey = ''; app.render(app.S); })},
+    {label: 'New playlist…', icon: 'plus', run: () => newPlaylistPop(b, [], r => { plSel = r.op.id; plMode = 'detail'; plKey = ''; go('library/playlists/' + r.op.id); app.render(app.S); })},
     {label: 'Smart playlist…', icon: 'spark', run: () => smartPop(b)},
     {label: 'Import M3U…', icon: 'file', run: () => importM3u()},
   ]));

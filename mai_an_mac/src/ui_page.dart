@@ -291,7 +291,6 @@ const uiHtml = r'''<!doctype html>
         <div class="lib-grid" id="plGrid"></div>
       </div>
       <div class="pl" id="plMain" hidden>
-        <div class="card pl-list"><input type="search" id="plFilter" placeholder="Filter playlists"><div class="scroll" id="plRows"></div></div>
         <div class="card" id="plDetail"></div>
       </div>
     </div>
