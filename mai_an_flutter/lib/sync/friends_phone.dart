@@ -138,6 +138,17 @@ class PhoneFriends extends ChangeNotifier {
   Future<void> networkChanged({bool online = true}) =>
       _quiet('network', {'online': online});
 
+  Future<void>? _resuming;
+
+  /// The app came on screen: the outbox goes now (an acceptance or a
+  /// request queued while the other side was away), instead of at the
+  /// next five-minute round, and a dropped endpoint is replaced. A show
+  /// while one is in flight shares it.
+  Future<void> resumed() => _resuming ??= _quiet(
+    'resumed',
+    const {},
+  ).whenComplete(() => _resuming = null);
+
   /// Runs [action] for upkeep, never throwing (nothing to show).
   Future<void> _quiet(String action, Map<String, Object?> body) async {
     try {
@@ -632,6 +643,9 @@ Future<Map<String, Object?>> _run(
   switch (action) {
     case null:
       await rt.tick();
+      return shown();
+    case 'resumed':
+      await rt.tick(deliverNow: true);
       return shown();
     case 'network':
       await rt.networkChanged(online: args['online'] != false);

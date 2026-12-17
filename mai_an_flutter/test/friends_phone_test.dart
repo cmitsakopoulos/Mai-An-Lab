@@ -188,6 +188,26 @@ void main() {
     );
 
     test(
+      'coming on screen runs one upkeep; shows meanwhile share it',
+      () async {
+        final f = make();
+        final first = f.resumed();
+        expect(identical(f.resumed(), first), isTrue);
+        await first;
+        expect(f.state['available'], isNot(false));
+        expect(f.state.containsKey('starting'), isFalse);
+        // Done: the next show runs again.
+        expect(identical(f.resumed(), first), isFalse);
+        await f.stop();
+      },
+      skip: p2pTestSkip(),
+    );
+
+    test('coming on screen without a library never throws', () async {
+      await make(lib: () => null).resumed();
+    });
+
+    test(
       'adding before this phone has the household key is a refusal',
       () async {
         // Another household shows a real invite.

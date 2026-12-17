@@ -1185,6 +1185,7 @@ class _MaiAnAppState extends State<MaiAnApp> {
           widget.player.value?.setForeground(true);
           h.inBackground = false;
           h.manager.handleAppResume();
+          unawaited(h.manager.friends?.resumed());
         }
       },
       onShow: () {
@@ -1200,6 +1201,9 @@ class _MaiAnAppState extends State<MaiAnApp> {
         if (widget.syncHost case final h?) {
           h.inBackground = false;
           h.manager.handleAppResume();
+          // Friends: what waited for this moment (an acceptance, a
+          // request) goes now, not at the next five-minute round.
+          unawaited(h.manager.friends?.resumed());
         }
       },
     );
