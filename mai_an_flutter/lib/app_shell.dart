@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 
 import 'analysis/library_analysis.dart';
 import 'assistant/assistant_controller.dart';
-import 'assistant/assistant_screen.dart';
 import 'core/haptics.dart';
 import 'core/notification_router.dart';
 import 'core/notify.dart';
@@ -17,6 +16,7 @@ import 'library/browse_controller.dart';
 import 'library/library_controller.dart';
 import 'library/grey_actions.dart' show streamGrey;
 import 'stream/stream_path.dart' show streamedSong;
+import 'together/together_screen.dart';
 import 'sync/friends_phone.dart' show PhoneFriends;
 import 'sync/party_phone.dart' show PartyPlayerNow;
 import 'library/library_screen.dart';
@@ -42,16 +42,16 @@ const _appChannel = MethodChannel('mai_an/app');
 
 /// The main.py tabs the port has. Settings is a pushed page.
 enum AppTab {
-  jarvis,
+  together,
   search,
   library;
 
   /// main.py `_build_ui`: `general.startup_page`, default Library.
-  /// When Jarvis is disabled (`appearance.show_jarvis = false`), Jarvis falls
-  /// back to Library, as in Flet.
+  /// Together (5.3) took the Jarvis tab's place: a saved 'Jarvis' start page
+  /// opens Together, where Jarvis is the pinned chat.
   static AppTab fromStartupPage(String name, {bool showJarvis = true}) =>
       switch (name) {
-        'Jarvis' => showJarvis ? jarvis : library,
+        'Together' || 'Jarvis' => together,
         'Search' => search,
         _ => library,
       };
@@ -121,22 +121,10 @@ class AppShellState extends State<AppShell> {
 
   bool get _hasJarvis => widget.showJarvis && widget.assistant != null;
 
-  AppTab _effectiveTab(AppTab requested) =>
-      requested == AppTab.jarvis && !_hasJarvis ? AppTab.library : requested;
+  AppTab _effectiveTab(AppTab requested) => requested;
 
   /// The Library's multi-select: here, because back leaves it first.
   final selection = SelectionController();
-
-  @override
-  void didUpdateWidget(AppShell oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (tab == AppTab.jarvis && !_hasJarvis) {
-      widget.assistant?.onHide();
-      dropTextFocus();
-      tab = AppTab.library;
-      _tabShown(tab);
-    }
-  }
 
   @override
   void initState() {
@@ -557,19 +545,16 @@ class AppShellState extends State<AppShell> {
   void switchTab(AppTab to) {
     final target = _effectiveTab(to);
     if (target == tab) return;
-    final from = tab;
     // The leaving tab stays mounted offstage; a search field there would
     // otherwise keep focus (and later be handed it back) with the keyboard up.
     dropTextFocus();
     setState(() => tab = target);
-    if (from == AppTab.jarvis) widget.assistant?.onHide();
     _tabShown(target);
   }
 
   /// The tab's `on_show`.
   void _tabShown(AppTab t) {
     if (t == AppTab.search) widget.landing.onShow();
-    if (t == AppTab.jarvis) widget.assistant?.onShow().ignore();
   }
 
   void _openAudioRoute(String action) {
@@ -696,14 +681,15 @@ class AppShellState extends State<AppShell> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (_hasJarvis)
-                _FadeTab(
-                  active: tab == AppTab.jarvis,
-                  child: AssistantScreen(
-                    controller: widget.assistant!,
-                    onOpenSettings: _openSettings,
-                  ),
+              _FadeTab(
+                active: tab == AppTab.together,
+                child: TogetherScreen(
+                  friends: widget.settings?.sync?.friends,
+                  sync: widget.settings?.sync,
+                  assistant: _hasJarvis ? widget.assistant : null,
+                  onOpenSettings: _openSettings,
                 ),
+              ),
               _FadeTab(
                 active: tab == AppTab.search,
                 child: Theme(
@@ -809,11 +795,7 @@ class AppShellState extends State<AppShell> {
                       ),
                       Theme(
                         data: dockTheme,
-                        child: _TabBar(
-                          tab: tab,
-                          showJarvis: _hasJarvis,
-                          onSelect: switchTab,
-                        ),
+                        child: _TabBar(tab: tab, onSelect: switchTab),
                       ),
                     ],
                   ),
@@ -902,21 +884,16 @@ class _ShellInsetsProvider extends StatelessWidget {
 
 /// The floating bottom bar: a frosted glass pill hovering over scrolling content.
 class _TabBar extends StatelessWidget {
-  const _TabBar({
-    required this.tab,
-    required this.showJarvis,
-    required this.onSelect,
-  });
+  const _TabBar({required this.tab, required this.onSelect});
 
   final AppTab tab;
-  final bool showJarvis;
   final ValueChanged<AppTab> onSelect;
 
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
     final hPad = Tokens.dockPad(context);
-    final tabs = [if (showJarvis) AppTab.jarvis, AppTab.search, AppTab.library];
+    const tabs = AppTab.values;
     return SafeArea(
       top: false,
       child: Padding(
@@ -927,12 +904,12 @@ class _TabBar extends StatelessWidget {
               Segment(
                 value: t,
                 label: switch (t) {
-                  AppTab.jarvis => 'Jarvis',
+                  AppTab.together => 'Together',
                   AppTab.search => 'Search',
                   AppTab.library => 'Library',
                 },
                 icon: switch (t) {
-                  AppTab.jarvis => Icons.auto_awesome_rounded,
+                  AppTab.together => Icons.people_alt_rounded,
                   AppTab.search => Icons.search_rounded,
                   AppTab.library => Icons.library_music_rounded,
                 },

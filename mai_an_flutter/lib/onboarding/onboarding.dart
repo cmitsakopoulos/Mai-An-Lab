@@ -24,7 +24,7 @@ const kOnboardingAccents = [
 const kOnboardingStartups = [
   ('Library', 'Library'),
   ('Search', 'Search'),
-  ('Jarvis', 'Jarvis'),
+  ('Jarvis', 'Together'),
 ];
 
 /// Opens the wizard; (startup page, saved folder) once finished.

@@ -315,7 +315,7 @@ const kSettingRows = [
   SettingRow(
     SettingsPage.appearance,
     'appearance.jarvis_tab',
-    'Enable Jarvis Tab',
+    'Show Jarvis in Together',
     ['jarvis', 'assistant', 'tab'],
   ),
   SettingRow(SettingsPage.audio, 'audio.acoustic_index', 'Acoustic Index', [

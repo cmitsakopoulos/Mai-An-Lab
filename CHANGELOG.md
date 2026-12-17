@@ -13,6 +13,20 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Added
 
+- **Together tab** (Android) in place of the Jarvis tab: chats with
+  friends, newest first with unread counts, Jarvis pinned on top (when
+  enabled), what friends are playing with Listen along, friend requests to
+  accept, shared playlists, songs you both have, presets, and the household
+  and party at a glance. Set-up stays in Settings. A saved Jarvis start page
+  opens Together.
+- **Messages between friends.** Plain text up to 2,000 characters, in one
+  thread per friend together with the songs and presets you swap. Song
+  cards say "You have this", "Probably yours" or "Not in your library"
+  (which only opens your own Search). Web links open in the browser; no
+  previews are fetched, and download links (magnet, torrent, Soulseek, ed2k)
+  stay plain text. Messages ride the same grant as songs; a friend on an
+  older Mai An gets them once they update. Read state syncs across your
+  own devices and is never sent to friends.
 - **Playlists: Add more.** The end of a playlist's page is now the one
   place to grow it: search the library, continue the walk (seed walks), or
   walk from the last song: a fresh walk from whatever is last now, so you

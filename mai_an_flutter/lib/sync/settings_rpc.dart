@@ -348,7 +348,7 @@ class RemoteSettingsService {
             'options': const [
               {'value': 'Library', 'label': 'Library'},
               {'value': 'Search', 'label': 'Search'},
-              {'value': 'Jarvis', 'label': 'Jarvis'},
+              {'value': 'Jarvis', 'label': 'Together'},
             ],
           },
           {

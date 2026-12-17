@@ -603,7 +603,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
   static const _startupIcons = {
     'Library': Icons.library_music_rounded,
     'Search': Icons.search_rounded,
-    'Jarvis': Icons.auto_awesome_rounded,
+    'Jarvis': Icons.people_alt_rounded,
   };
 
   Widget _personalize() => _slide(

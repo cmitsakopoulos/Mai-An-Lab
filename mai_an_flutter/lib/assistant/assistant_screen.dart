@@ -21,10 +21,14 @@ class AssistantScreen extends StatefulWidget {
     super.key,
     required this.controller,
     this.onOpenSettings,
+    this.leading,
   });
 
   final AssistantController controller;
   final void Function([SettingsPage?])? onOpenSettings;
+
+  /// The header's back button when Jarvis is pushed from Together.
+  final Widget? leading;
 
   @override
   State<AssistantScreen> createState() => _AssistantScreenState();
@@ -163,6 +167,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
         final msgs = c.messages;
         return PageHeader(
           title: 'Jarvis',
+          leading: widget.leading,
           actions: [
             HeaderAction(
               icon: c.ttsEnabled
