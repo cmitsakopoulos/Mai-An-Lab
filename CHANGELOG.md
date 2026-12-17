@@ -8,6 +8,224 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+Friends (5.3): households that know each other, without audio ever leaving
+the household. Plan: docs/PLAN_FRIENDS.md.
+
+### Added
+
+- **Together tab** (Android) in place of the Jarvis tab: chats with
+  friends, newest first with unread counts, Jarvis pinned on top (when
+  enabled), what friends are playing with Listen along, friend requests to
+  accept, shared playlists, songs you both have, presets, and the household
+  and party at a glance. Set-up stays in Settings. A saved Jarvis start page
+  opens Together.
+- **Messages between friends.** Plain text up to 2,000 characters, in one
+  thread per friend together with the songs and presets you swap. Song
+  cards say "You have this", "Probably yours" or "Not in your library"
+  (which only opens your own Search). Web links open in the browser; no
+  previews are fetched, and download links (magnet, torrent, Soulseek, ed2k)
+  stay plain text. Messages ride the same grant as songs; a friend on an
+  older Mai An gets them once they update. Read state syncs across your
+  own devices and is never sent to friends.
+- **Clearer matches** (Together): every song from a friend, in chats, the
+  inbox, shared playlists and taste, carries a coloured pill: You have this,
+  Probably yours, or Not in your library. A chat shows what that friend is
+  playing, with Listen along when you have the song, and the playlists they
+  share with you. **Songs you both have** in a chat: how alike your tastes
+  are, artists you both play, how many of their songs you have, and their
+  most played songs to play from your own copies. **Send a song** from the
+  chat: what's playing, or any song in your library, with the typed text as
+  its note.
+- Settings → Friends keeps set-up only (invites, who sees what, privacy,
+  household name); listening along, songs, shared playlists, taste and
+  presets moved to Together, with a link there. Friend notifications open
+  Together.
+- **Together on the Mac** (Companion): a Together page in the sidebar
+  with friends' chats (plain text and song cards, Play or Find this),
+  requests, who is playing now and Listen along, Jarvis pinned, Send a
+  song, Mute, and the ways into Songs, Shared playlists, Taste, Presets,
+  Network and Party. Its count shows unread chats and requests. Settings →
+  Friends keeps set-up and gains the household's notification switches.
+  The Companion notifies about friends only while no phone is in touch; a
+  server never does. Muted friends and kinds switched off stay quiet.
+- **Friend notifications** (Android): one card per friend on a new
+  Friends channel, with a sound. A message shows who and what, with
+  **Reply** right in the notification (kept and sent once Mai An runs, if it
+  wasn't); a song they sent says so, with **Play** when it's surely in your
+  library; a friend starting to play something you have offers **Listen
+  along** (at most once an hour each); friend requests and shared playlists
+  too. A tap opens that chat or Together; reading a chat clears its card.
+  Each kind can be turned off in Settings → Friends → Notifications, and
+  one friend muted from ⋯ in their chat; both are household settings. The
+  Together tab shows a count of unread chats and requests.
+- **Playlists: Add more.** The end of a playlist's page is now the one
+  place to grow it: search the library, continue the walk (seed walks), or
+  walk from the last song: a fresh walk from whatever is last now, so you
+  can add a song by search and steer the walk from it. 5, 10 or 25 songs at
+  a time. Works on any playlist you edit, on the phone and the Companion.
+  Extend and Add songs left the header and menus, so nothing is offered
+  twice.
+- **Playlists: a step-by-step smart playlist builder.** Pick what fills it
+  from cards with a line each, then its song (the playing one is offered) or
+  genre, then size, name and colour, with a summary; on the phone, the first
+  songs are previewed before you create it.
+- Companion: while library changes move between the phone and the Mac, in
+  either direction, the device pill beside the page title (and the phone's
+  card on Devices) shows a fuel nozzle pumping into a filling database, with
+  "Filling up this Mac · N changes" or "Filling up from this Mac · N changes".
+- **Friends groundwork (F0).** Each household gets a friend identity key,
+  kept sealed and synced like logins, and a signed list of its devices
+  that friends check every message against. A separate friend endpoint
+  with its own key speaks only `maian/friends/1`, accepts a short list of
+  message types, and limits size and rate. Friends can match a song to
+  your own library by ISRC, MusicBrainz, title and length, or fingerprint.
+  Nothing shows in the apps yet.
+- **Friends on the Companion (F1).** Settings → Friends: name your
+  household, show an invite (QR code and link, 10 minutes, sent to the
+  device that showed it), add a friend by a link, accept or decline
+  requests, rename a friend, choose what each friend can see, and remove
+  them. Hide our address (relay only) is on by default for the whole
+  household. When a device leaves, the Companion suggests a new friend
+  key and friends move to it. The friend endpoint runs only while you
+  have friends or an invite is showing. The household server joins the
+  roster but never signs it or adds friends.
+- **Friends on the phone (F1).** Settings → Friends on Android does the
+  same: name the household, show an invite as a QR code or link, scan a
+  friend's QR code or paste their link, answer requests, rename, set what
+  each friend sees, remove, and turn Hide our address on or off. The
+  phone's friend key is sealed on the phone. Friends never wake the
+  phone; it answers only while the app runs.
+- **Send a song to a friend (F2).** "Send to a friend…" in a song's menu
+  in the Library, and in Now playing (with where you are in the song), on
+  the phone and the Companion. Add a note if you like. The friend gets the
+  song's name and artist, never the music. Their inbox ("Songs from
+  friends" in Settings → Friends) plays it from their own library. If it
+  isn't there, "Find this" opens Search, and if the match is only a
+  guess, "Not this one" undoes it. A card sent while the friend is away
+  goes when any device in your household reaches them. The phone and the
+  Companion say when a new song arrives. Turn cards off for a friend in
+  what they can see.
+- **Share playlists with friends (F3).** "Share with friends…" in a
+  playlist's menu, on the phone and the Companion: pick friends, and
+  whether each may edit. Friends see the song names and play them from
+  their own library; songs they lack show greyed with "Find this". A
+  smart playlist goes as its rule (never your folders) with its current
+  songs, and can't be edited. A friend who may edit can add songs ("Add to
+  a friend's playlist…" in a song's menu), remove, reorder and rename;
+  their changes go to you, and your copy stays the truth. "Save as my
+  playlist" (or "Save the rule") keeps one for yourself. Stop sharing and
+  friends keep a copy marked No longer shared. Settings → Friends →
+  Shared playlists lists both sides, and the apps say when one arrives.
+- **Now playing and listening along (F4).** Friends you allow see what
+  you're playing (song name only, nothing else leaves your house). With
+  "Listen along" allowed, a friend can follow your playback from their
+  own library, kept in step to within a fraction of a second. Songs they
+  don't have are skipped and land in their inbox as a song card. Playing
+  something else yourself ends it. The leader can stop or hand over the
+  choice of songs. Shown in Settings → Friends on the phone and on the
+  Companion's Friends page; the server never plays along.
+- **Party queue (F5).** Start a party in Settings → Party on the phone or
+  on the Companion's Party card: guests on the same Wi-Fi scan a code or
+  open a link, search your songs by name, add a few each to the end of
+  your queue and vote to skip. They see song names only, never music,
+  files or where anything is. You choose what guests may do, remove a
+  guest, add an hour, or end it; the link stops working when it ends. The
+  server never hosts a party.
+- **Taste (F6).** Settings → Friends → Taste, on the phone and the
+  Companion: for each friend who lets you see their taste, how well your
+  tastes match, the artists you both play, how many of their songs you
+  have, and their most played songs to play, find, or walk through, with
+  Auto-Play carrying on. The circle's shared favourites show too. Only
+  names and counts are shared, and only after you turn on "See my taste"
+  for that friend; it's off by default.
+- **Presets from friends (F7).** Settings → Friends → Presets, on the
+  phone and the Companion: send one of your EQ presets or your Punch
+  settings to friends with a note, and save theirs to your EQ or try their
+  Punch settings (after a confirmation). Only names and numbers travel. A
+  friend can send presets when they may send you songs; that switch is now
+  called "Send me songs and presets". Smart rules and seed walks already go
+  as shared playlists.
+- **One command from code to phone** (Companion, for developers):
+  `tool/ship_phone.sh` (or `maian build`) opens the Companion if needed,
+  raises +N, builds the phone app, offers it, and follows the phone until
+  it reports the update installed. The Updates page's Build button runs the
+  same steps.
+- **The link library rebuilds itself** (Companion builder): when
+  `maian_p2p`'s source is newer than the library the APK packs, or the
+  library is missing, the build runs `maian_p2p/build.sh --android` first.
+  A switch on the Updates page turns this off.
+- **A feel per action (Android).** Settings → Haptic Feedback gives each
+  action its own vibration pattern (tick, click, double click, thud, rise,
+  fall, spin, heartbeat, success…) so you can tell them apart without
+  looking, plus one Strength slider. Each choice plays a sample. Selecting
+  rows, shuffle and Auto-Play, playlist changes and finished downloads now
+  have their own settings. The Companion can set them too.
+
+### Changed
+
+- **Together is now the Hub** (Android and Companion). Friends, Party and
+  Devices & Sync (was Companion & Sync) are pages of the Hub and left
+  Settings; Settings search still finds them and opens them in the Hub, and
+  old `#settings/friends` and `#settings/party` links follow them.
+- **The household graph on the Hub**: the animated network graph (and what
+  streams now) moved from Companion & Sync to the top of the Hub on the
+  phone, and beside the household on the Companion's Hub (`g b`).
+- **Messages**: chats with friends and Jarvis have their own page, opened
+  from the Hub's Messages entry above Party (Companion: `#hub/messages`,
+  `g c`), with the unread count on the entry.
+- **Devices & Sync no longer has App Updates**: Settings → Updates offers
+  both GitHub releases and builds from your computer.
+- **No more Network page on the Companion**: it folded into the Hub and
+  Tools. The household graph with its inspector (phone health and
+  maintenance, this computer's analysis, each link's journal) and "Worth a
+  look" now open the Hub (`9`, `g n`, `g b`; `#hub/health`, `#hub/care`,
+  `#hub/offload`); Transfers, Updates and Diagnostics are tabs of Tools
+  (`0`, `g t`, `g u`, new `g e`; `#tools/transfers`, `#tools/updates`,
+  `#tools/diagnostics`). Old `#devices/…`, `#network` and notification
+  links land in the new places. Device warnings badge the Hub; unseen
+  reports and updates badge Tools.
+- **Settings regrouped (Android).** Listening, Library, Accounts, App. The gear on Search and Jarvis now opens Settings at the
+  top instead of jumping to Authentication or AI Assistant.
+
+- Android playlists: each playlist in the list is a card with a big cover and Play/Shuffle beside the name; the "Seed walk"-style label is gone (a small sparkle badge marks smart ones). On a playlist's page the cover is bigger, with Play and Shuffle to its right. Add songs and Extend the walk are also in the playlist's ⋯ menu, next to Rebuild.
+
+### Fixed
+
+- **Friends no longer claim the link library is missing at start-up**
+  (Companion and Android): before the catalogue opened, Together and the
+  Friends page said friends can't run here, and the Companion's page stayed
+  that way until reloaded. They now say friends are starting, and redraw
+  once they're up.
+- **Raise build number** now raises `kAppBuildNumber` in the app too, so
+  the build the phone reports matches its APK.
+- **A phone that is asleep hears of a new build at once**: offering one
+  wakes it when it isn't linked, instead of waiting for its next check.
+- Android: long pop-up menus (a playlist song's options) were cut off at half the screen, hiding "Remove from this playlist". Sheets now grow to 90% of the screen and scroll when longer.
+
+- Companion: a smart playlist's header showed its sparkle icon unsized, so
+  it filled half the page beside a tiny cover. The icon is small again, the
+  cover is larger, and walk actions (Rebuild, Size, Make plain) sit in one
+  Walk menu beside Play and Shuffle.
+- Companion: an open playlist fills the page; the list of playlists beside
+  it is gone. All playlists, or the browser's or mouse's Back, returns to
+  the grid.
+- Phone: a playlist's cover tried only its first four albums for art, so it
+  often fell back to the icon; it now tries a dozen and takes the first four
+  with art. The fallback icon is smaller.
+
+- Search no longer crashes ("Too many elements") when a search finishes
+  while it is putting the list back where you left it.
+- The Companion can use the household's Soulseek, Qobuz and Deezer logins
+  again with a phone paired before 5.0. Such a phone's household key was
+  refused, so the synced logins stayed sealed on the Mac. The Mac now also
+  says what is missing: no login set yet, or one that opens as soon as a
+  phone or computer links.
+
+### Security
+
+- The household tunnel now refuses keys on a deny list, even while pairing
+  is open, so a friend's key can never get in.
+
 ## [5.2.2] - 2026-12-16
 
 Downloads you can always find, a calmer Search, and a redesigned

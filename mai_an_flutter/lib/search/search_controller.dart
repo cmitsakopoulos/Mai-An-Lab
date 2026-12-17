@@ -407,13 +407,13 @@ class SearchTabController extends ChangeNotifier {
   void exitSelection() => selection.exit();
 
   void toggleSelection(Map<String, Object?> r) {
-    if (selection.toggle(r)) haptics?.trigger('selection');
+    if (selection.toggle(r)) haptics?.trigger('select');
   }
 
   /// Select every selectable result shown.
   void selectAllShown() {
     final added = selection.addAll([for (final row in visibleRows()) row.item]);
-    if (added > 0) haptics?.trigger('selection');
+    if (added > 0) haptics?.trigger('select');
   }
 
   // ── Previews ─────────────────────────────────────────────────────────────

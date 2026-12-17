@@ -22,12 +22,12 @@ const PLACES = [
   ['Metadata', 'tools/metadata', 'file', 'tags tagging edit covers artwork musicbrainz tools'],
   ['To review', 'tools/review', 'check', 'review inbox proposals duplicates same song tags disagree conflicts matches tools'],
   ['Listening', 'home/listening', 'wave', 'stats statistics most played top charts'],
-  ['Network', 'devices', 'phone', 'devices household computers phones server online delay'],
-  ['Phone health', 'devices/health', 'phone', 'battery storage device'],
-  ['Maintenance', 'devices/care', 'wrench', 'backup database upkeep analysis'],
-  ['Updates', 'devices/updates', 'up', 'update apk rebuild version install'],
-  ['Diagnostics', 'devices/diagnostics', 'list', 'reports errors bugs crash log connections'],
-  ['Transfers', 'devices/transfers', 'arrow', 'send copy downloads upload sync'],
+  ['Network', 'hub', 'phone', 'network devices household computers phones server online delay hub'],
+  ['Phone health', 'hub/health', 'phone', 'battery storage device'],
+  ['Maintenance', 'hub/care', 'wrench', 'backup database upkeep analysis'],
+  ['Updates', 'tools/updates', 'up', 'update apk rebuild version install'],
+  ['Diagnostics', 'tools/diagnostics', 'list', 'reports errors bugs crash log connections'],
+  ['Transfers', 'tools/transfers', 'arrow', 'send copy downloads upload sync'],
   ['Settings', 'settings', 'wrench', 'preferences options config'],
 ];
 

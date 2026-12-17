@@ -18,6 +18,7 @@ class MacSoulseekRpc {
     required this.soulseek,
     required this.blocked,
     required this.login,
+    this.noLogin = _noLogin,
     required this.addressSelf,
     required this.defaultTier,
     required this.emit,
@@ -32,8 +33,14 @@ class MacSoulseekRpc {
   /// Why Soulseek can't be used here (role, VPN check, engine), or null.
   final String? Function() blocked;
 
-  /// The Soulseek login the phone handed this Mac, or null.
+  /// The household's Soulseek login as this Mac can open it, or null.
   final Map<String, Object?>? Function() login;
+
+  /// Why [login] is null, as the person should read it.
+  final String Function() noLogin;
+
+  static String _noLogin() =>
+      'No Soulseek login yet: add one in Settings → Logins.';
 
   /// Queues a Soulseek job addressed to this Mac; returns its id.
   final String Function(List<SearchResult> items, String tier) addressSelf;
@@ -176,11 +183,7 @@ class MacSoulseekRpc {
     if (_s.isConnected) return;
     final l = login();
     if (l == null) {
-      throw const _Fail(
-        'unavailable',
-        'Open Mai An on your phone once while it is linked to this Mac: '
-            'it sends the Soulseek login here.',
-      );
+      throw _Fail('unavailable', noLogin());
     }
     await soulseek.useLogin(l);
     await _s.goOnline(resume: true, takeOver: takeOver);
@@ -332,11 +335,7 @@ class MacSoulseekRpc {
       throw const _Fail('bad_args', 'At most 100 files can be queued at once.');
     }
     if (login() == null) {
-      throw const _Fail(
-        'unavailable',
-        'Open Mai An on your phone once while it is linked to this Mac: '
-            'it sends the Soulseek login here.',
-      );
+      throw _Fail('unavailable', noLogin());
     }
     final tier = _tier(p['qualityTier']);
     final searchId = p['searchId'] is String ? p['searchId'] as String : null;

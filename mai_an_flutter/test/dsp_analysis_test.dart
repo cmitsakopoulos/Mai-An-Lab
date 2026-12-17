@@ -79,6 +79,7 @@ class _Bridge implements NotificationBridge {
     String icon = '',
     String channel = '',
     int timeoutMs = 0,
+    String? replyTo,
   }) async => calls.add({'alert': key, 'action': actionTarget});
   @override
   Future<void> cancelAlert(String key) async => calls.add({'cancel': key});

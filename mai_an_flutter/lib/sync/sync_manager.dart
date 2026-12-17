@@ -20,9 +20,11 @@ import 'app_update.dart';
 import 'update_check.dart';
 import 'companion_client.dart';
 import 'friends_phone.dart';
+import 'party_phone.dart';
 import 'household_login_bridge.dart';
 import 'companion_library.dart';
 import 'keep_here.dart';
+import '../network/graph_memory.dart';
 import 'known_computers.dart';
 import 'library_sync.dart';
 import 'problem_reports.dart';
@@ -649,6 +651,9 @@ class CompanionSyncManager extends ChangeNotifier {
     (v) => _savePref(KnownComputers.pref, v),
   );
 
+  /// The Hub's graph as last seen, and its lens (5.3 hub polish).
+  late final GraphMemory graphMemory = GraphMemory(_pref, _savePref);
+
   /// What this phone keeps of the library (5.0 D.3, 5.2 C7).
   late final KeepHere keepHere = KeepHere(_pref, _savePref);
 
@@ -1110,6 +1115,8 @@ class CompanionSyncManager extends ChangeNotifier {
   /// This phone's friends (PLAN_FRIENDS F1); null when not set up.
   PhoneFriends? friends;
 
+  /// This phone's party queue (PLAN_FRIENDS F5); null when not set up.
+  PhoneParty? party;
   /// What this phone shares with a v2 Mac (health, playlists) and the
   /// playlist edits it applies from there. Null in tests that don't need it.
   /// The library sync with the Mac (link protocol 3, 4.5): once the Mac says

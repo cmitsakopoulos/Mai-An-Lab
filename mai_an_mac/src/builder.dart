@@ -44,8 +44,13 @@ class AppBuilder {
   /// Only the 64-bit ARM code (every recent phone): less than half the size.
   bool get arm64 => settings.get('build_arm64') != false;
 
-  /// Raise pubspec.yaml's build number (+N) before building.
+  /// Raise the build number (+N) before building: pubspec.yaml, and the
+  /// app's own copy of it (`kAppBuildNumber`) so the two stay in step.
   bool get bump => settings.get('build_bump') == true;
+
+  /// Rebuild the phone's link library (`maian_p2p`, Rust) first when its
+  /// source is newer than the copy the APK would pack.
+  bool get rust => settings.get('build_rust') != false;
 
   /// Stop Gradle's daemon after a build: it otherwise sits on ~1-2 GB of
   /// memory for hours.
@@ -55,6 +60,7 @@ class AppBuilder {
     const keys = {
       'arm64': 'build_arm64',
       'bump': 'build_bump',
+      'rust': 'build_rust',
       'stop_gradle': 'build_stop_gradle',
     };
     final k = keys[key];
@@ -108,8 +114,12 @@ class AppBuilder {
     'last_ms': lastMs,
     'arm64': arm64,
     'bump': bump,
+    'rust': rust,
+    'rust_stale': project == null ? null : rustStale(project!),
     'stop_gradle': stopGradle,
     'lines': lines.length > 150 ? lines.sublist(lines.length - 150) : lines,
+    // All lines this build so far: a follower prints the new ones.
+    'line_count': lines.length,
   };
 
   Timer? _emitTimer;
@@ -141,8 +151,9 @@ class AppBuilder {
 
   // ── building ──────────────────────────────────────────────────────────────
 
-  /// Build, then offer. Returns when done; check [phase].
-  Future<void> build() async {
+  /// Build, then offer. Returns when done; check [phase]. [bumpNow]
+  /// overrides the Raise build number option for this build.
+  Future<void> build({bool? bumpNow}) async {
     if (running) return;
     final dir = project;
     phase = 'running';
@@ -169,7 +180,8 @@ class AppBuilder {
           '~/.zshrc)',
         );
       }
-      if (bump) _bumpBuildNumber(dir);
+      if (bumpNow ?? bump) bumpBuildNumber(dir, say: _line);
+      if (rust && rustStale(dir) == true) await _buildRust(dir, env);
       final args = [
         'build',
         'apk',
@@ -185,26 +197,7 @@ class AppBuilder {
         environment: env,
         includeParentEnvironment: false,
       );
-      _proc = p;
-      unawaited(p.stdin.close());
-      // Both outputs, read to the end (their futures made before either
-      // can finish).
-      final drained = Future.wait([
-        for (final s in [p.stdout, p.stderr])
-          s
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())
-              .listen(_line)
-              .asFuture<void>(),
-      ]);
-      final code = await p.exitCode;
-      // A cancelled build's grandchildren may hold the pipes a moment longer.
-      await drained.timeout(
-        Duration(seconds: _cancel ? 2 : 30),
-        onTimeout: () => const [],
-      );
-      _proc = null;
-      if (_cancel) throw const _Cancelled();
+      final code = await _follow(p);
       if (code != 0) throw _BuildError(_failureReason(code));
       final apk = File('$dir/build/app/outputs/flutter-apk/app-release.apk');
       if (!apk.existsSync() ||
@@ -240,6 +233,83 @@ class AppBuilder {
       if (stopGradle && dir != null && env.isNotEmpty) {
         unawaited(_stopGradle(dir, env));
       }
+    }
+  }
+
+  /// Every line [p] prints, to its end; its exit code. Throws when the
+  /// build was cancelled meanwhile.
+  Future<int> _follow(Process p) async {
+    _proc = p;
+    unawaited(p.stdin.close());
+    // Both outputs, read to the end (their futures made before either
+    // can finish).
+    final drained = Future.wait([
+      for (final s in [p.stdout, p.stderr])
+        s
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .listen(_line)
+            .asFuture<void>(),
+    ]);
+    final code = await p.exitCode;
+    // A cancelled build's grandchildren may hold the pipes a moment longer.
+    await drained.timeout(
+      Duration(seconds: _cancel ? 2 : 30),
+      onTimeout: () => const [],
+    );
+    _proc = null;
+    if (_cancel) throw const _Cancelled();
+    return code;
+  }
+
+  /// The link library's checkout next to the Flutter project, when there.
+  static Directory? rustDir(String project) {
+    final d = Directory('${File(project).parent.path}/maian_p2p');
+    return File('${d.path}/build.sh').existsSync() ? d : null;
+  }
+
+  /// The library the APK packs (`build.sh --android` writes it).
+  static File rustLib(String project) =>
+      File('$project/android/app/src/main/jniLibs/arm64-v8a/libmaian_p2p.so');
+
+  /// Whether the link library must be built again: its source (src/,
+  /// Cargo.toml, Cargo.lock) is newer than the packed copy, or there is
+  /// none. Null when this project has no link library next to it.
+  static bool? rustStale(String project) {
+    final d = rustDir(project);
+    if (d == null) return null;
+    final lib = rustLib(project);
+    if (!lib.existsSync()) return true;
+    final built = lib.lastModifiedSync();
+    final sources = <FileSystemEntity>[
+      File('${d.path}/Cargo.toml'),
+      File('${d.path}/Cargo.lock'),
+      ...Directory('${d.path}/src').listSync(recursive: true),
+    ];
+    for (final f in sources) {
+      if (f is File && f.existsSync() && f.lastModifiedSync().isAfter(built)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<void> _buildRust(String dir, Map<String, String> env) async {
+    final d = rustDir(dir)!;
+    _line('\$ maian_p2p/build.sh --android (its source changed)');
+    log?.call('Building the phone\'s link library (Rust) first');
+    final p = await Process.start(
+      'bash',
+      ['build.sh', '--android'],
+      workingDirectory: d.path,
+      environment: env,
+      includeParentEnvironment: false,
+    );
+    final code = await _follow(p);
+    if (code != 0) {
+      throw _BuildError(
+        'The link library (maian_p2p) did not build: ${_failureReason(code)}',
+      );
     }
   }
 
@@ -315,7 +385,10 @@ class AppBuilder {
     return 'flutter exited with code $code';
   }
 
-  void _bumpBuildNumber(String dir) {
+  /// Raises the +N build number in [dir]'s pubspec.yaml and, when the
+  /// app keeps its own copy (`lib/core/app_version.dart`), there too. The
+  /// new "1.2.3+N", or null when pubspec.yaml has no +N.
+  static String? bumpBuildNumber(String dir, {void Function(String)? say}) {
     final f = File('$dir/pubspec.yaml');
     final text = f.readAsStringSync();
     final m = RegExp(
@@ -323,13 +396,27 @@ class AppBuilder {
       multiLine: true,
     ).firstMatch(text);
     if (m == null) {
-      _line('pubspec.yaml has no +build number: not bumped');
-      return;
+      say?.call('pubspec.yaml has no +build number: not bumped');
+      return null;
     }
-    final next = '${m.group(1)}+${int.parse(m.group(2)!) + 1}';
+    final n = int.parse(m.group(2)!) + 1;
+    final next = '${m.group(1)}+$n';
     f.writeAsStringSync(text.replaceRange(m.start, m.end, 'version: $next'));
-    _line('pubspec.yaml: version ${m.group(1)}+${m.group(2)} → $next');
-    log?.call('Build number raised to $next');
+    say?.call('pubspec.yaml: version ${m.group(1)}+${m.group(2)} → $next');
+    final v = File('$dir/lib/core/app_version.dart');
+    if (v.existsSync()) {
+      final code = v.readAsStringSync();
+      final k = RegExp(r'kAppBuildNumber\s*=\s*\d+;').firstMatch(code);
+      if (k != null) {
+        v.writeAsStringSync(
+          code.replaceRange(k.start, k.end, 'kAppBuildNumber = $n;'),
+        );
+        say?.call('lib/core/app_version.dart: kAppBuildNumber → $n');
+      } else {
+        say?.call('lib/core/app_version.dart has no kAppBuildNumber: left');
+      }
+    }
+    return next;
   }
 
   Future<void> _stopGradle(String dir, Map<String, String> env) async {

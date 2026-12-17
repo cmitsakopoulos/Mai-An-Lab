@@ -37,6 +37,7 @@
             <intent-filter>
                 <action android:name="com.flet.flet_audio_service.ACTION_CANCEL_TASK" />
                 <action android:name="com.flet.flet_audio_service.ACTION_NOTIFICATION_DISMISSED" />
+                <action android:name="com.flet.flet_audio_service.ACTION_FRIEND_REPLY" />
                 <action android:name="com.flet.flet_audio_service.ACTION_SOULSEEK_OFFLINE" />
                 <action android:name="com.flet.flet_audio_service.ACTION_SOULSEEK_DISMISSED" />
             </intent-filter>

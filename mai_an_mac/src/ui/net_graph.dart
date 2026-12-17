@@ -7,11 +7,11 @@
 const uiNetGraphJs = r'''
 import {sv, icon, compact, agoMs, size} from '/js/core.js';
 
+// Round 2 R1: two lenses; what moves (sync, streams, transfers) always
+// moves on its edge.
 export const LENSES = [
   ['links', 'Connections'],
-  ['sync', 'Sync'],
   ['music', 'Music'],
-  ['activity', 'Activity'],
 ];
 
 /// The path in words; [computer]: a computer's LAN is not always Wi-Fi.
@@ -86,6 +86,10 @@ function nodeLine(n, e, lens) {
     return f.length === 1 ? (f[0].what === 'stream' ? 'Streaming' : 'Sending') : f.length + ' moving';
   }
   if (n.here) return 'This ' + (n.role === 'phone' ? 'phone' : 'computer');
+  const fl = (e && e.flows) || [];
+  if (fl.some(f => f.what === 'sync')) return 'Syncing…';
+  if (fl.some(f => f.what === 'stream')) return 'Streaming';
+  if (fl.length) return 'Sending';
   if (n.state === 'up') return 'Online';
   if (n.state === 'asleep') return 'Asleep · can be woken';
   return n.seen ? 'Seen ' + agoMs(n.seen) : 'Not seen yet';
@@ -102,15 +106,187 @@ function edgeLabel(e, n, lens) {
   return [e.path === 'cable' ? 'cable' : e.path === 'relay' ? 'relay' : e.path === 'direct' ? 'direct' : '', msText(e.rtt_ms), rateText(e.rate)].filter(Boolean).join(' · ');
 }
 
-/// The ring: full when in sync, a gap for changes not yet seen.
-function ringPart(n) {
-  if (n.here) return 1;
-  if (n.behind == null) return 0;
-  return n.behind === 0 ? 1 : Math.max(0.12, 1 / (1 + n.behind / 150));
-}
-
 /// Particle pace from bytes a second: a slow trickle to a quick stream.
 const pace = r => Math.max(0.35, Math.min(2.6, 2.6 - Math.log10(Math.max(1, (r || 1e4) / 1e4)) * 0.75));
+
+// ── Looks and cues (PLAN_5.3_HUB_POLISH H4): core says what an edge is
+// (`look`) and what just happened (`cues`); this only draws them. ──
+
+/// The look, for a graph from a Companion before 5.3 (no `look`).
+const lookOf = (e, n) => e.look || ({cable: 'cable', lan: n && n.role === 'phone' ? 'wifi' : 'ethernet', direct: 'internet', relay: 'relay', asleep: 'asleep'}[e.path] || 'none');
+
+const nodeR = (n, maxSongs) => 20 + 13 * Math.sqrt(((n && n.songs) || 0) / maxSongs);
+const qAt = (a, c, b, t) => [(1 - t) * (1 - t) * a[0] + 2 * (1 - t) * t * c[0] + t * t * b[0], (1 - t) * (1 - t) * a[1] + 2 * (1 - t) * t * c[1] + t * t * b[1]];
+const qDeg = (a, c, b, t) => {
+  const dx = 2 * (1 - t) * (c[0] - a[0]) + 2 * t * (b[0] - c[0]), dy = 2 * (1 - t) * (c[1] - a[1]) + 2 * t * (b[1] - c[1]);
+  return Math.atan2(dy, dx) * 180 / Math.PI;
+};
+const f1 = v => v.toFixed(1);
+
+/// Something that runs along [path] for ever: SMIL, so it needs no timer.
+/// It starts [begin] seconds into its run (a negative begin), so nothing
+/// waits parked at the corner for its turn. It stays hidden until its
+/// motion is running, so a paused timeline never shows it at the corner.
+function rider(shape, path, dur, begin, extra) {
+  const m = sv('animateMotion', Object.assign({path, dur: dur + 's', begin: '-' + (+begin || 0.01) + 's', repeatCount: 'indefinite', rotate: 'auto'}, extra || {}));
+  shape.setAttribute('visibility', 'hidden');
+  shape.append(m, sv('set', {attributeName: 'visibility', to: 'visible', begin: '0s'}));
+  return shape;
+}
+
+/// A plug at [t] along the edge, pointing along it.
+function plug(a, c, b, t) {
+  const [x, y] = qAt(a, c, b, t);
+  const g = sv('g', {class: 'ng-plug', transform: `translate(${f1(x)} ${f1(y)}) rotate(${f1(qDeg(a, c, b, t))})`});
+  g.append(sv('rect', {x: '-6', y: '-4.5', width: '12', height: '9', rx: '2.5'}), sv('path', {d: 'M-2 -2.2v4.4M2 -2.2v4.4'}));
+  return g;
+}
+
+/// Under the line: the cord's sheath, or the cut / lost halves.
+function decoUnder(look, G) {
+  const {a, b, c, d} = G;
+  if (look === 'cable') return [sv('path', {class: 'ng-cord', d})];
+  if (look === 'cut' || look === 'lost') {
+    const drop = look === 'cut' ? 18 : 0;
+    const half = (from, t) => {
+      const end = qAt(a, c, b, t);
+      const hang = [end[0], end[1] + drop];
+      const mid = [(from[0] + end[0]) / 2, (from[1] + end[1]) / 2 + drop * 0.2];
+      const straight = `M${f1(from[0])} ${f1(from[1])} Q${f1(mid[0])} ${f1(mid[1] - drop * 0.2)} ${f1(end[0])} ${f1(end[1])}`;
+      const hung = `M${f1(from[0])} ${f1(from[1])} Q${f1(mid[0])} ${f1(mid[1])} ${f1(hang[0])} ${f1(hang[1])}`;
+      const p = sv('path', {class: look === 'cut' ? 'ng-cord ng-half' : 'ng-half', d: hung});
+      if (look === 'cut') p.append(sv('animate', {class: 'ng-droop', attributeName: 'd', from: straight, to: hung, dur: '1.1s', begin: 'indefinite', fill: 'freeze', calcMode: 'spline', keyTimes: '0;1', keySplines: '.3 0 .2 1'}));
+      return {p, hang};
+    };
+    const L = half(a, 0.42), R = half(b, 0.58);
+    const out = [L.p, R.p];
+    if (look === 'cut') {
+      for (const h of [L.hang, R.hang]) {
+        out.push(sv('path', {class: 'ng-fray', d: `M${f1(h[0])} ${f1(h[1])}l-3 5M${f1(h[0])} ${f1(h[1])}l0 6M${f1(h[0])} ${f1(h[1])}l3 5`}));
+      }
+    }
+    return out;
+  }
+  return [];
+}
+
+/// Over the line: plugs, current, radio arcs, packets.
+function decoOver(look, G) {
+  const {a, b, c, ra, rb, len, moving, rate, toThem, d, dBack} = G;
+  const run = toThem ? d : dBack;
+  const ta = Math.min(0.3, (ra + 9) / len), tb = Math.max(0.7, 1 - (rb + 9) / len);
+  const out = [];
+  if (look === 'cable' || look === 'cut') out.push(plug(a, c, b, ta), plug(b, c, a, 1 - tb));
+  if (look === 'cable') {
+    const dur = moving ? pace(rate) * 0.8 : 2.6;
+    const n = moving ? 4 : 1;
+    for (let i = 0; i < n; i++) {
+      out.push(rider(sv('circle', {class: 'ng-spark' + (moving ? '' : ' idle'), r: moving ? '2.6' : '2'}), run, dur.toFixed(2), (i * dur / n).toFixed(2)));
+    }
+  } else if (look === 'wifi' && !moving) {
+    for (let i = 0; i < 3; i++) out.push(rider(sv('path', {class: 'ng-arc', d: 'M-2 -6A7 7 0 0 1 -2 6'}), d, '2.1', (i * 0.7).toFixed(2)));
+  } else if (look === 'ethernet' && !moving) {
+    out.push(rider(sv('circle', {class: 'ng-pulse', r: '3'}), d, '3.4', '0'));
+  } else if (look === 'internet' && !moving) {
+    for (let i = 0; i < 3; i++) out.push(rider(sv('rect', {class: 'ng-packet', x: '-3', y: '-2', width: '6', height: '4', rx: '1'}), d, '2.4', (i * 0.8).toFixed(2)));
+  } else if (look === 'relay' && !moving) {
+    for (let i = 0; i < 2; i++) {
+      out.push(rider(sv('rect', {class: 'ng-packet relay', x: '-3', y: '-2', width: '6', height: '4', rx: '1'}), d, '3.2', (i * 1.6).toFixed(2),
+        {keyPoints: '0;0.5;0.5;1', keyTimes: '0;0.4;0.6;1', calcMode: 'linear'}));
+    }
+  }
+  return out;
+}
+
+const played = new Set();
+let primed = false;
+
+/// Plays each cue once: none on the first graph, none older than 20 s,
+/// none when motion is reduced.
+function playCues(svg, g) {
+  const cues = g.cues || [];
+  if (!primed) { primed = true; for (const c of cues) played.add(c.id); return; }
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  for (const c of cues) {
+    if (played.has(c.id)) continue;
+    played.add(c.id);
+    if (still || Date.now() - (c.at || 0) > 20000) continue;
+    cue(svg, c, ((g.motion || {})[c.cue]) || 800);
+  }
+}
+
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+function overlay(ge, cls) {
+  const line = ge && ge.querySelector('.ng-line');
+  if (!line) return null;
+  const o = sv('path', {class: cls, d: line.getAttribute('d'), pathLength: '100'});
+  ge.append(o);
+  return o;
+}
+
+function cue(svg, c, ms) {
+  const ge = svg.querySelector(`.ng-edges > [data-k="${CSS.escape(c.uid)}"]`);
+  const gn = svg.querySelector(`.ng-nodes > [data-k="${CSS.escape(c.uid)}"]`);
+  const ease = 'cubic-bezier(.22,1,.36,1)';
+  const done = o => a => { a.onfinish = () => o.remove(); };
+  const draw = () => {
+    const o = overlay(ge, 'ng-cue-draw');
+    if (o) done(o)(o.animate([{strokeDashoffset: 100, opacity: 1}, {strokeDashoffset: 0, opacity: 1, offset: 0.7}, {strokeDashoffset: 0, opacity: 0}], {duration: ms, easing: ease}));
+  };
+  const sweep = () => {
+    const o = overlay(ge, 'ng-cue-sweep');
+    if (o) done(o)(o.animate([{strokeDashoffset: 118}, {strokeDashoffset: 0}], {duration: ms, easing: 'ease-in-out'}));
+  };
+  const ripple = () => {
+    const dot = gn && gn.querySelector('.ng-dot');
+    if (!dot) return;
+    const r = sv('circle', {class: 'ng-cue-ripple', r: dot.getAttribute('r')});
+    gn.prepend(r);
+    done(r)(r.animate([{transform: 'scale(1)', opacity: 0.8}, {transform: 'scale(2.2)', opacity: 0}], {duration: ms, easing: 'ease-out'}));
+  };
+  switch (c.cue) {
+    case 'plugged':
+      draw();
+      setTimeout(sweep, ms * 0.55);
+      for (const p of (ge ? ge.querySelectorAll('.ng-plug rect') : [])) p.animate([{transform: 'scale(1.6)'}, {transform: 'scale(.9)', offset: 0.6}, {transform: 'scale(1)'}], {duration: 420, easing: ease});
+      break;
+    case 'connected': draw(); break;
+    case 'woke': ripple(); draw(); break;
+    case 'upgraded': sweep(); break;
+    case 'downgraded': {
+      const line = ge && ge.querySelector('.ng-line');
+      if (line) line.animate([{stroke: css('--warn')}, {stroke: css('--warn'), offset: 0.4}, {}], {duration: ms});
+      break;
+    }
+    case 'unplugged': {
+      for (const a of (ge ? ge.querySelectorAll('animate.ng-droop') : [])) a.beginElement();
+      const half = ge && ge.querySelector('.ng-half');
+      if (half) {
+        const box = half.getBBox(), [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+        const burst = sv('g', {class: 'ng-burst', transform: `translate(${f1(x)} ${f1(y)})`});
+        for (let i = 0; i < 7; i++) burst.append(sv('path', {d: 'M0 0L0 -9', transform: `rotate(${i * 51})`}));
+        ge.append(burst);
+        done(burst)(burst.animate([{transform: burst.getAttribute('transform') + ' scale(.4)', opacity: 1}, {transform: burst.getAttribute('transform') + ' scale(1.5)', opacity: 0}], {duration: ms * 0.6, easing: 'ease-out'}));
+      }
+      break;
+    }
+    case 'dropped':
+      for (const h of (ge ? ge.querySelectorAll('.ng-half') : [])) h.animate([{opacity: 1}, {opacity: 0.35}], {duration: ms, easing: ease});
+      break;
+    case 'synced': {
+      const dot = gn && gn.querySelector('.ng-dot');
+      if (dot) dot.animate([{stroke: css('--ok'), strokeWidth: '4px'}, {}], {duration: ms, easing: ease});
+      ripple();
+      break;
+    }
+    case 'joined': {
+      const dot = gn && gn.querySelector('.ng-dot');
+      if (dot) dot.animate([{transform: 'scale(.3)', opacity: 0}, {transform: 'scale(1)', opacity: 1}], {duration: ms, easing: ease});
+      break;
+    }
+  }
+}
 
 /// Draws (or patches) [g] into [host]. [on.node](n, el) and [on.edge](e,
 /// n, el) select/inspect; optional [on.nodeMenu]/[on.edgeMenu] open quick
@@ -124,10 +300,18 @@ export function drawGraph(host, g, lens, on, opts = {}) {
   }
   svg.dataset.lens = lens;
   const [E, N] = svg.children;
-  const pos = layout(g.nodes);
+  // Core's layout (round 2 D2) when the Companion sent one for this box.
+  const L = g.layout && g.layout.w === W && g.layout.h === H && g.layout.nodes ? g.layout : null;
+  const pos = L ? new Map(Object.entries(L.nodes).map(([k, p]) => [k, [p.x, p.y]])) : layout(g.nodes);
   const byUid = new Map(g.nodes.map(n => [n.uid, n]));
   const edgeOf = new Map(g.edges.map(e => [e.b, e]));
   const maxSongs = Math.max(1, ...g.nodes.map(n => n.songs || 0));
+  const rOf = n => (L && n && L.nodes[n.uid]) ? L.nodes[n.uid].r : nodeR(n, maxSongs);
+  const crowded = g.nodes.length > 5;
+  svg.classList.toggle('dense', !!L && L.scale < 1);
+  svg.classList.toggle('crowded', crowded);
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const hereUid = (g.nodes.find(n => n.here) || {}).uid;
   const selNode = opts.selectedNode || null;
   const selEdge = opts.selectedEdge || null;
   const nodeMeta = opts.nodeMeta || {};
@@ -143,27 +327,40 @@ export function drawGraph(host, g, lens, on, opts = {}) {
       x.addEventListener('click', ev => { ev.stopPropagation(); on.edge(x.__e, x.__n, x); });
       x.addEventListener('contextmenu', ev => { if (on.edgeMenu) { ev.preventDefault(); ev.stopPropagation(); on.edgeMenu(x.__e, x.__n, x); } });
       x.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); on.edge(x.__e, x.__n, x); } });
+      x.__new = true;
       return x;
     });
     ge.__e = e; ge.__n = n;
     const moving = (e.flows || []).length > 0;
     const isSel = selEdge === e.b;
-    ge.setAttribute('class', 'ng-edge p-' + e.path + (moving ? ' moving' : '') + (isSel ? ' is-sel' : ''));
+    const look = lookOf(e, n);
+    ge.setAttribute('class', 'ng-edge p-' + e.path + ' l-' + look + (moving ? ' moving' : '') + (isSel ? ' is-sel' : ''));
     ge.setAttribute('aria-pressed', String(isSel));
     ge.setAttribute('aria-label', n.name + ': ' + pathWord(e.path, n.role !== 'phone'));
     // A relayed link bends through its relay.
     const [mx, my] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-    const bend = e.path === 'relay' ? 42 : 0;
-    // Bend away from the middle, so a relayed edge bows outwards.
+    // Bend away from the middle, so a relayed edge bows outwards; crowded
+    // spokes bow a little either way (core's `bend`), so they fan out.
     const nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len, out = ny > 0 ? -1 : 1;
-    const ctl = [mx + nx * bend * out, my + ny * bend * out];
+    const bend = (e.path === 'relay' ? 42 : 0) * out + ((L && L.nodes[e.b] && L.nodes[e.b].bend) || 0) * len;
+    const ctl = [mx + nx * bend, my + ny * bend];
     const d = `M${a[0]} ${a[1]} Q${ctl[0]} ${ctl[1]} ${b[0]} ${b[1]}`;
     const dBack = `M${b[0]} ${b[1]} Q${ctl[0]} ${ctl[1]} ${a[0]} ${a[1]}`;
     const hit = keyed(ge, 'hit', () => sv('path', {class: 'ng-hit'}));
     hit.setAttribute('d', d);
+    const under = keyed(ge, 'under', () => sv('g', {class: 'ng-under'}));
     const line = keyed(ge, 'line', () => sv('path', {class: 'ng-line'}));
     line.setAttribute('d', d);
+    const f0 = (e.flows || [])[0];
+    const G = {a, b, c: ctl, d, dBack, len, ra: rOf(byUid.get(e.a)), rb: rOf(n), moving, rate: e.rate, toThem: f0 ? !!f0.to_them : true};
+    const over = keyed(ge, 'over', () => sv('g', {class: 'ng-over'}));
+    const dsig = [look, d, moving ? pace(e.rate).toFixed(1) : '-', G.toThem, f1(G.ra), f1(G.rb)].join('|');
+    if (over.dataset.sig !== dsig) {
+      over.dataset.sig = dsig;
+      under.replaceChildren(...decoUnder(look, G));
+      over.replaceChildren(...decoOver(look, G));
+    }
     if (lens === 'music' && e.shared != null) line.style.strokeWidth = (1.5 + 7 * Math.sqrt(e.shared / maxSongs)).toFixed(1);
     else line.style.strokeWidth = '';
     // Particles: rebuilt only when what moves changes, so they don't jump.
@@ -173,6 +370,14 @@ export function drawGraph(host, g, lens, on, opts = {}) {
       fl.dataset.sig = sig;
       const kids = [];
       (e.flows || []).slice(0, 3).forEach((f, i) => {
+        if (f.what === 'sync') {
+          // Changes go both ways: green beads each way at once.
+          for (let j = 0; j < 3; j++) {
+            kids.push(rider(sv('circle', {class: 'ng-bead', r: '2.6'}), d, '1.8', (j * 0.6).toFixed(2)));
+            kids.push(rider(sv('circle', {class: 'ng-bead back', r: '2.6'}), dBack, '1.8', (j * 0.6 + 0.3).toFixed(2)));
+          }
+          return;
+        }
         const pathD = f.to_them ? d : dBack;
         const durSec = pace(f.rate).toFixed(2) + 's';
         const delaySec = (-i * 0.35).toFixed(2) + 's';
@@ -195,7 +400,7 @@ export function drawGraph(host, g, lens, on, opts = {}) {
     const relay = keyed(ge, 'relay', () => sv('circle', {class: 'ng-relay', r: '5'}));
     relay.setAttribute('cx', lx); relay.setAttribute('cy', ly);
     relay.style.display = e.path === 'relay' ? '' : 'none';
-    text(ge, 'ng-elabel', lx, ly - (e.path === 'relay' ? 11 : 7), edgeLabel(e, n, lens) + (e.path === 'relay' && lens === 'links' && relayName ? ' · ' + relayName : ''));
+    text(ge, 'ng-elabel', lx, ly - (e.path === 'relay' ? 11 : 7), (crowded && !isSel) ? '' : edgeLabel(e, n, lens) + (e.path === 'relay' && lens === 'links' && relayName ? ' · ' + relayName : ''));
     // A sleeping phone that a push can reach: a small bell.
     const bell = keyed(ge, 'bell', () => {
       const s = icon('bell');
@@ -204,6 +409,15 @@ export function drawGraph(host, g, lens, on, opts = {}) {
     });
     bell.setAttribute('x', lx - 7); bell.setAttribute('y', ly - 7);
     bell.style.display = e.path === 'asleep' ? '' : 'none';
+    // The first time an edge is drawn it grows out from the middle.
+    if (ge.__new) {
+      ge.__new = false;
+      if (!still) {
+        const o = overlay(ge, 'ng-cue-draw');
+        ge.animate([{opacity: 0}, {opacity: 1}], {duration: 520, easing: 'ease-out'});
+        if (o) o.animate([{strokeDashoffset: 100, opacity: 1}, {strokeDashoffset: 0, opacity: 0}], {duration: 760, easing: 'cubic-bezier(.22,1,.36,1)'}).onfinish = () => o.remove();
+      }
+    }
   }
   prune(E, keepE);
 
@@ -222,6 +436,7 @@ export function drawGraph(host, g, lens, on, opts = {}) {
       x.addEventListener('click', ev => { ev.stopPropagation(); on.node(x.__n, x); });
       x.addEventListener('contextmenu', ev => { if (on.nodeMenu) { ev.preventDefault(); ev.stopPropagation(); on.nodeMenu(x.__n, x); } });
       x.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); on.node(x.__n, x); } });
+      x.__new = true;
       x.append(
         sv('circle', {class: 'ng-aura'}),
         sv('circle', {class: 'ng-sel-ring'}),
@@ -242,16 +457,38 @@ export function drawGraph(host, g, lens, on, opts = {}) {
     gn.setAttribute('aria-pressed', String(isSel));
     gn.setAttribute('aria-label', n.name + ': ' + nodeLine(n, e, 'links'));
     gn.style.transform = `translate(${p[0].toFixed(1)}px,${p[1].toFixed(1)}px)`;
-    const r = 20 + 13 * Math.sqrt((n.songs || 0) / maxSongs);
+    const r = rOf(n);
+    // A device that joins slides in from the middle.
+    if (gn.__new) {
+      gn.__new = false;
+      const c = pos.get(hereUid);
+      if (!still && c && !n.here) {
+        gn.animate([{transform: `translate(${c[0].toFixed(1)}px,${c[1].toFixed(1)}px) scale(.3)`, opacity: 0}, {transform: gn.style.transform, opacity: 1}], {duration: 620, easing: 'cubic-bezier(.22,1,.36,1)'});
+      }
+    }
     const [aura, selRing, bg, ring, dot] = gn.children;
     aura.setAttribute('r', (r + 13).toFixed(1));
     selRing.setAttribute('r', (r + 9).toFixed(1));
     for (const c of [bg, ring]) c.setAttribute('r', (r + 5).toFixed(1));
     dot.setAttribute('r', r.toFixed(1));
-    const part = ringPart(n);
-    ring.style.strokeDasharray = `${(part * 100).toFixed(1)} 100`;
-    ring.classList.toggle('behind', !n.here && (n.behind || 0) > 0);
-    ring.style.display = part > 0 ? '' : 'none';
+    // Round 2 R2: no rings. Changes not yet seen: a small amber count.
+    ring.style.display = 'none';
+    bg.style.display = 'none';
+    const behind = !n.here && (n.behind || 0) > 0 ? compact(n.behind) : '';
+    const bd = keyed(gn, 'behind', () => {
+      const x = sv('g', {class: 'ng-behind'});
+      x.append(sv('rect', {height: '16', rx: '8'}), sv('text', {'text-anchor': 'middle'}));
+      return x;
+    });
+    if (behind) {
+      const w = 10 + behind.length * 6;
+      const [br, bt] = bd.children;
+      br.setAttribute('x', (r * 0.6).toFixed(1)); br.setAttribute('y', (r * 0.45).toFixed(1)); br.setAttribute('width', w.toFixed(1));
+      bt.setAttribute('x', (r * 0.6 + w / 2).toFixed(1)); bt.setAttribute('y', (r * 0.45 + 11.5).toFixed(1));
+      bt.textContent = behind;
+      bd.setAttribute('aria-label', behind + ' changes behind');
+    }
+    bd.classList.toggle('gone', !behind);
     const ic = keyed(gn, 'ic', () => {
       const s = icon(ROLE_ICON[n.role] || 'chip');
       s.setAttribute('class', 'ng-ic'); s.setAttribute('x', '-10'); s.setAttribute('y', '-10'); s.setAttribute('width', '20'); s.setAttribute('height', '20');
@@ -279,5 +516,6 @@ export function drawGraph(host, g, lens, on, opts = {}) {
     }
   }
   prune(N, keepN);
+  playCues(svg, g);
 }
 ''';

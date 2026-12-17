@@ -1,3 +1,4 @@
+import 'listen.dart';
 import 'protocol.dart';
 import 'service.dart' show FriendUnreachable;
 import 'runtime.dart';
@@ -23,6 +24,9 @@ class FriendActionRefused implements Exception {
 /// [makeKey] runs before naming: the identity is sealed under the
 /// household key, so a device that never had one makes it then. [qrSvg]
 /// draws the invite's QR code.
+/// The kinds of friend notice that can be turned off one by one.
+const kFriendNoticeKinds = {'message', 'song', 'listen', 'playlist', 'request'};
+
 Future<Map<String, Object?>> friendAction(
   FriendsRuntime rt,
   String action,
@@ -75,19 +79,184 @@ Future<Map<String, Object?>> friendAction(
         rt.setGrants(
           id,
           FriendGrants(
-            taste: g.taste,
             cards: pick('cards', g.cards),
             library: pick('library', g.library),
             nowPlaying: pick('now_playing', g.nowPlaying),
             listenAlong: pick('listen_along', g.listenAlong),
+            taste: pick('taste', g.taste),
           ),
         );
       case 'relay_only':
         await rt.setRelayOnly(body['on'] != false);
+      case 'notify/kind':
+        // A kind of friend notice on or off (T5).
+        final kind = body['kind'];
+        if (kind is! String || !kFriendNoticeKinds.contains(kind)) {
+          throw const FriendActionRefused('Unknown kind of notice', 400);
+        }
+        final off = {...rt.store.notices.off};
+        body['on'] == false ? off.add(kind) : off.remove(kind);
+        rt.store.setNotices(off: off);
+      case 'notify/mute':
+        // One friend's notices muted or not (the chat's ⋯ menu).
+        final id = body['identity'];
+        if (id is! String || id.isEmpty) throw const FriendActionRefused('Which friend?', 400);
+        final muted = {...rt.store.notices.muted};
+        body['on'] == false ? muted.remove(id) : muted.add(id);
+        rt.store.setNotices(muted: muted);
       case 'rotate':
         await rt.rotate();
       case 'rotate/dismiss':
         rt.store.rotateSuggested = false;
+      case 'send':
+        final to = body['to'];
+        final uid = body['song_uid'];
+        if (uid is! String || uid.isEmpty) {
+          throw const FriendActionRefused('No song to send', 400);
+        }
+        final who = [
+          if (to is List)
+            for (final t in to)
+              if (t is String) t,
+          if (to is String) to,
+        ];
+        if (who.isEmpty) throw const FriendActionRefused('Pick a friend', 400);
+        final note = body['note'];
+        final start = body['start_ms'];
+        final now = await rt.sendSong(
+          who,
+          uid,
+          note: note is String ? note : null,
+          startMs: start is num ? start.toInt() : null,
+        );
+        return {'sent': now, 'held': who.toSet().length - now};
+      case 'inbox':
+        return {'inbox': rt.cards.inbox(), 'sent': rt.cards.sent()};
+      case 'inbox/read':
+        if (body['key'] case final String k) {
+          rt.cards.markRead(k);
+        } else {
+          rt.cards.markAllRead();
+        }
+        rt.inboxChanged();
+      case 'inbox/not_this':
+        rt.cards.notThis('${body['key'] ?? ''}');
+        rt.inboxChanged();
+      case 'inbox/delete':
+        rt.cards.delete('${body['key'] ?? ''}');
+        rt.inboxChanged();
+      case 'share/get':
+        final uid = rt.shares.playlistUid(body['playlist']);
+        if (uid == null) {
+          throw const FriendActionRefused(
+            'That playlist is no longer here',
+            404,
+          );
+        }
+        return rt.shares.sharing(uid);
+      case 'share/set':
+        final raw = body['friends'];
+        final who = <String, bool>{
+          if (raw is List)
+            for (final f in raw)
+              if (f is Map && f['identity'] is String)
+                f['identity'] as String: f['editable'] == true,
+        };
+        final n = await rt.setShares(body['playlist'], who);
+        return {'shared': n};
+      case 'shared':
+        return {
+          'incoming': rt.shares.incoming(),
+          'outgoing': rt.shares.outgoing(),
+        };
+      case 'shared/open':
+        final r = rt.shares.open('${body['key'] ?? ''}');
+        rt.inboxChanged();
+        return r;
+      case 'shared/edit':
+        final change = body['change'];
+        if (change is! Map) throw const FriendActionRefused('No change', 400);
+        await rt.editShared(
+          '${body['key'] ?? ''}',
+          change.cast<String, Object?>(),
+        );
+        return rt.shares.open('${body['key'] ?? ''}');
+      case 'shared/save':
+        final uid = rt.shares.save(
+          '${body['key'] ?? ''}',
+          asRule: body['as_rule'] == true,
+        );
+        rt.inboxChanged();
+        return {'playlist': uid};
+      case 'shared/delete':
+        rt.shares.delete('${body['key'] ?? ''}');
+        rt.inboxChanged();
+      case 'player':
+        return rt.listen.report(PlayerNow.fromJson(body)).toJson();
+      case 'listen/join':
+        final who = body['friend'];
+        if (who is! String) throw const FriendActionRefused('Pick a friend');
+        await rt.listen.join(who);
+      case 'listen/leave':
+        await rt.listen.leave();
+      case 'listen/stop':
+        await rt.listen.stopLeading();
+      case 'listen/handover':
+        await rt.listen.handOver('${body['device'] ?? ''}');
+      case 'chats':
+        return {'chats': rt.chats.list()};
+      case 'chat':
+        if (rt.store.friend(id) == null) {
+          throw const FriendActionRefused('No such friend', 404);
+        }
+        return {'thread': rt.chats.thread(id)};
+      case 'chat/send':
+        final text = body['text'];
+        if (text is! String || text.trim().isEmpty) {
+          throw const FriendActionRefused('Type a message', 400);
+        }
+        final sent = await rt.sendText(id, text);
+        return {'sent': sent, 'thread': rt.chats.thread(id)};
+      case 'chat/read':
+        rt.chats.markRead(id);
+        rt.inboxChanged();
+      case 'chat/delete':
+        rt.chats.delete('${body['key'] ?? ''}');
+        rt.inboxChanged();
+      case 'presets':
+        return {'inbox': rt.presets.inbox(), 'sent': rt.presets.sent()};
+      case 'presets/send':
+        final to = body['to'];
+        final who = [
+          if (to is List)
+            for (final t in to)
+              if (t is String) t,
+          if (to is String) to,
+        ];
+        if (who.isEmpty) throw const FriendActionRefused('Pick a friend', 400);
+        final preset = body['preset'];
+        if (preset is! Map) {
+          throw const FriendActionRefused('No preset to send', 400);
+        }
+        final now = await rt.sendPreset(who, preset.cast<String, Object?>());
+        return {'sent': now, 'held': who.toSet().length - now};
+      case 'presets/read':
+        if (body['key'] case final String k) {
+          rt.presets.markRead(k);
+        } else {
+          rt.presets.markAllRead();
+        }
+        rt.inboxChanged();
+      case 'presets/delete':
+        rt.presets.delete('${body['key'] ?? ''}');
+        rt.inboxChanged();
+      case 'taste':
+        await rt.taste.fetch(refresh: body['refresh'] == true);
+        // Nested: the pages merge replies into their state, which has its
+        // own 'friends'.
+        return {'taste': rt.taste.view()};
+      case 'taste/walk':
+        return {'songs': rt.taste.walk(id)};
       default:
         throw const FriendActionRefused('Unknown action', 404);
     }
@@ -110,6 +279,10 @@ String friendErrorText(Object e) => switch (e) {
     "That isn't a Mai An friend invite",
   FriendProtocolError(reason: 'bad_roster') =>
     "That invite couldn't be checked",
+  FriendProtocolError(reason: 'not_shared') =>
+    'That playlist is no longer shared with you',
+  FriendProtocolError(reason: 'read_only') =>
+    'Only the owner can change this playlist',
   FriendProtocolError(reason: 'duplicate') => 'Already listed in Friends.',
   FriendProtocolError() => 'The other device refused this request.',
   FriendUnreachable() =>

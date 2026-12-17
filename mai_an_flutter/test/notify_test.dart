@@ -37,6 +37,7 @@ class _Bridge implements NotificationBridge {
     String icon = '',
     String channel = '',
     int timeoutMs = 0,
+    String? replyTo,
   }) async => alerts.add({
     'key': key,
     'title': title,
@@ -46,6 +47,7 @@ class _Bridge implements NotificationBridge {
     'action_target': actionTarget,
     'channel': channel,
     'timeout': timeoutMs,
+    'reply_to': replyTo,
   });
 
   @override
@@ -56,6 +58,22 @@ void main() {
   late _Bridge b;
   setUp(() => Notices.bridge = b = _Bridge());
   tearDown(() => Notices.bridge = null);
+
+  test('a friend notice stays, on the Friends channel, with Reply', () {
+    notify(
+      'Ana',
+      'hello',
+      kind: NoticeKind.friend,
+      key: 'friend:abc',
+      navigateTo: 'together:chat:abc',
+      replyTo: 'abc',
+    );
+    expect(b.alerts.single['channel'], 'friend');
+    expect(b.alerts.single['key'], 'friend:abc');
+    expect(b.alerts.single['timeout'], 0);
+    expect(b.alerts.single['reply_to'], 'abc');
+    expect(b.alerts.single['navigate_to'], 'together:chat:abc');
+  });
 
   test('a confirmation shares one notification and goes away by itself', () {
     notify('Queue', 'Plays next');

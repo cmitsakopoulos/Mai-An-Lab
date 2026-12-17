@@ -33,7 +33,7 @@ export const MAC_OPS = new Set(['play', 'pause', 'toggle', 'next', 'previous', '
   'play_paths', 'queue_next', 'queue_last', 'play_at', 'remove', 'move', 'clear_upcoming']);
 
 export function onMacChange(fn) { onChange = fn; }
-const changed = () => { MP.rev++; onChange(); tell(); keepAhead(); };
+const changed = () => { MP.rev++; onChange(); tell(); keepAhead(); friendSoon(); partySoon(); };
 
 // ── Kept ahead: songs only the phone holds come whole while it answers ──
 // An iPhone stops answering soon after its screen locks; the queue from the
@@ -47,6 +47,86 @@ function keepAhead() {
   if (key === keepSent) return;
   keepSent = key;
   post('/api/play/keep', {refs, can: canPlay(), confirmed: MP.streamOk}).catch(() => {});
+}
+
+// ── Friends: now playing and listening along (F4) ──
+// What plays here goes to the Companion, which tells friends who may see
+// it and, while following someone, answers with what to do to stay with
+// them. Only song references and times; the server works out the rest.
+const FL = {timer: null, soon: null, busy: false, again: false, wake: -1, sent: ''};
+function friendSoon() {
+  if (FL.soon || !(app.S && app.S.friends && app.S.friends.listen_on)) return;
+  FL.soon = setTimeout(() => { FL.soon = null; friendReport(); }, 300);
+}
+/// The state stream says the Companion wants a report now.
+export function friendWake(f) {
+  if (!f || f.listen_wake === FL.wake) return;
+  const first = FL.wake < 0;
+  FL.wake = f.listen_wake;
+  if (!first || f.listen_on) friendReport();
+}
+async function friendReport() {
+  if (onServer() || !(app.S && app.S.friends && app.S.friends.listen_on)) { clearTimeout(FL.timer); FL.timer = null; return; }
+  if (FL.busy) { FL.again = true; return; }
+  FL.busy = true;
+  let every = null;
+  try {
+    const it = MP.q[MP.i];
+    const t0 = performance.now();
+    const r = await post('/api/friends/player', it ? {ref: it.ref, pos: audio ? audio.currentTime * 1000 : 0, playing: !!(audio && !audio.paused)} : {});
+    every = r && r.every_ms || null;
+    if (r && r.order) await friendObey(r.order, (performance.now() - t0) / 2);
+  } catch (_) {} finally { FL.busy = false; }
+  clearTimeout(FL.timer);
+  FL.timer = every ? setTimeout(friendReport, every) : null;
+  if (FL.again) { FL.again = false; friendReport(); }
+}
+async function friendObey(o, lag) {
+  const pos = o.pos + (o.playing ? lag : 0);
+  switch (o.op) {
+    case 'load':
+      if (o.ref) await macPlay([o.ref], 0, null, {at: pos / 1000, paused: !o.playing, quiet: true, source: 'friend'});
+      break;
+    case 'seek': if (audio) audio.currentTime = Math.max(0, pos / 1000); break;
+    case 'play': if (audio) { audio.currentTime = Math.max(0, pos / 1000); audio.play().catch(() => {}); } break;
+    case 'pause': if (audio) audio.pause(); break;
+  }
+}
+
+// ── Party queue (F5) ──
+// While a party is on, this player tells the Companion what plays and
+// what's queued; the answer has the guests' songs, which go to the end of
+// the queue here, and whether they voted to skip.
+const PQ = {timer: null, soon: null, busy: false, again: false, rev: -1};
+const partyOn = () => !onServer() && !!(app.S && app.S.party && app.S.party.on);
+function partySoon() {
+  if (PQ.soon || !partyOn()) return;
+  PQ.soon = setTimeout(() => { PQ.soon = null; partyReport(); }, 300);
+}
+/// The state stream: a party started or ended, or a guest did something.
+export function partyWake(p) {
+  if (!p) return;
+  if (!p.on) { clearTimeout(PQ.timer); PQ.timer = null; PQ.rev = -1; return; }
+  if (p.rev !== PQ.rev) { PQ.rev = p.rev; partySoon(); }
+}
+async function partyReport() {
+  if (!partyOn()) { clearTimeout(PQ.timer); PQ.timer = null; return; }
+  if (PQ.busy) { PQ.again = true; return; }
+  PQ.busy = true;
+  try {
+    const it = MP.q[MP.i];
+    const d = audio && isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : it ? it.dur || 0 : 0;
+    const r = await post('/api/party/player', {
+      ref: it ? it.ref : null, pos: audio && it ? audio.currentTime * 1000 : 0, dur: d || null,
+      playing: !!(it && audio && !audio.paused), next: MP.q.slice(MP.i + 1, MP.i + 201).map(x => x.ref),
+    });
+    for (const a of (r && r.add) || []) await macEnqueue('queue_last', [a.ref], 'A song from ' + (a.by || 'a guest'));
+    if (r && r.skip && MP.q[MP.i]) { advance(1, false); notify('Skipped: the guests voted'); }
+  } catch (_) {} finally { PQ.busy = false; }
+  clearTimeout(PQ.timer);
+  PQ.timer = partyOn() ? setTimeout(partyReport, 2000) : null;
+  if (PQ.again) { PQ.again = false; partyReport(); }
+>>>>>>> origin/friends/5.3
 }
 
 // ── The phone's Plays on (5.0 D2.9) ──

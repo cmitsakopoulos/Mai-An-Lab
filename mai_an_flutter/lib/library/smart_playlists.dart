@@ -152,16 +152,26 @@ Future<List<String>> resolveSmartRule(
   }
 }
 
-/// [count] more songs continuing a walk past [have] (Extend).
+/// [count] more songs walked on past [have]. From the walk's seed by
+/// default (Extend: the walk carries on), or from [from], one of the
+/// playlist's songs (Walk from the last song), which any playlist the user
+/// edits can do, so [rule] may be null there.
 Future<List<String>> extendWalk(
-  SmartRule rule,
+  SmartRule? rule,
   Future<StationSource?> Function() stations, {
   required List<String> have,
   int count = 10,
+  String? from,
 }) async {
-  final src = await _source(rule, stations);
+  final start = from ?? rule?.seed;
+  final src = await _source(start, stations);
   return src
-      .open(rule.seed!, avoid: have, focused: rule.focused, maxPerArtist: 2)
+      .open(
+        start!,
+        avoid: have,
+        focused: rule?.focused ?? false,
+        maxPerArtist: 2,
+      )
       .take(count);
 }
 
@@ -170,7 +180,7 @@ Future<List<String>> _walk(
   Future<StationSource?> Function() stations, {
   required List<String> avoid,
 }) async {
-  final src = await _source(rule, stations);
+  final src = await _source(rule.seed, stations);
   final seed = rule.seed!;
   return [
     seed,
@@ -184,10 +194,9 @@ Future<List<String>> _walk(
 }
 
 Future<StationSource> _source(
-  SmartRule rule,
+  String? seed,
   Future<StationSource?> Function() stations,
 ) async {
-  final seed = rule.seed;
   if (seed == null || seed.isEmpty) {
     throw const SmartRuleException('This walk has no seed song.');
   }

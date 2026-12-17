@@ -1,10 +1,24 @@
+import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show PathMetric, Tangent;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show Ticker;
+import 'package:mai_an_core/catalogue.dart'
+    show
+        EdgeLook,
+        GraphCue,
+        GraphLayout,
+        flowPace,
+        graphCues,
+        layoutGraph,
+        withLooks;
 import 'package:mai_an_core/formats.dart'
     show FormatProfile, parseDeviceKeepFormat;
 
 import '../library/grey_actions.dart' show sizeLabel;
+import '../ui/frost.dart' show showFrostedSheet;
 import '../ui/tokens.dart';
 
 /// The household as a graph on the phone (5.1 N6): the model the computer
@@ -13,14 +27,21 @@ import '../ui/tokens.dart';
 /// The computer this phone is connected to is in the middle (the model is
 /// its view: it knows its own links); this phone is marked.
 
+/// What the graph shows (5.3 round 2): how each device is reached, and
+/// what it holds. Sync and activity are drawn on every lens (beads, the
+/// amber "behind" badge), so they need none of their own.
 enum GraphLens {
-  links('Connections'),
-  sync('Sync'),
-  music('Music'),
-  activity('Activity');
+  links('Connections', Icons.hub_outlined),
+  music('Music', Icons.library_music_outlined);
 
-  const GraphLens(this.label);
+  const GraphLens(this.label, this.icon);
   final String label;
+  final IconData icon;
+
+  /// A lens kept by name; one no longer offered ('sync', 'activity') is
+  /// Connections.
+  static GraphLens parse(String? name) =>
+      values.asNameMap()[name] ?? GraphLens.links;
 }
 
 class GFlow {
@@ -29,6 +50,9 @@ class GFlow {
   final bool toThem;
   final double? rate;
   final String? label;
+
+  /// The library syncing over the link (either way: beads both ways).
+  bool get sync => what == 'sync';
 }
 
 class GNode {
@@ -64,8 +88,15 @@ class GEdge {
     this.flows = const [],
     this.rate,
     this.shared,
+    this.look = EdgeLook.none,
+    this.was,
   });
   final String a, b, path;
+
+  /// What the link is drawn as (core's `edgeLook`), and the way it was
+  /// last up while it is down.
+  final EdgeLook look;
+  final String? was;
   final double? rttMs, rate;
   final String? relay;
   final List<GFlow> flows;
@@ -74,13 +105,23 @@ class GEdge {
 
 /// A [graph] JSON read; null when it has no node.
 class HouseholdModel {
-  HouseholdModel(this.here, this.nodes, this.edges);
+  HouseholdModel(this.here, this.nodes, this.edges, [this.raw = const {}]);
   final String here;
   final List<GNode> nodes;
   final List<GEdge> edges;
 
-  static HouseholdModel? parse(Object? json) {
-    if (json is! Map) return null;
+  /// The JSON it was read from (with looks): what cues are diffed on.
+  final Map<String, Object?> raw;
+
+  static HouseholdModel? parse(Object? source) {
+    if (source is! Map) return null;
+    var json = source.cast<String, Object?>();
+    // A Companion before 5.3 sends no looks: core gives them.
+    if (((json['edges'] as List?) ?? const []).any(
+      (e) => e is Map && e['look'] == null,
+    )) {
+      json = withLooks(json);
+    }
     DateTime? at(Object? v) =>
         v is num ? DateTime.fromMillisecondsSinceEpoch(v.toInt()) : null;
     int? n(Object? v) => v is num ? v.toInt() : null;
@@ -115,6 +156,8 @@ class HouseholdModel {
             relay: x['relay'] as String?,
             rate: d(x['rate']),
             shared: n(x['shared']),
+            look: EdgeLook.parse(x['look']),
+            was: x['was'] as String?,
             flows: [
               for (final f in (x['flows'] as List?) ?? const [])
                 if (f is Map)
@@ -130,7 +173,7 @@ class HouseholdModel {
     final here = json['here'] is String
         ? json['here'] as String
         : nodes.first.uid;
-    return HouseholdModel(here, nodes, edges);
+    return HouseholdModel(here, nodes, edges, json);
   }
 
   GEdge? edgeTo(String uid) {
@@ -141,7 +184,65 @@ class HouseholdModel {
   }
 
   bool get moving => edges.any((e) => e.flows.isNotEmpty);
+
+  /// Where each device sits in a box of [size]: core's [layoutGraph], the
+  /// same layout the Companion draws (kept until the size changes).
+  GraphLayout layout(Size size) {
+    final l = _laid;
+    if (l != null && l.w == size.width && l.h == size.height) return l;
+    return _laid = layoutGraph(
+      raw,
+      w: size.width,
+      h: size.height,
+      radius: 19,
+      label: 32,
+      labelWidth: 92,
+      pad: 8,
+    );
+  }
+
+  GraphLayout? _laid;
+
+  /// The same household with the library syncing on the link to [uid]
+  /// (this phone's own round, which the computer may not report yet).
+  HouseholdModel syncingWith(String uid) {
+    if (edgeTo(uid)?.flows.any((f) => f.sync) ?? true) return this;
+    final m = HouseholdModel(here, nodes, [
+      for (final e in edges)
+        if (e.b != uid)
+          e
+        else
+          GEdge(
+            a: e.a,
+            b: e.b,
+            path: e.path,
+            rttMs: e.rttMs,
+            relay: e.relay,
+            rate: e.rate,
+            shared: e.shared,
+            look: e.look,
+            was: e.was,
+            flows: [
+              ...e.flows,
+              GFlow(what: 'sync', toThem: false),
+            ],
+          ),
+    ], raw);
+    m._laid = _laid;
+    return m;
+  }
 }
+
+/// How tall the graph is for [count] devices: room to breathe as more join.
+double graphHeight(int count) => count <= 4
+    ? 250
+    : count <= 7
+    ? 290
+    : 330;
+
+/// A name as a node shows it: 14 characters at most.
+String shortName(String s) =>
+    s.runes.length <= 14 ? s : '${String.fromCharCodes(s.runes.take(13))}…';
 
 // ── Words (as the Companion's page says them) ──
 
@@ -190,55 +291,34 @@ String _ago(DateTime t) {
   return '${d.inDays} d ago';
 }
 
-String nodeLine(GNode n, GEdge? e, GraphLens lens, {bool self = false}) {
+/// The second line under a device: only when something is happening
+/// (Connections) or what it holds (Music); its state is in its look and
+/// its sheet.
+String nodeLine(GNode n, GEdge? e, GraphLens lens) {
   switch (lens) {
-    case GraphLens.sync:
-      if (n.here) return 'Holds the newest';
-      final b = n.behind;
-      if (b == null) {
-        return n.syncedAt != null
-            ? 'Synced ${_ago(n.syncedAt!)}'
-            : 'Not pulled yet';
-      }
-      return b == 0
-          ? 'In sync'
-          : '${compactCount(b)} change${b == 1 ? '' : 's'} behind';
     case GraphLens.music:
-      if (n.songs == null) return n.keepFormat.shortLabel;
-      return '${compactCount(n.songs!)} songs · ${n.keepFormat.shortLabel}';
-    case GraphLens.activity:
-      if (n.here) return '';
-      final f = e?.flows ?? const [];
-      if (f.isEmpty) return n.state == 'up' ? 'Nothing moving' : '';
-      return f.length == 1
-          ? (f.first.what == 'stream' ? 'Streaming' : 'Sending')
-          : '${f.length} moving';
+      return n.songs == null ? '' : '${compactCount(n.songs!)} songs';
     case GraphLens.links:
-      if (self) return 'This phone';
-      if (n.here) return 'Connected';
-      if (n.state == 'up') return 'Online';
-      if (n.state == 'asleep') return 'Asleep · can be woken';
-      return n.seen != null ? 'Seen ${_ago(n.seen!)}' : 'Not seen yet';
+      final f = e?.flows ?? const <GFlow>[];
+      if (f.any((x) => x.sync)) return 'Syncing…';
+      if (f.any((x) => x.what == 'stream')) return 'Streaming';
+      return f.isEmpty ? '' : 'Sending';
   }
+}
+
+/// A device's state in words: its sheet's chip, and what is read aloud.
+String nodeStatus(GNode n, {bool self = false}) {
+  if (self) return 'This phone';
+  if (n.here) return 'Connected';
+  if (n.state == 'up') return 'Online';
+  if (n.state == 'asleep') return 'Asleep · can be woken';
+  return n.seen != null ? 'Seen ${_ago(n.seen!)}' : 'Not seen yet';
 }
 
 String edgeLabel(GEdge e, GNode n, GraphLens lens) {
   switch (lens) {
-    case GraphLens.sync:
-      final b = n.behind;
-      return b == null
-          ? ''
-          : b == 0
-          ? '✓'
-          : '${compactCount(b)} to send';
     case GraphLens.music:
       return e.shared == null ? '' : '${compactCount(e.shared!)} shared';
-    case GraphLens.activity:
-      if (e.flows.isEmpty) return '';
-      return [
-        ?e.flows.first.label,
-        rateText(e.rate),
-      ].where((s) => s.isNotEmpty).join(' · ');
     case GraphLens.links:
       if (e.path == 'asleep' || e.path == 'none') return '';
       return [
@@ -255,45 +335,37 @@ String edgeLabel(GEdge e, GNode n, GraphLens lens) {
   }
 }
 
-/// Where each node sits in [size]: the middle one, phones to the left,
-/// computers to the right (the model's order), on an ellipse.
-Map<String, Offset> layoutHousehold(HouseholdModel g, Size size) {
-  final c = Offset(size.width / 2, size.height / 2 - 14);
-  final others = [
-    for (final n in g.nodes)
-      if (!n.here) n,
-  ];
-  final k = others.length;
-  final rx = size.width * (k <= 2 ? 0.34 : 0.36);
-  final ry = k <= 2 ? 0.0 : size.height * 0.30;
-  final pos = <String, Offset>{
-    for (final n in g.nodes)
-      if (n.here) n.uid: c,
-  };
-  for (var i = 0; i < k; i++) {
-    final a =
-        math.pi +
-        (k == 1
-            ? 0
-            : k == 2
-            ? i * math.pi
-            : (i / k) * 2 * math.pi - math.pi / 2 + math.pi / k);
-    pos[others[i].uid] = c + Offset(rx * math.cos(a), ry * math.sin(a));
-  }
-  return pos;
-}
+IconData lookIcon(EdgeLook l) => switch (l) {
+  EdgeLook.cable => Icons.usb_rounded,
+  EdgeLook.wifi => Icons.wifi_rounded,
+  EdgeLook.ethernet => Icons.lan_outlined,
+  EdgeLook.internet => Icons.public_rounded,
+  EdgeLook.relay => Icons.cloud_outlined,
+  EdgeLook.asleep => Icons.bedtime_outlined,
+  EdgeLook.cut => Icons.usb_off_rounded,
+  _ => Icons.link_off_rounded,
+};
 
-double _radius(GNode n, int maxSongs) =>
-    15 + 10 * math.sqrt((n.songs ?? 0) / math.max(1, maxSongs));
+/// Where each node sits in [size] (core's layout).
+Map<String, Offset> layoutHousehold(HouseholdModel g, Size size) => {
+  for (final e in g.layout(size).places.entries)
+    e.key: Offset(e.value.x, e.value.y),
+};
 
-/// The edge's curve: straight, or bowed outwards through its relay.
-(Path, Offset mid) _curve(Offset a, Offset b, bool relay) {
+/// The edge's curve: bowed by the layout ([bend], a share of its length,
+/// so many spokes fan out), and outwards through its relay.
+(Path, Offset mid) _curve(
+  Offset a,
+  Offset b, {
+  bool relay = false,
+  double bend = 0,
+}) {
   final m = (a + b) / 2;
   final len = math.max(1.0, (b - a).distance);
   final nx = -(b.dy - a.dy) / len, ny = (b.dx - a.dx) / len;
   final out = ny > 0 ? -1.0 : 1.0;
-  final bend = relay ? 30.0 : 0.0;
-  final ctl = m + Offset(nx * bend * out, ny * bend * out);
+  final off = (relay ? 30.0 * out : 0.0) + bend * len;
+  final ctl = m + Offset(nx * off, ny * off);
   final p = Path()
     ..moveTo(a.dx, a.dy)
     ..quadraticBezierTo(ctl.dx, ctl.dy, b.dx, b.dy);
@@ -303,27 +375,54 @@ double _radius(GNode n, int maxSongs) =>
 /// What a tap at [at] hits: a node's uid, or an edge's (its far end's)
 /// uid as `edge:<uid>`, or null.
 String? hitHousehold(HouseholdModel g, Size size, Offset at) {
-  final pos = layoutHousehold(g, size);
-  final maxSongs = g.nodes.fold<int>(1, (m, n) => math.max(m, n.songs ?? 0));
+  final places = g.layout(size).places;
   for (final n in g.nodes) {
-    final p = pos[n.uid];
-    if (p != null && (p - at).distance <= _radius(n, maxSongs) + 12) {
+    final p = places[n.uid];
+    if (p != null &&
+        (Offset(p.x, p.y) - at).distance <= math.max(22, p.r + 10)) {
       return n.uid;
     }
   }
   for (final e in g.edges) {
-    final a = pos[e.a], b = pos[e.b];
+    final a = places[e.a], b = places[e.b];
     if (a == null || b == null) continue;
-    final (path, _) = _curve(a, b, e.path == 'relay');
+    final (path, _) = _curve(
+      Offset(a.x, a.y),
+      Offset(b.x, b.y),
+      relay: e.path == 'relay',
+      bend: b.bend,
+    );
     for (final m in path.computeMetrics()) {
       for (var t = 0.0; t <= m.length; t += 6) {
         final p = m.getTangentForOffset(t)?.position;
-        if (p != null && (p - at).distance < 16) return 'edge:${e.b}';
+        if (p != null && (p - at).distance < 14) return 'edge:${e.b}';
       }
     }
   }
   return null;
 }
+
+/// A cue playing on the graph: what happened to [uid], since [start]
+/// (seconds on the graph's clock).
+class LiveCue {
+  LiveCue(this.uid, this.cue, this.start);
+  final String uid;
+  final GraphCue cue;
+  final double start;
+
+  double progress(double now) =>
+      ((now - start) / (cue.ms / 1000)).clamp(0.0, 1.0);
+}
+
+/// Looks that move on their own while the link is up.
+const _ambient = {
+  EdgeLook.cable,
+  EdgeLook.wifi,
+  EdgeLook.ethernet,
+  EdgeLook.internet,
+  EdgeLook.relay,
+  EdgeLook.asleep,
+};
 
 class HouseholdGraph extends StatefulWidget {
   const HouseholdGraph({
@@ -331,7 +430,11 @@ class HouseholdGraph extends StatefulWidget {
     required this.model,
     this.selfName,
     this.useComputer,
-    this.height = 250,
+    this.height,
+    this.stale = false,
+    this.initialLens,
+    this.onLens,
+    this.syncing,
   });
 
   final HouseholdModel model;
@@ -342,7 +445,19 @@ class HouseholdGraph extends StatefulWidget {
   /// Moving to the computer [uid], when this phone may (null: it can't).
   final VoidCallback? Function(String uid)? useComputer;
 
-  final double height;
+  /// Null: by how many devices there are ([graphHeight]).
+  final double? height;
+
+  /// The household as it was when the link went: dimmed, nothing ambient.
+  final bool stale;
+
+  /// The lens last picked (its name), and where a new pick is kept.
+  final String? initialLens;
+  final ValueChanged<String>? onLens;
+
+  /// This phone's own library sync: while a round is on, beads run on its
+  /// link to the computer.
+  final ValueListenable<bool>? syncing;
 
   @override
   State<HouseholdGraph> createState() => _HouseholdGraphState();
@@ -350,37 +465,123 @@ class HouseholdGraph extends StatefulWidget {
 
 class _HouseholdGraphState extends State<HouseholdGraph>
     with SingleTickerProviderStateMixin {
-  GraphLens lens = GraphLens.links;
-  late final AnimationController _flow = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 1),
-  );
+  late GraphLens lens = GraphLens.parse(widget.initialLens);
+
+  /// The graph's clock: particles and cues are placed by it, so they keep
+  /// their place when the ticker stops and starts.
+  double _base = 0, _run = 0;
+  final _time = ValueNotifier<double>(0);
+  late final Ticker _ticker = createTicker((elapsed) {
+    _run = elapsed.inMicroseconds / 1e6;
+    _time.value = _now;
+    _expire();
+  });
+  final _cues = <LiveCue>[];
+  bool _still = false;
+
+  /// The device or link whose sheet is open: its link's words show even
+  /// when the graph is crowded.
+  String? _picked;
+
+  /// A sync round shows for a moment at least, however quick it was:
+  /// [_held] until [_hold] runs out.
+  bool _held = false;
+  Timer? _hold;
+
+  double get _now => _base + _run;
 
   @override
   void initState() {
     super.initState();
+    widget.syncing?.addListener(_onSyncing);
+  }
+
+  void _onSyncing() {
+    if (!mounted) return;
+    if (widget.syncing!.value) {
+      _held = true;
+      _hold?.cancel();
+      _hold = Timer(const Duration(milliseconds: 2500), () {
+        _held = false;
+        if (mounted) setState(_sync);
+      });
+    }
+    setState(_sync);
+  }
+
+  bool get _syncingNow =>
+      !widget.stale && ((widget.syncing?.value ?? false) || _held);
+
+  /// The model as drawn: with this phone's own sync on its link.
+  HouseholdModel get _shown {
+    final m = widget.model;
+    if (!_syncingNow) return m;
+    final me = m.nodes
+        .where((n) => n.isPhone && !n.here && n.name == widget.selfName)
+        .firstOrNull;
+    return me == null ? m : m.syncingWith(me.uid);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _still = MediaQuery.disableAnimationsOf(context);
+    if (_still) _cues.clear();
     _sync();
   }
 
   @override
   void didUpdateWidget(HouseholdGraph old) {
     super.didUpdateWidget(old);
+    if (!identical(old.syncing, widget.syncing)) {
+      old.syncing?.removeListener(_onSyncing);
+      widget.syncing?.addListener(_onSyncing);
+    }
+    if (!identical(old.model.raw, widget.model.raw) && !_still) {
+      final now = _now;
+      for (final c in graphCues(old.model.raw, widget.model.raw)) {
+        _cues.add(LiveCue(c.uid, c.cue, now));
+      }
+    }
     _sync();
   }
 
-  /// Particles tick only while something moves.
+  bool get _wants =>
+      !_still &&
+      (_cues.isNotEmpty ||
+          _shown.moving ||
+          (!widget.stale &&
+              widget.model.edges.any((e) => _ambient.contains(e.look))));
+
+  void _expire() {
+    if (_cues.isEmpty) return;
+    final now = _now;
+    _cues.removeWhere((c) => c.progress(now) >= 1);
+    if (!_wants) _stop();
+  }
+
+  /// The clock ticks only while something moves or plays.
   void _sync() {
-    final moving = widget.model.moving;
-    if (moving && !_flow.isAnimating) {
-      _flow.repeat();
-    } else if (!moving && _flow.isAnimating) {
-      _flow.stop();
+    if (_wants && !_ticker.isActive) {
+      _ticker.start();
+    } else if (!_wants && _ticker.isActive) {
+      _stop();
     }
+  }
+
+  void _stop() {
+    _ticker.stop();
+    _base += _run;
+    _run = 0;
+    _time.value = _now;
   }
 
   @override
   void dispose() {
-    _flow.dispose();
+    widget.syncing?.removeListener(_onSyncing);
+    _hold?.cancel();
+    _ticker.dispose();
+    _time.dispose();
     super.dispose();
   }
 
@@ -391,6 +592,8 @@ class _HouseholdGraphState extends State<HouseholdGraph>
       warn: context.warning,
       accent: Theme.of(context).colorScheme.primary,
     );
+    final model = _shown;
+    final height = widget.height ?? graphHeight(model.nodes.length);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -406,6 +609,7 @@ class _HouseholdGraphState extends State<HouseholdGraph>
               for (final l in GraphLens.values)
                 ButtonSegment(
                   value: l,
+                  icon: Icon(l.icon, size: 16),
                   label: Text(
                     l.label,
                     style: const TextStyle(fontSize: 12),
@@ -416,28 +620,38 @@ class _HouseholdGraphState extends State<HouseholdGraph>
                 ),
             ],
             selected: {lens},
-            onSelectionChanged: (s) => setState(() => lens = s.first),
+            onSelectionChanged: (s) {
+              setState(() => lens = s.first);
+              widget.onLens?.call(s.first.name);
+            },
           ),
         ),
-        SizedBox(
-          height: widget.height,
+        AnimatedContainer(
+          duration: _still ? Duration.zero : const Duration(milliseconds: 450),
+          curve: Curves.easeOutCubic,
+          height: height,
           child: LayoutBuilder(
             builder: (context, box) {
-              final size = Size(box.maxWidth, widget.height);
+              final size = Size(box.maxWidth, box.maxHeight);
               return GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTapUp: (d) => _tap(size, d.localPosition),
-                onLongPressStart: (d) => _tap(size, d.localPosition),
+                onTapUp: (d) => _tap(model, size, d.localPosition),
+                onLongPressStart: (d) => _tap(model, size, d.localPosition),
                 child: Semantics(
                   label: _describe(),
                   child: CustomPaint(
                     size: size,
                     painter: HouseholdPainter(
-                      model: widget.model,
+                      model: model,
                       lens: lens,
                       selfName: widget.selfName,
                       colors: colors,
-                      flow: _flow,
+                      time: _time,
+                      cues: _cues,
+                      stale: widget.stale,
+                      still: _still,
+                      picked: _picked,
+                      font: Theme.of(context).textTheme.bodyMedium?.fontFamily,
                     ),
                   ),
                 ),
@@ -449,94 +663,241 @@ class _HouseholdGraphState extends State<HouseholdGraph>
     );
   }
 
+  bool _isSelf(GNode n) => n.isPhone && n.name == widget.selfName;
+
   String _describe() => [
+    if (widget.stale) 'As last seen',
     for (final n in widget.model.nodes)
-      '${n.name}: ${nodeLine(n, widget.model.edgeTo(n.uid), GraphLens.links, self: n.name == widget.selfName)}',
+      '${n.name}: ${nodeStatus(n, self: _isSelf(n))}',
   ].join('. ');
 
-  void _tap(Size size, Offset at) {
-    final hit = hitHousehold(widget.model, size, at);
+  void _tap(HouseholdModel g, Size size, Offset at) {
+    final hit = hitHousehold(g, size, at);
     if (hit == null) return;
-    final g = widget.model;
     final uid = hit.startsWith('edge:') ? hit.substring(5) : hit;
     final n = g.nodes.where((x) => x.uid == uid).firstOrNull;
     if (n == null) return;
     final e = g.edgeTo(uid);
     if (hit.startsWith('edge:')) {
-      _sheet(n.name, _edgeLines(e!, n), null);
+      if (e != null) _edgeSheet(e, n);
     } else {
-      _sheet(
-        n.name,
-        _nodeLines(n, e),
-        n.isPhone || n.here ? null : widget.useComputer?.call(n.uid),
-      );
+      _nodeSheet(n, e);
     }
   }
 
-  List<String> _nodeLines(GNode n, GEdge? e) => [
-    if (n.name == widget.selfName) 'This phone',
-    if (n.here) 'The computer this phone is connected to',
-    if (e != null)
-      [
-        pathWord(e.path, computer: !n.isPhone),
-        msText(e.rttMs),
-      ].where((s) => s.isNotEmpty).join(' · '),
-    if (n.songs != null)
-      '${compactCount(n.songs!)} songs'
-          '${(n.onlyHere ?? 0) > 0 ? ', ${compactCount(n.onlyHere!)} only here' : ''}',
-    'Keeps files as: ${n.keepFormat.shortLabel}',
-    if (!n.here && n.behind != null)
-      n.behind == 0 ? 'In sync' : '${compactCount(n.behind!)} changes behind',
-    if (n.state != 'up' && !n.here && n.seen != null) 'Seen ${_ago(n.seen!)}',
-  ];
+  (String, Color) _statusOf(GNode n) {
+    final self = _isSelf(n);
+    final s = nodeStatus(n, self: self);
+    if (n.here) return (s, GraphColors.blue);
+    if (self) return (s, Theme.of(context).colorScheme.primary);
+    return switch (n.state) {
+      'up' => (s, context.success),
+      'asleep' => (s, GraphColors.teal),
+      _ => (s, Tokens.dim),
+    };
+  }
 
-  List<String> _edgeLines(GEdge e, GNode n) => [
-    [
+  Color _lookColor(EdgeLook l) => switch (l) {
+    EdgeLook.cable || EdgeLook.wifi || EdgeLook.ethernet => context.success,
+    EdgeLook.internet => GraphColors.blue,
+    EdgeLook.relay => GraphColors.violet,
+    EdgeLook.asleep => GraphColors.teal,
+    EdgeLook.cut => context.warning,
+    _ => Tokens.dim,
+  };
+
+  String _flowLine(GFlow f, GNode n) => f.sync
+      ? 'Syncing the library with ${n.name}'
+      : '${f.what == 'stream' ? 'Streaming' : 'Sending'}'
+            '${f.label != null ? ' “${f.label}”' : ''}'
+            ' ${f.toThem ? 'to' : 'from'} ${n.name}'
+            '${f.rate != null ? ' · ${rateText(f.rate)}' : ''}';
+
+  IconData _flowIcon(GFlow f) => f.sync
+      ? Icons.sync_rounded
+      : f.what == 'stream'
+      ? Icons.graphic_eq_rounded
+      : Icons.swap_vert_rounded;
+
+  void _nodeSheet(GNode n, GEdge? e) {
+    final (status, tone) = _statusOf(n);
+    final use = n.isPhone || n.here ? null : widget.useComputer?.call(n.uid);
+    _sheet(
+      pick: n.uid,
+      icon: n.isPhone
+          ? Icons.smartphone_rounded
+          : n.role == 'server'
+          ? Icons.dns_rounded
+          : Icons.computer_rounded,
+      title: n.name,
+      status: status,
+      tone: tone,
+      facts: [
+        if (n.here)
+          (Icons.link_rounded, 'The computer this phone is connected to'),
+        if (e != null)
+          (
+            lookIcon(e.look),
+            [
+              pathWord(e.path, computer: !n.isPhone),
+              msText(e.rttMs),
+            ].where((s) => s.isNotEmpty).join(' · '),
+          ),
+        if (n.songs != null)
+          (
+            Icons.library_music_outlined,
+            '${compactCount(n.songs!)} songs'
+                '${(n.onlyHere ?? 0) > 0 ? ', ${compactCount(n.onlyHere!)} only here' : ''}',
+          ),
+        (
+          Icons.high_quality_outlined,
+          'Keeps files as: ${n.keepFormat.shortLabel}',
+        ),
+        if (!n.here && n.behind != null)
+          (
+            Icons.sync_rounded,
+            n.behind == 0
+                ? 'In sync'
+                : '${compactCount(n.behind!)} changes behind',
+          ),
+        if (n.syncedAt != null && !n.here)
+          (Icons.history_rounded, 'Synced ${_ago(n.syncedAt!)}'),
+        for (final f in e?.flows ?? const <GFlow>[])
+          (_flowIcon(f), _flowLine(f, n)),
+      ],
+      action: use == null
+          ? null
+          : ('Use this computer', Icons.swap_horiz_rounded, use),
+    );
+  }
+
+  void _edgeSheet(GEdge e, GNode n) {
+    final status = [
       pathWord(e.path, computer: !n.isPhone),
       msText(e.rttMs),
-    ].where((s) => s.isNotEmpty).join(' · '),
-    if (e.relay != null) 'Relay: ${relayPlace(e.relay)} (${e.relay})',
-    for (final f in e.flows)
-      '${f.what == 'stream' ? 'Streaming' : 'Sending'}'
-          '${f.label != null ? ' “${f.label}”' : ''}'
-          ' ${f.toThem ? 'to' : 'from'} ${n.name}'
-          '${f.rate != null ? ' · ${rateText(f.rate)}' : ''}',
-    if (e.shared != null) '${compactCount(e.shared!)} songs on both',
-  ];
+    ].where((s) => s.isNotEmpty).join(' · ');
+    _sheet(
+      pick: e.b,
+      icon: lookIcon(e.look),
+      title: 'Link to ${n.name}',
+      status: status,
+      tone: _lookColor(e.look),
+      facts: [
+        if (e.look == EdgeLook.cut)
+          (Icons.power_off_rounded, 'The cable was unplugged'),
+        if (e.relay != null)
+          (Icons.cloud_outlined, 'Relay: ${relayPlace(e.relay)} (${e.relay})'),
+        if (e.rate != null && e.rate! > 0)
+          (Icons.speed_rounded, rateText(e.rate)),
+        for (final f in e.flows) (_flowIcon(f), _flowLine(f, n)),
+        if (e.shared != null)
+          (
+            Icons.library_music_outlined,
+            '${compactCount(e.shared!)} songs on both',
+          ),
+      ],
+    );
+  }
 
-  void _sheet(String title, List<String> lines, VoidCallback? use) {
-    showModalBottomSheet<void>(
+  /// A device's or a link's sheet, in the app's frosted glass: a tinted
+  /// tile, the name, a chip with its state, then a row per fact.
+  void _sheet({
+    required String pick,
+    required IconData icon,
+    required String title,
+    required String status,
+    required Color tone,
+    required List<(IconData, String)> facts,
+    (String, IconData, VoidCallback)? action,
+  }) {
+    setState(() => _picked = pick);
+    showFrostedSheet<void>(
       context: context,
       showDragHandle: true,
       builder: (context) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(title, style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 8),
-              for (final l in lines)
+              Row(
+                children: [
+                  Container(
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: tone.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: tone.withValues(alpha: 0.45)),
+                    ),
+                    child: Icon(icon, color: tone, size: 24),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tone.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            status,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: tone,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              for (final (i, t) in facts)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 3),
-                  child: Text(l, style: const TextStyle(color: Tokens.dim)),
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      Icon(i, size: 18, color: Tokens.dim),
+                      const SizedBox(width: 14),
+                      Expanded(child: Text(t)),
+                    ],
+                  ),
                 ),
-              if (use != null) ...[
+              if (action case (final label, final ic, final run)) ...[
                 const SizedBox(height: 12),
-                FilledButton.tonal(
+                FilledButton.tonalIcon(
                   onPressed: () {
                     Navigator.pop(context);
-                    use();
+                    run();
                   },
-                  child: const Text('Use this computer'),
+                  icon: Icon(ic, size: 18),
+                  label: Text(label),
                 ),
               ],
             ],
           ),
         ),
       ),
-    );
+    ).whenComplete(() {
+      if (mounted) setState(() => _picked = null);
+    });
   }
 }
 
@@ -550,82 +911,356 @@ class GraphColors {
   static const blue = Color(0xFF0A84FF);
   static const violet = Color(0xFFBF5AF2);
   static const teal = Color(0xFF40C8E0);
+  static const spark = Color(0xFFFFF8D6);
+  static const burst = Color(0xFFFFD56B);
 }
 
+double _ease(double t) => Curves.easeOutCubic.transform(t.clamp(0.0, 1.0));
+
+/// Draws the household: each link by its look (PLAN_5.3_HUB_POLISH), as
+/// the Companion's page draws it in SVG, and the cues playing on it.
 class HouseholdPainter extends CustomPainter {
   HouseholdPainter({
     required this.model,
     required this.lens,
     required this.colors,
-    required this.flow,
+    required this.time,
+    this.cues = const [],
     this.selfName,
-  }) : super(repaint: flow);
+    this.stale = false,
+    this.still = false,
+    this.picked,
+    this.font,
+  }) : super(repaint: time);
 
   final HouseholdModel model;
   final GraphLens lens;
   final String? selfName;
   final GraphColors colors;
-  final Animation<double> flow;
+  final ValueListenable<double> time;
+  final List<LiveCue> cues;
+  final bool stale, still;
+
+  /// The device whose sheet is open: its link's words always show.
+  final String? picked;
+
+  /// The app's font, for the words drawn on the graph.
+  final String? font;
+
+  LiveCue? _cue(String uid, Set<GraphCue> kinds) {
+    for (final c in cues) {
+      if (c.uid == uid && kinds.contains(c.cue)) return c;
+    }
+    return null;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    final pos = layoutHousehold(model, size);
+    final now = time.value;
+    if (stale) {
+      canvas.saveLayer(
+        Offset.zero & size,
+        Paint()..color = const Color(0xA0000000),
+      );
+    }
+    final laid = model.layout(size);
+    final places = laid.places;
+    final crowded = laid.crowded;
+    // Strokes thin a little as the household grows.
+    final thin = 0.7 + 0.3 * laid.scale;
     final maxSongs = model.nodes.fold<int>(
       1,
       (m, n) => math.max(m, n.songs ?? 0),
     );
     final byUid = {for (final n in model.nodes) n.uid: n};
+    final particles = !still && !stale;
+    // A device that just joined slides out from the middle.
+    final centre = places[model.here] == null
+        ? size.center(Offset.zero)
+        : Offset(places[model.here]!.x, places[model.here]!.y);
+    double grown(String uid) {
+      final j = _cue(uid, {GraphCue.joined});
+      return j == null ? 1 : _ease(j.progress(now));
+    }
+
+    final pos = <String, Offset>{
+      for (final e in places.entries)
+        e.key: Offset.lerp(centre, Offset(e.value.x, e.value.y), grown(e.key))!,
+    };
+    double radius(String uid) => places[uid]?.r ?? 18;
 
     for (final e in model.edges) {
       final a = pos[e.a], b = pos[e.b], n = byUid[e.b];
       if (a == null || b == null || n == null) continue;
-      final (curve, mid) = _curve(a, b, e.path == 'relay');
+      final (full, mid) = _curve(
+        a,
+        b,
+        relay: e.path == 'relay',
+        bend: places[e.b]?.bend ?? 0,
+      );
+      // A new link draws itself out from the middle.
+      final grow = grown(e.b);
+      final curve = grow < 1
+          ? (full.computeMetrics().firstOrNull?.extractPath(
+                  0,
+                  grow * full.computeMetrics().first.length,
+                ) ??
+                full)
+          : full;
+      final metric = full.computeMetrics().firstOrNull;
+      if (metric == null) continue;
+      final len = metric.length;
+      Tangent tan(double f) =>
+          metric.getTangentForOffset(f.clamp(0.0, 1.0) * len)!;
+      Offset at(double f) => tan(f).position;
+      double dir(double f) {
+        final v = tan(f).vector;
+        return math.atan2(v.dy, v.dx);
+      }
+
       final moving = e.flows.isNotEmpty;
-      final dim = lens == GraphLens.activity && !moving;
-      final paint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round;
-      List<double>? dash;
-      switch (e.path) {
-        case 'cable':
-          paint
-            ..color = colors.ok
-            ..strokeWidth = 4.5;
-        case 'lan':
-          paint
-            ..color = colors.ok
-            ..strokeWidth = 2.2;
-        case 'direct':
-          paint
-            ..color = GraphColors.blue
-            ..strokeWidth = 2;
-          dash = [7, 5];
-        case 'relay':
-          paint
-            ..color = GraphColors.violet
-            ..strokeWidth = 2.4;
-          dash = [0.5, 5];
-        case 'asleep':
-          paint
-            ..color = GraphColors.teal.withValues(alpha: 0.5)
-            ..strokeWidth = 1.4;
-          dash = [2, 6];
-        default:
-          paint
-            ..color = Tokens.border
-            ..strokeWidth = 1;
+      final syncing = e.flows.any((f) => f.sync);
+      const fade = 1.0;
+      final decoFade = grow < 1
+          ? 0.0
+          : lens == GraphLens.music
+          ? 0.35
+          : 1.0;
+      final look = e.look;
+      final musicLine = lens == GraphLens.music && e.shared != null;
+      final toThem = e.flows.isEmpty || e.flows.first.toThem;
+      final ra = radius(e.a), rb = radius(e.b);
+
+      // ── Under the line: the cord, or the halves of a cut / lost link ──
+      if (look == EdgeLook.cable && !musicLine) {
+        canvas.drawPath(
+          curve,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = 9 * thin
+            ..color = Color.alphaBlend(
+              colors.ok.withValues(alpha: 0.30),
+              Tokens.surface2,
+            ).withValues(alpha: fade),
+        );
       }
-      if (lens == GraphLens.music && e.shared != null) {
-        paint
-          ..color = GraphColors.blue.withValues(alpha: 0.8)
-          ..strokeWidth = 1.5 + 6 * math.sqrt(e.shared! / maxSongs);
-        dash = null;
+      final broken =
+          (look == EdgeLook.cut || look == EdgeLook.lost) && !musicLine;
+      if (broken) {
+        final unplug = _cue(e.b, {GraphCue.unplugged});
+        final drop = look == EdgeLook.cut
+            ? 18 * (unplug == null ? 1.0 : _ease(unplug.progress(now)))
+            : 0.0;
+        final drop1 = _cue(e.b, {GraphCue.dropped});
+        final flick = drop1 == null
+            ? 1.0
+            : 1 - 0.65 * math.sin(math.pi * drop1.progress(now));
+        final paint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round;
+        if (look == EdgeLook.cut) {
+          paint
+            ..strokeWidth = 6
+            ..color = Color.alphaBlend(
+              Tokens.dim.withValues(alpha: 0.35),
+              Tokens.surface2,
+            ).withValues(alpha: fade * flick);
+        } else {
+          paint
+            ..strokeWidth = 1.4
+            ..color = Tokens.border.withValues(alpha: fade * flick);
+        }
+        for (final (from, f) in [(a, 0.42), (b, 0.58)]) {
+          final end = at(f);
+          final hang = end + Offset(0, drop);
+          final ctl = (from + end) / 2 + Offset(0, drop * 0.2);
+          final half = Path()
+            ..moveTo(from.dx, from.dy)
+            ..quadraticBezierTo(ctl.dx, ctl.dy, hang.dx, hang.dy);
+          _stroke(canvas, half, paint, look == EdgeLook.lost ? [3, 4] : null);
+          if (look == EdgeLook.cut) {
+            final fray = Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeCap = StrokeCap.round
+              ..strokeWidth = 1.2
+              ..color = colors.warn.withValues(alpha: 0.7 * fade);
+            for (final d in const [Offset(-3, 5), Offset(0, 6), Offset(3, 5)]) {
+              canvas.drawLine(hang, hang + d, fray);
+            }
+          }
+        }
       }
-      if (dim) paint.color = paint.color.withValues(alpha: 0.18);
-      if (lens == GraphLens.sync) {
-        paint.color = paint.color.withValues(alpha: 0.55);
+
+      // ── The line ──
+      if (!broken) {
+        final paint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round;
+        List<double>? dash;
+        switch (look) {
+          case EdgeLook.cable:
+            paint
+              ..color = colors.ok
+              ..strokeWidth = 3;
+          case EdgeLook.wifi:
+            paint
+              ..color = colors.ok.withValues(alpha: moving ? 1 : 0.75)
+              ..strokeWidth = 1.6;
+            dash = [1, 5];
+          case EdgeLook.ethernet:
+            paint
+              ..color = colors.ok
+              ..strokeWidth = 2.4;
+          case EdgeLook.internet:
+            paint
+              ..color = GraphColors.blue
+              ..strokeWidth = 2;
+            dash = [7, 5];
+          case EdgeLook.relay:
+            paint
+              ..color = GraphColors.violet
+              ..strokeWidth = 2.4;
+            dash = [0.5, 5];
+          case EdgeLook.asleep:
+            final doze = still || stale
+                ? 0.45
+                : 0.3 + 0.35 * (0.5 + 0.5 * math.sin(2 * math.pi * now / 4.2));
+            paint
+              ..color = GraphColors.teal.withValues(alpha: doze)
+              ..strokeWidth = 1.4;
+            dash = [2, 6];
+          default:
+            paint
+              ..color = Tokens.border
+              ..strokeWidth = 1;
+        }
+        if (musicLine) {
+          paint
+            ..color = GraphColors.blue.withValues(alpha: 0.8)
+            ..strokeWidth = 1.5 + 6 * math.sqrt(e.shared! / maxSongs);
+          dash = null;
+        }
+        paint.strokeWidth *= thin;
+        paint.color = paint.color.withValues(alpha: paint.color.a * fade);
+        _stroke(canvas, curve, paint, dash);
+        if (_cue(e.b, {GraphCue.downgraded}) case final c?) {
+          canvas.drawPath(
+            curve,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeCap = StrokeCap.round
+              ..strokeWidth = paint.strokeWidth + 0.6
+              ..color = colors.warn.withValues(
+                alpha: (1 - c.progress(now)) * fade,
+              ),
+          );
+        }
       }
-      _stroke(canvas, curve, paint, dash);
+
+      // ── Over the line: plugs, current, radio, packets ──
+      if (decoFade > 0 && !musicLine) {
+        if (look == EdgeLook.cable || look == EdgeLook.cut) {
+          final plugged = _cue(e.b, {GraphCue.plugged});
+          var snap = 1.0;
+          if (plugged != null) {
+            final t = ((now - plugged.start) / 0.42).clamp(0.0, 1.0);
+            snap = t < 0.6
+                ? 1.6 + (0.9 - 1.6) * (t / 0.6)
+                : 0.9 + 0.1 * ((t - 0.6) / 0.4);
+          }
+          final ta = math.min(0.3, (ra + 9) / len);
+          final tb = math.max(0.7, 1 - (rb + 9) / len);
+          for (final f in [ta, tb]) {
+            _plug(
+              canvas,
+              at(f),
+              dir(f),
+              snap,
+              look == EdgeLook.cable,
+              decoFade,
+            );
+          }
+        }
+        if (particles) {
+          double run(double frac) => toThem ? frac : 1 - frac;
+          switch (look) {
+            case EdgeLook.cable:
+              final k = moving ? 4 : 1;
+              final dur = moving ? flowPace(e.rate) * 0.8 : 2.6;
+              for (var i = 0; i < k; i++) {
+                final p = at(run(((now + i * dur / k) / dur) % 1));
+                canvas.drawCircle(
+                  p,
+                  moving ? 5.5 : 4.5,
+                  Paint()
+                    ..color = colors.ok.withValues(alpha: 0.35 * decoFade)
+                    ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+                );
+                canvas.drawCircle(
+                  p,
+                  moving ? 2.6 : 2,
+                  Paint()
+                    ..color = GraphColors.spark.withValues(
+                      alpha: (moving ? 1 : 0.7) * decoFade,
+                    ),
+                );
+              }
+            case EdgeLook.wifi when !moving:
+              final arc = Paint()
+                ..style = PaintingStyle.stroke
+                ..strokeCap = StrokeCap.round
+                ..strokeWidth = 1.6
+                ..color = colors.ok.withValues(alpha: 0.8 * decoFade);
+              for (var i = 0; i < 3; i++) {
+                final f = ((now + i * 0.7) / 2.1) % 1;
+                canvas
+                  ..save()
+                  ..translate(at(f).dx, at(f).dy)
+                  ..rotate(dir(f))
+                  ..drawArc(
+                    Rect.fromCircle(center: const Offset(-6, 0), radius: 7),
+                    -math.pi / 3,
+                    2 * math.pi / 3,
+                    false,
+                    arc,
+                  )
+                  ..restore();
+              }
+            case EdgeLook.ethernet when !moving:
+              final p = at((now / 3.4) % 1);
+              canvas.drawCircle(
+                p,
+                5,
+                Paint()
+                  ..color = colors.ok.withValues(alpha: 0.35 * decoFade)
+                  ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+              );
+              canvas.drawCircle(
+                p,
+                3,
+                Paint()..color = colors.ok.withValues(alpha: decoFade),
+              );
+            case EdgeLook.internet when !moving:
+              for (var i = 0; i < 3; i++) {
+                final f = ((now + i * 0.8) / 2.4) % 1;
+                _packet(canvas, at(f), dir(f), GraphColors.blue, decoFade);
+              }
+            case EdgeLook.relay when !moving:
+              // Packets wait a moment at the relay, then go on.
+              for (var i = 0; i < 2; i++) {
+                final u = ((now + i * 1.6) / 3.2) % 1;
+                final f = u < 0.4
+                    ? u / 0.4 * 0.5
+                    : u < 0.6
+                    ? 0.5
+                    : 0.5 + (u - 0.6) / 0.4 * 0.5;
+                _packet(canvas, at(f), dir(f), GraphColors.violet, decoFade);
+              }
+            default:
+          }
+        }
+      }
 
       if (e.path == 'relay') {
         canvas.drawCircle(mid, 4.5, Paint()..color = Tokens.surface);
@@ -647,33 +1282,109 @@ class HouseholdPainter extends CustomPainter {
           GraphColors.teal,
         );
       }
-      // Particles: the dashes' phase runs with [flow], in the direction
-      // things move, faster as more moves.
-      if (moving) {
-        for (final m in curve.computeMetrics()) {
-          var i = 0;
-          for (final f in e.flows.take(3)) {
-            final speed =
-                (math.log(math.max(1, (f.rate ?? 1e4) / 1e4)) /
-                            math.ln10 *
-                            0.75 +
-                        1)
-                    .clamp(0.4, 3.5);
-            final dot = Paint()
-              ..color = f.what == 'stream' ? colors.accent : GraphColors.teal;
-            const gap = 22.0;
-            final phase = ((flow.value * speed) % 1) * gap + i * 7;
-            for (var t = phase; t < m.length; t += gap) {
-              final at = f.toThem ? t : m.length - t;
-              final p = m.getTangentForOffset(at)?.position;
-              if (p != null) canvas.drawCircle(p, 2, dot);
-            }
-            i++;
+      // What moves (not on a cable: its current is the sparks): dashes
+      // that run the way things go, faster as more moves.
+      if (syncing && particles && grow >= 1) {
+        // The library syncing: green beads both ways.
+        for (var i = 0; i < 6; i++) {
+          final back = i.isOdd;
+          final u = ((now + (i ~/ 2) * 0.6 + (back ? 0.3 : 0)) / 1.8) % 1;
+          final p = at(back ? 1 - u : u);
+          final edgeFade = math.min(1.0, math.min(u, 1 - u) * 6);
+          canvas.drawCircle(
+            p,
+            4.6,
+            Paint()
+              ..color = colors.ok.withValues(alpha: 0.35 * edgeFade)
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+          );
+          canvas.drawCircle(
+            p,
+            2.4,
+            Paint()
+              ..color =
+                  (back
+                          ? Color.lerp(colors.ok, Colors.white, 0.45)!
+                          : colors.ok)
+                      .withValues(alpha: edgeFade),
+          );
+        }
+      }
+      if (moving && look != EdgeLook.cable) {
+        var i = 0;
+        for (final f in e.flows.where((f) => !f.sync).take(3)) {
+          final dur = flowPace(f.rate);
+          final dot = Paint()
+            ..color = f.what == 'stream' ? colors.accent : GraphColors.teal;
+          const gap = 22.0;
+          final phase = (still ? 0.0 : (now / dur) % 1) * gap + i * 7;
+          for (var t = phase; t < len; t += gap) {
+            final p = metric
+                .getTangentForOffset(f.toThem ? t : len - t)
+                ?.position;
+            if (p != null) canvas.drawCircle(p, 2, dot);
+          }
+          i++;
+        }
+      }
+
+      // ── Cues on the link ──
+      final arrive = _cue(e.b, {
+        GraphCue.plugged,
+        GraphCue.connected,
+        GraphCue.woke,
+      });
+      if (arrive != null) {
+        final p = arrive.progress(now);
+        final drawn = math.min(1.0, p / 0.7) * len;
+        final alpha = p < 0.7 ? 1.0 : 1 - (p - 0.7) / 0.3;
+        final part = metric.extractPath(0, drawn);
+        canvas.drawPath(
+          part,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = 8
+            ..color = colors.ok.withValues(alpha: 0.45 * alpha)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+        );
+        canvas.drawPath(
+          part,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = 3.5
+            ..color = Colors.white.withValues(alpha: alpha),
+        );
+        if (arrive.cue == GraphCue.plugged && p > 0.55) {
+          _sweep(canvas, metric, (p - 0.55) / 0.45);
+        }
+      }
+      if (_cue(e.b, {GraphCue.upgraded}) case final c?) {
+        _sweep(canvas, metric, c.progress(now));
+      }
+      if (_cue(e.b, {GraphCue.unplugged}) case final c?) {
+        final q = (c.progress(now) / 0.6).clamp(0.0, 1.0);
+        if (q < 1) {
+          final centre = at(0.5);
+          final ray = Paint()
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = 1.6
+            ..color = GraphColors.burst.withValues(alpha: 1 - q);
+          final reach = 9 * (0.4 + 1.1 * q);
+          for (var i = 0; i < 7; i++) {
+            final ang = i * 2 * math.pi / 7 - math.pi / 2;
+            canvas.drawLine(
+              centre + Offset(math.cos(ang), math.sin(ang)) * reach * 0.3,
+              centre + Offset(math.cos(ang), math.sin(ang)) * reach,
+              ray,
+            );
           }
         }
       }
+
       final label = edgeLabel(e, n, lens);
-      if (label.isNotEmpty && !dim) {
+      if (label.isNotEmpty && grow >= 1 && (!crowded || picked == e.b)) {
         _text(
           canvas,
           label,
@@ -687,38 +1398,49 @@ class HouseholdPainter extends CustomPainter {
     for (final n in model.nodes) {
       final p = pos[n.uid];
       if (p == null) continue;
-      final r = _radius(n, maxSongs);
+      final r = radius(n.uid);
       final self = n.name == selfName && n.isPhone;
       final away = n.state == 'away';
-      final ringFaint = lens != GraphLens.sync;
-      // The ring: sync, full when in sync, a gap and amber when behind.
-      canvas.drawCircle(
-        p,
-        r + 4,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.5
-          ..color = Tokens.borderSubtle,
-      );
-      final part = n.here
-          ? 1.0
-          : n.behind == null
-          ? 0.0
-          : n.behind == 0
-          ? 1.0
-          : math.max(0.12, 1 / (1 + n.behind! / 150));
-      if (part > 0) {
-        final c = (n.behind ?? 0) > 0 && !n.here ? colors.warn : colors.ok;
-        canvas.drawArc(
-          Rect.fromCircle(center: p, radius: r + 4),
-          -math.pi / 2,
-          2 * math.pi * part,
-          false,
+      final link = model.edgeTo(n.uid);
+      final busy = link?.flows.any((f) => f.sync) ?? false;
+      // A device that just joined fades and grows in as it slides out.
+      final g = grown(n.uid);
+      if (g < 1) {
+        canvas
+          ..saveLayer(
+            Rect.fromCircle(center: p, radius: r + 160),
+            Paint()..color = Colors.black.withValues(alpha: g),
+          )
+          ..translate(p.dx, p.dy)
+          ..scale(0.5 + 0.5 * g)
+          ..translate(-p.dx, -p.dy);
+      }
+      if (_cue(n.uid, {GraphCue.woke, GraphCue.synced}) case final c?) {
+        // A ripple: woken, or just synced.
+        final q = c.progress(now);
+        for (final lag in const [0.0, 0.25]) {
+          final k = ((q - lag) / (1 - lag)).clamp(0.0, 1.0);
+          if (k <= 0) continue;
+          canvas.drawCircle(
+            p,
+            r * (1 + 1.3 * _ease(k)),
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2
+              ..color = (c.cue == GraphCue.woke ? GraphColors.teal : colors.ok)
+                  .withValues(alpha: 0.8 * (1 - k)),
+          );
+        }
+      }
+      if (busy && !still && !stale) {
+        // Syncing: a soft glow that breathes.
+        final b = 0.5 + 0.5 * math.sin(2 * math.pi * now / 1.6);
+        canvas.drawCircle(
+          p,
+          r + 5,
           Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 2.5
-            ..strokeCap = StrokeCap.round
-            ..color = c.withValues(alpha: ringFaint ? 0.35 : 1),
+            ..color = colors.ok.withValues(alpha: 0.16 + 0.16 * b)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
         );
       }
       final edgeColor = n.here
@@ -741,13 +1463,15 @@ class HouseholdPainter extends CustomPainter {
               ? Tokens.surface
               : Tokens.surface2,
       );
-      canvas.drawCircle(
-        p,
-        r,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = self || n.here ? 2 : 1.5
-          ..color = self ? colors.accent : edgeColor,
+      final outline = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = self || n.here ? 2 : 1.5
+        ..color = self ? colors.accent : edgeColor;
+      _stroke(
+        canvas,
+        Path()..addOval(Rect.fromCircle(center: p, radius: r)),
+        outline,
+        n.state == 'asleep' && !n.here ? const [3, 3] : null,
       );
       _glyph(
         canvas,
@@ -764,50 +1488,146 @@ class HouseholdPainter extends CustomPainter {
             ? Tokens.textTertiary
             : Tokens.text,
       );
+      final small = laid.scale < 1;
       _text(
         canvas,
-        n.name,
-        p + Offset(0, r + 16),
+        shortName(n.name),
+        p + Offset(0, r + 13),
         TextStyle(
-          fontSize: 12,
+          fontSize: small ? 11 : 12,
           fontWeight: FontWeight.w600,
           color: away ? Tokens.dim : Tokens.text,
         ),
-        maxWidth: 130,
+        maxWidth: 110,
       );
-      final sub = nodeLine(n, model.edgeTo(n.uid), lens, self: self);
+      final sub = nodeLine(n, link, lens);
       if (sub.isNotEmpty) {
         _text(
           canvas,
           sub,
-          p + Offset(0, r + 31),
-          const TextStyle(fontSize: 10.5, color: Tokens.dim),
-          maxWidth: 130,
+          p + Offset(0, r + (small ? 26 : 28)),
+          TextStyle(
+            fontSize: small ? 9.5 : 10.5,
+            color: busy ? colors.ok : Tokens.dim,
+          ),
+          maxWidth: 110,
         );
       }
-      if (lens == GraphLens.music && (n.onlyHere ?? 0) > 0) {
-        final t = '${compactCount(n.onlyHere!)} only here';
+      // A badge at the top right: how far behind (Connections), what only
+      // it holds (Music).
+      final badge = lens == GraphLens.music
+          ? ((n.onlyHere ?? 0) > 0
+                ? ('${compactCount(n.onlyHere!)} only here', colors.accent)
+                : null)
+          : (!n.here && (n.behind ?? 0) > 0
+                ? (compactCount(n.behind!), colors.warn)
+                : null);
+      if (badge case (final t, final c)) {
         final tp = _layout(
           t,
-          const TextStyle(
+          TextStyle(
+            fontFamily: font,
             fontSize: 9.5,
             fontWeight: FontWeight.w700,
             color: Color(0xFF151200),
           ),
         );
         final rect = Rect.fromLTWH(
-          p.dx + r * 0.4,
-          p.dy - r - 12,
+          p.dx + r * 0.35,
+          p.dy - r - 8,
           tp.width + 10,
           16,
         );
         canvas.drawRRect(
           RRect.fromRectAndRadius(rect, const Radius.circular(8)),
-          Paint()..color = colors.accent,
+          Paint()..color = c,
         );
         tp.paint(canvas, rect.topLeft + Offset(5, (16 - tp.height) / 2));
       }
+      if (g < 1) canvas.restore();
     }
+    if (stale) canvas.restore();
+  }
+
+  /// A plug at [at], pointing along the cord.
+  void _plug(
+    Canvas c,
+    Offset at,
+    double angle,
+    double scale,
+    bool live,
+    double alpha,
+  ) {
+    c
+      ..save()
+      ..translate(at.dx, at.dy)
+      ..rotate(angle)
+      ..scale(scale);
+    final body = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-6, -4.5, 12, 9),
+      const Radius.circular(2.5),
+    );
+    c.drawRRect(
+      body,
+      Paint()..color = Tokens.surface2.withValues(alpha: alpha),
+    );
+    c.drawRRect(
+      body,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = (live ? colors.ok.withValues(alpha: 0.7) : Tokens.border)
+            .withValues(alpha: (live ? 0.7 : 1) * alpha),
+    );
+    final pin = Paint()
+      ..strokeWidth = 1.2
+      ..strokeCap = StrokeCap.round
+      ..color = Tokens.dim.withValues(alpha: alpha);
+    c
+      ..drawLine(const Offset(-2, -2.2), const Offset(-2, 2.2), pin)
+      ..drawLine(const Offset(2, -2.2), const Offset(2, 2.2), pin)
+      ..restore();
+  }
+
+  static void _packet(
+    Canvas c,
+    Offset at,
+    double angle,
+    Color color,
+    double a,
+  ) {
+    c
+      ..save()
+      ..translate(at.dx, at.dy)
+      ..rotate(angle)
+      ..drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTWH(-3, -2, 6, 4),
+          const Radius.circular(1),
+        ),
+        Paint()..color = color.withValues(alpha: 0.9 * a),
+      )
+      ..restore();
+  }
+
+  /// A bright band running the length of the link, [q] of the way along.
+  void _sweep(Canvas c, PathMetric m, double q) {
+    final head = q * 1.18 * m.length;
+    final tail = head - 0.18 * m.length;
+    final from = tail.clamp(0.0, m.length), to = head.clamp(0.0, m.length);
+    if (to <= from) return;
+    c.drawPath(
+      m.extractPath(from, to),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = 5
+        ..color = Color.lerp(
+          Colors.white,
+          colors.ok,
+          0.2,
+        )!.withValues(alpha: 0.9),
+    );
   }
 
   static void _stroke(Canvas c, Path p, Paint paint, List<double>? dash) {
@@ -826,24 +1646,53 @@ class HouseholdPainter extends CustomPainter {
     }
   }
 
-  static TextPainter _layout(String s, TextStyle style, {double? maxWidth}) =>
-      TextPainter(
-        text: TextSpan(text: s, style: style),
-        textDirection: TextDirection.ltr,
-        maxLines: 1,
-        ellipsis: '…',
-      )..layout(maxWidth: maxWidth ?? double.infinity);
+  /// One paint for every rim, so the words it lays out are kept.
+  static final _rim = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 3.5
+    ..strokeJoin = StrokeJoin.round
+    ..color = Tokens.surface;
 
-  static void _text(
+  /// Laid-out words, kept: the graph repaints every frame while it moves.
+  static final _painters = <(String, TextStyle, double?), TextPainter>{};
+
+  static TextPainter _layout(String s, TextStyle style, {double? maxWidth}) {
+    final key = (s, style, maxWidth);
+    if (_painters[key] case final tp?) return tp;
+    if (_painters.length > 300) _painters.clear();
+    return _painters[key] = TextPainter(
+      text: TextSpan(text: s, style: style),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: maxWidth ?? double.infinity);
+  }
+
+  void _text(
     Canvas c,
     String s,
     Offset centre,
     TextStyle style, {
     double? maxWidth,
     bool halo = false,
+    bool outline = true,
   }) {
-    final tp = _layout(s, style, maxWidth: maxWidth);
+    final tp = _layout(s, style.copyWith(fontFamily: font), maxWidth: maxWidth);
     final at = centre - Offset(tp.width / 2, tp.height / 2);
+    if (outline) {
+      // A rim of the card's colour round the letters, so a line running
+      // under a name does not cut through it.
+      _layout(
+        s,
+        TextStyle(
+          fontFamily: font,
+          fontSize: style.fontSize,
+          fontWeight: style.fontWeight,
+          foreground: _rim,
+        ),
+        maxWidth: maxWidth,
+      ).paint(c, at);
+    }
     if (halo) {
       c.drawRRect(
         RRect.fromRectAndRadius(
@@ -863,22 +1712,24 @@ class HouseholdPainter extends CustomPainter {
     double size,
     Color color,
   ) {
-    final tp = TextPainter(
-      text: TextSpan(
-        text: String.fromCharCode(i.codePoint),
-        style: TextStyle(
-          fontSize: size,
-          fontFamily: i.fontFamily,
-          package: i.fontPackage,
-          color: color,
-        ),
+    final tp = _layout(
+      String.fromCharCode(i.codePoint),
+      TextStyle(
+        fontSize: size,
+        fontFamily: i.fontFamily,
+        package: i.fontPackage,
+        color: color,
       ),
-      textDirection: TextDirection.ltr,
-    )..layout();
+    );
     tp.paint(c, centre - Offset(tp.width / 2, tp.height / 2));
   }
 
   @override
   bool shouldRepaint(HouseholdPainter old) =>
-      old.model != model || old.lens != lens || old.selfName != selfName;
+      old.model != model ||
+      old.lens != lens ||
+      old.selfName != selfName ||
+      old.stale != stale ||
+      old.still != still ||
+      old.picked != picked;
 }

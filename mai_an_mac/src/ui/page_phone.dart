@@ -112,7 +112,7 @@ export function renderPhone(s, tab = null) {
 
 function drawCharts() {
   const chT = $('chTracks');
-  if (!histData || document.body.dataset.page !== 'devices' || !chT || chT.closest('[hidden]')) return;
+  if (!histData || document.body.dataset.page !== 'hub' || !chT || chT.closest('[hidden]')) return;
   const sig = histKey + '|' + chT.clientWidth;
   if (sig === chartsDrawnSig) return;
   chartsDrawnSig = sig;
@@ -240,7 +240,7 @@ async function loadCare() {
     careAt = Date.now();
   } finally {
     careLoading = false;
-    if (document.body.dataset.page === 'devices' && app.S) { drawCare(); renderOffload(app.S); }
+    if (document.body.dataset.page === 'hub' && app.S) { drawCare(); renderOffload(app.S); }
   }
 }
 
@@ -438,7 +438,7 @@ async function loadUpkeep(silent = false) {
   } catch (_) {
   } finally {
     upkeepLoading = false;
-    if (document.body.dataset.page === 'devices') drawUpkeep();
+    if (document.body.dataset.page === 'hub') drawUpkeep();
   }
 }
 
@@ -451,7 +451,7 @@ async function runUpkeepStream(kind, method, params, doneMsg) {
   if (app.events) {
     upkeepJobUnsub = app.events.onRpcEvent(id, data => {
       upkeepProgress = data;
-      if (document.body.dataset.page === 'devices') drawUpkeep();
+      if (document.body.dataset.page === 'hub') drawUpkeep();
     });
   }
   drawUpkeep();

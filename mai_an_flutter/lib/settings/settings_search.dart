@@ -23,8 +23,9 @@ class SettingEntry {
 
 /// The hub's groups the port has (settings.py `open_subpage` names).
 enum SettingsPage {
-  companion('Companion & Sync'),
+  companion('Devices & Sync'),
   friends('Friends'),
+  party('Party'),
   storage('Storage'),
   account('Account'),
   assistant('AI Assistant'),
@@ -40,6 +41,10 @@ enum SettingsPage {
 
   const SettingsPage(this.title);
 
+  /// Pages that live in the Hub tab (5.3), not Settings: Settings search
+  /// still finds them, and opens them there.
+  bool get inHub => this == companion || this == friends || this == party;
+
   /// The sub-page's header (Flet's `_show_sub_page` title).
   final String title;
 }
@@ -48,9 +53,9 @@ enum SettingsPage {
 const kSettingEntries = [
   SettingEntry(
     page: SettingsPage.companion,
-    title: 'Companion & Sync',
+    title: 'Devices & Sync',
     subtitle: 'Wireless feature offload and device transfers',
-    category: 'LIBRARY & SYNC',
+    category: 'HUB',
     icon: Icons.sync_rounded,
     keywords: [
       'companion', 'sync', 'offload', 'dsp', 'mac', 'android', 'wireless', //
@@ -60,8 +65,8 @@ const kSettingEntries = [
   SettingEntry(
     page: SettingsPage.friends,
     title: 'Friends',
-    subtitle: 'Invite another household',
-    category: 'LIBRARY & SYNC',
+    subtitle: 'Other households you share song names with',
+    category: 'HUB',
     icon: Icons.people_alt_rounded,
     keywords: [
       'friends', 'friend', 'invite', 'share', 'sharing', 'household', //
@@ -69,10 +74,27 @@ const kSettingEntries = [
     ],
   ),
   SettingEntry(
+    page: SettingsPage.party,
+    title: 'Party',
+    subtitle: 'Guests on your Wi-Fi add songs to the queue',
+    category: 'HUB',
+    icon: Icons.celebration_rounded,
+    keywords: [
+      'party',
+      'guests',
+      'queue',
+      'vote',
+      'skip',
+      'qr',
+      'link',
+      'wifi',
+    ],
+  ),
+  SettingEntry(
     page: SettingsPage.storage,
     title: 'Storage & Paths',
     subtitle: 'Library and download locations',
-    category: 'LIBRARY & SYNC',
+    category: 'LIBRARY',
     icon: Icons.storage_rounded,
     keywords: [
       'download', 'path', 'folder', 'directory', 'streamrip', 'location', //
@@ -84,7 +106,7 @@ const kSettingEntries = [
     page: SettingsPage.account,
     title: 'Authentication',
     subtitle: 'Qobuz & Deezer credentials',
-    category: 'SERVICES & AI',
+    category: 'ACCOUNTS',
     icon: Icons.lock_person_rounded,
     keywords: [
       'qobuz', 'deezer', 'arl', 'token', 'login', 'auth', 'credentials', //
@@ -96,7 +118,7 @@ const kSettingEntries = [
     page: SettingsPage.assistant,
     title: 'AI Assistant (Jarvis)',
     subtitle: 'Google Gemini API key, providers & LLM settings',
-    category: 'SERVICES & AI',
+    category: 'ACCOUNTS',
     icon: Icons.smart_toy_rounded,
     keywords: [
       'gemini', 'ollama', 'api key', 'llm', 'jarvis', 'ai', 'assistant', //
@@ -110,7 +132,7 @@ const kSettingEntries = [
     page: SettingsPage.appearance,
     title: 'Appearance',
     subtitle: 'Glass opacity, accent colors and UI behavior',
-    category: 'LOOK & FEEL',
+    category: 'APP',
     icon: Icons.palette_rounded,
     keywords: [
       'accent', 'color', 'theme', 'dark', 'light', 'visual', 'ui', //
@@ -124,7 +146,7 @@ const kSettingEntries = [
     page: SettingsPage.audio,
     title: 'Audio & DSP',
     subtitle: 'Equalizer, presets & dynamism enhancement',
-    category: 'LOOK & FEEL',
+    category: 'LISTENING',
     icon: Icons.graphic_eq_rounded,
     keywords: [
       'eq', 'equalizer', 'bands', 'gain', 'dynamism', 'preset', 'acoustic', //
@@ -136,19 +158,19 @@ const kSettingEntries = [
   SettingEntry(
     page: SettingsPage.haptics,
     title: 'Haptic Feedback',
-    subtitle: 'Vibration settings and intensity controls',
-    category: 'LOOK & FEEL',
+    subtitle: 'A vibration pattern per action, and strength',
+    category: 'LISTENING',
     icon: Icons.vibration_rounded,
     keywords: [
       'vibration', 'haptic', 'intensity', 'feedback', 'touch', 'tactile', //
-      'drag', 'swipe', 'vibrate', 'motor', 'click',
+      'drag', 'swipe', 'vibrate', 'motor', 'click', 'pattern', 'feel',
     ],
   ),
   SettingEntry(
     page: SettingsPage.metadata,
     title: 'Metadata',
     subtitle: 'Fix artist tags that power Auto-Play recommendations',
-    category: 'LIBRARY & SYNC',
+    category: 'LIBRARY',
     icon: Icons.label_important_rounded,
     keywords: [
       'metadata', 'artist', 'tags', 'workbench', 'wizard', 'enrichment', //
@@ -160,7 +182,7 @@ const kSettingEntries = [
     page: SettingsPage.permissions,
     title: 'Permissions',
     subtitle: 'Notifications, audio, and file access',
-    category: 'SYSTEM',
+    category: 'APP',
     icon: Icons.shield_outlined,
     keywords: [
       'permissions', 'audio', 'mic', 'microphone', 'record', //
@@ -172,7 +194,7 @@ const kSettingEntries = [
     page: SettingsPage.database,
     title: 'Database Management',
     subtitle: 'Wipe database, compute DSP & PCA',
-    category: 'SYSTEM',
+    category: 'LIBRARY',
     icon: Icons.dns_rounded,
     keywords: [
       'database', 'db', 'wipe', 'reset', 'pca', 'dsp computation', //
@@ -184,7 +206,7 @@ const kSettingEntries = [
     page: SettingsPage.advanced,
     title: 'Advanced',
     subtitle: 'Edit TOML config and data maintenance',
-    category: 'SYSTEM',
+    category: 'APP',
     icon: Icons.terminal_rounded,
     keywords: [
       'toml', 'config', 'advanced', 'raw', 'editor', 'maintenance', //
@@ -197,7 +219,7 @@ const kSettingEntries = [
     page: SettingsPage.updates,
     title: 'Updates',
     subtitle: 'New versions from GitHub and the Soulseek engine',
-    category: 'SYSTEM',
+    category: 'APP',
     icon: Icons.system_update_rounded,
     keywords: [
       'update', 'updates', 'upgrade', 'new version', 'github', 'release', //
@@ -208,7 +230,7 @@ const kSettingEntries = [
     page: SettingsPage.about,
     title: 'About',
     subtitle: 'App version and developer info',
-    category: 'SYSTEM',
+    category: 'APP',
     icon: Icons.info_outline_rounded,
     keywords: [
       'about', 'version', 'developer', 'info', 'github', 'release', //
@@ -297,7 +319,7 @@ const kSettingRows = [
   SettingRow(
     SettingsPage.appearance,
     'appearance.jarvis_tab',
-    'Enable Jarvis Tab',
+    'Show Jarvis in the Hub',
     ['jarvis', 'assistant', 'tab'],
   ),
   SettingRow(SettingsPage.audio, 'audio.acoustic_index', 'Acoustic Index', [
@@ -350,10 +372,16 @@ const kSettingRows = [
     'vibration',
     'vibrate',
   ]),
-  SettingRow(SettingsPage.haptics, 'haptics.intensity', 'Haptic Intensity', [
+  SettingRow(SettingsPage.haptics, 'haptics.strength', 'Haptic Strength', [
+    'strength',
     'intensity',
     'vibration',
-    'strength',
+  ]),
+  SettingRow(SettingsPage.haptics, 'haptics.intensity', 'Haptic Patterns', [
+    'pattern',
+    'feel',
+    'intensity',
+    'vibration',
   ]),
   SettingRow(
     SettingsPage.permissions,
@@ -418,6 +446,8 @@ const kSettingRows = [
     'daily',
     'github',
     'version',
+    'apk',
+    'install',
   ]),
   SettingRow(SettingsPage.updates, 'updates.engine', 'Soulseek engine', [
     'soulseek',
@@ -552,12 +582,6 @@ const kSettingRows = [
     'Library State Backup',
     ['backup', 'mac', 'bundle'],
   ),
-  SettingRow(SettingsPage.companion, 'companion.updates', 'App Updates', [
-    'update',
-    'apk',
-    'install',
-    'version',
-  ]),
   SettingRow(SettingsPage.companion, 'companion.report', 'Report a Problem', [
     'report',
     'problem',

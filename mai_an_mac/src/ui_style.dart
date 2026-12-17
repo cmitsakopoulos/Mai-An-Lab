@@ -64,6 +64,8 @@ svg{display:block}
 .who-trans.relay{background:color-mix(in srgb,var(--violet) 16%,transparent);color:var(--violet)}
 .who-trans.waking{background:var(--accent-soft);color:var(--accent);animation:pulse 1.5s infinite}
 .who-trans.off{background:var(--card2);color:var(--faint)}
+.who-trans.filling{width:36px;border-radius:9px;background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--blue)}
+.who-trans.filling svg{width:31px;height:23px;overflow:visible}
 .who.moving .who-trans.wifi svg path:nth-child(2){animation:wifi-arc 1.4s ease-in-out infinite}
 .who.moving .who-trans.wifi svg path:nth-child(1){animation:wifi-arc 1.4s ease-in-out .22s infinite}
 .who.moving .who-trans.usb,.who.moving .who-trans.direct,.who.moving .who-trans.relay{animation:trans-glow 1.6s ease-in-out infinite}
@@ -361,20 +363,11 @@ body.dragging:not([data-page=transfers]) .veil{display:grid}
 .hbar .n{text-align:right;white-space:nowrap;min-width:92px;color:var(--mute);font-variant-numeric:tabular-nums}
 
 /* playlists */
-.pl{display:grid;grid-template-columns:300px 1fr;gap:16px;align-items:start}
-@media (max-width:980px){.pl{grid-template-columns:1fr}}
-.pl-list{position:sticky;top:20px;max-height:calc(100vh - 140px);display:flex;flex-direction:column;padding:12px}
-.pl-list .scroll{overflow:auto;margin:8px -4px 0;padding:0 4px}
-.pl-row{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;cursor:pointer;min-width:0}
-.pl-row:hover{background:var(--card2)}
-.pl-row.on{background:var(--card2);box-shadow:inset 0 0 0 1px var(--line2)}
-.pl-row .sw{width:12px;height:12px;border-radius:4px;flex:none;background:#ff9f0a}
-.pl-row .t{flex:1;min-width:0}
-.pl-row .t b{display:block;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pl-row .t small{font-size:11.5px;color:var(--mute)}
-.pl-row.deleting{opacity:.45;text-decoration:line-through}
+.pl{display:block}
 .pl-head{display:flex;gap:16px;align-items:center;margin-bottom:14px}
-.cover.pl-cover{width:76px;height:76px;border-radius:16px}
+.cover.pl-cover{width:112px;height:112px;border-radius:18px;flex:none}
+.pl-rule{margin-top:4px;display:flex;gap:6px;align-items:center}
+.pl-rule svg{width:14px;height:14px;flex:none;color:var(--accent)}
 .pl-color{position:absolute;right:5px;bottom:5px;width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.85);box-shadow:0 1px 3px rgba(0,0,0,.4);cursor:pointer;z-index:1}
 .pl-color input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
 .cover.pl-mini{border-radius:8px}
@@ -400,6 +393,17 @@ body.dragging:not([data-page=transfers]) .veil{display:grid}
 .handle{cursor:grab;color:var(--faint)}
 .fmt{font-size:10px;font-weight:700;padding:2px 6px;border-radius:5px;background:var(--card3);color:var(--mute);letter-spacing:.03em;text-transform:uppercase}
 .add{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.add-seg button{display:inline-flex;align-items:center;gap:6px}
+.add-seg svg{width:13px;height:13px}
+.wiz-kinds{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.wiz-kind{display:flex;gap:10px;align-items:flex-start;text-align:left;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card2);white-space:normal}
+.wiz-kind:hover{border-color:var(--line2)}
+.wiz-kind.on{border-color:var(--accent);background:var(--accent-soft)}
+.wiz-kind b{display:block;font-size:13px;font-weight:650;color:var(--ink)}
+.wiz-kind small{display:block;font-size:11.5px;color:var(--mute);margin-top:2px;line-height:1.35;font-weight:450}
+.wiz-ico{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);flex:none}
+.wiz-ico svg{width:16px;height:16px}
+.wiz-sum{padding:10px 12px;border-radius:10px;background:var(--card2);border:1px solid var(--line)}
 .results{max-height:300px;overflow:auto;margin-top:8px}
 .results .item{padding:7px 4px}
 
@@ -742,6 +746,7 @@ details.fold[open] .fold-body{animation:fold .22s cubic-bezier(.2,.8,.2,1)}
 .rel small{font-size:11.5px;color:var(--mute)}
 button.chip{cursor:pointer;color:inherit;font-family:inherit}
 button.chip:hover{border-color:var(--line2)}
+button.chip.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
 .item>input[type=checkbox]{flex:none;margin:0 2px 0 0}
 button.pill{border-radius:99px;padding:6px 10px 6px 13px;max-width:240px;font-weight:550;color:var(--mute)}
 button.pill:hover{color:var(--ink)}
@@ -1014,15 +1019,9 @@ input.invalid,select.invalid,textarea.invalid{border-color:var(--bad)!important}
   -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-bottom:1px solid transparent}
 section.page>.toolbar:first-child{margin-top:-16px}
 .toolbar.stuck{border-bottom-color:var(--line)}
-.dev-tabs{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
-.dev-tabs.toolbar{margin-top:24px}
-.dev-tabs button{border:0;background:none;padding:8px 13px;border-radius:9px;color:var(--mute);font-weight:600;font-size:13.5px;display:inline-flex;gap:7px;align-items:center}
-.dev-tabs button:hover{color:var(--ink);background:var(--card2)}
-.dev-tabs button.on{color:var(--ink);background:var(--card2);box-shadow:inset 0 -2px 0 var(--accent)}
-.dev-tabs .count{margin-left:0}
 .dev-panel>.sec:first-child{margin-top:8px}
-.dev-panel>.sec:first-child>.sec-head h2{display:none}
-.dev-panel>.sec:first-child>.sec-head p{margin:0;font-size:13px}
+/* Tools says what each tab is for in its page bar (5.3). */
+.dev-panel>.sec:first-child>.sec-head{display:none}
 .dev-panel [id]{scroll-margin-top:72px}
 @media (max-width:860px){.toolbar{margin:0 -16px 12px;padding:10px 16px;top:var(--top)}}
 .sec{margin-top:32px;scroll-margin-top:16px;border-radius:var(--r)}
@@ -1104,6 +1103,7 @@ svg.ng:not([data-lens="sync"]) .ng-ring,svg.ng:not([data-lens="sync"]) .ng-ring-
 .ng-node.is-sel .ng-dot{stroke:var(--accent);stroke-width:2.2}
 .ng-name{font-size:13px;font-weight:600;fill:var(--ink)}
 .ng-sub{font-size:11px;fill:var(--mute)}
+.ng-name,.ng-sub{paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round}
 .ng-badge rect{fill:var(--card3);stroke:var(--line2);stroke-width:1}
 .ng-badge text{font-size:10.5px;font-weight:700;fill:var(--ink)}
 .ng-badge.t-acc rect{fill:var(--accent);stroke:none}
@@ -1114,7 +1114,7 @@ svg.ng:not([data-lens="sync"]) .ng-ring,svg.ng:not([data-lens="sync"]) .ng-ring-
 .ng-badge.t-warn text{fill:var(--warn)}
 .ng-edge{cursor:pointer;outline:none}
 .ng-hit{fill:none;stroke:transparent;stroke-width:16}
-.ng-line{fill:none;stroke:var(--line2);stroke-width:1.2;transition:stroke .35s,stroke-width .35s,opacity .35s;stroke-linecap:round}
+.ng-line{fill:none;stroke:var(--line2);stroke-width:1.2;transition:stroke 1.2s,stroke-width .35s,opacity 1.2s;stroke-linecap:round}
 .ng-edge:hover .ng-line,.ng-edge:focus-visible .ng-line,.ng-edge.is-sel .ng-line{filter:brightness(1.35);stroke-width:3.5}
 .ng-edge.is-sel .ng-elabel{fill:var(--ink);font-weight:650}
 .p-cable .ng-line{stroke:var(--ok);stroke-width:4.5}
@@ -1140,7 +1140,55 @@ svg.ng[data-lens="activity"] .ng-edge:not(.moving) .ng-elabel{display:none}
 @keyframes ng-breathe{0%,100%{transform:scale(.94);opacity:.38}50%{transform:scale(1.06);opacity:.78}}
 @keyframes ng-orbit{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 @keyframes ng-ping{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.8);opacity:0}}
-@media (prefers-reduced-motion:reduce){.ng-flow,.ng-flow-glow{animation:none;stroke-dasharray:none;stroke-width:1.5;opacity:.7}.ng-aura,.ng-sel-ring,.ng-relay-pulse{animation:none}.ng-node,.ng-dot{transition:none}}
+@media (prefers-reduced-motion:reduce){.ng-bead{display:none}.ng-flow,.ng-flow-glow{animation:none;stroke-dasharray:none;stroke-width:1.5;opacity:.7}.ng-aura,.ng-sel-ring,.ng-relay-pulse{animation:none}.ng-node,.ng-dot{transition:none}}
+/* Edge looks (PLAN_5.3_HUB_POLISH): what the link is, drawn as a thing */
+.ng-under,.ng-over{pointer-events:none}
+.ng-bead{fill:var(--ok);filter:drop-shadow(0 0 3px color-mix(in srgb,var(--ok) 70%,transparent))}
+.ng-bead.back{fill:color-mix(in srgb,var(--ok) 60%,#fff)}
+.ng-behind rect{fill:color-mix(in srgb,var(--warn) 24%,var(--card));stroke:color-mix(in srgb,var(--warn) 60%,transparent);stroke-width:1}
+.ng-behind text{font-size:10px;font-weight:700;fill:var(--warn)}
+.ng-behind{transition:opacity .9s ease}
+.ng-behind.gone{opacity:0;pointer-events:none}
+svg.ng.dense .ng-name{font-size:11.5px}
+svg.ng.dense .ng-sub{font-size:10px}
+svg.ng.dense .p-cable .ng-line{stroke-width:3.4}
+svg.ng.dense .ng-cord{stroke-width:6.5}
+svg.ng.dense .ng-flow{stroke-width:2.4}
+svg.ng.dense .ng-flow-glow{stroke-width:4.5}
+.ng-cord{fill:none;stroke:color-mix(in srgb,var(--ok) 30%,var(--card3));stroke-width:9;stroke-linecap:round}
+.l-cable .ng-line{stroke:var(--ok);stroke-width:3}
+.l-cable .ng-flows{display:none}
+.ng-plug rect{fill:var(--card3);stroke:var(--line2);stroke-width:1.2;transform-box:fill-box;transform-origin:center}
+.ng-plug path{fill:none;stroke:var(--mute);stroke-width:1.2;stroke-linecap:round}
+.l-cable .ng-plug rect{stroke:color-mix(in srgb,var(--ok) 70%,transparent)}
+.ng-spark{fill:#fff8d6;filter:drop-shadow(0 0 3px var(--ok)) drop-shadow(0 0 6px color-mix(in srgb,var(--ok) 60%,transparent))}
+.ng-spark.idle{opacity:.7}
+.l-wifi .ng-line{stroke:var(--ok);stroke-width:1.6;stroke-dasharray:1 5;opacity:.75}
+.ng-arc{fill:none;stroke:var(--ok);stroke-width:1.6;stroke-linecap:round;opacity:.8}
+.l-ethernet .ng-line{stroke:var(--ok);stroke-width:2.4}
+.ng-pulse{fill:var(--ok);filter:drop-shadow(0 0 4px var(--ok))}
+.l-internet .ng-line{stroke:var(--blue);stroke-width:2;stroke-dasharray:7 5}
+.ng-packet{fill:var(--blue);opacity:.9}
+.ng-packet.relay{fill:var(--violet)}
+.l-relay .ng-line{stroke:var(--violet)}
+.l-asleep .ng-line{animation:ng-doze 4.2s ease-in-out infinite}
+.l-cut .ng-line,.l-lost .ng-line{opacity:0}
+.ng-half{fill:none;stroke:var(--line2);stroke-width:1.4;stroke-linecap:round;stroke-dasharray:3 4}
+.ng-cord.ng-half{stroke:color-mix(in srgb,var(--mute) 35%,var(--card3));stroke-width:6;stroke-dasharray:none}
+.l-cut .ng-plug rect{fill:var(--card2);stroke:var(--line2)}
+.ng-fray{fill:none;stroke:var(--warn);stroke-width:1.2;stroke-linecap:round;opacity:.7}
+.l-cut .ng-elabel,.l-lost .ng-elabel{fill:var(--warn)}
+.ng-edge.moving.l-wifi .ng-line,.ng-edge.moving.l-internet .ng-line{opacity:1}
+svg.ng[data-lens="music"] .ng-over,svg.ng[data-lens="sync"] .ng-over{opacity:.35}
+svg.ng[data-lens="activity"] .ng-edge:not(.moving) .ng-over{display:none}
+/* Cues: one-shot, played by the page from core's cue list */
+.ng-cue-draw{fill:none;stroke:#fff;stroke-width:4;stroke-linecap:round;stroke-dasharray:100 100;filter:drop-shadow(0 0 5px var(--ok));pointer-events:none}
+.ng-cue-sweep{fill:none;stroke:color-mix(in srgb,#fff 80%,var(--ok));stroke-width:5;stroke-linecap:round;stroke-dasharray:18 118;opacity:.9;pointer-events:none}
+.ng-cue-ripple{fill:none;stroke:var(--teal);stroke-width:2;transform-origin:0 0;pointer-events:none}
+.ng-burst path{stroke:#ffd56b;stroke-width:1.6;stroke-linecap:round}
+.ng-burst{pointer-events:none}
+@keyframes ng-doze{0%,100%{opacity:.3}50%{opacity:.65}}
+@media (prefers-reduced-motion:reduce){.ng-spark,.ng-arc,.ng-pulse,.ng-packet{display:none}.l-asleep .ng-line{animation:none}}
 
 /* Docked node / edge inspector */
 .net-ins{display:flex;flex-direction:column;gap:12px;min-width:0;padding:16px}
@@ -1175,6 +1223,22 @@ svg.ng[data-lens="activity"] .ng-edge:not(.moving) .ng-elabel{display:none}
 .dev-ico svg{width:21px;height:21px}
 .dev-ico.on{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
 .dev-ico.mac{background:color-mix(in srgb,var(--blue) 15%,transparent);color:var(--blue)}
+/* A phone taking in the catalogue: a nozzle pumps into a database. */
+.dev-ico.filling{width:58px;background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--blue)}
+.dev-ico.filling svg{width:50px;height:38px;overflow:visible}
+.fp-liquid{fill:var(--blue);opacity:.5}
+.fp-level{animation:fp-rise 3.2s cubic-bezier(.45,0,.55,1) infinite}
+.fp-wave{animation:fp-slosh 1.1s linear infinite}
+.fp-hose-flow{stroke-dasharray:2 4;animation:fp-flow .5s linear infinite}
+.fp-drop{fill:var(--blue);animation:fp-drip .9s ease-in infinite;opacity:0}
+.fp-drop.d2{animation-delay:.3s}.fp-drop.d3{animation-delay:.6s}
+.fp-nozzle{transform-box:fill-box;transform-origin:100% 0;animation:fp-squeeze .9s ease-in-out infinite}
+@keyframes fp-rise{0%{transform:translateY(22px)}80%,100%{transform:translateY(3px)}}
+@keyframes fp-slosh{from{transform:translateX(-18px)}to{transform:translateX(0)}}
+@keyframes fp-flow{to{stroke-dashoffset:-6}}
+@keyframes fp-drip{0%{transform:translateY(0);opacity:0}15%{opacity:1}100%{transform:translateY(9px);opacity:0}}
+@keyframes fp-squeeze{0%,100%{transform:rotate(0)}50%{transform:rotate(-3deg)}}
+@media (prefers-reduced-motion:reduce){.fp-level,.fp-wave,.fp-hose-flow,.fp-drop,.fp-nozzle{animation:none}.fp-level{transform:translateY(10px)}}
 
 /* Settings (3.3): a rail of groups beside one long page */
 .set-layout{display:grid;grid-template-columns:190px minmax(0,1fr);gap:28px;align-items:start}
@@ -1415,4 +1479,63 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
   .lib-stage:not([hidden]),.lib-tile.anim{animation:none!important}
   .lib-tile,.lib-tile-art .cover,.lib-tile-play{transition:none!important}
 }
+
+/* Together (5.3 T6) */
+.tg{display:grid;grid-template-columns:minmax(260px,320px) 1fr;gap:18px;align-items:start}
+/* Hub home (5.3): the household graph + inspector (once the Network page), what needs a look, then friends. */
+/* Hub tiles (PLAN_5.3_HUB_POLISH H3): Friends, Messages, Party, like the phone's */
+.hub-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.hub-tile{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);color:var(--ink);text-decoration:none;min-width:0;transition:border-color .2s,background .2s,transform .2s cubic-bezier(.22,1,.36,1)}
+.hub-tile:hover{border-color:var(--line2);background:var(--card2)}
+.hub-tile:active{transform:scale(.985)}
+.hub-tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.hub-tile-ic{position:relative;flex:none;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--card2);color:var(--ink)}
+.hub-tile-ic svg{width:20px;height:20px}
+.hub-tile.t-friends .hub-tile-ic{color:var(--blue);background:color-mix(in srgb,var(--blue) 13%,var(--card2))}
+.hub-tile.t-messages .hub-tile-ic{color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,var(--card2))}
+.hub-tile.t-party .hub-tile-ic{color:var(--violet);background:color-mix(in srgb,var(--violet) 13%,var(--card2))}
+.hub-live{position:absolute;top:-2px;right:-2px;width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 2px var(--card)}
+.hub-live::after{content:'';position:absolute;inset:0;border-radius:50%;background:var(--ok);animation:hub-ping 2s ease-out infinite}
+@keyframes hub-ping{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.6);opacity:0}}
+.hub-tile.live{border-color:color-mix(in srgb,var(--ok) 45%,var(--line))}
+.hub-tile-txt{display:flex;flex-direction:column;min-width:0;flex:1}
+.hub-tile-t{font-weight:600;font-size:14px}
+.hub-tile-s{font-size:12px;color:var(--mute)}
+.hub-tile.has-new .hub-tile-s{color:var(--ink)}
+.hub-count{flex:none;min-width:22px;height:22px;padding:0 7px;border-radius:11px;background:var(--accent);color:var(--accent-ink);font-size:12px;font-weight:700;display:grid;place-items:center}
+.hub-tile-go{flex:none;color:var(--faint,var(--mute));opacity:0;transform:translateX(-4px);transition:opacity .2s,transform .2s}
+.hub-tile-go svg{width:16px;height:16px}
+.hub-tile:hover .hub-tile-go,.hub-tile:focus-visible .hub-tile-go{opacity:1;transform:none}
+.hub-links{display:flex;flex-wrap:wrap;gap:4px 14px;padding:2px 0 4px}
+.hub-link{display:inline-flex;align-items:center;gap:6px;background:none;border:0;padding:4px 0;color:var(--mute);font:inherit;font-size:13px;cursor:pointer}
+.hub-link svg{width:15px;height:15px}
+.hub-link:hover{color:var(--ink)}
+.hub-new{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--accent-ink);font-size:11px;font-weight:700;display:inline-grid;place-items:center}
+@media (max-width:760px){.hub-tiles{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.hub-live::after{animation:none}.hub-tile,.hub-tile-go{transition:none}}
+.hub-home .hub-side{display:flex;flex-direction:column;gap:2px;margin-top:16px}
+.hub-home .hub-side>.tg-head:first-child,.hub-home .hub-side>div:first-child>.tg-head{padding-top:0}
+@media (max-width:820px){.tg{grid-template-columns:1fr}}
+.tg-side{display:flex;flex-direction:column;gap:2px}
+.tg-head{font-size:12px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;padding:14px 0 6px}
+.tg-side>.tg-head:first-child,.tg-side>div:first-child>.tg-head{padding-top:0}
+.tg-row{display:flex;align-items:center;gap:8px;padding:6px 0}
+.tg-chat{display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px;color:inherit;text-decoration:none}
+.tg-chat:hover{background:var(--card2)}
+.tg-chat.on{background:var(--card2);outline:1px solid var(--line)}
+.tg-av{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--card3);font-weight:600}
+.tg-av.jarvis{background:var(--accent);color:#000}
+.tg-pane{border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;min-height:60vh;max-height:calc(100vh - 190px)}
+.tg-top{display:flex;align-items:center;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tg-name{font-size:17px;font-weight:600}
+.tg-thread{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:12px 2px}
+.tg-msg{max-width:72%;align-self:flex-start;display:flex;flex-direction:column;gap:3px}
+.tg-msg.out{align-self:flex-end;align-items:flex-end}
+.tg-text{background:var(--card2);border-radius:14px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.tg-msg.out .tg-text{background:color-mix(in srgb,var(--accent) 22%,var(--card2))}
+.tg-text a{color:var(--blue);text-decoration:underline}
+.tg-card{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--card)}
+.tg-compose{display:flex;gap:8px;align-items:flex-end;padding-top:10px;border-top:1px solid var(--line)}
+.tg-compose textarea{flex:1;resize:none;min-height:40px}
+.tg-empty{color:var(--mute);font-size:13px;padding:24px 4px;text-align:center}
 ''';

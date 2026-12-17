@@ -536,7 +536,7 @@ function buildDynamismCard(dyn) {
     ),
     !dyn.available && dyn.note ? notice('warn', 'alert', dyn.note,
       btn('Open Library upkeep', () => {
-        go('devices/health');
+        go('hub/health');
         setTimeout(() => { const c = $('upkeepCard'); if (c) c.scrollIntoView({behavior: 'smooth', block: 'start'}); }, 60);
       }, 'ghost', 'arrow')) : null,
     el('label', {class: 'opt', style: 'cursor:pointer'},

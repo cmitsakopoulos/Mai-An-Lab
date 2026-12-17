@@ -18,6 +18,8 @@ abstract final class FriendCap {
   static const nowPlaying = 'now_playing';
   static const listenAlong = 'listen_along';
   static const presets = 'presets';
+  static const taste = 'taste';
+  static const message = 'message';
 
   static const all = [
     songCard,
@@ -25,6 +27,8 @@ abstract final class FriendCap {
     nowPlaying,
     listenAlong,
     presets,
+    taste,
+    message,
   ];
 }
 
@@ -49,6 +53,8 @@ abstract final class FriendType {
   static const nowPlaying = 'now_playing';
   static const listen = 'listen';
   static const preset = 'preset';
+  static const taste = 'taste';
+  static const message = 'message';
 
   // Replies.
   static const ok = 'ok';
@@ -68,6 +74,8 @@ abstract final class FriendType {
     nowPlaying,
     listen,
     preset,
+    taste,
+    message,
   };
 
   static const replies = {ok, error};
@@ -79,6 +87,8 @@ abstract final class FriendType {
     nowPlaying => FriendCap.nowPlaying,
     listen => FriendCap.listenAlong,
     preset => FriendCap.presets,
+    taste => FriendCap.taste,
+    message => FriendCap.message,
     _ => null,
   };
 }

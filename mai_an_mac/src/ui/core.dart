@@ -97,6 +97,9 @@ export const ICON = {
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M12 7v5l3 2',
   wave: 'M3 12h3l3-7 4 14 3-7h5',
   plus: 'M12 5v14|M5 12h14',
+  people: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2|M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8|M22 21v-2a4 4 0 0 0-3-3.87|M16 3.13a4 4 0 0 1 0 7.75',
+  chat: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+  party: 'M5.8 11.3 2 22l10.7-3.79|M4 3h.01|M22 8h.01|M15 2h.01|M22 20h.01|M22 2l-2.24.75a2.9 2.9 0 0 0-1.96 3.12c.1.86-.57 1.63-1.45 1.63h-.38c-.86 0-1.6.6-1.76 1.44L14 10|M11 13c1.93 1.93 2.83 4.17 2 5-.83.83-3.07-.07-5-2-1.93-1.93-2.83-4.17-2-5 .83-.83 3.07.07 5 2Z',
   trash: 'M3 6h18|M8 6V4h8v2|M6 6l1 14h10l1-14',
   grip: 'M9 6h.01|M15 6h.01|M9 12h.01|M15 12h.01|M9 18h.01|M15 18h.01',
   send: 'M22 2 11 13|M22 2 15 22l-4-9-9-4z',
@@ -132,6 +135,37 @@ export const ICON = {
   globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z|M2 12h20|M12 2a14 14 0 0 1 0 20|M12 2a14 14 0 0 0 0 20',
   server: 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z|M3 15a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z|M7 7h.01|M7 17h.01',
 };
+
+/// A fuel nozzle pumping into a database: the library's catalogue moving
+/// between a phone and this computer. Static markup, no data in it.
+export const FUEL_SVG = '<svg viewBox="0 0 56 42" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+  + '<defs><clipPath id="fpClip"><path d="M5 16v21a12 3.5 0 0 0 24 0V16a12 3.5 0 0 0-24 0z"/></clipPath></defs>'
+  + '<g clip-path="url(#fpClip)"><g class="fp-level"><g transform="translate(0 16)"><path class="fp-wave fp-liquid" stroke="none" d="M-19 0q4.5-2 9 0t9 0t9 0t9 0t9 0t9 0t9 0t9 0V30H-19z"/></g></g></g>'
+  + '<path d="M5 16v21a12 3.5 0 0 0 24 0V16"/><ellipse cx="17" cy="16" rx="12" ry="3.5"/>'
+  + '<path d="M5 23a12 3.5 0 0 0 24 0M5 30a12 3.5 0 0 0 24 0" opacity=".55"/>'
+  + '<circle class="fp-drop" cx="21" cy="9" r="1.2" stroke="none"/><circle class="fp-drop d2" cx="21" cy="9" r="1" stroke="none"/><circle class="fp-drop d3" cx="21" cy="9" r="1.2" stroke="none"/>'
+  + '<g class="fp-nozzle"><path d="M32 3.6 24 4.6q-3 .4-3 3" stroke-width="2.6"/><path d="M32.5 1.5v4.5"/><path d="M34 1h13a3 3 0 0 1 3 3v3H34z"/><path d="M38 7q1 4 6 4"/></g>'
+  + '<path d="M50 5q6 6 3 16t-1 20"/><path class="fp-hose-flow" d="M50 5q6 6 3 16t-1 20" stroke-width="1" opacity=".7"/>'
+  + '</svg>';
+
+export function fuelIcon(cls) {
+  const d = el('span', {class: cls, title: 'Library changes moving'});
+  d.innerHTML = FUEL_SVG;
+  return d;
+}
+
+/// What is filling up between the phone called [name] and this computer
+/// now, in words, or null when nothing is moving.
+export function fillingWords(s, name) {
+  const f = s.filling && name && s.filling[name];
+  if (!f) return null;
+  const n = v => compact(v) + ' change' + (v === 1 ? '' : 's');
+  const down = f.to_phone || 0, up = f.to_mac || 0;
+  if (down && up) return 'Swapping ' + n(down + up) + ' with this Mac';
+  if (down) return 'Filling up from this Mac · ' + n(down);
+  if (up) return 'Filling up this Mac · ' + n(up);
+  return null;
+}
 
 export function icon(name) {
   const s = sv('svg', {viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round'});
@@ -254,7 +288,7 @@ export function qrPair(s) {
   const min = Math.max(1, Math.ceil((p.expires_at - Date.now()) / 60000));
   return el('div', {class: 'qrpair'}, box, el('div', {class: 'grow'},
     el('div', {class: 't'}, 'Scan with the phone'),
-    el('div', {class: 'small mute'}, 'On the phone: Settings → Companion & Sync → Scan QR code. It works from anywhere, no Wi-Fi needed. The code pairs one phone and expires in ' + min + ' min.'),
+    el('div', {class: 'small mute'}, 'On the phone: Hub → Devices & Sync → Scan QR code. It works from anywhere, no Wi-Fi needed. The code pairs one phone and expires in ' + min + ' min.'),
     el('div', {class: 'btns', style: 'margin-top:10px'}, btn('Cancel', () => post('/api/remote/pair/cancel'), 'ghost'))));
 }
 

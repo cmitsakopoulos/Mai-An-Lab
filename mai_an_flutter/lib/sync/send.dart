@@ -32,7 +32,7 @@ Future<bool> _reachMac(CompanionSyncManager m, CompanionTarget target) async {
   if (!target.paired) {
     m.host.snack(
       'Not paired with a computer yet. Turn on Companion Server on the computer, then '
-      'pair in Settings → Companion & Sync.',
+      'pair in Hub → Devices & Sync.',
       icon: SyncIcon.linkOff,
       red: true,
     );

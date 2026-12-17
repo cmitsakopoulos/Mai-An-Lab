@@ -4,6 +4,7 @@ import '../assistant/llm_engine.dart';
 import '../assistant/personality_presets.dart';
 import '../core/app_config.dart';
 import '../settings/config_controller.dart';
+import '../core/haptics.dart' show HapticsConfig;
 import '../settings/groups.dart' show HapticsGroup;
 import '../ui/tokens.dart';
 import 'link_cost.dart';
@@ -229,7 +230,7 @@ class RemoteSettingsService {
       if (s != null)
         {
           'id': 'companion',
-          'title': 'Companion & Sync',
+          'title': 'Devices & Sync',
           'subtitle': 'Transfers, mobile data rules and remote reachability',
           'fields': [
             {
@@ -288,7 +289,7 @@ class RemoteSettingsService {
                 'value': reach?.on ?? false,
                 'phoneOnly': true,
                 'phoneOnlyReason':
-                    'Controlled on Android via the Quick Settings tile or Companion & Sync (foreground notification).',
+                    'Controlled on Android via the Quick Settings tile or Hub → Devices & Sync (foreground notification).',
               },
           ],
         },
@@ -355,7 +356,7 @@ class RemoteSettingsService {
             'options': const [
               {'value': 'Library', 'label': 'Library'},
               {'value': 'Search', 'label': 'Search'},
-              {'value': 'Jarvis', 'label': 'Jarvis'},
+              {'value': 'Jarvis', 'label': 'Hub'},
             ],
           },
           {
@@ -489,37 +490,47 @@ class RemoteSettingsService {
           },
         ],
       },
-      if (!isIPhone)
-        {
-          'id': 'haptics',
-          'title': 'Haptic Feedback',
-          'subtitle': 'Tactile feedback on the phone',
-          'fields': [
-            {
-              'key': 'haptics.haptic_feedback_enabled',
-              'type': 'bool',
-              'label': 'Enable haptic feedback',
-              'help': 'Vibration for gestures and actions. Android only.',
-              'value': c.haptics.enabled,
+      {
+        'id': 'haptics',
+        'title': 'Haptic Feedback',
+        'subtitle': 'Tactile feedback on the phone',
+        'fields': [
+          {
+            'key': 'haptics.haptic_feedback_enabled',
+            'type': 'bool',
+            'label': 'Enable haptic feedback',
+            'help': isIPhone
+                ? 'Tactile feedback for gestures and actions on this iPhone.'
+                : 'Vibration for gestures and actions. Android only.',
+            'value': c.haptics.enabled,
+          },
+          {
+            'key': 'haptics.strength',
+            'type': 'slider',
+            'label': 'Strength',
+            'help': 'Scales every pattern.',
+            'value': c.haptics.strength,
+            'constraints': {
+              'min': HapticsConfig.minStrength,
+              'max': 1.0,
+              'step': 0.1,
             },
-            for (final (k, label, options, def) in HapticsGroup.rows)
-              {
-                'key': 'haptics.${k}_intensity',
-                'type': 'enum',
-                'label': label,
-                'help': 'None turns this one off.',
-                'default': def,
-                'value': _validOption(
-                  config.string('haptics', '${k}_intensity', def),
-                  options,
-                  def,
-                ),
-                'options': [
-                  for (final (v, t) in options) {'value': v, 'label': t},
-                ],
-              },
-          ],
-        },
+          },
+          for (final (k, label, about, def) in HapticsConfig.actions)
+            {
+              'key': 'haptics.${k}_pattern',
+              'type': 'enum',
+              'label': label,
+              'help': '$about. None turns this one off.',
+              'default': def,
+              'value': c.haptics.choiceFor(k),
+              'options': [
+                for (final (v, t, _) in HapticsGroup.options)
+                  {'value': v, 'label': t},
+              ],
+            },
+        ],
+      },
       {
         'id': 'accounts',
         'title': 'Accounts & Sources',
@@ -1067,13 +1078,6 @@ class RemoteSettingsService {
       );
     }
   }
-
-  /// [value] when it is one of [options], else [fallback].
-  static String _validOption(
-    String value,
-    List<(String, String)> options,
-    String fallback,
-  ) => options.any((o) => o.$1 == value) ? value : fallback;
 
   static const _validQuality = {'', 'mp3', 'cd', 'hires'};
   static const _validStartupPages = {'Library', 'Search', 'Jarvis'};

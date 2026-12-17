@@ -100,7 +100,9 @@ class RtHouse {
   RtDev add(
     String devName, {
     DeviceRole role = DeviceRole.phone,
+    List<String> caps = const [FriendCap.songCard],
     bool invitationsOnly = false,
+    bool directInvitations = false,
     bool Function()? hasKey,
   }) {
     final dev = Dev(devName, seed: devName.codeUnitAt(0) + _r.nextInt(1000));
@@ -114,9 +116,11 @@ class RtHouse {
       store: store,
       deviceKey: key,
       role: role,
+      caps: caps,
       householdKey: () =>
           role == DeviceRole.server || hasKey?.call() == false ? null : hk,
       invitationsOnly: invitationsOnly,
+      directInvitations: directInvitations,
       start: ({required allow, required open, required relayOnly}) async {
         if (net.failStart case final e?) throw e;
         net.starts++;
@@ -275,6 +279,1384 @@ void main() {
     expect(seen.name, 'Ben & co');
     expect(seen.grants.library, isTrue);
     expect(seen.grants.nowPlaying, isFalse);
+  });
+
+  group('song cards (F2)', () {
+    String uidOf(Dev d, int songId) =>
+        d.cat.db.select('SELECT uid FROM songs WHERE id = ?', [
+              songId,
+            ]).first['uid']
+            as String;
+
+    Future<(RtDev, RtDev)> friends({List<String>? bCaps}) async {
+      final ap = a.add('a');
+      final bp = bCaps == null ? b.add('b') : b.add('b', caps: bCaps);
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      return (ap, bp);
+    }
+
+    test(
+      'a card arrives, matched, with note and start; no file data',
+      () async {
+        final (ap, bp) = await friends();
+        final sent = ap.dev.addSong('/a/one.flac', {
+          'title': 'Blue Train',
+          'artist': 'John Coltrane',
+          'isrc': 'USBN20100014',
+        }, seconds: 643);
+        bp.dev.addSong('/b/x.flac', {
+          'title': 'Blue Train',
+          'artist': 'John Coltrane',
+          'isrc': 'US-BN2-01-00014',
+        }, seconds: 642);
+        final bIdentity = ap.store.friends.single.identity;
+        final n = await ap.rt.sendSong(
+          [bIdentity],
+          uidOf(ap.dev, sent),
+          note: '  this one  ',
+          startMs: 102000,
+        );
+        expect(n, 1);
+        expect(bp.rt.toJson()['unread'], 1);
+        final card = bp.rt.cards.inbox().single;
+        expect(card['from'], 'Ana');
+        expect(card['note'], 'this one');
+        expect(card['start_ms'], 102000);
+        expect((card['match']! as Map)['where'], 'here');
+        expect((card['match']! as Map)['confidence'], 'exact');
+        // Identity only: no path, no file facts.
+        expect('$card', isNot(contains('/a/one.flac')));
+        expect('$card', isNot(contains('flac')));
+        expect(ap.rt.cards.sent().single['state'], 'delivered');
+
+        bp.rt.cards.markRead(card['key']! as String);
+        expect(bp.rt.toJson()['unread'], 0);
+      },
+    );
+
+    test('not in their library: grey, and "not this one" unmatches', () async {
+      final (ap, bp) = await friends();
+      final s1 = ap.dev.addSong('/a/1.flac', {
+        'title': 'Unknown Tune',
+        'artist': 'Nobody',
+      });
+      final s2 = ap.dev.addSong('/a/2.flac', {
+        'title': 'Same Name',
+        'artist': 'Someone',
+      });
+      bp.dev.addSong('/b/2.flac', {'title': 'Same Name', 'artist': 'Someone'});
+      final to = [ap.store.friends.single.identity];
+      await ap.rt.sendSong(to, uidOf(ap.dev, s1));
+      a.now += 10;
+      await ap.rt.sendSong(to, uidOf(ap.dev, s2));
+      final inbox = bp.rt.cards.inbox();
+      expect(inbox, hasLength(2));
+      final grey = inbox.firstWhere(
+        (c) => (c['song']! as Map)['title'] == 'Unknown Tune',
+      );
+      expect((grey['match']! as Map)['where'], 'none');
+      final probable = inbox.firstWhere(
+        (c) => (c['song']! as Map)['title'] == 'Same Name',
+      );
+      expect((probable['match']! as Map)['confidence'], 'probable');
+      bp.rt.cards.notThis(probable['key']! as String);
+      final after = bp.rt.cards.inbox().firstWhere(
+        (c) => (c['song']! as Map)['title'] == 'Same Name',
+      );
+      expect((after['match']! as Map)['where'], 'none');
+    });
+
+    test('held while they are away, delivered by another device', () async {
+      final ap = a.add('a'), ac = a.add('c', role: DeviceRole.companion);
+      final bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      a.sync();
+      await a.settleAll();
+      final song = ap.dev.addSong('/a/1.flac', {
+        'title': 'Held',
+        'artist': 'X',
+      });
+      // Ben's phone is away.
+      final away = net.up.remove(bp.rt.deviceKey)!;
+      final n = await ap.rt.sendSong([
+        ap.store.friends.single.identity,
+      ], uidOf(ap.dev, song));
+      expect(n, 0);
+      expect(ap.rt.cards.sent().single['state'], 'waiting');
+      expect(ap.rt.toJson()['friends'], [
+        isA<Map>().having((f) => f['waiting'], 'waiting', 1),
+      ]);
+      // The Companion has the outbox after a sync, and delivers once Ben
+      // is back.
+      a.sync();
+      net.up[bp.rt.deviceKey] = away;
+      await ac.rt.tick(deliverNow: true);
+      expect(bp.rt.cards.inbox(), hasLength(1));
+      a.sync();
+      expect(ap.rt.cards.sent().single['state'], 'delivered');
+      // A second device retrying the same card isn't a second card.
+      await ap.rt.tick(deliverNow: true);
+      expect(bp.rt.cards.inbox(), hasLength(1));
+    });
+
+    test('a friend whose cards are off: refused for good', () async {
+      final (ap, bp) = await friends();
+      final ana = bp.store.friends.single.identity;
+      bp.rt.setGrants(ana, const FriendGrants(cards: false));
+      final song = ap.dev.addSong('/a/1.flac', {'title': 'No', 'artist': 'X'});
+      final n = await ap.rt.sendSong([
+        ap.store.friends.single.identity,
+      ], uidOf(ap.dev, song));
+      expect(n, 0);
+      expect(bp.rt.cards.inbox(), isEmpty);
+      final s = ap.rt.cards.sent().single;
+      expect(s['state'], 'refused');
+      expect(s['refused'], 'not_allowed');
+      expect(ap.rt.toJson()['friends'], [
+        isA<Map>().having((f) => f['waiting'], 'waiting', 0),
+      ]);
+    });
+
+    test('a household without the cap: the card waits', () async {
+      final (ap, bp) = await friends(bCaps: const []);
+      final song = ap.dev.addSong('/a/1.flac', {'title': 'Old', 'artist': 'X'});
+      final n = await ap.rt.sendSong([
+        ap.store.friends.single.identity,
+      ], uidOf(ap.dev, song));
+      expect(n, 0);
+      expect(ap.rt.cards.sent().single['state'], 'waiting');
+      expect(bp.rt.cards.inbox(), isEmpty);
+    });
+
+    test('cards are strict about what they carry', () {
+      final c = SongCard.fromJson({
+        'song': {
+          'title': 'T',
+          'artist': 'A',
+          'duration': 100,
+          'path': '/secret/file.flac',
+          'url': 'http://x',
+        },
+        'note': 'x' * 900,
+        'start_ms': 200000,
+        'file': 'nope',
+      })!;
+      final j = '${c.toJson()}';
+      expect(j, isNot(contains('secret')));
+      expect(j, isNot(contains('http')));
+      expect(j, isNot(contains('nope')));
+      expect(c.note!.length, kSongCardNoteMax);
+      expect(c.startMs, isNull, reason: 'past the end of the song');
+      expect(
+        SongCard.fromJson({
+          'song': {'artist': 'no title'},
+        }),
+        isNull,
+      );
+    });
+
+    test('the page actions send and list', () async {
+      final (ap, bp) = await friends();
+      final song = ap.dev.addSong('/a/1.flac', {'title': 'Act', 'artist': 'X'});
+      final r = await friendAction(ap.rt, 'send', {
+        'to': [ap.store.friends.single.identity],
+        'song_uid': uidOf(ap.dev, song),
+        'note': 'hi',
+      });
+      expect(r, {'sent': 1, 'held': 0});
+      final box = await friendAction(bp.rt, 'inbox', {});
+      expect((box['inbox']! as List).single['note'], 'hi');
+      await friendAction(bp.rt, 'inbox/read', {});
+      expect(bp.rt.cards.unread, 0);
+      await expectLater(
+        friendAction(ap.rt, 'send', {'to': [], 'song_uid': 'x'}),
+        throwsA(isA<FriendActionRefused>()),
+      );
+      await expectLater(
+        friendAction(ap.rt, 'send', {
+          'to': [ap.store.friends.single.identity],
+          'song_uid': 'gone',
+        }),
+        throwsA(isA<FriendActionRefused>()),
+      );
+    });
+  });
+
+  group('shared playlists (F3)', () {
+    const caps = [FriendCap.songCard, FriendCap.sharedPlaylist];
+
+    Future<(RtDev, RtDev)> friends() async {
+      // Real time: catalogue edits carry wall clocks.
+      a.now = b.now = DateTime.now().millisecondsSinceEpoch;
+      final ap = a.add('a', caps: caps);
+      final bp = b.add('b', caps: caps);
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      return (ap, bp);
+    }
+
+    /// Both households' clocks to the wall clock, a moment later.
+    Future<void> live() async {
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+      a.now = b.now = DateTime.now().millisecondsSinceEpoch;
+      for (final d in [...a.devs, ...b.devs]) {
+        d.dev.setNow(a.now);
+      }
+    }
+
+    String playlist(Dev d, String name, List<int> songs, {String? smart}) {
+      final uid = d.cat.newUid();
+      d.cat.db.execute(
+        'INSERT INTO playlists (uid, name, color, smart, created) '
+        'VALUES (?, ?, ?, ?, 1)',
+        [uid, name, '#336699', smart],
+      );
+      final pid = d.cat.db.lastInsertRowId;
+      var pos = 0.0;
+      for (final s in songs) {
+        d.cat.db.execute(
+          'INSERT INTO playlist_entries (uid, playlist_id, song_id, position) '
+          'VALUES (?, ?, ?, ?)',
+          [d.cat.newUid(), pid, s, pos += 1],
+        );
+      }
+      return uid;
+    }
+
+    List<String> titles(Dev d, String uid) => [
+      for (final r in d.cat.db.select(
+        'SELECT s.title FROM playlist_entries e '
+        'JOIN playlists p ON p.id = e.playlist_id '
+        'JOIN songs s ON s.id = e.song_id WHERE p.uid = ? '
+        'ORDER BY e.position',
+        [uid],
+      ))
+        r['title'] as String,
+    ];
+
+    test('read-only: they see it matched; unshared, they keep a copy', () async {
+      final (ap, bp) = await friends();
+      final s1 = ap.dev.addSong('/a/1.flac', {
+        'title': 'Blue Train',
+        'artist': 'John Coltrane',
+        'isrc': 'USBN20100014',
+      });
+      final s2 = ap.dev.addSong('/a/2.flac', {
+        'title': 'Unknown Tune',
+        'artist': 'Nobody',
+      });
+      bp.dev.addSong('/b/x.flac', {
+        'title': 'Blue Train',
+        'artist': 'John Coltrane',
+        'isrc': 'USBN20100014',
+      });
+      final uid = playlist(ap.dev, 'Sunday', [s1, s2]);
+      final ben = ap.store.friends.single.identity;
+      String? shared;
+      bp.rt.onShared = (from, title) => shared = '$from: $title';
+      await ap.rt.setShares(uid, {ben: true});
+      expect(shared, 'Ana: Sunday');
+
+      final copy = bp.rt.shares.incoming().single;
+      expect(copy['state'], 'shared');
+      expect(copy['count'], 2);
+      expect(bp.rt.toJson()['shared_new'], 1);
+      final open = bp.rt.shares.open(copy['key']! as String);
+      expect(bp.rt.toJson()['shared_new'], 0);
+      final rows = open['rows']! as List;
+      expect((rows[0] as Map)['match'], containsPair('where', 'here'));
+      expect((rows[1] as Map)['match'], containsPair('where', 'none'));
+      expect('$open', isNot(contains('/a/')));
+      expect('$open', isNot(contains('flac')));
+      // Shared editable, the grant still says no for a read-only share:
+      // only the owner's choice counts, and this one was editable.
+      expect(open['editable'], isTrue);
+
+      // A second push with no change sends nothing new.
+      final before = bp.store.cells.clockOf(
+        FriendEntity.copy,
+        copy['key']! as String,
+      );
+      await ap.rt.tick(deliverNow: true);
+      expect(
+        bp.store.cells.clockOf(FriendEntity.copy, copy['key']! as String),
+        before,
+      );
+
+      // Read-only now: their edits are refused here and there.
+      await ap.rt.setShares(uid, {ben: false});
+      expect(bp.rt.shares.open(copy['key']! as String)['editable'], isFalse);
+      expect(
+        () => bp.rt.shares.edit(copy['key']! as String, {
+          'op': 'title',
+          'title': 'Mine',
+        }),
+        throwsStateError,
+      );
+
+      // Unshared: the copy stays, ended, and can be saved.
+      await ap.rt.setShares(uid, {});
+      final ended = bp.rt.shares.incoming().single;
+      expect(ended['state'], 'ended');
+      final mine = bp.rt.shares.save(ended['key']! as String);
+      expect(titles(bp.dev, mine), ['Blue Train', 'Unknown Tune']);
+      // The unknown one is a song without files (grey, Nowhere).
+      final grey = bp.dev.cat.db
+          .select(
+            'SELECT COUNT(*) AS n FROM files f JOIN songs s ON s.id = f.song_id '
+            "WHERE s.title = 'Unknown Tune'",
+          )
+          .first['n'];
+      expect(grey, 0);
+      expect(bp.rt.shares.incoming(), isEmpty);
+    });
+
+    test(
+      'editable: their changes land, guarded; everyone gets the result',
+      () async {
+        final (ap, bp) = await friends();
+        final s1 = ap.dev.addSong('/a/1.flac', {'title': 'One', 'artist': 'X'});
+        final s2 = ap.dev.addSong('/a/2.flac', {'title': 'Two', 'artist': 'X'});
+        final s3 = ap.dev.addSong('/a/3.flac', {
+          'title': 'Three',
+          'artist': 'X',
+        });
+        final theirs = bp.dev.addSong('/b/4.flac', {
+          'title': 'Four',
+          'artist': 'Y',
+        });
+        final uid = playlist(ap.dev, 'Road trip', [s1, s2, s3]);
+        final ben = ap.store.friends.single.identity;
+        await ap.rt.setShares(uid, {ben: true});
+        final key = bp.rt.shares.incoming().single['key']! as String;
+
+        final fourUid =
+            bp.dev.cat.db.select('SELECT uid FROM songs WHERE id = ?', [
+                  theirs,
+                ]).first['uid']
+                as String;
+        await live();
+        await bp.rt.editShared(key, {'op': 'add', 'song_uid': fourUid});
+        await ap.rt.tick(deliverNow: true);
+        final rows = bp.rt.shares.open(key)['rows']! as List;
+        final one = (rows.first as Map)['id'];
+        await bp.rt.editShared(key, {'op': 'move', 'id': one, 'to': 3});
+        await ap.rt.tick(deliverNow: true);
+        final two = (bp.rt.shares.open(key)['rows']! as List).first as Map;
+        await bp.rt.editShared(key, {'op': 'remove', 'id': two['id']});
+        await ap.rt.tick(deliverNow: true);
+        await bp.rt.editShared(key, {'op': 'title', 'title': 'Road trip!'});
+        await ap.rt.tick(deliverNow: true);
+
+        expect(titles(ap.dev, uid), ['Three', 'Four', 'One']);
+        expect(
+          ap.dev.cat.db.select('SELECT name FROM playlists WHERE uid = ?', [
+            uid,
+          ]).first['name'],
+          'Road trip!',
+        );
+        // Four wasn't in Ana's library: it is now, without files.
+        expect(
+          ap.dev.cat.db.select("SELECT 1 FROM songs WHERE title = 'Four'"),
+          hasLength(1),
+        );
+        // The owner's version came back.
+        final back = bp.rt.shares.open(key);
+        expect(back['title'], 'Road trip!');
+        expect(
+          [for (final r in back['rows']! as List) (r as Map)['title']],
+          ['Three', 'Four', 'One'],
+        );
+      },
+    );
+
+    test('offers outside the share or the grant are dropped', () async {
+      final (ap, bp) = await friends();
+      final s1 = ap.dev.addSong('/a/1.flac', {'title': 'One', 'artist': 'X'});
+      final s2 = ap.dev.addSong('/a/2.flac', {'title': 'Two', 'artist': 'X'});
+      await live();
+      final shared = playlist(ap.dev, 'Shared', [s1]);
+      final other = playlist(ap.dev, 'Private', [s2]);
+      final ben = ap.store.friends.single.identity;
+      final ana = bp.store.friends.single.identity;
+      await ap.rt.setShares(shared, {ben: false});
+      final benRec = ap.store.friend(ben)!;
+      final sh = ap.rt.shares;
+
+      expect(
+        () => sh.applyOffer(benRec, 'x1', {
+          'playlist': other,
+          'ops': [
+            {'op': 'title', 'title': 'Hacked'},
+          ],
+        }),
+        throwsA(
+          isA<FriendProtocolError>().having((e) => e.reason, 'r', 'not_shared'),
+        ),
+      );
+      expect(
+        () => sh.applyOffer(benRec, 'x2', {
+          'playlist': shared,
+          'ops': [
+            {'op': 'title', 'title': 'Hacked'},
+          ],
+        }),
+        throwsA(
+          isA<FriendProtocolError>().having((e) => e.reason, 'r', 'read_only'),
+        ),
+      );
+
+      sh.setShares(shared, {ben: true});
+      final otherEntry =
+          ap.dev.cat.db.select(
+                'SELECT e.uid FROM playlist_entries e JOIN playlists p '
+                'ON p.id = e.playlist_id WHERE p.uid = ?',
+                [other],
+              ).first['uid']
+              as String;
+      // An entry of another playlist, an owner field, a bad op: dropped.
+      await live();
+      final r = sh.applyOffer(benRec, 'x3', {
+        'playlist': shared,
+        'at': a.now,
+        'ops': [
+          {'op': 'remove', 'id': otherEntry},
+          {'op': 'owner', 'to': ana},
+          {'op': 'share', 'friends': []},
+        ],
+      });
+      expect(r, (applied: 0, dropped: 3));
+      expect(titles(ap.dev, other), ['Two']);
+
+      // An old change loses to a newer one here; a clock far ahead is
+      // taken as now, so it can't win over what happens next.
+      final r2 = sh.applyOffer(benRec, 'x4', {
+        'playlist': shared,
+        'at': a.now - 60000,
+        'ops': [
+          {'op': 'title', 'title': 'Stale'},
+        ],
+      });
+      expect(r2.dropped, 1);
+      final r3 = sh.applyOffer(benRec, 'x5', {
+        'playlist': shared,
+        'at': a.now + const Duration(days: 365).inMilliseconds,
+        'ops': [
+          {'op': 'title', 'title': 'Future'},
+        ],
+      });
+      expect(r3.applied, 1);
+      // A repeat of the same message does nothing.
+      expect(
+        sh.applyOffer(benRec, 'x5', {
+          'playlist': shared,
+          'ops': [
+            {'op': 'title', 'title': 'Again'},
+          ],
+        }),
+        (applied: 0, dropped: 0),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      a.now = DateTime.now().millisecondsSinceEpoch;
+      ap.dev.cat.db.execute(
+        "UPDATE playlists SET name = 'Owner' WHERE uid = ?",
+        [shared],
+      );
+      expect(
+        ap.dev.cat.db.select('SELECT name FROM playlists WHERE uid = ?', [
+          shared,
+        ]).first['name'],
+        'Owner',
+      );
+    });
+
+    test('smart playlists share their rule, never a path', () async {
+      final (ap, bp) = await friends();
+      final s1 = ap.dev.addSong('/a/1.flac', {'title': 'One', 'artist': 'X'});
+      final live = playlist(ap.dev, 'Most played', [
+        s1,
+      ], smart: '{"kind":"mostPlayed","size":25}');
+      final walk = playlist(
+        ap.dev,
+        'Walk',
+        [s1],
+        smart:
+            '{"kind":"walk","size":10,"seed":"/a/1.flac","seed_label":"One"}',
+      );
+      final ben = ap.store.friends.single.identity;
+      await ap.rt.setShares(live, {ben: true});
+      await ap.rt.setShares(walk, {ben: true});
+      final copies = bp.rt.shares.incoming();
+      final l = copies.firstWhere((c) => c['title'] == 'Most played');
+      final w = copies.firstWhere((c) => c['title'] == 'Walk');
+      expect(l['rule'], 'Most played · 25 songs');
+      expect(l['editable'], isFalse);
+      expect(w['rule'], isNull);
+      expect(w['editable'], isTrue);
+      expect(
+        bp.store.cells.all(FriendEntity.copy).toString(),
+        isNot(contains('/a/1.flac')),
+      );
+      final mine = bp.rt.shares.save(l['key']! as String, asRule: true);
+      final row = bp.dev.cat.db.select(
+        'SELECT smart FROM playlists WHERE uid = ?',
+        [mine],
+      ).first;
+      expect(row['smart'], contains('mostPlayed'));
+      expect(titles(bp.dev, mine), isEmpty);
+    });
+
+    test('deleting the playlist or the friend ends the copy', () async {
+      final (ap, bp) = await friends();
+      final s1 = ap.dev.addSong('/a/1.flac', {'title': 'One', 'artist': 'X'});
+      final p1 = playlist(ap.dev, 'Gone soon', [s1]);
+      final p2 = playlist(ap.dev, 'Kept', [s1]);
+      final ben = ap.store.friends.single.identity;
+      await ap.rt.setShares(p1, {ben: false});
+      await ap.rt.setShares(p2, {ben: false});
+      ap.dev.cat.db.execute('DELETE FROM playlists WHERE uid = ?', [p1]);
+      await ap.rt.tick(deliverNow: true);
+      expect(ap.store.shares(playlist: p1), isEmpty);
+      final byTitle = {
+        for (final c in bp.rt.shares.incoming()) c['title']: c['state'],
+      };
+      expect(byTitle, {'Gone soon': 'ended', 'Kept': 'shared'});
+
+      // Ben deletes a copy still shared: hidden, and updates don't bring
+      // it back.
+      final kept = bp.rt.shares.incoming().firstWhere(
+        (c) => c['title'] == 'Kept',
+      );
+      bp.rt.shares.delete(kept['key']! as String);
+      ap.dev.cat.db.execute(
+        "UPDATE playlists SET name = 'Kept 2' WHERE uid = ?",
+        [p2],
+      );
+      await ap.rt.tick(deliverNow: true);
+      expect(bp.rt.shares.incoming().map((c) => c['title']), ['Gone soon']);
+
+      // Ben removes Ana: what she shared stays, ended.
+      await bp.rt.remove(bp.store.friends.single.identity);
+      expect(bp.rt.shares.incoming().single['state'], 'ended');
+    });
+
+    test('the page actions share, list, open and save', () async {
+      final (ap, bp) = await friends();
+      final s1 = ap.dev.addSong('/a/1.flac', {'title': 'One', 'artist': 'X'});
+      final uid = playlist(ap.dev, 'Mix', [s1]);
+      final pid =
+          ap.dev.cat.db.select('SELECT id FROM playlists WHERE uid = ?', [
+                uid,
+              ]).first['id']
+              as int;
+      final ben = ap.store.friends.single.identity;
+      final g = await friendAction(ap.rt, 'share/get', {'playlist': pid});
+      expect((g['friends']! as List).single, containsPair('shared', false));
+      await friendAction(ap.rt, 'share/set', {
+        'playlist': pid,
+        'friends': [
+          {'identity': ben, 'editable': true},
+        ],
+      });
+      final out = await friendAction(ap.rt, 'shared', {});
+      expect((out['outgoing']! as List).single, containsPair('title', 'Mix'));
+      final inc = await friendAction(bp.rt, 'shared', {});
+      final key = ((inc['incoming']! as List).single as Map)['key'];
+      final open = await friendAction(bp.rt, 'shared/open', {'key': key});
+      expect(open['title'], 'Mix');
+      final saved = await friendAction(bp.rt, 'shared/save', {'key': key});
+      expect(titles(bp.dev, saved['playlist']! as String), ['One']);
+      expect(
+        () => friendAction(ap.rt, 'share/get', {'playlist': 99999}),
+        throwsA(isA<FriendActionRefused>()),
+      );
+    });
+  });
+
+  group('now playing and listening along (F4)', () {
+    const caps = [
+      FriendCap.songCard,
+      FriendCap.nowPlaying,
+      FriendCap.listenAlong,
+    ];
+
+    Future<void> flush() async {
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    String uidOf(Dev d, int songId) =>
+        d.cat.db.select('SELECT uid FROM songs WHERE id = ?', [
+              songId,
+            ]).first['uid']
+            as String;
+
+    /// Ana and Ben, Ben's clock 5 s ahead. Ana lets Ben see what plays and
+    /// listen along; [back] lets Ana follow Ben too.
+    Future<(RtDev, RtDev)> friends({bool back = false}) async {
+      b.now = a.now + 5000;
+      final ap = a.add('a', caps: caps);
+      final bp = b.add('b', caps: caps);
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      ap.rt.setGrants(
+        ap.store.friends.single.identity,
+        const FriendGrants(nowPlaying: true, listenAlong: true),
+      );
+      if (back) {
+        bp.rt.setGrants(
+          bp.store.friends.single.identity,
+          const FriendGrants(nowPlaying: true, listenAlong: true),
+        );
+      }
+      await flush();
+      return (ap, bp);
+    }
+
+    void later(int ms) {
+      a.now += ms;
+      b.now += ms;
+    }
+
+    (int, int) song(RtDev ap, RtDev bp, String title, {bool both = true}) {
+      final x = ap.dev.addSong('/a/$title.flac', {
+        'title': title,
+        'artist': 'Someone',
+        'isrc': 'USAAA${(title.hashCode % 9000000 + 1000000)}',
+      });
+      final y = both
+          ? bp.dev.addSong('/b/$title.flac', {
+              'title': title,
+              'artist': 'Someone',
+              'isrc': 'USAAA${(title.hashCode % 9000000 + 1000000)}',
+            })
+          : -1;
+      return (x, y);
+    }
+
+    test('now playing: only with the grant, matched, cleared', () async {
+      final (ap, bp) = await friends();
+      final (x, _) = song(ap, bp, 'Tune');
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 1000, playing: true),
+      );
+      await flush();
+      final now = (bp.rt.toJson()['now']! as List).single as Map;
+      expect(now['name'], 'Ana');
+      expect((now['song']! as Map)['title'], 'Tune');
+      expect((now['match']! as Map)['where'], 'here');
+      expect(now['can_listen'], true);
+      expect('$now', isNot(contains('/a/')));
+      // Ben's other devices see it too (it is a household cell).
+      final b2 = b.add('b2', caps: caps);
+      b.sync();
+      expect((b2.rt.toJson()['now']! as List), hasLength(1));
+
+      // Stale after 12 minutes without a heartbeat.
+      later(13 * 60 * 1000);
+      expect(bp.rt.toJson()['now'], isEmpty);
+
+      // A heartbeat brings it back; turning the grant off clears it.
+      ap.rt.listen.heartbeat();
+      await flush();
+      expect(bp.rt.toJson()['now'], hasLength(1));
+      ap.rt.setGrants(
+        ap.store.friends.single.identity,
+        const FriendGrants(listenAlong: true),
+      );
+      await flush();
+      expect(bp.rt.toJson()['now'], isEmpty);
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 9000, playing: true),
+      );
+      await flush();
+      expect(bp.rt.toJson()['now'], isEmpty);
+    });
+
+    test('listening along: load, drift, seek, pause, missing song', () async {
+      final (ap, bp) = await friends();
+      final (x, y) = song(ap, bp, 'One');
+      final (z, _) = song(ap, bp, 'Only Ana', both: false);
+      final (w, w2) = song(ap, bp, 'Three');
+      var woke = 0;
+      bp.rt.onListenWake = () => woke++;
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 10000, playing: true),
+      );
+      await flush();
+      expect(ap.rt.toJson()['listen'], containsPair('leading', isEmpty));
+
+      await friendAction(bp.rt, 'listen/join', {
+        'friend': bp.store.friends.single.identity,
+      });
+      await flush();
+      expect(woke, greaterThan(0));
+      final leading = (ap.rt.toJson()['listen']! as Map)['leading'] as List;
+      expect((leading.single as Map)['name'], 'Ben');
+      expect(
+        ((bp.rt.toJson()['listen']! as Map)['following']! as Map)['name'],
+        'Ana',
+      );
+
+      // Ben plays nothing: load Ben's copy where Ana is (her clock, not his).
+      later(500);
+      var step = bp.rt.listen.report(const PlayerNow());
+      expect(step.order!.kind, ListenOrderKind.load);
+      expect(step.order!.songUid, uidOf(bp.dev, y));
+      expect(step.order!.posMs, closeTo(10500, 20));
+      expect(step.order!.playing, true);
+      expect(step.everyMs, 1000);
+
+      // In step: nothing to do.
+      later(1000);
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 11500, playing: true),
+      );
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 11520, playing: true),
+      );
+      expect(step.order, isNull);
+
+      // Drifted 400 ms, more than 3 s after the load: seek.
+      later(3000);
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 14900, playing: true),
+      );
+      expect(step.order!.kind, ListenOrderKind.seek);
+      expect(step.order!.posMs, closeTo(14500, 20));
+
+      // Ana seeks: the new state reaches Ben.
+      later(100);
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 60000, playing: true),
+      );
+      await flush();
+      later(4000);
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 18600, playing: true),
+      );
+      expect(step.order!.kind, ListenOrderKind.seek);
+      expect(step.order!.posMs, closeTo(64000, 20));
+
+      // Ana pauses: Ben pauses.
+      later(100);
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 64100, playing: false),
+      );
+      await flush();
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 64100, playing: true),
+      );
+      expect(step.order!.kind, ListenOrderKind.pause);
+
+      // A song Ben doesn't have: pause, and a card once (Q7).
+      later(100);
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, z), posMs: 0, playing: true),
+      );
+      await flush();
+      bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 64100, playing: false),
+      );
+      bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 64100, playing: false),
+      );
+      final inbox = bp.rt.cards.inbox();
+      expect(inbox, hasLength(1));
+      expect(inbox.single['note'], kListenMissedNote);
+      expect((inbox.single['song']! as Map)['title'], 'Only Ana');
+
+      // The next song Ben has: load it.
+      later(100);
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, w), posMs: 0, playing: true),
+      );
+      await flush();
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 64100, playing: false),
+      );
+      expect(step.order!.kind, ListenOrderKind.load);
+      expect(step.order!.songUid, uidOf(bp.dev, w2));
+
+      // Ben picks something else a while later: he took over.
+      later(5000);
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 0, playing: true),
+      );
+      expect(step.order, isNull);
+      await flush();
+      expect((bp.rt.toJson()['listen']! as Map)['following'], isNull);
+      expect((ap.rt.toJson()['listen']! as Map)['leading'], isEmpty);
+    });
+
+    test('a local pause holds; playing again catches up', () async {
+      final (ap, bp) = await friends();
+      final (x, y) = song(ap, bp, 'One');
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 0, playing: true),
+      );
+      await flush();
+      await bp.rt.listen.join(bp.store.friends.single.identity);
+      await flush();
+      bp.rt.listen.report(const PlayerNow());
+      later(5000);
+      var step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 1000, playing: false),
+      );
+      expect(step.order, isNull);
+      later(5000);
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 1000, playing: false),
+      );
+      expect(step.order, isNull);
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 1000, playing: true),
+      );
+      expect(step.order!.kind, ListenOrderKind.seek);
+      expect(step.order!.posMs, closeTo(10000, 20));
+    });
+
+    test('no grant, no listening; revoking ends it; silence drops', () async {
+      final (ap, bp) = await friends();
+      final (x, _) = song(ap, bp, 'One');
+      final ana = bp.store.friends.single.identity;
+      // Ben never let Ana follow him: no handing over to him.
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 0, playing: true),
+      );
+      await flush();
+      await bp.rt.listen.join(ana);
+      final ben0 =
+          (((ap.rt.toJson()['listen']! as Map)['leading']! as List).single
+              as Map);
+      expect(ben0['can_hand_over'], false);
+      expect(
+        () => ap.rt.listen.handOver(ben0['device']! as String),
+        throwsA(isA<StateError>()),
+      );
+      await bp.rt.listen.leave();
+      await flush();
+      final ben = ap.store.friends.single.identity;
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 0, playing: true),
+      );
+      await flush();
+      ap.rt.setGrants(ben, const FriendGrants(nowPlaying: true));
+      await flush();
+      final now = (bp.rt.toJson()['now']! as List).single as Map;
+      expect(now['can_listen'], false);
+      expect(
+        () => friendAction(bp.rt, 'listen/join', {'friend': ana}),
+        throwsA(isA<FriendActionRefused>()),
+      );
+
+      ap.rt.setGrants(
+        ben,
+        const FriendGrants(nowPlaying: true, listenAlong: true),
+      );
+      await flush();
+      await bp.rt.listen.join(ana);
+      expect(ap.rt.listen.leading, true);
+      ap.rt.setGrants(ben, const FriendGrants(nowPlaying: true));
+      await flush();
+      expect(ap.rt.listen.leading, false);
+      expect(bp.rt.listen.following, false);
+      expect(
+        ((bp.rt.toJson()['listen']! as Map)['note']! as Map)['text'],
+        'Ana stopped the listen-along',
+      );
+
+      // A follower that goes quiet is dropped after 45 s.
+      ap.rt.setGrants(
+        ben,
+        const FriendGrants(nowPlaying: true, listenAlong: true),
+      );
+      await flush();
+      await bp.rt.listen.join(ana);
+      await flush();
+      later(46000);
+      ap.rt.listen.heartbeat();
+      expect(ap.rt.listen.leading, false);
+    });
+
+    test('handing over: the follower leads, the leader follows', () async {
+      final (ap, bp) = await friends(back: true);
+      final (x, y) = song(ap, bp, 'One');
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 0, playing: true),
+      );
+      await flush();
+      await bp.rt.listen.join(bp.store.friends.single.identity);
+      await flush();
+      bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 0, playing: true),
+      );
+      final dev =
+          (((ap.rt.toJson()['listen']! as Map)['leading']! as List).single
+                  as Map)['device']
+              as String;
+      await friendAction(ap.rt, 'listen/handover', {'device': dev});
+      await flush();
+      expect(bp.rt.listen.following, false);
+      expect(bp.rt.listen.leading, true);
+      expect(ap.rt.listen.following, true);
+
+      // Ana leaves: Ben leads nobody.
+      await ap.rt.listen.leave();
+      await flush();
+      expect(bp.rt.listen.leading, false);
+    });
+
+    test('a household without the caps never gets now playing', () async {
+      b.now = a.now;
+      final ap = a.add('a', caps: caps);
+      final bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      ap.rt.setGrants(
+        ap.store.friends.single.identity,
+        const FriendGrants(nowPlaying: true, listenAlong: true),
+      );
+      final (x, _) = song(ap, bp, 'One');
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 0, playing: true),
+      );
+      await flush();
+      expect(bp.rt.toJson()['now'], isEmpty);
+      expect(
+        bp.rt.service.log.where((l) => l.what.contains('unsupported')),
+        isEmpty,
+      );
+    });
+  });
+
+  group('taste (F6)', () {
+    const caps = [FriendCap.songCard, FriendCap.taste];
+
+    Future<(RtDev, RtDev)> friends({
+      bool grant = true,
+      bool library = false,
+    }) async {
+      b.now = a.now;
+      final ap = a.add('a', caps: caps);
+      final bp = b.add('b', caps: caps);
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      if (grant) {
+        ap.rt.setGrants(
+          ap.store.friends.single.identity,
+          FriendGrants(taste: true, library: library),
+        );
+      }
+      return (ap, bp);
+    }
+
+    /// [d] has [title] by [artist], played [n] times.
+    void played(RtDev d, String title, String artist, int n) {
+      final id = d.dev.addSong('/${d.dev.cat.hashCode}/$title.flac', {
+        'title': title,
+        'artist': artist,
+      });
+      for (var i = 0; i < n; i++) {
+        d.dev.cat.recordPlay(
+          id,
+          at: a.now / 1000 - 3600 - i,
+          event: 'completed',
+        );
+      }
+    }
+
+    test('overlap, circle and a walk, from counts and names only', () async {
+      final (ap, bp) = await friends();
+      played(ap, 'Glass', 'Nia', 9);
+      played(ap, 'Stone', 'Nia', 4);
+      played(ap, 'River', 'Odo', 3);
+      played(ap, 'Quiet', 'Pell', 0);
+      played(bp, 'Glass', 'Nia', 2);
+      played(bp, 'River', 'Odo', 5);
+      played(bp, 'Moss', 'Quin', 7);
+      // A year-old play doesn't count.
+      final old = ap.dev.addSong('/a/old.flac', {
+        'title': 'Old',
+        'artist': 'Zed',
+      });
+      ap.dev.cat.recordPlay(
+        old,
+        at: a.now / 1000 - 400 * 86400,
+        event: 'completed',
+      );
+
+      final v = (await friendAction(bp.rt, 'taste', const {}))['taste']! as Map;
+      final f = (v['friends']! as List).single as Map;
+      expect(f['name'], 'Ana');
+      expect(f['state'], 'ok');
+      expect(f['match'], inInclusiveRange(1, 99));
+      expect(f['artists'], ['Odo', 'Nia']); // by the smaller share
+      // Without the whole-list grant only played songs count: 3 of them,
+      // and Ben has 2.
+      expect(f['of'], 3);
+      expect(f['common'], 2);
+      expect(f['whole_list'], false);
+      final top = (f['top']! as List).cast<Map>();
+      expect(top.map((t) => t['title']), ['Glass', 'Stone', 'River']);
+      expect(top.map((t) => t['where']), ['here', 'none', 'here']);
+      expect(v['circle'], isNotEmpty);
+      expect(((v['circle']! as List).first as Map)['people'], 2);
+      // Nothing about files crossed.
+      expect('$v', isNot(contains('.flac')));
+
+      final walk = await friendAction(bp.rt, 'taste/walk', {
+        'identity': bp.store.friends.single.identity,
+      });
+      expect((walk['songs']! as List), hasLength(2));
+
+      // The whole list: Quiet (never played) counts too.
+      ap.rt.setGrants(
+        ap.store.friends.single.identity,
+        const FriendGrants(taste: true, library: true),
+      );
+      final w =
+          (await friendAction(bp.rt, 'taste', const {
+                'refresh': true,
+              }))['taste']!
+              as Map;
+      final g = (w['friends']! as List).single as Map;
+      expect(g['of'], 5);
+      expect(g['songs'], 5);
+      expect(g['whole_list'], true);
+    });
+
+    test('without the grant they get nothing', () async {
+      final (ap, bp) = await friends(grant: false);
+      played(ap, 'Glass', 'Nia', 3);
+      final v = (await friendAction(bp.rt, 'taste', const {}))['taste']! as Map;
+      final f = (v['friends']! as List).single as Map;
+      expect(f['state'], 'not_shared');
+      expect(f.containsKey('top'), false);
+      await expectLater(
+        friendAction(bp.rt, 'taste/walk', {
+          'identity': bp.store.friends.single.identity,
+        }),
+        throwsA(isA<FriendActionRefused>()),
+      );
+    });
+
+    test('a summary parses strictly and stays small', () {
+      expect(TasteSummary.fromJson('x'), isNull);
+      final s = TasteSummary.fromJson({
+        'artists': [
+          {'name': 'A', 'plays': 3},
+          {'name': 7},
+          {'name': '', 'plays': 1},
+        ],
+        'keys': ['short', 'AAAAAAAAAAA', 'BBBBBBBBBBB/'],
+        'top': [
+          {'title': 'T', 'artist': 'A', 'plays': -4},
+        ],
+      })!;
+      expect(s.artists.map((x) => x.name), ['A']);
+      expect(s.keys, {'AAAAAAAAAAA'});
+      expect(s.top.single.plays, 0);
+      expect(tasteKey('a\u0000b'), hasLength(11));
+    });
+  });
+
+  group('presets (F7)', () {
+    const caps = [FriendCap.songCard, FriendCap.presets];
+    const eq = {
+      'kind': 'eq',
+      'name': '  Late night  ',
+      'note': 'for headphones',
+      'gains': [3, 2, 1, 0, 0, -1, -2, 0, 1, 99],
+    };
+    const punch = {
+      'kind': 'punch',
+      'name': 'Drums',
+      'punch': {
+        'crossovers_hz': [500, 120, 3000],
+        'amounts': [0.6, 0.3, 0.1, 0.0],
+        'attack_ms': 5,
+        'release_ms': 60,
+        'memory_ms': 400,
+        'max_boost_db': 8,
+        'floor_db': -50,
+        'smooth_ms': 3,
+        'output_db': -1,
+        'ceiling_db': -0.3,
+        'limiter_release_ms': 80,
+        'path': '/secret/file.flac',
+      },
+    };
+
+    Future<(RtDev, RtDev)> friends({List<String> bCaps = caps}) async {
+      final ap = a.add('a', caps: caps);
+      final bp = b.add('b', caps: bCaps);
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      return (ap, bp);
+    }
+
+    test('an EQ and a Punch preset arrive, checked and clamped', () async {
+      final (ap, bp) = await friends();
+      final to = ap.store.friends.single.identity;
+      final r = await friendAction(ap.rt, 'presets/send', {
+        'to': [to],
+        'preset': eq,
+      });
+      expect(r, {'sent': 1, 'held': 0});
+      await friendAction(ap.rt, 'presets/send', {'to': to, 'preset': punch});
+      expect(bp.rt.toJson()['presets_new'], 2);
+      final got =
+          (await friendAction(bp.rt, 'presets', const {}))['inbox']! as List;
+      expect(got, hasLength(2));
+      final e = got.firstWhere((x) => (x as Map)['kind'] == 'eq') as Map;
+      expect(e['name'], 'Late night');
+      expect(e['note'], 'for headphones');
+      expect(e['from'], 'Ana');
+      expect((e['gains']! as List).last, 12.0);
+      final p = got.firstWhere((x) => (x as Map)['kind'] == 'punch') as Map;
+      expect((p['punch']! as Map)['crossovers_hz'], [120.0, 500.0, 3000.0]);
+      expect('$got', isNot(contains('secret')));
+      await friendAction(bp.rt, 'presets/read', const {});
+      expect(bp.rt.toJson()['presets_new'], 0);
+      await friendAction(bp.rt, 'presets/delete', {'key': e['key']});
+      expect(bp.rt.presets.inbox(), hasLength(1));
+      final sent =
+          (await friendAction(ap.rt, 'presets', const {}))['sent']! as List;
+      expect(sent.map((x) => (x as Map)['state']), everyElement('delivered'));
+    });
+
+    test('refused without the cards grant; bad presets never go', () async {
+      final (ap, bp) = await friends();
+      bp.rt.setGrants(
+        bp.store.friends.single.identity,
+        const FriendGrants(cards: false),
+      );
+      final to = ap.store.friends.single.identity;
+      await ap.rt.sendPreset([to], eq);
+      expect(bp.rt.presets.inbox(), isEmpty);
+      expect(ap.rt.presets.sent().single['state'], 'refused');
+      await expectLater(
+        friendAction(ap.rt, 'presets/send', {
+          'to': [to],
+          'preset': {
+            'kind': 'eq',
+            'name': 'x',
+            'gains': [1, 2],
+          },
+        }),
+        throwsA(isA<FriendActionRefused>()),
+      );
+    });
+
+    test(
+      'a friend on an older Mai An gets nothing until they update',
+      () async {
+        final (ap, bp) = await friends(bCaps: const [FriendCap.songCard]);
+        final to = ap.store.friends.single.identity;
+        expect(await ap.rt.sendPreset([to], eq), 0);
+        expect(ap.rt.presets.sent().single['state'], 'waiting');
+        expect(bp.rt.presets.inbox(), isEmpty);
+      },
+    );
+
+    test('strict parsing', () {
+      expect(SoundPreset.fromJson({'kind': 'lyrics', 'name': 'x'}), isNull);
+      expect(SoundPreset.fromJson({...eq, 'name': '  '}), isNull);
+      expect(
+        SoundPreset.fromJson({
+          ...punch,
+          'punch': {
+            ...punch['punch']! as Map,
+            'crossovers_hz': [100, 110],
+            'amounts': [0, 0, 0],
+          },
+        }),
+        isNull,
+      );
+      final long = SoundPreset.fromJson({...eq, 'name': 'n' * 300})!;
+      expect(long.name, hasLength(kPresetNameMax));
+    });
+
+    test("what can be sent: own EQ presets, a moved EQ, the Punch", () {
+      final out = sendablePresets({
+        'eq': {
+          'activePreset': 'Custom',
+          'gains': List.filled(10, 1.0),
+          'customPresets': {
+            'Mine': List.filled(10, 2.0),
+            'Broken': [1, 2],
+          },
+          'systemPresets': {'Rock': List.filled(10, 3.0)},
+        },
+        'punch': {
+          ...punch['punch']! as Map,
+          'preset': 'Heavy',
+          'ranges': {'x': 1},
+        },
+      });
+      expect(out.map((p) => p['name']), ['Mine', 'My EQ', 'Heavy']);
+      expect('${out.last}', isNot(contains('ranges')));
+    });
+  });
+
+  group('messages and chats (Together T0)', () {
+    const caps = [FriendCap.songCard, FriendCap.presets, FriendCap.message];
+
+    Future<(RtDev, RtDev)> friends({List<String> bCaps = caps}) async {
+      final ap = a.add('a', caps: caps);
+      final bp = b.add('b', caps: bCaps);
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      return (ap, bp);
+    }
+
+    test('a message arrives in a thread, both ways, with read state', () async {
+      final (ap, bp) = await friends();
+      final toB = ap.store.friends.single.identity;
+      final toA = bp.store.friends.single.identity;
+      String? noticed;
+      bp.rt.onText = (id, name, t) => noticed = '$name: ${t.text}';
+      final r = await friendAction(ap.rt, 'chat/send', {
+        'identity': toB,
+        'text': '  hello there  ',
+      });
+      expect(r['sent'], true);
+      expect(noticed, 'Ana: hello there');
+      expect(bp.rt.toJson()['chat_unread'], 1);
+      a.now += 1000;
+      b.now += 1000;
+      await bp.rt.sendText(toA, 'hi back');
+      final thread =
+          (await friendAction(ap.rt, 'chat', {'identity': toB}))['thread']!
+              as List;
+      expect(thread.map((x) => (x as Map)['text']), ['hello there', 'hi back']);
+      expect((thread.first as Map).containsKey('spans'), isFalse);
+      a.now += 1000;
+      b.now += 1000;
+      await bp.rt.sendText(toA, 'look https://example.com and magnet:?xt=1');
+      final linked =
+          ((await friendAction(ap.rt, 'chat', {'identity': toB}))['thread']!
+                      as List)
+                  .last
+              as Map;
+      expect(
+        [
+          for (final x in linked['spans']! as List)
+            if ((x as Map)['url'] != null) x['url'],
+        ],
+        ['https://example.com'],
+      );
+      expect((thread.first as Map)['out'], true);
+      expect((thread.first as Map)['state'], 'delivered');
+      expect((thread.last as Map)['out'], false);
+      final rows =
+          (await friendAction(bp.rt, 'chats', const {}))['chats']! as List;
+      expect((rows.single as Map)['unread'], 1);
+      expect(
+        (rows.single as Map)['last'],
+        'look https://example.com and magnet:?xt=1',
+      );
+      expect((rows.single as Map)['last_type'], 'message');
+      expect((rows.single as Map)['last_play'], isNull);
+      await friendAction(bp.rt, 'chat/read', {'identity': toA});
+      expect(bp.rt.toJson()['chat_unread'], 0);
+      expect(
+        (bp.rt.toJson()['friends']! as List).single,
+        containsPair('messages', true),
+      );
+    });
+
+    test('notice kinds and muted friends are kept for the household', () async {
+      final (ap, _) = await friends();
+      final toB = ap.store.friends.single.identity;
+      await friendAction(ap.rt, 'notify/kind', {'kind': 'song', 'on': false});
+      await friendAction(ap.rt, 'notify/mute', {'identity': toB});
+      expect(ap.rt.toJson()['notify'], {
+        'off': ['song'],
+        'muted': [toB],
+      });
+      await friendAction(ap.rt, 'notify/kind', {'kind': 'song', 'on': true});
+      await friendAction(ap.rt, 'notify/mute', {'identity': toB, 'on': false});
+      expect(ap.rt.toJson()['notify'], {'off': [], 'muted': []});
+      await expectLater(
+        friendAction(ap.rt, 'notify/kind', {'kind': 'soulseek'}),
+        throwsA(isA<FriendActionRefused>()),
+      );
+    });
+
+    test('messages are plain, capped, and need the cards grant', () async {
+      final (ap, bp) = await friends();
+      final toB = ap.store.friends.single.identity;
+      await expectLater(
+        friendAction(ap.rt, 'chat/send', {'identity': toB, 'text': '   '}),
+        throwsA(isA<FriendActionRefused>()),
+      );
+      await ap.rt.sendText(toB, 'x' * 5000);
+      final got = bp.rt.chats.thread(bp.store.friends.single.identity);
+      expect((got.single['text']! as String).length, kFriendTextMax);
+      expect(FriendText.fromJson({'text': 'hi', 'file': '/a.flac'})!.toJson(), {
+        'text': 'hi',
+      });
+      bp.rt.setGrants(
+        bp.store.friends.single.identity,
+        const FriendGrants(cards: false),
+      );
+      await ap.rt.sendText(toB, 'blocked');
+      expect(ap.rt.chats.thread(toB).last['state'], 'refused');
+    });
+
+    test('an older Mai An without the cap: the message waits', () async {
+      final (ap, bp) = await friends(bCaps: const [FriendCap.songCard]);
+      final toB = ap.store.friends.single.identity;
+      expect(await ap.rt.sendText(toB, 'later'), false);
+      expect(ap.rt.chats.thread(toB).single['state'], 'waiting');
+      expect(bp.rt.chats.unread(), 0);
+    });
+
+    test('download links stay plain text; ordinary links can be tapped', () {
+      final s = chatSpans(
+        'see https://example.com/a. or magnet:?xt=urn:btih:abc and '
+        'slsk://user/Music/x.flac, http://t.org/f.torrent',
+      );
+      final links = [
+        for (final x in s)
+          if (x.url != null) x.url,
+      ];
+      expect(links, ['https://example.com/a']);
+      expect(s.map((x) => x.text).join(), contains('magnet:?xt=urn:btih:abc'));
+      expect(isDownloadLink('slsk://u/x'), true);
+      expect(isDownloadLink('https://x.org/a.TORRENT?x=1'), true);
+      expect(isDownloadLink('https://x.org/a'), false);
+      expect(chatSpans('no links'), hasLength(1));
+    });
   });
 
   group('an endpoint stopped underneath (maian_p2p_stop_all)', () {
@@ -471,5 +1853,33 @@ void main() {
       );
       expect(bp.store.friends, isEmpty);
     });
+
+    test(
+      'directInvitations keeps strict invites while delivering foreground messages',
+      () async {
+        final ap = a.add(
+          'a',
+          caps: const [FriendCap.songCard, FriendCap.message],
+          directInvitations: true,
+        );
+        final bp = b.add(
+          'b',
+          caps: const [FriendCap.songCard, FriendCap.message],
+        );
+        await a.settleAll();
+        await b.settleAll();
+        await bp.rt.add(await ap.rt.invite());
+        final asked = ap.store.friends.single;
+        final away = net.up.remove(bp.rt.deviceKey)!;
+        await expectLater(ap.rt.accept(asked.identity), throwsA(anything));
+        expect(ap.store.friends.single.state, FriendState.pendingIn);
+        expect(ap.store.messages(outgoing: true), isEmpty);
+        net.up[bp.rt.deviceKey] = away;
+        await ap.rt.accept(asked.identity);
+        expect(ap.store.friends.single.state, FriendState.friend);
+        expect(await ap.rt.sendText(asked.identity, 'hi from iphone'), isTrue);
+        expect(bp.rt.chats.thread(bp.store.friends.single.identity), hasLength(1));
+      },
+    );
   });
 }

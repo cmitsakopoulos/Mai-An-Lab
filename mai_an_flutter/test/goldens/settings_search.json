@@ -1,12 +1,6 @@
 {
  "queries": [
   {
-   "query": "invite",
-   "titles": [
-    "Friends"
-   ]
-  },
-  {
    "query": "eq",
    "titles": [
     "Audio & DSP"
@@ -312,7 +306,7 @@
   {
    "query": "dsp",
    "titles": [
-    "Companion & Sync",
+    "Devices & Sync",
     "Audio & DSP",
     "Database Management"
    ]
@@ -362,10 +356,7 @@
   {
    "query": "sync",
    "titles": [
-    "Companion & Sync",
-    "Friends",
-    "Storage & Paths",
-    "Metadata"
+    "Devices & Sync"
    ]
   },
   {
@@ -402,8 +393,9 @@
   {
    "query": "a",
    "titles": [
-    "Companion & Sync",
+    "Devices & Sync",
     "Friends",
+    "Party",
     "Storage & Paths",
     "Authentication",
     "AI Assistant (Jarvis)",
@@ -427,46 +419,43 @@
    "titles": []
   },
   {
-   "query": "library & sync",
+   "query": "hub",
    "titles": [
-    "Companion & Sync",
+    "Devices & Sync",
     "Friends",
-    "Storage & Paths",
-    "Metadata"
+    "Party",
+    "Updates",
+    "About"
    ]
   },
   {
-   "query": "look & feel",
+   "query": "listening",
    "titles": [
-    "Appearance",
     "Audio & DSP",
     "Haptic Feedback"
    ]
   },
   {
-   "query": "services",
+   "query": "accounts",
    "titles": [
     "Authentication",
     "AI Assistant (Jarvis)"
    ]
   },
   {
-   "query": "system",
+   "query": "library",
    "titles": [
-    "AI Assistant (Jarvis)",
-    "Permissions",
-    "Database Management",
-    "Advanced",
-    "Updates",
-    "About"
+    "Storage & Paths",
+    "Metadata",
+    "Database Management"
    ]
   },
   {
-   "query": "SYSTEM",
+   "query": "APP",
    "titles": [
-    "AI Assistant (Jarvis)",
+    "Authentication",
+    "Appearance",
     "Permissions",
-    "Database Management",
     "Advanced",
     "Updates",
     "About"
@@ -577,52 +566,52 @@
   {
    "query": "companion",
    "titles": [
-    "Companion & Sync"
+    "Devices & Sync"
    ]
   },
   {
    "query": "pairing",
    "titles": [
-    "Companion & Sync",
+    "Devices & Sync",
     "AI Assistant (Jarvis)"
    ]
   },
   {
    "query": "pin",
    "titles": [
-    "Companion & Sync"
+    "Devices & Sync"
    ]
   },
   {
    "query": "mac",
    "titles": [
-    "Companion & Sync",
+    "Devices & Sync",
     "Permissions"
    ]
   },
   {
    "query": "offload",
    "titles": [
-    "Companion & Sync"
+    "Devices & Sync"
    ]
   },
   {
    "query": "wireless",
    "titles": [
-    "Companion & Sync"
+    "Devices & Sync"
    ]
   },
   {
    "query": "server",
    "titles": [
-    "Companion & Sync",
+    "Devices & Sync",
     "AI Assistant (Jarvis)"
    ]
   },
   {
    "query": "pair with mac",
    "titles": [
-    "Companion & Sync",
+    "Devices & Sync",
     "AI Assistant (Jarvis)"
    ]
   },

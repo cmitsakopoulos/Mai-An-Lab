@@ -19,13 +19,16 @@ import 'ui/page_library_files.dart';
 import 'ui/page_backup.dart';
 import 'ui/page_mcp.dart';
 import 'ui/page_household.dart';
+import 'ui/page_friends.dart';
 import 'ui/page_page_access.dart';
+import 'ui/page_party.dart';
 import 'ui/page_listening.dart';
 import 'ui/page_metadata.dart';
 import 'ui/page_phone.dart';
 import 'ui/page_playlists.dart';
 import 'ui/page_search.dart';
 import 'ui/page_settings.dart';
+import 'ui/page_together.dart';
 import 'ui/page_transfers.dart';
 import 'ui/page_updates.dart';
 import 'ui/player.dart';
@@ -48,6 +51,8 @@ final Map<String, String> uiModules = Map.unmodifiable({
   '/js/mcp.js': uiMcpJs,
   '/js/page_access.js': uiPageAccessJs,
   '/js/household.js': uiHouseholdJs,
+  '/js/friends.js': uiFriendsJs,
+  '/js/party.js': uiPartyJs,
   '/js/morph.js': uiMorphJs,
   '/js/netgraph.js': uiNetGraphJs,
   '/js/backup.js': uiBackupJs,
@@ -72,6 +77,7 @@ final Map<String, String> uiModules = Map.unmodifiable({
   '/js/pages/transfers.js': uiPageTransfersJs,
   '/js/pages/updates.js': uiPageUpdatesJs,
   '/js/pages/settings.js': uiPageSettingsJs,
+  '/js/pages/together.js': uiPageTogetherJs,
 });
 
 /// Backwards-compatible shim for any caller requesting `/app.js`.

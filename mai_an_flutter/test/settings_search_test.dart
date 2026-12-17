@@ -3,7 +3,9 @@
 // The golden began as Flet's own output (settings.py `_render_hub_or_search`,
 // exported by tool/export_settings_goldens.py). Since 3.0.0 it is Mai An's:
 // the settings redesign renamed the hub's groups (General, Customisation,
-// Developer tools → Library & Sync, Services & AI, Look & Feel, System), so
+// Developer tools → Library & Sync, Services & AI, Look & Feel, System;
+// 5.3: Listening, Library, Accounts, App; Friends, Party and Devices &
+// Sync moved to the Hub tab and are found by "hub"), so
 // the group queries follow the new names. Edit the JSON by hand when the
 // search changes on purpose; don't regenerate it from Flet.
 import 'dart:convert';

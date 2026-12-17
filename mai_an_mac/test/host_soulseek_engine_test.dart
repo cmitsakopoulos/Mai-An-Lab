@@ -512,11 +512,11 @@ void main() {
     expect(r.error, why);
     expect(links, isEmpty);
 
-    // No login from the phone yet.
+    // No login for the household yet: set one here, no phone needed.
     why = null;
     r = await rpc.call('soulseek.connect', {});
     expect(r.code, 'unavailable');
-    expect(r.error, contains('phone'));
+    expect(r.error, contains('Settings → Logins'));
     expect(links, isEmpty);
 
     login = {'username': 'me', 'password': 'pw', 'listen_port': 50000};

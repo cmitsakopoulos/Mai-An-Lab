@@ -267,7 +267,8 @@ void main() {
         expect(network.status, 200);
         expect((network.json['me'] as Map)['cache'], isNull);
         final graph = network.json['graph'] as Map;
-        expect(graph['v'], 2);
+        expect(graph['v'], 3);
+        expect(graph['motion'], isA<Map>());
         final nodes = (graph['nodes'] as List).cast<Map>();
         expect(nodes.first['here'], true);
         expect(nodes.first['uid'], graph['here']);
@@ -929,86 +930,114 @@ void main() {
       expect(saved.readAsBytesSync(), [80, 75, 3, 4, 9, 9]);
     });
 
-    test('a paired device trades household keys; the older wins (F11)', () async {
-      final token = await pair();
-      for (final key in ['unpaired', null]) {
-        final refused = await call(
-          'POST',
-          '/api/v1/household-key',
-          token: key,
-          json: const {},
-        );
-        expect(refused.status, 401);
-      }
-      // Neither has one yet: nothing to trade.
-      var reply = await call(
-        'POST',
-        '/api/v1/household-key',
-        token: token,
-        json: const {},
-      );
-      expect(reply.status, 200, reason: reply.text);
-      expect(reply.json['key'], isNull);
-
+    test('a phone on the shared key from before 5.0 trades household keys '
+        'too', () async {
+      final shared = srv.token;
       final phoneKey = HouseholdKey.generate(
         now: DateTime.fromMillisecondsSinceEpoch(1000),
       );
-      reply = await call(
+      final reply = await call(
         'POST',
         '/api/v1/household-key',
-        token: token,
-        json: {'key': phoneKey.wrapFor(token)},
+        token: shared,
+        json: {'key': phoneKey.wrapFor(shared)},
       );
       expect(reply.status, 200, reason: reply.text);
-      expect(HouseholdKey.unwrap(reply.json['key'], token)!.id, phoneKey.id);
+      expect(HouseholdKey.unwrap(reply.json['key'], shared)!.id, phoneKey.id);
       expect(srv.downloadCredentials.key!.id, phoneKey.id);
-
-      // A newer key loses; the answer carries the kept one.
-      final newer = HouseholdKey.generate();
-      reply = await call(
-        'POST',
-        '/api/v1/household-key',
-        token: token,
-        json: {'key': newer.wrapFor(token)},
-      );
-      expect(HouseholdKey.unwrap(reply.json['key'], token)!.id, phoneKey.id);
-      // Wrapped for another token: refused, nothing changes.
-      reply = await call(
-        'POST',
-        '/api/v1/household-key',
-        token: token,
-        json: {'key': newer.wrapFor('someone else')},
-      );
-      expect(reply.status, 400);
-      expect(srv.downloadCredentials.key!.id, phoneKey.id);
-      // The page shows the household's logins, never the secrets.
-      srv.downloadCredentials.save('deezer', const {'arl': 'fixture-arl'});
-      final status = srv.loginStatus()!;
-      expect((status['deezer'] as Map)['set'], isTrue);
-      expect(jsonEncode(status), isNot(contains('fixture-arl')));
-
-      // Found on this Mac, queued by this Mac: no phone needed.
-      final item = {'source': 'deezer', 'kind': 'track', 'id': '1', 'title': 'T'};
-      final queued = await srv.rpcCall(
-        'downloads.enqueue',
-        {
-          'items': [item],
-          'qualityTier': 'cd',
-        },
-        const Duration(seconds: 5),
-        CompanionServer.hereDevice,
-      );
-      expect(queued.data, containsPair('queued', 1), reason: queued.error);
-      final mixed = await srv.rpcCall(
-        'downloads.enqueue',
-        {
-          'items': [item, {...item, 'source': 'soulseek'}],
-        },
-        const Duration(seconds: 5),
-        CompanionServer.hereDevice,
-      );
-      expect(mixed.code, 'bad_args');
     });
+
+    test(
+      'a paired device trades household keys; the older wins (F11)',
+      () async {
+        final token = await pair();
+        for (final key in ['unpaired', null]) {
+          final refused = await call(
+            'POST',
+            '/api/v1/household-key',
+            token: key,
+            json: const {},
+          );
+          expect(refused.status, 401);
+        }
+        // Neither has one yet: nothing to trade.
+        var reply = await call(
+          'POST',
+          '/api/v1/household-key',
+          token: token,
+          json: const {},
+        );
+        expect(reply.status, 200, reason: reply.text);
+        expect(reply.json['key'], isNull);
+
+        final phoneKey = HouseholdKey.generate(
+          now: DateTime.fromMillisecondsSinceEpoch(1000),
+        );
+        reply = await call(
+          'POST',
+          '/api/v1/household-key',
+          token: token,
+          json: {'key': phoneKey.wrapFor(token)},
+        );
+        expect(reply.status, 200, reason: reply.text);
+        expect(HouseholdKey.unwrap(reply.json['key'], token)!.id, phoneKey.id);
+        expect(srv.downloadCredentials.key!.id, phoneKey.id);
+
+        // A newer key loses; the answer carries the kept one.
+        final newer = HouseholdKey.generate();
+        reply = await call(
+          'POST',
+          '/api/v1/household-key',
+          token: token,
+          json: {'key': newer.wrapFor(token)},
+        );
+        expect(HouseholdKey.unwrap(reply.json['key'], token)!.id, phoneKey.id);
+        // Wrapped for another token: refused, nothing changes.
+        reply = await call(
+          'POST',
+          '/api/v1/household-key',
+          token: token,
+          json: {'key': newer.wrapFor('someone else')},
+        );
+        expect(reply.status, 400);
+        expect(srv.downloadCredentials.key!.id, phoneKey.id);
+        // The page shows the household's logins, never the secrets.
+        srv.downloadCredentials.save('deezer', const {'arl': 'fixture-arl'});
+        final status = srv.loginStatus()!;
+        expect((status['deezer'] as Map)['set'], isTrue);
+        expect(jsonEncode(status), isNot(contains('fixture-arl')));
+
+        // Found on this Mac, queued by this Mac: no phone needed.
+        final item = {
+          'source': 'deezer',
+          'kind': 'track',
+          'id': '1',
+          'title': 'T',
+        };
+        final queued = await srv.rpcCall(
+          'downloads.enqueue',
+          {
+            'items': [item],
+            'qualityTier': 'cd',
+          },
+          const Duration(seconds: 5),
+          CompanionServer.hereDevice,
+        );
+        expect(queued.data, containsPair('queued', 1), reason: queued.error);
+        final mixed = await srv.rpcCall(
+          'downloads.enqueue',
+          {
+            'items': [
+              item,
+              {...item, 'source': 'soulseek'},
+            ],
+          },
+          const Duration(seconds: 5),
+          CompanionServer.hereDevice,
+        );
+        expect(mixed.code, 'bad_args');
+      },
+    );
   });
 
   group('files to the phone', () {
@@ -1517,6 +1546,227 @@ void main() {
         expect(base64.decode(f['timbre_b64']! as String).length, 272);
       },
     );
+  });
+
+  group('friends', () {
+    // The built link library, so the friend runtime really runs here.
+    final dylib = File(
+      '../maian_p2p/target/release/libmaian_p2p.${Platform.isMacOS ? 'dylib' : 'so'}',
+    );
+    setUp(() async {
+      if (!dylib.existsSync()) return;
+      await ui.stop();
+      await srv.stop();
+      final home = MaiAnHome('${tmp.path}/home2');
+      srv = CompanionServer(
+        home: home,
+        settings: Settings.load(home),
+        port: 0,
+        pin: '4821',
+        deviceName: 'Friends Mac',
+        trustLoopback: false,
+        beaconUdpPort: 0,
+        beaconTargets: const [],
+        p2pLibraries: [dylib.absolute.path],
+      );
+      srv.notifier = (_, _) {};
+      await srv.start();
+      ui = UiServer(srv, port: 0);
+      await ui.start();
+      base = 'http://127.0.0.1:${srv.port}';
+      srv.home.catalogue; // friends wait for the catalogue to open
+    });
+
+    Future<Resp> fri(String action, [Object? json]) => call(
+      action.isEmpty ? 'GET' : 'POST',
+      '/api/friends${action.isEmpty ? '' : '/$action'}',
+      json: json,
+      headers: {'x-maian': '1'},
+      baseUrl: 'http://127.0.0.1:${ui.port}',
+    );
+
+    test('naming the household, then a bad link is refused in words', () async {
+      await srv.friends.tick();
+      var r = await fri('');
+      expect(r.status, 200, reason: r.text);
+      expect(r.json['name'], isNull);
+      if (!dylib.existsSync()) return; // no link library built
+      expect(r.json['available'], isNot(false), reason: r.text);
+      expect(r.json['can_sign'], isTrue);
+      expect(r.json['friends'], isEmpty);
+      // The page never sees the endpoint's secret.
+      expect(r.text, isNot(contains('${srv.settings.get('friend_secret')}')));
+
+      r = await fri('name', {'name': '  The Mitsas  '});
+      expect(r.status, 200, reason: r.text);
+      expect(r.json['name'], 'The Mitsas');
+      r = await fri('add', {'link': 'maian://friend?nonsense'});
+      expect(r.status, 409);
+      expect(r.text, isNot(contains('Exception')));
+      // No friends, no invite showing: the endpoint stays off.
+      expect((await fri('')).json['running'], isFalse);
+    });
+
+    test('unpairing a device takes it off the friend roster', () async {
+      await srv.friends.tick();
+      final rt = srv.friends.runtime;
+      if (!dylib.existsSync()) return; // no link library built
+      expect(rt, isNotNull);
+      rt!;
+      rt.store.registerDevice('p1', key: 'ab' * 32, role: DeviceRole.phone);
+      rt.store.registerDevice('p2', key: 'cd' * 32, role: DeviceRole.phone);
+      srv.friends.forgetDevice('p1');
+      expect(rt.store.deviceUids, isNot(contains('p1')));
+      expect(rt.store.deviceUids, contains('p2'));
+      srv.friends.forgetDevice(rt.store.deviceUid);
+      expect(rt.store.deviceUids, contains(rt.store.deviceUid));
+      srv.resetPairing();
+      expect(rt.store.deviceUids, [rt.store.deviceUid]);
+    });
+
+    test('song cards: inbox is empty, sending refuses in words', () async {
+      await srv.friends.tick();
+      if (!dylib.existsSync()) return;
+      var r = await fri('inbox', {});
+      expect(r.status, 200, reason: r.text);
+      expect(r.json['inbox'], isEmpty);
+      expect(r.json['sent'], isEmpty);
+      expect((await fri('')).json['unread'], 0);
+      // A reference the catalogue doesn't know.
+      r = await fri('send', {
+        'to': ['x'],
+        'ref': 'song:999999',
+      });
+      expect(r.status, 409);
+      expect(r.text, contains('no longer in the library'));
+      r = await fri('inbox/delete', {'key': 'nope'});
+      expect(r.status, lessThan(500), reason: r.text);
+    });
+
+    test('shared playlists: empty lists, refusals in words', () async {
+      await srv.friends.tick();
+      if (!dylib.existsSync()) return;
+      var r = await fri('shared', {});
+      expect(r.status, 200, reason: r.text);
+      expect(r.json['incoming'], isEmpty);
+      expect(r.json['outgoing'], isEmpty);
+      final st = await srv.snapshot();
+      expect((st['friends'] as Map)['shared_new'], 0);
+      expect((st['friends'] as Map)['can_add_shared'], isFalse);
+      r = await fri('share/get', {'playlist': 999999});
+      expect(r.status, 404, reason: r.text);
+      // A library song that isn't there, added to a copy that isn't either.
+      r = await fri('shared/edit', {
+        'key': 'nope',
+        'change': {'op': 'add', 'ref': 'song:999999'},
+      });
+      expect(r.status, 409);
+      expect(r.text, contains('no longer in the library'));
+      r = await fri('shared/open', {'key': 'nope'});
+      expect(r.status, inInclusiveRange(400, 499), reason: r.text);
+      expect(r.text, isNot(contains('Exception')));
+    });
+
+    test(
+      'listening along: the page player reports, refusals in words',
+      () async {
+        await srv.friends.tick();
+        if (!dylib.existsSync()) return;
+        var r = await fri('player', {
+          'ref': 'song:999999',
+          'pos': 1000,
+          'playing': true,
+        });
+        expect(r.status, 200, reason: r.text);
+        expect(r.json['order'], isNull);
+        expect(r.json['every_ms'], isNull);
+        final st = await srv.snapshot();
+        expect((st['friends'] as Map)['listen_on'], isFalse);
+        expect((st['friends'] as Map)['listen_wake'], isA<int>());
+        r = await fri('listen/join', {'friend': 'nobody'});
+        expect(r.status, 409);
+        expect(r.text, contains('Not a friend'));
+        r = await fri('listen/handover', {'device': 'x'});
+        expect(r.text, contains('no longer listening along'));
+        r = await fri('listen/leave', {});
+        expect(r.status, 200);
+        expect(r.json['now'], isEmpty);
+        expect((r.json['listen'] as Map)['leading'], isEmpty);
+      },
+    );
+
+    test('party: start, a guest adds, the page player gets it', () async {
+      Future<Resp> party(String action, [Object? json]) => call(
+        'POST',
+        '/api/party/$action',
+        json: json ?? {},
+        headers: {'x-maian': '1'},
+        baseUrl: 'http://127.0.0.1:${ui.port}',
+      );
+      final cat = srv.home.catalogue;
+      final loc = cat.ensureLocation(
+        uid: 'music',
+        kind: 'folder',
+        name: 'Music',
+        root: tmp.path,
+      );
+      final sid = cat
+          .addFile(
+            loc,
+            'party.flac',
+            tags: {'title': 'Party Song', 'artist': 'Band'},
+            facts: const FileFacts(codec: 'flac', size: 3, duration: 180),
+          )
+          .songId;
+      var r = await party('state');
+      expect(r.json['on'], isFalse);
+      expect(((await srv.snapshot())['party'] as Map)['can'], isTrue);
+      r = await party('start', {'hours': 2, 'skip': false});
+      expect(r.status, 200, reason: r.text);
+      final url = r.json['url'] as String;
+      expect(url, contains(':${srv.port}/party/'));
+      expect((r.json['rules'] as Map)['skip'], isFalse);
+      final path = Uri.parse(url).path;
+      final guest = 'http://127.0.0.1:${srv.port}$path';
+      const g = 'test-guest-0123456789';
+      var q = await call('GET', '', baseUrl: guest);
+      expect(q.status, 200);
+      expect(q.text, contains('<title>Party</title>'));
+      q = await call('GET', '/api/search?g=$g&q=party', baseUrl: guest);
+      final song = (q.json['songs'] as List).single as Map;
+      expect(song['title'], 'Party Song');
+      expect(q.text, isNot(contains('party.flac')));
+      q = await call(
+        'POST',
+        '/api/add',
+        json: {'g': g, 'id': song['id']},
+        baseUrl: guest,
+      );
+      expect(q.status, 200, reason: q.text);
+      r = await party('player', {'ref': null, 'next': []});
+      expect(r.json['add'], [
+        {'ref': 'song:$sid', 'uid': cat.song(sid)!['uid'], 'by': 'Guest 1'},
+      ]);
+      expect(r.json['skip'], isFalse);
+      r = await party('state');
+      expect(
+        (r.json['guests'] as List).single,
+        containsPair('name', 'Guest 1'),
+      );
+      r = await party('stop');
+      expect(r.json['on'], isFalse);
+      q = await call('GET', '', baseUrl: guest);
+      expect(q.status, 404);
+    });
+
+    test('friends\' keys are denied on the household tunnel', () async {
+      await srv.friends.tick();
+      final rt = srv.friends.runtime;
+      if (!dylib.existsSync()) return;
+      expect(rt, isNotNull);
+      rt!;
+      expect(srv.friends.deniedTunnelKeys, contains(rt.deviceKey));
+    });
   });
 
   group('beacon', () {

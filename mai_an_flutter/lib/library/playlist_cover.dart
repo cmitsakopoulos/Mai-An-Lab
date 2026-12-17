@@ -69,7 +69,7 @@ class PlaylistCover extends StatelessWidget {
       ),
     ),
     child: Center(
-      child: Icon(icon, color: accent, size: size * 0.46),
+      child: Icon(icon, color: accent, size: size * 0.3),
     ),
   );
 
@@ -101,6 +101,7 @@ String _key(Track t) => (t.album.isEmpty || t.album == 'Unknown')
 List<String>? _cachedFor(List<Track> tracks) {
   final out = <String>[];
   for (final t in tracks) {
+    if (out.length >= 4) break;
     final k = _key(t);
     if (!_art.containsKey(k)) return null;
     if (_art[k] case final a?) out.add(a);
@@ -113,6 +114,7 @@ Future<List<String>> _artFor(List<Track> tracks) =>
       final out = <String>[];
       for (final t in tracks) {
         if (await _one(t) case final a?) out.add(a);
+        if (out.length >= 4) break;
       }
       return out;
     }();

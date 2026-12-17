@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mai_an_core/soulseek/notifier.dart' show soulseekLog;
+import 'package:mai_an_core/friends.dart' show PresetKind, sendablePresets;
 import 'package:maian_native/maian_native.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -95,8 +96,9 @@ import 'sync/update_check.dart';
 import 'sync/art_rpc.dart';
 import 'sync/assistant_rpc.dart';
 import 'sync/p2p_link.dart';
-import 'sync/household_login_bridge.dart';
 import 'sync/friends_phone.dart';
+import 'sync/party_phone.dart';
+import 'sync/household_login_bridge.dart';
 import 'sync/remote_link.dart';
 import 'sync/problem_reports.dart';
 import 'sync/state_bundles.dart';
@@ -645,6 +647,26 @@ Future<void> startApp({
   );
   sync.householdLogins = householdLogins;
   settings.addListener(() => unawaited(householdLogins.reconcile()));
+  // Friends (PLAN_FRIENDS F1): the same on the phone as on the Companion.
+  final friends = PhoneFriends(
+    repository: () => library.repository,
+    logins: householdLogins,
+    pref: syncHost.pref,
+    savePref: syncHost.savePref,
+    vault: Platform.isIOS ? const MobileSecretVault.friend() : mobileVault,
+    relay: () => sync.remote?.relay,
+    // A cold-start maian://friend link waits for the database to open.
+    ready: loaded,
+    directInvitations: Platform.isIOS,
+  );
+  sync.friends = friends;
+  // Party queue (PLAN_FRIENDS F5): guests in the room add songs here.
+  sync.party = PhoneParty(
+    repository: () => library.repository,
+    deviceName: deviceName,
+  );
+  householdLogins.onReseal = friends.reseal;
+  unawaited(loaded.then((_) => friends.begin()));
   // Heavy jobs away from home (A5): what a transfer costs, and asking.
   if (Platform.isAndroid || Platform.isIOS) {
     const ch = MethodChannel('mai_an/app');
@@ -747,7 +769,7 @@ Future<void> startApp({
     sync: sync,
     reachability: reach,
   ).registerRpc(sync.rpc);
-  RemoteDspService(
+  final dsp = RemoteDspService(
     config: settings,
     player: player,
     featureCoverage: () async {
@@ -755,7 +777,25 @@ Future<void> startApp({
       if (repo == null) return (0, 0);
       return repo.featureCoverage();
     },
-  ).registerRpc(sync.rpc);
+  )..registerRpc(sync.rpc);
+  // Presets from and to friends (PLAN_FRIENDS F7), through the same checks
+  // as the Companion's sound page.
+  friends
+    ..sendablePresets = (() async => sendablePresets(await dsp.state()))
+    ..usePreset = (p) async {
+      if (p['kind'] == PresetKind.eq) {
+        await dsp.applyPreset({
+          'target': 'eq',
+          'action': 'save',
+          'name': p['name'],
+          'gains': p['gains'],
+        });
+      } else if (p['punch'] case final Map<Object?, Object?> punch) {
+        await dsp.applySet({
+          'punch': {...punch.cast<String, Object?>(), 'preset': 'Custom'},
+        });
+      }
+    };
   // MusicBrainz covers for the Mac's tag editor (4.2.0), rate-limited.
   final coverFetcher = ReleaseFetcher();
   RemoteMetadataService(
@@ -985,23 +1025,9 @@ Future<void> startApp({
       library.playlistsChangedElsewhere();
       // A login changed elsewhere may have come with it (5.2 F11).
       unawaited(householdLogins.reconcile());
+      unawaited(friends.tick());
     },
   );
-  if (Platform.isIOS) {
-    final friends = PhoneFriends(
-      repository: () => library.repository,
-      logins: householdLogins,
-      pref: syncHost.pref,
-      savePref: syncHost.savePref,
-      vault: const MobileSecretVault.friend(),
-      relay: () => sync.remote?.relay,
-      // A cold-start maian://friend link waits for the database to open.
-      ready: loaded,
-    );
-    sync.friends = friends;
-    householdLogins.onReseal = friends.reseal;
-    unawaited(loaded.then((_) => friends.begin()));
-  }
   // On a cold launch the database can still be opening here. Attach the
   // local history view once the repository is ready without delaying startup.
   unawaited(loaded.then((_) => householdDownloads.importLegacyHistory(dataDir)));

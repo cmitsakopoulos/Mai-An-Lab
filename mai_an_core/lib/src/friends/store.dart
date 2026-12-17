@@ -491,6 +491,28 @@ class FriendStore {
     'relay_only': on,
   });
 
+  /// Which friend notices this household gets (Together, T5): kinds
+  /// turned off (`message`, `song`, `listen`, `playlist`, `request`) and
+  /// friends muted. Shared by the household, so the phone and the
+  /// Companion agree.
+  ({Set<String> off, Set<String> muted}) get notices {
+    final c = cells.read(FriendEntity.settings, 'notify');
+    Set<String> set(Object? v) => {
+      if (v is List)
+        for (final e in v)
+          if (e is String) e,
+    };
+    return (off: set(c?['off']), muted: set(c?['muted']));
+  }
+
+  void setNotices({Set<String>? off, Set<String>? muted}) {
+    final n = notices;
+    cells.write(FriendEntity.settings, 'notify', {
+      'off': [...(off ?? n.off)]..sort(),
+      'muted': [...(muted ?? n.muted)]..sort(),
+    });
+  }
+
   /// What friends see this household called; null until someone names it
   /// (the Friends page asks before the first invite).
   String? get householdName {

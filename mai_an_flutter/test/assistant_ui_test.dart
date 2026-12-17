@@ -279,7 +279,7 @@ void main() {
     );
 
     testWidgets(
-      'AppShell shows Jarvis tab when enabled and falls back when disabled',
+      'Together pins Jarvis when enabled and drops it when disabled',
       (tester) async {
         tester.view.physicalSize = const Size(390 * 3, 844 * 3);
         tester.view.devicePixelRatio = 3;
@@ -314,7 +314,7 @@ void main() {
             landing: landing,
             assistant: assistant,
             showJarvis: showJarvis,
-            startTab: AppTab.jarvis,
+            startTab: AppTab.together,
             player: player,
             haptics: Haptics(const HapticsConfig()),
           ),
@@ -322,12 +322,26 @@ void main() {
 
         await tester.pumpWidget(buildShell(true));
         await tester.pumpAndSettle();
-        // Tab label + header title + empty-state hero.
-        expect(find.text('Jarvis'), findsNWidgets(3));
+        // Hub tab → Messages: Jarvis is the pinned chat.
+        expect(find.text('Hub'), findsNWidgets(2));
+        await tester.tap(find.text('Messages'));
+        await tester.pumpAndSettle();
+        expect(find.text('Jarvis'), findsOneWidget);
+        await tester.tap(find.text('Jarvis'));
+        await tester.pumpAndSettle();
+        // Header title + empty-state hero on the pushed chat.
+        expect(find.text('Jarvis'), findsNWidgets(2));
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await tester.pageBack();
+        await tester.pumpAndSettle();
 
-        // Disable Jarvis -> tab vanishes and shell falls back to Library.
+        // Disable Jarvis -> the pinned chat (and, with no friends, the
+        // Messages entry) goes; the Hub stays.
         await tester.pumpWidget(buildShell(false));
         await tester.pumpAndSettle();
+        expect(find.text('Hub'), findsNWidgets(2));
+        expect(find.text('Messages'), findsNothing);
         expect(find.text('Jarvis'), findsNothing);
       },
     );
@@ -482,7 +496,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Enable Jarvis Tab'));
+      await tester.tap(find.text('Show Jarvis in the Hub'));
       await tester.pumpAndSettle();
       for (var i = 0; i < 40; i++) {
         await tester.runAsync(

@@ -71,6 +71,30 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             }
         }
 
+        private const val REPLIES_PREFS = "maian_friend_replies"
+
+        /**
+         * A Reply typed on a friend's message notification (T5). Straight
+         * to Dart when it runs; otherwise kept on disk until Dart asks
+         * ([takePendingReplies]), so a reply is never lost to a cold start.
+         */
+        fun friendReply(context: Context, identity: String, text: String) {
+            val plugin = pluginInstance
+            if (plugin?.channel != null) {
+                plugin.mainHandler.post {
+                    plugin.channel?.invokeMethod("notificationAction", mapOf(
+                        "job" to "friend_reply",
+                        "action" to "$identity\n$text"
+                    ))
+                }
+                return
+            }
+            val prefs = context.getSharedPreferences(REPLIES_PREFS, Context.MODE_PRIVATE)
+            val list = org.json.JSONArray(prefs.getString("pending", "[]"))
+            list.put("$identity\n$text")
+            prefs.edit().putString("pending", list.toString()).apply()
+        }
+
         fun handleNotificationDismissed(job: String) {
             dismissedJobs.add(job)
         }
@@ -173,6 +197,18 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             result.success(target)
             return
         }
+        if (call.method == "takePendingReplies") {
+            val ctx = appContext
+            if (ctx == null) {
+                result.success(emptyList<String>())
+                return
+            }
+            val prefs = ctx.getSharedPreferences(REPLIES_PREFS, Context.MODE_PRIVATE)
+            val list = org.json.JSONArray(prefs.getString("pending", "[]"))
+            prefs.edit().remove("pending").apply()
+            result.success((0 until list.length()).map { list.getString(it) })
+            return
+        }
         if (call.method == "decodePcm") {
             val path = call.argument<String>("path")
             if (path.isNullOrEmpty()) {
@@ -216,6 +252,7 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 urgent = call.argument<Boolean>("urgent") ?: false,
                 channel = call.argument<String>("channel") ?: "",
                 timeoutMs = (call.argument<Number>("timeoutMs") ?: 0).toLong(),
+                replyTo = call.argument<String>("replyTo"),
             )
             result.success(null)
         } else if (call.method == "cancelAlertNotification") {
@@ -679,13 +716,14 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         "scan" -> 9710
         "playback_error" -> 9720
         "confirm" -> 9730
-        else -> 9800 + (key.hashCode() and 0xFF)
+        // One card per friend: a newer message replaces their last one.
+        else -> if (key.startsWith("friend:")) 11000 + (key.hashCode() and 0x3FF) else 9800 + (key.hashCode() and 0xFF)
     }
 
     private fun showAlertNotification(
         key: String, icon: String, title: String, content: String, navigateTo: String,
         actionLabel: String?, actionTarget: String?, urgent: Boolean,
-        channel: String = "", timeoutMs: Long = 0L,
+        channel: String = "", timeoutMs: Long = 0L, replyTo: String? = null,
     ) {
         val context = appContext ?: return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -693,7 +731,7 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         try {
             nm.notify(id, ProgressNotifications.buildAlert(
                 context, id, icon, title, content, navigateTo, actionLabel, actionTarget, urgent,
-                channel, timeoutMs))
+                channel, timeoutMs, replyTo))
         } catch (e: SecurityException) {
             // POST_NOTIFICATIONS revoked (Android 13+).
             Log.w(TAG, "notify denied for alert '$key': ${e.message}")

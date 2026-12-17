@@ -878,7 +878,11 @@ class TranscodeProgressHook {
     if (paused) {
       notifier.stage('Paused (low battery) · $itemLabel');
     } else {
-      notifier.update(_lastPercent, 100, 'Converting $itemLabel ($_lastPercent%)');
+      notifier.update(
+        _lastPercent,
+        100,
+        'Converting $itemLabel ($_lastPercent%)',
+      );
     }
   }
 }

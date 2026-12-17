@@ -16,6 +16,10 @@ import 'package:mai_an_core/catalogue.dart'
         projectSongsArtwork,
         songIdForRef,
         storedLyrics;
+import 'package:mai_an_core/party.dart';
+import 'net.dart' show lanIp;
+import 'package:mai_an_core/friends.dart'
+    show PlayerNow, FriendActionRefused, friendAction;
 import 'package:mai_an_core/song_graph.dart';
 import 'package:mai_an_core/provider_credentials.dart';
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
@@ -255,6 +259,13 @@ class UiServer {
                 ],
               }),
             );
+          case '/api/friends':
+            return await _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(server.friends.toJson()),
+            );
           case '/api/household':
             return await _send(
               req,
@@ -360,7 +371,7 @@ class UiServer {
               'application/json',
               jsonEncode(
                 by == 'overview'
-                    ? server.library.overview(where: server.where)
+                    ? {'overview': server.library.overview(where: server.where)}
                     : {
                         'groups': server.library.groups(
                           by,
@@ -828,6 +839,196 @@ class UiServer {
   /// What the song graph was last built from ([songGraphStamp]).
   String? _graphStamp;
 
+  /// The Friends card's actions (PLAN_FRIENDS F1). Each answers with the
+  /// card's new state, or an error in the card's words.
+  Future<void> _friends(HttpRequest req, String action) async {
+    final host = server.friends;
+    if (action == 'player') return _friendPlayer(req);
+    await host.tick();
+    final rt = host.runtime;
+    if (rt == null) {
+      return _bad(
+        req,
+        host.libraryMissing
+            ? "Friends can't run here: the link library is missing"
+            : 'Friends are still starting: try again in a moment',
+        503,
+      );
+    }
+    final body = await _body(req);
+    // The pages name a song by its reference (a phone path or song:<id>).
+    if (action == 'send' && body['song_uid'] == null && body['ref'] is String) {
+      final sid = server.playback.songOf(body['ref']! as String);
+      final song = sid == null ? null : rt.store.cells.catalogue.song(sid);
+      body['song_uid'] = song?['uid'];
+      if (body['song_uid'] == null) {
+        return _bad(req, 'That song is no longer in the library', 409);
+      }
+    }
+    // Same for a song added to a friend's shared playlist.
+    final change = body['change'];
+    if (action == 'shared/edit' &&
+        change is Map &&
+        change['op'] == 'add' &&
+        change['song_uid'] == null &&
+        change['ref'] is String) {
+      final sid = server.playback.songOf(change['ref']! as String);
+      final song = sid == null ? null : rt.store.cells.catalogue.song(sid);
+      if (song?['uid'] == null) {
+        return _bad(req, 'That song is no longer in the library', 409);
+      }
+      body['change'] = {
+        ...change.cast<String, Object?>(),
+        'song_uid': song!['uid'],
+      }..remove('ref');
+    }
+    final Map<String, Object?> extra;
+    try {
+      extra = await friendAction(
+        rt,
+        action,
+        body,
+        // A Companion that never had the household key makes it now.
+        makeKey: () async {
+          if (server.role != DeviceRole.server) {
+            server.downloadCredentials.ensureKey();
+          }
+        },
+        qrSvg: host.p2p?.qrSvg,
+      );
+    } on FriendActionRefused catch (e) {
+      return _bad(req, e.message, e.status);
+    }
+    return _ok(req, {...host.toJson(), ...extra});
+  }
+
+  /// The page player's report for listening along (F4), several times a
+  /// second at most: no tick, no state, just the order back. Songs go by
+  /// reference both ways (`song:<id>` or a path).
+  Future<void> _friendPlayer(HttpRequest req) async {
+    final rt = server.friends.runtime;
+    final body = await _body(req);
+    if (rt == null || server.role == DeviceRole.server) {
+      return _ok(req, {'order': null, 'every_ms': null});
+    }
+    final cat = rt.store.cells.catalogue;
+    final ref = body['ref'];
+    final sid = ref is String ? server.playback.songOf(ref) : null;
+    final uid = sid == null ? null : cat.song(sid)?['uid'] as String?;
+    final step = rt.listen.report(
+      PlayerNow(
+        songUid: uid,
+        posMs: (body['pos'] as num?)?.toInt() ?? 0,
+        playing: body['playing'] == true && uid != null,
+      ),
+    );
+    final o = step.order;
+    Map<String, Object?>? order;
+    if (o != null) {
+      final id = o.songUid == null
+          ? null
+          : cat.db.select('SELECT id FROM songs WHERE uid = ?', [
+              o.songUid,
+            ]).firstOrNull?['id'];
+      final t = rt.store.nowMs;
+      order = {
+        'op': o.kind.name,
+        if (id != null) 'ref': 'song:$id',
+        // Where it should be now, not when it was worked out.
+        'pos': o.posMs + (o.playing ? t - o.at : 0),
+        'playing': o.playing,
+      };
+    }
+    return _ok(req, {'order': order, 'every_ms': step.everyMs});
+  }
+
+  /// The party queue (PLAN_FRIENDS F5): `state` (with the QR code),
+  /// `player` (the page player's report), and [PartyHost.action]s.
+  Future<void> _party(HttpRequest req, String action) async {
+    final party = server.party;
+    final body = await _body(req);
+    if (party == null) {
+      if (action == 'player') return _ok(req, {'add': const [], 'skip': false});
+      return _bad(
+        req,
+        'The server doesn\'t play, so it can\'t host a party',
+        409,
+      );
+    }
+    if (action == 'player') return _partyPlayer(req, party, body);
+    if (action == 'state') return _ok(req, party.toJson());
+    if (action == 'start' && !server.lanOpen) {
+      return _bad(
+        req,
+        'Switch on Phone connection in Settings → Other devices first: '
+        'guests reach the party through it',
+        409,
+      );
+    }
+    final Map<String, Object?> out;
+    try {
+      out = party.action(action, body);
+    } on PartyRefused catch (e) {
+      return _bad(req, e.message, e.status);
+    }
+    if (action == 'start') {
+      final url =
+          'http://${await lanIp()}:${server.port}'
+          '/party/${party.room!.token}';
+      party.url = url;
+      try {
+        party.svg = server.friends.p2p?.qrSvg(url);
+      } catch (_) {}
+      return _ok(req, party.toJson());
+    }
+    return _ok(req, out);
+  }
+
+  /// The page player says what plays and what's queued; the answer has the
+  /// guests' songs to add (as refs) and whether they voted to skip.
+  Future<void> _partyPlayer(
+    HttpRequest req,
+    PartyHost party,
+    Map<String, Object?> body,
+  ) async {
+    final room = party.room;
+    if (room == null || !server.home.catalogueOpen) {
+      return _ok(req, {'add': const [], 'skip': false});
+    }
+    final cat = server.home.catalogue;
+    String? uidOf(Object? ref) {
+      final sid = ref is String ? server.playback.songOf(ref) : null;
+      return sid == null ? null : cat.song(sid)?['uid'] as String?;
+    }
+
+    final next = body['next'];
+    final uid = uidOf(body['ref']);
+    final step = room.report(
+      PartyNow(
+        songUid: uid,
+        posMs: (body['pos'] as num?)?.toInt() ?? 0,
+        durMs: (body['dur'] as num?)?.toInt(),
+        playing: body['playing'] == true && uid != null,
+        upcoming: [
+          if (next is List)
+            for (final r in next.take(200)) ?uidOf(r),
+        ],
+      ),
+    );
+    final add = <Map<String, Object?>>[];
+    for (final a in step.add) {
+      final id = cat.db.select('SELECT id FROM songs WHERE uid = ?', [
+        a.songUid,
+      ]).firstOrNull?['id'];
+      if (id == null) {
+        room.notAdded(a.songUid);
+      } else {
+        add.add({'ref': 'song:$id', 'uid': a.songUid, 'by': a.guest});
+      }
+    }
+    return _ok(req, {'add': add, 'skip': step.skip});
+  }
+
   Future<Map<String, Object?>> _body(HttpRequest req) async {
     try {
       final v = jsonDecode(await utf8.decodeStream(req));
@@ -1293,6 +1494,7 @@ class UiServer {
         // A computer with no key here any more: forget it all the same.
         final uid = b['uid'];
         if (id is! String && uid is String && server.peers.remove(uid)) {
+          server.friends.forgetDevice(uid);
           return _send(
             req,
             200,
@@ -1307,6 +1509,9 @@ class UiServer {
         }
         if (gone['kind'] == 'computer' && gone['uid'] is String) {
           server.peers.remove(gone['uid'] as String);
+        }
+        if (gone['uid'] is String) {
+          server.friends.forgetDevice(gone['uid'] as String);
         }
         await server.forgetClient(gone);
         server.changed();
@@ -1392,6 +1597,10 @@ class UiServer {
           'application/json',
           jsonEncode({'logins': server.loginStatus()}),
         );
+      case final p when p.startsWith('/api/friends/'):
+        return _friends(req, p.substring('/api/friends/'.length));
+      case final p when p.startsWith('/api/party/'):
+        return _party(req, p.substring('/api/party/'.length));
       case '/api/household/sync':
         await server.peers.syncAll();
         return _send(
@@ -1814,10 +2023,7 @@ class UiServer {
               if (r['path'] is String && (r['path'] as String).isNotEmpty)
                 r['path'] as String,
           ];
-          final refs = [
-            ...phonePaths,
-            for (final id in songIds) 'song:$id',
-          ];
+          final refs = [...phonePaths, for (final id in songIds) 'song:$id'];
           if (remove) {
             server.covers.forget(refs);
           } else if (artKey != null) {
@@ -2158,18 +2364,21 @@ class UiServer {
       // ── building the phone app ──
       case '/api/build/start':
         if (server.builder.running) return _ok(req, {'started': false});
+        final sb = await _body(req);
         unawaited(
-          server.builder.build().then((_) {
-            final b = server.builder;
-            if (b.phase == 'done') {
-              server.notify(
-                'Phone app built',
-                '${b.built} is offered to the phone',
-              );
-            } else if (b.phase == 'failed') {
-              server.notify('Build failed', b.error);
-            }
-          }),
+          server.builder
+              .build(bumpNow: sb['bump'] is bool ? sb['bump'] as bool : null)
+              .then((_) {
+                final b = server.builder;
+                if (b.phase == 'done') {
+                  server.notify(
+                    'Phone app built',
+                    '${b.built} is offered to the phone',
+                  );
+                } else if (b.phase == 'failed') {
+                  server.notify('Build failed', b.error);
+                }
+              }),
         );
         return _ok(req, {'started': true});
       case '/api/build/cancel':

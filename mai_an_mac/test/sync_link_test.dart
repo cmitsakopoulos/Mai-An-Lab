@@ -173,6 +173,9 @@ void main() {
     final r = await phone.sync(page: 6);
     expect(r.complete, isTrue);
     expect(r.peerName, 'Studio Mac');
+    // The phone sent rows and took some in: the Mac's page pumps both ways.
+    expect(srv.fillingNow()['Pixel 9']!['to_phone'], greaterThan(0));
+    expect(srv.fillingNow()['Pixel 9']!['to_mac'], greaterThan(0));
     String titles(Database db) => [
       for (final s in db.select('SELECT title FROM songs ORDER BY title'))
         s['title'],

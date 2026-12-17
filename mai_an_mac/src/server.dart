@@ -8,9 +8,12 @@ import 'package:mai_an_core/household_logins.dart';
 import 'package:mai_an_core/download_history.dart';
 import 'package:mai_an_core/download_jobs.dart';
 import 'package:mai_an_core/formats.dart' show effectiveDownloadFormat;
+import 'package:mai_an_core/party.dart';
+import 'package:mai_an_core/hub_lines.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
+        withLayout,
         canFor,
         LyricsLookupError,
         SongCopy,
@@ -26,6 +29,7 @@ import 'package:mai_an_core/catalogue.dart'
         sayWhoIAm,
         DeviceRecord,
         Flow,
+        GraphTimeline,
         LinkFact,
         LinkPath,
         MusicSpread,
@@ -49,6 +53,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'beacon.dart';
+import 'friends_host.dart';
 import 'covers.dart';
 import 'features.dart';
 import 'ffmpeg.dart';
@@ -249,7 +254,11 @@ class CompanionServer {
       settings,
       log: _note,
       onChange: _changed,
-      onPublish: () => live.poke('update'),
+      onPublish: () {
+        live.poke('update');
+        // A phone not linked right now hears of the build at once.
+        if (live.peers.isEmpty) unawaited(waker.wakePhones(why: 'update'));
+      },
     );
     builder = AppBuilder(settings, updates, log: _note, onChange: _changed);
     reports = ProblemReports(home, settings);
@@ -1233,6 +1242,7 @@ class CompanionServer {
       blocked: () =>
           soulseekUnavailable ?? (providersAllowed ? null : serverNoDownload),
       login: () => downloadCredentials.read('soulseek'),
+      noLogin: _noSoulseekLogin,
       addressSelf: _addressSelf,
       defaultTier: () => 'cd',
       emit: (sub, data) =>
@@ -1339,16 +1349,10 @@ class CompanionServer {
     }
     final source = items.first.source;
     if (source != 'qobuz' && source != 'deezer') {
-      return RpcResult.err(
-        'bad_args',
-        'Unsupported download source "$source"',
-      );
+      return RpcResult.err('bad_args', 'Unsupported download source "$source"');
     }
     if (items.any((it) => it.source != source)) {
-      return const RpcResult.err(
-        'bad_args',
-        'Choose one source for each job.',
-      );
+      return const RpcResult.err('bad_args', 'Choose one source for each job.');
     }
     final self = home.sync.deviceUid;
     final on = '${params['on'] ?? ''}'.trim();
@@ -1693,7 +1697,131 @@ class CompanionServer {
       }
     },
     libraryCandidates: p2pLibraries,
+    deny: () => friends.deniedTunnelKeys,
   );
+
+  /// Friends (PLAN_FRIENDS F1): this computer's friend key and runtime.
+  late final FriendsHost friends = FriendsHost(
+    settings: settings,
+    catalogue: _catalogueIfOpen,
+    role: () => role,
+    // The server never holds the household key (5.2 D13).
+    householdKey: () =>
+        role == DeviceRole.server ? null : downloadCredentials.key,
+    libraryCandidates: () => p2pLibraries ?? P2pHost.defaultCandidates(),
+    relay: () => remote.relay,
+    log: log,
+    onChange: () {
+      _changed();
+      unawaited(remote.refreshDeny());
+    },
+    // Friend notices (Together T5/T6): the phone tells first; this
+    // Companion tells only while no phone is in touch, and a server never
+    // does. The household's kinds switched off and muted friends stay quiet.
+    onCard: (from, card) {
+      final id = _friendNotice('song', from);
+      if (id == null) return;
+      _post(
+        from,
+        'Sent you ${card.song.artist.isEmpty ? card.song.title : '${card.song.title} · ${card.song.artist}'}',
+        id,
+      );
+    },
+    onText: (identity, from, text) {
+      final id = _friendNotice('message', from, identity: identity);
+      if (id == null) return;
+      _post(from, text.text.split('\n').first, id);
+    },
+    onPreset: (from, p) {
+      final id = _friendNotice('song', from);
+      if (id == null) return;
+      _post(
+        from,
+        'Sent you a preset: ${p.name} · ${p.kind == 'eq' ? 'EQ' : 'Punch'}',
+        id,
+      );
+    },
+    onShared: (from, title) {
+      final id = _friendNotice('playlist', from);
+      if (id == null) return;
+      post(
+        Notice(
+          '$from shared a playlist',
+          title,
+          key: 'friend:shared',
+          route: '#hub',
+        ),
+      );
+    },
+    onListenNote: (text) {
+      if (role == DeviceRole.server) return;
+      post(Notice('Listening along', text, route: '#hub'));
+    },
+  );
+
+  /// The friend a notice from [name] is about, or null when it shouldn't
+  /// be told here: a server, a phone in touch (it tells), [kind] switched
+  /// off for the household, or the friend muted.
+  String? _friendNotice(String kind, String name, {String? identity}) {
+    if (role == DeviceRole.server || _phoneInTouch) return null;
+    final store = friends.runtime?.store;
+    if (store == null) return null;
+    final id =
+        identity ??
+        store.friends
+            .where((f) => f.isFriend && f.name == name)
+            .map((f) => f.identity)
+            .firstOrNull ??
+        '';
+    final n = store.notices;
+    if (n.off.contains(kind) || n.muted.contains(id)) return null;
+    return id;
+  }
+
+  /// One notification per friend chat: a newer one replaces it.
+  void _post(String title, String body, String friend) => post(
+    Notice(
+      title,
+      body,
+      key: 'friend:$friend',
+      route: friend.isEmpty ? '#hub' : '#hub/$friend',
+    ),
+  );
+
+  /// The party queue's host (PLAN_FRIENDS F5); null on the server, which
+  /// never plays. Its guest page is on the phone-facing port.
+  PartyHost? get party => role == DeviceRole.server ? null : _party;
+  late final PartyHost _party = PartyHost(
+    CataloguePartyLibrary(_catalogueIfOpen),
+    name: deviceName,
+  )..onChange = _changed;
+
+  /// The Hub's three tiles in the phone's words (core's hub lines).
+  Map<String, Object?> _hubTiles() {
+    final h = friends.hubFacts;
+    final room = party?.room;
+    return hubTilesJson(
+      friends: h.friends,
+      requests: friends.requests,
+      unread: friends.chatUnread,
+      lastName: h.lastName,
+      last: h.last,
+      jarvis: true,
+      partyOn: room != null,
+      guests: room == null
+          ? 0
+          : ((room.hostJson()['guests'] as List?) ?? const [])
+                .where((g) => g is Map && g['here'] == true)
+                .length,
+    );
+  }
+
+  Map<String, Object?> _partyState() {
+    final p = party;
+    if (p == null) return {'can': false, 'on': false};
+    return {'can': true, ...p.toJson()}..remove('svg');
+  }
+
   final int beaconUdpPort;
   final int? beaconAnnouncePort;
   final List<String>? beaconTargets;
@@ -1747,7 +1875,7 @@ class CompanionServer {
           'Phone',
           '$device went away',
           key: 'phone:$device',
-          route: '#devices',
+          route: '#hub',
         ),
       );
     });
@@ -1757,12 +1885,7 @@ class CompanionServer {
     _awayTimers.remove(device)?.cancel();
     if (!_saidAway.remove(device)) return;
     post(
-      Notice(
-        'Phone',
-        '$device is back',
-        key: 'phone:$device',
-        route: '#devices',
-      ),
+      Notice('Phone', '$device is back', key: 'phone:$device', route: '#hub'),
     );
   }
 
@@ -2000,8 +2123,15 @@ class CompanionServer {
       unawaited(hasher.tick().catchError((_) => false));
       layout.tick();
       unawaited(sayRecord());
+      if (++_friendTicks % 3 == 0) unawaited(friends.tick());
+      if (party?.expired() == true) {
+        _notify('The party is over', 'Its link no longer works');
+      }
     });
     unawaited(sayRecord(force: true));
+    downloadCredentials.onReseal = (from, to) =>
+        unawaited(friends.reseal(from, to));
+    unawaited(friends.tick());
     remote.onEvent = linkWatch.tunnelEvent;
     linkWatch.start();
     return port;
@@ -2073,7 +2203,10 @@ class CompanionServer {
     await b.start();
   }
 
+  int _friendTicks = 0;
+
   Future<void> stop() async {
+    await friends.stop();
     for (final t in _awayTimers.values) {
       t.cancel();
     }
@@ -2084,6 +2217,7 @@ class CompanionServer {
     covers.flush();
     artistPics.flush();
     _tick?.cancel();
+    _fillingEnd?.cancel();
     await _downloadRunner?.close();
     if (_onlineRpcMade) await onlineRpc.close();
     _windowGone?.cancel();
@@ -2107,6 +2241,9 @@ class CompanionServer {
 
   /// The phone-facing server: off, the phone can't connect at all.
   bool get phoneOn => settings.get('svc_phone') != false;
+
+  /// Whether the phone-facing port (where party guests come in) is open.
+  bool get lanOpen => _http != null;
 
   /// The UDP beacon (every few seconds) that lets the phone find the Mac.
   bool get beaconOn => settings.get('svc_beacon') != false;
@@ -2206,10 +2343,7 @@ class CompanionServer {
   final DownloadCredentialVault? downloadCredentialVault;
   late final downloadCredentials = switch (downloadCredentialVault) {
     final vault? => DownloadCredentials(vault, catalogue: _catalogueIfOpen),
-    null => DownloadCredentials.forHome(
-      home.root,
-      catalogue: _catalogueIfOpen,
-    ),
+    null => DownloadCredentials.forHome(home.root, catalogue: _catalogueIfOpen),
   };
 
   Catalogue? _catalogueIfOpen() => home.catalogueOpen ? home.catalogue : null;
@@ -2485,6 +2619,10 @@ class CompanionServer {
   /// Each device's vector as it last pulled from here, by catalogue id.
   final _pulled = <String, (Map<String, int>, DateTime)>{};
 
+  /// When sync rows last moved to or from each device, and which way
+  /// (true: to them).
+  final _syncMoved = <String, (DateTime, bool)>{};
+
   void _notePull(String? uid, String name, Map vector) {
     uid ??= _phoneUid(name);
     if (uid == null) return;
@@ -2508,6 +2646,11 @@ class CompanionServer {
 
   MusicSpread? _music;
   DateTime _musicAt = DateTime(0);
+
+  /// The graph's memory (PLAN_5.3_HUB_POLISH H2): looks, the way each
+  /// down device was last up, and what just happened, for the page and
+  /// the phone alike.
+  final _graphTimeline = GraphTimeline();
 
   /// The household from this computer: [NetworkGraph]'s JSON, or null
   /// before the catalogue is open.
@@ -2642,19 +2785,34 @@ class CompanionServer {
       _music = musicSpread(cat);
       _musicAt = now;
     }
-    return buildGraph(
-      here: here,
-      devices: devices,
-      extra: extra,
-      links: links,
-      flows: flows,
-      wakeable: wakeable,
-      music: _music,
-      sync: {
-        for (final e in _pulled.entries)
-          e.key: (behind: changesNotSeen(cat, e.value.$1), at: e.value.$2),
-      },
-    ).toJson();
+    // Round 2 D4: a sync round shows as a sync flow, while it runs (another
+    // computer) or for a few seconds after rows moved (a phone or peer).
+    for (final p in peers.all) {
+      if (p.running) flows.add(Flow(p.uid, what: 'sync', toThem: true));
+    }
+    for (final e in _syncMoved.entries) {
+      if (now.difference(e.value.$1) < const Duration(seconds: 4) &&
+          !flows.any((f) => f.uid == e.key && f.what == 'sync')) {
+        flows.add(Flow(e.key, what: 'sync', toThem: e.value.$2));
+      }
+    }
+    return withLayout(
+      _graphTimeline.feed(
+        buildGraph(
+          here: here,
+          devices: devices,
+          extra: extra,
+          links: links,
+          flows: flows,
+          wakeable: wakeable,
+          music: _music,
+          sync: {
+            for (final e in _pulled.entries)
+              e.key: (behind: changesNotSeen(cat, e.value.$1), at: e.value.$2),
+          },
+        ).toJson(),
+      ),
+    );
   }
 
   /// `Relay(https://euc1-1.relay.n0.iroh.link./)` → `euc1-1.relay.n0.iroh.link`.
@@ -2686,6 +2844,8 @@ class CompanionServer {
     }
     try {
       role = DeviceRole.parse(r);
+      // The server never plays, so it hosts no party.
+      if (role == DeviceRole.server) _party.stop();
     } on StateError catch (e) {
       return _json(req, {'error': e.message}, 409);
     }
@@ -2745,6 +2905,7 @@ class CompanionServer {
     settings.set('token', token);
     keys.removeAll();
     peers.removeAll();
+    friends.forgetOtherDevices();
     settings.set('last_client', null);
     away.back();
     clients.clear();
@@ -2792,6 +2953,10 @@ class CompanionServer {
 
   Future<void> _dispatch(HttpRequest req) async {
     if (!req.uri.path.startsWith('/api/v1/')) {
+      final party = this.party;
+      if (party != null && PartyWeb.claims(req.uri.path)) {
+        return party.web.handle(req);
+      }
       final page = pageHandler;
       if (page != null) return page(req);
       // A browser here while the page is closed: say so plainly.
@@ -3201,8 +3366,15 @@ class CompanionServer {
       req.response.persistentConnection = false;
       return _json(req, {'error': 'Too large'}, 400);
     }
-    final key = _keyOf(req);
-    if (key == null) {
+    // Any paired device's own key, or the shared key a phone paired before
+    // 5.0 still uses: refusing that one left such a phone's household key
+    // here forever, and the synced logins locked on this computer.
+    final bearer = req.headers.value('authorization') ?? '';
+    final presented = bearer.startsWith('Bearer ')
+        ? bearer.substring(7).trim()
+        : '';
+    if (presented.isEmpty ||
+        (!_constEq(presented, token) && keys.check(presented) == null)) {
       await req.drain<void>().timeout(const Duration(seconds: 5));
       return _json(req, {'error': 'A paired device is required'}, 401);
     }
@@ -3210,7 +3382,7 @@ class CompanionServer {
       await req.drain<void>().timeout(const Duration(seconds: 5));
       return _json(req, {'error': serverNoDownload}, 403);
     }
-    final auth = req.headers.value('authorization')!.substring(7).trim();
+    final auth = presented;
     final body = await _readJson(req).timeout(const Duration(seconds: 5));
     final theirs = HouseholdKey.unwrap(body?['key'], auth);
     if (body?['key'] != null && theirs == null) {
@@ -3241,6 +3413,19 @@ class CompanionServer {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Why this computer has no Soulseek login it can open: none set for the
+  /// household, or set but sealed with a household key not yet here.
+  String _noSoulseekLogin() {
+    final st = loginStatus()?['soulseek'];
+    if (st is Map && st['locked'] == true) {
+      return 'The household Soulseek login is synced here but still sealed: '
+          'it opens as soon as your phone or another Companion links to '
+          'this Mac, or enter it again in Settings → Logins.';
+    }
+    return 'No Soulseek login yet: add one in Settings → Logins, here or '
+        'on your phone.';
   }
 
   /// After a round with another computer, meet its household key too.
@@ -4183,6 +4368,19 @@ class CompanionServer {
     } on TypeError {
       return _json(req, {'error': 'Not a sync request'}, 400);
     }
+    {
+      final rows = op == 'pull' ? out['rows'] : body['rows'];
+      final uid = peer ?? key?['uid'] as String? ?? _phoneUid(who);
+      if (uid != null && rows is List && rows.isNotEmpty) {
+        _syncMoved[uid] = (DateTime.now(), op == 'pull');
+      }
+    }
+    if (peer == null) {
+      // The phone taking rows in (pull) or handing them here (accept).
+      final rows = op == 'pull' ? out['rows'] : body['rows'];
+      final n = rows is List ? rows.length : 0;
+      if (n > 0) _filling(who, n, toPhone: op == 'pull');
+    }
     if (op == 'accept' && (body['rows'] as List? ?? const []).isNotEmpty) {
       // Answered once the matching is done, so the phone's next pull has
       // the joins; the matching itself runs off this isolate.
@@ -4190,6 +4388,32 @@ class CompanionServer {
     }
     await _json(req, {'status': 'ok', ...out});
   }
+
+  /// Catalogue changes moving between a phone and this computer right now,
+  /// for the "filling up" animation: name → rows this burst, each way.
+  final _fillingNow = <String, ({int toPhone, int toMac})>{};
+  Timer? _fillingEnd;
+
+  /// How long a card keeps filling after the last page went out.
+  static const _fillLinger = Duration(milliseconds: 2500);
+
+  void _filling(String phone, int rows, {required bool toPhone}) {
+    final was = _fillingNow[phone] ?? (toPhone: 0, toMac: 0);
+    _fillingNow[phone] = toPhone
+        ? (toPhone: was.toPhone + rows, toMac: was.toMac)
+        : (toPhone: was.toPhone, toMac: was.toMac + rows);
+    _fillingEnd?.cancel();
+    _fillingEnd = Timer(_fillLinger, () {
+      _fillingNow.clear();
+      _changed();
+    });
+    _changed();
+  }
+
+  Map<String, Map<String, int>> fillingNow() => {
+    for (final e in _fillingNow.entries)
+      e.key: {'to_phone': e.value.toPhone, 'to_mac': e.value.toMac},
+  };
 
   late final _matcher = Matcher('${home.root.path}/catalogue.db');
 
@@ -4792,6 +5016,19 @@ class CompanionServer {
       },
       'mcp': {'on': mcpKey.on, 'rev': mcp.usedRev},
       'page': {'on': pageHandler != null, 'rev': pageAccess.rev},
+      'friends': {
+        'rev': friends.rev,
+        'unread': friends.unread,
+        'can_send': friends.canSend,
+        'shared_new': friends.shared.unseen,
+        'can_add_shared': friends.shared.editable,
+        'chat_unread': friends.chatUnread,
+        'requests': friends.requests,
+        'listen_on': friends.listenOn,
+        'listen_wake': friends.listenWake,
+      },
+      'party': _partyState(),
+      'hub': _hubTiles(),
       'household': {
         'rev': keys.rev + peers.rev,
         'busy': peers.all.any((p) => p.running),
@@ -4862,6 +5099,7 @@ class CompanionServer {
       'server_only': serverOnly,
       'providers': providersAllowed,
       'logins': loginStatus(),
+      'filling': fillingNow(),
       'soulseek_unavailable': soulseekUnavailable,
       'soulseek_here': soulseekHere,
       'online_here': providersAllowed && home.catalogueOpen

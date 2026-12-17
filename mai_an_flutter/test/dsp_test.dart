@@ -269,22 +269,41 @@ swipe_queue_intensity = "none"
       expect(c.dsp.equalizerEnabled, isTrue);
       expect(c.dsp.dynamismEnabled, isFalse);
       expect(c.dsp.activePreset, 'Jazz');
-      expect(c.haptics.intensityFor('long_press'), 'light');
-      expect(c.haptics.intensityFor('swipe_queue'), isNull);
-      // Unset actions fall back to main.py's defaults.
-      expect(c.haptics.intensityFor('network_tap'), 'selection');
-      expect(c.haptics.intensityFor('unknown_action'), 'light');
+      // 5.3: a stored intensity only counts when it is none.
+      expect(c.haptics.patternFor('long_press')?.id, 'thud');
+      expect(c.haptics.patternFor('swipe_queue'), isNull);
+      expect(c.haptics.patternFor('network_tap')?.id, 'click');
+      expect(c.haptics.patternFor('unknown_action')?.id, 'click');
+    });
+
+    test('[haptics] patterns and strength', () {
+      final c = HapticsConfig.fromToml({
+        'long_press_pattern': 'heartbeat',
+        'swipe_queue_pattern': 'none',
+        'swipe_queue_intensity': 'heavy',
+        'select_pattern': 'bogus',
+        'strength': 0.05,
+      });
+      expect(c.patternFor('long_press')?.id, 'heartbeat');
+      expect(c.patternFor('swipe_queue'), isNull);
+      expect(c.patternFor('select')?.id, 'tick');
+      expect(c.strength, HapticsConfig.minStrength);
+      expect(HapticsConfig.fromToml({'strength': 'x'}).strength, 1);
+      // Every default is a real pattern.
+      for (final (k, _, _, def) in HapticsConfig.actions) {
+        expect(HapticPattern.byId(def), isNotNull, reason: k);
+      }
     });
 
     test('haptics off silences everything; absent tables are defaults', () {
       expect(
         HapticsConfig.fromToml({
           'haptic_feedback_enabled': false,
-        }).intensityFor('long_press'),
+        }).patternFor('long_press'),
         isNull,
       );
       final c = AppConfig.parse('[general]\nlibrary_sort = "artist"\n');
-      expect(c.haptics.intensityFor('long_press'), 'heavy');
+      expect(c.haptics.patternFor('long_press')?.id, 'thud');
       expect(c.dsp.dynamismEnabled, isFalse);
     });
   });

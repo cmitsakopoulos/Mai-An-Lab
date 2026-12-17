@@ -26,6 +26,7 @@ import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/settings/settings_page.dart';
 import 'package:mai_an_lab/settings/settings_kit.dart';
 import 'package:mai_an_lab/library/free_up.dart';
+import 'package:mai_an_lab/network/hub_network.dart';
 import 'package:mai_an_lab/settings/sync_hub.dart';
 import 'package:mai_an_lab/stream/streamer.dart';
 import 'package:mai_an_lab/sync/app_sync_host.dart';
@@ -190,7 +191,14 @@ void main() {
     StateBundles? bundles,
     OffloadLibrary? library,
     FreeUpLibrary? freeUp,
+    bool network = false,
   }) async {
+    final hub = SyncHubGroup(
+      manager: m,
+      bundles: bundles,
+      library: library,
+      freeUp: freeUp,
+    );
     tester.view.physicalSize = const Size(390 * 3, 844 * 3);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -198,13 +206,17 @@ void main() {
       MaterialApp(
         navigatorKey: nav,
         theme: Tokens.theme(),
+        // The Hub's network card (5.3) above Devices & Sync, as the
+        // phone shows them one tap apart.
         home: Scaffold(
-          body: SyncHubGroup(
-            manager: m,
-            bundles: bundles,
-            library: library,
-            freeUp: freeUp,
-          ),
+          body: network
+              ? Column(
+                  children: [
+                    HubNetwork(manager: m),
+                    Expanded(child: hub),
+                  ],
+                )
+              : hub,
         ),
       ),
     );
@@ -342,7 +354,7 @@ void main() {
         },
       ],
     };
-    await pumpHub(tester);
+    await pumpHub(tester, network: true);
     await connect(tester);
     expect(find.textContaining('2.0 MB cached'), findsOneWidget);
     expect(find.textContaining('345 B cached'), findsOneWidget);
@@ -517,7 +529,7 @@ void main() {
     expect(
       find.text(
         'Found Test Mac (192.168.1.7). Enter the 4-digit PIN shown in '
-        'Settings → Companion & Sync on your computer.',
+        'Settings on your computer (Phone connection).',
       ),
       findsOneWidget,
     );
@@ -772,7 +784,7 @@ void main() {
     expect(find.text('Transfers from Test Mac'), findsOneWidget);
     await tester.tap(find.text('Later'));
     await tester.pumpAndSettle();
-    expect(find.text('Companion & Sync'), findsOneWidget);
+    expect(find.text('Devices & Sync'), findsOneWidget);
     lib.dispose();
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),

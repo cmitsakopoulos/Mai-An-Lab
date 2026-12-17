@@ -11,6 +11,8 @@ import '../core/haptics.dart';
 import '../core/notify.dart';
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
+import '../settings/friend_playlists_ui.dart' show canShare, sharePlaylist;
+import '../sync/friends_phone.dart';
 import '../sync/sync_manager.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
@@ -33,16 +35,16 @@ class PlaylistActions {
     this.haptics,
     this.sync,
     Future<String?> Function()? documentsDir,
-    Future<bool> Function(String path)? share,
+    Future<bool> Function(String path)? shareFile,
   }) : documentsDir = documentsDir ?? (Platform.isIOS ? _documents : null),
-       share = share ?? (Platform.isIOS ? MaianNative.shareFile : null);
+       shareFile = shareFile ?? (Platform.isIOS ? MaianNative.shareFile : null);
 
   /// iPhone: the app's Documents (Files → On My iPhone → Mai An), where
   /// exported playlists go in a Playlists folder. Null on Android.
   final Future<String?> Function()? documentsDir;
 
   /// iPhone: the share sheet for an exported playlist.
-  final Future<bool> Function(String path)? share;
+  final Future<bool> Function(String path)? shareFile;
 
   static Future<String?> _documents() async =>
       (await getApplicationDocumentsDirectory()).path;
@@ -189,7 +191,19 @@ class PlaylistActions {
     final picked = await showSmartPlaylistSheet(
       context,
       kind: kind,
-      seed: seed ?? _playingTrack(),
+      seed: seed,
+      suggested: _playingTrack(),
+      preview: (rule) async {
+        final repo = browse.library.repository;
+        if (repo == null) return const <Track>[];
+        final paths = await resolveSmartRule(
+          rule,
+          repo,
+          browse.library.stations,
+        );
+        final byPath = {for (final t in browse.library.allTracks) t.path: t};
+        return [for (final p in paths) ?byPath[p]];
+      },
       genres: () async {
         final repo = browse.library.repository;
         if (repo == null) return <String>[];
@@ -211,7 +225,7 @@ class PlaylistActions {
       say(err ?? 'Could not make the playlist.');
       return;
     }
-    haptics?.trigger('light');
+    haptics?.trigger('playlist_edit');
     if (context.mounted) await _openById(context, id);
   }
 
@@ -287,7 +301,7 @@ class PlaylistActions {
           say('Could not add: $err');
           return;
         }
-        haptics?.trigger('light');
+        haptics?.trigger('playlist_edit');
         say(
           paths.length == 1
               ? 'Added to ${p.displayName}.'
@@ -330,7 +344,7 @@ class PlaylistActions {
       say('Could not add: $err');
       return 0;
     }
-    haptics?.trigger('light');
+    haptics?.trigger('playlist_edit');
     say('Added ${_songs(picked.length)}.');
     return picked.length;
   }
@@ -396,6 +410,13 @@ class PlaylistActions {
                   on: writable,
                 ),
                 item('dup', Icons.copy_rounded, 'Duplicate', on: writable),
+                if (canShare(PhoneFriends.active))
+                  item(
+                    'share',
+                    Icons.group_rounded,
+                    'Share with friends…',
+                    on: writable,
+                  ),
                 item(
                   'export',
                   Icons.ios_share_rounded,
@@ -425,11 +446,20 @@ class PlaylistActions {
         edit(context, p);
       case 'dup':
         await duplicate(context, p);
+      case 'share':
+        await share(context, p);
       case 'export':
         await export(context, p);
       case 'delete':
         await delete(context, p);
     }
+  }
+
+  /// Share with friends… (PLAN_FRIENDS F3).
+  Future<void> share(BuildContext context, PlaylistRow p) async {
+    final f = PhoneFriends.active;
+    if (f == null) return;
+    await sharePlaylist(context, f, p.id, p.displayName);
   }
 
   void edit(BuildContext context, PlaylistRow p) {
@@ -486,7 +516,7 @@ class PlaylistActions {
                 '$kIosPlaylistsFolder.'
           : 'Saved to $path',
     );
-    await share?.call(path);
+    await shareFile?.call(path);
   }
 
   /// Returns whether it was deleted.

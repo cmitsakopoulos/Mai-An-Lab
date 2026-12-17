@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 
 import 'analysis/library_analysis.dart';
 import 'assistant/assistant_controller.dart';
-import 'assistant/assistant_screen.dart';
 import 'core/haptics.dart';
 import 'core/notification_router.dart';
 import 'core/notify.dart';
@@ -16,6 +15,15 @@ import 'downloads/downloads_page.dart';
 import 'downloads/download_queue.dart';
 import 'library/browse_controller.dart';
 import 'library/library_controller.dart';
+import 'library/grey_actions.dart' show streamGrey;
+import 'stream/stream_path.dart' show streamedSong;
+import 'together/together_screen.dart';
+import 'package:mai_an_core/friends.dart' show friendErrorText;
+import 'package:maian_native/maian_native.dart';
+
+import 'core/progress_notify.dart';
+import 'sync/friends_phone.dart' show FriendNotice, PhoneFriends;
+import 'sync/party_phone.dart' show PartyPlayerNow;
 import 'library/library_screen.dart';
 import 'library/selection.dart';
 import 'onboarding/onboarding.dart';
@@ -42,16 +50,16 @@ const _appChannel = MethodChannel('mai_an/app');
 
 /// The main.py tabs the port has. Settings is a pushed page.
 enum AppTab {
-  jarvis,
+  together,
   search,
   library;
 
   /// main.py `_build_ui`: `general.startup_page`, default Library.
-  /// When Jarvis is disabled (`appearance.show_jarvis = false`), Jarvis falls
-  /// back to Library, as in Flet.
+  /// Together (5.3) took the Jarvis tab's place: a saved 'Jarvis' start page
+  /// opens Together, where Jarvis is the pinned chat.
   static AppTab fromStartupPage(String name, {bool showJarvis = true}) =>
       switch (name) {
-        'Jarvis' => showJarvis ? jarvis : library,
+        'Hub' || 'Together' || 'Jarvis' => together,
         'Search' => search,
         _ => library,
       };
@@ -140,22 +148,10 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   bool get _hasJarvis => widget.showJarvis && widget.assistant != null;
 
-  AppTab _effectiveTab(AppTab requested) =>
-      requested == AppTab.jarvis && !_hasJarvis ? AppTab.library : requested;
+  AppTab _effectiveTab(AppTab requested) => requested;
 
   /// The Library's multi-select: here, because back leaves it first.
   final selection = SelectionController();
-
-  @override
-  void didUpdateWidget(AppShell oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (tab == AppTab.jarvis && !_hasJarvis) {
-      widget.assistant?.onHide();
-      dropTextFocus();
-      tab = AppTab.library;
-      _tabShown(tab);
-    }
-  }
 
   @override
   void initState() {
@@ -202,6 +198,61 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         if (mounted) unawaited(showSoulseekSheet(context, s));
       });
     }
+    if (widget.settings?.sync?.friends case final f?) {
+      // Friend notices open Together; 'together:chat:<id>' opens a chat.
+      widget.router?.register('friends', (_) => _openTogether(''));
+      widget.router?.register('together', _openTogether);
+      PhoneFriends.active = f;
+      f
+        ..openTogether = (() => _openTogether(''))
+        ..playSong = _playFriendSong
+        ..findOnline = (q) {
+          Navigator.of(context).popUntil((r) => r.isFirst);
+          _searchFor(q);
+        }
+        ..onNotice = _friendNotice
+        ..playSongs = _playFriendSongs
+        ..onNewShared = ((n) => notify(
+          'Shared playlists',
+          n == 1
+              ? 'A friend shared or changed a playlist'
+              : '$n playlists from friends are new or changed',
+          kind: NoticeKind.friend,
+          key: 'friend:shared',
+          navigateTo: 'together',
+        ))
+        ..playerNow = _playerForFriends
+        ..obey = _obeyListen
+        ..onListenNote = (t) =>
+            notify('Listening along', t, navigateTo: 'together');
+      // Replies typed on message notifications: now, and any kept from
+      // before the app was running.
+      _replies = MaianNative.notificationActions.listen((a) {
+        if (a.job != 'friend_reply') return;
+        final (id, text) = _splitReply(a.action);
+        if (id.isNotEmpty) unawaited(f.reply(id, text));
+      });
+      unawaited(
+        MaianNative.takePendingReplies().then((l) {
+          for (final r in l) {
+            final (id, text) = _splitReply(r);
+            if (id.isNotEmpty) unawaited(f.reply(id, text));
+          }
+        }),
+      );
+    }
+    if (widget.settings?.sync?.party case final party?) {
+      party
+        ..playerNow = _playerForParty
+        ..addSong = _addPartySong
+        ..skip = (() => widget.player.value?.next())
+        ..onNote = ((t, b) => notify(t, b));
+    }
+    if (widget.settings?.sync case final sync?
+        when sync.friends != null || sync.party != null) {
+      widget.player.addListener(_watchPlayer);
+      _watchPlayer();
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (widget.onboarding case final flow?) await _onboard(flow);
       if (!mounted) return;
@@ -213,6 +264,258 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   FriendLinks? _friendLinks;
+  final _together = GlobalKey<TogetherScreenState>();
+  StreamSubscription<NotificationAction>? _replies;
+
+  static (String, String) _splitReply(String s) {
+    final i = s.indexOf('\n');
+    return i < 0 ? ('', '') : (s.substring(0, i), s.substring(i + 1));
+  }
+
+  /// A friend notification (Together, T5): one card per friend, on the
+  /// Friends channel; a message gets Reply, a song they sent that is here
+  /// gets Play, someone playing gets Listen along.
+  void _friendNotice(FriendNotice n) {
+    final key = 'friend:${n.friend}';
+    if (n.kind == 'clear') {
+      unawaited(
+        (Notices.bridge ?? NotificationBridge.instance).cancelAlert(key),
+      );
+      return;
+    }
+    final chat = 'together:chat:${n.friend}';
+    notify(
+      n.title,
+      n.body,
+      kind: NoticeKind.friend,
+      key: n.kind == 'request' ? 'friend:request:${n.friend}' : key,
+      navigateTo: switch (n.kind) {
+        'request' || 'listen' => 'together',
+        _ => chat,
+      },
+      action: switch (n) {
+        FriendNotice(kind: 'song', play: final uid?) => (
+          'Play',
+          'together:play:$uid',
+        ),
+        FriendNotice(kind: 'listen') => (
+          'Listen along',
+          'together:listen:${n.friend}',
+        ),
+        _ => null,
+      },
+      replyTo: n.kind == 'message' || n.kind == 'song' ? n.friend : null,
+    );
+  }
+
+  /// Friend notices and Settings → Friends open the Together tab; with
+  /// [action] `chat:<identity>`, that friend's chat.
+  void _openTogether(String action) {
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (!mounted) return;
+        Navigator.of(context).popUntil((r) => r.isFirst);
+        switchTab(AppTab.together);
+        if (action.startsWith('chat:')) {
+          _together.currentState?.openChat(action.substring(5));
+        } else if (action.startsWith('play:')) {
+          unawaited(_playFriendSong(action.substring(5), null));
+        } else if (action.startsWith('listen:')) {
+          unawaited(
+            widget.settings?.sync?.friends
+                ?.act('listen/join', {'friend': action.substring(7)})
+                .catchError((Object e) {
+                  notify(
+                    'Listening along',
+                    friendErrorText(e),
+                    kind: NoticeKind.problem,
+                  );
+                  return const <String, Object?>{};
+                }),
+          );
+        }
+      })
+      ..ensureVisualUpdate();
+  }
+
+  /// Plays a friend's song card (PLAN_FRIENDS F2): this phone's file, else
+  /// streamed from the household like any grey row; then to where they said.
+  Future<void> _playFriendSong(String uid, int? startMs) async {
+    final f = widget.settings?.sync?.friends;
+    final p = widget.player.value;
+    final t = await f?.repository()?.trackOfSong(uid);
+    if (t == null || p == null) {
+      notify(
+        'Friends',
+        'That song is no longer in the library',
+        kind: NoticeKind.problem,
+      );
+      return;
+    }
+    if (t.path.isEmpty) {
+      await streamGrey(
+        widget.settings?.sync,
+        p,
+        t,
+        say: (m) => notifyText('Friends', m),
+      );
+    } else {
+      await p.playTrack(t, context: [t]);
+    }
+    if (startMs != null && startMs > 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      if (streamedSong(p.currentPath) == uid || p.currentPath == t.path) {
+        p.seek(Duration(milliseconds: startMs));
+      }
+    }
+  }
+
+  // ── Now playing and listening along (PLAN_FRIENDS F4) ──
+
+  PlayerController? _watched;
+
+  void _watchPlayer() {
+    final p = widget.player.value;
+    if (p == _watched) return;
+    _watched?.removeListener(_playerChanged);
+    _watched = p?..addListener(_playerChanged);
+  }
+
+  void _playerChanged() {
+    widget.settings?.sync?.friends?.playerChanged();
+    _partySoon();
+  }
+
+  // ── Party queue (PLAN_FRIENDS F5) ──
+
+  Timer? _partyTimer;
+  String? _partyPath;
+
+  /// A new song or a changed queue tells the party soon, not on every
+  /// position tick.
+  void _partySoon() {
+    final party = widget.settings?.sync?.party;
+    final p = widget.player.value;
+    if (party == null || !party.on || p == null) return;
+    final key = '${p.currentPath}|${p.queue.entries.length}|${p.playing}';
+    if (key == _partyPath) return;
+    _partyPath = key;
+    _partyTimer?.cancel();
+    _partyTimer = Timer(
+      const Duration(milliseconds: 300),
+      () => unawaited(party.report()),
+    );
+  }
+
+  Future<PartyPlayerNow> _playerForParty() async {
+    final p = widget.player.value;
+    final repo = widget.settings?.sync?.party?.repository();
+    if (p == null || p.stopped || repo == null) {
+      return (
+        songUid: null,
+        posMs: 0,
+        durMs: null,
+        playing: false,
+        upcoming: const <String>[],
+      );
+    }
+    final path = p.currentPath;
+    final rows = p.queue.entries;
+    final next = [
+      for (
+        var i = p.queue.currentIndex + 1;
+        i < rows.length && i < p.queue.currentIndex + 201;
+        i++
+      )
+        rows[i].path,
+    ];
+    final local = [
+      for (final x in [path, ...next])
+        if (streamedSong(x) == null) x,
+    ];
+    final uids = await repo.songUidsAt(local);
+    String? uid(String x) => streamedSong(x) ?? uids[x];
+    final dur = p.duration.inMilliseconds;
+    return (
+      songUid: uid(path),
+      posMs: p.livePosition.inMilliseconds,
+      durMs: dur > 0 ? dur : null,
+      playing: p.playing,
+      upcoming: [for (final x in next) ?uid(x)],
+    );
+  }
+
+  /// Puts a guest's song at the end of the queue; false when this phone
+  /// has no file for it.
+  Future<bool> _addPartySong(String uid, String by) async {
+    final p = widget.player.value;
+    final t = await widget.settings?.sync?.party?.repository()?.trackOfSong(
+      uid,
+    );
+    if (p == null || t == null || t.path.isEmpty) return false;
+    p.queueLast(t);
+    return true;
+  }
+
+  ({String path, String? songUid, int posMs, bool playing})
+  _playerForFriends() {
+    final p = widget.player.value;
+    if (p == null || p.stopped) {
+      return (path: '', songUid: null, posMs: 0, playing: false);
+    }
+    final path = p.currentPath;
+    return (
+      path: path,
+      songUid: streamedSong(path),
+      posMs: p.livePosition.inMilliseconds,
+      playing: p.playing,
+    );
+  }
+
+  /// Does what listening along asks: this phone's copy of the leader's
+  /// song (or the household's, streamed), at their place.
+  Future<void> _obeyListen(Map<String, Object?> o, int ageMs) async {
+    final p = widget.player.value;
+    if (p == null) return;
+    final playing = o['playing'] == true;
+    int pos([int more = 0]) =>
+        ((o['pos'] as num?)?.toInt() ?? 0) + (playing ? ageMs + more : 0);
+    switch (o['op']) {
+      case 'load':
+        final uid = o['song_uid'];
+        if (uid is! String) return;
+        final took = Stopwatch()..start();
+        await _playFriendSong(uid, null);
+        p.seek(Duration(milliseconds: pos(took.elapsedMilliseconds)));
+        if (!playing) p.pause();
+      case 'seek':
+        p.seek(Duration(milliseconds: pos()));
+      case 'play':
+        p.seek(Duration(milliseconds: pos()));
+        p.play();
+      case 'pause':
+        p.pause();
+    }
+  }
+
+  /// Plays a friend's shared playlist (PLAN_FRIENDS F3) from [index]: the
+  /// songs with a file here as the queue; a grey one streams on its own.
+  Future<void> _playFriendSongs(List<String> uids, int index) async {
+    final repo = widget.settings?.sync?.friends?.repository();
+    final p = widget.player.value;
+    if (repo == null || p == null || uids.isEmpty) return;
+    final i = index.clamp(0, uids.length - 1);
+    final first = await repo.trackOfSong(uids[i]);
+    if (first == null || first.path.isEmpty) {
+      await _playFriendSong(uids[i], null);
+      return;
+    }
+    final here = [
+      for (final u in uids)
+        if (await repo.trackOfSong(u) case final t? when t.path.isNotEmpty) t,
+    ];
+    await p.playTrack(first, context: here);
+  }
 
   /// `_finish_onboarding`'s `restart_ui(target_tab, post_message)`: the
   /// chosen accent and views apply as config.toml changes; this lands on
@@ -355,6 +658,34 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     widget.router?.unregister('home');
     widget.router?.unregister('library');
     widget.router?.unregister('soulseek');
+    if (widget.settings?.sync?.friends case final f?) {
+      widget.router
+        ?..unregister('friends')
+        ..unregister('together');
+      if (PhoneFriends.active == f) PhoneFriends.active = null;
+      f
+        ..openTogether = null
+        ..playSong = null
+        ..findOnline = null
+        ..onNotice = null
+        ..playSongs = null
+        ..onNewShared = null
+        ..playerNow = null
+        ..obey = null
+        ..onListenNote = null;
+    }
+    _replies?.cancel();
+    _partyTimer?.cancel();
+    if (widget.settings?.sync?.party case final party?) {
+      party
+        ..playerNow = null
+        ..addSong = null
+        ..skip = null
+        ..onNote = null;
+    }
+    widget.player.removeListener(_watchPlayer);
+    _watched?.removeListener(_playerChanged);
+    _watched = null;
     if (widget.downloads != null) widget.router?.unregister('downloads');
     if (widget.settings?.sync != null) widget.router?.unregister('sync');
     if (widget.settings?.workbench != null) {
@@ -371,19 +702,16 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void switchTab(AppTab to) {
     final target = _effectiveTab(to);
     if (target == tab) return;
-    final from = tab;
     // The leaving tab stays mounted offstage; a search field there would
     // otherwise keep focus (and later be handed it back) with the keyboard up.
     dropTextFocus();
     setState(() => tab = target);
-    if (from == AppTab.jarvis) widget.assistant?.onHide();
     _tabShown(target);
   }
 
   /// The tab's `on_show`.
   void _tabShown(AppTab t) {
     if (t == AppTab.search) widget.landing.onShow();
-    if (t == AppTab.jarvis) widget.assistant?.onShow().ignore();
   }
 
   void _openAudioRoute(String action) {
@@ -450,7 +778,12 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (t.artist.trim().isNotEmpty && t.artist.trim() != 'Unknown')
         t.artist.trim(),
     ];
-    final query = parts.join(' ').trim();
+    _searchFor(parts.join(' '));
+  }
+
+  /// Opens Search on [query].
+  void _searchFor(String query) {
+    query = query.trim();
     if (query.isEmpty) return;
     switchTab(AppTab.search);
     final sc = widget.searchController;
@@ -464,22 +797,6 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final deps = widget.settings;
     if (deps == null) return null;
     return ([SettingsPage? page]) => openSettings(context, deps, initial: page);
-  }
-
-  /// Opens Settings from a tab that has a primary relevant hub entry (e.g. AI
-  /// Assistant or Search Authentication): direct subpage calls still jump in,
-  /// while the header gear icon opens the hub scrolled to & highlighting [entry].
-  void Function([SettingsPage?])? _openSettingsHighlighting(
-    SettingsPage entry,
-  ) {
-    final deps = widget.settings;
-    if (deps == null) return null;
-    return ([SettingsPage? page]) => openSettings(
-      context,
-      deps,
-      initial: page,
-      highlight: page == null ? entry : null,
-    );
   }
 
   @override
@@ -541,16 +858,20 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (_hasJarvis)
-                _FadeTab(
-                  active: tab == AppTab.jarvis,
-                  child: AssistantScreen(
-                    controller: widget.assistant!,
-                    onOpenSettings: _openSettingsHighlighting(
-                      SettingsPage.assistant,
-                    ),
-                  ),
+              _FadeTab(
+                active: tab == AppTab.together,
+                child: TogetherScreen(
+                  key: _together,
+                  friends: widget.settings?.sync?.friends,
+                  sync: widget.settings?.sync,
+                  assistant: _hasJarvis ? widget.assistant : null,
+                  onOpenSettings: _openSettings,
+                  onOpenPage: switch (widget.settings) {
+                    final deps? => (p) => openHubPage(context, deps, p),
+                    null => null,
+                  },
                 ),
+              ),
               _FadeTab(
                 active: tab == AppTab.search,
                 child: Theme(
@@ -564,9 +885,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       onPlayTrack: _playPath,
                       onOpenInLibrary: openInLibrary,
                       searchHistory: widget.searchHistory,
-                      onOpenSettings: _openSettingsHighlighting(
-                        SettingsPage.account,
-                      ),
+                      onOpenSettings: _openSettings,
                     ),
                   ),
                 ),
@@ -669,23 +988,31 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       ),
                       Theme(
                         data: dockTheme,
-                        child: presence == null
-                            ? _TabBar(
-                                tab: tab,
-                                showJarvis: _hasJarvis,
-                                onSelect: switchTab,
-                              )
-                            : dockMaterial(
-                                solid: false,
-                                child: _TabBar(
-                                  tab: tab,
-                                  showJarvis: _hasJarvis,
-                                  onSelect: switchTab,
-                                  presence: presence,
-                                  onReveal: revealPlayer,
-                                  highContrast: highContrast,
-                                ),
-                              ),
+                        child: ListenableBuilder(
+                          listenable:
+                              widget.settings?.sync?.friends ?? const _Never(),
+                          builder: (context, _) {
+                            final badge =
+                                widget.settings?.sync?.friends?.badge ?? 0;
+                            return presence == null
+                                ? _TabBar(
+                                    tab: tab,
+                                    onSelect: switchTab,
+                                    badge: badge,
+                                  )
+                                : dockMaterial(
+                                    solid: false,
+                                    child: _TabBar(
+                                      tab: tab,
+                                      onSelect: switchTab,
+                                      badge: badge,
+                                      presence: presence,
+                                      onReveal: revealPlayer,
+                                      highContrast: highContrast,
+                                    ),
+                                  );
+                          },
+                        ),
                       ),
                     ],
                   ),
@@ -779,16 +1106,18 @@ class _ShellInsetsProvider extends StatelessWidget {
 class _TabBar extends StatelessWidget {
   const _TabBar({
     required this.tab,
-    required this.showJarvis,
     required this.onSelect,
+    this.badge = 0,
     this.presence,
     this.onReveal,
     this.highContrast = false,
   });
 
   final AppTab tab;
-  final bool showJarvis;
   final ValueChanged<AppTab> onSelect;
+
+  /// Unread chats and friend requests, on Hub's icon.
+  final int badge;
 
   /// iPhone: a pull up from the bar shows the paused player ([onReveal]).
   final MiniPlayerPresence? presence;
@@ -799,7 +1128,7 @@ class _TabBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
     final hPad = Tokens.dockPad(context);
-    final tabs = [if (showJarvis) AppTab.jarvis, AppTab.search, AppTab.library];
+    const tabs = AppTab.values;
     final light = context.tones.isLight;
     Widget bar = SlidingSegmented<AppTab>(
       segments: [
@@ -807,15 +1136,16 @@ class _TabBar extends StatelessWidget {
           Segment(
             value: t,
             label: switch (t) {
-              AppTab.jarvis => 'Jarvis',
+              AppTab.together => 'Hub',
               AppTab.search => 'Search',
               AppTab.library => 'Library',
             },
             icon: switch (t) {
-              AppTab.jarvis => Icons.auto_awesome_rounded,
+              AppTab.together => Icons.people_alt_rounded,
               AppTab.search => Icons.search_rounded,
               AppTab.library => Icons.library_music_rounded,
             },
+            badge: t == AppTab.together ? badge : 0,
           ),
       ],
       selected: tab,
@@ -826,8 +1156,10 @@ class _TabBar extends StatelessWidget {
       iconSize: 20,
       hPad: 10,
       grouped: true,
-      edgeColor: DockMaterial.edge(light: light, highContrast: highContrast),
-      inactiveInk: highContrast ? context.tones.text : null,
+      edgeColor: presence == null
+          ? null
+          : DockMaterial.edge(light: light, highContrast: highContrast),
+      inactiveInk: presence != null && highContrast ? context.tones.text : null,
     );
     if (presence case final presence?) {
       // Only the bar itself takes the pull: the home indicator's strip
@@ -1044,4 +1376,12 @@ class _FadeTabState extends State<_FadeTab> {
       ),
     );
   }
+}
+
+class _Never implements Listenable {
+  const _Never();
+  @override
+  void addListener(VoidCallback listener) {}
+  @override
+  void removeListener(VoidCallback listener) {}
 }

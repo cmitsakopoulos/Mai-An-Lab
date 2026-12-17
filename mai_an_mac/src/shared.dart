@@ -14,6 +14,7 @@ export '../../mai_an_flutter/lib/analysis/audio_features.dart'
         kDspSampleRate;
 export '../../mai_an_flutter/lib/downloads/file_names.dart'
     show cleanFilename, normalizeNfc;
+export '../../mai_an_flutter/lib/sync/friend_link.dart';
 export '../../mai_an_flutter/lib/sync/p2p_link.dart'
     show
         P2pLib,

@@ -20,6 +20,7 @@ import 'config_controller.dart';
 import 'groups.dart';
 import 'settings_kit.dart';
 import 'friends_page.dart';
+import 'party_page.dart';
 import 'settings_search.dart';
 import 'sync_hub.dart';
 import 'updates_page.dart';
@@ -165,12 +166,72 @@ Future<void> openSettings(
   SettingsDeps deps, {
   SettingsPage? initial,
   SettingsPage? highlight,
+}) => initial != null && initial.inHub
+    ? openHubPage(context, deps, initial)
+    : Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => SettingsScreen(
+            deps: deps,
+            initial: initial,
+            highlight: highlight,
+          ),
+        ),
+      );
+
+/// Friends, Party and the link to the Companion live in the Hub (5.3), not
+/// Settings: each is its own page, pushed over whatever opened it. [target]
+/// scrolls to and pulses a row (a Settings search result).
+Future<void> openHubPage(
+  BuildContext context,
+  SettingsDeps deps,
+  SettingsPage page, {
+  String? target,
 }) => Navigator.of(context).push(
   MaterialPageRoute<void>(
-    builder: (_) =>
-        SettingsScreen(deps: deps, initial: initial, highlight: highlight),
+    builder: (ctx) => Scaffold(
+      body: SafeArea(
+        top: false,
+        child: SettingsTarget(
+          id: target,
+          child: SubpageFrame(
+            title: page.title,
+            onBack: () => Navigator.of(ctx).maybePop(),
+            child: hubPageBody(ctx, deps, page),
+          ),
+        ),
+      ),
+    ),
   ),
 );
+
+/// The body of a Hub page ([SettingsPage.inHub]).
+Widget hubPageBody(BuildContext context, SettingsDeps d, SettingsPage p) =>
+    switch (p) {
+      SettingsPage.friends => switch (d.sync?.friends) {
+        final f? => FriendsGroup(friends: f),
+        null => const Center(child: Dim('Friends are not running.')),
+      },
+      SettingsPage.party => switch (d.sync?.party) {
+        final p? => PartyGroup(party: p),
+        null => const Center(child: Dim('The party queue is not running.')),
+      },
+      _ => switch (d.sync) {
+        final m? => SyncHubGroup(
+          manager: m,
+          openSoulseekLab:
+              Platform.isIOS &&
+                  companionLabConfigured &&
+                  d.iphoneSoulseek != null
+              ? () => showSoulseekSheet(context, d.iphoneSoulseek!)
+              : null,
+          bundles: d.bundles,
+          library: d.library,
+          freeUp: d.library,
+          releasePath: (p) => d.player.value?.removePath(p),
+        ),
+        null => const Center(child: Dim('Linking is not running.')),
+      },
+    };
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -204,16 +265,28 @@ class SettingsScreenState extends State<SettingsScreen> {
   /// search result); null otherwise.
   String? _target;
 
-  void open(SettingsPage p) => setState(() {
-    page = p;
-    _target = null;
-  });
+  void open(SettingsPage p) {
+    if (p.inHub) {
+      openHubPage(context, widget.deps, p);
+      return;
+    }
+    setState(() {
+      page = p;
+      _target = null;
+    });
+  }
 
   /// A row-level search result: its page, scrolled to the row.
-  void openRow(SettingRow r) => setState(() {
-    page = r.page;
-    _target = r.id;
-  });
+  void openRow(SettingRow r) {
+    if (r.page.inHub) {
+      openHubPage(context, widget.deps, r.page, target: r.id);
+      return;
+    }
+    setState(() {
+      page = r.page;
+      _target = r.id;
+    });
+  }
 
   /// `_show_hub`, keeping the search.
   void showHub() => setState(() {
@@ -253,6 +326,7 @@ class SettingsScreenState extends State<SettingsScreen> {
                     hasSync: widget.deps.sync != null,
                     hasIPhoneSoulseek: widget.deps.iphoneSoulseek != null,
                     hasFriends: widget.deps.sync?.friends != null,
+                    hasParty: widget.deps.sync?.party != null,
                     hasWorkbench: widget.deps.workbench != null,
                     updater: widget.deps.sync?.updateChecker?.app,
                     highlight: widget.highlight,
@@ -267,26 +341,9 @@ class SettingsScreenState extends State<SettingsScreen> {
   Widget _subpage(SettingsPage p) {
     final d = widget.deps;
     final body = switch (p) {
-      SettingsPage.companion => switch (d.sync) {
-        final m? => SyncHubGroup(
-          manager: m,
-          openSoulseekLab:
-              Platform.isIOS &&
-                  companionLabConfigured &&
-                  d.iphoneSoulseek != null
-              ? () => showSoulseekSheet(context, d.iphoneSoulseek!)
-              : null,
-          bundles: d.bundles,
-          library: d.library,
-          freeUp: d.library,
-          releasePath: (p) => d.player.value?.removePath(p),
-        ),
-        null => const Center(child: Dim('Companion & Sync is not running.')),
-      },
-      SettingsPage.friends => switch (d.sync?.friends) {
-        final f? => FriendsGroup(friends: f),
-        null => const Center(child: Dim('Friends are not running.')),
-      },
+      SettingsPage.companion ||
+      SettingsPage.friends ||
+      SettingsPage.party => hubPageBody(context, d, p),
       SettingsPage.storage => StorageGroup(deps: d),
       SettingsPage.account => AuthGroup(deps: d),
       SettingsPage.assistant => AssistantSettingsGroup(deps: d),
@@ -464,6 +521,7 @@ class _Hub extends StatelessWidget {
     required this.hasSync,
     required this.hasIPhoneSoulseek,
     this.hasFriends = false,
+    this.hasParty = false,
     this.hasWorkbench = false,
     this.highlight,
     this.updater,
@@ -479,6 +537,7 @@ class _Hub extends StatelessWidget {
   final bool hasSync;
   final bool hasIPhoneSoulseek;
   final bool hasFriends;
+  final bool hasParty;
   final bool hasWorkbench;
 
   /// Scrolled to and pulsed once (the header gear's entry).
@@ -499,6 +558,7 @@ class _Hub extends StatelessWidget {
       SettingsPage.metadata => palette.track,
       SettingsPage.companion => palette.decor(const Color(0xFF64D2FF)),
       SettingsPage.friends => palette.decor(const Color(0xFFFF9F0A)),
+      SettingsPage.party => palette.decor(const Color(0xFFFF375F)),
       SettingsPage.account => palette.warning,
       SettingsPage.assistant => Theme.of(context).colorScheme.primary,
       SettingsPage.permissions => palette.success,
@@ -513,12 +573,12 @@ class _Hub extends StatelessWidget {
     'account.soulseek',
     'permissions.access',
     'companion.reachable',
-    'companion.updates',
   };
 
   bool _has(SettingsPage p) =>
       (hasSync || p != SettingsPage.companion) &&
       (hasFriends || p != SettingsPage.friends) &&
+      (hasParty || p != SettingsPage.party) &&
       (hasWorkbench || p != SettingsPage.metadata) &&
       (updater != null || p != SettingsPage.updates);
 
@@ -572,26 +632,24 @@ class _Hub extends StatelessWidget {
         );
       }
       children.addAll([
-        _group(context, 'Look & Feel', [
-          _entry(SettingsPage.appearance),
+        _group(context, 'Listening', [
           _entry(SettingsPage.audio),
           _entry(SettingsPage.haptics),
         ]),
-        _group(context, 'Library & Sync', [
+        _group(context, 'Library', [
           _entry(SettingsPage.storage),
           if (hasWorkbench) _entry(SettingsPage.metadata),
-          if (hasSync) _entry(SettingsPage.companion),
-          if (hasFriends) _entry(SettingsPage.friends),
+          _entry(SettingsPage.database),
         ]),
-        _group(context, 'Services & AI', [
+        _group(context, 'Accounts', [
           _entry(SettingsPage.account),
           _entry(SettingsPage.assistant),
         ]),
-        _group(context, 'System', [
+        _group(context, 'App', [
+          _entry(SettingsPage.appearance),
           _entry(SettingsPage.permissions),
-          _entry(SettingsPage.database),
-          _entry(SettingsPage.advanced),
           if (updater != null) _entry(SettingsPage.updates),
+          _entry(SettingsPage.advanced),
           _entry(SettingsPage.about),
         ]),
       ]);

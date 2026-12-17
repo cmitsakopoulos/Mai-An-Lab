@@ -21,7 +21,13 @@ List<Track> greyTracksJob(Database db) => _grey(db);
 DbJob<List<Track>> greyInPlaylistJob(int playlistId) =>
     (db) => _grey(db, playlist: playlistId);
 
-List<Track> _grey(Database db, {int? playlist}) {
+/// Song [uid] as a grey row, or null (unknown, or this phone has a file).
+Track? greyTrackJob(Database db, String uid) {
+  final r = _grey(db, uid: uid);
+  return r.isEmpty ? null : r.first;
+}
+
+List<Track> _grey(Database db, {int? playlist, String? uid}) {
   // A library still in the old layout (or a test's) has no songs to list.
   final has = db.select(
     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'songs'",
@@ -59,9 +65,10 @@ List<Track> _grey(Database db, {int? playlist}) {
     WHERE s.id NOT IN (
       SELECT f.song_id FROM files f WHERE f.location_id IN (SELECT id FROM me))
     ${playlist == null ? '' : 'AND e.playlist_id = ?'}
+    ${uid == null ? '' : 'AND s.uid = ?'}
     ORDER BY ${playlist == null ? 's.id' : 'e.position, e.id'}
   ''',
-    [?playlist],
+    [?playlist, ?uid],
   );
   return [for (final r in rows) greyTrackFromRow(r)];
 }

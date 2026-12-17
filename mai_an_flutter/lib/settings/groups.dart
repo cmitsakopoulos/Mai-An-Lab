@@ -12,6 +12,7 @@ import '../core/notification_health.dart';
 import '../analysis/library_analysis.dart';
 import '../core/app_config.dart';
 import '../core/app_version.dart';
+import '../core/haptics.dart';
 import '../library/browse_controller.dart';
 import '../library/browse_view.dart';
 import '../library/library_dialogs.dart';
@@ -540,6 +541,8 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
                 options: const [
                   SettingsOption('Library', 'Library'),
                   SettingsOption('Search', 'Search'),
+                  // Stored as 'Jarvis' so older builds and the Mac read it.
+                  SettingsOption('Jarvis', 'Hub'),
                 ],
                 onChanged: (v) => _set('startup_page', v),
               ),
@@ -600,7 +603,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
           id: 'appearance.jarvis_tab',
           child: SettingsSection(
             header: 'Assistant',
-            children: [toggle('jarvis', 'Enable Jarvis Tab')],
+            children: [toggle('jarvis', 'Show Jarvis in the Hub')],
           ),
         ),
       ],
@@ -860,41 +863,17 @@ class _CustomAccentDot extends StatelessWidget {
 // ---------------------------------------------------------------------------
 // Haptic Feedback
 
-const _levels = [
-  ('none', 'None'),
-  ('light', 'Light'),
-  ('medium', 'Medium'),
-  ('heavy', 'Heavy'),
-  ('vibrate', 'Vibrate (Long)'),
-];
-
-const _selectionLevels = [
-  ('none', 'None'),
-  ('selection', 'Selection Click'),
-  ('light', 'Light'),
-  ('medium', 'Medium'),
-  ('heavy', 'Heavy'),
-];
-
-/// settings.py `_build_haptics_group`: every change is saved at once.
+/// settings.py `_build_haptics_group`, since 5.3 a feel per action: every
+/// change is saved at once and plays a sample.
 class HapticsGroup extends StatefulWidget {
   const HapticsGroup({super.key, required this.deps});
 
   final SettingsDeps deps;
 
-  /// The six dropdowns: config key, label, options, default.
-  static const rows = [
-    ('eq_drag', 'EQ node drag & sliders', _levels, 'light'),
-    ('swipe_queue', 'Swipe track to Queue', _levels, 'medium'),
-    ('long_press', 'Long press track', _levels, 'heavy'),
-    (
-      'network_tap',
-      'Network node tap & inspect',
-      _selectionLevels,
-      'selection',
-    ),
-    ('network_reseed', 'Network reseed graph', _levels, 'medium'),
-    ('network_walk', 'Network walk step traversal', _selectionLevels, 'light'),
+  /// The pattern choices: `none`, then every [HapticPattern].
+  static final options = [
+    const ('none', 'None', 'Off for this action'),
+    for (final p in HapticPattern.all) (p.id, p.label, p.blurb),
   ];
 
   @override
@@ -903,17 +882,11 @@ class HapticsGroup extends StatefulWidget {
 
 class _HapticsGroupState extends State<HapticsGroup> {
   SettingsDeps get d => widget.deps;
-  late bool _enabled = switch (d.config.value(
-    'haptics',
-    'haptic_feedback_enabled',
-  )) {
-    null => true,
-    final bool b => b,
-    final Object o => '$o'.isNotEmpty,
-  };
-  late final Map<String, String> _levelsNow = {
-    for (final (k, _, _, def) in HapticsGroup.rows)
-      k: d.config.string('haptics', '${k}_intensity', def),
+  HapticsConfig get _cfg => HapticsConfig.fromToml(d.config.raw['haptics']);
+  late bool _enabled = _cfg.enabled;
+  late double _strength = _cfg.strength;
+  late final Map<String, String> _choice = {
+    for (final (k, _, _, _) in HapticsConfig.actions) k: _cfg.choiceFor(k),
   };
 
   Future<void> _toggle(bool v) async {
@@ -923,16 +896,21 @@ class _HapticsGroupState extends State<HapticsGroup> {
     });
   }
 
-  /// `_on_haptic_intensity_change`: all six written, then a sample.
-  Future<void> _level(String key, String v) async {
-    setState(() => _levelsNow[key] = v);
+  Future<void> _pick(String key, String v) async {
+    setState(() => _choice[key] = v);
     await d.config.update({
-      'haptics': {
-        for (final (k, _, _, _) in HapticsGroup.rows)
-          '${k}_intensity': _levelsNow[k],
-      },
+      'haptics': {'${key}_pattern': v},
     });
-    if (v != 'none') unawaited(d.haptics.trigger(v));
+    if (HapticPattern.byId(v) case final p?) {
+      unawaited(d.haptics.play(p, strength: _strength));
+    }
+  }
+
+  Future<void> _setStrength(double v) async {
+    await d.config.update({
+      'haptics': {'strength': v},
+    });
+    unawaited(d.haptics.play(HapticPattern.byId('click')!, strength: v));
   }
 
   @override
@@ -947,8 +925,10 @@ class _HapticsGroupState extends State<HapticsGroup> {
               child: SettingsTile.toggle(
                 title: 'Enable Haptic Feedback',
                 info: defaultTargetPlatform == TargetPlatform.iOS
-                    ? 'Haptic feedback for gestures and actions on this iPhone.'
-                    : 'Vibration for gestures and actions. Android only.',
+                    ? 'Tactile feedback for gestures and actions on this iPhone. '
+                          'Your iPhone System Haptics setting also applies.'
+                    : 'Vibration for gestures and actions. Android only. '
+                          "The phone's own Touch feedback switch also applies.",
                 leading: SettingsIcon(
                   Icons.vibration_rounded,
                   color: context.palette.genre,
@@ -957,20 +937,43 @@ class _HapticsGroupState extends State<HapticsGroup> {
                 onChanged: _toggle,
               ),
             ),
+            SettingsAnchor(
+              id: 'haptics.strength',
+              child: SettingsSliderTile(
+                title: 'Strength',
+                value: _strength,
+                min: HapticsConfig.minStrength,
+                max: 1,
+                divisions: 8,
+                valueLabel: '${(_strength * 100).round()}%',
+                info: 'Scales every pattern. Letting go plays a sample.',
+                onChanged: (v) =>
+                    setState(() => _strength = (v * 10).round() / 10),
+                onChangeEnd: (_) => _setStrength(_strength),
+              ),
+            ),
           ],
         ),
         SettingsAnchor(
           id: 'haptics.intensity',
           child: SettingsSection(
-            header: 'Intensity',
-            info: 'Each choice plays a sample. None turns that one off.',
+            header: 'Feel per action',
+            info:
+                'Give each action its own pattern so you can tell them '
+                'apart without looking. Each choice plays a sample; None '
+                'turns that one off.',
             children: [
-              for (final (k, label, options, _) in HapticsGroup.rows)
+              for (final (k, label, about, _) in HapticsConfig.actions)
                 SettingsPickerTile<String>(
                   title: label,
-                  value: _levelsNow[k] ?? '',
-                  options: [for (final (v, t) in options) SettingsOption(v, t)],
-                  onChanged: (v) => _level(k, v),
+                  subtitle: about,
+                  sheetTitle: label,
+                  value: _choice[k] ?? '',
+                  options: [
+                    for (final (v, t, blurb) in HapticsGroup.options)
+                      SettingsOption(v, t, subtitle: blurb),
+                  ],
+                  onChanged: (v) => _pick(k, v),
                 ),
             ],
           ),

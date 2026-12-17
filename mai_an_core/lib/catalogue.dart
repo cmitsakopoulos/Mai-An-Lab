@@ -21,6 +21,8 @@ export 'src/copies.dart';
 export 'src/stream_cache.dart';
 export 'src/stream_activity.dart';
 export 'src/song_stream.dart';
+export 'src/graph_layout.dart';
+export 'src/graph_motion.dart';
 export 'src/network_graph.dart';
 export 'src/lyrics.dart';
 export 'src/formats.dart';

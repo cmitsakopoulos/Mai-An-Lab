@@ -26,6 +26,8 @@ import 'library_dialogs.dart';
 import 'playlist_actions.dart';
 import 'selection.dart';
 import 'track_menu.dart';
+import '../settings/friend_cards_ui.dart' show cardFriends, sendToFriend;
+import '../settings/friend_playlists_ui.dart' show addToShared, canAddShared;
 import 'track_query.dart';
 import 'track_row.dart';
 import '../ui/anchored_menu.dart';
@@ -703,7 +705,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ? 'No longer kept on this phone'
             : t.onPhone || mode == KeepMode.picked || mode == KeepMode.all
             ? 'Kept on this phone'
-            : 'Marked. Choose What I mark under Companion & Sync, How your '
+            : 'Marked. Choose What I mark under Hub → Devices & Sync, How your '
                   'library works, for it to come on its own',
       );
       if (on) unawaited(sync.fillKeep());
@@ -775,6 +777,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
       kept: widget.sync?.keepHere.isKept(t.songUid) ?? false,
       keep: _keepAction(t),
       convert: _canConvert ? () => _convert([t]) : null,
+      sendToFriend: switch (widget.sync?.friends) {
+        final f? when cardFriends(f).isNotEmpty => () => sendToFriend(
+          context,
+          f,
+          path: t.path,
+          songUid: t.songUid,
+          what: '“${t.title}”',
+        ),
+        _ => null,
+      },
+      addToShared: switch (widget.sync?.friends) {
+        final f? when canAddShared(f) => () => addToShared(
+          context,
+          f,
+          path: t.path,
+          songUid: t.songUid,
+          what: '“${t.title}”',
+        ),
+        _ => null,
+      },
     );
   }
 

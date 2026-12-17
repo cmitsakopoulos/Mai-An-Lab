@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,8 +11,8 @@ import '../sync/friends_phone.dart';
 import '../sync/qr_scan_page.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
-import 'settings_kit.dart';
 import 'friend_invitation.dart';
+import 'settings_kit.dart';
 import 'settings_page.dart' show Dim, GroupBody;
 
 /// Settings → Friends (PLAN_FRIENDS F1): the same as the Companion's
@@ -81,12 +82,21 @@ class _FriendsGroupState extends State<FriendsGroup> {
   );
 
   Widget _build(BuildContext context, Map<String, Object?> s) {
+    if (s['starting'] == true) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(32),
+          child: Dim('Friends are starting…', size: 14),
+        ),
+      );
+    }
     if (s['available'] == false) {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(32),
           child: Dim(
-            "Friends needs a writable library, secure storage and the Friends link library.",
+            'Friends needs a writable library, secure storage and the Friends '
+            'link library.',
             size: 14,
           ),
         ),
@@ -124,7 +134,12 @@ class _FriendsGroupState extends State<FriendsGroup> {
         SettingsSection(
           header: 'Friends',
           info:
-              'An invitation exchanges signed household names and friend device lists. Friends do not gain access to your household, files or logins.',
+              'Friends see song names and what you choose to share: '
+              'playlists you pick, and only if you say so your whole song '
+              "list or what you're playing. Music never leaves your "
+              'household, and friends never learn your files, logins, '
+              'downloads or where your devices are.'
+              '${Platform.isIOS ? ' On iPhone, friend messages and live updates run while Mai An is open.' : ''}',
           footer: 'Friends see you as “$name”.',
           children: [
             for (final x in [...asks, ...waiting, ...friends]) _friendTile(x),
@@ -166,6 +181,7 @@ class _FriendsGroupState extends State<FriendsGroup> {
               ),
           ],
         ),
+        _notices(s),
         SettingsSection(
           header: 'Privacy',
           children: [
@@ -193,6 +209,42 @@ class _FriendsGroupState extends State<FriendsGroup> {
     );
   }
 
+  /// Which friend notices this household gets (Together, T5); shared
+  /// with the Companion. Muting one friend is in their chat's ⋯ menu.
+  Widget _notices(Map<String, Object?> s) {
+    final n = (s['notify'] as Map?) ?? const <Object?, Object?>{};
+    final off = (n['off'] as List?) ?? const [];
+    final muted = ((n['muted'] as List?) ?? const []).length;
+    return SettingsSection(
+      header: 'Notifications',
+      footer: [
+        'For the whole household.',
+        switch (muted) {
+          0 => 'To mute one friend, use ⋯ in their chat.',
+          1 => '1 friend is muted (⋯ in their chat).',
+          _ => '$muted friends are muted (⋯ in their chat).',
+        },
+      ].join(' '),
+      children: [
+        for (final (kind, icon, title) in const [
+          ('message', Icons.chat_bubble_outline_rounded, 'Messages'),
+          ('song', Icons.music_note_rounded, 'Songs sent to you'),
+          ('listen', Icons.headphones_rounded, 'Friends starting to play'),
+          ('playlist', Icons.queue_music_rounded, 'Shared playlists'),
+          ('request', Icons.person_add_alt_rounded, 'Friend requests'),
+        ])
+          SettingsTile.toggle(
+            leading: SettingsIcon(icon),
+            title: title,
+            value: !off.contains(kind),
+            onChanged: _busy
+                ? null
+                : (on) => _act('notify/kind', {'kind': kind, 'on': on}),
+          ),
+      ],
+    );
+  }
+
   Widget _nameForm(String? current) => SettingsSection(
     header: 'Name your household',
     footer:
@@ -203,7 +255,7 @@ class _FriendsGroupState extends State<FriendsGroup> {
         child: ModernTextField(
           fieldKey: const ValueKey('friends-name'),
           label: 'Household name',
-          hint: 'Choose a name to show friends',
+          hint: 'Like “The Smiths at No. 12”',
           controller: _name,
           error: _nameError,
         ),
@@ -290,6 +342,7 @@ class _FriendsGroupState extends State<FriendsGroup> {
           : 'only playlists you share',
       if (g['now_playing'] == true) "what you're playing",
       if (g['listen_along'] == true) 'listening along',
+      if (g['taste'] == true) 'your taste',
       if (g['cards'] == false) 'no song cards',
     ].join(' · ');
   }
@@ -307,6 +360,8 @@ class _FriendsGroupState extends State<FriendsGroup> {
           title: title,
           subtitle: 'Wants to be friends',
           child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
               FilledButton(
                 onPressed: _busy
@@ -318,7 +373,6 @@ class _FriendsGroupState extends State<FriendsGroup> {
                       },
                 child: const Text('Accept'),
               ),
-              const SizedBox(width: 8),
               TextButton(
                 onPressed: _busy
                     ? null
@@ -478,9 +532,9 @@ class _FriendSheetState extends State<_FriendSheet> {
   static const _grants = [
     (
       'cards',
-      'Send me song cards',
-      'A song they think you should hear: its name and artist, never the '
-          'file.',
+      'Send me songs and presets',
+      'A song they think you should hear, its name and artist, never the '
+          'file; or an EQ or Punch preset of theirs.',
     ),
     (
       'library',
@@ -497,6 +551,12 @@ class _FriendSheetState extends State<_FriendSheet> {
       'listen_along',
       'Listen along',
       'They play the same song on their own copy, in step with you.',
+    ),
+    (
+      'taste',
+      'See my taste',
+      'Your top artists and most played songs of the last year, as names '
+          'and counts, so you can see how your tastes match.',
     ),
   ];
 
@@ -545,7 +605,9 @@ class _FriendSheetState extends State<_FriendSheet> {
               SettingsSection(
                 header: 'What ${x['name']} can do',
                 footer:
-                    'Household permissions also apply on other devices. Your files and logins stay private.',
+                    'They see ${_FriendsGroupState.canSee(x)}. Never shared: '
+                    'your files, logins, downloads, or where your devices '
+                    'are.',
                 children: [
                   for (final (k, t, sub) in _grants)
                     SettingsTile.toggle(

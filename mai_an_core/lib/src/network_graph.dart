@@ -264,7 +264,7 @@ class NetworkGraph {
     required this.edges,
   });
 
-  static const version = 2;
+  static const version = 3;
 
   final String here;
   final List<GraphNode> nodes;

@@ -74,8 +74,9 @@ show_top_genres = 0
       AppTab.fromStartupPage(const AppConfig().startupPage),
       AppTab.library,
     );
-    expect(AppTab.fromStartupPage('Jarvis'), AppTab.jarvis);
-    expect(AppTab.fromStartupPage('Jarvis', showJarvis: false), AppTab.library);
+    // 5.3: a saved Jarvis start page opens Together.
+    expect(AppTab.fromStartupPage('Jarvis'), AppTab.together);
+    expect(AppTab.fromStartupPage('Together'), AppTab.together);
     expect(AppTab.fromStartupPage('Settings'), AppTab.library);
   });
 

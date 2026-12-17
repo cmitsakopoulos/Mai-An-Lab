@@ -248,14 +248,14 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
 
   void _onCurve(int i, double gain) {
     final rounded = pyRound1(gain);
-    if (rounded != pyRound1(_gains[i])) d.haptics.trigger('light');
+    if (rounded != pyRound1(_gains[i])) d.haptics.trigger('eq_drag');
     // The curve stores what the finger says; the player gets one decimal.
     _bandMoved(i, gain, rounded);
   }
 
   void _onSlider(int i, double v) {
     final val = pyRound1(v);
-    if (_gains[i] != val) d.haptics.trigger('light');
+    if (_gains[i] != val) d.haptics.trigger('eq_drag');
     _bandMoved(i, val, val);
   }
 
@@ -271,7 +271,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
       setState(() {}); // rewrite the field
       return;
     }
-    d.haptics.trigger('light');
+    d.haptics.trigger('eq_drag');
     _bandMoved(i, val, val);
     unawaited(_write({'active_preset': 'Custom'}));
     unawaited(_saveGainsAs('Custom'));

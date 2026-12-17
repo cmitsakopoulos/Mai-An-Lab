@@ -8,6 +8,7 @@ import {
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmAction, hasOpenOverlay} from '/js/components.js';
 import {openSong} from '/js/song.js';
+import {sendToFriend} from '/js/friends.js';
 import {mountLyrics, showLyrics, tickLyrics} from '/js/lyrics.js';
 import {
   MAC_OPS, macNow, macQueue, macCmd, macPlay, macEnqueue, macTakeOver, macActive,
@@ -142,6 +143,7 @@ function miniMenu(b) {
   return [
     {label: 'Song details…', icon: 'info', disabled: !n.path, run: () => openSong(n.path)},
     {label: 'Add to a playlist…', icon: 'addpl', disabled: !n.path, run: () => app.addToPlaylist(b, [n.path], '“' + (n.title || 'It') + '”')},
+    n.path && app.S?.friends?.can_send ? {label: 'Send to a friend…', icon: 'send', run: () => sendToFriend(n.path, '“' + (n.title || 'It') + '”', npPos())} : null,
     phonePath ? {label: 'Edit tags…', icon: 'file', disabled: !rpcCan(app.S, 'meta.apply'), run: () => app.openTrackTagEditor([n.path])} : null,
     !mac && rpcCan(app.S, 'dsp.state') ? {label: 'Sound: EQ and Punch…', icon: 'sliders', run: () => go('audio')} : null,
     '-',

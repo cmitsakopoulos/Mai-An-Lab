@@ -265,25 +265,34 @@ void main() {
     expect(uiCss, contains('@keyframes lib-tile-in'));
   });
 
-  test('Network delegates device health and maintenance to nodes with 3 tabs', () {
+  test('The Network page folded in (5.3): household + inspector on the Hub, Transfers/Updates/Diagnostics in Tools', () {
     final devJs = uiModules['/js/pages/devices.js']!;
     final phoneJs = uiModules['/js/pages/phone.js']!;
     final ngJs = uiModules['/js/netgraph.js']!;
-    expect(uiHtml, contains('id="netWorkspace"'));
-    expect(uiHtml, contains('id="nodeInspector"'));
-    expect(uiHtml, contains('id="netDock"'));
+    final hubStart = uiHtml.indexOf('<section class="page" data-page="hub"');
+    final hubHtml = uiHtml.substring(hubStart, uiHtml.indexOf('</section>\n', hubStart));
+    expect(hubHtml, contains('id="netWorkspace"'));
+    expect(hubHtml, contains('id="nodeInspector"'));
+    expect(hubHtml, contains('id="netDock"'));
+    expect(hubHtml, contains('id="sec-attention"'));
+    expect(uiHtml, isNot(contains('data-page="devices"')));
+    expect(uiHtml, isNot(contains('href="#devices"')));
+    expect(uiHtml, isNot(contains('id="devTabs"')));
     expect(uiHtml, isNot(contains('id="devCards"')));
     expect(uiHtml, isNot(contains('id="cacheList"')));
-    final tabStart = uiHtml.indexOf('id="devTabs"');
-    final tabEnd = uiHtml.indexOf('</div>', tabStart);
-    final tabHtml = uiHtml.substring(tabStart, tabEnd);
-    expect(tabHtml, contains('data-tab="transfers"'));
-    expect(tabHtml, contains('data-tab="updates"'));
-    expect(tabHtml, contains('data-tab="diagnostics"'));
-    expect(tabHtml, isNot(contains('data-tab="health"')));
-    expect(tabHtml, isNot(contains('data-tab="care"')));
-    expect(tabHtml, isNot(contains('data-tab="reports"')));
-    expect(tabHtml, isNot(contains('data-tab="activity"')));
+    final toolsStart = uiHtml.indexOf('<section class="page" data-page="tools"');
+    final toolsHtml = uiHtml.substring(toolsStart, uiHtml.indexOf('<!-- ── Audio', toolsStart));
+    final tabStart = toolsHtml.indexOf('id="toolsTabs"');
+    final tabHtml = toolsHtml.substring(tabStart, toolsHtml.indexOf('</div>', tabStart));
+    for (final t in ['transfers', 'updates', 'diagnostics']) {
+      expect(tabHtml, contains('data-tv="$t"'));
+      expect(toolsHtml, contains('class="dev-panel" data-tab="$t"'));
+    }
+    expect(tabHtml, isNot(contains('data-tv="health"')));
+    expect(tabHtml, isNot(contains('data-tv="care"')));
+    final appJs = uiModules['/js/app.js']!;
+    expect(appJs, isNot(contains('renderDevices')));
+    expect(appJs, contains("if (first === 'devices' || first === 'network')"));
     expect(devJs, contains('renderInspector'));
     expect(devJs, contains('netSigOf'));
     expect(phoneJs, contains('chartsDrawnSig'));

@@ -7,6 +7,8 @@ import 'package:mai_an_core/catalogue.dart'
     show SongCopy, SongLyrics, FileFacts, hasLosslessCopyElsewhere;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:mai_an_core/download_history.dart';
+import 'package:mai_an_core/party.dart' as party;
+import 'package:mai_an_core/party.dart' show PartySong;
 import 'package:mai_an_core/download_jobs.dart' as remote;
 import 'package:mai_an_core/search_result.dart' show SearchResult;
 
@@ -370,6 +372,30 @@ class LibraryRepository {
     String? sha,
   ) => _db.run((db) => keepJoinJob(db, path, uid, copy, size, sha));
 
+  /// Songs with a file on this phone matching [words], for party guests
+  /// (PLAN_FRIENDS F5).
+  Future<List<PartySong>> partySearch(String words, int limit) => _db.run(
+    (db) => party.partySearch(
+      catalogueOf(db),
+      words,
+      limit: limit,
+      location: phoneLocation(db),
+    ),
+  );
+
+  /// Names of songs [uids], for party guests.
+  Future<Map<String, PartySong>> partySongs(List<String> uids) =>
+      _db.run((db) => party.partySongs(catalogueOf(db), uids));
+
+  /// The songs of this phone's files at [paths] (path → uid).
+  Future<Map<String, String>> songUidsAt(List<String> paths) => _db.run((db) {
+    final out = <String, String>{};
+    for (final p in paths) {
+      if (songUidAtJob(db, p) case final u?) out[p] = u;
+    }
+    return out;
+  });
+
   /// The song of this phone's file at [path] (its uid), or null.
   Future<String?> songUidAt(String path) =>
       _db.run((db) => songUidAtJob(db, path));
@@ -438,6 +464,25 @@ class LibraryRepository {
   }
 
   Future<List<Track>> allTracks() => _db.run(_selectAllTracks);
+
+  /// Song [uid] as a Library row: this phone's file of it, else a grey row,
+  /// else null (a friend's song card names it; PLAN_FRIENDS F2).
+  Future<Track?> trackOfSong(String uid) => _db.run((db) {
+    final r = db.select(
+      '''
+      SELECT t.id, t.path, t.title, t.duration, t.format, t.track_num,
+             t.added_date, t.album_id, al.artist_id, t.bitrate,
+             ar.name AS artist, al.title AS album
+      FROM files f JOIN songs s ON s.id = f.song_id
+      JOIN tracks t ON t.path = f.path
+      JOIN albums al ON t.album_id = al.id
+      JOIN artists ar ON al.artist_id = ar.id
+      WHERE s.uid = ? AND f.location_id = ? LIMIT 1
+    ''',
+      [uid, phoneLocation(db)],
+    );
+    return r.isEmpty ? greyTrackJob(db, uid) : trackFromRow(r.first);
+  });
 
   /// The songs this phone has no file of and another device holds (4.5),
   /// as grey rows (`Track.onPhone` false). See grey_songs.dart.

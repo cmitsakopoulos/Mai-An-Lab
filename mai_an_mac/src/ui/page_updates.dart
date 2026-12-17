@@ -174,8 +174,9 @@ function renderBuild(s) {
   const b = s.build, running = b.phase === 'running' || b.phase === 'publishing';
   $('buildProj').textContent = b.project ? (b.project.split('/').pop() + (b.version ? '  ·  version ' + b.version : '')) : 'No Flutter project chosen';
   $('buildPath').textContent = b.project || 'Choose the folder with the app\'s pubspec.yaml';
-  sw('optArm', b.arm64); sw('optBump', b.bump);
-  $('optArm').disabled = $('optBump').disabled = $('buildPick').disabled = running;
+  sw('optArm', b.arm64); sw('optBump', b.bump); sw('optRust', b.rust);
+  $('optArm').disabled = $('optBump').disabled = $('optRust').disabled = $('buildPick').disabled = running;
+  $('rustStale').textContent = b.rust_stale === true ? ' · changed, will rebuild' : '';
   $('buildRun').hidden = !running; $('buildBtns').hidden = running;
   $('buildGo').disabled = !b.project;
   $('buildHint').textContent = b.last_ms ? 'Usually takes about ' + clock(b.last_ms) : 'The first build can take a few minutes';
@@ -194,7 +195,7 @@ function renderBuild(s) {
 }
 
 function tickBuild() {
-  if (!app.S || document.hidden || document.body.dataset.page !== 'devices') return;
+  if (!app.S || document.hidden || document.body.dataset.page !== 'tools' || $('sec-updates').closest('[hidden]')) return;
   const b = app.S.build;
   if (b.phase !== 'running' && b.phase !== 'publishing') return;
   const t = Date.now() - b.started_at, bar = $('buildBar');
@@ -223,6 +224,7 @@ export function initUpdates() {
   $('buildPick').addEventListener('click', () => chooseInto('/api/build/project', 'The Mai An Flutter project (the folder with pubspec.yaml)', 'build'));
   $('optArm').addEventListener('change', e => post('/api/build/option', {name: 'arm64', on: e.target.checked}));
   $('optBump').addEventListener('change', e => post('/api/build/option', {name: 'bump', on: e.target.checked}));
+  $('optRust').addEventListener('change', e => post('/api/build/option', {name: 'rust', on: e.target.checked}));
   $('buildGo').addEventListener('click', async () => { $('buildGo').disabled = true; $('buildOut').open = false; await post('/api/build/start'); });
   $('buildCancel').addEventListener('click', () => post('/api/build/cancel'));
   $('apkDrop').addEventListener('click', () => chooseApk());

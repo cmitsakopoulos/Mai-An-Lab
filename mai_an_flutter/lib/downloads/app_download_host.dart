@@ -449,7 +449,7 @@ class AppDownloadHost implements DownloadHost {
   }
 
   @override
-  void downloadSucceeded() => haptics.trigger('vibrate');
+  void downloadSucceeded() => haptics.trigger('download_done');
 
   @override
   void quietScan() {

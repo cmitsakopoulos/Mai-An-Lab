@@ -35,21 +35,21 @@ export function renderTransfers(s) {
   const fileMenu = (path, name) => more([revealItem(() => post('/api/reveal', {path})), {label: 'Copy path', icon: 'list', run: () => copyText(path, 'Path copied')}], 'More for ' + name);
   if (histTab === 'received') list = s.received.map(r => item('in', 'down', r.name, [r.from, size(r.size), agoMs(r.at)].join(' · '), fileMenu(r.path, r.name)));
   if (histTab === 'backups') list = s.backups.map(b => item('', 'box', 'Library backup', [b.name, size(b.size), agoMs(b.at)].join(' · '), fileMenu(b.path, b.name)));
-  const none = {sent: ['Nothing sent yet', 'Tracks the phone confirms show here.'], received: ['Nothing received yet', 'On the phone, long-press a track → Send to the computer.'], backups: ['No backups', 'The phone uploads them from Companion & Sync → Send Backup to the computer.']}[histTab];
+  const none = {sent: ['Nothing sent yet', 'Tracks the phone confirms show here.'], received: ['Nothing received yet', 'On the phone, long-press a track → Send to the computer.'], backups: ['No backups', 'The phone uploads them from Hub → Devices & Sync → Send Backup to the computer.']}[histTab];
   fill('history', list.length ? el('div', {class: 'list'}, list) : empty(null, none[0], none[1]));
 }
 
 export async function handleFiles(files) {
   files = [...files].filter(f => f.size > 0);
   const apks = files.filter(f => /\.apk$/i.test(f.name)), audio = files.filter(f => AUDIO.test(f.name));
-  if (apks.length) app.showPage('devices/updates');
+  if (apks.length) app.showPage('tools/updates');
   for (const apk of apks.slice(0, 2)) {
     const r = await fetch('/api/update/upload?name=' + encodeURIComponent(apk.name), {method: 'POST', headers: H, body: apk});
     const j = await r.json().catch(() => ({}));
     notify(j.update ? offeredText(j.update) : (j.error || 'Could not read the APK'), {kind: j.update ? 'confirm' : 'problem'});
   }
   if (!audio.length) { if (!apks.length && files.length) notify('Not audio or an APK'); return; }
-  app.showPage('devices/transfers');
+  app.showPage('tools/transfers');
   const paths = [], drop = $('drop'), was = drop.innerHTML;
   try {
     for (let i = 0; i < audio.length; i++) {

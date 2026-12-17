@@ -42,7 +42,7 @@ Future<ConfigController> _config(String dir) => ConfigController.load(
 );
 
 /// Flet's `tab_map` index for the shell's tabs.
-const _tabIndex = {AppTab.jarvis: 0, AppTab.search: 1, AppTab.library: 2};
+const _tabIndex = {AppTab.together: 0, AppTab.search: 1, AppTab.library: 2};
 
 void main() {
   late Directory tmp;
@@ -53,9 +53,16 @@ void main() {
     expect([
       for (final (h, n) in kOnboardingAccents) [h, n],
     ], g['accents']);
-    expect([
-      for (final (k, l) in kOnboardingStartups) [k, l],
-    ], g['startups']);
+    // 5.3: the 'Jarvis' start page is labelled Together (Jarvis lives there).
+    expect(
+      [
+        for (final (k, l) in kOnboardingStartups) [k, l],
+      ],
+      [
+        for (final x in (g['startups'] as List).cast<List<Object?>>())
+          x[0] == 'Jarvis' ? ['Jarvis', 'Hub'] : x,
+      ],
+    );
   });
 
   for (final c in (g['cases']! as List).cast<Map<String, Object?>>()) {

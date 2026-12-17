@@ -132,16 +132,17 @@ void main() {
       () async {
         final f = make();
         await f.tick();
-        expect(f.state['available'], isNot(false));
-        expect(f.state['name'], isNull);
         expect(f.state['available'], isTrue);
+        expect(f.state['name'], isNull);
+        expect(f.state['can_sign'], isTrue);
         expect(await logins.key(), isNull);
         expect(prefs, isEmpty);
-        await f.act('name', {'name': '  Fixture '});
+
+        await f.act('name', {'name': '  The Mitsas '});
         final secret = prefs[PhoneFriends.secretPref] as String;
-        expect(f.state.toString().contains(secret), isFalse);
+        expect(f.state.toString(), isNot(contains(secret)));
         expect(await logins.key(), isNotNull);
-        expect(f.state['name'], 'Fixture');
+        expect(f.state['name'], 'The Mitsas');
         expect(f.state['identity'], isA<String>());
         expect(f.state['devices'], 1);
         expect(f.state['running'], isFalse, reason: 'no friends, no invite');
@@ -149,6 +150,67 @@ void main() {
         await expectLater(
           f.act('add', {'link': 'maian://friend?nonsense'}),
           throwsA(isA<FriendActionRefused>()),
+        );
+        // Song cards (F2): a path the library doesn't hold is refused.
+        await expectLater(
+          f.act('send', {
+            'path': '/nope.flac',
+            'to': ['x'],
+          }),
+          throwsA(
+            isA<FriendActionRefused>().having(
+              (e) => e.message,
+              'message',
+              contains('no longer in the library'),
+            ),
+          ),
+        );
+        expect((await f.act('inbox'))['inbox'], isEmpty);
+        expect(f.state.containsKey('inbox'), isFalse);
+        // Shared playlists (F3): empty lists; a missing path is refused.
+        final shared = await f.act('shared');
+        expect(shared['incoming'], isEmpty);
+        expect(shared['outgoing'], isEmpty);
+        expect(f.state['shared_new'], 0);
+        expect(f.state['can_add_shared'], isFalse);
+        await expectLater(
+          f.act('shared/edit', {
+            'key': 'nope',
+            'change': {'op': 'add', 'path': '/nope.flac'},
+          }),
+          throwsA(
+            isA<FriendActionRefused>().having(
+              (e) => e.message,
+              'message',
+              contains('no longer in the library'),
+            ),
+          ),
+        );
+        await expectLater(
+          f.act('share/get', {'playlist': 999999}),
+          throwsA(isA<FriendActionRefused>()),
+        );
+        // Now playing and listening along (F4): nothing to report to
+        // without friends; refusals in words.
+        expect(f.state['listen_on'], isFalse);
+        expect(f.state['now'], isEmpty);
+        expect((f.state['listen']! as Map)['following'], isNull);
+        var reported = 0;
+        f.playerNow = () {
+          reported++;
+          return (path: '', songUid: null, posMs: 0, playing: false);
+        };
+        await f.report();
+        expect(reported, 0, reason: 'listen_on is off');
+        await expectLater(
+          f.act('listen/join', {'friend': 'nobody'}),
+          throwsA(
+            isA<FriendActionRefused>().having(
+              (e) => e.message,
+              'message',
+              'Not a friend',
+            ),
+          ),
         );
         // The same friend key after a restart.
         final again = make();

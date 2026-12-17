@@ -271,6 +271,7 @@ class RecordingBridge implements NotificationBridge {
     String icon = '',
     String channel = '',
     int timeoutMs = 0,
+    String? replyTo,
   }) async =>
       calls.add({'alert': key, 'title': title, 'navigate_to': navigateTo});
   @override

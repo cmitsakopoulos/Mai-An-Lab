@@ -49,6 +49,7 @@ class _FakeNotificationBridge implements NotificationBridge {
     String icon = '',
     String channel = '',
     int timeoutMs = 0,
+    String? replyTo,
   }) async {}
 
   @override

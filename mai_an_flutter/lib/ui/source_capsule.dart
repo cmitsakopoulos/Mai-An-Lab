@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:mai_an_core/download_jobs.dart' as remote;
 
 import '../downloads/download_queue.dart';
@@ -126,8 +125,8 @@ class _SourceCapsuleState extends State<SourceCapsule> {
         (!context.isIPhone || saved > _prevSaved)) {
       _doneTimer?.cancel();
       if (mounted) {
+        // The finish is felt via Haptics 'download_done' (download queue).
         setState(() => _justDone = true);
-        unawaited(HapticFeedback.lightImpact());
       }
       _doneTimer = Timer(const Duration(seconds: 3), () {
         if (mounted) setState(() => _justDone = false);

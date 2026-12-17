@@ -70,6 +70,15 @@ class DownloadCredentials {
     _keyRead = true;
   }
 
+  /// The household key, made now when this computer has none (Friends
+  /// needs one to seal the household's identity). Meeting a device with an
+  /// older key later keeps that one and re-seals ([onReseal]).
+  HouseholdKey ensureKey() => _keyOrNew();
+
+  /// Told when [meet] gives up this computer's key for an older one, so
+  /// other sealed cells (the friend identity) follow.
+  void Function(HouseholdKey from, HouseholdKey to)? onReseal;
+
   HouseholdKey _keyOrNew() {
     final k = key;
     if (k != null) return k;
@@ -174,6 +183,7 @@ class DownloadCredentials {
     final kept = HouseholdKey.keep(mine, theirs);
     if (kept.id != mine.id) {
       _logins?.reseal(mine, kept);
+      onReseal?.call(mine, kept);
       _keep(kept);
     }
     return kept;

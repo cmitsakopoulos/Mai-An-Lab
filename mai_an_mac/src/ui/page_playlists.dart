@@ -8,10 +8,12 @@ import {
 } from '/js/core.js';
 import {confirmAction, openSheet} from '/js/components.js';
 import {mosaic} from '/js/covers.js';
+import {sharePlaylist} from '/js/friends.js';
 
-let plSel = null, plData = null, plKey = '', plFilter = '', plSearch = '', plResults = [], plDrag = null;
+let plSel = null, plData = null, plKey = '', plSearch = '', plResults = [], plDrag = null;
 let plPicked = new Set(), plAnchor = null, plUndo = null, plSub = '';
 let plMode = 'grid', plTileQ = '', plTileSort = 'name', plGridSig = '';
+let plAddMode = '', plAddCount = 10, plFromGrid = false;
 
 const PL_SORTS = [
   {v: 'name', label: 'Name (A–Z)'},
@@ -86,6 +88,7 @@ export function renderPlaylists(s, targetId) {
   // `#library/playlists` explicitly opens the tiled playlist grid.
   if (targetId === '') {
     plMode = 'grid';
+    plFromGrid = false;
   } else if (sub && sub !== plSub && L.playlists.some(p => String(p.id) === sub)) {
     plSel = sub; plKey = ''; plPicked.clear(); plMode = 'detail';
   }
@@ -106,10 +109,6 @@ export function renderPlaylists(s, targetId) {
   if ($('plBackGrid')) $('plBackGrid').hidden = false;
   $('plMain').hidden = false;
   if (plSel == null && L.playlists.length) plSel = L.playlists[0].id;
-  const q = plFilter.toLowerCase();
-  fill('plRows', L.playlists.filter(p => !q || String(p.name).toLowerCase().includes(q)).map(p => el('div', {class: 'pl-row' + (String(p.id) === String(plSel) ? ' on' : '') + (p.deleting ? ' deleting' : ''), onclick: () => { plSel = p.id; plKey = ''; plPicked.clear(); plAnchor = null; plUndo = null; app.render(app.S); }},
-    mosaic(p.art || [], {color: p.color || '#FF9F0A', size: 34, cls: 'pl-mini', glyph: p.smart ? 'spark' : 'note'}), el('div', {class: 't'}, el('b', {}, p.name), el('small', {}, (p.smart ? (SMART[p.smart.kind] || 'Smart') + ' · ' : '') + p.count + ' track' + (p.count === 1 ? '' : 's') + (p.seconds ? ' · ' + dur(p.seconds) : ''))),
-    p.waiting ? badge(p.new ? 'New' : 'Edited', 'acc') : null)));
   if (!L.playlists.length) { fill('plDetail', empty('list', 'No playlists on the phone', 'Make one here and it appears on the phone.')); return; }
   const key = plSel + '|' + L.rev + '|' + L.at + '|' + L.pending + '|' + L.playlists.length;
   if (key !== plKey && !plDrag) {
@@ -148,11 +147,11 @@ function drawPlaylistGrid(L) {
   }
   const canPlay = app.canDo('play_paths');
   grid.replaceChildren(...list.map((p, idx) => {
+    // A history step, so the browser's or the mouse's Back returns here.
     const open = () => {
-      plSel = p.id; plKey = ''; plPicked.clear(); plAnchor = null; plUndo = null; plMode = 'detail';
-      app.sub = 'playlists/' + p.id;
-      history.replaceState(null, '', '#library/playlists/' + p.id);
-      if (app.S) renderPlaylists(app.S, String(p.id));
+      plSel = p.id; plKey = ''; plPicked.clear(); plAnchor = null; plUndo = null;
+      plFromGrid = true;
+      go('library/playlists/' + p.id);
     };
     const play = async e => {
       e.stopPropagation();
@@ -206,30 +205,20 @@ function drawPlaylist() {
   const tracks = p.tracks || [];
   const head = el('div', {class: 'pl-head'}, cover, el('div', {class: 'grow'}, name,
     el('div', {class: 'small mute'}, tracks.length + ' track' + (tracks.length === 1 ? '' : 's') + (p.seconds ? ' · ' + dur(p.seconds) : '') + (p.created ? ' · made ' + day(p.created * 1000) : '')),
-    sm ? el('div', {class: 'small', style: 'margin-top:4px;display:flex;gap:6px;align-items:center'}, icon('spark'), smartLine(sm)) : null,
+    sm ? el('div', {class: 'pl-rule small'}, icon('spark'), el('span', {}, smartLine(sm))) : null,
     p.missing ? el('div', {class: 'tiny mute'}, p.missing + ' song' + (p.missing === 1 ? ' is' : 's are') + ' no longer in the phone\'s library') : null,
     el('div', {class: 'btns', style: 'margin-top:6px'}, p.new ? badge('Waiting for the phone to create it', 'acc') : null, p.deleting ? badge('Being deleted', 'bad') : null, p.waiting && p.waiting.length && !p.new && !p.deleting ? badge(p.waiting.length + ' edit' + (p.waiting.length === 1 ? '' : 's') + ' waiting', 'acc') : null)),
     el('div', {class: 'btns'}, p.waiting && p.waiting.length ? btn('Undo edits', () => undoEdits(p), 'ghost', 'undo') : null,
       app.canDo('play_paths') && tracks.some(t => !t.missing) ? btn('Play', () => app.playPaths(tracks.filter(t => !t.missing).map(t => t.p), 0, '“' + p.name + '”'), 'primary', 'play') : null,
       app.canDo('play_paths') && tracks.some(t => !t.missing) ? btn('Shuffle', () => { const ps = tracks.filter(t => !t.missing).map(t => t.p); for (let i = ps.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ps[i], ps[j]] = [ps[j], ps[i]]; } app.playPaths(ps, 0, '“' + p.name + '” shuffled'); }, 'ghost', 'shuffle') : null,
-      sm && !ro && sm.kind === 'walk' ? btn('Extend', () => op({op: 'extend', playlist: p.id, count: 10}, 'Walking 10 songs further'), 'ghost', 'arrow') : null,
+      sm && !ro ? btn(sm.kind === 'walk' ? 'Walk' : 'Rule', e => openMenu(e.currentTarget, ruleItems(p, e.currentTarget)), 'ghost', 'spark') : null,
       more(b => [...app.queueItems(tracks.filter(t => !t.missing).map(t => t.p), 'the playlist'),
         fixed || tracks.length < 2 ? null : {label: 'Sort by…', icon: 'sort', run: () => openMenu(b, sortItems(p))},
-        sm && !ro ? (isLive(sm)
-          ? {label: 'Refresh now', icon: 'refresh', run: () => op({op: 'refresh', playlist: p.id}, 'Refreshing')}
-          : {label: 'Rebuild the walk', icon: 'refresh', run: async () => {
-              const ok = await confirmAction('playlist.rebuild_walk', {
-                vars: {seed: sm.seed_label || 'the seed'},
-                fallback: {title: 'Rebuild walk playlist?', message: 'Walk again from ' + (sm.seed_label || 'the seed') + '? Songs you added, removed or moved are replaced.', confirm: 'Rebuild', cancel: 'Cancel'},
-              });
-              if (ok) op({op: 'refresh', playlist: p.id}, 'Rebuilding');
-            }}) : null,
-        sm && !ro ? {label: 'Size: ' + (sm.size || 25) + ' songs…', icon: 'list', run: () => openMenu(b, sizeItems(p))} : null,
-        sm && !ro ? {label: 'Make it a plain playlist', icon: 'list', run: () => op({op: 'plain', playlist: p.id}, 'Now a plain playlist')} : null,
-        sm ? '-' : null,
+        '-',
         {label: 'Duplicate', icon: 'copy', disabled: ro, run: () => op({op: 'duplicate', playlist: p.id}, 'Duplicating')},
         {label: 'Copy into a new playlist…', icon: 'addpl', disabled: !tracks.length, run: () => newPlaylistPop(b, tracks.filter(t => !t.missing).map(t => t.p))},
         {label: 'Export as M3U', icon: 'file', disabled: !tracks.some(t => !t.missing), run: () => exportM3u(p)},
+        !ro && app.S?.friends?.can_send ? {label: 'Share with friends…', icon: 'send', run: () => sharePlaylist(p.id, p.name)} : null,
         p.missing && !ro ? {label: 'Remove ' + p.missing + ' missing song' + (p.missing === 1 ? '' : 's'), icon: 'x', run: () => op({op: 'remove_missing', playlist: p.id}, 'Removing missing songs')} : null, '-',
         ro ? null : {label: 'Delete playlist…', icon: 'trash', danger: true, run: async () => {
           const ok = await confirmAction('playlist.delete', {
@@ -366,10 +355,65 @@ function drawPlaylist() {
       })),
       el('th', {}, '#'), el('th', {}, 'Title'), el('th', {}, 'Album'), el('th', {}, ''), el('th', {style: 'text-align:right'}, 'Time'), el('th', {}))), tb);
   }
-  fill('plDetail', head, undoBar, bulkBar, body, fixed ? null : addBox(p));
+  fill('plDetail', head, undoBar, bulkBar, body, fixed ? null : addMore(p));
 }
 
-function addBox(p) {
+function ruleItems(p, b) {
+  const sm = p.smart;
+  return [
+    isLive(sm)
+      ? {label: 'Refresh now', icon: 'refresh', run: () => op({op: 'refresh', playlist: p.id}, 'Refreshing')}
+      : {label: 'Rebuild the walk…', icon: 'refresh', run: async () => {
+          const ok = await confirmAction('playlist.rebuild_walk', {
+            vars: {seed: sm.seed_label || 'the seed'},
+            fallback: {title: 'Rebuild walk playlist?', message: 'Walk again from ' + (sm.seed_label || 'the seed') + '? Songs you added, removed or moved are replaced.', confirm: 'Rebuild', cancel: 'Cancel'},
+          });
+          if (ok) op({op: 'refresh', playlist: p.id}, 'Rebuilding');
+        }},
+    {label: 'Size: ' + (sm.size || 25) + ' songs…', icon: 'list', run: () => openMenu(b, sizeItems(p))},
+    '-',
+    {label: 'Make it a plain playlist', icon: 'list', run: () => op({op: 'plain', playlist: p.id}, 'Now a plain playlist')},
+  ];
+}
+
+/// The one place to grow a playlist: search the library, carry the walk on,
+/// or walk on from the song that is last now.
+function addMore(p) {
+  const sm = p.smart;
+  const tracks = p.tracks || [];
+  const last = [...tracks].reverse().find(t => !t.missing);
+  const modes = [
+    {v: 'search', label: 'Search', icon: 'search'},
+    sm && sm.kind === 'walk' && tracks.length ? {v: 'extend', label: 'Continue the walk', icon: 'arrow'} : null,
+    last ? {v: 'last', label: 'Walk from the last song', icon: 'spark'} : null,
+  ].filter(Boolean);
+  if (!modes.some(m => m.v === plAddMode)) plAddMode = modes.length > 1 && sm && sm.kind === 'walk' ? 'extend' : 'search';
+  const body = el('div', {class: 'add-body'});
+  const seg = el('div', {class: 'seg add-seg', role: 'tablist'}, modes.map(m => el('button', {
+    type: 'button', role: 'tab', class: m.v === plAddMode ? 'on' : '', 'aria-selected': m.v === plAddMode ? 'true' : 'false',
+    onclick: () => { plAddMode = m.v; drawPlaylist(); },
+  }, icon(m.icon), m.label)));
+  if (plAddMode === 'search') body.append(searchBox(p));
+  else {
+    const extend = plAddMode === 'extend';
+    const words = extend
+      ? el('div', {class: 'small mute'}, 'Picks up where the walk from ', el('b', {}, sm.seed_label || 'its seed'), ' stopped. No song already here comes back.')
+      : el('div', {class: 'small mute'}, 'A fresh walk from ', el('b', {}, (last.t || last.p.split('/').pop()) + (last.a ? ' · ' + last.a : '')), ', the last song now. To steer it, add a song by Search first, then walk from it.');
+    const counts = el('div', {class: 'seg'}, [5, 10, 25].map(n => el('button', {
+      type: 'button', class: n === plAddCount ? 'on' : '',
+      onclick: () => { plAddCount = n; drawPlaylist(); },
+    }, String(n))));
+    const run = btn('Add ' + plAddCount + ' songs', () => op(
+      extend ? {op: 'extend', playlist: p.id, count: plAddCount} : {op: 'extend', playlist: p.id, count: plAddCount, from: last.p},
+      extend ? 'Walking ' + plAddCount + ' songs further' : 'Walking ' + plAddCount + ' songs on from “' + (last.t || 'the last song') + '”'), 'primary', extend ? 'arrow' : 'spark');
+    body.append(words, el('div', {class: 'row', style: 'gap:10px;margin-top:10px;align-items:center'}, counts, run));
+  }
+  return el('div', {class: 'add'},
+    el('div', {class: 'row between', style: 'gap:12px;margin-bottom:10px;flex-wrap:wrap'}, el('div', {class: 'small strong'}, 'Add more'), modes.length > 1 ? seg : null),
+    body);
+}
+
+function searchBox(p) {
   const have = new Set((p.tracks || []).map(t => t.p));
   const input = el('input', {type: 'search', placeholder: 'Find tracks in the phone\'s library to add', value: plSearch});
   const res = el('div', {class: 'results'});
@@ -385,7 +429,7 @@ function addBox(p) {
   input.addEventListener('input', () => { plSearch = input.value; clearTimeout(tm); tm = setTimeout(async () => { plResults = plSearch.trim() ? (await get('/api/library/search?q=' + encodeURIComponent(plSearch))).tracks : []; draw(); }, 180); });
   draw();
   setTimeout(() => { if (plSearch && document.activeElement === document.body) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); } }, 0);
-  return el('div', {class: 'add'}, el('div', {class: 'small strong', style: 'margin-bottom:8px'}, 'Add tracks'), input, res);
+  return el('div', {}, input, res);
 }
 
 export async function op(body, done) {
@@ -407,107 +451,121 @@ function smartLine(sm) {
   return (SMART[sm.kind] || 'Smart') + ' · ' + (sm.size || 25) + ' songs · updates itself';
 }
 
+const SMART_ICON = {walk: 'spark', mostPlayed: 'repeat', recentlyAdded: 'plus', recentlyPlayed: 'clock', neverPlayed: 'note', genre: 'disc'};
+
+/// New smart playlist, one step at a time: what fills it, where it starts
+/// (a walk's song or a genre; the others skip this), then the details.
 export function smartPop(anchor, seed) {
   closeMenu();
-  let kind = 'walk', size = 25, seedPath = seed ? seed.p : null, named = false, color = SWATCHES[3];
-  const kindSel = el('select', {'aria-label': 'Fill it with', style: 'width:100%'}, Object.entries(SMART).map(([k, v]) => el('option', {value: k}, v)));
-  const sizeSel = el('select', {'aria-label': 'Songs', style: 'width:100%'}, [10, 25, 50, 100].map(n => el('option', {value: String(n), selected: n === 25 ? '' : null}, n + ' songs')));
-  const blurb = el('div', {class: 'small mute'});
-  const seedBox = el('div', {class: 'stack'});
-  const seedLabel = el('div', {class: 'small strong'});
-  const seedFind = el('input', {type: 'search', placeholder: 'Find the seed song…', 'aria-label': 'Seed song'});
-  const seedRes = el('div', {class: 'results', style: 'max-height:200px;overflow:auto'});
-  const focused = el('input', {type: 'checkbox'});
-  const genreWrap = el('div', {class: 'tag-field'});
-  const genre = el('input', {type: 'text', placeholder: 'Filter or type a genre…', 'aria-label': 'Genre'});
-  const genreChips = el('div', {class: 'chips', style: 'max-height:140px;overflow:auto;margin-top:6px'});
-  let allGenres = [];
-  const drawGenreChips = () => {
-    const q = genre.value.trim().toLowerCase();
-    const hits = allGenres.filter(g => !q || g.name.toLowerCase().includes(q)).slice(0, 30);
-    genreChips.replaceChildren(...hits.map(g => el('button', {
-      type: 'button',
-      class: 'pill' + (genre.value.trim().toLowerCase() === g.name.toLowerCase() ? ' on' : ''),
-      onclick: () => { genre.value = g.name; suggest(); drawGenreChips(); },
-    }, g.name + ' (' + g.count + ')')));
-  };
-  get('/api/library/groups?by=genre').then(r => {
-    allGenres = (r && r.groups) || [];
-    drawGenreChips();
-  }).catch(() => {});
-  genreWrap.append(el('label', {class: 'small strong'}, 'Genre'), genre, genreChips);
+  let kind = seed ? 'walk' : null, size = 25, named = false, color = SWATCHES[3], focused = false;
+  let seedPath = seed ? seed.p : null;
+  let seedTitle = seed ? (seed.t || seed.p.split('/').pop()) + (seed.a ? ' · ' + seed.a : '') : '';
+  let genre = '', allGenres = null;
+  let step = seed ? 3 : 1;
   const name = el('input', {type: 'text', placeholder: 'Playlist name', maxlength: '200', 'aria-label': 'Playlist name'});
-  const sws = el('div', {class: 'sws'}, SWATCHES.map(c => el('button', {
-    type: 'button',
-    class: c === color ? 'on' : '',
-    title: c,
-    'aria-label': 'Colour ' + c,
-    style: '--c:' + c,
-    onclick: e => { color = c; for (const x of sws.children) x.classList.toggle('on', x === e.currentTarget); },
-  })));
-  let seedTitle = seed ? (seed.t || seed.p.split('/').pop()) : '';
+  name.addEventListener('input', () => { named = true; });
+  name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); create(); } });
   const suggest = () => {
     if (named) return;
-    name.value = kind === 'walk' ? (seedTitle ? 'Walk from ' + seedTitle : '') : kind === 'genre' ? genre.value.trim() : SMART[kind];
+    name.value = kind === 'walk' ? (seedTitle ? 'Walk from ' + seedTitle.split(' · ')[0] : '') : kind === 'genre' ? genre : SMART[kind] || '';
   };
-  const draw = () => {
-    blurb.textContent = SMART_BLURB[kind];
-    seedBox.hidden = kind !== 'walk';
-    genreWrap.hidden = kind !== 'genre';
-    seedLabel.textContent = seedPath ? 'Starts from: ' + seedTitle : 'Choose the song it starts from';
+  const needsSource = () => kind === 'walk' || kind === 'genre';
+  const ready = () => kind && (kind !== 'walk' || seedPath) && (kind !== 'genre' || genre);
+
+  const stepKind = () => el('div', {class: 'wiz-kinds'}, Object.keys(SMART).map(k => el('button', {
+    type: 'button', class: 'wiz-kind' + (k === kind ? ' on' : ''),
+    onclick: () => { kind = k; suggest(); step = needsSource() ? 2 : 3; draw(); },
+  }, el('span', {class: 'wiz-ico'}, icon(SMART_ICON[k] || 'spark')),
+    el('span', {class: 'grow'}, el('b', {}, SMART[k]), el('small', {}, SMART_BLURB[k])))));
+
+  const pickSeed = (p, label) => { seedPath = p; seedTitle = label; suggest(); step = 3; draw(); };
+  const songBtn = (t, tag) => el('button', {type: 'button', class: 'mi', onclick: () => pickSeed(t.p, (t.t || t.p.split('/').pop()) + (t.a ? ' · ' + t.a : ''))},
+    icon(tag ? 'play' : 'note'), el('span', {class: 'grow ell'}, (t.t || t.p.split('/').pop()) + (t.a ? ' · ' + t.a : '')), tag ? el('span', {class: 'tiny mute'}, tag) : null);
+
+  const stepSeed = () => {
+    const find = el('input', {type: 'search', placeholder: 'Find the song it starts from…', 'aria-label': 'Seed song'});
+    const res = el('div', {class: 'results', style: 'max-height:260px'});
+    const np = app.NP && app.NP.path ? {p: app.NP.path, t: app.NP.title, a: app.NP.artist} : null;
+    if (np) res.append(songBtn(np, 'Playing now'));
+    let tm;
+    find.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(async () => {
+      const q = find.value.trim();
+      const r = q ? (await get('/api/library/search?q=' + encodeURIComponent(q))).tracks : [];
+      res.replaceChildren(...(q ? [] : np ? [songBtn(np, 'Playing now')] : []), ...r.slice(0, 30).map(t => songBtn(t)),
+        ...(q && !r.length ? [el('div', {class: 'small mute', style: 'padding:8px 4px'}, 'No songs match.')] : []));
+    }, 180); });
+    setTimeout(() => find.focus(), 30);
+    return [el('div', {class: 'small mute'}, 'The walk starts here and flows on, song by song, to what sounds closest.'),
+      seedPath ? el('div', {class: 'small'}, 'Starts from: ', el('b', {}, seedTitle)) : null, find, res];
   };
-  let tm;
-  seedFind.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(async () => {
-    const q = seedFind.value.trim();
-    const r = q ? (await get('/api/library/search?q=' + encodeURIComponent(q))).tracks : [];
-    seedRes.replaceChildren(...r.slice(0, 30).map(t => el('button', {type: 'button', class: 'mi', onclick: () => { seedPath = t.p; seedTitle = t.t || t.p.split('/').pop(); seedRes.replaceChildren(); seedFind.value = ''; suggest(); draw(); }},
-      icon('note'), el('span', {class: 'grow ell'}, (t.t || t.p.split('/').pop()) + (t.a ? ' · ' + t.a : '')))));
-  }, 180); });
-  kindSel.addEventListener('change', () => { kind = kindSel.value; suggest(); draw(); });
-  sizeSel.addEventListener('change', () => { size = +sizeSel.value; });
-  genre.addEventListener('input', () => { suggest(); drawGenreChips(); });
-  name.addEventListener('input', () => { named = true; });
-  seedBox.append(
-    seedLabel,
-    seedFind,
-    seedRes,
-    el('label', {class: 'small row', style: 'gap:8px;cursor:pointer'}, focused, 'Stay in its genre (focused walk)'),
-  );
-  let sheet = null;
+
+  const stepGenre = () => {
+    const filter = el('input', {type: 'search', placeholder: 'Filter genres…', 'aria-label': 'Genre'});
+    const chips = el('div', {class: 'chips', style: 'max-height:280px;overflow:auto;margin-top:8px'});
+    const drawChips = () => {
+      const q = filter.value.trim().toLowerCase();
+      if (allGenres == null) { chips.replaceChildren(el('div', {class: 'small mute'}, 'Loading genres…')); return; }
+      const hits = allGenres.filter(g => !q || g.name.toLowerCase().includes(q)).slice(0, 60);
+      chips.replaceChildren(...(hits.length ? hits.map(g => el('button', {
+        type: 'button', class: 'pill' + (genre === g.name ? ' on' : ''),
+        onclick: () => { genre = g.name; suggest(); step = 3; draw(); },
+      }, g.name + ' (' + g.count + ')')) : [el('div', {class: 'small mute'}, allGenres.length ? 'No genre matches.' : 'No genres yet: enrich artist tags on the phone first.')]));
+    };
+    if (allGenres == null) get('/api/library/groups?by=genre').then(r => { allGenres = (r && r.groups) || []; drawChips(); }).catch(() => { allGenres = []; drawChips(); });
+    filter.addEventListener('input', drawChips);
+    drawChips();
+    setTimeout(() => filter.focus(), 30);
+    return [el('div', {class: 'small mute'}, 'The newest songs of the genre you pick.'), filter, chips];
+  };
+
+  const stepDetails = () => {
+    const sizes = el('div', {class: 'seg'}, [10, 25, 50, 100].map(n => el('button', {
+      type: 'button', class: n === size ? 'on' : '', onclick: e => { size = n; for (const x of sizes.children) x.classList.toggle('on', x === e.currentTarget); summary.textContent = sum(); },
+    }, String(n))));
+    const fc = el('input', {type: 'checkbox', checked: focused ? true : null, onchange: e => { focused = e.target.checked; summary.textContent = sum(); }});
+    const sws = el('div', {class: 'sws'}, SWATCHES.map(c => el('button', {
+      type: 'button', class: c === color ? 'on' : '', title: c, 'aria-label': 'Colour ' + c, style: '--c:' + c,
+      onclick: e => { color = c; for (const x of sws.children) x.classList.toggle('on', x === e.currentTarget); },
+    })));
+    const sum = () => kind === 'walk'
+      ? size + ' songs flowing on from ' + seedTitle + (focused ? ', staying in its genre' : '') + '. Made once: edit it freely, and add more from its page.'
+      : kind === 'genre' ? 'The newest ' + size + ' songs of ' + genre + '. Updates itself.'
+      : SMART[kind] + ': ' + size + ' songs. Updates itself.';
+    const summary = el('div', {class: 'wiz-sum small'}, sum());
+    suggest();
+    setTimeout(() => { name.focus(); name.select(); }, 30);
+    return [summary,
+      el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Songs'), sizes),
+      kind === 'walk' ? el('label', {class: 'small row', style: 'gap:8px;cursor:pointer'}, fc, 'Stay in its genre (off: it may drift into neighbouring sounds)') : null,
+      el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Name'), name),
+      el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Colour'), sws)];
+  };
+
   const create = async () => {
+    if (!ready()) return;
     const n = name.value.trim(); if (!n) { name.focus(); return; }
-    if (kind === 'walk' && !seedPath) { seedFind.focus(); return; }
-    if (kind === 'genre' && !genre.value.trim()) { genre.focus(); return; }
     const rule = {kind, size};
-    if (kind === 'walk') { rule.seed = seedPath; if (focused.checked) rule.focused = true; }
-    if (kind === 'genre') rule.genre = genre.value.trim();
+    if (kind === 'walk') { rule.seed = seedPath; if (focused) rule.focused = true; }
+    if (kind === 'genre') rule.genre = genre;
     const r = await op({op: 'smart', name: n, color, rule}, 'Making “' + n + '”');
-    if (r._ok) { if (sheet) sheet.close(); plSel = r.op.id; plMode = 'detail'; plKey = ''; go('library/playlists/' + r.op.id); app.render(app.S); }
+    if (r._ok) { sheet.close(); plSel = r.op.id; plMode = 'detail'; plKey = ''; go('library/playlists/' + r.op.id); app.render(app.S); }
   };
-  name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); create(); } });
+
+  const back = () => { step = step === 3 && needsSource() ? 2 : 1; draw(); };
+  const titles = {1: 'What fills it?', 2: kind === 'genre' ? 'Which genre?' : 'Which song does it start from?', 3: 'The details'};
+  const draw = () => {
+    const total = needsSource() || !kind ? 3 : 2;
+    const at = step === 1 ? 1 : step === 2 ? 2 : total;
+    sheet.setTitle('New smart playlist');
+    sheet.setSubtitle('Step ' + at + ' of ' + total + ' · ' + (step === 2 ? (kind === 'genre' ? 'Which genre?' : 'Which song does it start from?') : titles[step]));
+    sheet.setBody(el('div', {class: 'stack'}, ...(step === 1 ? [stepKind()] : step === 2 ? (kind === 'genre' ? stepGenre() : stepSeed()) : stepDetails())));
+    sheet.setActions([
+      step > 1 ? btn('Back', back, 'ghost') : btn('Cancel', () => sheet.close(), 'ghost'),
+      step === 3 ? btn('Create', create, 'primary', 'spark') : null,
+    ]);
+  };
+  const sheet = openSheet({title: 'New smart playlist', width: 'min(520px, 95vw)'});
   draw();
-  suggest();
-  sheet = openSheet({
-    title: 'New smart playlist',
-    subtitle: 'The phone fills it from its own library and play history.',
-    width: 'min(480px, 95vw)',
-    body: el('div', {class: 'stack'},
-      el('div', {class: 'grid g2'},
-        el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Rule'), kindSel),
-        el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Size'), sizeSel),
-      ),
-      blurb,
-      seedBox,
-      genreWrap,
-      el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Playlist name'), name),
-      el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Colour'), sws),
-    ),
-    actions: [
-      btn('Cancel', () => sheet.close(), 'ghost'),
-      btn('Create smart playlist', create, 'primary', 'spark'),
-    ],
-  });
-  setTimeout(() => (seed ? name : kindSel).focus(), 30);
 }
 
 function importM3u() {
@@ -553,7 +611,6 @@ function sizeItems(p) {
 }
 
 export function initPlaylists() {
-  $('plFilter').addEventListener('input', e => { plFilter = e.target.value; if (app.S) renderPlaylists(app.S); });
   if ($('plTileQ')) $('plTileQ').addEventListener('input', e => { plTileQ = e.target.value; if (app.S) renderPlaylists(app.S); });
   if ($('plTileSort')) {
     popper($('plTileSort'), b => openPicker(b, {
@@ -563,15 +620,13 @@ export function initPlaylists() {
   }
   if ($('plBackGrid')) {
     $('plBackGrid').addEventListener('click', () => {
-      plMode = 'grid';
-      plSub = '';
-      app.sub = 'playlists';
-      history.replaceState(null, '', '#library/playlists');
-      if (app.S) renderPlaylists(app.S, '');
+      if (plFromGrid) { plFromGrid = false; history.back(); return; }
+      if (location.hash === '#library/playlists') { plMode = 'grid'; if (app.S) renderPlaylists(app.S, ''); }
+      else go('library/playlists');
     });
   }
   popper($('plNew'), b => openMenu(b, [
-    {label: 'New playlist…', icon: 'plus', run: () => newPlaylistPop(b, [], r => { plSel = r.op.id; plMode = 'detail'; plKey = ''; app.render(app.S); })},
+    {label: 'New playlist…', icon: 'plus', run: () => newPlaylistPop(b, [], r => { plSel = r.op.id; plMode = 'detail'; plKey = ''; go('library/playlists/' + r.op.id); app.render(app.S); })},
     {label: 'Smart playlist…', icon: 'spark', run: () => smartPop(b)},
     {label: 'Import M3U…', icon: 'file', run: () => importM3u()},
   ]));

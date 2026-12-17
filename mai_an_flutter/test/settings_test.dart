@@ -359,7 +359,7 @@ void main() {
       await tester.pump();
       expect(find.text('SEARCH RESULTS (2)'), findsOneWidget);
       expect(
-        find.text('[SYSTEM] Wipe database, compute DSP & PCA'),
+        find.text('[LIBRARY] Wipe database, compute DSP & PCA'),
         findsOneWidget,
       );
       await tester.enterText(find.byType(TextField), 'xyzzy');
@@ -435,14 +435,14 @@ void main() {
       await tester.tap(find.text('Enable Haptic Feedback'));
       await settle(tester);
       expect((fileToml()['haptics']! as Map)['haptic_feedback_enabled'], false);
-      await tester.tap(find.text('Heavy').first);
+      await tester.tap(find.text('Thud').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('None').last);
       await settle(tester);
       final h = fileToml()['haptics']! as Map;
-      expect(h['long_press_intensity'], 'none');
-      expect(h['eq_drag_intensity'], 'light');
-      expect(config.config.haptics.intensityFor('long_press'), isNull);
+      expect(h['long_press_pattern'], 'none');
+      expect(h.containsKey('eq_drag_pattern'), isFalse);
+      expect(config.config.haptics.patternFor('long_press'), isNull);
     });
 
     testWidgets('Audio & DSP: EQ switch, custom preset save and delete', (

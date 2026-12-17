@@ -385,24 +385,25 @@ research_mode = "hybrid"
         for (final f in (sec['fields'] as List).cast<Map<String, Object?>>())
           f['key']: f,
     };
-    final swipe = fields['haptics.swipe_queue_intensity']!;
+    final swipe = fields['haptics.swipe_queue_pattern']!;
     expect(swipe['type'], 'enum');
-    expect(swipe['value'], 'medium');
+    expect(swipe['value'], 'double');
     expect([
       for (final o in swipe['options'] as List) (o as Map)['value'],
-    ], contains('vibrate'));
-    expect(fields['haptics.network_tap_intensity']!['value'], 'selection');
+    ], containsAll(['none', 'heartbeat', 'success']));
+    expect(fields['haptics.network_tap_pattern']!['value'], 'click');
+    expect(fields['haptics.strength']!['type'], 'slider');
 
     final res = await callRpc('settings.set', {
-      'key': 'haptics.swipe_queue_intensity',
-      'value': 'heavy',
+      'key': 'haptics.swipe_queue_pattern',
+      'value': 'thud',
       'baseRev': data['rev'],
     });
     expect(res['ok'], isTrue, reason: '${res['err']}');
-    expect(config.string('haptics', 'swipe_queue_intensity', ''), 'heavy');
+    expect(config.string('haptics', 'swipe_queue_pattern', ''), 'thud');
     final bad = await callRpc('settings.set', {
-      'key': 'haptics.swipe_queue_intensity',
-      'value': 'selection',
+      'key': 'haptics.swipe_queue_pattern',
+      'value': 'heavy',
       'baseRev': (res['data'] as Map)['rev'],
     });
     expect((bad['err'] as Map)['code'], RpcException.badArgs);

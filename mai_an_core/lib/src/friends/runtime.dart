@@ -4,9 +4,15 @@ import 'dart:convert';
 import '../../household_logins.dart' show HouseholdKey;
 import '../roles.dart';
 import 'actions.dart' show FriendActionRefused;
+import 'cards.dart';
+import 'chats.dart';
+import 'presets.dart';
+import 'listen.dart';
 import 'protocol.dart';
 import 'service.dart';
+import 'shares.dart';
 import 'store.dart';
+import 'taste.dart';
 
 /// The friend endpoint as the runtime needs it: maian_p2p's on devices
 /// (`FriendEndpoint` in friend_link.dart, wrapped in one line), a loopback
@@ -66,16 +72,44 @@ class FriendsRuntime {
     this.deliverEvery = const Duration(minutes: 5),
     this.log,
     this.invitationsOnly = false,
+    this.directInvitations = false,
   }) {
     service = FriendService(store, transport: _Forward(this), caps: caps);
     service.onChange = _changed;
+    cards = FriendCards(store);
+    service.on(FriendType.songCard, _takeCard);
+    chats = FriendChats(store);
+    service.on(FriendType.message, _takeText);
+    shares = FriendShares(store);
+    service.on(FriendType.shareRows, _takeRows);
+    service.on(FriendType.shareRevoke, _takeRevoke);
+    service.on(FriendType.shareOffer, _takeOffer);
+    listen =
+        FriendListen(store, service, plays: role != DeviceRole.server, log: log)
+          ..onChange = _changed
+          ..onWake = (() => onListenWake?.call())
+          ..onNote = ((t) => onListenNote?.call(t));
+    service.on(FriendType.nowPlaying, listen.takeNowPlaying);
+    service.on(FriendType.listen, listen.takeListen);
+    taste = FriendTaste(store, service);
+    service.on(FriendType.taste, taste.takeTaste);
+    presets = FriendPresets(store);
+    service.on(FriendType.preset, _takePreset);
   }
 
   final FriendStore store;
 
-  /// Invitation-only phones must not deliver a synced outbox or retry an
-  /// acceptance in the background. Other hosts retain upstream behaviour.
+  /// Invitation-only hosts do not deliver a synced outbox or retry an
+  /// acceptance in the background. Other hosts retain full delivery.
   final bool invitationsOnly;
+
+  /// When true (or when [invitationsOnly] is true), invitations are answered
+  /// directly without queueing silent background retries, duplicate adds are
+  /// refused after re-checking our own signed roster, and rosters are pushed
+  /// only to accepted friends.
+  final bool directInvitations;
+
+  bool get _strictInvitations => invitationsOnly || directInvitations;
 
   /// This device's friend key (public): what goes on the roster.
   final String deviceKey;
@@ -96,6 +130,31 @@ class FriendsRuntime {
   final void Function(String)? log;
 
   late final FriendService service;
+  late final FriendCards cards;
+  late final FriendChats chats;
+  late final FriendShares shares;
+  late final FriendListen listen;
+  late final FriendTaste taste;
+  late final FriendPresets presets;
+
+  /// A friend sent a preset (for a notification): their name and it.
+  void Function(String from, SoundPreset preset)? onPreset;
+
+  /// Listening along needs the player to report now (F4).
+  void Function()? onListenWake;
+
+  /// Something about listening along to tell the listener, in words.
+  void Function(String text)? onListenNote;
+
+  /// A friend shared a playlist (for a notification): their name, its title.
+  void Function(String from, String title)? onShared;
+
+  /// A friend sent a song (for a notification): their name and the card.
+  void Function(String from, SongCard card)? onCard;
+
+  /// A friend sent a message (for a notification): who (identity and
+  /// name) and the text.
+  void Function(String friend, String from, FriendText text)? onText;
 
   /// Fires after anything the Friends pages show changed.
   final _changes = StreamController<void>.broadcast();
@@ -121,6 +180,9 @@ class FriendsRuntime {
   /// Whether this device can sign rosters and add friends: it has the
   /// household key and isn't the server.
   bool get canSign => role != DeviceRole.server && householdKey() != null;
+
+  /// The inbox changed here (read, deleted): pages show the new count.
+  void inboxChanged() => _changed();
 
   void _changed() {
     if (!_changes.isClosed) _changes.add(null);
@@ -153,14 +215,19 @@ class FriendsRuntime {
       await _sign();
       await _applyEndpoint();
       if (_endpoint == null) return;
+      listen.heartbeat();
       if (_rosterToPush && store.roster != null) {
         _rosterToPush = false;
-        await service.pushRoster(store.roster!, acceptedOnly: invitationsOnly);
+        await service.pushRoster(
+          store.roster!,
+          acceptedOnly: _strictInvitations,
+        );
       }
       final due = store.nowMs - _lastDeliver >= deliverEvery.inMilliseconds;
       if (!invitationsOnly && (deliverNow || due)) {
         _lastDeliver = store.nowMs;
         if (await service.deliver() > 0) _changed();
+        await _pushShares();
       }
     } catch (e) {
       log?.call('friends: $e');
@@ -278,6 +345,215 @@ class FriendsRuntime {
     for (final d in store.devices) d.key,
   };
 
+  // ── Song cards (F2) ──
+
+  Future<FriendMessage> _takeCard(
+    FriendRecord f,
+    FriendMessage m,
+    String _,
+  ) async {
+    if (!f.grants.cards) throw const FriendProtocolError('not_allowed');
+    if (m.id.isEmpty) throw const FriendProtocolError('malformed');
+    final card = SongCard.fromJson(m.body);
+    if (card == null) throw const FriendProtocolError('bad_card');
+    if (cards.receive(f, m.id, card)) {
+      _changed();
+      try {
+        onCard?.call(f.name, card);
+      } catch (_) {}
+    }
+    return FriendMessage.ok();
+  }
+
+  // ── Messages (Together T0) ──
+
+  /// Messages ride the song-cards grant: both are things a friend sends.
+  Future<FriendMessage> _takeText(
+    FriendRecord f,
+    FriendMessage m,
+    String _,
+  ) async {
+    if (!f.grants.cards) throw const FriendProtocolError('not_allowed');
+    if (m.id.isEmpty) throw const FriendProtocolError('malformed');
+    final t = FriendText.fromJson(m.body);
+    if (t == null) throw const FriendProtocolError('bad_message');
+    if (chats.receive(f, m.id, t)) {
+      _changed();
+      try {
+        onText?.call(f.identity, f.name, t);
+      } catch (_) {}
+    }
+    return FriendMessage.ok();
+  }
+
+  /// Sends [text] to [friend]. Returns whether it went now (otherwise it
+  /// waits in the outbox like a card).
+  Future<bool> sendText(String friend, String text) async {
+    final m = chats.queue(friend, text);
+    await tick(deliverNow: true);
+    _changed();
+    return store
+        .messages(outgoing: true)
+        .any((r) => r.key == m.key && r.delivered);
+  }
+
+  // ── Presets (F7) ──
+
+  /// Presets ride the song-cards grant: both are things a friend sends.
+  Future<FriendMessage> _takePreset(
+    FriendRecord f,
+    FriendMessage m,
+    String _,
+  ) async {
+    if (!f.grants.cards) throw const FriendProtocolError('not_allowed');
+    if (m.id.isEmpty) throw const FriendProtocolError('malformed');
+    final p = SoundPreset.fromJson(m.body);
+    if (p == null) throw const FriendProtocolError('bad_preset');
+    if (presets.receive(f, m.id, p)) {
+      _changed();
+      try {
+        onPreset?.call(f.name, p);
+      } catch (_) {}
+    }
+    return FriendMessage.ok();
+  }
+
+  /// Sends [preset] to each of [friends], like [sendSong]. Returns how
+  /// many went now.
+  Future<int> sendPreset(
+    List<String> friends,
+    Map<String, Object?> preset,
+  ) async {
+    final queued = presets.queue(friends, preset);
+    await tick(deliverNow: true);
+    _changed();
+    final keys = {for (final m in queued) m.key};
+    return store
+        .messages(outgoing: true)
+        .where((m) => keys.contains(m.key) && m.delivered)
+        .length;
+  }
+
+  // ── Shared playlists (F3) ──
+
+  /// Sends each friend the latest of what is shared with them, and revokes
+  /// shares of playlists deleted here.
+  Future<void> _pushShares() async {
+    final due = shares.due();
+    for (final s in due.gone) {
+      shares.revoke(s);
+    }
+    if (due.gone.isNotEmpty) await service.deliver();
+    final down = <String>{};
+    for (final (share, snap, digest) in due.send) {
+      if (down.contains(share.friend)) continue;
+      var f = store.friend(share.friend);
+      if (f == null || !f.isFriend) continue;
+      try {
+        if (f.caps.isEmpty) f = await service.hello(f);
+        if (!f.caps.contains(FriendCap.sharedPlaylist)) continue;
+        final reply = await service.send(
+          f,
+          FriendMessage(FriendType.shareRows, body: snap.toJson()),
+        );
+        if (reply.type == FriendType.ok) {
+          shares.markSent(share, digest);
+        } else {
+          log?.call('friends: share refused: ${reply.body['reason']}');
+          if (reply.body['reason'] == 'too_many') {
+            shares.markSent(share, digest);
+          }
+        }
+      } on FriendUnreachable {
+        down.add(share.friend);
+      } catch (e) {
+        log?.call('friends: share: $e');
+      }
+    }
+  }
+
+  Future<FriendMessage> _takeRows(
+    FriendRecord f,
+    FriendMessage m,
+    String _,
+  ) async {
+    final s = SharedPlaylist.fromJson(m.body);
+    if (s == null) throw const FriendProtocolError('malformed');
+    if (shares.receive(f, s)) {
+      try {
+        onShared?.call(f.name, s.title);
+      } catch (_) {}
+    }
+    _changed();
+    return FriendMessage.ok();
+  }
+
+  Future<FriendMessage> _takeRevoke(
+    FriendRecord f,
+    FriendMessage m,
+    String _,
+  ) async {
+    final p = m.body['playlist'];
+    if (p is! String) throw const FriendProtocolError('malformed');
+    shares.ended(f.identity, p);
+    _changed();
+    return FriendMessage.ok();
+  }
+
+  Future<FriendMessage> _takeOffer(
+    FriendRecord f,
+    FriendMessage m,
+    String _,
+  ) async {
+    final r = shares.applyOffer(f, m.id, m.body);
+    if (r.dropped > 0) {
+      log?.call('friends: ${f.name}: ${r.dropped} playlist change(s) dropped');
+    }
+    if (r.applied > 0) {
+      _changed();
+      // Everyone it's shared with (the editor too) gets the new version.
+      unawaited(tick(deliverNow: true));
+    }
+    return FriendMessage.ok({'applied': r.applied, 'dropped': r.dropped});
+  }
+
+  /// Shares playlist [ref] (uid or id) with exactly [friends] (identity →
+  /// editable) and sends it now where it can.
+  Future<int> setShares(Object? ref, Map<String, bool> friends) async {
+    final uid = shares.playlistUid(ref);
+    if (uid == null) throw StateError('That playlist is no longer here');
+    final n = shares.setShares(uid, friends);
+    await tick(deliverNow: true);
+    _changed();
+    return n;
+  }
+
+  /// Changes a copy a friend lets this household edit, and sends it.
+  Future<void> editShared(String key, Map<String, Object?> change) async {
+    shares.edit(key, change);
+    _changed();
+    await tick(deliverNow: true);
+  }
+
+  /// Sends [songUid] to each of [friends], now when they're reachable,
+  /// otherwise held: any device of the household tries again (section 5).
+  /// Returns how many went now.
+  Future<int> sendSong(
+    List<String> friends,
+    String songUid, {
+    String? note,
+    int? startMs,
+  }) async {
+    final queued = cards.queue(friends, songUid, note: note, startMs: startMs);
+    await tick(deliverNow: true);
+    _changed();
+    final keys = {for (final m in queued) m.key};
+    return store
+        .messages(outgoing: true)
+        .where((m) => keys.contains(m.key) && m.delivered)
+        .length;
+  }
+
   // ── Actions for the Friends pages ──
 
   /// Adding friends and rotating happen on a phone or Companion: the
@@ -341,7 +617,7 @@ class FriendsRuntime {
     _mustSign();
     await tick();
     if (store.roster == null) throw StateError('Not ready yet');
-    if (invitationsOnly) {
+    if (_strictInvitations) {
       if (inv.device == null || store.friend(inv.roster.identity) != null) {
         throw const FriendProtocolError('duplicate');
       }
@@ -365,7 +641,7 @@ class FriendsRuntime {
 
   Future<void> accept(String identity) async {
     await tick();
-    if (invitationsOnly) {
+    if (_strictInvitations) {
       final f = store.friend(identity);
       if (f == null || f.state != FriendState.pendingIn) {
         throw const FriendProtocolError('not_asked');
@@ -404,6 +680,8 @@ class FriendsRuntime {
   /// Removes a friend: everything held about them goes, on every device of
   /// the household, and their devices are cut off.
   Future<void> remove(String identity) async {
+    listen.forget(identity);
+    taste.forget(identity);
     store.removeFriend(identity);
     await tick();
     _changed();
@@ -420,7 +698,9 @@ class FriendsRuntime {
   void setGrants(String identity, FriendGrants grants) {
     final f = store.friend(identity);
     if (f == null) return;
-    store.putFriend(f.copyWith(grants: grants));
+    final updated = f.copyWith(grants: grants);
+    store.putFriend(updated);
+    listen.grantsChanged(updated, f.grants);
     _changed();
   }
 
@@ -446,6 +726,7 @@ class FriendsRuntime {
   /// friend with grants and state, and the endpoint's health.
   Map<String, Object?> toJson() {
     final r = store.roster;
+    final shared = shares.incoming();
     return {
       'available': available,
       'running': running,
@@ -455,8 +736,28 @@ class FriendsRuntime {
       'identity': store.identityPublic,
       'devices': r?.devices.length ?? 0,
       'relay_only': store.relayOnly,
+      'notify': {
+        'off': [...store.notices.off],
+        'muted': [...store.notices.muted],
+      },
       'rotate_suggested': store.rotateSuggested,
       'inviting': service.addWindowOpen,
+      'unread': cards.unread,
+      'chat_unread': chats.unread(),
+      'presets_new': presets.unread,
+      'shared_new': shared.where((c) => c['new'] == true).length,
+      'can_add_shared': shared.any(
+        (c) => c['editable'] == true && c['state'] == 'shared',
+      ),
+      // Whether the player should report: someone may see what plays
+      // here, or a listen-along is on (never on a server).
+      'listen_on':
+          role != DeviceRole.server &&
+          (listen.following ||
+              listen.leading ||
+              store.friends.any((f) => f.isFriend && f.grants.nowPlaying)),
+      'now': listen.nowPlaying(),
+      'listen': listen.toJson(),
       'friends': [
         for (final f in store.friends..sort(_byName))
           {
@@ -469,9 +770,20 @@ class FriendsRuntime {
             'added_at': f.addedAt,
             'last_seen': f.lastSeen,
             'caps': f.caps,
+            'cards':
+                f.isFriend &&
+                (f.caps.isEmpty || f.caps.contains(FriendCap.songCard)),
+            'playlists':
+                f.isFriend &&
+                (f.caps.isEmpty || f.caps.contains(FriendCap.sharedPlaylist)),
+            'presets':
+                f.isFriend &&
+                (f.caps.isEmpty || f.caps.contains(FriendCap.presets)),
+            // Only a build that listed it can take messages (5.3).
+            'messages': f.isFriend && f.caps.contains(FriendCap.message),
             'waiting': store
                 .messages(outgoing: true)
-                .where((m) => m.friend == f.identity && !m.delivered)
+                .where((m) => m.friend == f.identity && m.waiting)
                 .length,
           },
       ],

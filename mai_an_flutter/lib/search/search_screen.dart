@@ -109,12 +109,18 @@ class _SearchScreenState extends State<SearchScreen> {
   // position is remembered for this source and view (P4), and far down a
   // button goes back to the top.
   void _onResultsScroll() {
-    if (!_resultsScroll.hasClients) return;
-    final pos = _resultsScroll.position;
+    final pos = _livePos;
+    if (pos == null) return;
     _ctrl.noteScrolled(pos.pixels > 24);
     _offsets[_placeKey] = pos.pixels;
     _showTop.value = pos.pixels > pos.viewportDimension * 1.5;
   }
+
+  /// The list on screen now. While the results cross-fade (skeleton →
+  /// results) the old and new lists are both attached to [_resultsScroll],
+  /// so `.position` would throw; the newest one is the one that stays.
+  ScrollPosition? get _livePos =>
+      _resultsScroll.hasClients ? _resultsScroll.positions.last : null;
 
   /// Where each source and view was scrolled to, for the current query.
   final _offsets = <String, double>{};
@@ -135,9 +141,9 @@ class _SearchScreenState extends State<SearchScreen> {
     _placeKey = key;
     final to = _offsets[key] ?? 0;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_resultsScroll.hasClients) return;
-      final max = _resultsScroll.position.maxScrollExtent;
-      _resultsScroll.jumpTo(to.clamp(0, max));
+      final pos = _livePos;
+      if (!mounted || pos == null) return;
+      pos.jumpTo(to.clamp(0, pos.maxScrollExtent));
     });
   }
 

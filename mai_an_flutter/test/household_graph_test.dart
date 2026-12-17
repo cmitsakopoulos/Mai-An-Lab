@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show EdgeLook, staleGraph;
 import 'package:mai_an_core/formats.dart' show FormatProfile;
+import 'package:mai_an_lab/network/graph_memory.dart';
 import 'package:mai_an_lab/network/household_graph.dart';
 
 /// The graph as the Companion serves it (core's NetworkGraph JSON).
@@ -69,16 +71,22 @@ void main() {
     expect(g.moving, isTrue);
 
     expect(edgeLabel(e, pix, GraphLens.links), 'Frankfurt · 47 ms · 244 kB/s');
-    expect(edgeLabel(e, pix, GraphLens.sync), '2 to send');
-    expect(nodeLine(pix, e, GraphLens.sync), '2 changes behind');
-    expect(nodeLine(pix, e, GraphLens.links, self: true), 'This phone');
-    expect(nodeLine(pix, e, GraphLens.music), '1224 songs · High');
-    expect(nodeLine(g.nodes[0], null, GraphLens.music), '0 songs · CD');
+    expect(nodeStatus(pix, self: true), 'This phone');
+    expect(nodeLine(pix, e, GraphLens.music), '1224 songs');
+    expect(nodeLine(g.nodes[0], null, GraphLens.music), '0 songs');
     expect(g.nodes[0].keepFormat, FormatProfile.cd);
     expect(pix.keepFormat, FormatProfile.high);
     expect(srv.keepFormat, FormatProfile.original);
-    expect(nodeLine(pix, e, GraphLens.activity), 'Streaming');
-    expect(nodeLine(srv, g.edgeTo('srv'), GraphLens.links), 'Seen 3 h ago');
+    // Connections says only what is happening; the state is in the sheet.
+    expect(nodeLine(pix, e, GraphLens.links), 'Streaming');
+    expect(nodeLine(srv, g.edgeTo('srv'), GraphLens.links), '');
+    expect(nodeStatus(srv), 'Seen 3 h ago');
+    final syncing = g.syncingWith('pix');
+    expect(nodeLine(pix, syncing.edgeTo('pix'), GraphLens.links), 'Syncing…');
+    expect(identical(syncing.syncingWith('pix'), syncing), isTrue);
+    expect(shortName('A very long computer name'), 'A very long c…');
+    expect(GraphLens.parse('sync'), GraphLens.links);
+    expect(GraphLens.parse('music'), GraphLens.music);
     expect(edgeLabel(g.edgeTo('srv')!, srv, GraphLens.links), '');
     expect(relayPlace('use1-1.relay.n0.iroh.link'), 'US East');
     expect(relayPlace('my.relay.example'), 'my');
@@ -90,7 +98,7 @@ void main() {
     final g = HouseholdModel.parse(sample())!;
     const size = Size(360, 250);
     final pos = layoutHousehold(g, size);
-    expect(pos['mac']!.dx, 180);
+    expect(pos['mac']!.dx, closeTo(180, 0.5));
     // Two others: one to the left, one to the right.
     expect(pos['pix']!.dx, lessThan(180));
     expect(pos['srv']!.dx, greaterThan(180));
@@ -146,5 +154,135 @@ void main() {
     expect(find.text('1224 songs, 1224 only here'), findsOneWidget);
     expect(find.text('Keeps files as: High'), findsOneWidget);
     expect(find.text('Use this computer'), findsNothing);
+  });
+
+  test('a graph without looks gets them from core; looks and was read', () {
+    final m = HouseholdModel.parse(sample())!;
+    expect(m.edgeTo('pix')!.look, EdgeLook.relay);
+    expect(m.edgeTo('srv')!.look, EdgeLook.none);
+    final cut = HouseholdModel.parse({
+      ...sample(),
+      'edges': [
+        {'a': 'mac', 'b': 'pix', 'path': 'none', 'was': 'cable'},
+      ],
+    })!;
+    expect(cut.edgeTo('pix')!.look, EdgeLook.cut);
+    expect(cut.edgeTo('pix')!.was, 'cable');
+  });
+
+  testWidgets('every look draws; plugged → unplugged plays and settles', (
+    tester,
+  ) async {
+    Map<String, Object?> withPath(String path, {String? was}) => {
+      ...sample(),
+      'edges': [
+        {'a': 'mac', 'b': 'pix', 'path': path, 'was': ?was},
+        {'a': 'mac', 'b': 'srv', 'path': 'lan'},
+      ],
+    };
+    Widget app(Map<String, Object?> g, {bool stale = false}) => MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 360,
+          child: HouseholdGraph(
+            model: HouseholdModel.parse(g)!,
+            selfName: 'Pixel 8',
+            stale: stale,
+          ),
+        ),
+      ),
+    );
+    for (final p in ['lan', 'direct', 'relay', 'asleep', 'none']) {
+      await tester.pumpWidget(app(withPath(p)));
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    // Plugged: the cable draws in.
+    await tester.pumpWidget(app(withPath('cable')));
+    await tester.pump(const Duration(milliseconds: 300));
+    // The link goes: as the Hub shows it, from memory, the cord cut.
+    final stale = staleGraph(
+      withPath('cable'),
+      selfName: 'Pixel 8',
+      at: DateTime.now(),
+    );
+    final model = HouseholdModel.parse(stale)!;
+    expect(model.edgeTo('pix')!.look, EdgeLook.cut);
+    await tester.pumpWidget(app(stale, stale: true));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(seconds: 2));
+    // Stale, nothing ambient and no cue left: the ticker stops.
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets("this phone's own sync shows on its link, a moment at least", (
+    tester,
+  ) async {
+    final busy = ValueNotifier<bool>(false);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 360,
+            child: HouseholdGraph(
+              model: HouseholdModel.parse({
+                ...sample(),
+                'edges': [
+                  {'a': 'mac', 'b': 'pix', 'path': 'none'},
+                  {'a': 'mac', 'b': 'srv', 'path': 'none'},
+                ],
+              })!,
+              selfName: 'Pixel 8',
+              syncing: busy,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    // Nothing ambient: the clock stands.
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    busy.value = true;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.binding.hasScheduledFrame, isTrue, reason: 'beads run');
+    busy.value = false;
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.binding.hasScheduledFrame, isTrue, reason: 'held a moment');
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('the graph memory keeps the last network, writes on change', () {
+    final store = <String, Object?>{};
+    var writes = 0;
+    GraphMemory mem() => GraphMemory((k) => store[k], (k, v) async {
+      writes++;
+      store[k] = v;
+    });
+    final a = mem();
+    expect(a.net, isNull);
+    final t = DateTime(2026, 12, 17, 9);
+    a.remember(
+      {
+        'me': {'name': 'MacBook'},
+        'graph': sample(),
+      },
+      self: 'Pixel 8',
+      now: t,
+    );
+    a.remember({
+      'me': {'name': 'MacBook'},
+      'graph': sample(),
+    }, now: t.add(const Duration(seconds: 5)));
+    expect(writes, 1, reason: 'same shape, within a minute');
+    final b = mem();
+    expect((b.net!['me'] as Map)['name'], 'MacBook');
+    expect(b.at, t);
+    expect(b.self, 'Pixel 8');
+    a.lens = 'sync';
+    expect(mem().lens, 'sync');
   });
 }

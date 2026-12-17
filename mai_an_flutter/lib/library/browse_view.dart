@@ -435,55 +435,108 @@ class _PlaylistTile extends StatelessWidget {
     final accent = playlistColor(playlist.color) ?? palette.playlist;
     final smart = SmartRule.decode(playlist.rule);
     final has = playlist.present > 0;
-    return ListTile(
-      contentPadding: const EdgeInsets.only(left: 16, right: 8),
-      minVerticalPadding: 10,
-      leading: PlaylistCover(
-        tracks: cover,
-        accent: accent,
-        size: 48,
-        icon: smart == null
-            ? CategoryIcons.playlist
-            : Icons.auto_awesome_rounded,
-      ),
-      title: Text(
-        playlist.displayName,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
-          color: Tokens.text,
-          fontSize: 14,
-          fontWeight: FontWeight.w600,
+    // An index card: a big cover, the name and its size, and Play/Shuffle
+    // right beside them. A smart playlist says so with a small badge on the
+    // cover instead of a line of text.
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
+      child: Material(
+        color: Tokens.surface2,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Tokens.radiusCard + 4),
+          side: const BorderSide(color: Tokens.edge),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Row(
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    PlaylistCover(
+                      tracks: cover,
+                      accent: accent,
+                      size: 88,
+                      icon: smart == null
+                          ? CategoryIcons.playlist
+                          : Icons.auto_awesome_rounded,
+                    ),
+                    if (smart != null)
+                      Positioned(
+                        right: 4,
+                        bottom: 4,
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: Tokens.bg.withValues(alpha: 0.8),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 14,
+                            color: accent,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        playlist.displayName,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Tokens.text,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        playlistSubtitle(playlist),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          IconButton.filled(
+                            style: IconButton.styleFrom(
+                              backgroundColor: accent,
+                              foregroundColor: Tokens.onAccent(accent),
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.play_arrow_rounded),
+                            tooltip: 'Play ${playlist.displayName}',
+                            onPressed: has ? onPlay : null,
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.shuffle_rounded, size: 20),
+                            color: Tokens.dim,
+                            tooltip: 'Shuffle ${playlist.displayName}',
+                            onPressed: has ? onShuffle : null,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
-      subtitle: Text(
-        [
-          if (smart != null) smart.kind.label,
-          playlistSubtitle(playlist),
-        ].join('  ·  '),
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(color: Tokens.dim, fontSize: 12),
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            icon: const Icon(Icons.shuffle_rounded, size: 20),
-            color: Tokens.dim,
-            tooltip: 'Shuffle ${playlist.displayName}',
-            onPressed: has ? onShuffle : null,
-          ),
-          IconButton(
-            icon: const Icon(Icons.play_arrow_rounded, size: 24),
-            color: accent,
-            tooltip: 'Play ${playlist.displayName}',
-            onPressed: has ? onPlay : null,
-          ),
-        ],
-      ),
-      onTap: onTap,
-      onLongPress: onLongPress,
     );
   }
 }
