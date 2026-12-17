@@ -680,23 +680,24 @@ int _distance(String a, String b, int limit) {
 
 // ── Outcome hints ──────────────────────────────────────────────────────────
 
-/// Short lines that explain a finished Direct search from what is known:
-/// [quiet] when no replies arrived in the window, [locked] files offered
-/// but not shown, [hidden] results the local filters hide. Silence is never
-/// called a ban or a missing artist.
-List<String> soulseekSearchHints({
-  required String query,
-  bool quiet = false,
-  int locked = 0,
-  int hidden = 0,
-}) {
+/// What follows "No replies received this time." for a quiet Direct search
+/// window, from the search text alone. Silence is never called a ban or a
+/// missing artist.
+String soulseekQuietNote(String query) {
   final words = query.split(_anySpace).where((w) => w.isNotEmpty);
   return [
-    if (quiet) "No replies isn't proof that nobody has it.",
-    if (quiet && words.where(_isPositive).length >= 4)
+    'That doesn’t mean nobody has it.',
+    if (words.where(_isPositive).length >= 4)
       'Fewer words can match more files.',
-    if (quiet && words.any(_isExclusion))
+    if (words.any(_isExclusion))
       'Words starting with - leave matching files out.',
+  ].join(' ');
+}
+
+/// Short lines that explain a finished Direct search with results: [locked]
+/// files offered but not shown, [hidden] results the local filters hide.
+List<String> soulseekSearchHints({int locked = 0, int hidden = 0}) {
+  return [
     if (locked > 0)
       locked == 1
           ? '1 locked file isn’t shown.'

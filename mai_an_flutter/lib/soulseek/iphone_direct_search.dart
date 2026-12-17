@@ -206,11 +206,9 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
           !stopped &&
           !control.truncated &&
           !incomplete;
-      hints = soulseekSearchHints(
-        query: term,
-        quiet: quiet,
-        locked: files > 0 ? control.locked : 0,
-      );
+      // The quiet explanation belongs with the line it explains.
+      if (quiet) status = '$status ${soulseekQuietNote(term)}';
+      hints = soulseekSearchHints(locked: files > 0 ? control.locked : 0);
       if (chosen case final c? when files > 0 && c.query == term) {
         memory.rememberChoice(c.from, c.query);
       }

@@ -826,10 +826,18 @@ class _SearchScreenState extends State<SearchScreen> {
 
     final children = <Widget>[];
     if (ctrl.searchSummary case final done? when ctrl.offerSearchRetry) {
+      // iPhone Direct: a quiet window says what silence does not prove, in
+      // the same card as the line it explains.
+      final quiet =
+          iphone &&
+          ctrl.confirmedEmpty &&
+          session!.iphoneMode == IPhoneSoulseekMode.direct;
       children.add(
         SearchEmptyState(
           icon: Icons.info_outline_rounded,
-          message: done.line,
+          message: quiet
+              ? '${done.line} ${soulseekQuietNote(ctrl.activeQuery)}'
+              : done.line,
           actionLabel: 'Try again',
           onAction: () => unawaited(ctrl.retrySearch()),
           compact: true,
@@ -1378,12 +1386,6 @@ class _SearchScreenState extends State<SearchScreen> {
         : 0;
     final hints = settled
         ? soulseekSearchHints(
-            query: ctrl.activeQuery,
-            quiet:
-                direct &&
-                ctrl.confirmedEmpty &&
-                ctrl.searchSummary != null &&
-                ctrl.remoteError == null,
             locked: direct ? ctrl.lockedHidden : 0,
             hidden: hidden,
           )

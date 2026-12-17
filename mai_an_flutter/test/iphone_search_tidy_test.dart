@@ -540,6 +540,7 @@ void main() {
       ('standard dark', 393.0, 852.0, 1.0, Brightness.dark),
       ('standard light', 393.0, 852.0, 1.0, Brightness.light),
       ('narrow large text', 320.0, 568.0, 2.0, Brightness.light),
+      ('largest accessibility text', 393.0, 852.0, 3.1, Brightness.dark),
     ]) {
       testWidgets('general Search $label: what was searched, Search as '
           'typed and Did you mean are reachable taps; one request each', (
@@ -561,12 +562,27 @@ void main() {
         await frames(t);
         // Typing alone sends nothing.
         expect(queries(), ['Radiohed Creep']);
+        final scroll = find.byType(CustomScrollView).first;
+        t.widget<CustomScrollView>(scroll).controller!.jumpTo(0);
+        await frames(t);
+        expect(
+          find.textContaining(
+            'No replies received this time. That doesn’t mean nobody has it.',
+          ),
+          findsOneWidget,
+        );
 
         final searched = find.textContaining(
           'Searched for',
           findRichText: true,
         );
-        await t.ensureVisible(searched);
+        await t.scrollUntilVisible(
+          searched,
+          120,
+          scrollable: find
+              .descendant(of: scroll, matching: find.byType(Scrollable))
+              .first,
+        );
         await frames(t);
         expect(searched.hitTestable(), findsOneWidget);
         final choice = find.byKey(
@@ -574,10 +590,6 @@ void main() {
         );
         expect(choice, findsOneWidget);
         expect(find.text('Artist in your library'), findsOneWidget);
-        expect(
-          find.text("No replies isn't proof that nobody has it."),
-          findsOneWidget,
-        );
         expect(wire.searches, hasLength(1), reason: 'shown, not sent');
         expect(t.takeException(), isNull);
 
@@ -602,6 +614,16 @@ void main() {
         );
         // The as-typed search keeps the separators; the word-level choice
         // keeps them too.
+        await t.scrollUntilVisible(
+          choiceNow,
+          120,
+          scrollable: find
+              .descendant(
+                of: find.byType(CustomScrollView).first,
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
         expect(choiceNow, findsOneWidget);
         await t.ensureVisible(choiceNow);
         await frames(t);
@@ -692,7 +714,7 @@ void main() {
         await frames(t);
         expect(find.text('Stop'), findsNothing);
         expect(
-          find.text("No replies isn't proof that nobody has it."),
+          find.textContaining('That doesn’t mean nobody has it.'),
           findsOneWidget,
         );
         expect(

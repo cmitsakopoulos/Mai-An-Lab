@@ -306,32 +306,29 @@ void main() {
     });
   });
 
-  group('soulseekSearchHints', () {
+  group('outcome notes', () {
     test('quiet, locked and filtered outcomes say only what is known', () {
-      expect(soulseekSearchHints(query: 'Artist Song'), isEmpty);
-      expect(soulseekSearchHints(query: 'Artist Song', quiet: true), [
-        "No replies isn't proof that nobody has it.",
-      ]);
       expect(
-        soulseekSearchHints(query: 'one two three four -live', quiet: true),
-        [
-          "No replies isn't proof that nobody has it.",
-          'Fewer words can match more files.',
-          'Words starting with - leave matching files out.',
-        ],
+        soulseekQuietNote('Artist Song'),
+        'That doesn’t mean nobody has it.',
       );
-      expect(soulseekSearchHints(query: 'x', locked: 1), [
-        '1 locked file isn’t shown.',
-      ]);
-      expect(soulseekSearchHints(query: 'x', locked: 3, hidden: 2), [
+      expect(
+        soulseekQuietNote('one two three four -live'),
+        'That doesn’t mean nobody has it. Fewer words can match more files. '
+        'Words starting with - leave matching files out.',
+      );
+      expect(soulseekSearchHints(), isEmpty);
+      expect(soulseekSearchHints(locked: 1), ['1 locked file isn’t shown.']);
+      expect(soulseekSearchHints(locked: 3, hidden: 2), [
         '3 locked files aren’t shown.',
         'Your filters hide 2 results.',
       ]);
-      for (final line in [
-        ...soulseekSearchHints(query: 'a b c d -e', quiet: true, locked: 2),
-      ]) {
-        expect(line.toLowerCase(), isNot(contains('ban')));
-        expect(line.toLowerCase(), isNot(contains('block')));
+      final all = [
+        soulseekQuietNote('a b c d -e'),
+        ...soulseekSearchHints(locked: 2, hidden: 1),
+      ].join(' ').toLowerCase();
+      for (final word in ['ban', 'block', 'nobody shares']) {
+        expect(all, isNot(contains(word)));
       }
     });
   });
