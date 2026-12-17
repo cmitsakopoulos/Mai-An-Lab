@@ -60,7 +60,7 @@ const kSettingEntries = [
   SettingEntry(
     page: SettingsPage.friends,
     title: 'Friends',
-    subtitle: 'Other households you share song names with',
+    subtitle: 'Invite another household',
     category: 'LIBRARY & SYNC',
     icon: Icons.people_alt_rounded,
     keywords: [

@@ -1,6 +1,12 @@
 {
  "queries": [
   {
+   "query": "invite",
+   "titles": [
+    "Friends"
+   ]
+  },
+  {
    "query": "eq",
    "titles": [
     "Audio & DSP"
@@ -357,6 +363,7 @@
    "query": "sync",
    "titles": [
     "Companion & Sync",
+    "Friends",
     "Storage & Paths",
     "Metadata"
    ]
@@ -396,6 +403,7 @@
    "query": "a",
    "titles": [
     "Companion & Sync",
+    "Friends",
     "Storage & Paths",
     "Authentication",
     "AI Assistant (Jarvis)",
@@ -422,6 +430,7 @@
    "query": "library & sync",
    "titles": [
     "Companion & Sync",
+    "Friends",
     "Storage & Paths",
     "Metadata"
    ]

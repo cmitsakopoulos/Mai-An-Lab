@@ -82,14 +82,14 @@ void main() {
         await f.tick();
         expect(f.state['available'], isNot(false));
         expect(f.state['name'], isNull);
-        expect(f.state['can_sign'], isTrue);
+        expect(f.state['available'], isTrue);
         expect(await logins.key(), isNull);
+        expect(prefs, isEmpty);
+        await f.act('name', {'name': '  Fixture '});
         final secret = prefs[PhoneFriends.secretPref] as String;
-        expect(f.state.toString(), isNot(contains(secret)));
-
-        await f.act('name', {'name': '  The Mitsas '});
+        expect(f.state.toString().contains(secret), isFalse);
         expect(await logins.key(), isNotNull);
-        expect(f.state['name'], 'The Mitsas');
+        expect(f.state['name'], 'Fixture');
         expect(f.state['identity'], isA<String>());
         expect(f.state['devices'], 1);
         expect(f.state['running'], isFalse, reason: 'no friends, no invite');

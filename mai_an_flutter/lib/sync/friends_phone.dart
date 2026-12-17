@@ -62,6 +62,25 @@ class PhoneFriends extends ChangeNotifier {
   Map<String, Object?> state = const {'available': false};
   Timer? _timer;
   String? _secret;
+  bool _acting = false;
+  bool previewing = false;
+  static const _notReady = FriendActionRefused(
+    'Friends is unavailable. Check the library and try again.',
+  );
+
+  /// Read only. A preview never creates keys, advances the outbox, registers
+  /// this device, or starts the endpoint.
+  Future<Map<String, Object?>> inspect() async {
+    final repo = repository();
+    if (repo == null ||
+        !repo.writable ||
+        lib == null ||
+        FriendLib.of(lib!) == null) {
+      throw _notReady;
+    }
+    return repo.friends(_inspect);
+  }
+
   Future<Map<String, Object?>>? _ticking;
 
   /// Starts the periodic upkeep.
@@ -73,12 +92,18 @@ class PhoneFriends extends ChangeNotifier {
   /// Brings the roster, the endpoint and the outbox up to date, and the
   /// page's state with them. Calls in flight are shared.
   Future<void> tick() async {
+    if (_acting) return;
     try {
-      await (_ticking ??= _call(null, const {}).whenComplete(
-        () => _ticking = null,
-      ));
+      if (_pref(idPref) == null && _pref(secretPref) == null) {
+        _show(await inspect());
+        return;
+      }
+      await (_ticking ??= _call(
+        null,
+        const {},
+      ).whenComplete(() => _ticking = null));
     } catch (e) {
-      debugPrint('friends: ${e.runtimeType}');
+      _show(const {'available': false});
     }
   }
 
@@ -88,14 +113,25 @@ class PhoneFriends extends ChangeNotifier {
     String action, [
     Map<String, Object?> body = const {},
   ]) async {
-    // The identity is sealed under the household key: a phone that never
-    // had one makes it when it names the household.
-    if (action == 'name') await logins.ensureKey();
-    final r = await _call(action, body);
-    if (r['refused'] case final String why) {
-      throw FriendActionRefused(why, (r['status'] as num?)?.toInt() ?? 409);
+    if (_acting) {
+      throw const FriendActionRefused('Another action is in progress.');
     }
-    return r;
+    _acting = true;
+    try {
+      await _ticking;
+      if (action == 'name') {
+        await inspect();
+        await logins.ensureKey();
+      }
+      final r = await _call(action, body);
+      if (r['available'] != true) throw _notReady;
+      if (r['refused'] case final String why) {
+        throw FriendActionRefused(why, (r['status'] as num?)?.toInt() ?? 409);
+      }
+      return r;
+    } finally {
+      _acting = false;
+    }
   }
 
   /// The household key moved to an older one: the identity follows.
@@ -123,8 +159,8 @@ class PhoneFriends extends ChangeNotifier {
     if (id is String && isKeyHex(id) && secret != null) {
       return (id: id, secret: _secret = secret);
     }
-    // A new friend key: none yet, or the sealed one can't be opened (the
-    // Keystore was reset). Friends learn the new one from the next roster.
+    // Never replace an existing identity when Keychain is unavailable.
+    if (id != null || _pref(secretPref) != null) throw _notReady;
     final k = l.keygen();
     final newId = k['id'], newSecret = k['secret'];
     if (newId is! String || newSecret is! String) return null;
@@ -141,7 +177,7 @@ class PhoneFriends extends ChangeNotifier {
     Map<String, Object?> body,
   ) async {
     final repo = repository();
-    if (repo == null || !repo.writable) return state;
+    if (repo == null || !repo.writable) throw _notReady;
     final keys = await _keys();
     if (keys == null) {
       _show(const {'available': false});
@@ -195,6 +231,25 @@ class PhoneFriends extends ChangeNotifier {
 // ── On the database isolate ──
 //
 // Built in top-level functions so the closures carry only strings.
+
+Future<Map<String, Object?>> _inspect(Database db) async {
+  final store = FriendStore(catalogueOf(db));
+  return {
+    'available': true,
+    'name': store.householdName,
+    'identity': store.identityPublic,
+    'relay_only': store.relayOnly,
+    'friends': [
+      for (final f in store.friends)
+        {
+          'identity': f.identity,
+          'name': f.name,
+          'state': f.state.name,
+          'grants': f.grants.toJson(),
+        },
+    ],
+  };
+}
 
 Future<Map<String, Object?>> Function(Database) _job(
   String id,
@@ -254,7 +309,7 @@ Future<Map<String, Object?>> _run(
       role: DeviceRole.phone,
       householdKey: () => made.key,
       relay: () => made.relay,
-      log: (m) => debugPrint('friends: $m'),
+      invitationsOnly: true,
       start: friendLib == null
           ? null
           : ({required allow, required open, required relayOnly}) async =>
@@ -275,6 +330,10 @@ Future<Map<String, Object?>> _run(
     ..relay = relay
     ..secret = secret;
   final rt = w.rt;
+  // A phone joining a named household must first receive its key via pairing.
+  if (action == 'add' && w.key == null) {
+    throw const FriendActionRefused('Sync your household key first.');
+  }
   // A phone makes the household key when it names the household.
   Map<String, Object?> shown() => {...rt.toJson(), 'can_sign': true};
   final args = (jsonDecode(body) as Map).cast<String, Object?>();
@@ -290,12 +349,7 @@ Future<Map<String, Object?>> _run(
       return shown();
   }
   try {
-    final extra = await friendAction(
-      rt,
-      action,
-      args,
-      qrSvg: w.lib.qrSvg,
-    );
+    final extra = await friendAction(rt, action, args, qrSvg: w.lib.qrSvg);
     await rt.tick();
     return {...shown(), ...extra};
   } on FriendActionRefused catch (e) {

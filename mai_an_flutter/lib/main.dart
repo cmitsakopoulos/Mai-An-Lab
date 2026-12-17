@@ -96,6 +96,7 @@ import 'sync/art_rpc.dart';
 import 'sync/assistant_rpc.dart';
 import 'sync/p2p_link.dart';
 import 'sync/household_login_bridge.dart';
+import 'sync/friends_phone.dart';
 import 'sync/remote_link.dart';
 import 'sync/problem_reports.dart';
 import 'sync/state_bundles.dart';
@@ -986,6 +987,19 @@ Future<void> startApp({
       unawaited(householdLogins.reconcile());
     },
   );
+  if (Platform.isIOS) {
+    final friends = PhoneFriends(
+      repository: () => library.repository,
+      logins: householdLogins,
+      pref: syncHost.pref,
+      savePref: syncHost.savePref,
+      vault: const MobileSecretVault.friend(),
+      relay: () => sync.remote?.relay,
+    );
+    sync.friends = friends;
+    householdLogins.onReseal = friends.reseal;
+    unawaited(loaded.then((_) => friends.begin()));
+  }
   // On a cold launch the database can still be opening here. Attach the
   // local history view once the repository is ready without delaying startup.
   unawaited(loaded.then((_) => householdDownloads.importLegacyHistory(dataDir)));

@@ -11,6 +11,7 @@ import '../sync/qr_scan_page.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'settings_kit.dart';
+import 'friend_invitation.dart';
 import 'settings_page.dart' show Dim, GroupBody;
 
 /// Settings → Friends (PLAN_FRIENDS F1): the same as the Companion's
@@ -56,8 +57,12 @@ class _FriendsGroupState extends State<FriendsGroup> {
     } on FriendActionRefused catch (e) {
       notify('Friends', e.message, kind: NoticeKind.problem);
       return null;
-    } catch (e) {
-      notify('Friends', '$e', kind: NoticeKind.problem);
+    } catch (_) {
+      notify(
+        'Friends',
+        'Unable to complete this action.',
+        kind: NoticeKind.problem,
+      );
       return null;
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -81,14 +86,32 @@ class _FriendsGroupState extends State<FriendsGroup> {
         child: Padding(
           padding: EdgeInsets.all(32),
           child: Dim(
-            "Friends can't run on this phone: its link library is missing.",
+            "Friends needs a writable library, secure storage and the Friends link library.",
             size: 14,
           ),
         ),
       );
     }
     final name = s['name'] as String?;
-    if (name == null || _renaming) return GroupBody(children: [_nameForm(name)]);
+    if (name == null || _renaming) {
+      return GroupBody(
+        children: [
+          if (name == null)
+            SettingsSection(
+              header: 'Add a friend',
+              children: [
+                SettingsTile.nav(
+                  leading: const SettingsIcon(Icons.link_rounded),
+                  title: 'Paste a link',
+                  subtitle: 'Review an invitation before sending a request.',
+                  onTap: _busy ? null : _paste,
+                ),
+              ],
+            ),
+          _nameForm(name),
+        ],
+      );
+    }
     final all = _friends(s);
     final asks = all.where((x) => x['state'] == 'pendingIn').toList();
     final waiting = all.where((x) => x['state'] == 'pendingOut').toList();
@@ -96,16 +119,12 @@ class _FriendsGroupState extends State<FriendsGroup> {
     return GroupBody(
       children: [
         if (s['rotate_suggested'] == true) _rotateCard(),
-        if (s['error'] case final String e)
-          Dim("The friend link isn't running: $e", color: Tokens.amber),
+        if (s['error'] != null)
+          const Dim("The friend link isn't running.", color: Tokens.amber),
         SettingsSection(
           header: 'Friends',
           info:
-              'Friends see song names and what you choose to share: '
-              'playlists you pick, and only if you say so your whole song '
-              "list or what you're playing. Music never leaves your "
-              'household, and friends never learn your files, logins, '
-              'downloads or where your devices are.',
+              'An invitation exchanges signed household names and friend device lists. Friends do not gain access to your household, files or logins.',
           footer: 'Friends see you as “$name”.',
           children: [
             for (final x in [...asks, ...waiting, ...friends]) _friendTile(x),
@@ -184,7 +203,7 @@ class _FriendsGroupState extends State<FriendsGroup> {
         child: ModernTextField(
           fieldKey: const ValueKey('friends-name'),
           label: 'Household name',
-          hint: 'Like “The Smiths at No. 12”',
+          hint: 'Choose a name to show friends',
           controller: _name,
           error: _nameError,
         ),
@@ -266,7 +285,9 @@ class _FriendsGroupState extends State<FriendsGroup> {
   static String canSee(Map<String, Object?> x) {
     final g = (x['grants'] as Map?) ?? const {};
     return [
-      g['library'] == true ? 'your whole song list' : 'only playlists you share',
+      g['library'] == true
+          ? 'your whole song list'
+          : 'only playlists you share',
       if (g['now_playing'] == true) "what you're playing",
       if (g['listen_along'] == true) 'listening along',
       if (g['cards'] == false) 'no song cards',
@@ -285,7 +306,7 @@ class _FriendsGroupState extends State<FriendsGroup> {
         return SettingsCustomTile(
           title: title,
           subtitle: 'Wants to be friends',
-          child: Row(
+          child: Wrap(
             children: [
               FilledButton(
                 onPressed: _busy
@@ -367,7 +388,7 @@ class _FriendsGroupState extends State<FriendsGroup> {
       isScrollControlled: true,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -414,54 +435,14 @@ class _FriendsGroupState extends State<FriendsGroup> {
     );
   }
 
-  Future<void> _add(String link) async {
-    final r = await _act('add', {'link': link});
-    if (r != null) {
-      notify('Friends', 'Asked ${r['added'] ?? 'them'}. They need to accept.');
-    }
-  }
-
   Future<void> _scan() async {
     final lib = f.lib;
     if (lib == null) return;
     final link = await QrScanPage.friendInvite(context, lib);
-    if (link != null) await _add(link);
+    if (link != null && mounted) await reviewFriend(context, f, link: link);
   }
 
-  Future<void> _paste() async {
-    final clip = (await Clipboard.getData('text/plain'))?.text?.trim() ?? '';
-    if (!mounted) return;
-    final ctl = TextEditingController(
-      text: clip.startsWith('maian://friend?') ? clip : '',
-    );
-    final link = await showDialog<String>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        backgroundColor: Tokens.surface,
-        title: const Text(
-          'Paste an invite link',
-          style: TextStyle(color: Tokens.text),
-        ),
-        content: TextField(
-          controller: ctl,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: 'maian://friend?…'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, ctl.text.trim()),
-            child: const Text('Add'),
-          ),
-        ],
-      ),
-    );
-    ctl.dispose();
-    if (link != null && link.isNotEmpty) await _add(link);
-  }
+  Future<void> _paste() => reviewFriend(context, f);
 }
 
 /// One friend: their name here, what they can do, and remove.
@@ -564,9 +545,7 @@ class _FriendSheetState extends State<_FriendSheet> {
               SettingsSection(
                 header: 'What ${x['name']} can do',
                 footer:
-                    'They see ${_FriendsGroupState.canSee(x)}. Never shared: '
-                    'your files, logins, downloads, or where your devices '
-                    'are.',
+                    'Household permissions also apply on other devices. Your files and logins stay private.',
                 children: [
                   for (final (k, t, sub) in _grants)
                     SettingsTile.toggle(
@@ -606,7 +585,8 @@ class QrSvg extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = double.tryParse(
+    final size =
+        double.tryParse(
           RegExp(r'viewBox="0 0 (\d+)').firstMatch(svg)?.group(1) ?? '',
         ) ??
         0;
