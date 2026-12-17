@@ -173,6 +173,8 @@ void main() {
     final r = await phone.sync(page: 6);
     expect(r.complete, isTrue);
     expect(r.peerName, 'Studio Mac');
+    // The phone took rows in: its card fills up on the page for a moment.
+    expect(srv.fillingNow()['Pixel 9'], greaterThan(0));
     String titles(Database db) => [
       for (final s in db.select('SELECT title FROM songs ORDER BY title'))
         s['title'],

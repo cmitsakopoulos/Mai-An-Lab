@@ -1176,6 +1176,22 @@ svg.ng[data-lens="activity"] .ng-edge:not(.moving) .ng-elabel{display:none}
 .dev-ico svg{width:21px;height:21px}
 .dev-ico.on{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
 .dev-ico.mac{background:color-mix(in srgb,var(--blue) 15%,transparent);color:var(--blue)}
+/* A phone taking in the catalogue: a nozzle pumps into a database. */
+.dev-ico.filling{width:58px;background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--blue)}
+.dev-ico.filling svg{width:50px;height:38px;overflow:visible}
+.fp-liquid{fill:var(--blue);opacity:.5}
+.fp-level{animation:fp-rise 3.2s cubic-bezier(.45,0,.55,1) infinite}
+.fp-wave{animation:fp-slosh 1.1s linear infinite}
+.fp-hose-flow{stroke-dasharray:2 4;animation:fp-flow .5s linear infinite}
+.fp-drop{fill:var(--blue);animation:fp-drip .9s ease-in infinite;opacity:0}
+.fp-drop.d2{animation-delay:.3s}.fp-drop.d3{animation-delay:.6s}
+.fp-nozzle{transform-box:fill-box;transform-origin:100% 0;animation:fp-squeeze .9s ease-in-out infinite}
+@keyframes fp-rise{0%{transform:translateY(22px)}80%,100%{transform:translateY(3px)}}
+@keyframes fp-slosh{from{transform:translateX(-18px)}to{transform:translateX(0)}}
+@keyframes fp-flow{to{stroke-dashoffset:-6}}
+@keyframes fp-drip{0%{transform:translateY(0);opacity:0}15%{opacity:1}100%{transform:translateY(9px);opacity:0}}
+@keyframes fp-squeeze{0%,100%{transform:rotate(0)}50%{transform:rotate(-3deg)}}
+@media (prefers-reduced-motion:reduce){.fp-level,.fp-wave,.fp-hose-flow,.fp-drop,.fp-nozzle{animation:none}.fp-level{transform:translateY(10px)}}
 
 /* Settings (3.3): a rail of groups beside one long page */
 .set-layout{display:grid;grid-template-columns:190px minmax(0,1fr);gap:28px;align-items:start}

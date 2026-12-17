@@ -2149,6 +2149,7 @@ class CompanionServer {
     covers.flush();
     artistPics.flush();
     _tick?.cancel();
+    _fillingEnd?.cancel();
     await _downloadRunner?.close();
     if (_onlineRpcMade) await onlineRpc.close();
     _windowGone?.cancel();
@@ -4272,6 +4273,10 @@ class CompanionServer {
     } on TypeError {
       return _json(req, {'error': 'Not a sync request'}, 400);
     }
+    if (op == 'pull' && peer == null) {
+      final n = (out['rows'] as List?)?.length ?? 0;
+      if (n > 0) _filling(who, n);
+    }
     if (op == 'accept' && (body['rows'] as List? ?? const []).isNotEmpty) {
       // Answered once the matching is done, so the phone's next pull has
       // the joins; the matching itself runs off this isolate.
@@ -4279,6 +4284,29 @@ class CompanionServer {
     }
     await _json(req, {'status': 'ok', ...out});
   }
+
+  /// Phones taking in changes from this computer's catalogue right now,
+  /// for the "filling up" animation on their card: name → rows this burst.
+  final _fillingNow = <String, ({int rows, DateTime at})>{};
+  Timer? _fillingEnd;
+
+  /// How long a card keeps filling after the last page went out.
+  static const _fillLinger = Duration(milliseconds: 2500);
+
+  void _filling(String phone, int rows) {
+    final was = _fillingNow[phone];
+    _fillingNow[phone] = (rows: (was?.rows ?? 0) + rows, at: DateTime.now());
+    _fillingEnd?.cancel();
+    _fillingEnd = Timer(_fillLinger, () {
+      _fillingNow.clear();
+      _changed();
+    });
+    _changed();
+  }
+
+  Map<String, int> fillingNow() => {
+    for (final e in _fillingNow.entries) e.key: e.value.rows,
+  };
 
   late final _matcher = Matcher('${home.root.path}/catalogue.db');
 
@@ -4961,6 +4989,7 @@ class CompanionServer {
       'server_only': serverOnly,
       'providers': providersAllowed,
       'logins': loginStatus(),
+      'filling': fillingNow(),
       'soulseek_unavailable': soulseekUnavailable,
       'soulseek_here': soulseekHere,
       'online_here': providersAllowed && home.catalogueOpen

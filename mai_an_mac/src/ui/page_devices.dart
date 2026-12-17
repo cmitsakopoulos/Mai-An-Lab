@@ -132,6 +132,27 @@ function phonesOf(s) {
   return [...out.values()].sort((a, b) => (b.live - a.live) || a.name.localeCompare(b.name));
 }
 
+/// A fuel nozzle pumping into a database: the phone is taking in this
+/// computer's catalogue. Static markup, no data in it.
+const FUEL_SVG = '<svg viewBox="0 0 56 42" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+  + '<defs><clipPath id="fpClip"><path d="M5 16v21a12 3.5 0 0 0 24 0V16a12 3.5 0 0 0-24 0z"/></clipPath></defs>'
+  + '<g clip-path="url(#fpClip)"><g class="fp-level"><g transform="translate(0 16)"><path class="fp-wave fp-liquid" stroke="none" d="M-19 0q4.5-2 9 0t9 0t9 0t9 0t9 0t9 0t9 0t9 0V30H-19z"/></g></g></g>'
+  + '<path d="M5 16v21a12 3.5 0 0 0 24 0V16"/><ellipse cx="17" cy="16" rx="12" ry="3.5"/>'
+  + '<path d="M5 23a12 3.5 0 0 0 24 0M5 30a12 3.5 0 0 0 24 0" opacity=".55"/>'
+  + '<circle class="fp-drop" cx="21" cy="9" r="1.2" stroke="none"/><circle class="fp-drop d2" cx="21" cy="9" r="1" stroke="none"/><circle class="fp-drop d3" cx="21" cy="9" r="1.2" stroke="none"/>'
+  + '<g class="fp-nozzle"><path d="M32 3.6 24 4.6q-3 .4-3 3" stroke-width="2.6"/><path d="M32.5 1.5v4.5"/><path d="M34 1h13a3 3 0 0 1 3 3v3H34z"/><path d="M38 7q1 4 6 4"/></g>'
+  + '<path d="M50 5q6 6 3 16t-1 20"/><path class="fp-hose-flow" d="M50 5q6 6 3 16t-1 20" stroke-width="1" opacity=".7"/>'
+  + '</svg>';
+
+function fuelIcon() {
+  const d = el('div', {class: 'dev-ico filling', title: 'Taking in the library from this computer'});
+  d.innerHTML = FUEL_SVG;
+  return d;
+}
+
+/// Changes the phone called [name] is taking in from this computer now.
+const fillingOf = (s, name) => (s.filling && name && s.filling[name]) || 0;
+
 function node(ic, cls, title, sub, onclick) {
   return el('button', {class: 'net-node', type: 'button', onclick, title: title + (sub ? ' · ' + sub : '')},
     el('div', {class: 'dev-ico ' + cls}, icon(ic)),
@@ -635,7 +656,10 @@ function renderInspector(s) {
     subText = pathWord(e.path, n.role !== 'phone') + (e.rtt_ms != null ? ' · ' + msText(e.rtt_ms) : '');
   } else if (target.kind === 'phone') {
     const p = target.phone, isLive = p && p.live && live && live.name === p.name, c = p && p.client;
-    subText = isLive
+    const fill = fillingOf(s, p && p.name);
+    subText = fill
+      ? 'Filling up from this Mac · ' + compact(fill) + ' change' + (fill === 1 ? '' : 's')
+      : isLive
       ? (linked(s) ? 'Live · ' : '') + viaOf(live) + (live.rtt != null ? ' · ' + ms(live.rtt) : '') + ' · ' + ago(live.ago)
       : c ? 'Last seen ' + ago(c.ago) : (target.node && target.node.state === 'asleep' ? 'Asleep · wakeable' : s.away ? s.away.title : 'Not connected');
   } else if (target.kind === 'mac') {
@@ -655,6 +679,7 @@ function renderInspector(s) {
     target.kind === 'edge' ? [target.edge.path, msText(target.edge.rtt_ms), target.edge.relay, target.edge.shared, target.edge.flows, target.node && target.node.wakeable, target.node && target.node.state, edgeJrn.length, edgeJrnUid, edgeJrnBusy] : null,
     target.kind === 'phone' ? [
       target.phone && target.phone.name, !!(target.phone && target.phone.live),
+      !!fillingOf(s, target.phone && target.phone.name),
       target.phone && target.phone.client && target.phone.client.cache,
       target.phone && target.phone.client && target.phone.client.app_version,
       !!(target.phone && target.phone.key),
@@ -723,7 +748,7 @@ function renderInspector(s) {
     const c = p && p.client;
     kids.push(
       el('div', {class: 'net-ins-head'},
-        el('div', {class: 'dev-ico ' + (isLive ? 'on' : '')}, icon('phone')),
+        fillingOf(s, p && p.name) ? fuelIcon() : el('div', {class: 'dev-ico ' + (isLive ? 'on' : '')}, icon('phone')),
         el('div', {class: 'grow', style: 'min-width:0'},
           el('h2', {class: 'ell'}, pName),
           el('div', {class: 'small mute ell', id: 'insSub'}, subText)),
