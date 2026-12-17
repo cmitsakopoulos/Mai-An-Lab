@@ -93,6 +93,42 @@ function addForm() {
     row);
 }
 
+/// Add friend from anywhere (PLAN_5.3_HUB_POLISH H3): the invite (QR and
+/// link) and a box for their link, in a sheet. Before the household has a
+/// name, the Friends page instead.
+export async function openAddFriend(goFriends) {
+  if (!info) { try { info = await get('/api/friends'); } catch (_) { /* below */ } }
+  if (!info || info.available === false || info.starting || !info.name || !info.can_sign) { goFriends(); return; }
+  const r = await act('invite');
+  if (!r || !r._ok) return;
+  const box = el('div', {class: 'qrbox'});
+  if (r.svg) box.innerHTML = r.svg;
+  const input = el('input', {type: 'text', placeholder: 'maian://friend?…', 'aria-label': 'Their invite link', autocomplete: 'off', spellcheck: 'false', style: 'flex:1;min-width:200px'});
+  let sh = null, row;
+  const add = btn('Add', async () => {
+    if (!input.value.trim()) { fieldError([input], 'Paste the link they sent', row); return; }
+    add.disabled = true;
+    await act('add', {link: input.value}, x => { notify('Asked ' + (x.added || 'them') + '. They need to accept.'); if (sh) sh.close(); });
+    add.disabled = false;
+  }, '', 'plus');
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') add.click(); });
+  row = el('div', {class: 'row', style: 'gap:8px;flex-wrap:wrap'}, input, add);
+  sh = openSheet({
+    title: 'Add a friend',
+    subtitle: 'Friends see you as “' + info.name + '”. Song names only: music never leaves your household.',
+    body: [
+      el('div', {class: 'qrpair', style: 'margin:4px 0 14px'}, r.svg ? box : null, el('div', {class: 'grow'},
+        el('div', {class: 't'}, 'Show this to a friend'),
+        el('div', {class: 'small mute'}, 'In Mai An on their phone: Friends → Scan. It works for 10 minutes, from anywhere, while this computer is on.'),
+        el('div', {class: 'btns', style: 'margin-top:10px'}, btn('Copy link', () => copyText(r.link, 'Invite link copied'), 'ghost', 'copy')))),
+      el('div', {class: 'small mute', style: 'padding-bottom:8px'}, 'Or paste the invite link they sent you:'),
+      row,
+    ],
+    onClose: () => { if (info && info.inviting) act('invite/close'); },
+  });
+  setTimeout(() => input.focus(), 50);
+}
+
 function seen(f) {
   if (f.state === 'pendingOut') return 'Waiting for them to accept';
   if (f.state === 'pendingIn') return 'Wants to be friends';

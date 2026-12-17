@@ -9,6 +9,7 @@ import 'package:mai_an_core/download_history.dart';
 import 'package:mai_an_core/download_jobs.dart';
 import 'package:mai_an_core/formats.dart' show effectiveDownloadFormat;
 import 'package:mai_an_core/party.dart';
+import 'package:mai_an_core/hub_lines.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
@@ -27,6 +28,7 @@ import 'package:mai_an_core/catalogue.dart'
         sayWhoIAm,
         DeviceRecord,
         Flow,
+        GraphTimeline,
         LinkFact,
         LinkPath,
         MusicSpread,
@@ -1793,6 +1795,26 @@ class CompanionServer {
     name: deviceName,
   )..onChange = _changed;
 
+  /// The Hub's three tiles in the phone's words (core's hub lines).
+  Map<String, Object?> _hubTiles() {
+    final h = friends.hubFacts;
+    final room = party?.room;
+    return hubTilesJson(
+      friends: h.friends,
+      requests: friends.requests,
+      unread: friends.chatUnread,
+      lastName: h.lastName,
+      last: h.last,
+      jarvis: true,
+      partyOn: room != null,
+      guests: room == null
+          ? 0
+          : ((room.hostJson()['guests'] as List?) ?? const [])
+                .where((g) => g is Map && g['here'] == true)
+                .length,
+    );
+  }
+
   Map<String, Object?> _partyState() {
     final p = party;
     if (p == null) return {'can': false, 'on': false};
@@ -1862,12 +1884,7 @@ class CompanionServer {
     _awayTimers.remove(device)?.cancel();
     if (!_saidAway.remove(device)) return;
     post(
-      Notice(
-        'Phone',
-        '$device is back',
-        key: 'phone:$device',
-        route: '#hub',
-      ),
+      Notice('Phone', '$device is back', key: 'phone:$device', route: '#hub'),
     );
   }
 
@@ -2625,6 +2642,11 @@ class CompanionServer {
   MusicSpread? _music;
   DateTime _musicAt = DateTime(0);
 
+  /// The graph's memory (PLAN_5.3_HUB_POLISH H2): looks, the way each
+  /// down device was last up, and what just happened, for the page and
+  /// the phone alike.
+  final _graphTimeline = GraphTimeline();
+
   /// The household from this computer: [NetworkGraph]'s JSON, or null
   /// before the catalogue is open.
   Map<String, Object?>? networkGraph() {
@@ -2758,19 +2780,21 @@ class CompanionServer {
       _music = musicSpread(cat);
       _musicAt = now;
     }
-    return buildGraph(
-      here: here,
-      devices: devices,
-      extra: extra,
-      links: links,
-      flows: flows,
-      wakeable: wakeable,
-      music: _music,
-      sync: {
-        for (final e in _pulled.entries)
-          e.key: (behind: changesNotSeen(cat, e.value.$1), at: e.value.$2),
-      },
-    ).toJson();
+    return _graphTimeline.feed(
+      buildGraph(
+        here: here,
+        devices: devices,
+        extra: extra,
+        links: links,
+        flows: flows,
+        wakeable: wakeable,
+        music: _music,
+        sync: {
+          for (final e in _pulled.entries)
+            e.key: (behind: changesNotSeen(cat, e.value.$1), at: e.value.$2),
+        },
+      ).toJson(),
+    );
   }
 
   /// `Relay(https://euc1-1.relay.n0.iroh.link./)` → `euc1-1.relay.n0.iroh.link`.
@@ -4976,6 +5000,7 @@ class CompanionServer {
         'listen_wake': friends.listenWake,
       },
       'party': _partyState(),
+      'hub': _hubTiles(),
       'household': {
         'rev': keys.rev + peers.rev,
         'busy': peers.all.any((p) => p.running),

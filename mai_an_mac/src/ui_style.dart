@@ -1434,6 +1434,36 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
 /* Together (5.3 T6) */
 .tg{display:grid;grid-template-columns:minmax(260px,320px) 1fr;gap:18px;align-items:start}
 /* Hub home (5.3): the household graph + inspector (once the Network page), what needs a look, then friends. */
+/* Hub tiles (PLAN_5.3_HUB_POLISH H3): Friends, Messages, Party, like the phone's */
+.hub-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.hub-tile{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);color:var(--ink);text-decoration:none;min-width:0;transition:border-color .2s,background .2s,transform .2s cubic-bezier(.22,1,.36,1)}
+.hub-tile:hover{border-color:var(--line2);background:var(--card2)}
+.hub-tile:active{transform:scale(.985)}
+.hub-tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.hub-tile-ic{position:relative;flex:none;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--card2);color:var(--ink)}
+.hub-tile-ic svg{width:20px;height:20px}
+.hub-tile.t-friends .hub-tile-ic{color:var(--blue);background:color-mix(in srgb,var(--blue) 13%,var(--card2))}
+.hub-tile.t-messages .hub-tile-ic{color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,var(--card2))}
+.hub-tile.t-party .hub-tile-ic{color:var(--violet);background:color-mix(in srgb,var(--violet) 13%,var(--card2))}
+.hub-live{position:absolute;top:-2px;right:-2px;width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 2px var(--card)}
+.hub-live::after{content:'';position:absolute;inset:0;border-radius:50%;background:var(--ok);animation:hub-ping 2s ease-out infinite}
+@keyframes hub-ping{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.6);opacity:0}}
+.hub-tile.live{border-color:color-mix(in srgb,var(--ok) 45%,var(--line))}
+.hub-tile-txt{display:flex;flex-direction:column;min-width:0;flex:1}
+.hub-tile-t{font-weight:600;font-size:14px}
+.hub-tile-s{font-size:12px;color:var(--mute)}
+.hub-tile.has-new .hub-tile-s{color:var(--ink)}
+.hub-count{flex:none;min-width:22px;height:22px;padding:0 7px;border-radius:11px;background:var(--accent);color:var(--accent-ink);font-size:12px;font-weight:700;display:grid;place-items:center}
+.hub-tile-go{flex:none;color:var(--faint,var(--mute));opacity:0;transform:translateX(-4px);transition:opacity .2s,transform .2s}
+.hub-tile-go svg{width:16px;height:16px}
+.hub-tile:hover .hub-tile-go,.hub-tile:focus-visible .hub-tile-go{opacity:1;transform:none}
+.hub-links{display:flex;flex-wrap:wrap;gap:4px 14px;padding:2px 0 4px}
+.hub-link{display:inline-flex;align-items:center;gap:6px;background:none;border:0;padding:4px 0;color:var(--mute);font:inherit;font-size:13px;cursor:pointer}
+.hub-link svg{width:15px;height:15px}
+.hub-link:hover{color:var(--ink)}
+.hub-new{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--accent-ink);font-size:11px;font-weight:700;display:inline-grid;place-items:center}
+@media (max-width:760px){.hub-tiles{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.hub-live::after{animation:none}.hub-tile,.hub-tile-go{transition:none}}
 .hub-home .hub-side{display:flex;flex-direction:column;gap:2px;margin-top:16px}
 .hub-home .hub-side>.tg-head:first-child,.hub-home .hub-side>div:first-child>.tg-head{padding-top:0}
 @media (max-width:820px){.tg{grid-template-columns:1fr}}

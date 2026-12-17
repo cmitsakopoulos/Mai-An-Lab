@@ -193,8 +193,9 @@ const uiHtml = r'''<!doctype html>
 
   <!-- ── Hub (5.3): the household graph + inspector (the Network page's, folded in), friends' chats, playing now; Friends, Messages and Party are its own pages ── -->
   <section class="page" data-page="hub" hidden>
-    <div class="page-bar"><button class="ghost" id="hubBack" hidden>‹ Hub</button><p class="page-sub ell" id="hubSub">Chats with friends, what they're playing, and your household. Song names only: music never leaves your household.</p></div>
+    <div class="page-bar"><button class="ghost" id="hubBack" hidden>‹ Hub</button><p class="page-sub ell" id="hubSub">Chats with friends, what they're playing, and your household. Song names only: music never leaves your household.</p><div class="right" id="hubRight"></div></div>
     <div class="hub-home" id="hubHome">
+      <div class="hub-tiles" id="hubTiles" role="group" aria-label="Friends, Messages and Party"></div>
       <div class="net-workspace" id="netWorkspace">
         <div class="card net" id="netMap" aria-label="The household"></div>
         <aside class="card net-ins" id="nodeInspector" aria-label="Selected device or link"></aside>

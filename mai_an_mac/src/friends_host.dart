@@ -131,6 +131,38 @@ class FriendsHost {
     return _shared;
   }
 
+  int _hubRev = -1;
+  ({int friends, String? lastName, String? last}) _hub = (
+    friends: 0,
+    lastName: null,
+    last: null,
+  );
+
+  /// The Hub's tiles (PLAN_5.3_HUB_POLISH H3): how many friends, and the
+  /// newest chat line. Worked out once per [rev].
+  ({int friends, String? lastName, String? last}) get hubFacts {
+    final rt = _rt;
+    if (rt == null) return (friends: 0, lastName: null, last: null);
+    if (_hubRev != _rev) {
+      _hubRev = _rev;
+      try {
+        final n = rt.store.friends.where((f) => f.isFriend).length;
+        String? name, last;
+        for (final c in rt.chats.list()) {
+          if (c['last'] case final String l when l.isNotEmpty) {
+            name = c['last_out'] == true ? 'You' : '${c['name'] ?? ''}';
+            last = l;
+            break;
+          }
+        }
+        _hub = (friends: n, lastName: name, last: last);
+      } catch (_) {
+        _hub = (friends: 0, lastName: null, last: null);
+      }
+    }
+    return _hub;
+  }
+
   /// Takes household device [uid] off the friend roster: it was unpaired
   /// here. The next tick signs a roster without it and suggests a new key.
   void forgetDevice(String uid) {

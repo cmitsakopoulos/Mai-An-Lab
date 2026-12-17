@@ -11,7 +11,7 @@ const uiPageTogetherJs = r'''
 import {$, el, fill, badge, btn, post, get, notify, agoMs, hhmm, clock, go, icon} from '/js/core.js';
 import {openSheet} from '/js/components.js';
 import {app} from '/js/state.js';
-import {openInbox, openShared, openTaste, openPresets, renderFriends} from '/js/friends.js';
+import {openInbox, openShared, openTaste, openPresets, renderFriends, openAddFriend} from '/js/friends.js';
 import {renderParty} from '/js/party.js';
 import {renderNetwork, NET_SUBS} from '/js/pages/devices.js';
 
@@ -35,6 +35,7 @@ export function renderTogether(s) {
     $('hubSub').textContent = VIEW_SUB[view];
     if ($('pageTitle')) $('pageTitle').textContent = VIEW_TITLE[view];
   }
+  drawTiles(s, view);
   if (view === 'friends') return renderFriends(s);
   if (view === 'party') return renderParty(s);
   if (view === 'home') renderNetwork(s);
@@ -99,24 +100,24 @@ const head = t => el('div', {class: 'tg-head'}, t);
 function draw() {
   if (!$('tgSide')) return;
   const note = t => el('div', {class: 'small mute', style: 'padding-bottom:8px'}, t);
-  if (!info) { fill('hubSide', note('Loading…'), household()); fill('tgSide', note('Loading…')); fill('tgPane'); return; }
+  if (!info) { fill('hubSide', note('Loading…')); fill('tgSide', note('Loading…')); fill('tgPane'); return; }
   if (info.available === false || info.starting) {
     const t = info.starting ? 'Friends are starting…' : 'Friends can\'t run on this computer: its link library is missing.';
-    fill('hubSide', note(t), household());
+    fill('hubSide', note(t));
     fill('tgSide', note(t), jarvisRow());
     fill('tgPane');
     return;
   }
   if (!info.name) {
-    fill('hubSide', note('Name your household for friends first.'), btn('Set up friends', () => go('hub/friends'), '', 'plus'), household());
+    fill('hubSide', note('Name your household for friends first.'), btn('Set up friends', () => go('hub/friends'), '', 'plus'));
     fill('tgSide', head('Chats'), jarvisRow());
     fill('tgPane', el('div', {class: 'tg-empty'}, 'Once you have friends, your chats with them show here.'));
     return;
   }
-  fill('hubSide', requests(), playing(), withFriends(), household());
+  fill('hubSide', requests(), playing(), withFriends());
   const rows = chatRows();
   fill('tgSide', head('Chats'), jarvisRow(), ...rows,
-    rows.length ? null : el('div', {class: 'small mute', style: 'padding:10px 0'}, 'No chats yet. ', btn('Add a friend', () => go('hub/friends'), 'ghost', 'plus')));
+    rows.length ? null : el('div', {class: 'small mute', style: 'padding:10px 0'}, 'No chats yet. ', btn('Add a friend', () => openAddFriend(() => go('hub/friends')), 'ghost', 'plus')));
   drawPane();
 }
 
@@ -188,24 +189,49 @@ function chatRows() {
   c.unread ? badge(String(c.unread), 'acc') : null));
 }
 
+/// The friends' extras under the tiles, as quiet links; only with a friend.
 function withFriends() {
-  if (!(info.friends || []).some(f => f.state === 'friend')) {
-    return el('div', {class: 'small mute', style: 'padding:10px 0'}, 'No friends yet. ', btn('Add one', () => go('hub/friends'), 'ghost', 'plus'));
-  }
-  const n = k => info[k] ? ' (' + info[k] + ' new)' : '';
-  return el('div', {}, head('With friends'), el('div', {class: 'btns', style: 'flex-wrap:wrap'},
-    btn('Songs' + n('unread'), () => openInbox(), 'ghost', 'note'),
-    btn('Shared playlists' + n('shared_new'), () => openShared(), 'ghost', 'list'),
-    btn('Taste', () => openTaste(), 'ghost', 'spark'),
-    btn('Presets' + n('presets_new'), () => openPresets(), 'ghost', 'sliders')));
+  if (!(info.friends || []).some(f => f.state === 'friend')) return null;
+  const n = k => info[k] ? el('span', {class: 'hub-new'}, String(info[k])) : null;
+  const link = (t, run, ic, k) => el('button', {class: 'hub-link', type: 'button', onclick: run}, icon(ic), t, k ? n(k) : null);
+  return el('div', {}, head('With friends'), el('div', {class: 'hub-links'},
+    link('Songs', () => openInbox(), 'note', 'unread'),
+    link('Shared playlists', () => openShared(), 'list', 'shared_new'),
+    link('Taste', () => openTaste(), 'spark'),
+    link('Presets', () => openPresets(), 'sliders', 'presets_new')));
 }
 
-function household() {
-  const unread = chats.reduce((n, c) => n + (c.unread || 0), 0);
-  return el('div', {}, head('Your hub'), el('div', {class: 'btns', style: 'flex-wrap:wrap'},
-    btn('Friends', () => go('hub/friends'), 'ghost'),
-    btn('Messages' + (unread ? ' (' + unread + ' unread)' : ''), () => go('hub/messages'), 'ghost'),
-    btn(((app.S || {}).party || {}).on ? 'Party is on' : 'Party', () => go('hub/party'), 'ghost')));
+/// The Hub's three tiles (PLAN_5.3_HUB_POLISH H3), in the phone's words
+/// (core's hub lines, `s.hub`), and the Add friend button.
+let tilesSig = '';
+function drawTiles(s, view) {
+  const host = $('hubTiles');
+  if (!host) return;
+  const h = s.hub || {};
+  const fr = s.friends || {};
+  const right = $('hubRight');
+  if (right) {
+    const want = view === 'home' || view === 'friends' || view === 'chats';
+    if (want && !right.firstChild) right.append(btn('Add friend', () => openAddFriend(() => go('hub/friends')), '', 'plus'));
+    if (!want && right.firstChild) right.replaceChildren();
+  }
+  const sig = JSON.stringify(h) + (fr.rev || '');
+  if (sig === tilesSig && host.childElementCount) return;
+  tilesSig = sig;
+  const tile = (id, ic, t, href) => {
+    const x = t || {};
+    const badgeN = x.badge || 0;
+    return el('a', {class: 'hub-tile t-' + id + (x.live ? ' live' : '') + (badgeN ? ' has-new' : ''), href: '#' + href},
+      el('span', {class: 'hub-tile-ic'}, icon(ic), x.live ? el('span', {class: 'hub-live', title: 'On now'}) : null),
+      el('span', {class: 'hub-tile-txt'},
+        el('span', {class: 'hub-tile-t'}, x.title || ''),
+        el('span', {class: 'hub-tile-s ell'}, x.line || '')),
+      badgeN ? el('span', {class: 'hub-count', 'aria-label': badgeN + ' new'}, badgeN > 99 ? '99+' : String(badgeN)) : el('span', {class: 'hub-tile-go'}, icon('arrow')));
+  };
+  host.replaceChildren(
+    tile('friends', 'people', h.friends || {title: 'Friends'}, 'hub/friends'),
+    tile('messages', 'chat', h.messages || {title: 'Messages'}, 'hub/messages'),
+    tile('party', 'party', h.party || {title: 'Party'}, 'hub/party'));
 }
 
 // ── The open chat ──
