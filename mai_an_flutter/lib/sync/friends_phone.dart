@@ -193,6 +193,12 @@ class PhoneFriends extends ChangeNotifier {
     String action, [
     Map<String, Object?> body = const {},
   ]) async {
+    if (action == 'chats' &&
+        _pref(idPref) == null &&
+        _pref(secretPref) == null) {
+      final list = state['friends'] as List?;
+      if (list == null || list.isEmpty) return const {'chats': []};
+    }
     final exclusive = _serializedActions.contains(action);
     if (exclusive && _mutating) {
       throw const FriendActionRefused('Another action is in progress.');

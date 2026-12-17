@@ -641,10 +641,45 @@ class _Hub extends StatelessWidget {
           if (hasWorkbench) _entry(SettingsPage.metadata),
           _entry(SettingsPage.database),
         ]),
-        _group(context, 'Accounts', [
-          _entry(SettingsPage.account),
-          _entry(SettingsPage.assistant),
-        ]),
+        SettingsSection(
+          header: 'Accounts',
+          children: [
+            for (final e in [
+              _entry(SettingsPage.account),
+              _entry(SettingsPage.assistant),
+            ])
+              SettingsAnchor(
+                id: _anchorOf(e.page),
+                child: SettingsTile.nav(
+                  leading: SettingsIcon(
+                    e.icon,
+                    color: _badgeColor(context, e.page),
+                  ),
+                  title: e.title,
+                  subtitle: e.subtitle,
+                  onTap: () => onOpen(e.page),
+                ),
+              ),
+            if ((Platform.isIOS || context.isIPhone) &&
+                sharing?.pickFolder != null)
+              SettingsAnchor(
+                id: 'account.soulseek_sharing',
+                child: SettingsTile.nav(
+                  leading: SettingsIcon(
+                    Icons.ios_share_rounded,
+                    color: _badgeColor(context, SettingsPage.account),
+                  ),
+                  title: 'Sharing',
+                  subtitle: 'Soulseek',
+                  onTap: () => showIPhoneSharing(
+                    context,
+                    sharing!,
+                    pickFolder: sharing!.pickFolder!,
+                  ),
+                ),
+              ),
+          ],
+        ),
         _group(context, 'App', [
           _entry(SettingsPage.appearance),
           _entry(SettingsPage.permissions),

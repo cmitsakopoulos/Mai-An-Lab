@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/friends.dart' show FriendActionRefused;
@@ -8,6 +9,7 @@ import '../assistant/assistant_controller.dart';
 import '../assistant/assistant_screen.dart';
 import '../core/notify.dart';
 import '../network/hub_network.dart';
+import '../settings/friend_invitation.dart' show reviewFriend;
 import '../settings/friend_playlists_ui.dart' show showSharedPlaylists;
 import '../settings/friend_presets_ui.dart' show showFriendPresets;
 import '../settings/friend_taste_ui.dart' show showFriendTaste;
@@ -89,6 +91,17 @@ class TogetherScreenState extends State<TogetherScreen> {
         f.state['starting'] == true) {
       return;
     }
+    final friends = f.state['friends'] as List?;
+    if (friends == null || friends.isEmpty) {
+      if (mounted && _chats.isNotEmpty) {
+        setState(() {
+          _chats = const [];
+          _sig = '';
+        });
+        _chatsRev.value++;
+      }
+      return;
+    }
     try {
       final r = await f.act('chats');
       final list = [
@@ -120,8 +133,12 @@ class TogetherScreenState extends State<TogetherScreen> {
     } on FriendActionRefused catch (e) {
       notify('Friends', e.message, kind: NoticeKind.problem);
       return null;
-    } catch (e) {
-      notify('Friends', '$e', kind: NoticeKind.problem);
+    } catch (_) {
+      notify(
+        'Friends',
+        'Unable to complete this action.',
+        kind: NoticeKind.problem,
+      );
       return null;
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -243,12 +260,17 @@ class TogetherScreenState extends State<TogetherScreen> {
           title: 'Name your household to start',
           body:
               'Friends see this name. Then share an invite, or open one a '
-              'friend sent you.',
+              'friend sent you.'
+              '${Platform.isIOS ? ' On iPhone, friend messages and live updates run while Mai An is open.' : ''}',
           action: 'Set up',
           onTap: () => _page(SettingsPage.friends),
+          secondaryAction: Platform.isIOS ? 'Paste a link' : null,
+          onSecondaryTap: Platform.isIOS
+              ? () => reviewFriend(context, f!)
+              : null,
         ),
-      if (s['error'] case final String e)
-        _Note("The friend link isn't running: $e", color: Tokens.amber),
+      if (s['error'] != null)
+        const _Note("The friend link isn't running.", color: Tokens.amber),
       if (widget.sync case final sync?)
         HubNetwork(
           manager: sync,
@@ -523,24 +545,28 @@ class TogetherScreenState extends State<TogetherScreen> {
       subtitle: x['household'] is String && x['household'] != name
           ? 'From ${x['household']}'
           : 'Wants to be friends',
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextButton(
-            onPressed: _busy ? null : () => _act('decline', {'identity': id}),
-            child: const Text('Decline'),
-          ),
-          FilledButton(
-            onPressed: _busy
-                ? null
-                : () async {
-                    if (await _act('accept', {'identity': id}) != null) {
-                      notify('Friends', 'You and $name are friends');
-                    }
-                  },
-            child: const Text('Accept'),
-          ),
-        ],
+      extra: Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton(
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      if (await _act('accept', {'identity': id}) != null) {
+                        notify('Friends', 'You and $name are friends');
+                      }
+                    },
+              child: const Text('Accept'),
+            ),
+            TextButton(
+              onPressed: _busy ? null : () => _act('decline', {'identity': id}),
+              child: const Text('Decline'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -799,12 +825,16 @@ class _Prompt extends StatelessWidget {
     required this.body,
     required this.action,
     required this.onTap,
+    this.secondaryAction,
+    this.onSecondaryTap,
   });
   final IconData icon;
   final String title;
   final String body;
   final String action;
   final VoidCallback onTap;
+  final String? secondaryAction;
+  final VoidCallback? onSecondaryTap;
 
   @override
   Widget build(BuildContext context) {
@@ -835,7 +865,15 @@ class _Prompt extends StatelessWidget {
             const SizedBox(height: 4),
             Text(body, style: const TextStyle(color: Tokens.dim)),
             const SizedBox(height: 10),
-            FilledButton(onPressed: onTap, child: Text(action)),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton(onPressed: onTap, child: Text(action)),
+                if (secondaryAction case final sec? when onSecondaryTap != null)
+                  OutlinedButton(onPressed: onSecondaryTap, child: Text(sec)),
+              ],
+            ),
           ],
         ),
       ),

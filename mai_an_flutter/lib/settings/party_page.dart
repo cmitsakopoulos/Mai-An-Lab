@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mai_an_core/party.dart' show PartyRefused, PartyRules;
@@ -33,8 +35,12 @@ class _PartyGroupState extends State<PartyGroup> {
       await f();
     } on PartyRefused catch (e) {
       notify('Party', e.message, kind: NoticeKind.problem);
-    } catch (e) {
-      notify('Party', '$e', kind: NoticeKind.problem);
+    } catch (_) {
+      notify(
+        'Party',
+        'Unable to update the party queue.',
+        kind: NoticeKind.problem,
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -55,7 +61,8 @@ class _PartyGroupState extends State<PartyGroup> {
             'search your songs by name and add them to the end of your '
             'queue, a few each, and can vote to skip. They see song names '
             'only: never your music, files, logins or devices. The link '
-            'stops working when the party ends.',
+            'stops working when the party ends.'
+            '${Platform.isIOS ? ' On iPhone, the party stays open while Mai An is in the foreground and requires Local Network permission.' : ''}',
         children: [
           SettingsTile.toggle(
             title: 'Guests can add songs',
