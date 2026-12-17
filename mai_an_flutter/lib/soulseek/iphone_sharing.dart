@@ -1233,11 +1233,8 @@ class IPhoneSharing extends ChangeNotifier {
         return const [];
       case IPhoneShareSource.folder:
         try {
-          if (!folder.accessible) {
-            _error =
-                'The shared folder is missing or was moved. Choose it again.';
-            return const [];
-          }
+          // scan creates the empty first-run folder only when no choice
+          // exists. It checks access before reading any files.
           final list = await folder.scan(selected);
           _error = folder.accessible
               ? null

@@ -337,6 +337,11 @@ void main() {
       var s = await w.sharing();
       expect(s.source, IPhoneShareSource.folder);
       expect(s.root, '${w.docs.path}/Soulseek Share');
+      await s.rescan();
+      expect(s.error, isNull);
+      expect(Directory(s.root).existsSync(), isTrue);
+      expect(s.fileCount, 0);
+      expect(s.libraryStore.enabled, isFalse);
 
       File('${w.data}/iphone-soulseek-share').writeAsStringSync('');
       s = await w.sharing();
@@ -349,6 +354,11 @@ void main() {
       expect(s.source, IPhoneShareSource.folder);
       expect(s.root, '${w.docs.path}/Mine');
       expect(s.libraryStore.enabled, isFalse);
+      Directory(s.root).deleteSync();
+      await s.rescan();
+      expect(s.error, isNotNull);
+      expect(s.fileCount, 0);
+      expect(Directory(s.root).existsSync(), isFalse);
     });
 
     test('older untracked download mixed with manual files stays private by '
