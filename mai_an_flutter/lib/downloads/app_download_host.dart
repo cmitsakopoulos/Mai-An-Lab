@@ -220,7 +220,7 @@ class AppDownloadHost implements DownloadHost {
       }
     }
     // DownloadQueue records household history after publication. Writing
-    // legacy history.json here would reimport these jobs at the next launch.
+    // legacy history.json too would display these jobs twice.
     return saved;
   }
 

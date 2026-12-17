@@ -11,6 +11,7 @@ import '../ui/page_header.dart';
 import '../ui/tokens.dart';
 import 'download_dock.dart'
     show DownloadJobRow, RemoteDownloadJobRow, DownloadSummary;
+import 'download_history.dart';
 import 'download_queue.dart';
 import 'quality_selector.dart';
 
@@ -33,7 +34,7 @@ Future<void> openDownloadsPage(
 );
 
 /// Full-screen Downloads page with two sections: **Now** (live queue, Soulseek
-/// transfers, household jobs) and **History** (household-wide synced records,
+/// transfers, household jobs) and **History** (local and household records,
 /// newest first, grouped by day).
 class DownloadsPage extends StatefulWidget {
   const DownloadsPage({
@@ -62,7 +63,8 @@ class _DownloadsPageState extends State<DownloadsPage> {
       builder: (ctx) => AlertDialog(
         title: const Text('Clear download history?'),
         content: const Text(
-          'This removes every entry from every device in the household.',
+          'This clears local download history on this phone and shared '
+          'history on every device in the household. Your files stay in place.',
         ),
         actions: [
           TextButton(
@@ -77,7 +79,11 @@ class _DownloadsPageState extends State<DownloadsPage> {
       ),
     );
     if (ok == true) {
-      await widget.queue.household?.clearHistory();
+      try {
+        await widget.queue.household?.clearHistory();
+      } on Object {
+        widget.onSnack('Could not clear all download history. Try again.');
+      }
     }
   }
 
@@ -87,7 +93,9 @@ class _DownloadsPageState extends State<DownloadsPage> {
       builder: (ctx) => AlertDialog(
         title: const Text('Remove from history?'),
         content: Text(
-          'Remove "${rec.title}" from every device in the household?',
+          DownloadHistoryStore.isLocal(rec.id)
+              ? 'Remove "${rec.title}" from this phone’s history?'
+              : 'Remove "${rec.title}" from every device in the household?',
         ),
         actions: [
           TextButton(
@@ -107,7 +115,11 @@ class _DownloadsPageState extends State<DownloadsPage> {
       setState(() => _removingIds.add(rec.id));
       await Future<void>.delayed(Tokens.motionFast);
     }
-    await widget.queue.household?.removeHistory(rec.id);
+    try {
+      await widget.queue.household?.removeHistory(rec.id);
+    } on Object {
+      widget.onSnack('Could not remove this entry. Try again.');
+    }
     if (mounted) setState(() => _removingIds.remove(rec.id));
   }
 

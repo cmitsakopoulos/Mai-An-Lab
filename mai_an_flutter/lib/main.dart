@@ -876,7 +876,6 @@ Future<void> startApp({
   );
   sync.householdDownloads = householdDownloads;
   downloads.household = householdDownloads;
-  unawaited(householdDownloads.importLegacyHistory(dataDir));
   // D22: ask the computer whether it is on Soulseek before logging in here.
   if (downloads.soulseek case final slsk?) {
     final pauseJobs = slsk.beforeLogin;
@@ -987,7 +986,9 @@ Future<void> startApp({
       unawaited(householdLogins.reconcile());
     },
   );
-  unawaited(householdDownloads.refresh());
+  // On a cold launch the database can still be opening here. Attach the
+  // local history view once the repository is ready without delaying startup.
+  unawaited(loaded.then((_) => householdDownloads.importLegacyHistory(dataDir)));
   unawaited(householdLogins.reconcile());
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,
