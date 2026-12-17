@@ -53,6 +53,7 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
   bool _busy = false;
   FriendInvite? _invite;
   String? _ownName;
+  String? _safetyCode;
   String? _problem;
   String? _nameError;
 
@@ -101,6 +102,10 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
         } else {
           invite = inv;
           _ownName = s['name'] as String?;
+          _safetyCode = friendSafetyCodeOrNull(
+            s['identity'] as String?,
+            inv.roster.identity,
+          );
         }
       }
     } catch (_) {
@@ -202,6 +207,35 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
                   'learn your files, logins or where your devices are.',
                   size: 13,
                 ),
+                if (_safetyCode case final code?)
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Tokens.surface2,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 4,
+                      children: [
+                        const Dim('Safety code (optional check)', size: 12),
+                        Text(
+                          code,
+                          key: const ValueKey('preview-safety-code'),
+                          style: const TextStyle(
+                            color: Tokens.text,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const Dim(
+                          'If you want to be sure, check this code matches on '
+                          'their Mai An.',
+                          size: 12,
+                        ),
+                      ],
+                    ),
+                  ),
                 if (_ownName case final own?)
                   Dim('Sending as “$own”', size: 13)
                 else

@@ -2,6 +2,7 @@ package com.mitsakopoulos.maianlab.mai_an_lab
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
@@ -158,6 +159,27 @@ object AppChannels {
                     val sealed = call.arguments as? String
                     if (sealed == null) result.error("args", "no secret", null)
                     else result.success(KeyVault.open(sealed))
+                }
+                // Share a plain text invitation via Android's share sheet (PLAN_FRIENDS P1).
+                "shareText" -> {
+                    val text = call.arguments as? String
+                    if (text.isNullOrEmpty()) {
+                        result.success(false)
+                    } else {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, text)
+                        }
+                        val chooser = Intent.createChooser(send, null)
+                        val host = activity?.get()
+                        if (host != null) {
+                            host.startActivity(chooser)
+                        } else {
+                            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            app.startActivity(chooser)
+                        }
+                        result.success(true)
+                    }
                 }
                 else -> result.notImplemented()
             }

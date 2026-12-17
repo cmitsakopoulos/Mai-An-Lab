@@ -41,7 +41,10 @@ class QrScanPage extends StatefulWidget {
         MaterialPageRoute(
           builder: (_) => QrScanPage(
             lib: lib,
-            accept: (t) => t.startsWith('maian://friend?') ? t : null,
+            accept: (t) {
+              final s = t.trim();
+              return s.startsWith('maian://friend?') ? s : null;
+            },
             notThis: "That QR code isn't a Mai An friend invite.",
             title: "Scan your friend's invite",
           ),
