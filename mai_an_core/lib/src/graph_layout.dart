@@ -114,8 +114,38 @@ GraphLayout layoutGraph(
         if (n['role'] != 'phone') n,
     ];
     if (phones.length >= 2 && rest.length >= 2) {
-      ring(rest, 0.56, 0);
       ring(phones, 1, math.pi / phones.length);
+      // Turn the inner ring so no computer sits under a phone: the turn
+      // whose nearest inner–outer pair is furthest apart, measured on the
+      // flattened ellipse the box will make of the rings.
+      final outer = [for (final n in phones) unit[n['uid'] as String]!];
+      final ax = ((w - 2 * pad) / math.max(1.0, h - 2 * pad)).clamp(1.0, 3.0);
+      final m = rest.length;
+      var best = 0.0, bestGap = -1.0;
+      for (var s = 0; s < 36; s++) {
+        final turn = s / 36 * 2 * math.pi / m;
+        var gap = double.infinity;
+        for (var i = 0; i < m; i++) {
+          final a =
+              math.pi +
+              (i / m) * 2 * math.pi -
+              math.pi / 2 +
+              math.pi / m +
+              turn;
+          final x = 0.56 * math.cos(a) * ax, y = 0.56 * math.sin(a);
+          for (final (ox, oy) in outer) {
+            gap = math.min(
+              gap,
+              math.sqrt(math.pow(x - ox * ax, 2) + math.pow(y - oy, 2)),
+            );
+          }
+        }
+        if (gap > bestGap + 1e-9) {
+          bestGap = gap;
+          best = turn;
+        }
+      }
+      ring(rest, 0.56, best);
     } else {
       ring(others, 1, 0);
     }
