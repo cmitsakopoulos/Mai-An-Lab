@@ -173,7 +173,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       ];
       _selected.removeAll(gone);
     });
-    actions.haptics?.trigger('light');
+    actions.haptics?.trigger('playlist_edit');
     unawaited(
       _write(
         () => browse.removeManyFromPlaylist(widget.playlistId, paths),

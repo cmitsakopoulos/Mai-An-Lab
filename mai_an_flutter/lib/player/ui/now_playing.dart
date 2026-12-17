@@ -1,8 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
+import '../../core/haptics.dart';
 import '../../library/library_controller.dart';
 import '../../library/playlist_actions.dart';
 import '../../settings/friend_cards_ui.dart' show cardFriends, sendToFriend;
@@ -1014,7 +1014,7 @@ class _PlayModeSwitch extends StatelessWidget {
 
     void shuffle(bool want) {
       if (want == shufOn) return;
-      HapticFeedback.selectionClick();
+      Haptics.current?.trigger('select');
       if (want != player.shuffle) {
         player.toggleShuffle(); // turning on also turns Auto-Play off
       } else if (want) {
@@ -1026,7 +1026,7 @@ class _PlayModeSwitch extends StatelessWidget {
       if (ap == null) return;
       if (!apAvailable && want) return openSheet();
       if (want == ap.enabled) return;
-      HapticFeedback.selectionClick();
+      Haptics.current?.trigger('select');
       ap.setMode(want);
       player.say(
         want

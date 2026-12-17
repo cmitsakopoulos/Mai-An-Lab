@@ -55,14 +55,14 @@ class _NoDefault {
 
 const _haptics = SettingMeta(
   'system',
-  keywords: ['vibration', 'vibrate', 'feedback', 'tactile', 'intensity'],
+  keywords: ['vibration', 'vibrate', 'feedback', 'tactile', 'pattern', 'feel'],
 );
 
 /// The entry for [key], or null when there is none (a test catches that).
 SettingMeta? settingMetaFor(String key) {
   final m = kSettingMeta[key];
   if (m != null) return m;
-  if (key.startsWith('haptics.') && key.endsWith('_intensity')) return _haptics;
+  if (key.startsWith('haptics.') && key.endsWith('_pattern')) return _haptics;
   return null;
 }
 
@@ -352,6 +352,11 @@ const kSettingMeta = <String, SettingMeta>{
     'system',
     keywords: ['vibration', 'vibrate', 'feedback', 'tactile'],
     def: true,
+  ),
+  'haptics.strength': SettingMeta(
+    'system',
+    keywords: ['vibration', 'haptic', 'strength', 'intensity'],
+    def: 1.0,
   ),
   'permissions.android': SettingMeta(
     'system',

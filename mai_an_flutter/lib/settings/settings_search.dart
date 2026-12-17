@@ -154,12 +154,12 @@ const kSettingEntries = [
   SettingEntry(
     page: SettingsPage.haptics,
     title: 'Haptic Feedback',
-    subtitle: 'Vibration settings and intensity controls',
+    subtitle: 'A vibration pattern per action, and strength',
     category: 'LISTENING',
     icon: Icons.vibration_rounded,
     keywords: [
       'vibration', 'haptic', 'intensity', 'feedback', 'touch', 'tactile', //
-      'drag', 'swipe', 'vibrate', 'motor', 'click',
+      'drag', 'swipe', 'vibrate', 'motor', 'click', 'pattern', 'feel',
     ],
   ),
   SettingEntry(
@@ -368,10 +368,16 @@ const kSettingRows = [
     'vibration',
     'vibrate',
   ]),
-  SettingRow(SettingsPage.haptics, 'haptics.intensity', 'Haptic Intensity', [
+  SettingRow(SettingsPage.haptics, 'haptics.strength', 'Haptic Strength', [
+    'strength',
     'intensity',
     'vibration',
-    'strength',
+  ]),
+  SettingRow(SettingsPage.haptics, 'haptics.intensity', 'Haptic Patterns', [
+    'pattern',
+    'feel',
+    'intensity',
+    'vibration',
   ]),
   SettingRow(
     SettingsPage.permissions,

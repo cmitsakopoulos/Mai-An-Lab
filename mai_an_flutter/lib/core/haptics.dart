@@ -1,77 +1,221 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// The `[haptics]` table of config.toml (Flet Settings → Haptics).
+/// One feel: Android haptic primitives played in order. On phones without
+/// primitives the native side approximates it with a short waveform, and
+/// without that either it falls back to [legacy] (Flutter's stock taps).
+class HapticPattern {
+  const HapticPattern(this.id, this.label, this.blurb, this.steps, this.legacy);
+
+  final String id, label, blurb;
+
+  /// (primitive, scale 0–1, delay before it in ms).
+  final List<(String, double, int)> steps;
+
+  /// light, medium, heavy or selection.
+  final String legacy;
+
+  static const all = [
+    HapticPattern('soft', 'Soft tick', 'A faint, low tick', [
+      ('low_tick', 1, 0),
+    ], 'selection'),
+    HapticPattern('tick', 'Tick', 'A crisp, short tick', [
+      ('tick', 1, 0),
+    ], 'selection'),
+    HapticPattern('click', 'Click', 'One firm click', [
+      ('click', 1, 0),
+    ], 'light'),
+    HapticPattern('double', 'Double click', 'Two quick clicks', [
+      ('click', 0.7, 0),
+      ('click', 1, 70),
+    ], 'medium'),
+    HapticPattern('thud', 'Thud', 'A deep, heavy knock', [
+      ('thud', 1, 0),
+    ], 'heavy'),
+    HapticPattern('rise', 'Rise', 'Swells up quickly', [
+      ('quick_rise', 1, 0),
+    ], 'medium'),
+    HapticPattern('fall', 'Fall', 'Drops away quickly', [
+      ('quick_fall', 1, 0),
+    ], 'light'),
+    HapticPattern('spin', 'Spin', 'A short whirl', [('spin', 1, 0)], 'medium'),
+    HapticPattern('heartbeat', 'Heartbeat', 'Two knocks, soft then strong', [
+      ('thud', 0.55, 0),
+      ('thud', 1, 130),
+    ], 'heavy'),
+    HapticPattern('success', 'Success', 'A swell that lands on a click', [
+      ('slow_rise', 0.6, 0),
+      ('click', 1, 30),
+    ], 'heavy'),
+  ];
+
+  static HapticPattern? byId(String id) {
+    for (final p in all) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+}
+
+/// The `[haptics]` table of config.toml.
+///
+/// Since 5.3 each action has its own feel, `<action>_pattern` (a
+/// [HapticPattern] id or `none`), and one `strength` scales them all. The
+/// older `<action>_intensity` only counts when it is `none`: that action
+/// stays off until a pattern is picked.
 class HapticsConfig {
-  const HapticsConfig({this.enabled = true, this.intensities = const {}});
+  const HapticsConfig({
+    this.enabled = true,
+    this.patterns = const {},
+    this.intensities = const {},
+    this.strength = 1,
+  });
 
   /// `haptic_feedback_enabled`, default on.
   final bool enabled;
 
-  /// `<action>_intensity` values as stored, keyed by action.
+  /// `<action>_pattern` values as stored, keyed by action.
+  final Map<String, String> patterns;
+
+  /// Legacy `<action>_intensity` values, keyed by action.
   final Map<String, String> intensities;
+
+  /// `strength`, 0.2–1.
+  final double strength;
+
+  static const minStrength = 0.2;
 
   static HapticsConfig fromToml(Object? table) {
     if (table is! Map) return const HapticsConfig();
     final on = table['haptic_feedback_enabled'];
+    final patterns = <String, String>{};
     final levels = <String, String>{};
     table.forEach((k, v) {
       final key = '$k';
-      if (key.endsWith('_intensity') && v is String) {
+      if (v is! String) return;
+      if (key.endsWith('_pattern')) {
+        patterns[key.substring(0, key.length - '_pattern'.length)] = v;
+      } else if (key.endsWith('_intensity')) {
         levels[key.substring(0, key.length - '_intensity'.length)] = v;
       }
     });
-    return HapticsConfig(enabled: on is bool ? on : true, intensities: levels);
+    return HapticsConfig(
+      enabled: on is bool ? on : true,
+      patterns: patterns,
+      intensities: levels,
+      strength: parseStrength(table['strength']),
+    );
   }
 
-  /// main.py `_trigger_haptic_async` defaults.
-  static const defaults = {
-    'eq_drag': 'light',
-    'swipe_queue': 'medium',
-    'swipe_back': 'light',
-    'long_press': 'heavy',
-    'network_tap': 'selection',
-    'network_reseed': 'medium',
-    'network_walk': 'light',
+  static double parseStrength(Object? v) => switch (v) {
+    final num n when n.isFinite => n.toDouble().clamp(minStrength, 1),
+    _ => 1,
   };
 
-  static const _levels = {
-    'light',
-    'medium',
-    'heavy',
-    'selection',
-    'vibrate',
-    'none',
-  };
+  /// Every action with a setting: key, label, what it's for, default.
+  static const actions = [
+    ('long_press', 'Long press', 'Holding a track or row', 'thud'),
+    ('swipe_queue', 'Add to queue', 'Swiping a track into the queue', 'double'),
+    ('select', 'Select & toggle', 'Picking rows, shuffle, Auto-Play', 'tick'),
+    (
+      'playlist_edit',
+      'Playlist changes',
+      'Adding to or removing from playlists',
+      'rise',
+    ),
+    ('swipe_back', 'Swipe back', 'Leaving a page with a swipe', 'fall'),
+    ('eq_drag', 'EQ & sliders', 'Each step while dragging', 'soft'),
+    (
+      'network_tap',
+      'Network: tap a node',
+      'Inspecting a song in the graph',
+      'click',
+    ),
+    ('network_walk', 'Network: walk', 'Each step of a walk', 'tick'),
+    ('network_reseed', 'Network: reseed', 'Rebuilding the graph', 'spin'),
+    (
+      'download_done',
+      'Download finished',
+      'When downloads complete',
+      'success',
+    ),
+  ];
 
-  /// The intensity [action] resolves to, or null for none. An intensity
-  /// name passed as the action is used as is.
-  String? intensityFor(String action) {
+  static String defaultFor(String action) {
+    for (final (k, _, _, def) in actions) {
+      if (k == action) return def;
+    }
+    return 'click';
+  }
+
+  /// The stored choice for [action]: a pattern id or `none`.
+  String choiceFor(String action) {
+    final p = patterns[action];
+    if (p != null && (p == 'none' || HapticPattern.byId(p) != null)) return p;
+    if (intensities[action] == 'none') return 'none';
+    return defaultFor(action);
+  }
+
+  /// The pattern [action] plays, or null for none.
+  HapticPattern? patternFor(String action) {
     if (!enabled) return null;
-    final level =
-        intensities[action] ??
-        (_levels.contains(action) ? action : (defaults[action] ?? 'light'));
-    return (level.isEmpty || level == 'none') ? null : level;
+    return HapticPattern.byId(choiceFor(action));
   }
 }
 
-/// `app.trigger_haptic(action)`: one tap of the configured intensity.
+/// `app.trigger_haptic(action)`: the action's own pattern.
 class Haptics {
-  Haptics(this.config);
+  Haptics(this.config) {
+    current = this;
+  }
 
   HapticsConfig config;
 
+  /// The app's instance, for widgets that aren't handed one.
+  static Haptics? current;
+
+  static const _channel = MethodChannel('mai_an/haptics');
+
+  /// Cleared after the native side says it can't play patterns.
+  bool _native = true;
+
   Future<void> trigger(String action) async {
-    switch (config.intensityFor(action)) {
+    final p = config.patternFor(action);
+    if (p != null) await play(p);
+  }
+
+  /// Plays [p] at the configured strength (or [strength]), ignoring the
+  /// on/off switch: Settings samples call this.
+  Future<void> play(HapticPattern p, {double? strength}) async {
+    final s = strength ?? config.strength;
+    if (_native && !kIsWeb && Platform.isAndroid) {
+      try {
+        final ok = await _channel.invokeMethod<bool>('play', {
+          'steps': [
+            for (final (prim, scale, delay) in p.steps) [prim, scale, delay],
+          ],
+          'strength': s,
+        });
+        if (ok == true) return;
+        _native = false;
+      } on MissingPluginException {
+        _native = false;
+      } on PlatformException {
+        // One bad play; try again next time.
+        return;
+      }
+    }
+    switch (p.legacy) {
       case 'light':
         await HapticFeedback.lightImpact();
       case 'medium':
         await HapticFeedback.mediumImpact();
       case 'heavy':
         await HapticFeedback.heavyImpact();
-      case 'selection':
+      default:
         await HapticFeedback.selectionClick();
-      case 'vibrate':
-        await HapticFeedback.vibrate();
     }
   }
 }

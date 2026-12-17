@@ -197,7 +197,7 @@ class PlaylistActions {
       say(err ?? 'Could not make the playlist.');
       return;
     }
-    haptics?.trigger('light');
+    haptics?.trigger('playlist_edit');
     if (context.mounted) await _openById(context, id);
   }
 
@@ -268,7 +268,7 @@ class PlaylistActions {
           say('Could not add: $err');
           return;
         }
-        haptics?.trigger('light');
+        haptics?.trigger('playlist_edit');
         say(
           paths.length == 1
               ? 'Added to ${p.displayName}.'
@@ -311,7 +311,7 @@ class PlaylistActions {
       say('Could not add: $err');
       return 0;
     }
-    haptics?.trigger('light');
+    haptics?.trigger('playlist_edit');
     say('Added ${_songs(picked.length)}.');
     return picked.length;
   }

@@ -4,6 +4,7 @@ import '../assistant/llm_engine.dart';
 import '../assistant/personality_presets.dart';
 import '../core/app_config.dart';
 import '../settings/config_controller.dart';
+import '../core/haptics.dart' show HapticsConfig;
 import '../settings/groups.dart' show HapticsGroup;
 import '../ui/tokens.dart';
 import 'link_cost.dart';
@@ -493,20 +494,29 @@ class RemoteSettingsService {
             'help': 'Vibration for gestures and actions. Android only.',
             'value': c.haptics.enabled,
           },
-          for (final (k, label, options, def) in HapticsGroup.rows)
+          {
+            'key': 'haptics.strength',
+            'type': 'slider',
+            'label': 'Strength',
+            'help': 'Scales every pattern.',
+            'value': c.haptics.strength,
+            'constraints': {
+              'min': HapticsConfig.minStrength,
+              'max': 1.0,
+              'step': 0.1,
+            },
+          },
+          for (final (k, label, about, def) in HapticsConfig.actions)
             {
-              'key': 'haptics.${k}_intensity',
+              'key': 'haptics.${k}_pattern',
               'type': 'enum',
               'label': label,
-              'help': 'None turns this one off.',
+              'help': '$about. None turns this one off.',
               'default': def,
-              'value': _validOption(
-                config.string('haptics', '${k}_intensity', def),
-                options,
-                def,
-              ),
+              'value': c.haptics.choiceFor(k),
               'options': [
-                for (final (v, t) in options) {'value': v, 'label': t},
+                for (final (v, t, _) in HapticsGroup.options)
+                  {'value': v, 'label': t},
               ],
             },
         ],
@@ -1027,13 +1037,6 @@ class RemoteSettingsService {
       );
     }
   }
-
-  /// [value] when it is one of [options], else [fallback].
-  static String _validOption(
-    String value,
-    List<(String, String)> options,
-    String fallback,
-  ) => options.any((o) => o.$1 == value) ? value : fallback;
 
   static const _validQuality = {'', 'mp3', 'cd', 'hires'};
   static const _validStartupPages = {'Library', 'Search', 'Jarvis'};
