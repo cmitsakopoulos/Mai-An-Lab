@@ -145,6 +145,15 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   friend can send presets when they may send you songs; that switch is now
   called "Send me songs and presets". Smart rules and seed walks already go
   as shared playlists.
+- **One command from code to phone** (Companion, for developers):
+  `tool/ship_phone.sh` (or `maian build`) opens the Companion if needed,
+  raises +N, builds the phone app, offers it, and follows the phone until
+  it reports the update installed. The Updates page's Build button runs the
+  same steps.
+- **The link library rebuilds itself** (Companion builder): when
+  `maian_p2p`'s source is newer than the library the APK packs, or the
+  library is missing, the build runs `maian_p2p/build.sh --android` first.
+  A switch on the Updates page turns this off.
 - **A feel per action (Android).** Settings → Haptic Feedback gives each
   action its own vibration pattern (tick, click, double click, thud, rise,
   fall, spin, heartbeat, success…) so you can tell them apart without
@@ -162,6 +171,10 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Raise build number** now raises `kAppBuildNumber` in the app too, so
+  the build the phone reports matches its APK.
+- **A phone that is asleep hears of a new build at once**: offering one
+  wakes it when it isn't linked, instead of waiting for its next check.
 - Android: long pop-up menus (a playlist song's options) were cut off at half the screen, hiding "Remove from this playlist". Sheets now grow to 90% of the screen and scroll when longer.
 
 - Companion: a smart playlist's header showed its sparkle icon unsized, so

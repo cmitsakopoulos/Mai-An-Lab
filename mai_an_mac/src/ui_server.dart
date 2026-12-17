@@ -2341,8 +2341,11 @@ class UiServer {
       // ── building the phone app ──
       case '/api/build/start':
         if (server.builder.running) return _ok(req, {'started': false});
+        final sb = await _body(req);
         unawaited(
-          server.builder.build().then((_) {
+          server.builder
+              .build(bumpNow: sb['bump'] is bool ? sb['bump'] as bool : null)
+              .then((_) {
             final b = server.builder;
             if (b.phase == 'done') {
               server.notify(

@@ -251,7 +251,11 @@ class CompanionServer {
       settings,
       log: _note,
       onChange: _changed,
-      onPublish: () => live.poke('update'),
+      onPublish: () {
+        live.poke('update');
+        // A phone not linked right now hears of the build at once.
+        if (live.peers.isEmpty) unawaited(waker.wakePhones(why: 'update'));
+      },
     );
     builder = AppBuilder(settings, updates, log: _note, onChange: _changed);
     reports = ProblemReports(home, settings);

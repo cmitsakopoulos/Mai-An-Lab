@@ -25,6 +25,11 @@ maian: Mai An Companion
   maian status             What serve is doing right now.
   maian publish APP.apk    Offer this build of the phone app (or its Soulseek
                            engine) to the phone.
+  maian build              Build the phone app here and offer it to the
+                           phone (the Updates page's Build button), then
+                           follow it until the phone has it installed.
+                           --bump / --no-bump: raise +N or not (default:
+                           the page's switch). --no-wait: stop once offered.
   maian quit               Stop a running serve.
   maian service on|off     Start serve with the computer (a systemd user
                            service on Linux, a login item on a Mac), or not.
@@ -92,6 +97,8 @@ Future<void> main(List<String> args) async {
       exit(await _status(_Args(rest)));
     case 'publish':
       exit(await _publish(_Args(rest)));
+    case 'build':
+      exit(await _build(_Args(rest)));
     case 'quit':
       exit(await _quit(_Args(rest)));
     case 'mcp':
@@ -145,6 +152,9 @@ class _Args {
     'no-trust-loopback',
     'no-notify',
     'headless',
+    'bump',
+    'no-bump',
+    'no-wait',
   };
   final opts = <String, String>{};
   final flags = <String>{};
@@ -414,6 +424,92 @@ Future<int> _publish(_Args a) async {
       'Offering Mai An ${u['version_name']} (${u['version_code']}) to the phone.',
     );
     return 0;
+  } on StateError catch (e) {
+    stderr.writeln(e.message);
+    return 1;
+  }
+}
+
+/// Build, offer, and follow the phone until it has installed the build.
+Future<int> _build(_Args a) async {
+  try {
+    final r = await _call(a, 'POST', '/api/build/start', {
+      if (a.flags.contains('bump')) 'bump': true,
+      if (a.flags.contains('no-bump')) 'bump': false,
+    });
+    if (r['started'] == false) {
+      stdout.writeln('A build is already running; following it.');
+    }
+    // Build lines as they come (the state carries the last 150).
+    var seen = 0;
+    String? startedAt;
+    Map<String, Object?> build;
+    while (true) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      final s = await _call(a, 'GET', '/api/state');
+      build = (s['build'] as Map).cast<String, Object?>();
+      final lines = (build['lines'] as List? ?? const []);
+      final total = (build['line_count'] as num?)?.toInt() ?? lines.length;
+      if ('${build['started_at']}' != startedAt) {
+        startedAt = '${build['started_at']}';
+        seen = 0;
+      }
+      final first = total - lines.length;
+      for (
+        var i = (seen - first).clamp(0, lines.length);
+        i < lines.length;
+        i++
+      ) {
+        stdout.writeln('  ${lines[i]}');
+      }
+      seen = total;
+      final phase = build['phase'];
+      if (phase == 'done' || phase == 'failed' || phase == 'cancelled') break;
+    }
+    switch (build['phase']) {
+      case 'failed':
+        stderr.writeln('Build failed: ${build['error']}');
+        return 1;
+      case 'cancelled':
+        stderr.writeln('Build cancelled.');
+        return 1;
+    }
+    stdout.writeln('Built ${build['built']}: offered to the phone.');
+    if (a.flags.contains('no-wait')) return 0;
+    stdout.writeln('Waiting for the phone (open Mai An if it sleeps)…');
+    final since = DateTime.now().millisecondsSinceEpoch - 5000;
+    final until = DateTime.now().add(const Duration(minutes: 15));
+    String? last;
+    while (DateTime.now().isBefore(until)) {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final s = await _call(a, 'GET', '/api/state');
+      final u = (s['update'] as Map?)?.cast<String, Object?>();
+      final ph = (u?['phone'] as Map?)?.cast<String, Object?>();
+      if (ph == null || ((ph['at'] as num?) ?? 0) < since) continue;
+      final st = '${ph['state']}';
+      if (st != last) {
+        last = st;
+        final pct = ph['progress'] is num
+            ? ' ${((ph['progress'] as num) * 100).round()}%'
+            : '';
+        stdout.writeln('  phone: $st$pct');
+      }
+      if (st == 'installed') {
+        stdout.writeln('Installed on ${ph['device'] ?? 'the phone'}.');
+        return 0;
+      }
+      if (st == 'failed' || st == 'declined') {
+        stderr.writeln(
+          'The phone ${st == 'failed' ? 'could not install it' : 'declined it'}'
+          '${ph['error'] != null ? ': ${ph['error']}' : '.'}',
+        );
+        return 1;
+      }
+    }
+    stderr.writeln(
+      'The phone has not installed it yet; it stays offered on the Mac.',
+    );
+    return 2;
   } on StateError catch (e) {
     stderr.writeln(e.message);
     return 1;

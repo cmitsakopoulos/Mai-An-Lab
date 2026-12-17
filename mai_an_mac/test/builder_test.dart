@@ -171,6 +171,114 @@ exit 1
       expect(srv.builder.error, contains('PATH'));
     });
 
+    const copyApk = r'''
+mkdir -p build/app/outputs/flutter-apk
+cp "$BUILT" build/app/outputs/flutter-apk/app-release.apk
+''';
+
+    test('the bump raises kAppBuildNumber with pubspec', () async {
+      fakeFlutter(copyApk);
+      File('$project/lib/core/app_version.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('const int kAppBuildNumber = 7;\n');
+      // Asked for by the start call, though the switch is off.
+      await post('$uiBase/api/build/start', {'bump': true});
+      await settle();
+      expect(srv.builder.phase, 'done', reason: srv.builder.error);
+      expect(
+        File('$project/pubspec.yaml').readAsStringSync(),
+        contains('version: 0.4.0+8'),
+      );
+      expect(
+        File('$project/lib/core/app_version.dart').readAsStringSync(),
+        'const int kAppBuildNumber = 8;\n',
+      );
+      expect(
+        (await srv.snapshot())['build'],
+        containsPair('line_count', isA<int>()),
+      );
+    });
+
+    test('bump false at start wins over the switch', () async {
+      fakeFlutter(copyApk);
+      srv.builder.setOption('bump', true);
+      await post('$uiBase/api/build/start', {'bump': false});
+      await settle();
+      expect(
+        File('$project/pubspec.yaml').readAsStringSync(),
+        contains('0.4.0+7'),
+      );
+    });
+
+    group('link library', () {
+      late Directory rust;
+      late File lib;
+      setUp(() {
+        rust = Directory('${tmp.path}/maian_p2p')..createSync();
+        File('${rust.path}/build.sh').writeAsStringSync(r'''
+echo "$@" > ran.txt
+mkdir -p ../app/android/app/src/main/jniLibs/arm64-v8a
+echo so > ../app/android/app/src/main/jniLibs/arm64-v8a/libmaian_p2p.so
+''');
+        File('${rust.path}/src/lib.rs')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('// rust');
+        lib = File(
+          '$project/android/app/src/main/jniLibs/arm64-v8a/libmaian_p2p.so',
+        );
+        fakeFlutter(copyApk);
+      });
+
+      test('built first when missing', () async {
+        expect(srv.builder.toJson()['rust_stale'], true);
+        await srv.builder.build();
+        expect(srv.builder.phase, 'done', reason: srv.builder.error);
+        expect(
+          File('${rust.path}/ran.txt').readAsStringSync().trim(),
+          '--android',
+        );
+        expect(lib.existsSync(), isTrue);
+      });
+
+      test('built again when its source is newer', () async {
+        lib
+          ..createSync(recursive: true)
+          ..writeAsStringSync('old');
+        lib.setLastModifiedSync(
+          DateTime.now().subtract(const Duration(hours: 1)),
+        );
+        await srv.builder.build();
+        expect(File('${rust.path}/ran.txt').existsSync(), isTrue);
+      });
+
+      test('left alone when fresh, or when switched off', () async {
+        lib
+          ..createSync(recursive: true)
+          ..writeAsStringSync('new');
+        File('${rust.path}/src/lib.rs').setLastModifiedSync(
+          DateTime.now().subtract(const Duration(hours: 1)),
+        );
+        expect(srv.builder.toJson()['rust_stale'], false);
+        await srv.builder.build();
+        expect(File('${rust.path}/ran.txt').existsSync(), isFalse);
+        lib.deleteSync();
+        srv.builder.setOption('rust', false);
+        await srv.builder.build();
+        expect(srv.builder.phase, 'done');
+        expect(File('${rust.path}/ran.txt').existsSync(), isFalse);
+      });
+
+      test('a failed library build fails the build', () async {
+        File(
+          '${rust.path}/build.sh',
+        ).writeAsStringSync('echo boom >&2; exit 3');
+        await srv.builder.build();
+        expect(srv.builder.phase, 'failed');
+        expect(srv.builder.error, contains('link library'));
+        expect(File('$project/args.txt').existsSync(), isFalse);
+      });
+    });
+
     test('cancel stops the build', () async {
       fakeFlutter('sleep 20');
       final done = srv.builder.build();

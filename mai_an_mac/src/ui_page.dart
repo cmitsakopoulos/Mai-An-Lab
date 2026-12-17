@@ -184,6 +184,7 @@ const uiHtml = r'''<!doctype html>
       <div class="btns" style="margin:12px 0 4px;gap:18px">
         <label class="row small" style="gap:8px;cursor:pointer" title="Only the code every recent phone runs: the download is under half the size"><span class="switch"><input type="checkbox" id="optArm"><span></span></span>64-bit ARM only (smaller)</label>
         <label class="row small" style="gap:8px;cursor:pointer" title="Raise the +N build number in pubspec.yaml first"><span class="switch"><input type="checkbox" id="optBump"><span></span></span>Raise build number</label>
+        <label class="row small" style="gap:8px;cursor:pointer" title="Build the phone's link library (Rust, maian_p2p) first when its source changed"><span class="switch"><input type="checkbox" id="optRust"><span></span></span>Rebuild link library if changed<span class="muted" id="rustStale"></span></label>
       </div>
       <div style="margin-top:12px"><div class="row between"><span class="small strong">What's new <span class="tiny mute" style="font-weight:400">· shown on the phone with the next build</span></span><button class="ghost" id="gitNotes">From git</button></div>
         <textarea id="draftNotes" placeholder="- Fixed the queue jumping when…" style="margin-top:6px"></textarea></div>
