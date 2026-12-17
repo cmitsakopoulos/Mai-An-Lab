@@ -125,3 +125,88 @@ Each stage: analyze + tests, a commit.
   no Lottie/Rive for now (2026-12-17).
 - Context-dependent edges: a cable is a cable, with current flowing when
   connected and cut when unplugged (user, 2026-12-17).
+
+## 8. Round 2: a graph for many devices (H8–H11)
+
+User, 2026-12-17: condense the Android text; plan for many devices in one
+household; centre the drawing so it has equal space to every edge; bring the
+Mac's sync animation to the phone; Sync and Activity overlap, so keep
+Connections and Music and merge the other two into one, animated better.
+
+### What is wrong now
+
+- **Too much text on Android.** The tile above the graph ("Chris's MacBook
+  Air · Companion · Connected · Keeps Original · 12k songs") repeats the
+  graph's centre device. Each device has a name, a second line and an edge
+  label. The four lens buttons are squeezed at 12 px. The ⓘ text is five
+  sentences long.
+- **Not centred, and does not grow.** The middle device sits at
+  `h/2 − 14` on a fixed ellipse, with the labels hanging below, so the
+  drawing is bottom-heavy and never has equal margins. From about five
+  devices upwards, labels overlap and devices crowd. The Mac uses its own
+  copy of the same layout.
+- **Sync shows only on the Mac.** On the Mac the ring fills smoothly (a
+  0.6 s transition) and the aura breathes while a computer syncs. On
+  Android the ring jumps to its new value, and the phone's own sync round
+  (`LibrarySync.running`) does not show anywhere.
+- **Sync and Activity overlap.** Both answer "what is happening between my
+  devices".
+
+### Decisions (proposed)
+
+- **D1 Lenses:** three lenses, *Connections · Activity · Music*.
+  - *Activity* = the old Sync + old Activity: the catch-up rings, sync in
+    progress, streams and transfers.
+  - A saved lens of `sync` opens as `activity`.
+  - Same on the Mac.
+- **D2 One layout, in core:** `layoutGraph(nodes, {w, h})` in
+  `graph_motion.dart`, used by both renderers. The Mac renders it
+  in JS, so the server puts the positions (`x`, `y`, 0–1) and the node
+  size (`r`) into the graph JSON. Older graphs fall back to the JS layout.
+  - **Fit, then centre:** measure the box around every device *and its
+    label*, then shift and scale it so the margins are equal on all four
+    sides.
+  - **Shape by count:**
+    - 1 other device: side by side.
+    - 2: in a line.
+    - 3–6: an ellipse around the middle device.
+    - 7 or more: two rings, computers on the inner ring and phones on the
+      outer.
+  - Devices get smaller as the count grows (radius 15 → 10 on the phone).
+- **D3 Condensed Android text:**
+  - The tile above the graph goes. The refresh button moves into the
+    section header, and "As of 14:02" becomes a small chip in the graph's
+    corner.
+  - A device shows its name only, cut to 14 characters. It gets a second
+    line only where the lens has something to say: Activity "Syncing" /
+    "3 behind"; Music "12k".
+  - On Connections the edge itself says how the link goes. The edge label
+    is just the delay, and with 5 or more devices it shows only on the
+    selected edge. A tap still opens the full sheet.
+  - The ⓘ text shrinks to two sentences.
+  - The lens buttons get icons and short words.
+- **D4 Sync animation on both:**
+  - **Core:** a new flow `what: 'sync'`, added by the Companion while a
+    household sync round runs. The phone adds its own while
+    `LibrarySync.running`.
+  - **Drawn as:** green beads moving both ways at once (changes go both
+    directions), unlike a stream (accent colour, one way) or a transfer
+    (teal).
+  - **Android ring:** it tweens to its new value over 600 ms, like the
+    Mac's CSS. The aura breathes while syncing. The *synced* cue (ring flash
+    + ripple) is already on both.
+- **D5 Optimise:**
+  - Android: cache text layouts by (text, size, colour). They are built
+    every frame today.
+  - Repaint labels only when the model or lens changes, by putting the
+    static layer in its own `RepaintBoundary`/picture. The ticker drives
+    only the moving layer.
+
+### Stages
+
+| Stage | What | Where |
+|---|---|---|
+| H8 | Core: `layoutGraph` (fit + centre, shapes by count), `sync` flow, lens names; server adds `x/y/r` + sync flows; tests with 1–12 devices | mai_an_core, mai_an_mac server |
+| H9 | Companion: three lenses, positions from the JSON, sync beads, viewBox fitted | mai_an_mac UI |
+| H10 | Android: condensed text, core layout, three lenses, ring tween + aura + sync beads (own `LibrarySync` too), text cache + static layer | phone |
+| H11 | Screenshots with 2, 5, 9 and 12 devices (test fixture) on both; APK +N; Pixel check | both |
