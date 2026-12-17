@@ -56,6 +56,13 @@ class PhoneFriends extends ChangeNotifier {
   /// Says when song cards arrive; the app shell sends it as a notice.
   void Function(int fresh)? onNewCards;
 
+  /// Plays songs [uids] (a friend's shared playlist) from [index]; set by
+  /// the app shell.
+  Future<void> Function(List<String> uids, int index)? playSongs;
+
+  /// Says when friends share playlists or change shared ones.
+  void Function(int fresh)? onNewShared;
+
   /// The running app's friends, for screens built without the sync
   /// manager (Now playing); set by the app shell.
   static PhoneFriends? active;
@@ -194,6 +201,11 @@ class PhoneFriends extends ChangeNotifier {
     // Not on the first look: cards from before the app started are
     // counted on the Friends page, not announced.
     if (was != null && now > was) onNewCards?.call(now - was);
+    final wasShared = (state['shared_new'] as num?)?.toInt();
+    final nowShared = (s['shared_new'] as num?)?.toInt() ?? 0;
+    if (wasShared != null && nowShared > wasShared) {
+      onNewShared?.call(nowShared - wasShared);
+    }
     state = s;
     notifyListeners();
   }
@@ -276,7 +288,7 @@ Future<Map<String, Object?>> _run(
       store: FriendStore(catalogueOf(db)),
       deviceKey: id,
       role: DeviceRole.phone,
-      caps: const [FriendCap.songCard],
+      caps: const [FriendCap.songCard, FriendCap.sharedPlaylist],
       householdKey: () => made.key,
       relay: () => made.relay,
       log: (m) => debugPrint('friends: $m'),
@@ -326,6 +338,24 @@ Future<Map<String, Object?>> _run(
       };
     }
     args['song_uid'] = uid;
+  }
+  // Same for a song added to a friend's shared playlist.
+  final change = args['change'];
+  if (action == 'shared/edit' &&
+      change is Map &&
+      change['op'] == 'add' &&
+      change['song_uid'] == null) {
+    final path = change['path'];
+    final uid = path is String ? songUidAtJob(db, path) : null;
+    if (uid == null) {
+      return {
+        ...shown(),
+        'refused': 'That song is no longer in the library',
+        'status': 409,
+      };
+    }
+    args['change'] = {...change.cast<String, Object?>(), 'song_uid': uid}
+      ..remove('path');
   }
   try {
     final extra = await friendAction(rt, action, args, qrSvg: w.lib.qrSvg);

@@ -124,6 +124,52 @@ Future<Map<String, Object?>> friendAction(
       case 'inbox/delete':
         rt.cards.delete('${body['key'] ?? ''}');
         rt.inboxChanged();
+      case 'share/get':
+        final uid = rt.shares.playlistUid(body['playlist']);
+        if (uid == null) {
+          throw const FriendActionRefused(
+            'That playlist is no longer here',
+            404,
+          );
+        }
+        return rt.shares.sharing(uid);
+      case 'share/set':
+        final raw = body['friends'];
+        final who = <String, bool>{
+          if (raw is List)
+            for (final f in raw)
+              if (f is Map && f['identity'] is String)
+                f['identity'] as String: f['editable'] == true,
+        };
+        final n = await rt.setShares(body['playlist'], who);
+        return {'shared': n};
+      case 'shared':
+        return {
+          'incoming': rt.shares.incoming(),
+          'outgoing': rt.shares.outgoing(),
+        };
+      case 'shared/open':
+        final r = rt.shares.open('${body['key'] ?? ''}');
+        rt.inboxChanged();
+        return r;
+      case 'shared/edit':
+        final change = body['change'];
+        if (change is! Map) throw const FriendActionRefused('No change', 400);
+        await rt.editShared(
+          '${body['key'] ?? ''}',
+          change.cast<String, Object?>(),
+        );
+        return rt.shares.open('${body['key'] ?? ''}');
+      case 'shared/save':
+        final uid = rt.shares.save(
+          '${body['key'] ?? ''}',
+          asRule: body['as_rule'] == true,
+        );
+        rt.inboxChanged();
+        return {'playlist': uid};
+      case 'shared/delete':
+        rt.shares.delete('${body['key'] ?? ''}');
+        rt.inboxChanged();
       default:
         throw const FriendActionRefused('Unknown action', 404);
     }
@@ -146,6 +192,10 @@ String friendErrorText(Object e) => switch (e) {
     "That isn't a Mai An friend invite",
   FriendProtocolError(reason: 'bad_roster') =>
     "That invite couldn't be checked",
+  FriendProtocolError(reason: 'not_shared') =>
+    'That playlist is no longer shared with you',
+  FriendProtocolError(reason: 'read_only') =>
+    'Only the owner can change this playlist',
   FriendProtocolError(:final reason) => 'Refused: $reason',
   FriendUnreachable() =>
     "Couldn't reach them. The device that showed the invite must be online.",

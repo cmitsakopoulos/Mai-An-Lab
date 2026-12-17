@@ -33,6 +33,10 @@ abstract final class FriendEntity {
   /// key `<playlist uid>|<friend identity>`: a playlist shared with a friend.
   static const share = 'friend_share';
 
+  /// key `<friend identity>|<their playlist uid>`: a playlist a friend
+  /// shared with this household (F3), kept as they last sent it.
+  static const copy = 'friend_copy';
+
   /// key `self`: household-wide friend settings (Relay only).
   static const settings = 'friend_settings';
 
@@ -43,6 +47,7 @@ abstract final class FriendEntity {
     friend,
     message,
     share,
+    copy,
     settings,
   ];
 }
@@ -531,6 +536,17 @@ class FriendStore {
     }
     for (final s in shares(friend: identity)) {
       cells.write(FriendEntity.share, '${s.playlist}|${s.friend}', null);
+    }
+    // What they shared stays, No longer shared (Q12).
+    for (final e
+        in cells.all(FriendEntity.copy, prefix: '$identity|').entries) {
+      cells.write(
+        FriendEntity.copy,
+        e.key,
+        e.value['state'] == 'left'
+            ? null
+            : {...e.value, 'state': 'ended', 'editable': false},
+      );
     }
   }
 

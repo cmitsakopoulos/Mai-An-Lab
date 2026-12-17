@@ -180,9 +180,17 @@ class AppShellState extends State<AppShell> {
           Navigator.of(context).popUntil((r) => r.isFirst);
           _searchFor(q);
         }
-        ..onNewCards = (n) => notify(
+        ..onNewCards = ((n) => notify(
           'Songs from friends',
           n == 1 ? 'A friend sent you a song' : '$n songs from friends',
+          navigateTo: 'friends',
+        ))
+        ..playSongs = _playFriendSongs
+        ..onNewShared = (n) => notify(
+          'Shared playlists',
+          n == 1
+              ? 'A friend shared or changed a playlist'
+              : '$n playlists from friends are new or changed',
           navigateTo: 'friends',
         );
     }
@@ -232,6 +240,25 @@ class AppShellState extends State<AppShell> {
         p.seek(Duration(milliseconds: startMs));
       }
     }
+  }
+
+  /// Plays a friend's shared playlist (PLAN_FRIENDS F3) from [index]: the
+  /// songs with a file here as the queue; a grey one streams on its own.
+  Future<void> _playFriendSongs(List<String> uids, int index) async {
+    final repo = widget.settings?.sync?.friends?.repository();
+    final p = widget.player.value;
+    if (repo == null || p == null || uids.isEmpty) return;
+    final i = index.clamp(0, uids.length - 1);
+    final first = await repo.trackOfSong(uids[i]);
+    if (first == null || first.path.isEmpty) {
+      await _playFriendSong(uids[i], null);
+      return;
+    }
+    final here = [
+      for (final u in uids)
+        if (await repo.trackOfSong(u) case final t? when t.path.isNotEmpty) t,
+    ];
+    await p.playTrack(first, context: here);
   }
 
   /// `_finish_onboarding`'s `restart_ui(target_tab, post_message)`: the
@@ -345,7 +372,9 @@ class AppShellState extends State<AppShell> {
       f
         ..playSong = null
         ..findOnline = null
-        ..onNewCards = null;
+        ..onNewCards = null
+        ..playSongs = null
+        ..onNewShared = null;
     }
     if (widget.downloads != null) widget.router?.unregister('downloads');
     if (widget.settings?.sync != null) widget.router?.unregister('sync');

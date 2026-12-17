@@ -8,6 +8,7 @@ import '../core/notify.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../sync/friends_phone.dart';
 import 'friend_cards_ui.dart';
+import 'friend_playlists_ui.dart';
 import '../sync/qr_scan_page.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
@@ -113,6 +114,16 @@ class _FriendsGroupState extends State<FriendsGroup> {
                   final n => '$n new songs',
                 },
                 onTap: () => showFriendInbox(context, f),
+              ),
+              SettingsTile.nav(
+                leading: const SettingsIcon(Icons.queue_music_rounded),
+                title: 'Shared playlists',
+                subtitle: switch ((s['shared_new'] as num?)?.toInt() ?? 0) {
+                  0 => 'Playlists friends shared, and the ones you share',
+                  1 => '1 new or changed',
+                  final n => '$n new or changed',
+                },
+                onTap: () => showSharedPlaylists(context, f),
               ),
             ],
           ),

@@ -8,6 +8,8 @@ import '../core/haptics.dart';
 import '../core/notify.dart';
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
+import '../settings/friend_playlists_ui.dart' show canShare, sharePlaylist;
+import '../sync/friends_phone.dart';
 import '../sync/sync_manager.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
@@ -375,6 +377,13 @@ class PlaylistActions {
                   on: writable,
                 ),
                 item('dup', Icons.copy_rounded, 'Duplicate', on: writable),
+                if (canShare(PhoneFriends.active))
+                  item(
+                    'share',
+                    Icons.group_rounded,
+                    'Share with friends…',
+                    on: writable,
+                  ),
                 item(
                   'export',
                   Icons.ios_share_rounded,
@@ -404,11 +413,20 @@ class PlaylistActions {
         edit(context, p);
       case 'dup':
         await duplicate(context, p);
+      case 'share':
+        await share(context, p);
       case 'export':
         await export(context, p);
       case 'delete':
         await delete(context, p);
     }
+  }
+
+  /// Share with friends… (PLAN_FRIENDS F3).
+  Future<void> share(BuildContext context, PlaylistRow p) async {
+    final f = PhoneFriends.active;
+    if (f == null) return;
+    await sharePlaylist(context, f, p.id, p.displayName);
   }
 
   void edit(BuildContext context, PlaylistRow p) {

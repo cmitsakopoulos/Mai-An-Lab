@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'identity.dart' show isKeyHex;
 import 'protocol.dart';
 import 'roster.dart';
+import 'shares.dart' show FriendShares;
 import 'store.dart';
 
 /// How the service reaches a friend's device: the Rust friend endpoint on
@@ -265,6 +266,7 @@ class FriendService {
     for (final s in store.shares(friend: f.identity)) {
       store.share(s.playlist, rot.to, editable: s.editable);
     }
+    FriendShares(store).moveCopies(f.identity, rot.to);
     store.removeFriend(f.identity);
     store.putFriend(moved);
     _log(peer, 'identity rotated', friend: rot.to);
@@ -497,7 +499,15 @@ class FriendService {
   }
 
   /// Refusals that won't change on a retry.
-  static const _final = {'not_allowed', 'bad_card', 'malformed', 'too_large'};
+  static const _final = {
+    'not_allowed',
+    'bad_card',
+    'malformed',
+    'too_large',
+    'not_shared',
+    'read_only',
+    'too_many',
+  };
 
   /// Tells every friend about a new roster (best effort; a later hello
   /// carries it too).

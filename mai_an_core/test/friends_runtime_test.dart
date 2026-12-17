@@ -456,4 +456,398 @@ void main() {
       );
     });
   });
+
+  group('shared playlists (F3)', () {
+    const caps = [FriendCap.songCard, FriendCap.sharedPlaylist];
+
+    Future<(RtDev, RtDev)> friends() async {
+      // Real time: catalogue edits carry wall clocks.
+      a.now = b.now = DateTime.now().millisecondsSinceEpoch;
+      final ap = a.add('a', caps: caps);
+      final bp = b.add('b', caps: caps);
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      return (ap, bp);
+    }
+
+    /// Both households' clocks to the wall clock, a moment later.
+    Future<void> live() async {
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+      a.now = b.now = DateTime.now().millisecondsSinceEpoch;
+      for (final d in [...a.devs, ...b.devs]) {
+        d.dev.setNow(a.now);
+      }
+    }
+
+    String playlist(Dev d, String name, List<int> songs, {String? smart}) {
+      final uid = d.cat.newUid();
+      d.cat.db.execute(
+        'INSERT INTO playlists (uid, name, color, smart, created) '
+        'VALUES (?, ?, ?, ?, 1)',
+        [uid, name, '#336699', smart],
+      );
+      final pid = d.cat.db.lastInsertRowId;
+      var pos = 0.0;
+      for (final s in songs) {
+        d.cat.db.execute(
+          'INSERT INTO playlist_entries (uid, playlist_id, song_id, position) '
+          'VALUES (?, ?, ?, ?)',
+          [d.cat.newUid(), pid, s, pos += 1],
+        );
+      }
+      return uid;
+    }
+
+    List<String> titles(Dev d, String uid) => [
+      for (final r in d.cat.db.select(
+        'SELECT s.title FROM playlist_entries e '
+        'JOIN playlists p ON p.id = e.playlist_id '
+        'JOIN songs s ON s.id = e.song_id WHERE p.uid = ? '
+        'ORDER BY e.position',
+        [uid],
+      ))
+        r['title'] as String,
+    ];
+
+    test('read-only: they see it matched; unshared, they keep a copy', () async {
+      final (ap, bp) = await friends();
+      final s1 = ap.dev.addSong('/a/1.flac', {
+        'title': 'Blue Train',
+        'artist': 'John Coltrane',
+        'isrc': 'USBN20100014',
+      });
+      final s2 = ap.dev.addSong('/a/2.flac', {
+        'title': 'Unknown Tune',
+        'artist': 'Nobody',
+      });
+      bp.dev.addSong('/b/x.flac', {
+        'title': 'Blue Train',
+        'artist': 'John Coltrane',
+        'isrc': 'USBN20100014',
+      });
+      final uid = playlist(ap.dev, 'Sunday', [s1, s2]);
+      final ben = ap.store.friends.single.identity;
+      String? shared;
+      bp.rt.onShared = (from, title) => shared = '$from: $title';
+      await ap.rt.setShares(uid, {ben: true});
+      expect(shared, 'Ana: Sunday');
+
+      final copy = bp.rt.shares.incoming().single;
+      expect(copy['state'], 'shared');
+      expect(copy['count'], 2);
+      expect(bp.rt.toJson()['shared_new'], 1);
+      final open = bp.rt.shares.open(copy['key']! as String);
+      expect(bp.rt.toJson()['shared_new'], 0);
+      final rows = open['rows']! as List;
+      expect((rows[0] as Map)['match'], containsPair('where', 'here'));
+      expect((rows[1] as Map)['match'], containsPair('where', 'none'));
+      expect('$open', isNot(contains('/a/')));
+      expect('$open', isNot(contains('flac')));
+      // Shared editable, the grant still says no for a read-only share:
+      // only the owner's choice counts, and this one was editable.
+      expect(open['editable'], isTrue);
+
+      // A second push with no change sends nothing new.
+      final before = bp.store.cells.clockOf(
+        FriendEntity.copy,
+        copy['key']! as String,
+      );
+      await ap.rt.tick(deliverNow: true);
+      expect(
+        bp.store.cells.clockOf(FriendEntity.copy, copy['key']! as String),
+        before,
+      );
+
+      // Read-only now: their edits are refused here and there.
+      await ap.rt.setShares(uid, {ben: false});
+      expect(bp.rt.shares.open(copy['key']! as String)['editable'], isFalse);
+      expect(
+        () => bp.rt.shares.edit(copy['key']! as String, {
+          'op': 'title',
+          'title': 'Mine',
+        }),
+        throwsStateError,
+      );
+
+      // Unshared: the copy stays, ended, and can be saved.
+      await ap.rt.setShares(uid, {});
+      final ended = bp.rt.shares.incoming().single;
+      expect(ended['state'], 'ended');
+      final mine = bp.rt.shares.save(ended['key']! as String);
+      expect(titles(bp.dev, mine), ['Blue Train', 'Unknown Tune']);
+      // The unknown one is a song without files (grey, Nowhere).
+      final grey = bp.dev.cat.db
+          .select(
+            'SELECT COUNT(*) AS n FROM files f JOIN songs s ON s.id = f.song_id '
+            "WHERE s.title = 'Unknown Tune'",
+          )
+          .first['n'];
+      expect(grey, 0);
+      expect(bp.rt.shares.incoming(), isEmpty);
+    });
+
+    test(
+      'editable: their changes land, guarded; everyone gets the result',
+      () async {
+        final (ap, bp) = await friends();
+        final s1 = ap.dev.addSong('/a/1.flac', {'title': 'One', 'artist': 'X'});
+        final s2 = ap.dev.addSong('/a/2.flac', {'title': 'Two', 'artist': 'X'});
+        final s3 = ap.dev.addSong('/a/3.flac', {
+          'title': 'Three',
+          'artist': 'X',
+        });
+        final theirs = bp.dev.addSong('/b/4.flac', {
+          'title': 'Four',
+          'artist': 'Y',
+        });
+        final uid = playlist(ap.dev, 'Road trip', [s1, s2, s3]);
+        final ben = ap.store.friends.single.identity;
+        await ap.rt.setShares(uid, {ben: true});
+        final key = bp.rt.shares.incoming().single['key']! as String;
+
+        final fourUid =
+            bp.dev.cat.db.select('SELECT uid FROM songs WHERE id = ?', [
+                  theirs,
+                ]).first['uid']
+                as String;
+        await live();
+        await bp.rt.editShared(key, {'op': 'add', 'song_uid': fourUid});
+        await ap.rt.tick(deliverNow: true);
+        final rows = bp.rt.shares.open(key)['rows']! as List;
+        final one = (rows.first as Map)['id'];
+        await bp.rt.editShared(key, {'op': 'move', 'id': one, 'to': 3});
+        await ap.rt.tick(deliverNow: true);
+        final two = (bp.rt.shares.open(key)['rows']! as List).first as Map;
+        await bp.rt.editShared(key, {'op': 'remove', 'id': two['id']});
+        await ap.rt.tick(deliverNow: true);
+        await bp.rt.editShared(key, {'op': 'title', 'title': 'Road trip!'});
+        await ap.rt.tick(deliverNow: true);
+
+        expect(titles(ap.dev, uid), ['Three', 'Four', 'One']);
+        expect(
+          ap.dev.cat.db.select('SELECT name FROM playlists WHERE uid = ?', [
+            uid,
+          ]).first['name'],
+          'Road trip!',
+        );
+        // Four wasn't in Ana's library: it is now, without files.
+        expect(
+          ap.dev.cat.db.select("SELECT 1 FROM songs WHERE title = 'Four'"),
+          hasLength(1),
+        );
+        // The owner's version came back.
+        final back = bp.rt.shares.open(key);
+        expect(back['title'], 'Road trip!');
+        expect(
+          [for (final r in back['rows']! as List) (r as Map)['title']],
+          ['Three', 'Four', 'One'],
+        );
+      },
+    );
+
+    test('offers outside the share or the grant are dropped', () async {
+      final (ap, bp) = await friends();
+      final s1 = ap.dev.addSong('/a/1.flac', {'title': 'One', 'artist': 'X'});
+      final s2 = ap.dev.addSong('/a/2.flac', {'title': 'Two', 'artist': 'X'});
+      await live();
+      final shared = playlist(ap.dev, 'Shared', [s1]);
+      final other = playlist(ap.dev, 'Private', [s2]);
+      final ben = ap.store.friends.single.identity;
+      final ana = bp.store.friends.single.identity;
+      await ap.rt.setShares(shared, {ben: false});
+      final benRec = ap.store.friend(ben)!;
+      final sh = ap.rt.shares;
+
+      expect(
+        () => sh.applyOffer(benRec, 'x1', {
+          'playlist': other,
+          'ops': [
+            {'op': 'title', 'title': 'Hacked'},
+          ],
+        }),
+        throwsA(
+          isA<FriendProtocolError>().having((e) => e.reason, 'r', 'not_shared'),
+        ),
+      );
+      expect(
+        () => sh.applyOffer(benRec, 'x2', {
+          'playlist': shared,
+          'ops': [
+            {'op': 'title', 'title': 'Hacked'},
+          ],
+        }),
+        throwsA(
+          isA<FriendProtocolError>().having((e) => e.reason, 'r', 'read_only'),
+        ),
+      );
+
+      sh.setShares(shared, {ben: true});
+      final otherEntry =
+          ap.dev.cat.db.select(
+                'SELECT e.uid FROM playlist_entries e JOIN playlists p '
+                'ON p.id = e.playlist_id WHERE p.uid = ?',
+                [other],
+              ).first['uid']
+              as String;
+      // An entry of another playlist, an owner field, a bad op: dropped.
+      await live();
+      final r = sh.applyOffer(benRec, 'x3', {
+        'playlist': shared,
+        'at': a.now,
+        'ops': [
+          {'op': 'remove', 'id': otherEntry},
+          {'op': 'owner', 'to': ana},
+          {'op': 'share', 'friends': []},
+        ],
+      });
+      expect(r, (applied: 0, dropped: 3));
+      expect(titles(ap.dev, other), ['Two']);
+
+      // An old change loses to a newer one here; a clock far ahead is
+      // taken as now, so it can't win over what happens next.
+      final r2 = sh.applyOffer(benRec, 'x4', {
+        'playlist': shared,
+        'at': a.now - 60000,
+        'ops': [
+          {'op': 'title', 'title': 'Stale'},
+        ],
+      });
+      expect(r2.dropped, 1);
+      final r3 = sh.applyOffer(benRec, 'x5', {
+        'playlist': shared,
+        'at': a.now + const Duration(days: 365).inMilliseconds,
+        'ops': [
+          {'op': 'title', 'title': 'Future'},
+        ],
+      });
+      expect(r3.applied, 1);
+      // A repeat of the same message does nothing.
+      expect(
+        sh.applyOffer(benRec, 'x5', {
+          'playlist': shared,
+          'ops': [
+            {'op': 'title', 'title': 'Again'},
+          ],
+        }),
+        (applied: 0, dropped: 0),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      a.now = DateTime.now().millisecondsSinceEpoch;
+      ap.dev.cat.db.execute(
+        "UPDATE playlists SET name = 'Owner' WHERE uid = ?",
+        [shared],
+      );
+      expect(
+        ap.dev.cat.db.select('SELECT name FROM playlists WHERE uid = ?', [
+          shared,
+        ]).first['name'],
+        'Owner',
+      );
+    });
+
+    test('smart playlists share their rule, never a path', () async {
+      final (ap, bp) = await friends();
+      final s1 = ap.dev.addSong('/a/1.flac', {'title': 'One', 'artist': 'X'});
+      final live = playlist(ap.dev, 'Most played', [
+        s1,
+      ], smart: '{"kind":"mostPlayed","size":25}');
+      final walk = playlist(
+        ap.dev,
+        'Walk',
+        [s1],
+        smart:
+            '{"kind":"walk","size":10,"seed":"/a/1.flac","seed_label":"One"}',
+      );
+      final ben = ap.store.friends.single.identity;
+      await ap.rt.setShares(live, {ben: true});
+      await ap.rt.setShares(walk, {ben: true});
+      final copies = bp.rt.shares.incoming();
+      final l = copies.firstWhere((c) => c['title'] == 'Most played');
+      final w = copies.firstWhere((c) => c['title'] == 'Walk');
+      expect(l['rule'], 'Most played · 25 songs');
+      expect(l['editable'], isFalse);
+      expect(w['rule'], isNull);
+      expect(w['editable'], isTrue);
+      expect(
+        bp.store.cells.all(FriendEntity.copy).toString(),
+        isNot(contains('/a/1.flac')),
+      );
+      final mine = bp.rt.shares.save(l['key']! as String, asRule: true);
+      final row = bp.dev.cat.db.select(
+        'SELECT smart FROM playlists WHERE uid = ?',
+        [mine],
+      ).first;
+      expect(row['smart'], contains('mostPlayed'));
+      expect(titles(bp.dev, mine), isEmpty);
+    });
+
+    test('deleting the playlist or the friend ends the copy', () async {
+      final (ap, bp) = await friends();
+      final s1 = ap.dev.addSong('/a/1.flac', {'title': 'One', 'artist': 'X'});
+      final p1 = playlist(ap.dev, 'Gone soon', [s1]);
+      final p2 = playlist(ap.dev, 'Kept', [s1]);
+      final ben = ap.store.friends.single.identity;
+      await ap.rt.setShares(p1, {ben: false});
+      await ap.rt.setShares(p2, {ben: false});
+      ap.dev.cat.db.execute('DELETE FROM playlists WHERE uid = ?', [p1]);
+      await ap.rt.tick(deliverNow: true);
+      expect(ap.store.shares(playlist: p1), isEmpty);
+      final byTitle = {
+        for (final c in bp.rt.shares.incoming()) c['title']: c['state'],
+      };
+      expect(byTitle, {'Gone soon': 'ended', 'Kept': 'shared'});
+
+      // Ben deletes a copy still shared: hidden, and updates don't bring
+      // it back.
+      final kept = bp.rt.shares.incoming().firstWhere(
+        (c) => c['title'] == 'Kept',
+      );
+      bp.rt.shares.delete(kept['key']! as String);
+      ap.dev.cat.db.execute(
+        "UPDATE playlists SET name = 'Kept 2' WHERE uid = ?",
+        [p2],
+      );
+      await ap.rt.tick(deliverNow: true);
+      expect(bp.rt.shares.incoming().map((c) => c['title']), ['Gone soon']);
+
+      // Ben removes Ana: what she shared stays, ended.
+      await bp.rt.remove(bp.store.friends.single.identity);
+      expect(bp.rt.shares.incoming().single['state'], 'ended');
+    });
+
+    test('the page actions share, list, open and save', () async {
+      final (ap, bp) = await friends();
+      final s1 = ap.dev.addSong('/a/1.flac', {'title': 'One', 'artist': 'X'});
+      final uid = playlist(ap.dev, 'Mix', [s1]);
+      final pid =
+          ap.dev.cat.db.select('SELECT id FROM playlists WHERE uid = ?', [
+                uid,
+              ]).first['id']
+              as int;
+      final ben = ap.store.friends.single.identity;
+      final g = await friendAction(ap.rt, 'share/get', {'playlist': pid});
+      expect((g['friends']! as List).single, containsPair('shared', false));
+      await friendAction(ap.rt, 'share/set', {
+        'playlist': pid,
+        'friends': [
+          {'identity': ben, 'editable': true},
+        ],
+      });
+      final out = await friendAction(ap.rt, 'shared', {});
+      expect((out['outgoing']! as List).single, containsPair('title', 'Mix'));
+      final inc = await friendAction(bp.rt, 'shared', {});
+      final key = ((inc['incoming']! as List).single as Map)['key'];
+      final open = await friendAction(bp.rt, 'shared/open', {'key': key});
+      expect(open['title'], 'Mix');
+      final saved = await friendAction(bp.rt, 'shared/save', {'key': key});
+      expect(titles(bp.dev, saved['playlist']! as String), ['One']);
+      expect(
+        () => friendAction(ap.rt, 'share/get', {'playlist': 99999}),
+        throwsA(isA<FriendActionRefused>()),
+      );
+    });
+  });
 }

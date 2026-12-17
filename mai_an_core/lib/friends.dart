@@ -13,4 +13,5 @@ export 'src/friends/protocol.dart';
 export 'src/friends/roster.dart';
 export 'src/friends/runtime.dart';
 export 'src/friends/service.dart';
+export 'src/friends/shares.dart';
 export 'src/friends/store.dart';

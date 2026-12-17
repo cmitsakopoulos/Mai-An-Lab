@@ -1620,6 +1620,30 @@ void main() {
       expect(r.status, lessThan(500), reason: r.text);
     });
 
+    test('shared playlists: empty lists, refusals in words', () async {
+      await srv.friends.tick();
+      if (!dylib.existsSync()) return;
+      var r = await fri('shared', {});
+      expect(r.status, 200, reason: r.text);
+      expect(r.json['incoming'], isEmpty);
+      expect(r.json['outgoing'], isEmpty);
+      final st = await srv.snapshot();
+      expect((st['friends'] as Map)['shared_new'], 0);
+      expect((st['friends'] as Map)['can_add_shared'], isFalse);
+      r = await fri('share/get', {'playlist': 999999});
+      expect(r.status, 404, reason: r.text);
+      // A library song that isn't there, added to a copy that isn't either.
+      r = await fri('shared/edit', {
+        'key': 'nope',
+        'change': {'op': 'add', 'ref': 'song:999999'},
+      });
+      expect(r.status, 409);
+      expect(r.text, contains('no longer in the library'));
+      r = await fri('shared/open', {'key': 'nope'});
+      expect(r.status, inInclusiveRange(400, 499), reason: r.text);
+      expect(r.text, isNot(contains('Exception')));
+    });
+
     test('friends\' keys are denied on the household tunnel', () async {
       await srv.friends.tick();
       final rt = srv.friends.runtime;

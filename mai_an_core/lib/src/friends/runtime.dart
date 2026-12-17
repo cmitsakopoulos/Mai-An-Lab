@@ -6,6 +6,7 @@ import '../roles.dart';
 import 'cards.dart';
 import 'protocol.dart';
 import 'service.dart';
+import 'shares.dart';
 import 'store.dart';
 
 /// The friend endpoint as the runtime needs it: maian_p2p's on devices
@@ -55,6 +56,10 @@ class FriendsRuntime {
     service.onChange = _changed;
     cards = FriendCards(store);
     service.on(FriendType.songCard, _takeCard);
+    shares = FriendShares(store);
+    service.on(FriendType.shareRows, _takeRows);
+    service.on(FriendType.shareRevoke, _takeRevoke);
+    service.on(FriendType.shareOffer, _takeOffer);
   }
 
   final FriendStore store;
@@ -79,6 +84,10 @@ class FriendsRuntime {
 
   late final FriendService service;
   late final FriendCards cards;
+  late final FriendShares shares;
+
+  /// A friend shared a playlist (for a notification): their name, its title.
+  void Function(String from, String title)? onShared;
 
   /// A friend sent a song (for a notification): their name and the card.
   void Function(String from, SongCard card)? onCard;
@@ -150,6 +159,7 @@ class FriendsRuntime {
       if (deliverNow || due) {
         _lastDeliver = store.nowMs;
         if (await service.deliver() > 0) _changed();
+        await _pushShares();
       }
     } catch (e) {
       log?.call('friends: $e');
@@ -261,6 +271,95 @@ class FriendsRuntime {
       } catch (_) {}
     }
     return FriendMessage.ok();
+  }
+
+  // ── Shared playlists (F3) ──
+
+  /// Sends each friend the latest of what is shared with them, and revokes
+  /// shares of playlists deleted here.
+  Future<void> _pushShares() async {
+    final due = shares.due();
+    for (final s in due.gone) {
+      shares.revoke(s);
+    }
+    if (due.gone.isNotEmpty) await service.deliver();
+    final down = <String>{};
+    for (final (share, snap, digest) in due.send) {
+      if (down.contains(share.friend)) continue;
+      var f = store.friend(share.friend);
+      if (f == null || !f.isFriend) continue;
+      try {
+        if (f.caps.isEmpty) f = await service.hello(f);
+        if (!f.caps.contains(FriendCap.sharedPlaylist)) continue;
+        final reply = await service.send(
+          f,
+          FriendMessage(FriendType.shareRows, body: snap.toJson()),
+        );
+        if (reply.type == FriendType.ok) {
+          shares.markSent(share, digest);
+        } else {
+          log?.call('friends: share refused: ${reply.body['reason']}');
+          if (reply.body['reason'] == 'too_many') {
+            shares.markSent(share, digest);
+          }
+        }
+      } on FriendUnreachable {
+        down.add(share.friend);
+      } catch (e) {
+        log?.call('friends: share: $e');
+      }
+    }
+  }
+
+  Future<FriendMessage> _takeRows(FriendRecord f, FriendMessage m) async {
+    final s = SharedPlaylist.fromJson(m.body);
+    if (s == null) throw const FriendProtocolError('malformed');
+    if (shares.receive(f, s)) {
+      try {
+        onShared?.call(f.name, s.title);
+      } catch (_) {}
+    }
+    _changed();
+    return FriendMessage.ok();
+  }
+
+  Future<FriendMessage> _takeRevoke(FriendRecord f, FriendMessage m) async {
+    final p = m.body['playlist'];
+    if (p is! String) throw const FriendProtocolError('malformed');
+    shares.ended(f.identity, p);
+    _changed();
+    return FriendMessage.ok();
+  }
+
+  Future<FriendMessage> _takeOffer(FriendRecord f, FriendMessage m) async {
+    final r = shares.applyOffer(f, m.id, m.body);
+    if (r.dropped > 0) {
+      log?.call('friends: ${f.name}: ${r.dropped} playlist change(s) dropped');
+    }
+    if (r.applied > 0) {
+      _changed();
+      // Everyone it's shared with (the editor too) gets the new version.
+      unawaited(tick(deliverNow: true));
+    }
+    return FriendMessage.ok({'applied': r.applied, 'dropped': r.dropped});
+  }
+
+  /// Shares playlist [ref] (uid or id) with exactly [friends] (identity →
+  /// editable) and sends it now where it can.
+  Future<int> setShares(Object? ref, Map<String, bool> friends) async {
+    final uid = shares.playlistUid(ref);
+    if (uid == null) throw StateError('That playlist is no longer here');
+    final n = shares.setShares(uid, friends);
+    await tick(deliverNow: true);
+    _changed();
+    return n;
+  }
+
+  /// Changes a copy a friend lets this household edit, and sends it.
+  Future<void> editShared(String key, Map<String, Object?> change) async {
+    shares.edit(key, change);
+    _changed();
+    await tick(deliverNow: true);
   }
 
   /// Sends [songUid] to each of [friends], now when they're reachable,
@@ -401,6 +500,7 @@ class FriendsRuntime {
   /// friend with grants and state, and the endpoint's health.
   Map<String, Object?> toJson() {
     final r = store.roster;
+    final shared = shares.incoming();
     return {
       'available': available,
       'running': running,
@@ -413,6 +513,10 @@ class FriendsRuntime {
       'rotate_suggested': store.rotateSuggested,
       'inviting': service.addWindowOpen,
       'unread': cards.unread,
+      'shared_new': shared.where((c) => c['new'] == true).length,
+      'can_add_shared': shared.any(
+        (c) => c['editable'] == true && c['state'] == 'shared',
+      ),
       'friends': [
         for (final f in store.friends..sort(_byName))
           {
@@ -428,6 +532,9 @@ class FriendsRuntime {
             'cards':
                 f.isFriend &&
                 (f.caps.isEmpty || f.caps.contains(FriendCap.songCard)),
+            'playlists':
+                f.isFriend &&
+                (f.caps.isEmpty || f.caps.contains(FriendCap.sharedPlaylist)),
             'waiting': store
                 .messages(outgoing: true)
                 .where((m) => m.friend == f.identity && m.waiting)

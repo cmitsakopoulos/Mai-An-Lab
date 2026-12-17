@@ -6,6 +6,8 @@ import '../core/notify.dart';
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
 import '../player/ui/mini_player.dart';
+import '../settings/friend_playlists_ui.dart' show canShare;
+import '../sync/friends_phone.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
@@ -687,6 +689,14 @@ class _PlaylistPageState extends State<PlaylistPage> {
                   sub: rule != null ? 'As a plain playlist' : null,
                   on: w,
                 ),
+                if (canShare(PhoneFriends.active))
+                  item(
+                    'share',
+                    Icons.group_rounded,
+                    'Share with friends…',
+                    sub: 'They see the song names, never the music',
+                    on: w,
+                  ),
                 if (_missing.isNotEmpty)
                   item(
                     'missing',
@@ -749,6 +759,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
             );
           }
         }
+      case 'share':
+        await actions.share(context, p);
       case 'missing':
         await _write(() => browse.removeMissing(p.id));
         await _load();

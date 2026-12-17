@@ -4,7 +4,7 @@
 /// The phone's Friends page shows the same.
 const uiFriendsJs = r'''
 import {el, fill, badge, btn, post, get, notify, agoMs, copyText, fieldError, clock} from '/js/core.js';
-import {confirmPrompt, openSheet} from '/js/components.js';
+import {confirmAction, confirmPrompt, openSheet} from '/js/components.js';
 import {app} from '/js/state.js';
 
 let rev = null, info = null, loading = false, invite = null, adding = false, busy = false, renaming = false;
@@ -285,6 +285,183 @@ export async function openInbox() {
   sheet.reload();
 }
 
+// ── Shared playlists (F3) ──
+
+const empty = text => el('div', {class: 'small mute', style: 'padding:10px 0'}, text);
+const line = 'gap:10px;padding:8px 0;border-bottom:1px solid var(--line)';
+
+/// Share playlist [id] with friends: who, and whether they may edit.
+export async function sharePlaylist(id, name) {
+  const r = await post('/api/friends/share/get', {playlist: id});
+  if (!r._ok) return;
+  const fs = r.friends || [];
+  if (!fs.length) { notify('Add a friend first: Settings → Friends', {kind: 'problem'}); return; }
+  const picks = fs.map(f => {
+    const on = el('input', {type: 'checkbox'});
+    on.checked = !!f.shared;
+    const ed = el('input', {type: 'checkbox'});
+    ed.checked = !!f.editable;
+    ed.disabled = !!r.smart;
+    const sub = !f.can ? 'Their app can\'t take shared playlists yet: it goes once they update'
+      : f.shared ? (f.sent ? 'Shared' : 'Goes when they\'re online') : 'Not shared';
+    return [f, on, ed, el('div', {class: 'row', style: line},
+      el('div', {class: 'grow'}, el('div', {}, f.name), el('div', {class: 'tiny mute'}, sub)),
+      r.smart ? null : el('label', {class: 'row small', style: 'gap:6px;cursor:pointer'}, ed, 'Can edit'),
+      el('label', {class: 'switch', title: 'Share with ' + f.name}, on, el('span', {})))];
+  });
+  const sheet = openSheet({
+    title: 'Share with friends',
+    subtitle: '“' + name + '”',
+    body: el('div', {},
+      ...picks.map(p => p[3]),
+      el('div', {class: 'tiny mute', style: 'padding-top:10px'},
+        r.smart
+          ? 'A smart playlist goes as its rule (' + (r.rule || 'smart') + ') with the songs it holds now. Friends can\'t edit it.'
+          : 'Friends get the song names and play them from their own library. With Can edit, they may add, remove and reorder songs and rename it. They never change who it\'s shared with.',
+        ' Stop sharing and they keep a copy marked No longer shared.')),
+    actions: [
+      btn('Cancel', () => sheet.close(), 'ghost'),
+      btn('Save', async () => {
+        const friends = picks.filter(p => p[1].checked).map(p => ({identity: p[0].identity, editable: p[2].checked}));
+        const res = await post('/api/friends/share/set', {playlist: id, friends});
+        if (!res._ok) return;
+        sheet.close();
+        notify(friends.length ? 'Shared with ' + friends.length + (friends.length === 1 ? ' friend' : ' friends') : 'No longer shared');
+      }, '', 'send'),
+    ],
+  });
+}
+
+/// A song from this library onto a playlist a friend lets you edit.
+export async function addToShared(ref, what) {
+  const r = await post('/api/friends/shared', {});
+  if (!r._ok) return;
+  const mine = (r.incoming || []).filter(c => c.editable && c.state === 'shared');
+  if (!mine.length) { notify('No friend has shared a playlist you can edit', {kind: 'problem'}); return; }
+  const sheet = openSheet({
+    title: 'Add to a friend\'s playlist',
+    subtitle: what,
+    body: el('div', {}, ...mine.map(c => el('div', {class: 'row', style: line},
+      el('div', {class: 'grow'}, el('div', {}, c.title), el('div', {class: 'tiny mute'}, c.from + ' · ' + c.count + (c.count === 1 ? ' song' : ' songs'))),
+      btn('Add', async () => {
+        const res = await post('/api/friends/shared/edit', {key: c.key, change: {op: 'add', ref}});
+        if (!res._ok) return;
+        sheet.close();
+        notify('Added to “' + c.title + '”');
+      }, '', 'plus')))),
+    actions: [btn('Cancel', () => sheet.close(), 'ghost')],
+  });
+}
+
+function copyRow(c, sheet) {
+  const tags = [
+    c.state === 'ended' ? badge('No longer shared', 'dev') : null,
+    c.editable && c.state === 'shared' ? badge('You can edit', 'blue') : null,
+    c.new && c.state === 'shared' ? badge('New', 'acc') : null,
+  ];
+  return el('div', {class: 'row', style: line},
+    el('div', {class: 'grow'},
+      el('div', {style: c.new ? 'font-weight:600' : ''}, c.title, ' ', ...tags),
+      el('div', {class: 'tiny mute'}, 'From ' + c.from + ' · ' + c.count + (c.count === 1 ? ' song' : ' songs') + (c.rule ? ' · ' + c.rule : ''))),
+    btn('Open', () => openCopy(c.key, () => sheet.reload()), '', 'list'));
+}
+
+function ownRow(o, sheet) {
+  return el('div', {class: 'row', style: line},
+    el('div', {class: 'grow'},
+      el('div', {}, o.title),
+      el('div', {class: 'tiny mute'}, 'With ' + o.with.map(w => w.name + (w.editable ? ' (can edit)' : '')).join(', '))),
+    btn('Change', async () => { await sharePlaylist(o.id, o.title); setTimeout(() => sheet.reload(), 600); }, 'ghost'));
+}
+
+/// Playlists friends shared here, and this household's shared ones.
+export async function openShared() {
+  let tab = 'in';
+  const sheet = openSheet({title: 'Shared playlists', subtitle: 'Songs play from your own library. Not there? Find them in Search.', body: el('div', {class: 'small mute'}, 'Loading…'), width: '640px'});
+  sheet.reload = async () => {
+    let r;
+    try { r = await post('/api/friends/shared', {}); } catch (_) { return; }
+    if (!r._ok) return;
+    const inc = r.incoming || [], out = r.outgoing || [];
+    const tabs = el('div', {class: 'row', style: 'gap:6px;padding-bottom:8px'},
+      btn('From friends' + (inc.length ? ' (' + inc.length + ')' : ''), () => { tab = 'in'; sheet.reload(); }, tab === 'in' ? 'chip on' : 'chip'),
+      btn('Yours' + (out.length ? ' (' + out.length + ')' : ''), () => { tab = 'out'; sheet.reload(); }, tab === 'out' ? 'chip on' : 'chip'));
+    const list = tab === 'in'
+      ? (inc.length ? inc.map(c => copyRow(c, sheet)) : [empty('Nothing yet. When a friend shares a playlist with you, it shows here.')])
+      : (out.length ? out.map(o => ownRow(o, sheet)) : [empty('Share one of your playlists from its menu: Share with friends.')]);
+    sheet.setBody([tabs, ...list]);
+    sheet.setActions([btn('Done', () => sheet.close())]);
+  };
+  sheet.reload();
+}
+
+/// One playlist a friend shared: each song matched against this library.
+async function openCopy(key, changed) {
+  const sheet = openSheet({title: 'Shared playlist', body: el('div', {class: 'small mute'}, 'Loading…'), width: '640px'});
+  let p = null;
+  const edit = async change => {
+    const r = await post('/api/friends/shared/edit', {key, change});
+    if (r._ok) { p = r; draw(); }
+  };
+  const draw = () => {
+    const rows = p.rows || [];
+    const refs = rows.filter(x => x.match && x.match.song).map(x => 'song:' + x.match.song);
+    const ed = !!p.editable;
+    const title = ed
+      ? el('div', {class: 'pl-name', contenteditable: 'plaintext-only', spellcheck: 'false', title: 'Click to rename'}, p.title)
+      : el('div', {class: 'pl-name'}, p.title);
+    if (ed) {
+      title.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); title.blur(); } });
+      title.addEventListener('blur', () => { const n = title.textContent.trim(); if (n && n !== p.title) edit({op: 'title', title: n}); else title.textContent = p.title; });
+    }
+    const head = el('div', {style: 'padding-bottom:8px'}, title,
+      el('div', {class: 'small mute'}, 'From ' + p.from + ' · ' + rows.length + (rows.length === 1 ? ' song' : ' songs') + ' · ' + refs.length + ' in your library'),
+      p.rule ? el('div', {class: 'small'}, 'Smart: ' + p.rule) : null,
+      p.state === 'ended' ? el('div', {class: 'small', style: 'padding-top:4px'}, badge('No longer shared', 'dev'), ' ', p.from + ' stopped sharing it. Keep it as your own playlist or delete it.') : null,
+      p.cut ? el('div', {class: 'tiny mute'}, 'Only the first ' + rows.length + ' songs came.') : null);
+    const list = rows.map((x, i) => {
+      const m = x.match || {}, ref = m.song ? 'song:' + m.song : null;
+      const tag = !ref ? badge('Not in your library', 'dev') : m.confidence === 'probable' ? badge('Probably', 'warn') : null;
+      return el('div', {class: 'row', style: line + (ref ? '' : ';opacity:.75')},
+        el('div', {class: 'grow'}, el('div', {}, x.title, x.artist ? ' · ' + x.artist : '', ' ', tag), x.album ? el('div', {class: 'tiny mute'}, x.album) : null),
+        ref ? btn('Play', () => { app.playPaths(refs, refs.indexOf(ref), '“' + p.title + '”'); }, '', 'play')
+          : btn('Find this', () => { sheet.close(); app.searchOnline([x.artist, x.title].filter(Boolean).join(' '), 'qobuz'); }, 'ghost', 'search'),
+        ed && i > 0 ? btn('', () => edit({op: 'move', id: x.id, to: i - 1}), 'icon', 'up') : null,
+        ed && i < rows.length - 1 ? btn('', () => edit({op: 'move', id: x.id, to: i + 1}), 'icon', 'down') : null,
+        ed ? btn('', () => edit({op: 'remove', id: x.id}), 'icon', 'x') : null);
+    });
+    sheet.setBody([head, ...(list.length ? list : [empty('No songs on it yet.')]),
+      ed ? el('div', {class: 'tiny mute', style: 'padding-top:8px'}, 'Add songs from the Library: a song\'s menu → Add to a friend\'s playlist. Your changes go to ' + p.from + ', whose copy is the one everyone sees.') : null]);
+    sheet.setActions([
+      btn('Delete', async () => {
+        const ok = await confirmAction('friends.shared_delete', {
+          vars: {name: p.title},
+          fallback: p.state === 'ended'
+            ? {title: 'Delete this copy?', message: 'Delete “' + p.title + '”? Your own playlists stay as they are.', confirm: 'Delete', cancel: 'Cancel', danger: true}
+            : {title: 'Remove this shared playlist?', message: 'Remove “' + p.title + '” from here? ' + p.from + ' still shares it; it comes back only if they share it again.', confirm: 'Remove', cancel: 'Cancel', danger: true},
+        });
+        if (!ok) return;
+        const r = await post('/api/friends/shared/delete', {key});
+        if (r._ok) { sheet.close(); changed && changed(); }
+      }, 'ghost', 'trash'),
+      p.rule ? btn('Save the rule', () => save(true), 'ghost', 'spark') : null,
+      btn('Save as my playlist', () => save(false), '', 'addpl'),
+      refs.length ? btn('Play', () => app.playPaths(refs, 0, '“' + p.title + '”'), '', 'play') : null,
+    ]);
+  };
+  const save = async asRule => {
+    const r = await post('/api/friends/shared/save', {key, as_rule: asRule});
+    if (!r._ok) return;
+    notify(asRule ? 'Saved the rule as your own playlist' : 'Saved as your own playlist. Songs not in your library show greyed, with Find this.');
+    if (p.state === 'ended') { sheet.close(); changed && changed(); }
+  };
+  const r = await post('/api/friends/shared/open', {key});
+  if (!r._ok) { sheet.close(); return; }
+  p = r;
+  draw();
+  changed && changed();
+}
+
 function draw() {
   if (!info) return;
   const fs = info.friends || [];
@@ -311,6 +488,9 @@ function draw() {
     friends.length ? el('div', {class: 'row', style: 'gap:8px;padding:6px 0 8px'},
       el('div', {class: 'grow small'}, 'Songs from friends', info.unread ? ' ' : '', info.unread ? badge(info.unread + ' new', 'acc') : null),
       btn('Open', () => openInbox(), 'ghost')) : null,
+    friends.length ? el('div', {class: 'row', style: 'gap:8px;padding:0 0 8px'},
+      el('div', {class: 'grow small'}, 'Shared playlists', info.shared_new ? ' ' : '', info.shared_new ? badge(info.shared_new + ' new', 'acc') : null),
+      btn('Open', () => openShared(), 'ghost')) : null,
     rows.length ? rows.map(friendRow) : el('div', {class: 'small mute', style: 'padding:6px 0'}, 'No friends yet. Friends see song names and what you choose to share. Music never leaves your household.'),
     invite ? inviteBox() : adding ? addForm()
       : info.can_sign ? el('div', {class: 'row', style: 'gap:8px;padding:8px 0'},

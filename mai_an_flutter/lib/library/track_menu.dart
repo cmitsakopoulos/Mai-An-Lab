@@ -37,6 +37,7 @@ Future<void> showTrackMenu(
   VoidCallback? keep,
   VoidCallback? convert,
   VoidCallback? sendToFriend,
+  VoidCallback? addToShared,
 }) async {
   final accent = Theme.of(context).colorScheme.primary;
   final picked = await showFrostedSheet<VoidCallback>(
@@ -98,6 +99,13 @@ Future<void> showTrackMenu(
                   'Send to a friend…',
                   sendToFriend,
                   subtitle: 'They play it from their own library',
+                ),
+              if (addToShared != null)
+                item(
+                  Icons.playlist_add_rounded,
+                  "Add to a friend's playlist…",
+                  addToShared,
+                  subtitle: 'One they shared with you to edit',
                 ),
               if (redownload != null)
                 item(

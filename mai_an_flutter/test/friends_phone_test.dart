@@ -114,6 +114,29 @@ void main() {
         );
         expect((await f.act('inbox'))['inbox'], isEmpty);
         expect(f.state.containsKey('inbox'), isFalse);
+        // Shared playlists (F3): empty lists; a missing path is refused.
+        final shared = await f.act('shared');
+        expect(shared['incoming'], isEmpty);
+        expect(shared['outgoing'], isEmpty);
+        expect(f.state['shared_new'], 0);
+        expect(f.state['can_add_shared'], isFalse);
+        await expectLater(
+          f.act('shared/edit', {
+            'key': 'nope',
+            'change': {'op': 'add', 'path': '/nope.flac'},
+          }),
+          throwsA(
+            isA<FriendActionRefused>().having(
+              (e) => e.message,
+              'message',
+              contains('no longer in the library'),
+            ),
+          ),
+        );
+        await expectLater(
+          f.act('share/get', {'playlist': 999999}),
+          throwsA(isA<FriendActionRefused>()),
+        );
         // The same friend key after a restart.
         final again = make();
         await again.tick();

@@ -860,6 +860,23 @@ class UiServer {
         return _bad(req, 'That song is no longer in the library', 409);
       }
     }
+    // Same for a song added to a friend's shared playlist.
+    final change = body['change'];
+    if (action == 'shared/edit' &&
+        change is Map &&
+        change['op'] == 'add' &&
+        change['song_uid'] == null &&
+        change['ref'] is String) {
+      final sid = server.playback.songOf(change['ref']! as String);
+      final song = sid == null ? null : rt.store.cells.catalogue.song(sid);
+      if (song?['uid'] == null) {
+        return _bad(req, 'That song is no longer in the library', 409);
+      }
+      body['change'] = {
+        ...change.cast<String, Object?>(),
+        'song_uid': song!['uid'],
+      }..remove('ref');
+    }
     final Map<String, Object?> extra;
     try {
       extra = await friendAction(

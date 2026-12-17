@@ -22,6 +22,7 @@ class FriendsHost {
     this.log,
     this.onChange,
     this.onCard,
+    this.onShared,
   });
 
   final Settings settings;
@@ -37,6 +38,9 @@ class FriendsHost {
 
   /// A friend sent a song.
   final void Function(String from, SongCard card)? onCard;
+
+  /// A friend shared a playlist.
+  final void Function(String from, String title)? onShared;
 
   FriendsRuntime? _rt;
   DeviceRole? _rtRole;
@@ -56,6 +60,31 @@ class FriendsHost {
 
   /// Whether there is a friend to send a song to.
   bool get canSend => _rt?.store.friends.any((f) => f.isFriend) ?? false;
+
+  int _sharedRev = -1;
+  ({int unseen, bool editable}) _shared = (unseen: 0, editable: false);
+
+  /// Shared playlists from friends: how many changed since last opened, and
+  /// whether one lets this household add songs. Worked out once per [rev].
+  ({int unseen, bool editable}) get shared {
+    final rt = _rt;
+    if (rt == null) return (unseen: 0, editable: false);
+    if (_sharedRev != _rev) {
+      _sharedRev = _rev;
+      try {
+        final inc = rt.shares.incoming();
+        _shared = (
+          unseen: inc.where((c) => c['new'] == true).length,
+          editable: inc.any(
+            (c) => c['editable'] == true && c['state'] == 'shared',
+          ),
+        );
+      } catch (_) {
+        _shared = (unseen: 0, editable: false);
+      }
+    }
+    return _shared;
+  }
 
   /// Takes household device [uid] off the friend roster: it was unpaired
   /// here. The next tick signs a roster without it and suggests a new key.
@@ -103,6 +132,7 @@ class FriendsHost {
       rt = _rt = made;
       _rtRole = r;
       rt.onCard = onCard;
+      rt.onShared = onShared;
       _sub = rt.changes.listen((_) {
         _rev++;
         onChange?.call();
@@ -132,7 +162,7 @@ class FriendsHost {
       householdKey: householdKey,
       relay: relay,
       log: log,
-      caps: const [FriendCap.songCard],
+      caps: const [FriendCap.songCard, FriendCap.sharedPlaylist],
       start: lib == null
           ? null
           : ({required allow, required open, required relayOnly}) async {

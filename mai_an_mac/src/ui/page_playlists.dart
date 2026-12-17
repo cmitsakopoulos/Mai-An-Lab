@@ -8,6 +8,7 @@ import {
 } from '/js/core.js';
 import {confirmAction, openSheet} from '/js/components.js';
 import {mosaic} from '/js/covers.js';
+import {sharePlaylist} from '/js/friends.js';
 
 let plSel = null, plData = null, plKey = '', plFilter = '', plSearch = '', plResults = [], plDrag = null;
 let plPicked = new Set(), plAnchor = null, plUndo = null, plSub = '';
@@ -230,6 +231,7 @@ function drawPlaylist() {
         {label: 'Duplicate', icon: 'copy', disabled: ro, run: () => op({op: 'duplicate', playlist: p.id}, 'Duplicating')},
         {label: 'Copy into a new playlist…', icon: 'addpl', disabled: !tracks.length, run: () => newPlaylistPop(b, tracks.filter(t => !t.missing).map(t => t.p))},
         {label: 'Export as M3U', icon: 'file', disabled: !tracks.some(t => !t.missing), run: () => exportM3u(p)},
+        !ro && app.S?.friends?.can_send ? {label: 'Share with friends…', icon: 'send', run: () => sharePlaylist(p.id, p.name)} : null,
         p.missing && !ro ? {label: 'Remove ' + p.missing + ' missing song' + (p.missing === 1 ? '' : 's'), icon: 'x', run: () => op({op: 'remove_missing', playlist: p.id}, 'Removing missing songs')} : null, '-',
         ro ? null : {label: 'Delete playlist…', icon: 'trash', danger: true, run: async () => {
           const ok = await confirmAction('playlist.delete', {

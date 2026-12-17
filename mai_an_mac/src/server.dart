@@ -1340,16 +1340,10 @@ class CompanionServer {
     }
     final source = items.first.source;
     if (source != 'qobuz' && source != 'deezer') {
-      return RpcResult.err(
-        'bad_args',
-        'Unsupported download source "$source"',
-      );
+      return RpcResult.err('bad_args', 'Unsupported download source "$source"');
     }
     if (items.any((it) => it.source != source)) {
-      return const RpcResult.err(
-        'bad_args',
-        'Choose one source for each job.',
-      );
+      return const RpcResult.err('bad_args', 'Choose one source for each job.');
     }
     final self = home.sync.deviceUid;
     final on = '${params['on'] ?? ''}'.trim();
@@ -1721,6 +1715,10 @@ class CompanionServer {
             ? card.song.title
             : '${card.song.title} · ${card.song.artist}',
       );
+    },
+    onShared: (from, title) {
+      if (role == DeviceRole.server) return;
+      _notify('$from shared a playlist', title);
     },
   );
   final int beaconUdpPort;
@@ -2242,10 +2240,7 @@ class CompanionServer {
   final DownloadCredentialVault? downloadCredentialVault;
   late final downloadCredentials = switch (downloadCredentialVault) {
     final vault? => DownloadCredentials(vault, catalogue: _catalogueIfOpen),
-    null => DownloadCredentials.forHome(
-      home.root,
-      catalogue: _catalogueIfOpen,
-    ),
+    null => DownloadCredentials.forHome(home.root, catalogue: _catalogueIfOpen),
   };
 
   Catalogue? _catalogueIfOpen() => home.catalogueOpen ? home.catalogue : null;
@@ -4830,6 +4825,8 @@ class CompanionServer {
         'rev': friends.rev,
         'unread': friends.unread,
         'can_send': friends.canSend,
+        'shared_new': friends.shared.unseen,
+        'can_add_shared': friends.shared.editable,
       },
       'household': {
         'rev': keys.rev + peers.rev,

@@ -45,6 +45,17 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   goes when any device in your household reaches them. The phone and the
   Companion say when a new song arrives. Turn cards off for a friend in
   what they can see.
+- **Share playlists with friends (F3).** "Share with friends…" in a
+  playlist's menu, on the phone and the Companion: pick friends, and
+  whether each may edit. Friends see the song names and play them from
+  their own library; songs they lack show greyed with "Find this". A
+  smart playlist goes as its rule (never your folders) with its current
+  songs, and can't be edited. A friend who may edit can add songs ("Add to
+  a friend's playlist…" in a song's menu), remove, reorder and rename;
+  their changes go to you, and your copy stays the truth. "Save as my
+  playlist" (or "Save the rule") keeps one for yourself. Stop sharing and
+  friends keep a copy marked No longer shared. Settings → Friends →
+  Shared playlists lists both sides, and the apps say when one arrives.
 
 ### Security
 
