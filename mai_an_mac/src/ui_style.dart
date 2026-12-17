@@ -1019,15 +1019,9 @@ input.invalid,select.invalid,textarea.invalid{border-color:var(--bad)!important}
   -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-bottom:1px solid transparent}
 section.page>.toolbar:first-child{margin-top:-16px}
 .toolbar.stuck{border-bottom-color:var(--line)}
-.dev-tabs{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
-.dev-tabs.toolbar{margin-top:24px}
-.dev-tabs button{border:0;background:none;padding:8px 13px;border-radius:9px;color:var(--mute);font-weight:600;font-size:13.5px;display:inline-flex;gap:7px;align-items:center}
-.dev-tabs button:hover{color:var(--ink);background:var(--card2)}
-.dev-tabs button.on{color:var(--ink);background:var(--card2);box-shadow:inset 0 -2px 0 var(--accent)}
-.dev-tabs .count{margin-left:0}
 .dev-panel>.sec:first-child{margin-top:8px}
-.dev-panel>.sec:first-child>.sec-head h2{display:none}
-.dev-panel>.sec:first-child>.sec-head p{margin:0;font-size:13px}
+/* Tools says what each tab is for in its page bar (5.3). */
+.dev-panel>.sec:first-child>.sec-head{display:none}
 .dev-panel [id]{scroll-margin-top:72px}
 @media (max-width:860px){.toolbar{margin:0 -16px 12px;padding:10px 16px;top:var(--top)}}
 .sec{margin-top:32px;scroll-margin-top:16px;border-radius:var(--r)}
@@ -1439,9 +1433,9 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
 
 /* Together (5.3 T6) */
 .tg{display:grid;grid-template-columns:minmax(260px,320px) 1fr;gap:18px;align-items:start}
-.hub-home{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(280px,1fr);gap:18px;align-items:start}
-@media (max-width:1020px){.hub-home{grid-template-columns:1fr}}
-.hub-home>.net{margin-bottom:0}
+/* Hub home (5.3): the household graph + inspector (once the Network page), what needs a look, then friends. */
+.hub-home .hub-side{display:flex;flex-direction:column;gap:2px;margin-top:16px}
+.hub-home .hub-side>.tg-head:first-child,.hub-home .hub-side>div:first-child>.tg-head{padding-top:0}
 @media (max-width:820px){.tg{grid-template-columns:1fr}}
 .tg-side{display:flex;flex-direction:column;gap:2px}
 .tg-head{font-size:12px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;padding:14px 0 6px}

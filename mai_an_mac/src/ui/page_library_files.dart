@@ -201,8 +201,8 @@ function drawInbox() {
   const n = rs.length + ps.length;
   const tab = $('tabReview');
   if (tab) { tab.textContent = n ? compact(n) : ''; tab.className = 'count' + (n ? ' warn' : ''); }
-  const nav = $('cTools');
-  if (nav) { nav.textContent = n ? compact(n) : ''; nav.className = 'count' + (n ? ' warn' : ''); }
+  app.reviewN = n;
+  if (app.paintToolsBadge) app.paintToolsBadge();
   const sig = JSON.stringify([rs, ps, [...busy]]);
   if (sig === inboxSig) return;
   inboxSig = sig;

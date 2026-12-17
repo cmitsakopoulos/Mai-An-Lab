@@ -175,6 +175,15 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   `g c`), with the unread count on the entry.
 - **Devices & Sync no longer has App Updates**: Settings → Updates offers
   both GitHub releases and builds from your computer.
+- **No more Network page on the Companion**: it folded into the Hub and
+  Tools. The household graph with its inspector (phone health and
+  maintenance, this computer's analysis, each link's journal) and "Worth a
+  look" now open the Hub (`9`, `g n`, `g b`; `#hub/health`, `#hub/care`,
+  `#hub/offload`); Transfers, Updates and Diagnostics are tabs of Tools
+  (`0`, `g t`, `g u`, new `g e`; `#tools/transfers`, `#tools/updates`,
+  `#tools/diagnostics`). Old `#devices/…`, `#network` and notification
+  links land in the new places. Device warnings badge the Hub; unseen
+  reports and updates badge Tools.
 - **Settings regrouped (Android).** Listening, Library, Accounts, App. The gear on Search and Jarvis now opens Settings at the
   top instead of jumping to Authentication or AI Assistant.
 

@@ -42,14 +42,14 @@ export function renderTransfers(s) {
 export async function handleFiles(files) {
   files = [...files].filter(f => f.size > 0);
   const apks = files.filter(f => /\.apk$/i.test(f.name)), audio = files.filter(f => AUDIO.test(f.name));
-  if (apks.length) app.showPage('devices/updates');
+  if (apks.length) app.showPage('tools/updates');
   for (const apk of apks.slice(0, 2)) {
     const r = await fetch('/api/update/upload?name=' + encodeURIComponent(apk.name), {method: 'POST', headers: H, body: apk});
     const j = await r.json().catch(() => ({}));
     notify(j.update ? offeredText(j.update) : (j.error || 'Could not read the APK'), {kind: j.update ? 'confirm' : 'problem'});
   }
   if (!audio.length) { if (!apks.length && files.length) notify('Not audio or an APK'); return; }
-  app.showPage('devices/transfers');
+  app.showPage('tools/transfers');
   const paths = [], drop = $('drop'), was = drop.innerHTML;
   try {
     for (let i = 0; i < audio.length; i++) {

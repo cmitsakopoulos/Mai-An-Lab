@@ -11,7 +11,7 @@ import {fromPhone, friendWake, partyWake} from '/js/macplayer.js';
 import {hasOpenOverlay} from '/js/components.js';
 import {openOmni, closeOmni, omniOpen, mountOmni} from '/js/omni.js';
 import {renderHome, initHome} from '/js/pages/home.js';
-import {renderDevices, renderReportsSeen, initDevices, updateState, CORE_SVCS} from '/js/pages/devices.js';
+import {renderSystem, renderReportsSeen, initDevices, updateState, CORE_SVCS, SYS_TAB} from '/js/pages/devices.js';
 import {initPhone} from '/js/pages/phone.js';
 import {renderLibrary, setFilter, libSearch, paintNowRow, libPlayFrom, initLibrary} from '/js/pages/library.js';
 import {renderMetadata, openTrackTagEditor, initMetadata} from '/js/pages/metadata.js';
@@ -33,10 +33,11 @@ import {
 
 const PAGE_TITLES = {
   home: 'Home', library: 'Library', hub: 'Hub', downloads: 'Downloads', tools: 'Tools',
-  audio: 'Audio & DSP', devices: 'Network', settings: 'Settings',
+  audio: 'Audio & DSP', settings: 'Settings',
 };
 
-// Sidebar order: Playlists lives in Library; Metadata, Review & Jarvis live in Tools.
+// Sidebar order: Playlists lives in Library; Metadata, Review, Jarvis, Transfers,
+// Updates & Diagnostics live in Tools; the household network on the Hub (5.3).
 const PAGES = {
   home: s => { renderHome(s); renderSearch(s); },
   library: renderLibrary,
@@ -44,7 +45,6 @@ const PAGES = {
   downloads: renderDownloads,
   tools: renderTools,
   audio: renderAudio,
-  devices: renderDevices,
   settings: renderSettings,
 };
 
@@ -52,24 +52,34 @@ let toolsView = 'metadata', toolsSub = '';
 function renderTools(s) {
   if (app.sub && app.sub !== toolsSub) {
     toolsSub = app.sub;
-    if (['metadata', 'review', 'jarvis'].includes(toolsSub)) toolsView = toolsSub;
+    if (['metadata', 'review', 'jarvis'].includes(toolsSub) || SYS_TAB[toolsSub]) toolsView = toolsSub;
   }
+  // `reports`, `received`… show their tab; the tabs light up by the tab.
+  const tab = SYS_TAB[toolsView] || toolsView;
   const prevView = document.body.dataset.toolsView || 'metadata';
   if (prevView === 'jarvis' && toolsView !== 'jarvis') leaveAssistant();
   document.body.dataset.toolsView = toolsView;
   const tabs = $('toolsTabs');
-  if (tabs) for (const b of tabs.children) b.classList.toggle('on', b.dataset.tv === toolsView);
+  if (tabs) for (const b of tabs.children) b.classList.toggle('on', b.dataset.tv === tab);
   const sub = $('toolsSub');
   if (sub) {
-    sub.textContent = toolsView === 'jarvis'
+    sub.textContent = tab === 'jarvis'
       ? 'Ask Jarvis to play, queue, search, research, or inspect your library.'
-      : toolsView === 'review'
+      : tab === 'transfers'
+        ? 'Music between this computer and the phone. Drop tracks anywhere on this page to send them.'
+      : tab === 'updates'
+        ? 'New builds of the phone app and the Soulseek engine, offered to the phone. It asks before installing.'
+      : tab === 'diagnostics'
+        ? 'Problem reports from the phone, connection history, and the live link log.'
+      : tab === 'review'
         ? 'Uncertain matches and tag disagreements waiting for your decision.'
         : 'Albums & tracks tagger, artwork injection, SQL timed lyrics, and artist research.';
   }
   $('libMeta').hidden = toolsView !== 'metadata';
   $('libReview').hidden = toolsView !== 'review';
   $('toolsJarvis').hidden = toolsView !== 'jarvis';
+  renderSystem(s, toolsView);
+  if (SYS_TAB[toolsView]) return;
   renderLibraryFiles(s, {phone: toolsView === 'review'});
   if (toolsView === 'metadata') renderMetadata(s);
   else if (toolsView === 'jarvis') renderAssistant(s);
@@ -79,7 +89,7 @@ function initTools() {
   if (tabs) {
     tabs.addEventListener('click', e => {
       const b = e.target.closest('[data-tv]'), v = b && b.dataset.tv;
-      if (!v || v === toolsView) return;
+      if (!v || v === (SYS_TAB[toolsView] || toolsView)) return;
       toolsView = toolsSub = app.sub = v;
       history.replaceState(null, '', '#tools/' + v);
       if (app.S) renderTools(app.S);
@@ -90,25 +100,27 @@ function initTools() {
 // Number keys and g-chords.
 const PAGE_KEYS = {
   1: 'home', 2: 'library', 3: 'tools', 4: 'downloads', 5: 'tools/jarvis',
-  6: 'audio', 7: 'tools/metadata', 8: 'home/listening', 9: 'devices', 0: 'devices/transfers', ',': 'settings',
+  6: 'audio', 7: 'tools/metadata', 8: 'home/listening', 9: 'hub', 0: 'tools/transfers', ',': 'settings',
 };
 const G_CHORDS = {
   h: 'home', l: 'library', s: 'home', d: 'downloads', p: 'library/playlists', j: 'tools/jarvis',
-  a: 'audio', m: 'tools/metadata', r: 'tools/review', y: 'home/listening', n: 'devices', b: 'hub', f: 'hub/friends', c: 'hub/messages', u: 'devices/updates', t: 'devices/transfers', ',': 'settings',
+  a: 'audio', m: 'tools/metadata', r: 'tools/review', y: 'home/listening', n: 'hub', b: 'hub', f: 'hub/friends', c: 'hub/messages', u: 'tools/updates', t: 'tools/transfers', e: 'tools/diagnostics', ',': 'settings',
 };
 
 // Old and friendly names: '#updates' still lands on its section, and the
 // folded pages' old links ('#transfers', '#metadata', '#playlists', '#jarvis') too.
 const ALIAS = {
-  transfers: 'devices/transfers', music: 'devices/transfers',
+  transfers: 'tools/transfers', music: 'tools/transfers', received: 'tools/received',
   playlists: 'library/playlists',
   metadata: 'tools/metadata', tags: 'tools/metadata',
   review: 'tools/review', inbox: 'tools/review',
   jarvis: 'tools/jarvis', assistant: 'tools/jarvis', ai: 'tools/jarvis',
   listening: 'home/listening', stats: 'home/listening',
   overview: 'home', search: 'home', sound: 'audio', dsp: 'audio', eq: 'audio', soulseek: 'home',
-  phone: 'devices/health', health: 'devices/health', updates: 'devices/updates', app: 'devices/updates',
-  reports: 'devices/reports', network: 'devices', household: 'devices',
+  phone: 'hub/health', health: 'hub/health', care: 'hub/care', offload: 'hub/offload',
+  updates: 'tools/updates', app: 'tools/updates', diagnostics: 'tools/diagnostics',
+  reports: 'tools/reports', activity: 'tools/activity', log: 'tools/log',
+  household: 'hub',
   together: 'hub', friends: 'hub/friends', party: 'hub/party', chats: 'hub/messages', chat: 'hub/messages', messages: 'hub/messages',
 };
 
@@ -224,7 +236,7 @@ function fillWhoPop(pop, s) {
       const tr = transportOf(c, s);
       const rtt = c.rtt != null ? ' · ' + (c.rtt < 1 ? '<1 ms' : Math.round(c.rtt) + ' ms') : '';
       const bat = app.live && app.live.device_id === c.device_id && h && h.battery ? batteryBadge(h.battery, {showPct: true}) : null;
-      kids.push(whoPopRow(tr.icon, tr.kind, c.name, (linked(s) && app.live?.name === c.name ? 'Live · ' : '') + tr.label + rtt, bat, () => go('devices/health')));
+      kids.push(whoPopRow(tr.icon, tr.kind, c.name, (linked(s) && app.live?.name === c.name ? 'Live · ' : '') + tr.label + rtt, bat, () => go('hub/health')));
     }
   } else {
     kids.push(el('div', {class: 'who-sec'}, 'Phone'));
@@ -232,7 +244,7 @@ function fillWhoPop(pop, s) {
     const sub = s.away ? (s.away.title + (s.away.detail ? ' — ' + s.away.detail : ''))
       : s.last_client ? (w.waking ? 'Asking it to connect…' : 'Open Mai An with Companion Sync on · last seen ' + (s.clients[0] ? ago(s.clients[0].ago) : s.last_client))
       : 'Waiting to pair';
-    kids.push(whoPopRow('phone', w.waking ? 'waking' : '', s.last_client ? s.last_client + ' not connected' : 'No phone connected', sub, null, () => go('devices')));
+    kids.push(whoPopRow('phone', w.waking ? 'waking' : '', s.last_client ? s.last_client + ' not connected' : 'No phone connected', sub, null, () => go('hub')));
     if (w.wakeable && !w.waking) {
       kids.push(whoPopRow('bell', 'wifi', 'Wake ' + (s.last_client || 'phone'), 'Send a wake signal over relay', null,
         () => post('/api/phone/wake', {}).then(r => { if (r._ok) notify('Wake signal sent'); })));
@@ -244,21 +256,21 @@ function fillWhoPop(pop, s) {
     for (const c of computers) {
       const relay = /relay/i.test(c.address || '');
       const sub = (c.running ? 'Syncing…' : c.songs != null ? compact(c.songs) + ' songs' : 'Connected') + (c.address ? ' · ' + c.address : '') + (c.rtt != null ? ' · ' + Math.round(c.rtt) + ' ms' : '');
-      kids.push(whoPopRow('server', relay ? 'relay' : 'wifi', c.name, sub, null, () => go('devices')));
+      kids.push(whoPopRow('server', relay ? 'relay' : 'wifi', c.name, sub, null, () => go('hub')));
     }
     for (const c of offlineComputers.slice(0, 3)) {
       const sub = c.error || (c.synced ? 'Last synced ' + agoMs(c.synced) : 'Not synced yet');
-      kids.push(whoPopRow('server', c.error ? 'bad' : '', c.name, sub, null, () => go('devices')));
+      kids.push(whoPopRow('server', c.error ? 'bad' : '', c.name, sub, null, () => go('hub')));
     }
   }
 
   kids.push(el('div', {class: 'sep', role: 'separator'}),
-    whoPopRow('arrow', '', 'Open Network overview', phones.length + computers.length > 1 ? 'Inspect links, sync & latency' : 'Devices, links & health', null, () => go('devices')));
+    whoPopRow('arrow', '', 'Open the household on the Hub', phones.length + computers.length > 1 ? 'Inspect links, sync & latency' : 'Devices, links & health', null, () => go('hub')));
   pop.replaceChildren(...kids);
 }
 
 function openWhoPop(anchor) {
-  if (!app.S) { go('devices'); return; }
+  if (!app.S) { go('hub'); return; }
   closeMenu();
   const pop = el('div', {class: 'menu-pop who-pop', role: 'menu'});
   fillWhoPop(pop, app.S);
@@ -283,8 +295,6 @@ function renderSide(s) {
     e.textContent = text || '';
     e.className = 'count' + (cls ? ' ' + cls : '');
   };
-  const moving = s.pending.length + (s.prep ? s.prep.total - s.prep.done : 0) + (s.incoming ? 1 : 0);
-  set('tabTx', moving || '', 'acc');
   const plBad = s.library.failures.length;
   const plBadge = s.library.pending || (plBad ? '!' : '');
   set('cLibrary', plBadge, plBad ? 'bad' : 'acc');
@@ -296,10 +306,24 @@ function renderSide(s) {
   const cu = s.companion_update, updOut = !!(cu && cu.available && !cu.why_not);
   const off = CORE_SVCS.filter(id => !s.services[id]).length;
   const fr = s.friends || {}, tg = (fr.chat_unread || 0) + (fr.requests || 0);
-  set('cTogether', tg || '', 'acc');
+  // The Hub holds the household now (5.3): a warning from a device marks it.
+  const warn = healthWarnings(s).length;
+  set('cTogether', tg || (warn ? '!' : ''), tg ? 'acc' : 'bad');
   set('cSettings', off ? off + ' off' : updOut ? '↑' : '', updOut && !off ? 'acc' : '');
-  const up = updateState(s), warn = healthWarnings(s).length;
-  set('cDevices', s.reports.unseen || (warn || (up && up.tone === 'bad') ? '!' : up ? '●' : ''), s.reports.unseen || warn || (up && up.tone === 'bad') ? 'bad' : 'acc');
+  paintToolsBadge(s);
+}
+
+/// Tools' sidebar count (5.3: it took the Network page's tabs): unseen
+/// problem reports or a failed update first, then what waits for review
+/// (library_files.js keeps app.reviewN), then an update ready.
+function paintToolsBadge(s = app.S) {
+  const e = $('cTools');
+  if (!e || !s) return;
+  const up = updateState(s), unseen = s.reports.unseen, bad = unseen || (up && up.tone === 'bad'), n = app.reviewN || 0;
+  const [text, cls] = bad ? [unseen || '!', 'bad'] : n ? [compact(n), 'warn'] : up ? ['●', 'acc'] : ['', ''];
+  if (e.textContent !== String(text)) e.textContent = text;
+  const want = 'count' + (cls ? ' ' + cls : '');
+  if (e.className !== want) e.className = want;
 }
 
 function render(s) {
@@ -323,8 +347,8 @@ function render(s) {
   if (m && !m.anchor.isConnected) closeMenu();
 }
 
-/// Show page [p], optionally scrolled to its section [sub] (`#devices/updates`
-/// shows the Devices page at `#sec-updates`). Settings reads [sub] as a row
+/// Show page [p], optionally scrolled to its section [sub] (`#tools/updates`
+/// shows Tools at `#sec-updates`). Settings reads [sub] as a row
 /// key or group (`#settings/<key>`) through app.sub.
 const failed = new Set();
 function renderFailed(name, e) {
@@ -361,6 +385,12 @@ function route() {
   const [first, ...rest] = h.split('/');
   // Friends and Party left Settings for the Hub: old links follow them.
   if (first === 'settings' && (rest[0] === 'friends' || rest[0] === 'party')) return showPage('hub/' + rest[0]);
+  // The Network page (until 5.3) went two ways: its tabs to Tools, the
+  // household and its inspector to the Hub.
+  if (first === 'devices' || first === 'network') {
+    const r = rest.join('/');
+    return showPage(SYS_TAB[rest[0]] ? 'tools/' + r : r ? 'hub/' + r : 'hub');
+  }
   const target = ALIAS[first] || first;
   showPage(rest.length ? target + '/' + rest.join('/') : target);
 }
@@ -393,7 +423,7 @@ Object.assign(app, {
   renderMetadata, openTrackTagEditor, searchOnline, searchSource,
   addToPlaylist, newPlaylistPop, smartPop, op,
   queueWhy, queueItems, playFromItem, playPaths, enqueue, canDo, startRadio,
-  drawNP, openQueue, closeQueue, chooseApk, handleFiles, nowCmd,
+  drawNP, openQueue, closeQueue, chooseApk, handleFiles, nowCmd, paintToolsBadge,
 });
 
 // Initialize pages and global controls.

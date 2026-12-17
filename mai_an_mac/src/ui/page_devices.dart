@@ -1,10 +1,10 @@
-/// Network page module (`/js/pages/devices.js`; Devices before 5.0 C2): the
-/// household as a picture (this computer wired to each phone and computer,
-/// with how it is reached and its delay), one card per device and what
-/// needs a look, then one tab
-/// at a time: Phone health, Maintenance (phone.js), Updates (updates.js),
-/// Problem reports, Transfers (transfers.js, its own page before 4.2.0) and
-/// Activity.
+/// The household network and the system tabs (`/js/pages/devices.js`; the
+/// Network page until 5.3, Devices before 5.0 C2). Two halves, two homes:
+/// [renderNetwork] draws the household as a picture with its inspector
+/// (phone health and maintenance, this computer's analysis) and what needs
+/// a look on the Hub's home; [renderSystem] draws Transfers (transfers.js),
+/// Updates (updates.js) and Diagnostics (problem reports, connections, the
+/// link and activity log) as tabs of Tools.
 const uiPageDevicesJs = r'''
 import {app} from '/js/state.js';
 import {
@@ -20,55 +20,46 @@ import {renderUpdates} from '/js/pages/updates.js';
 import {renderTransfers} from '/js/pages/transfers.js';
 import {drawGraph, LENSES, pathWord, msText, rateText, relayPlace, keepFormatLabel} from '/js/netgraph.js';
 
-// ── Tabs ── `#devices/<tab>` picks one of 3 tabs (`transfers`, `updates`,
-// `diagnostics`). Legacy node routes (`health`, `care`, `offload`) focus the
-// inspected phone/computer node directly inside `#nodeInspector`.
-const TABS = ['transfers', 'updates', 'diagnostics'];
-const TAB_OF = {
+// ── Tools tabs ── `#tools/<tab>`: `transfers` (or `received`), `updates`,
+// `diagnostics` (or `reports`, `activity`, `log`, which scroll to their card).
+// ── Hub focus ── `#hub/<sub>`: `health`, `care` (`maint`, `upkeep`) and
+// `offload` focus the inspected phone or this computer in `#nodeInspector`.
+export const SYS_TAB = {
   transfers: 'transfers', received: 'transfers',
   updates: 'updates',
   diagnostics: 'diagnostics', reports: 'diagnostics', activity: 'diagnostics', log: 'diagnostics',
 };
-let devTab = TABS.includes(localStorage.getItem('maian.devtab')) ? localStorage.getItem('maian.devtab') : 'transfers';
-let devSub = null;
+export const NET_SUBS = ['health', 'care', 'maint', 'upkeep', 'offload'];
+let sysTab = null, sysSub = null, netSub = null;
 let insTab = 'overview'; // 'overview' | 'health' | 'care' | 'offload'
 
-function applySubRoute(s) {
-  if (app.sub === devSub) return;
-  devSub = app.sub;
-  if (!app.sub) return;
-  if (TAB_OF[app.sub]) {
-    devTab = TAB_OF[app.sub];
-    if (app.sub === 'reports' || app.sub === 'activity' || app.sub === 'log') {
-      requestAnimationFrame(() => $(app.sub === 'reports' ? 'repCard' : 'logCard')?.scrollIntoView({behavior: 'smooth', block: 'start'}));
-    }
-    return;
-  }
-  if (app.sub === 'health' || app.sub === 'care' || app.sub === 'maint' || app.sub === 'upkeep') {
+/// Whether the household picture is on screen (the Hub's home).
+const netOn = () => document.body.dataset.page === 'hub' && !!$('hubHome') && !$('hubHome').hidden;
+/// Whether Tools shows system tab [t].
+const sysOn = t => document.body.dataset.page === 'tools' && sysTab === t;
+
+function applyNetSub(s) {
+  const sub = NET_SUBS.includes(app.sub) ? app.sub : null;
+  if (sub === netSub) return;
+  netSub = sub;
+  if (!sub) return;
+  if (sub !== 'offload') {
     const phones = phonesOf(s);
     const pNode = (graph && (graph.nodes.find(n => !n.here && n.role === 'phone' && n.state === 'up') || graph.nodes.find(n => !n.here && n.role === 'phone'))) || null;
     const pUid = pNode ? pNode.uid : (phones[0] ? 'phone:' + phones[0].name : selUid);
     if (pUid) { selKind = 'node'; selUid = pUid; }
-    insTab = app.sub === 'health' ? 'health' : 'care';
-    insSig = '';
-    requestAnimationFrame(() => $('nodeInspector')?.scrollIntoView({behavior: 'smooth', block: 'nearest'}));
-  } else if (app.sub === 'offload') {
+    insTab = sub === 'health' ? 'health' : 'care';
+  } else {
     selKind = 'node';
     selUid = (graph && graph.here) || 'here';
     insTab = 'offload';
-    insSig = '';
-    requestAnimationFrame(() => $('nodeInspector')?.scrollIntoView({behavior: 'smooth', block: 'nearest'}));
   }
+  insSig = '';
+  requestAnimationFrame(() => $('nodeInspector')?.scrollIntoView({behavior: 'smooth', block: 'nearest'}));
 }
 
-function paintTabs(s) {
-  applySubRoute(s);
-  for (const b of $('devTabs').children) {
-    const on = b.dataset.tab === devTab;
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-selected', String(on));
-  }
-  for (const p of document.querySelectorAll('.dev-panel')) p.hidden = p.dataset.tab !== devTab;
+/// The counts on the Tools tabs: what is moving, an update, reports.
+function paintSysCounts(s) {
   const up = updateState(s), R = s.reports;
   const count = (id, text, cls) => { const e = $(id); if (!e) return; e.textContent = text || ''; e.className = 'count' + (cls ? ' ' + cls : ''); };
   const tx = (s.pending || []).length + Object.keys(s.streaming || {}).length;
@@ -78,27 +69,33 @@ function paintTabs(s) {
   count('tabDiag', diagN, R.unseen ? 'bad' : (s.streams || []).length ? 'acc' : '');
 }
 
-function showTab(t) {
-  if (!TABS.includes(t)) return;
-  const bar = $('devTabs'), barTop = parseFloat(getComputedStyle(bar).top) || 0;
-  const stuck = bar.getBoundingClientRect().top <= barTop + 0.5 && window.scrollY > 0;
-  devTab = devSub = app.sub = t;
-  localStorage.setItem('maian.devtab', t);
-  history.replaceState(null, '', '#devices/' + t);
-  if (app.S) renderDevices(app.S);
-  // Keep the bar where it was: a new tab starts at its top, not mid-way.
-  if (stuck) window.scrollTo(0, bar.parentElement.querySelector('.dev-panel:not([hidden])').offsetTop - bar.offsetHeight - barTop - 8);
-}
-
-export function renderDevices(s) {
-  paintTabs(s);
+/// The Hub's home: the household picture, the inspector and its docked
+/// cards, and what needs a look.
+export function renderNetwork(s) {
+  applyNetSub(s);
   renderNet(s);
   const dockScope = renderInspector(s);
   renderAttention(s);
   if (dockScope) renderPhone(s, dockScope);
-  if (devTab === 'updates') renderUpdates(s);
-  if (devTab === 'transfers') renderTransfers(s);
-  if (devTab === 'diagnostics') {
+}
+
+/// Tools with [view] showing: the tab counts always, and the system tab's
+/// panel when [view] is one (`null` for Metadata, To review and Jarvis).
+export function renderSystem(s, view) {
+  paintSysCounts(s);
+  const tab = SYS_TAB[view] || null;
+  sysTab = tab;
+  for (const p of document.querySelectorAll('.dev-panel')) p.hidden = p.dataset.tab !== tab;
+  if (!tab) { sysSub = null; return; }
+  if (view !== sysSub) {
+    sysSub = view;
+    if (view === 'reports' || view === 'activity' || view === 'log') {
+      requestAnimationFrame(() => $(view === 'reports' ? 'repCard' : 'logCard')?.scrollIntoView({behavior: 'smooth', block: 'start'}));
+    }
+  }
+  if (tab === 'updates') renderUpdates(s);
+  if (tab === 'transfers') renderTransfers(s);
+  if (tab === 'diagnostics') {
     renderPhone(s, 'diagnostics');
     renderReports(s);
     pullJournal(true);
@@ -221,9 +218,9 @@ function selectEdge(n) {
 
 function setInsTab(tab) {
   insTab = tab;
-  if (app.sub === 'health' || app.sub === 'care' || app.sub === 'maint' || app.sub === 'upkeep' || app.sub === 'offload') {
-    app.sub = devSub = null;
-    history.replaceState(null, '', '#devices');
+  if (NET_SUBS.includes(app.sub)) {
+    app.sub = netSub = '';
+    history.replaceState(null, '', '#hub');
   }
   insSig = '';
   if (app.S) { const sc = renderInspector(app.S); if (sc) renderPhone(app.S, sc); }
@@ -254,7 +251,7 @@ function netSigOf(s) {
 }
 
 async function pullGraph(force = false) {
-  if (document.hidden || document.body.dataset.page !== 'devices') return;
+  if (document.hidden || !netOn()) return;
   const sig = netSigOf(app.S);
   const due = force || sig !== graphNetSig || (Date.now() - graphAt >= 15000);
   if (!due && graph) return;
@@ -269,7 +266,7 @@ async function pullGraph(force = false) {
     graph = g && Array.isArray(g.nodes) && g.nodes.length ? g : null;
   } catch (_) {
   } finally { graphBusy = false; }
-  if (app.S && document.body.dataset.page === 'devices') renderNet(app.S, true);
+  if (app.S && netOn()) renderNet(app.S, true);
   if (graphAgain) pullGraph();
 }
 
@@ -363,7 +360,7 @@ function nodeMenu(s, n, at) {
   const link = {label: 'Its link', icon: 'wave', run: () => edgeMenu(s, e, n, at)};
   if (n.role === 'phone') {
     const p = phonesOf(s).find(x => x.name === n.name);
-    return openMenu(at, [head, wake, e ? link : null, '-', ...(p ? phoneItems(p) : [{label: 'Transfers', icon: 'arrow', run: () => go('devices/transfers')}])]);
+    return openMenu(at, [head, wake, e ? link : null, '-', ...(p ? phoneItems(p) : [{label: 'Transfers', icon: 'arrow', run: () => go('tools/transfers')}])]);
   }
   const c = ((s.household && s.household.computers) || []).find(x => x.uid === n.uid);
   if (c) return openMenu(at, [head, e ? link : null, '-', ...computerItems(c)]);
@@ -394,7 +391,7 @@ async function edgeMenu(s, e, n, at) {
   } catch (_) {}
   items.push('-');
   if (n.wakeable && n.state !== 'up') items.push({label: 'Wake it', icon: 'bell', run: () => wakeIt(n.name)});
-  items.push({label: 'The whole link journal', icon: 'list', run: () => go('devices/activity')});
+  items.push({label: 'The whole link journal', icon: 'list', run: () => go('tools/activity')});
   if (at.isConnected) openMenu(at, items);
 }
 
@@ -417,9 +414,9 @@ function phoneMenu(anchor, p) { openMenu(anchor, phoneItems(p)); }
 function phoneItems(p) {
   const live = p.live && app.live && app.live.name === p.name;
   return [
-    live ? {label: 'Health', icon: 'battery', run: () => go('devices/health')} : null,
-    {label: 'Updates', icon: 'up', run: () => go('devices/updates')},
-    {label: 'Transfers', icon: 'arrow', run: () => go('devices/transfers')},
+    live ? {label: 'Health', icon: 'battery', run: () => go('hub/health')} : null,
+    {label: 'Updates', icon: 'up', run: () => go('tools/updates')},
+    {label: 'Transfers', icon: 'arrow', run: () => go('tools/transfers')},
     p.key ? '-' : null,
     p.key ? {label: 'Remove from the household', icon: 'trash', danger: true, run: () => removeDevice(p.key.id, p.name)} : null,
     !p.key ? {note: 'Paired before 5.0: it has no key of its own until it pairs again.'} : null,
@@ -718,7 +715,7 @@ function renderInspector(s) {
     kids.push(el('div', {class: 'net-ins-log'},
       el('div', {class: 'row between', style: 'margin-bottom:2px'},
         el('span', {class: 'tiny strong'}, 'Recent link events'),
-        el('button', {class: 'ghost', style: 'padding:2px 6px;font-size:11px', onclick: () => go('devices/activity')}, 'All logs')),
+        el('button', {class: 'ghost', style: 'padding:2px 6px;font-size:11px', onclick: () => go('tools/activity')}, 'All logs')),
       ...(edgeJrn.length ? edgeJrn.map(x => el('div', {class: 'net-ins-log-row'},
         el('time', {}, new Date(x.at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})),
         el('span', {class: 'ell'}, journalText(x)))) : [el('div', {class: 'tiny mute'}, edgeJrnBusy ? 'Loading recent events…' : 'No recent link events for ' + n.name + '.')])));
@@ -733,7 +730,7 @@ function renderInspector(s) {
           el('h2', {class: 'ell'}, pName),
           el('div', {class: 'small mute ell', id: 'insSub'}, subText)),
         isLive ? refreshBtn(phoneAsk ? 'Asking ' + pName + ' for a fresh report…' : 'Ask ' + pName + ' for a fresh report', !!phoneAsk, refreshPhone) : null,
-        up ? el('button', {class: 'badge ' + up.tone, onclick: () => go('devices/updates')}, up.label) : isLive ? badge('Connected', 'ok') : badge(target.node && target.node.state === 'asleep' ? 'Asleep' : 'Away'),
+        up ? el('button', {class: 'badge ' + up.tone, onclick: () => go('tools/updates')}, up.label) : isLive ? badge('Connected', 'ok') : badge(target.node && target.node.state === 'asleep' ? 'Asleep' : 'Away'),
         more(p ? phoneItems(p) : [{label: 'Pair a phone', icon: 'plus', run: () => go('settings/sync')}], 'Phone actions')),
       el('div', {class: 'net-ins-tabs'},
         insTabBar([['overview', 'Overview'], ['health', 'Health & Charts'], ['care', 'Upkeep & Backup']], insTab)));
@@ -748,7 +745,7 @@ function renderInspector(s) {
         stats.push(insKv('disk', 'Storage', size(st.free) + ' free', meter([[pct, pct > 92 ? 'bad' : pct > 80 ? 'warn' : '']], 'thin'), () => setInsTab('health'), 'Health & Charts'));
       }
       const appV = (c && c.app_version) || (ap && ap.version);
-      if (appV) stats.push(insKv('phone', 'Mai An', ver(appV), null, 'devices/updates', 'Updates'));
+      if (appV) stats.push(insKv('phone', 'Mai An', ver(appV), null, 'tools/updates', 'Updates'));
       stats.push(insKv('box', 'Stream cache', c && c.cache != null ? cacheSize(c.cache) : 'Unknown', null, null, 'Cache used on phone'));
       if (target.node && target.node.songs != null) {
         const syncTxt = target.node.behind === 0 ? 'In sync' : target.node.behind > 0 ? compact(target.node.behind) + ' behind' : 'Ready';
@@ -758,7 +755,7 @@ function renderInspector(s) {
         stats.length ? el('div', {class: 'net-ins-grid'}, stats) : el('div', {class: 'small mute'}, 'Vitals, storage, and version appear here once connected.'),
         el('div', {class: 'btns'},
           target.node && target.node.wakeable && target.node.state !== 'up' ? btn('Wake', () => wakeIt(pName), 'primary', 'bell') : null,
-          btn('Transfers', () => go('devices/transfers'), 'ghost', 'arrow'),
+          btn('Transfers', () => go('tools/transfers'), 'ghost', 'arrow'),
           !isLive ? btn(s.last_client ? 'Pair / Sync' : 'Pair phone', () => go('settings/sync'), 'ghost', 'plus') : null));
     }
   } else if (target.kind === 'mac') {
@@ -838,22 +835,22 @@ function edgeMenuItems(s, e, n) {
     e.shared != null ? {note: compact(e.shared) + ' songs on both'} : null,
     '-',
     n.wakeable && n.state !== 'up' ? {label: 'Wake it', icon: 'bell', run: () => wakeIt(n.name)} : null,
-    {label: 'The whole link journal', icon: 'list', run: () => go('devices/activity')},
+    {label: 'The whole link journal', icon: 'list', run: () => go('tools/activity')},
   ];
 }
 
 export function renderAttention(s) {
   const live = app.live;
   const out = [];
-  for (const [cls, ic, t, d] of healthWarnings(s)) out.push(item(cls, ic, t, d, btn('Health', () => go('devices/health'), 'ghost')));
+  for (const [cls, ic, t, d] of healthWarnings(s)) out.push(item(cls, ic, t, d, btn('Health', () => go('hub/health'), 'ghost')));
   const u = s.update.current, st = (s.update.phone && s.update.phone.state) || '';
-  if (st === 'failed') out.push(item('bad', 'alert', 'The app update failed on the phone', s.update.phone.error || '', btn('Updates', () => go('devices/updates'), 'ghost')));
-  else if (u && live && live.app_version && live.app_version !== u.version_name + '+' + u.version_code && st !== 'installed') out.push(item('warn', 'down', 'Mai An ' + u.version_name + ' (' + u.version_code + ') is waiting on the phone', 'The phone runs ' + ver(live.app_version) + '. It asks before installing.', btn('Updates', () => go('devices/updates'), 'ghost')));
-  if (live && live.link_ok === false) out.push(item('bad', 'phone', live.name + ' is too old for this Companion', 'It runs ' + ver(live.app_version || '?') + ' and stays paired, but nothing syncs until it installs the update offered here.', btn('Updates', () => go('devices/updates'), 'ghost')));
+  if (st === 'failed') out.push(item('bad', 'alert', 'The app update failed on the phone', s.update.phone.error || '', btn('Updates', () => go('tools/updates'), 'ghost')));
+  else if (u && live && live.app_version && live.app_version !== u.version_name + '+' + u.version_code && st !== 'installed') out.push(item('warn', 'down', 'Mai An ' + u.version_name + ' (' + u.version_code + ') is waiting on the phone', 'The phone runs ' + ver(live.app_version) + '. It asks before installing.', btn('Updates', () => go('tools/updates'), 'ghost')));
+  if (live && live.link_ok === false) out.push(item('bad', 'phone', live.name + ' is too old for this Companion', 'It runs ' + ver(live.app_version || '?') + ' and stays paired, but nothing syncs until it installs the update offered here.', btn('Updates', () => go('tools/updates'), 'ghost')));
   if (s.library.failures.length) out.push(item('bad', 'list', 'The phone refused a playlist edit', s.library.failures[s.library.failures.length - 1].error, btn('Playlists', () => go('library/playlists'), 'ghost')));
   if (!s.ffmpeg) out.push(item('warn', 'wrench', 'ffmpeg is missing', 'Analysis and AAC conversion are off. Install it with: ' + installHint('ffmpeg')));
   if (!s.services.phone) out.push(item('warn', 'phone', 'The phone connection is off', 'The phone can\'t reach this computer', btn('Settings', () => go('settings/mac.phone'), 'ghost')));
-  if (s.build.phase === 'failed') out.push(item('bad', 'wrench', 'The last build failed', s.build.error || '', btn('Updates', () => go('devices/updates'), 'ghost')));
+  if (s.build.phase === 'failed') out.push(item('bad', 'wrench', 'The last build failed', s.build.error || '', btn('Updates', () => go('tools/updates'), 'ghost')));
   fill('attention', out);
   $('sec-attention').hidden = !out.length;
   return out.length;
@@ -902,7 +899,7 @@ const HERE = 'This computer';
 // [now]: drawing the tab (even in a window not shown yet); the timer
 // pulls only while it can be seen.
 async function pullJournal(now) {
-  if (jrnBusy || devTab !== 'diagnostics' || (!now && document.hidden) || document.body.dataset.page !== 'devices') return;
+  if (jrnBusy || !sysOn('diagnostics') || (!now && document.hidden)) return;
   jrnBusy = true;
   try {
     const r = await get('/api/link/journal' + (jrnLast ? '?since=' + jrnLast : ''));
@@ -959,7 +956,7 @@ let repOpen = null, repBase = null, repMarking = false, repInView = false;
 const repText = {};
 
 export function renderReportsSeen(s) {
-  const R = s.reports, here = document.body.dataset.page === 'devices' && repInView && !document.hidden;
+  const R = s.reports, here = sysOn('diagnostics') && repInView && !document.hidden;
   if (!here) repBase = null;
   else if (R.unseen && !repMarking) {
     if (repBase == null) repBase = R.seen_at;
@@ -1012,10 +1009,6 @@ async function copyReport(id) {
 
 
 export function initDevices() {
-  $('devTabs').addEventListener('click', e => {
-    const b = e.target.closest('[data-tab]');
-    if (b) showTab(b.dataset.tab);
-  });
   $('logClear').addEventListener('click', () => {
     const lines = logLines(app.S);
     if (lines.length) { logSince = lines[lines.length - 1].at; renderLog(app.S); }
@@ -1027,7 +1020,7 @@ export function initDevices() {
     if (repInView && app.S) renderReportsSeen(app.S);
   }, {threshold: 0.25}).observe($('repCard'));
   setInterval(() => {
-    if (app.S && !document.hidden && document.body.dataset.page === 'devices' && devTab === 'diagnostics') renderLog(app.S);
+    if (app.S && !document.hidden && sysOn('diagnostics')) renderLog(app.S);
   }, 30000);
   setInterval(() => pullJournal(false), 3000);
 }

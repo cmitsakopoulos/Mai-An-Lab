@@ -673,7 +673,7 @@ export function initSettings() {
   });
   $('login').addEventListener('change', e => post('/api/login-item', {on: e.target.checked}));
   $('setOpenSound').addEventListener('click', () => go('audio'));
-  $('setOpenCare').addEventListener('click', () => go('devices/care'));
+  $('setOpenCare').addEventListener('click', () => go('hub/care'));
   $('setRawCfg').addEventListener('click', openRawConfig);
   initLibraryFiles();
   initMcp();

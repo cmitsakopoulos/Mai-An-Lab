@@ -1852,7 +1852,7 @@ class CompanionServer {
           'Phone',
           '$device went away',
           key: 'phone:$device',
-          route: '#devices',
+          route: '#hub',
         ),
       );
     });
@@ -1866,7 +1866,7 @@ class CompanionServer {
         'Phone',
         '$device is back',
         key: 'phone:$device',
-        route: '#devices',
+        route: '#hub',
       ),
     );
   }

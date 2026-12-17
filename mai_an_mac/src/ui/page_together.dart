@@ -1,6 +1,8 @@
-/// The Hub (`/js/pages/together.js`, PLAN_5.3 T6; was Together): friends' chats, who is
-/// playing now and listening along, requests, Jarvis pinned, and the ways
-/// into Friends, Party and Network. The phone's Hub tab shows the same.
+/// The Hub (`/js/pages/together.js`, PLAN_5.3 T6; was Together): the
+/// household network with its inspector (devices.js renderNetwork; the
+/// Network page until 5.3), friends' chats, who is playing now and
+/// listening along, requests, Jarvis pinned, and the ways into Friends,
+/// Messages and Party. The phone's Hub tab shows the same.
 ///
 /// Safe side (5.3): plain text and song cards only. Links open only when
 /// core's chatSpans marks them (never download links), nothing is fetched
@@ -11,18 +13,19 @@ import {openSheet} from '/js/components.js';
 import {app} from '/js/state.js';
 import {openInbox, openShared, openTaste, openPresets, renderFriends} from '/js/friends.js';
 import {renderParty} from '/js/party.js';
-import {drawGraph} from '/js/netgraph.js';
+import {renderNetwork, NET_SUBS} from '/js/pages/devices.js';
 
 let rev = null, info = null, chats = [], loading = false, again = false;
 let open = '', thread = [], busy = false;
 let composer = null, sendBtn = null;
 
 /// Called with every state: fetches again when friends changed, or a
-/// different chat was opened (`#hub/<identity>`).
+/// different chat was opened (`#hub/<identity>`). `#hub/health`, `care`
+/// and `offload` show the home with that device's card open.
 export function renderTogether(s) {
   wireBack();
   const sub = app.sub || '';
-  const view = sub === 'friends' || sub === 'party' ? sub : sub === '' ? 'home' : 'chats';
+  const view = sub === 'friends' || sub === 'party' ? sub : sub === '' || NET_SUBS.includes(sub) ? 'home' : 'chats';
   if ($('hubChats')) {
     $('hubHome').hidden = view !== 'home';
     $('hubChats').hidden = view !== 'chats';
@@ -34,8 +37,8 @@ export function renderTogether(s) {
   }
   if (view === 'friends') return renderFriends(s);
   if (view === 'party') return renderParty(s);
-  if (view === 'home') pullNet();
-  const want = sub === 'messages' ? '' : sub;
+  if (view === 'home') renderNetwork(s);
+  const want = view === 'chats' && sub !== 'messages' ? sub : '';
   const r = (s.friends || {}).rev;
   if (want !== open) { open = want; thread = []; load(r); return; }
   if (r !== rev) load(r);
@@ -44,7 +47,7 @@ export function renderTogether(s) {
 
 const VIEW_TITLE = {home: 'Hub', chats: 'Messages', friends: 'Friends', party: 'Party'};
 const VIEW_SUB = {
-  home: 'Your household\'s devices, what friends are playing, and the ways into Friends, Messages and Party. Song names only: music never leaves your household.',
+  home: 'Your household\'s devices and links (click one for its details), what friends are playing, and the ways into Friends, Messages and Party. Song names only: music never leaves your household.',
   chats: 'Chats with friends and Jarvis. Plain text and songs as their names: each of you plays your own copy.',
   friends: 'Your household\'s name, invites, requests, and what each friend may see.',
   party: 'Guests in the room add songs to what plays here, from their phones.',
@@ -202,49 +205,7 @@ function household() {
   return el('div', {}, head('Your hub'), el('div', {class: 'btns', style: 'flex-wrap:wrap'},
     btn('Friends', () => go('hub/friends'), 'ghost'),
     btn('Messages' + (unread ? ' (' + unread + ' unread)' : ''), () => go('hub/messages'), 'ghost'),
-    btn(((app.S || {}).party || {}).on ? 'Party is on' : 'Party', () => go('hub/party'), 'ghost'),
-    btn('Network', () => go('devices'), 'ghost')));
-}
-
-// ── The household's graph (the Network page's, without its inspector) ──
-
-let net = null, netAt = 0, netBusy = false, netSig = '';
-async function pullNet() {
-  if (document.hidden || netBusy || Date.now() - netAt < 5000) return drawNet();
-  netBusy = true;
-  try {
-    netAt = Date.now();
-    const g = await get('/api/network/graph');
-    net = g && Array.isArray(g.nodes) && g.nodes.length ? g : null;
-  } catch (_) {
-  } finally { netBusy = false; }
-  drawNet();
-}
-
-function drawNet() {
-  const host = $('hubNet');
-  if (!host || host.closest('[hidden]')) return;
-  if (!host.firstChild) {
-    host.replaceChildren(
-      el('div', {class: 'ng-head'}, el('div', {class: 'tg-head', style: 'padding:0'}, 'Network'),
-        btn('Open Network', () => go('devices'), 'ghost')),
-      el('div', {class: 'ng-stage'}),
-      el('div', {class: 'ng-foot small mute'}));
-  }
-  const [, stage, foot] = host.children;
-  if (!net) {
-    netSig = '';
-    stage.replaceChildren(el('div', {class: 'small mute', style: 'padding:24px;text-align:center;width:100%'}, 'Looking at your household…'));
-    return;
-  }
-  const sig = JSON.stringify(net);
-  if (sig !== netSig || !stage.querySelector('svg.ng')) {
-    netSig = sig;
-    const open = () => go('devices');
-    drawGraph(stage, net, 'links', {node: open, edge: open});
-  }
-  const msg = net.nodes.length > 1 ? 'Click a device or a link for the Network page.' : 'Nothing paired yet. Pair a phone on the Network page.';
-  if (foot.textContent !== msg) foot.textContent = msg;
+    btn(((app.S || {}).party || {}).on ? 'Party is on' : 'Party', () => go('hub/party'), 'ghost')));
 }
 
 // ── The open chat ──
