@@ -464,14 +464,16 @@ class _SearchScreenState extends State<SearchScreen> {
                 bottom: [
                   GlassSearchBar(
                     controller: _queryController,
-                    leading: ctrl.remoteEnabled
+                    leading: !ctrl.remoteEnabled
+                        ? null
+                        : context.isIPhone
                         ? ConstrainedBox(
                             constraints: BoxConstraints(
                               maxWidth: MediaQuery.sizeOf(context).width * .36,
                             ),
                             child: SourcePickerChip(ctrl: ctrl, compact: true),
                           )
-                        : null,
+                        : SourcePickerChip(ctrl: ctrl, compact: true),
                     hintText: !ctrl.remoteEnabled
                         ? 'Search your library…'
                         : ctrl.isSoulseek

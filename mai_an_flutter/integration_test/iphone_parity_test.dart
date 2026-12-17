@@ -338,6 +338,15 @@ void main() {
       ctrl.tracks.last['name'] as String,
       search: true,
     );
+    final playing = playback.nowPlaying?.title;
+    await tap(find.byType(MiniPlayer));
+    final minimize = find.bySemanticsLabel('Minimize');
+    expect(minimize, findsOneWidget);
+    await capture('06-player');
+    await tap(minimize);
+    expect(minimize, findsNothing);
+    expect(playback.nowPlaying?.title, playing);
+
     // Keep the worker held. Move simulated jobs through the real history,
     // then use the page's Retry and Cancel buttons and inspect the queue.
     DownloadJob job(String title) => queue.enqueue({
