@@ -252,9 +252,13 @@ void main() {
           for (final query in ['Sharing', 'Soulseek']) {
             await tester.enterText(find.byType(TextField), query);
             await tester.pumpAndSettle();
-            final result = find.text('Soulseek sharing');
+            final result = find.widgetWithText(SettingsTile, 'Sharing');
             expect(result, direct ? findsOneWidget : findsNothing);
             if (!direct) continue;
+            expect(
+              find.descendant(of: result, matching: find.text('Soulseek')),
+              findsOneWidget,
+            );
             await tester.tap(result);
             await tester.pumpAndSettle();
             expect(find.byType(IPhoneSharingPage), findsOneWidget);

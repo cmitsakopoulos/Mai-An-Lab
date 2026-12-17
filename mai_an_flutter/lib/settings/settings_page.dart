@@ -622,15 +622,26 @@ class _Hub extends StatelessWidget {
             header: 'Settings (${rows.length})',
             children: [
               for (final r in rows)
-                SettingsTile.nav(
-                  leading: SettingsIcon(
-                    _entry(r.page).icon,
-                    color: _badgeColor(context, r.page),
+                if (sharingResult(r))
+                  SettingsTile.nav(
+                    leading: SettingsIcon(
+                      Icons.ios_share_rounded,
+                      color: _badgeColor(context, r.page),
+                    ),
+                    title: 'Sharing',
+                    subtitle: 'Soulseek',
+                    onTap: openSharing,
+                  )
+                else
+                  SettingsTile.nav(
+                    leading: SettingsIcon(
+                      _entry(r.page).icon,
+                      color: _badgeColor(context, r.page),
+                    ),
+                    title: r.title,
+                    subtitle: r.page.title,
+                    onTap: () => onOpenRow(r),
                   ),
-                  title: r.title,
-                  subtitle: r.page.title,
-                  onTap: sharingResult(r) ? openSharing : () => onOpenRow(r),
-                ),
             ],
           ),
         );
