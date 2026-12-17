@@ -25,7 +25,23 @@ class LoopEndpoint implements FriendEndpointPort {
   Future<List<int>> Function(String, List<int>)? handler;
 
   @override
+  bool stopped = false;
+
+  /// The library dropped the handle (maian_p2p_stop_all, say) and nobody
+  /// has noticed yet: calls throw [FriendEndpointGone].
+  bool gone = false;
+
+  /// Takes the endpoint down underneath the runtime; [observed] as when
+  /// the serve loop has already seen `{"stopped": true}`.
+  void dropUnderneath({required bool observed}) {
+    gone = true;
+    stopped = observed;
+    if (net.up[id] == this) net.up.remove(id);
+  }
+
+  @override
   void set(Map<String, Object?> gate) {
+    if (gone) throw const FriendEndpointGone();
     allow = {for (final k in gate['allow']! as List) k as String};
     open = gate['open']! as bool;
   }
@@ -38,6 +54,7 @@ class LoopEndpoint implements FriendEndpointPort {
 
   @override
   Future<List<int>> request(String key, List<int> body, {String? relay}) async {
+    if (gone) throw const FriendEndpointGone();
     final to = net.up[key];
     if (to == null || to.handler == null) throw StateError('unreachable');
     if (!to.allow.contains(id) && !to.open) throw StateError('refused');
@@ -48,6 +65,7 @@ class LoopEndpoint implements FriendEndpointPort {
 
   @override
   Future<void> stop() async {
+    stopped = true;
     if (net.up[id] == this) net.up.remove(id);
   }
 }
@@ -55,6 +73,9 @@ class LoopEndpoint implements FriendEndpointPort {
 class LoopNet2 {
   final up = <String, LoopEndpoint>{};
   int starts = 0;
+
+  /// When set, starting an endpoint fails with it.
+  Object? failStart;
 
   /// Runs once a request reached the far handler, before it answers.
   void Function()? onDispatch;
@@ -95,6 +116,7 @@ class RtHouse {
       householdKey: () => role == DeviceRole.server ? null : hk,
       invitationsOnly: invitationsOnly,
       start: ({required allow, required open, required relayOnly}) async {
+        if (net.failStart case final e?) throw e;
         net.starts++;
         return LoopEndpoint(net, key, relayOnly, {
           'allow': allow,
@@ -251,6 +273,87 @@ void main() {
     expect(seen.name, 'Ben & co');
     expect(seen.grants.library, isTrue);
     expect(seen.grants.nowPlaying, isFalse);
+  });
+
+  group('an endpoint stopped underneath (maian_p2p_stop_all)', () {
+    Future<(RtDev, RtDev)> friends({bool invitationsOnly = false}) async {
+      final ap = a.add('a', invitationsOnly: invitationsOnly), bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      expect(ap.store.friends.single.state, FriendState.friend);
+      return (ap, bp);
+    }
+
+    test('the next tick starts a new endpoint once the loop saw it', () async {
+      final (ap, bp) = await friends();
+      final dead = net.up[bp.rt.deviceKey]!;
+      final starts = net.starts;
+      dead.dropUnderneath(observed: true);
+      expect(bp.rt.running, isFalse);
+
+      await bp.rt.tick();
+      expect(bp.rt.running, isTrue);
+      expect(net.starts, starts + 1);
+      final fresh = net.up[bp.rt.deviceKey]!;
+      expect(identical(fresh, dead), isFalse);
+      // Friends reach it again, through the same gate.
+      expect(fresh.allow, contains(ap.rt.deviceKey));
+      await ap.rt.service.hello(ap.store.friends.single);
+    });
+
+    test('an unknown handle on set restarts; an invite is reachable', () async {
+      final (ap, bp) = await friends(invitationsOnly: true);
+      final dead = net.up[ap.rt.deviceKey]!;
+      dead.dropUnderneath(observed: false);
+      expect(ap.rt.running, isTrue, reason: 'nobody has noticed yet');
+
+      // Opening an invite re-gates the endpoint: the dead handle refuses,
+      // so a new endpoint is started and the invite works.
+      final c = RtHouse('Cy', net, 3);
+      final cp = c.add('c');
+      await c.settleAll();
+      final link = await ap.rt.invite();
+      expect(ap.rt.running, isTrue);
+      expect(identical(net.up[ap.rt.deviceKey], dead), isFalse);
+      await cp.rt.add(link);
+      expect(
+        ap.store.friend(cp.store.identityPublic!)?.state,
+        FriendState.pendingIn,
+      );
+      expect(bp.rt.running, isTrue);
+      await c.close();
+    });
+
+    test('an unknown handle on a request restarts and sends once', () async {
+      final (ap, bp) = await friends(invitationsOnly: true);
+      net.up[ap.rt.deviceKey]!.dropUnderneath(observed: false);
+      var dispatched = 0;
+      net.onDispatch = () => dispatched++;
+      final f = ap.store.friends.single;
+      await ap.rt.service.hello(f);
+      expect(dispatched, 1);
+      expect(ap.rt.running, isTrue);
+      expect(bp.rt.running, isTrue);
+    });
+
+    test('an invite is refused when no endpoint can start', () async {
+      final ap = a.add('a', invitationsOnly: true);
+      await a.settleAll();
+      net.failStart = StateError('no network');
+      await expectLater(
+        friendAction(ap.rt, 'invite', const {}),
+        throwsA(isA<FriendActionRefused>()),
+      );
+      expect(ap.rt.service.addWindowOpen, isFalse);
+      expect(ap.rt.running, isFalse);
+
+      net.failStart = null;
+      expect(await ap.rt.invite(), startsWith('maian://friend'));
+      expect(ap.rt.running, isTrue);
+    });
   });
 
   group('invitation-only phone', () {
