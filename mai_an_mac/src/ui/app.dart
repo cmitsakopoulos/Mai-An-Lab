@@ -6,7 +6,7 @@ import {
   liveClient, viaOf, transportOf, batteryBadge, linked, healthWarnings, H_, remote, ago, agoMs, compact,
 } from '/js/core.js';
 import {createEventStream, clearConfirmCache} from '/js/rpc.js';
-import {fromPhone, friendWake} from '/js/macplayer.js';
+import {fromPhone, friendWake, partyWake} from '/js/macplayer.js';
 import {hasOpenOverlay} from '/js/components.js';
 import {openOmni, closeOmni, omniOpen, mountOmni} from '/js/omni.js';
 import {renderHome, initHome} from '/js/pages/home.js';
@@ -300,6 +300,7 @@ function render(s) {
   app.S = s;
   app.live = liveClient(s);
   try { friendWake(s.friends); } catch (_) {}
+  try { partyWake(s.party); } catch (_) {}
   document.body.classList.remove('stopped');
   const p = document.body.dataset.page;
   // One part failing must not take the others (or the whole page) with it.

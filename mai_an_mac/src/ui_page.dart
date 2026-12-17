@@ -413,6 +413,9 @@ const uiHtml = r'''<!doctype html>
       <div class="card" data-block="friends" data-group="sync" data-device="both" data-keywords="friends friend invite share sharing other household people song cards listen along relay">
         <div class="head"><div><h2>Friends</h2><div class="sub">Other households you share song names and playlists with. Music never leaves your household.</div></div><div class="right" id="friRight"></div></div><div id="friBody"></div>
       </div>
+      <div class="card" data-block="party" data-group="sync" data-device="mac" data-keywords="party guests queue qr wifi skip vote requests dj">
+        <div class="head"><div><h2>Party</h2><div class="sub">Guests in the room add songs to the queue here from their phones. No app needed, and no music leaves this computer.</div></div><div class="right" id="partyRight"></div></div><div id="partyBody"></div>
+      </div>
       <div class="card" data-block="layout" data-group="sync" data-device="mac" data-keywords="layout role companion player keep everything server where music lives library files copies storage space mark pin stream streaming cache clear limit">
         <div class="head"><div><h2>How your library works</h2><div class="sub">Every device sees every song. This is what this computer is, and which files it keeps.</div></div><div class="right" id="layRight"></div></div><div id="layBody"></div>
       </div>

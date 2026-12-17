@@ -64,6 +64,13 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   something else yourself ends it. The leader can stop or hand over the
   choice of songs. Shown in Settings → Friends on the phone and on the
   Companion's Friends page; the server never plays along.
+- **Party queue (F5).** Start a party in Settings → Party on the phone or
+  on the Companion's Party card: guests on the same Wi-Fi scan a code or
+  open a link, search your songs by name, add a few each to the end of
+  your queue and vote to skip. They see song names only, never music,
+  files or where anything is. You choose what guests may do, remove a
+  guest, add an hour, or end it; the link stops working when it ends. The
+  server never hosts a party.
 
 ### Security
 

@@ -90,8 +90,9 @@ class _FriendsGroupState extends State<FriendsGroup> {
       );
     }
     final name = s['name'] as String?;
-    if (name == null || _renaming)
+    if (name == null || _renaming) {
       return GroupBody(children: [_nameForm(name)]);
+    }
     final all = _friends(s);
     final asks = all.where((x) => x['state'] == 'pendingIn').toList();
     final waiting = all.where((x) => x['state'] == 'pendingOut').toList();

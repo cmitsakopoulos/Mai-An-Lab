@@ -8,6 +8,7 @@ import 'package:mai_an_core/household_logins.dart';
 import 'package:mai_an_core/download_history.dart';
 import 'package:mai_an_core/download_jobs.dart';
 import 'package:mai_an_core/formats.dart' show effectiveDownloadFormat;
+import 'package:mai_an_core/party.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
@@ -1725,6 +1726,21 @@ class CompanionServer {
       _notify('Listening along', text);
     },
   );
+
+  /// The party queue's host (PLAN_FRIENDS F5); null on the server, which
+  /// never plays. Its guest page is on the phone-facing port.
+  PartyHost? get party => role == DeviceRole.server ? null : _party;
+  late final PartyHost _party = PartyHost(
+    CataloguePartyLibrary(_catalogueIfOpen),
+    name: deviceName,
+  )..onChange = _changed;
+
+  Map<String, Object?> _partyState() {
+    final p = party;
+    if (p == null) return {'can': false, 'on': false};
+    return {'can': true, ...p.toJson()}..remove('svg');
+  }
+
   final int beaconUdpPort;
   final int? beaconAnnouncePort;
   final List<String>? beaconTargets;
@@ -2032,6 +2048,9 @@ class CompanionServer {
       layout.tick();
       unawaited(sayRecord());
       if (++_friendTicks % 3 == 0) unawaited(friends.tick());
+      if (party?.expired() == true) {
+        _notify('The party is over', 'Its link no longer works');
+      }
     });
     unawaited(sayRecord(force: true));
     downloadCredentials.onReseal = (from, to) =>
@@ -2145,6 +2164,9 @@ class CompanionServer {
 
   /// The phone-facing server: off, the phone can't connect at all.
   bool get phoneOn => settings.get('svc_phone') != false;
+
+  /// Whether the phone-facing port (where party guests come in) is open.
+  bool get lanOpen => _http != null;
 
   /// The UDP beacon (every few seconds) that lets the phone find the Mac.
   bool get beaconOn => settings.get('svc_beacon') != false;
@@ -2721,6 +2743,8 @@ class CompanionServer {
     }
     try {
       role = DeviceRole.parse(r);
+      // The server never plays, so it hosts no party.
+      if (role == DeviceRole.server) _party.stop();
     } on StateError catch (e) {
       return _json(req, {'error': e.message}, 409);
     }
@@ -2828,6 +2852,10 @@ class CompanionServer {
 
   Future<void> _dispatch(HttpRequest req) async {
     if (!req.uri.path.startsWith('/api/v1/')) {
+      final party = this.party;
+      if (party != null && PartyWeb.claims(req.uri.path)) {
+        return party.web.handle(req);
+      }
       final page = pageHandler;
       if (page != null) return page(req);
       // A browser here while the page is closed: say so plainly.
@@ -4834,6 +4862,7 @@ class CompanionServer {
         'listen_on': friends.listenOn,
         'listen_wake': friends.listenWake,
       },
+      'party': _partyState(),
       'household': {
         'rev': keys.rev + peers.rev,
         'busy': peers.all.any((p) => p.running),

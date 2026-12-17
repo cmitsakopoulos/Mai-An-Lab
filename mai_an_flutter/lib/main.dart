@@ -81,6 +81,7 @@ import 'sync/art_rpc.dart';
 import 'sync/assistant_rpc.dart';
 import 'sync/p2p_link.dart';
 import 'sync/friends_phone.dart';
+import 'sync/party_phone.dart';
 import 'sync/household_login_bridge.dart';
 import 'sync/remote_link.dart';
 import 'sync/problem_reports.dart';
@@ -434,6 +435,11 @@ Future<void> main() async {
     relay: () => sync.remote?.relay,
   );
   sync.friends = friends;
+  // Party queue (PLAN_FRIENDS F5): guests in the room add songs here.
+  sync.party = PhoneParty(
+    repository: () => sync.librarySync?.repository(),
+    deviceName: deviceName,
+  );
   householdLogins.onReseal = friends.reseal;
   friends.begin();
   // Heavy jobs away from home (A5): what a transfer costs, and asking.

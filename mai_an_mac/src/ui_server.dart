@@ -16,6 +16,8 @@ import 'package:mai_an_core/catalogue.dart'
         projectSongsArtwork,
         songIdForRef,
         storedLyrics;
+import 'package:mai_an_core/party.dart';
+import 'net.dart' show lanIp;
 import 'package:mai_an_core/friends.dart'
     show PlayerNow, FriendActionRefused, friendAction;
 import 'package:mai_an_core/song_graph.dart';
@@ -938,6 +940,93 @@ class UiServer {
     return _ok(req, {'order': order, 'every_ms': step.everyMs});
   }
 
+  /// The party queue (PLAN_FRIENDS F5): `state` (with the QR code),
+  /// `player` (the page player's report), and [PartyHost.action]s.
+  Future<void> _party(HttpRequest req, String action) async {
+    final party = server.party;
+    final body = await _body(req);
+    if (party == null) {
+      if (action == 'player') return _ok(req, {'add': const [], 'skip': false});
+      return _bad(
+        req,
+        'The server doesn\'t play, so it can\'t host a party',
+        409,
+      );
+    }
+    if (action == 'player') return _partyPlayer(req, party, body);
+    if (action == 'state') return _ok(req, party.toJson());
+    if (action == 'start' && !server.lanOpen) {
+      return _bad(
+        req,
+        'Switch on Phone connection in Settings → Other devices first: '
+        'guests reach the party through it',
+        409,
+      );
+    }
+    final Map<String, Object?> out;
+    try {
+      out = party.action(action, body);
+    } on PartyRefused catch (e) {
+      return _bad(req, e.message, e.status);
+    }
+    if (action == 'start') {
+      final url =
+          'http://${await lanIp()}:${server.port}'
+          '/party/${party.room!.token}';
+      party.url = url;
+      try {
+        party.svg = server.friends.p2p?.qrSvg(url);
+      } catch (_) {}
+      return _ok(req, party.toJson());
+    }
+    return _ok(req, out);
+  }
+
+  /// The page player says what plays and what's queued; the answer has the
+  /// guests' songs to add (as refs) and whether they voted to skip.
+  Future<void> _partyPlayer(
+    HttpRequest req,
+    PartyHost party,
+    Map<String, Object?> body,
+  ) async {
+    final room = party.room;
+    if (room == null || !server.home.catalogueOpen) {
+      return _ok(req, {'add': const [], 'skip': false});
+    }
+    final cat = server.home.catalogue;
+    String? uidOf(Object? ref) {
+      final sid = ref is String ? server.playback.songOf(ref) : null;
+      return sid == null ? null : cat.song(sid)?['uid'] as String?;
+    }
+
+    final next = body['next'];
+    final uid = uidOf(body['ref']);
+    final step = room.report(
+      PartyNow(
+        songUid: uid,
+        posMs: (body['pos'] as num?)?.toInt() ?? 0,
+        durMs: (body['dur'] as num?)?.toInt(),
+        playing: body['playing'] == true && uid != null,
+        upcoming: [
+          if (next is List)
+            for (final r in next.take(200)) ?uidOf(r),
+        ],
+      ),
+    );
+    final add = <Map<String, Object?>>[];
+    for (final a in step.add) {
+      final id = cat.db.select('SELECT id FROM songs WHERE uid = ?', [
+        a.songUid,
+      ]).firstOrNull?['id'];
+      if (id == null) {
+        room.notAdded(a.songUid);
+      } else {
+        add.add({'ref': 'song:$id', 'uid': a.songUid, 'by': a.guest});
+      }
+    }
+    return _ok(req, {'add': add, 'skip': step.skip});
+  }
+
   Future<Map<String, Object?>> _body(HttpRequest req) async {
     try {
       final v = jsonDecode(await utf8.decodeStream(req));
@@ -1508,6 +1597,8 @@ class UiServer {
         );
       case final p when p.startsWith('/api/friends/'):
         return _friends(req, p.substring('/api/friends/'.length));
+      case final p when p.startsWith('/api/party/'):
+        return _party(req, p.substring('/api/party/'.length));
       case '/api/household/sync':
         await server.peers.syncAll();
         return _send(

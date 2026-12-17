@@ -20,6 +20,7 @@ import 'app_update.dart';
 import 'update_check.dart';
 import 'companion_client.dart';
 import 'friends_phone.dart';
+import 'party_phone.dart';
 import 'household_login_bridge.dart';
 import 'companion_library.dart';
 import 'keep_here.dart';
@@ -1102,6 +1103,9 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// This phone's friends (PLAN_FRIENDS F1); null when not set up.
   PhoneFriends? friends;
+
+  /// This phone's party queue (PLAN_FRIENDS F5); null when not set up.
+  PhoneParty? party;
 
   /// What this phone shares with a v2 Mac (health, playlists) and the
   /// playlist edits it applies from there. Null in tests that don't need it.

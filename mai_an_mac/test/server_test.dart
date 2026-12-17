@@ -1675,6 +1675,70 @@ void main() {
       },
     );
 
+    test('party: start, a guest adds, the page player gets it', () async {
+      Future<Resp> party(String action, [Object? json]) => call(
+        'POST',
+        '/api/party/$action',
+        json: json ?? {},
+        headers: {'x-maian': '1'},
+        baseUrl: 'http://127.0.0.1:${ui.port}',
+      );
+      final cat = srv.home.catalogue;
+      final loc = cat.ensureLocation(
+        uid: 'music',
+        kind: 'folder',
+        name: 'Music',
+        root: tmp.path,
+      );
+      final sid = cat
+          .addFile(
+            loc,
+            'party.flac',
+            tags: {'title': 'Party Song', 'artist': 'Band'},
+            facts: const FileFacts(codec: 'flac', size: 3, duration: 180),
+          )
+          .songId;
+      var r = await party('state');
+      expect(r.json['on'], isFalse);
+      expect(((await srv.snapshot())['party'] as Map)['can'], isTrue);
+      r = await party('start', {'hours': 2, 'skip': false});
+      expect(r.status, 200, reason: r.text);
+      final url = r.json['url'] as String;
+      expect(url, contains(':${srv.port}/party/'));
+      expect((r.json['rules'] as Map)['skip'], isFalse);
+      final path = Uri.parse(url).path;
+      final guest = 'http://127.0.0.1:${srv.port}$path';
+      const g = 'test-guest-0123456789';
+      var q = await call('GET', '', baseUrl: guest);
+      expect(q.status, 200);
+      expect(q.text, contains('<title>Party</title>'));
+      q = await call('GET', '/api/search?g=$g&q=party', baseUrl: guest);
+      final song = (q.json['songs'] as List).single as Map;
+      expect(song['title'], 'Party Song');
+      expect(q.text, isNot(contains('party.flac')));
+      q = await call(
+        'POST',
+        '/api/add',
+        json: {'g': g, 'id': song['id']},
+        baseUrl: guest,
+      );
+      expect(q.status, 200, reason: q.text);
+      r = await party('player', {'ref': null, 'next': []});
+      expect(r.json['add'], [
+        {'ref': 'song:$sid', 'uid': cat.song(sid)!['uid'], 'by': 'Guest 1'},
+      ]);
+      expect(r.json['skip'], isFalse);
+      r = await party('state');
+      expect(
+        (r.json['guests'] as List).single,
+        containsPair('name', 'Guest 1'),
+      );
+      r = await party('stop');
+      expect(r.json['on'], isFalse);
+      q = await call('GET', '', baseUrl: guest);
+      expect(q.status, 404);
+    });
+
     test('friends\' keys are denied on the household tunnel', () async {
       await srv.friends.tick();
       final rt = srv.friends.runtime;

@@ -21,6 +21,7 @@ import 'ui/page_mcp.dart';
 import 'ui/page_household.dart';
 import 'ui/page_friends.dart';
 import 'ui/page_page_access.dart';
+import 'ui/page_party.dart';
 import 'ui/page_listening.dart';
 import 'ui/page_metadata.dart';
 import 'ui/page_phone.dart';
@@ -50,6 +51,7 @@ final Map<String, String> uiModules = Map.unmodifiable({
   '/js/page_access.js': uiPageAccessJs,
   '/js/household.js': uiHouseholdJs,
   '/js/friends.js': uiFriendsJs,
+  '/js/party.js': uiPartyJs,
   '/js/morph.js': uiMorphJs,
   '/js/netgraph.js': uiNetGraphJs,
   '/js/backup.js': uiBackupJs,

@@ -25,6 +25,7 @@ class SettingEntry {
 enum SettingsPage {
   companion('Companion & Sync'),
   friends('Friends'),
+  party('Party'),
   storage('Storage'),
   account('Account'),
   assistant('AI Assistant'),
@@ -66,6 +67,23 @@ const kSettingEntries = [
     keywords: [
       'friends', 'friend', 'invite', 'share', 'sharing', 'household', //
       'people', 'song cards', 'listen along', 'relay',
+    ],
+  ),
+  SettingEntry(
+    page: SettingsPage.party,
+    title: 'Party',
+    subtitle: 'Guests on your Wi-Fi add songs to the queue',
+    category: 'LIBRARY & SYNC',
+    icon: Icons.celebration_rounded,
+    keywords: [
+      'party',
+      'guests',
+      'queue',
+      'vote',
+      'skip',
+      'qr',
+      'link',
+      'wifi',
     ],
   ),
   SettingEntry(

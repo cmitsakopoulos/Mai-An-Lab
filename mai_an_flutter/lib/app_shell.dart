@@ -18,6 +18,7 @@ import 'library/library_controller.dart';
 import 'library/grey_actions.dart' show streamGrey;
 import 'stream/stream_path.dart' show streamedSong;
 import 'sync/friends_phone.dart' show PhoneFriends;
+import 'sync/party_phone.dart' show PartyPlayerNow;
 import 'library/library_screen.dart';
 import 'library/selection.dart';
 import 'onboarding/onboarding.dart';
@@ -197,6 +198,16 @@ class AppShellState extends State<AppShell> {
         ..obey = _obeyListen
         ..onListenNote = (t) =>
             notify('Listening along', t, navigateTo: 'friends');
+    }
+    if (widget.settings?.sync?.party case final party?) {
+      party
+        ..playerNow = _playerForParty
+        ..addSong = _addPartySong
+        ..skip = (() => widget.player.value?.next())
+        ..onNote = ((t, b) => notify(t, b));
+    }
+    if (widget.settings?.sync case final sync?
+        when sync.friends != null || sync.party != null) {
       widget.player.addListener(_watchPlayer);
       _watchPlayer();
     }
@@ -259,7 +270,81 @@ class AppShellState extends State<AppShell> {
     _watched = p?..addListener(_playerChanged);
   }
 
-  void _playerChanged() => widget.settings?.sync?.friends?.playerChanged();
+  void _playerChanged() {
+    widget.settings?.sync?.friends?.playerChanged();
+    _partySoon();
+  }
+
+  // ── Party queue (PLAN_FRIENDS F5) ──
+
+  Timer? _partyTimer;
+  String? _partyPath;
+
+  /// A new song or a changed queue tells the party soon, not on every
+  /// position tick.
+  void _partySoon() {
+    final party = widget.settings?.sync?.party;
+    final p = widget.player.value;
+    if (party == null || !party.on || p == null) return;
+    final key = '${p.currentPath}|${p.queue.entries.length}|${p.playing}';
+    if (key == _partyPath) return;
+    _partyPath = key;
+    _partyTimer?.cancel();
+    _partyTimer = Timer(
+      const Duration(milliseconds: 300),
+      () => unawaited(party.report()),
+    );
+  }
+
+  Future<PartyPlayerNow> _playerForParty() async {
+    final p = widget.player.value;
+    final repo = widget.settings?.sync?.party?.repository();
+    if (p == null || p.stopped || repo == null) {
+      return (
+        songUid: null,
+        posMs: 0,
+        durMs: null,
+        playing: false,
+        upcoming: const <String>[],
+      );
+    }
+    final path = p.currentPath;
+    final rows = p.queue.entries;
+    final next = [
+      for (
+        var i = p.queue.currentIndex + 1;
+        i < rows.length && i < p.queue.currentIndex + 201;
+        i++
+      )
+        rows[i].path,
+    ];
+    final local = [
+      for (final x in [path, ...next])
+        if (streamedSong(x) == null) x,
+    ];
+    final uids = await repo.songUidsAt(local);
+    String? uid(String x) => streamedSong(x) ?? uids[x];
+    final dur = p.duration.inMilliseconds;
+    return (
+      songUid: uid(path),
+      posMs: p.livePosition.inMilliseconds,
+      durMs: dur > 0 ? dur : null,
+      playing: p.playing,
+      upcoming: [for (final x in next) ?uid(x)],
+    );
+  }
+
+  /// Puts a guest's song at the end of the queue; false when this phone
+  /// has no file for it.
+  Future<bool> _addPartySong(String uid, String by) async {
+    final p = widget.player.value;
+    final t = await widget.settings?.sync?.party?.repository()?.trackOfSong(
+      uid,
+    );
+    if (p == null || t == null || t.path.isEmpty) return false;
+    p.queueLast(t);
+    return true;
+  }
 
   ({String path, String? songUid, int posMs, bool playing})
   _playerForFriends() {
@@ -438,10 +523,18 @@ class AppShellState extends State<AppShell> {
         ..playerNow = null
         ..obey = null
         ..onListenNote = null;
-      widget.player.removeListener(_watchPlayer);
-      _watched?.removeListener(_playerChanged);
-      _watched = null;
     }
+    _partyTimer?.cancel();
+    if (widget.settings?.sync?.party case final party?) {
+      party
+        ..playerNow = null
+        ..addSong = null
+        ..skip = null
+        ..onNote = null;
+    }
+    widget.player.removeListener(_watchPlayer);
+    _watched?.removeListener(_playerChanged);
+    _watched = null;
     if (widget.downloads != null) widget.router?.unregister('downloads');
     if (widget.settings?.sync != null) widget.router?.unregister('sync');
     if (widget.settings?.workbench != null) {
