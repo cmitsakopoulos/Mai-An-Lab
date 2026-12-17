@@ -462,6 +462,37 @@ async function openCopy(key, changed) {
   changed && changed();
 }
 
+// ── Now playing and listening along (F4) ──
+
+function songLine(song) { return (song && song.title || 'Something') + (song && song.artist ? ' · ' + song.artist : ''); }
+
+function listenBlock() {
+  const L = info.listen || {}, now = info.now || [], rows = [];
+  const row = (...kids) => el('div', {class: 'row', style: 'gap:8px;padding:4px 0'}, ...kids);
+  if (L.following) {
+    rows.push(row(el('div', {class: 'grow small'}, badge('Listening along', 'acc'), ' with ' + L.following.name,
+      el('div', {class: 'tiny mute'}, L.following.song ? songLine(L.following.song) + (L.following.playing ? '' : ' · paused') : 'Waiting for a song')),
+      btn('Leave', () => act('listen/leave'), 'ghost')));
+  }
+  const lead = L.leading || [];
+  if (lead.length) {
+    rows.push(row(el('div', {class: 'grow small'}, lead.map(x => x.name).join(', ') + (lead.length === 1 ? ' is' : ' are') + ' listening along with you'),
+      btn('Stop', () => act('listen/stop'), 'ghost')));
+    for (const x of lead.filter(x => x.can_hand_over)) {
+      rows.push(row(el('div', {class: 'grow tiny mute'}, 'Let ' + x.name + ' choose the songs'),
+        btn('Hand over', () => act('listen/handover', {device: x.device}), 'ghost')));
+    }
+  }
+  for (const n of now) {
+    if (L.following && L.following.friend === n.friend) continue;
+    const none = (n.match || {}).where === 'none';
+    rows.push(row(el('div', {class: 'grow small'}, n.name + (n.playing ? ' is playing' : ' paused'),
+      el('div', {class: 'tiny mute'}, songLine(n.song), ' ', none ? badge('Not in your library', 'dev') : null)),
+      n.can_listen ? btn('Listen along', () => act('listen/join', {friend: n.friend}), 'ghost', 'play') : null));
+  }
+  return rows.length ? el('div', {style: 'padding:0 0 8px'}, rows) : null;
+}
+
 function draw() {
   if (!info) return;
   const fs = info.friends || [];
@@ -485,6 +516,7 @@ function draw() {
     info.rotate_suggested && info.can_sign ? rotateBanner() : null,
     el('div', {class: 'tiny mute', style: 'padding:4px 0 8px'}, 'Friends see you as “' + info.name + '”. ', info.can_sign ? btn('Change', () => { renaming = true; draw(); }, 'ghost') : null),
     info.error ? el('div', {class: 'small', style: 'padding:4px 0;color:var(--warn)'}, 'The friend link isn\'t running: ' + info.error) : null,
+    listenBlock(),
     friends.length ? el('div', {class: 'row', style: 'gap:8px;padding:6px 0 8px'},
       el('div', {class: 'grow small'}, 'Songs from friends', info.unread ? ' ' : '', info.unread ? badge(info.unread + ' new', 'acc') : null),
       btn('Open', () => openInbox(), 'ghost')) : null,

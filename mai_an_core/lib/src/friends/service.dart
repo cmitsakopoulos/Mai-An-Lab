@@ -62,9 +62,14 @@ class FriendInvite {
   }
 }
 
-/// A feature's handler for one message type from a friend.
+/// A feature's handler for one message type from a friend; [peer] is the
+/// device key iroh authenticated.
 typedef FriendHandler =
-    Future<FriendMessage> Function(FriendRecord friend, FriendMessage m);
+    Future<FriendMessage> Function(
+      FriendRecord friend,
+      FriendMessage m,
+      String peer,
+    );
 
 /// One entry of the friend log: refusals, drops and roster changes, shown
 /// in a friend's details.
@@ -213,7 +218,7 @@ class FriendService {
     if (cap == null || !caps.contains(cap) || h == null) {
       throw const FriendProtocolError('unsupported');
     }
-    return h(f, m);
+    return h(f, m, peer);
   }
 
   Future<FriendRecord?> _introduce(String peer, FriendMessage m) async {

@@ -56,6 +56,14 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   playlist" (or "Save the rule") keeps one for yourself. Stop sharing and
   friends keep a copy marked No longer shared. Settings → Friends →
   Shared playlists lists both sides, and the apps say when one arrives.
+- **Now playing and listening along (F4).** Friends you allow see what
+  you're playing (song name only, nothing else leaves your house). With
+  "Listen along" allowed, a friend can follow your playback from their
+  own library, kept in step to within a fraction of a second. Songs they
+  don't have are skipped and land in their inbox as a song card. Playing
+  something else yourself ends it. The leader can stop or hand over the
+  choice of songs. Shown in Settings → Friends on the phone and on the
+  Companion's Friends page; the server never plays along.
 
 ### Security
 

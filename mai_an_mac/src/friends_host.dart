@@ -23,6 +23,7 @@ class FriendsHost {
     this.onChange,
     this.onCard,
     this.onShared,
+    this.onListenNote,
   });
 
   final Settings settings;
@@ -41,6 +42,32 @@ class FriendsHost {
 
   /// A friend shared a playlist.
   final void Function(String from, String title)? onShared;
+
+  /// Something about listening along, in words.
+  final void Function(String text)? onListenNote;
+
+  int _wake = 0;
+
+  /// Bumped when the page player should report now (listening along).
+  int get listenWake => _wake;
+
+  /// Whether the page player reports to the friends runtime: someone may
+  /// see what plays here, or a listen-along is on.
+  bool get listenOn {
+    final rt = _rt;
+    if (rt == null || role() == DeviceRole.server) return false;
+    if (_listenRev != _rev) {
+      _listenRev = _rev;
+      _listenOn =
+          rt.listen.following ||
+          rt.listen.leading ||
+          rt.store.friends.any((f) => f.isFriend && f.grants.nowPlaying);
+    }
+    return _listenOn;
+  }
+
+  int _listenRev = -1;
+  bool _listenOn = false;
 
   FriendsRuntime? _rt;
   DeviceRole? _rtRole;
@@ -133,6 +160,11 @@ class FriendsHost {
       _rtRole = r;
       rt.onCard = onCard;
       rt.onShared = onShared;
+      rt.onListenNote = onListenNote;
+      rt.onListenWake = () {
+        _wake++;
+        onChange?.call();
+      };
       _sub = rt.changes.listen((_) {
         _rev++;
         onChange?.call();
@@ -162,7 +194,15 @@ class FriendsHost {
       householdKey: householdKey,
       relay: relay,
       log: log,
-      caps: const [FriendCap.songCard, FriendCap.sharedPlaylist],
+      // The server never plays (5.0 D2): nothing to show or follow.
+      caps: r == DeviceRole.server
+          ? const [FriendCap.songCard, FriendCap.sharedPlaylist]
+          : const [
+              FriendCap.songCard,
+              FriendCap.sharedPlaylist,
+              FriendCap.nowPlaying,
+              FriendCap.listenAlong,
+            ],
       start: lib == null
           ? null
           : ({required allow, required open, required relayOnly}) async {

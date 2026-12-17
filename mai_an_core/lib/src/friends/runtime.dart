@@ -4,6 +4,7 @@ import 'dart:convert';
 import '../../household_logins.dart' show HouseholdKey;
 import '../roles.dart';
 import 'cards.dart';
+import 'listen.dart';
 import 'protocol.dart';
 import 'service.dart';
 import 'shares.dart';
@@ -60,6 +61,13 @@ class FriendsRuntime {
     service.on(FriendType.shareRows, _takeRows);
     service.on(FriendType.shareRevoke, _takeRevoke);
     service.on(FriendType.shareOffer, _takeOffer);
+    listen =
+        FriendListen(store, service, plays: role != DeviceRole.server, log: log)
+          ..onChange = _changed
+          ..onWake = (() => onListenWake?.call())
+          ..onNote = ((t) => onListenNote?.call(t));
+    service.on(FriendType.nowPlaying, listen.takeNowPlaying);
+    service.on(FriendType.listen, listen.takeListen);
   }
 
   final FriendStore store;
@@ -85,6 +93,13 @@ class FriendsRuntime {
   late final FriendService service;
   late final FriendCards cards;
   late final FriendShares shares;
+  late final FriendListen listen;
+
+  /// Listening along needs the player to report now (F4).
+  void Function()? onListenWake;
+
+  /// Something about listening along to tell the listener, in words.
+  void Function(String text)? onListenNote;
 
   /// A friend shared a playlist (for a notification): their name, its title.
   void Function(String from, String title)? onShared;
@@ -151,6 +166,7 @@ class FriendsRuntime {
       await _sign();
       await _applyEndpoint();
       if (_endpoint == null) return;
+      listen.heartbeat();
       if (_rosterToPush && store.roster != null) {
         _rosterToPush = false;
         await service.pushRoster(store.roster!);
@@ -259,7 +275,11 @@ class FriendsRuntime {
 
   // ── Song cards (F2) ──
 
-  Future<FriendMessage> _takeCard(FriendRecord f, FriendMessage m) async {
+  Future<FriendMessage> _takeCard(
+    FriendRecord f,
+    FriendMessage m,
+    String _,
+  ) async {
     if (!f.grants.cards) throw const FriendProtocolError('not_allowed');
     if (m.id.isEmpty) throw const FriendProtocolError('malformed');
     final card = SongCard.fromJson(m.body);
@@ -311,7 +331,11 @@ class FriendsRuntime {
     }
   }
 
-  Future<FriendMessage> _takeRows(FriendRecord f, FriendMessage m) async {
+  Future<FriendMessage> _takeRows(
+    FriendRecord f,
+    FriendMessage m,
+    String _,
+  ) async {
     final s = SharedPlaylist.fromJson(m.body);
     if (s == null) throw const FriendProtocolError('malformed');
     if (shares.receive(f, s)) {
@@ -323,7 +347,11 @@ class FriendsRuntime {
     return FriendMessage.ok();
   }
 
-  Future<FriendMessage> _takeRevoke(FriendRecord f, FriendMessage m) async {
+  Future<FriendMessage> _takeRevoke(
+    FriendRecord f,
+    FriendMessage m,
+    String _,
+  ) async {
     final p = m.body['playlist'];
     if (p is! String) throw const FriendProtocolError('malformed');
     shares.ended(f.identity, p);
@@ -331,7 +359,11 @@ class FriendsRuntime {
     return FriendMessage.ok();
   }
 
-  Future<FriendMessage> _takeOffer(FriendRecord f, FriendMessage m) async {
+  Future<FriendMessage> _takeOffer(
+    FriendRecord f,
+    FriendMessage m,
+    String _,
+  ) async {
     final r = shares.applyOffer(f, m.id, m.body);
     if (r.dropped > 0) {
       log?.call('friends: ${f.name}: ${r.dropped} playlist change(s) dropped');
@@ -458,6 +490,7 @@ class FriendsRuntime {
   /// Removes a friend: everything held about them goes, on every device of
   /// the household, and their devices are cut off.
   Future<void> remove(String identity) async {
+    listen.forget(identity);
     store.removeFriend(identity);
     await tick();
     _changed();
@@ -474,7 +507,9 @@ class FriendsRuntime {
   void setGrants(String identity, FriendGrants grants) {
     final f = store.friend(identity);
     if (f == null) return;
-    store.putFriend(f.copyWith(grants: grants));
+    final updated = f.copyWith(grants: grants);
+    store.putFriend(updated);
+    listen.grantsChanged(updated, f.grants);
     _changed();
   }
 
@@ -517,6 +552,15 @@ class FriendsRuntime {
       'can_add_shared': shared.any(
         (c) => c['editable'] == true && c['state'] == 'shared',
       ),
+      // Whether the player should report: someone may see what plays
+      // here, or a listen-along is on (never on a server).
+      'listen_on':
+          role != DeviceRole.server &&
+          (listen.following ||
+              listen.leading ||
+              store.friends.any((f) => f.isFriend && f.grants.nowPlaying)),
+      'now': listen.nowPlaying(),
+      'listen': listen.toJson(),
       'friends': [
         for (final f in store.friends..sort(_byName))
           {

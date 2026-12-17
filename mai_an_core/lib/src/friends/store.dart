@@ -37,6 +37,10 @@ abstract final class FriendEntity {
   /// shared with this household (F3), kept as they last sent it.
   static const copy = 'friend_copy';
 
+  /// key = friend identity: what they last said is playing (F4), with the
+  /// device to listen along with and when it came (this household's clock).
+  static const now = 'friend_now';
+
   /// key `self`: household-wide friend settings (Relay only).
   static const settings = 'friend_settings';
 
@@ -48,6 +52,7 @@ abstract final class FriendEntity {
     message,
     share,
     copy,
+    now,
     settings,
   ];
 }
@@ -537,6 +542,7 @@ class FriendStore {
     for (final s in shares(friend: identity)) {
       cells.write(FriendEntity.share, '${s.playlist}|${s.friend}', null);
     }
+    cells.write(FriendEntity.now, identity, null);
     // What they shared stays, No longer shared (Q12).
     for (final e
         in cells.all(FriendEntity.copy, prefix: '$identity|').entries) {

@@ -33,7 +33,51 @@ export const MAC_OPS = new Set(['play', 'pause', 'toggle', 'next', 'previous', '
   'play_paths', 'queue_next', 'queue_last', 'play_at', 'remove', 'move', 'clear_upcoming']);
 
 export function onMacChange(fn) { onChange = fn; }
-const changed = () => { MP.rev++; onChange(); tell(); };
+const changed = () => { MP.rev++; onChange(); tell(); friendSoon(); };
+
+// ── Friends: now playing and listening along (F4) ──
+// What plays here goes to the Companion, which tells friends who may see
+// it and, while following someone, answers with what to do to stay with
+// them. Only song references and times; the server works out the rest.
+const FL = {timer: null, soon: null, busy: false, again: false, wake: -1, sent: ''};
+function friendSoon() {
+  if (FL.soon || !(app.S && app.S.friends && app.S.friends.listen_on)) return;
+  FL.soon = setTimeout(() => { FL.soon = null; friendReport(); }, 300);
+}
+/// The state stream says the Companion wants a report now.
+export function friendWake(f) {
+  if (!f || f.listen_wake === FL.wake) return;
+  const first = FL.wake < 0;
+  FL.wake = f.listen_wake;
+  if (!first || f.listen_on) friendReport();
+}
+async function friendReport() {
+  if (onServer() || !(app.S && app.S.friends && app.S.friends.listen_on)) { clearTimeout(FL.timer); FL.timer = null; return; }
+  if (FL.busy) { FL.again = true; return; }
+  FL.busy = true;
+  let every = null;
+  try {
+    const it = MP.q[MP.i];
+    const t0 = performance.now();
+    const r = await post('/api/friends/player', it ? {ref: it.ref, pos: audio ? audio.currentTime * 1000 : 0, playing: !!(audio && !audio.paused)} : {});
+    every = r && r.every_ms || null;
+    if (r && r.order) await friendObey(r.order, (performance.now() - t0) / 2);
+  } catch (_) {} finally { FL.busy = false; }
+  clearTimeout(FL.timer);
+  FL.timer = every ? setTimeout(friendReport, every) : null;
+  if (FL.again) { FL.again = false; friendReport(); }
+}
+async function friendObey(o, lag) {
+  const pos = o.pos + (o.playing ? lag : 0);
+  switch (o.op) {
+    case 'load':
+      if (o.ref) await macPlay([o.ref], 0, null, {at: pos / 1000, paused: !o.playing, quiet: true, source: 'friend'});
+      break;
+    case 'seek': if (audio) audio.currentTime = Math.max(0, pos / 1000); break;
+    case 'play': if (audio) { audio.currentTime = Math.max(0, pos / 1000); audio.play().catch(() => {}); } break;
+    case 'pause': if (audio) audio.pause(); break;
+  }
+}
 
 // ── The phone's Plays on (5.0 D2.9) ──
 // The phone hands its queue here, or works the songs it handed over; the

@@ -101,6 +101,7 @@ class _FriendsGroupState extends State<FriendsGroup> {
         if (s['rotate_suggested'] == true) _rotateCard(),
         if (s['error'] case final String e)
           Dim("The friend link isn't running: $e", color: Tokens.amber),
+        ?_listening(s),
         if (friends.isNotEmpty)
           SettingsSection(
             header: 'Songs from friends',
@@ -302,6 +303,100 @@ class _FriendsGroupState extends State<FriendsGroup> {
       if (g['listen_along'] == true) 'listening along',
       if (g['cards'] == false) 'no song cards',
     ].join(' · ');
+  }
+
+  static String _song(Object? song) {
+    if (song is! Map) return 'Waiting for a song';
+    final a = song['artist'];
+    return a is String && a.isNotEmpty
+        ? '${song['title']} · $a'
+        : '${song['title']}';
+  }
+
+  /// What friends play, and listening along (F4): the same as the
+  /// Companion's Friends card.
+  Widget? _listening(Map<String, Object?> s) {
+    final l = (s['listen'] as Map?) ?? const {};
+    final following = l['following'] as Map?;
+    final leading = [
+      for (final x in (l['leading'] as List?) ?? const [])
+        if (x is Map) x,
+    ];
+    final now = [
+      for (final x in (s['now'] as List?) ?? const [])
+        if (x is Map && x['friend'] != following?['friend']) x,
+    ];
+    if (following == null && leading.isEmpty && now.isEmpty) return null;
+    return SettingsSection(
+      header: 'Listening',
+      info:
+          'Listening along plays your own copy of the song they play, in '
+          'step with them. A song you don\'t have is skipped and left in '
+          'your inbox. Playing something else stops it.',
+      children: [
+        if (following != null)
+          SettingsTile(
+            leading: const SettingsIcon(Icons.headphones_rounded),
+            title: 'Listening along with ${following['name']}',
+            subtitle:
+                _song(following['song']) +
+                (following['playing'] == true ? '' : ' · paused'),
+            trailing: TextButton(
+              onPressed: _busy ? null : () => _act('listen/leave'),
+              child: const Text('Leave'),
+            ),
+          ),
+        if (leading.isNotEmpty)
+          SettingsTile(
+            leading: const SettingsIcon(Icons.group_rounded),
+            title: leading.length == 1
+                ? '${leading.single['name']} is listening along'
+                : '${leading.length} friends are listening along',
+            subtitle: 'They hear what you play',
+            trailing: TextButton(
+              onPressed: _busy ? null : () => _act('listen/stop'),
+              child: const Text('Stop'),
+            ),
+          ),
+        for (final x in leading)
+          if (x['can_hand_over'] == true)
+            SettingsTile(
+              title: 'Let ${x['name']} choose the songs',
+              trailing: TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => _act('listen/handover', {'device': x['device']}),
+                child: const Text('Hand over'),
+              ),
+            ),
+        for (final x in now)
+          SettingsTile(
+            leading: const SettingsIcon(Icons.music_note_rounded),
+            title:
+                '${x['name']} ${x['playing'] == true ? 'is playing' : 'paused'}',
+            subtitle:
+                _song(x['song']) +
+                ((x['match'] as Map?)?['where'] == 'none'
+                    ? ' · not in your library'
+                    : ''),
+            trailing: x['can_listen'] == true
+                ? TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () async {
+                            if (await _act('listen/join', {
+                                  'friend': x['friend'],
+                                }) !=
+                                null) {
+                              unawaited(f.report());
+                            }
+                          },
+                    child: const Text('Listen along'),
+                  )
+                : null,
+          ),
+      ],
+    );
   }
 
   Widget _friendTile(Map<String, Object?> x) {

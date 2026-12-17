@@ -63,6 +63,18 @@ class PhoneFriends extends ChangeNotifier {
   /// Says when friends share playlists or change shared ones.
   void Function(int fresh)? onNewShared;
 
+  /// The player as it is now (F4): its path ('' when nothing), the song's
+  /// uid when it streams, the position and whether it plays.
+  ({String path, String? songUid, int posMs, bool playing}) Function()?
+  playerNow;
+
+  /// Carries out a listen-along order (`op`, `song_uid`, `pos`,
+  /// `playing`); [ageMs] since `pos` was right.
+  Future<void> Function(Map<String, Object?> order, int ageMs)? obey;
+
+  /// Says something about listening along (someone joined, it ended).
+  void Function(String text)? onListenNote;
+
   /// The running app's friends, for screens built without the sync
   /// manager (Now playing); set by the app shell.
   static PhoneFriends? active;
@@ -206,14 +218,103 @@ class PhoneFriends extends ChangeNotifier {
     if (wasShared != null && nowShared > wasShared) {
       onNewShared?.call(nowShared - wasShared);
     }
+    final wasNote = ((state['listen'] as Map?)?['note'] as Map?)?['seq'];
+    final note = (s['listen'] as Map?)?['note'] as Map?;
+    if (note != null && wasNote != null && note['seq'] != wasNote) {
+      onListenNote?.call('${note['text']}');
+    } else if (note != null && wasNote == null && state.containsKey('listen')) {
+      onListenNote?.call('${note['text']}');
+    }
+    final wasOn = state['listen_on'] == true;
     state = s;
     notifyListeners();
+    if (!wasOn && s['listen_on'] == true) unawaited(report());
+  }
+
+  // ── The player, for now playing and listening along (F4) ──
+
+  Timer? _reportSoon;
+  Timer? _reportNext;
+  bool _reporting = false;
+  bool _reportAgain = false;
+
+  /// The player changed: tell the friends runtime soon.
+  void playerChanged() {
+    if (state['listen_on'] != true || _reportSoon != null) return;
+    _reportSoon = Timer(const Duration(milliseconds: 300), () {
+      _reportSoon = null;
+      unawaited(report());
+    });
+  }
+
+  /// Tells the friends runtime what plays here and carries out what it
+  /// answers while listening along. Then again as often as it asks, or
+  /// every 10 s while playing (followers join a leader between changes).
+  Future<void> report() async {
+    if (state['listen_on'] != true) return;
+    final now = playerNow?.call();
+    if (now == null) return;
+    if (_reporting) {
+      _reportAgain = true;
+      return;
+    }
+    _reporting = true;
+    _reportNext?.cancel();
+    int? every;
+    try {
+      final repo = repository();
+      final keys = await _keys();
+      if (repo == null || !repo.writable || keys == null) return;
+      final r = await repo.friends(
+        _job(
+          keys.id,
+          keys.secret,
+          (await logins.key())?.encode(),
+          relay?.call(),
+          lib!.path,
+          'player',
+          jsonEncode({
+            'path': now.path,
+            'song_uid': ?now.songUid,
+            'pos': now.posMs,
+            'playing': now.playing,
+          }),
+        ),
+      );
+      every = (r['every_ms'] as num?)?.toInt();
+      if (r['listen'] case final Map<String, Object?> l) {
+        _show({...state, 'listen': l});
+      }
+      if (r['order'] case final Map<String, Object?> o) {
+        // Worked out on this phone's clock, a moment ago.
+        final at = (o['at'] as num?)?.toInt() ?? 0;
+        final age = DateTime.now().millisecondsSinceEpoch - at;
+        await obey?.call(o, age.clamp(0, 5000));
+      }
+    } catch (e) {
+      debugPrint('friends player: ${e.runtimeType}');
+    } finally {
+      _reporting = false;
+    }
+    if (_reportAgain) {
+      _reportAgain = false;
+      unawaited(report());
+      return;
+    }
+    every ??= now.playing ? 10000 : null;
+    if (every != null) {
+      _reportNext = Timer(Duration(milliseconds: every), () {
+        unawaited(report());
+      });
+    }
   }
 
   /// Stops the endpoint (the app is closing).
   Future<void> stop() async {
     _timer?.cancel();
     _timer = null;
+    _reportSoon?.cancel();
+    _reportNext?.cancel();
     final repo = repository();
     if (repo == null || !repo.writable) return;
     try {
@@ -224,6 +325,8 @@ class PhoneFriends extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
+    _reportSoon?.cancel();
+    _reportNext?.cancel();
     super.dispose();
   }
 }
@@ -288,7 +391,12 @@ Future<Map<String, Object?>> _run(
       store: FriendStore(catalogueOf(db)),
       deviceKey: id,
       role: DeviceRole.phone,
-      caps: const [FriendCap.songCard, FriendCap.sharedPlaylist],
+      caps: const [
+        FriendCap.songCard,
+        FriendCap.sharedPlaylist,
+        FriendCap.nowPlaying,
+        FriendCap.listenAlong,
+      ],
       householdKey: () => made.key,
       relay: () => made.relay,
       log: (m) => debugPrint('friends: $m'),
@@ -325,6 +433,21 @@ Future<Map<String, Object?>> _run(
       if (from != null && to != null) await rt.store.reseal(from, to);
       await rt.tick();
       return shown();
+  }
+  // The player's report (F4): light, several times a minute at most.
+  if (action == 'player') {
+    final path = args['path'];
+    final uid =
+        args['song_uid'] as String? ??
+        (path is String && path.isNotEmpty ? songUidAtJob(db, path) : null);
+    final step = rt.listen.report(
+      PlayerNow(
+        songUid: uid,
+        posMs: (args['pos'] as num?)?.toInt() ?? 0,
+        playing: args['playing'] == true && uid != null,
+      ),
+    );
+    return {...step.toJson(), 'listen': rt.listen.toJson()};
   }
   // The library names a song by its file's path; grey rows by their uid.
   if (action == 'send' && args['song_uid'] == null) {

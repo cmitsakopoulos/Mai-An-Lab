@@ -850,4 +850,368 @@ void main() {
       );
     });
   });
+
+  group('now playing and listening along (F4)', () {
+    const caps = [
+      FriendCap.songCard,
+      FriendCap.nowPlaying,
+      FriendCap.listenAlong,
+    ];
+
+    Future<void> flush() async {
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    String uidOf(Dev d, int songId) =>
+        d.cat.db.select('SELECT uid FROM songs WHERE id = ?', [
+              songId,
+            ]).first['uid']
+            as String;
+
+    /// Ana and Ben, Ben's clock 5 s ahead. Ana lets Ben see what plays and
+    /// listen along; [back] lets Ana follow Ben too.
+    Future<(RtDev, RtDev)> friends({bool back = false}) async {
+      b.now = a.now + 5000;
+      final ap = a.add('a', caps: caps);
+      final bp = b.add('b', caps: caps);
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      ap.rt.setGrants(
+        ap.store.friends.single.identity,
+        const FriendGrants(nowPlaying: true, listenAlong: true),
+      );
+      if (back) {
+        bp.rt.setGrants(
+          bp.store.friends.single.identity,
+          const FriendGrants(nowPlaying: true, listenAlong: true),
+        );
+      }
+      await flush();
+      return (ap, bp);
+    }
+
+    void later(int ms) {
+      a.now += ms;
+      b.now += ms;
+    }
+
+    (int, int) song(RtDev ap, RtDev bp, String title, {bool both = true}) {
+      final x = ap.dev.addSong('/a/$title.flac', {
+        'title': title,
+        'artist': 'Someone',
+        'isrc': 'USAAA${(title.hashCode % 9000000 + 1000000)}',
+      });
+      final y = both
+          ? bp.dev.addSong('/b/$title.flac', {
+              'title': title,
+              'artist': 'Someone',
+              'isrc': 'USAAA${(title.hashCode % 9000000 + 1000000)}',
+            })
+          : -1;
+      return (x, y);
+    }
+
+    test('now playing: only with the grant, matched, cleared', () async {
+      final (ap, bp) = await friends();
+      final (x, _) = song(ap, bp, 'Tune');
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 1000, playing: true),
+      );
+      await flush();
+      final now = (bp.rt.toJson()['now']! as List).single as Map;
+      expect(now['name'], 'Ana');
+      expect((now['song']! as Map)['title'], 'Tune');
+      expect((now['match']! as Map)['where'], 'here');
+      expect(now['can_listen'], true);
+      expect('$now', isNot(contains('/a/')));
+      // Ben's other devices see it too (it is a household cell).
+      final b2 = b.add('b2', caps: caps);
+      b.sync();
+      expect((b2.rt.toJson()['now']! as List), hasLength(1));
+
+      // Stale after 12 minutes without a heartbeat.
+      later(13 * 60 * 1000);
+      expect(bp.rt.toJson()['now'], isEmpty);
+
+      // A heartbeat brings it back; turning the grant off clears it.
+      ap.rt.listen.heartbeat();
+      await flush();
+      expect(bp.rt.toJson()['now'], hasLength(1));
+      ap.rt.setGrants(
+        ap.store.friends.single.identity,
+        const FriendGrants(listenAlong: true),
+      );
+      await flush();
+      expect(bp.rt.toJson()['now'], isEmpty);
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 9000, playing: true),
+      );
+      await flush();
+      expect(bp.rt.toJson()['now'], isEmpty);
+    });
+
+    test('listening along: load, drift, seek, pause, missing song', () async {
+      final (ap, bp) = await friends();
+      final (x, y) = song(ap, bp, 'One');
+      final (z, _) = song(ap, bp, 'Only Ana', both: false);
+      final (w, w2) = song(ap, bp, 'Three');
+      var woke = 0;
+      bp.rt.onListenWake = () => woke++;
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 10000, playing: true),
+      );
+      await flush();
+      expect(ap.rt.toJson()['listen'], containsPair('leading', isEmpty));
+
+      await friendAction(bp.rt, 'listen/join', {
+        'friend': bp.store.friends.single.identity,
+      });
+      await flush();
+      expect(woke, greaterThan(0));
+      final leading = (ap.rt.toJson()['listen']! as Map)['leading'] as List;
+      expect((leading.single as Map)['name'], 'Ben');
+      expect(
+        ((bp.rt.toJson()['listen']! as Map)['following']! as Map)['name'],
+        'Ana',
+      );
+
+      // Ben plays nothing: load Ben's copy where Ana is (her clock, not his).
+      later(500);
+      var step = bp.rt.listen.report(const PlayerNow());
+      expect(step.order!.kind, ListenOrderKind.load);
+      expect(step.order!.songUid, uidOf(bp.dev, y));
+      expect(step.order!.posMs, closeTo(10500, 20));
+      expect(step.order!.playing, true);
+      expect(step.everyMs, 1000);
+
+      // In step: nothing to do.
+      later(1000);
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 11500, playing: true),
+      );
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 11520, playing: true),
+      );
+      expect(step.order, isNull);
+
+      // Drifted 400 ms, more than 3 s after the load: seek.
+      later(3000);
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 14900, playing: true),
+      );
+      expect(step.order!.kind, ListenOrderKind.seek);
+      expect(step.order!.posMs, closeTo(14500, 20));
+
+      // Ana seeks: the new state reaches Ben.
+      later(100);
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 60000, playing: true),
+      );
+      await flush();
+      later(4000);
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 18600, playing: true),
+      );
+      expect(step.order!.kind, ListenOrderKind.seek);
+      expect(step.order!.posMs, closeTo(64000, 20));
+
+      // Ana pauses: Ben pauses.
+      later(100);
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 64100, playing: false),
+      );
+      await flush();
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 64100, playing: true),
+      );
+      expect(step.order!.kind, ListenOrderKind.pause);
+
+      // A song Ben doesn't have: pause, and a card once (Q7).
+      later(100);
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, z), posMs: 0, playing: true),
+      );
+      await flush();
+      bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 64100, playing: false),
+      );
+      bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 64100, playing: false),
+      );
+      final inbox = bp.rt.cards.inbox();
+      expect(inbox, hasLength(1));
+      expect(inbox.single['note'], kListenMissedNote);
+      expect((inbox.single['song']! as Map)['title'], 'Only Ana');
+
+      // The next song Ben has: load it.
+      later(100);
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, w), posMs: 0, playing: true),
+      );
+      await flush();
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 64100, playing: false),
+      );
+      expect(step.order!.kind, ListenOrderKind.load);
+      expect(step.order!.songUid, uidOf(bp.dev, w2));
+
+      // Ben picks something else a while later: he took over.
+      later(5000);
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 0, playing: true),
+      );
+      expect(step.order, isNull);
+      await flush();
+      expect((bp.rt.toJson()['listen']! as Map)['following'], isNull);
+      expect((ap.rt.toJson()['listen']! as Map)['leading'], isEmpty);
+    });
+
+    test('a local pause holds; playing again catches up', () async {
+      final (ap, bp) = await friends();
+      final (x, y) = song(ap, bp, 'One');
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 0, playing: true),
+      );
+      await flush();
+      await bp.rt.listen.join(bp.store.friends.single.identity);
+      await flush();
+      bp.rt.listen.report(const PlayerNow());
+      later(5000);
+      var step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 1000, playing: false),
+      );
+      expect(step.order, isNull);
+      later(5000);
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 1000, playing: false),
+      );
+      expect(step.order, isNull);
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 1000, playing: true),
+      );
+      expect(step.order!.kind, ListenOrderKind.seek);
+      expect(step.order!.posMs, closeTo(10000, 20));
+    });
+
+    test('no grant, no listening; revoking ends it; silence drops', () async {
+      final (ap, bp) = await friends();
+      final (x, _) = song(ap, bp, 'One');
+      final ana = bp.store.friends.single.identity;
+      // Ben never let Ana follow him: no handing over to him.
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 0, playing: true),
+      );
+      await flush();
+      await bp.rt.listen.join(ana);
+      final ben0 =
+          (((ap.rt.toJson()['listen']! as Map)['leading']! as List).single
+              as Map);
+      expect(ben0['can_hand_over'], false);
+      expect(
+        () => ap.rt.listen.handOver(ben0['device']! as String),
+        throwsA(isA<StateError>()),
+      );
+      await bp.rt.listen.leave();
+      await flush();
+      final ben = ap.store.friends.single.identity;
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 0, playing: true),
+      );
+      await flush();
+      ap.rt.setGrants(ben, const FriendGrants(nowPlaying: true));
+      await flush();
+      final now = (bp.rt.toJson()['now']! as List).single as Map;
+      expect(now['can_listen'], false);
+      expect(
+        () => friendAction(bp.rt, 'listen/join', {'friend': ana}),
+        throwsA(isA<FriendActionRefused>()),
+      );
+
+      ap.rt.setGrants(
+        ben,
+        const FriendGrants(nowPlaying: true, listenAlong: true),
+      );
+      await flush();
+      await bp.rt.listen.join(ana);
+      expect(ap.rt.listen.leading, true);
+      ap.rt.setGrants(ben, const FriendGrants(nowPlaying: true));
+      await flush();
+      expect(ap.rt.listen.leading, false);
+      expect(bp.rt.listen.following, false);
+      expect(
+        ((bp.rt.toJson()['listen']! as Map)['note']! as Map)['text'],
+        'Ana stopped the listen-along',
+      );
+
+      // A follower that goes quiet is dropped after 45 s.
+      ap.rt.setGrants(
+        ben,
+        const FriendGrants(nowPlaying: true, listenAlong: true),
+      );
+      await flush();
+      await bp.rt.listen.join(ana);
+      await flush();
+      later(46000);
+      ap.rt.listen.heartbeat();
+      expect(ap.rt.listen.leading, false);
+    });
+
+    test('handing over: the follower leads, the leader follows', () async {
+      final (ap, bp) = await friends(back: true);
+      final (x, y) = song(ap, bp, 'One');
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 0, playing: true),
+      );
+      await flush();
+      await bp.rt.listen.join(bp.store.friends.single.identity);
+      await flush();
+      bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 0, playing: true),
+      );
+      final dev =
+          (((ap.rt.toJson()['listen']! as Map)['leading']! as List).single
+                  as Map)['device']
+              as String;
+      await friendAction(ap.rt, 'listen/handover', {'device': dev});
+      await flush();
+      expect(bp.rt.listen.following, false);
+      expect(bp.rt.listen.leading, true);
+      expect(ap.rt.listen.following, true);
+
+      // Ana leaves: Ben leads nobody.
+      await ap.rt.listen.leave();
+      await flush();
+      expect(bp.rt.listen.leading, false);
+    });
+
+    test('a household without the caps never gets now playing', () async {
+      b.now = a.now;
+      final ap = a.add('a', caps: caps);
+      final bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      ap.rt.setGrants(
+        ap.store.friends.single.identity,
+        const FriendGrants(nowPlaying: true, listenAlong: true),
+      );
+      final (x, _) = song(ap, bp, 'One');
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 0, playing: true),
+      );
+      await flush();
+      expect(bp.rt.toJson()['now'], isEmpty);
+      expect(
+        bp.rt.service.log.where((l) => l.what.contains('unsupported')),
+        isEmpty,
+      );
+    });
+  });
 }

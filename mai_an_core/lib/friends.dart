@@ -8,6 +8,7 @@ export 'src/friends/actions.dart';
 export 'src/friends/cards.dart';
 export 'src/friends/cells.dart';
 export 'src/friends/identity.dart';
+export 'src/friends/listen.dart';
 export 'src/friends/match.dart';
 export 'src/friends/protocol.dart';
 export 'src/friends/roster.dart';

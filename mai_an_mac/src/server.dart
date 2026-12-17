@@ -1720,6 +1720,10 @@ class CompanionServer {
       if (role == DeviceRole.server) return;
       _notify('$from shared a playlist', title);
     },
+    onListenNote: (text) {
+      if (role == DeviceRole.server) return;
+      _notify('Listening along', text);
+    },
   );
   final int beaconUdpPort;
   final int? beaconAnnouncePort;
@@ -4827,6 +4831,8 @@ class CompanionServer {
         'can_send': friends.canSend,
         'shared_new': friends.shared.unseen,
         'can_add_shared': friends.shared.editable,
+        'listen_on': friends.listenOn,
+        'listen_wake': friends.listenWake,
       },
       'household': {
         'rev': keys.rev + peers.rev,

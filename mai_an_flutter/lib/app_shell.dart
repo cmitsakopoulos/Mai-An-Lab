@@ -186,13 +186,19 @@ class AppShellState extends State<AppShell> {
           navigateTo: 'friends',
         ))
         ..playSongs = _playFriendSongs
-        ..onNewShared = (n) => notify(
+        ..onNewShared = ((n) => notify(
           'Shared playlists',
           n == 1
               ? 'A friend shared or changed a playlist'
               : '$n playlists from friends are new or changed',
           navigateTo: 'friends',
-        );
+        ))
+        ..playerNow = _playerForFriends
+        ..obey = _obeyListen
+        ..onListenNote = (t) =>
+            notify('Listening along', t, navigateTo: 'friends');
+      widget.player.addListener(_watchPlayer);
+      _watchPlayer();
     }
     if (widget.onboarding case final flow?) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _onboard(flow));
@@ -239,6 +245,60 @@ class AppShellState extends State<AppShell> {
       if (streamedSong(p.currentPath) == uid || p.currentPath == t.path) {
         p.seek(Duration(milliseconds: startMs));
       }
+    }
+  }
+
+  // ── Now playing and listening along (PLAN_FRIENDS F4) ──
+
+  PlayerController? _watched;
+
+  void _watchPlayer() {
+    final p = widget.player.value;
+    if (p == _watched) return;
+    _watched?.removeListener(_playerChanged);
+    _watched = p?..addListener(_playerChanged);
+  }
+
+  void _playerChanged() => widget.settings?.sync?.friends?.playerChanged();
+
+  ({String path, String? songUid, int posMs, bool playing})
+  _playerForFriends() {
+    final p = widget.player.value;
+    if (p == null || p.stopped) {
+      return (path: '', songUid: null, posMs: 0, playing: false);
+    }
+    final path = p.currentPath;
+    return (
+      path: path,
+      songUid: streamedSong(path),
+      posMs: p.livePosition.inMilliseconds,
+      playing: p.playing,
+    );
+  }
+
+  /// Does what listening along asks: this phone's copy of the leader's
+  /// song (or the household's, streamed), at their place.
+  Future<void> _obeyListen(Map<String, Object?> o, int ageMs) async {
+    final p = widget.player.value;
+    if (p == null) return;
+    final playing = o['playing'] == true;
+    int pos([int more = 0]) =>
+        ((o['pos'] as num?)?.toInt() ?? 0) + (playing ? ageMs + more : 0);
+    switch (o['op']) {
+      case 'load':
+        final uid = o['song_uid'];
+        if (uid is! String) return;
+        final took = Stopwatch()..start();
+        await _playFriendSong(uid, null);
+        p.seek(Duration(milliseconds: pos(took.elapsedMilliseconds)));
+        if (!playing) p.pause();
+      case 'seek':
+        p.seek(Duration(milliseconds: pos()));
+      case 'play':
+        p.seek(Duration(milliseconds: pos()));
+        p.play();
+      case 'pause':
+        p.pause();
     }
   }
 
@@ -374,7 +434,13 @@ class AppShellState extends State<AppShell> {
         ..findOnline = null
         ..onNewCards = null
         ..playSongs = null
-        ..onNewShared = null;
+        ..onNewShared = null
+        ..playerNow = null
+        ..obey = null
+        ..onListenNote = null;
+      widget.player.removeListener(_watchPlayer);
+      _watched?.removeListener(_playerChanged);
+      _watched = null;
     }
     if (widget.downloads != null) widget.router?.unregister('downloads');
     if (widget.settings?.sync != null) widget.router?.unregister('sync');

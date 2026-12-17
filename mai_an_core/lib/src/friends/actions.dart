@@ -1,3 +1,4 @@
+import 'listen.dart';
 import 'protocol.dart';
 import 'service.dart' show FriendUnreachable;
 import 'runtime.dart';
@@ -170,6 +171,18 @@ Future<Map<String, Object?>> friendAction(
       case 'shared/delete':
         rt.shares.delete('${body['key'] ?? ''}');
         rt.inboxChanged();
+      case 'player':
+        return rt.listen.report(PlayerNow.fromJson(body)).toJson();
+      case 'listen/join':
+        final who = body['friend'];
+        if (who is! String) throw const FriendActionRefused('Pick a friend');
+        await rt.listen.join(who);
+      case 'listen/leave':
+        await rt.listen.leave();
+      case 'listen/stop':
+        await rt.listen.stopLeading();
+      case 'listen/handover':
+        await rt.listen.handOver('${body['device'] ?? ''}');
       default:
         throw const FriendActionRefused('Unknown action', 404);
     }

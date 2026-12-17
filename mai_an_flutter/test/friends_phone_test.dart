@@ -137,6 +137,28 @@ void main() {
           f.act('share/get', {'playlist': 999999}),
           throwsA(isA<FriendActionRefused>()),
         );
+        // Now playing and listening along (F4): nothing to report to
+        // without friends; refusals in words.
+        expect(f.state['listen_on'], isFalse);
+        expect(f.state['now'], isEmpty);
+        expect((f.state['listen']! as Map)['following'], isNull);
+        var reported = 0;
+        f.playerNow = () {
+          reported++;
+          return (path: '', songUid: null, posMs: 0, playing: false);
+        };
+        await f.report();
+        expect(reported, 0, reason: 'listen_on is off');
+        await expectLater(
+          f.act('listen/join', {'friend': 'nobody'}),
+          throwsA(
+            isA<FriendActionRefused>().having(
+              (e) => e.message,
+              'message',
+              'Not a friend',
+            ),
+          ),
+        );
         // The same friend key after a restart.
         final again = make();
         await again.tick();

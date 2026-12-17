@@ -17,7 +17,7 @@ import 'package:mai_an_core/catalogue.dart'
         songIdForRef,
         storedLyrics;
 import 'package:mai_an_core/friends.dart'
-    show FriendActionRefused, friendAction;
+    show PlayerNow, FriendActionRefused, friendAction;
 import 'package:mai_an_core/song_graph.dart';
 import 'package:mai_an_core/provider_credentials.dart';
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
@@ -841,6 +841,7 @@ class UiServer {
   /// card's new state, or an error in the card's words.
   Future<void> _friends(HttpRequest req, String action) async {
     final host = server.friends;
+    if (action == 'player') return _friendPlayer(req);
     await host.tick();
     final rt = host.runtime;
     if (rt == null) {
@@ -895,6 +896,46 @@ class UiServer {
       return _bad(req, e.message, e.status);
     }
     return _ok(req, {...host.toJson(), ...extra});
+  }
+
+  /// The page player's report for listening along (F4), several times a
+  /// second at most: no tick, no state, just the order back. Songs go by
+  /// reference both ways (`song:<id>` or a path).
+  Future<void> _friendPlayer(HttpRequest req) async {
+    final rt = server.friends.runtime;
+    final body = await _body(req);
+    if (rt == null || server.role == DeviceRole.server) {
+      return _ok(req, {'order': null, 'every_ms': null});
+    }
+    final cat = rt.store.cells.catalogue;
+    final ref = body['ref'];
+    final sid = ref is String ? server.playback.songOf(ref) : null;
+    final uid = sid == null ? null : cat.song(sid)?['uid'] as String?;
+    final step = rt.listen.report(
+      PlayerNow(
+        songUid: uid,
+        posMs: (body['pos'] as num?)?.toInt() ?? 0,
+        playing: body['playing'] == true && uid != null,
+      ),
+    );
+    final o = step.order;
+    Map<String, Object?>? order;
+    if (o != null) {
+      final id = o.songUid == null
+          ? null
+          : cat.db.select('SELECT id FROM songs WHERE uid = ?', [
+              o.songUid,
+            ]).firstOrNull?['id'];
+      final t = rt.store.nowMs;
+      order = {
+        'op': o.kind.name,
+        if (id != null) 'ref': 'song:$id',
+        // Where it should be now, not when it was worked out.
+        'pos': o.posMs + (o.playing ? t - o.at : 0),
+        'playing': o.playing,
+      };
+    }
+    return _ok(req, {'order': order, 'every_ms': step.everyMs});
   }
 
   Future<Map<String, Object?>> _body(HttpRequest req) async {
