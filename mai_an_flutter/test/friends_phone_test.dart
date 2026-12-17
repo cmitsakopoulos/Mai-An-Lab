@@ -167,6 +167,55 @@ void main() {
       },
       skip: p2pTestSkip(),
     );
+
+    test(
+      'adding before this phone has the household key is a refusal',
+      () async {
+        // Another household shows a real invite.
+        final inviter = make();
+        await inviter.act('name', {'name': 'Ana'});
+        final link = (await inviter.act('invite'))['link'] as String;
+        await inviter.stop();
+
+        // A second phone, its own library, no household key yet.
+        final other = Directory.systemTemp.createTempSync('phone_friends_b');
+        final otherRepo = await LibraryRepository.open(
+          '${other.path}/library.db',
+          writable: true,
+        );
+        addTearDown(() async {
+          await otherRepo.close();
+          other.deleteSync(recursive: true);
+        });
+        final otherPrefs = <String, Object?>{};
+        final otherLogins = HouseholdLoginBridge(
+          repository: () => otherRepo,
+          settings: await ConfigController.load(
+            ConfigStore(other.path, template: () async => ''),
+          ),
+          pref: (k) => otherPrefs[k],
+          savePref: (k, v) async => otherPrefs[k] = v,
+        );
+        final f = PhoneFriends(
+          repository: () => otherRepo,
+          logins: otherLogins,
+          pref: (k) => otherPrefs[k],
+          savePref: (k, v) async => otherPrefs[k] = v,
+          lib: () => P2pLib.open([p2pTestLibrary]),
+        );
+        expect(await otherLogins.key(), isNull);
+        // Refused on the database isolate: it crosses as the page's words,
+        // not as a DbWorkerException, and no friend or key is made.
+        await expectLater(
+          f.act('add', {'link': link}),
+          throwsA(isA<FriendActionRefused>()),
+        );
+        expect(await otherLogins.key(), isNull);
+        expect(f.state['friends'] ?? const [], isEmpty);
+        await f.stop();
+      },
+      skip: p2pTestSkip(),
+    );
   });
 
   test('the QR code is drawn from maian_p2p\'s SVG', () async {
