@@ -76,6 +76,14 @@ class _FriendsGroupState extends State<FriendsGroup> {
   );
 
   Widget _build(BuildContext context, Map<String, Object?> s) {
+    if (s['starting'] == true) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(32),
+          child: Dim('Friends are starting…', size: 14),
+        ),
+      );
+    }
     if (s['available'] == false) {
       return const Center(
         child: Padding(

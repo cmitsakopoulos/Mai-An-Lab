@@ -106,8 +106,10 @@ class PhoneFriends extends ChangeNotifier {
     return _lib;
   }
 
-  /// What the Friends page shows (the Companion's `/api/friends`).
-  Map<String, Object?> state = const {'available': false};
+  /// What the Friends page shows (the Companion's `/api/friends`). Until
+  /// the first tick it is starting: "can't run" is only for a library that
+  /// would not load.
+  Map<String, Object?> state = const {'starting': true};
   Timer? _timer;
   String? _secret;
   Future<Map<String, Object?>>? _ticking;

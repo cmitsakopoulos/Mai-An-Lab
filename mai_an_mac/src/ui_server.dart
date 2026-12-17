@@ -849,7 +849,9 @@ class UiServer {
     if (rt == null) {
       return _bad(
         req,
-        "Friends can't run here: the link library is missing",
+        host.libraryMissing
+            ? "Friends can't run here: the link library is missing"
+            : 'Friends are still starting: try again in a moment',
         503,
       );
     }
@@ -2346,16 +2348,16 @@ class UiServer {
           server.builder
               .build(bumpNow: sb['bump'] is bool ? sb['bump'] as bool : null)
               .then((_) {
-            final b = server.builder;
-            if (b.phase == 'done') {
-              server.notify(
-                'Phone app built',
-                '${b.built} is offered to the phone',
-              );
-            } else if (b.phase == 'failed') {
-              server.notify('Build failed', b.error);
-            }
-          }),
+                final b = server.builder;
+                if (b.phase == 'done') {
+                  server.notify(
+                    'Phone app built',
+                    '${b.built} is offered to the phone',
+                  );
+                } else if (b.phase == 'failed') {
+                  server.notify('Build failed', b.error);
+                }
+              }),
         );
         return _ok(req, {'started': true});
       case '/api/build/cancel':

@@ -69,6 +69,11 @@ function draw() {
     fill('tgPane');
     return;
   }
+  if (info.starting) {
+    fill('tgSide', el('div', {class: 'small mute'}, 'Friends are starting…'));
+    fill('tgPane');
+    return;
+  }
   if (!info.name) {
     fill('tgSide', el('div', {class: 'small mute', style: 'padding-bottom:8px'}, 'Name your household for friends first.'),
       btn('Set up friends', () => go('settings/friends'), '', 'plus'), jarvisRow(), household());

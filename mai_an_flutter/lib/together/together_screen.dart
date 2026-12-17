@@ -74,7 +74,11 @@ class TogetherScreenState extends State<TogetherScreen> {
 
   Future<void> _loadChats() async {
     final f = this.f;
-    if (f == null || f.state['available'] == false) return;
+    if (f == null ||
+        f.state['available'] == false ||
+        f.state['starting'] == true) {
+      return;
+    }
     try {
       final r = await f.act('chats');
       final list = [
@@ -204,7 +208,8 @@ class TogetherScreenState extends State<TogetherScreen> {
 
   List<Widget> _sections(BuildContext context) {
     final s = f?.state ?? const <String, Object?>{'available': false};
-    final available = f != null && s['available'] != false;
+    final starting = f != null && s['starting'] == true;
+    final available = f != null && s['available'] != false && !starting;
     final named = s['name'] is String;
     final friends = [
       for (final x in (s['friends'] as List?) ?? const [])
@@ -219,7 +224,9 @@ class TogetherScreenState extends State<TogetherScreen> {
         .toList();
     final anyFriend = friends.any((x) => x['state'] == 'friend');
     return [
-      if (f != null && !available)
+      if (starting)
+        const _Note('Friends are starting…')
+      else if (f != null && !available)
         const _Note(
           "Friends can't run on this phone: its link library is missing.",
         )

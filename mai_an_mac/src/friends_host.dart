@@ -150,6 +150,9 @@ class FriendsHost {
     if (any) unawaited(tick());
   }
 
+  /// Tried, and the link library would not load: friends can't run here.
+  bool get libraryMissing => _libTried && _p2p == null;
+
   /// The loaded library, for QR codes.
   P2pLib? get p2p => _p2p;
 
@@ -176,6 +179,9 @@ class FriendsHost {
       if (made == null) return;
       rt = _rt = made;
       _rtRole = r;
+      // Pages that drew "starting" look again.
+      _rev++;
+      onChange?.call();
       rt.onCard = onCard;
       rt.onPreset = onPreset;
       rt.onShared = onShared;
@@ -260,7 +266,10 @@ class FriendsHost {
   /// What the Friends card shows.
   Map<String, Object?> toJson() => {
     ...?_rt?.toJson(),
-    if (_rt == null) 'available': false,
+    // Only a library that would not load is "can't run here"; before the
+    // catalogue opens (just after start) the runtime is still coming.
+    if (_rt == null && libraryMissing) 'available': false,
+    if (_rt == null && !libraryMissing) 'starting': true,
     // A Companion makes the household key when it names the household.
     if (_rt != null) 'can_sign': role() != DeviceRole.server,
     'rev': _rev,

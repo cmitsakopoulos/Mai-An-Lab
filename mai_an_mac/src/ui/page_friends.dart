@@ -656,6 +656,10 @@ function draw() {
     fill('friBody', el('div', {class: 'small mute', style: 'padding:6px 0'}, 'Friends can\'t run on this computer: its link library is missing.'));
     return;
   }
+  if (info.starting) {
+    fill('friBody', el('div', {class: 'small mute', style: 'padding:6px 0'}, 'Friends are starting…'));
+    return;
+  }
   if (!info.name || (renaming && info.can_sign)) {
     fill('friBody', info.can_sign ? nameForm()
       : el('div', {class: 'small mute', style: 'padding:6px 0'}, 'Name your household on a phone or Companion first. This computer then joins in.'));

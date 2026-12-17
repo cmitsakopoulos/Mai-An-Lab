@@ -171,6 +171,11 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Friends no longer claim the link library is missing at start-up**
+  (Companion and Android): before the catalogue opened, Together and the
+  Friends page said friends can't run here, and the Companion's page stayed
+  that way until reloaded. They now say friends are starting, and redraw
+  once they're up.
 - **Raise build number** now raises `kAppBuildNumber` in the app too, so
   the build the phone reports matches its APK.
 - **A phone that is asleep hears of a new build at once**: offering one
