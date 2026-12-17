@@ -214,6 +214,7 @@ class FriendMessageRecord {
     this.deliveredAt,
     this.read = false,
     this.tries = 0,
+    this.refused,
   });
 
   /// Its cell key.
@@ -230,7 +231,13 @@ class FriendMessageRecord {
   final bool read;
   final int tries;
 
+  /// Why the friend turned it down for good (it is no longer tried).
+  final String? refused;
+
   bool get delivered => deliveredAt != null;
+
+  /// Still to go: not delivered and not turned down.
+  bool get waiting => deliveredAt == null && refused == null;
 
   Map<String, Object?> toJson() => {
     'friend': friend,
@@ -242,6 +249,7 @@ class FriendMessageRecord {
     if (deliveredAt != null) 'delivered_at': deliveredAt,
     if (read) 'read': true,
     if (tries > 0) 'tries': tries,
+    'refused': ?refused,
   };
 
   static FriendMessageRecord? fromJson(String key, Map<String, Object?> m) {
@@ -261,6 +269,7 @@ class FriendMessageRecord {
       deliveredAt: (m['delivered_at'] as num?)?.toInt(),
       read: m['read'] == true,
       tries: (m['tries'] as num?)?.toInt() ?? 0,
+      refused: m['refused'] is String ? m['refused'] as String : null,
     );
   }
 }
@@ -556,7 +565,7 @@ class FriendStore {
     final pending = messages(
       friend: friend,
       outgoing: true,
-    ).where((m) => !m.delivered).length;
+    ).where((m) => m.waiting).length;
     if (pending >= kFriendOutboxCap) {
       throw StateError('Too many messages waiting for this friend');
     }
@@ -578,6 +587,13 @@ class FriendStore {
     FriendEntity.message,
     m.key,
     {...m.toJson(), 'delivered_at': nowMs},
+  );
+
+  /// The friend said no for good ([reason]): it stops being tried.
+  void markRefused(FriendMessageRecord m, String reason) => cells.write(
+    FriendEntity.message,
+    m.key,
+    {...m.toJson(), 'refused': reason},
   );
 
   void markTried(FriendMessageRecord m) => cells.write(

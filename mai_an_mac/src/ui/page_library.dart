@@ -19,6 +19,7 @@ import {confirmAction, confirmPrompt, hasOpenOverlay} from '/js/components.js';
 import {openSong} from '/js/song.js';
 import {addLocation} from '/js/library_files.js';
 import {renderPlaylists} from '/js/pages/playlists.js';
+import {sendToFriend} from '/js/friends.js';
 
 /// The Library with nothing in it: this computer's own folders first (a
 /// server may never see a phone), the phone second.
@@ -962,6 +963,7 @@ function rowMenu(b, i) {
     ...app.queueItems(paths, null),
     '-',
     many ? null : {label: 'Song details…', icon: 'info', run: () => openSong(t.p)},
+    many || !app.S?.friends?.can_send ? null : {label: 'Send to a friend…', icon: 'send', run: () => sendToFriend(t.p, what)},
     {
       label: 'Playlists',
       icon: 'addpl',

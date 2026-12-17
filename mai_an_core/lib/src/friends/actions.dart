@@ -87,6 +87,43 @@ Future<Map<String, Object?>> friendAction(
         await rt.rotate();
       case 'rotate/dismiss':
         rt.store.rotateSuggested = false;
+      case 'send':
+        final to = body['to'];
+        final uid = body['song_uid'];
+        if (uid is! String || uid.isEmpty) {
+          throw const FriendActionRefused('No song to send', 400);
+        }
+        final who = [
+          if (to is List)
+            for (final t in to)
+              if (t is String) t,
+          if (to is String) to,
+        ];
+        if (who.isEmpty) throw const FriendActionRefused('Pick a friend', 400);
+        final note = body['note'];
+        final start = body['start_ms'];
+        final now = await rt.sendSong(
+          who,
+          uid,
+          note: note is String ? note : null,
+          startMs: start is num ? start.toInt() : null,
+        );
+        return {'sent': now, 'held': who.toSet().length - now};
+      case 'inbox':
+        return {'inbox': rt.cards.inbox(), 'sent': rt.cards.sent()};
+      case 'inbox/read':
+        if (body['key'] case final String k) {
+          rt.cards.markRead(k);
+        } else {
+          rt.cards.markAllRead();
+        }
+        rt.inboxChanged();
+      case 'inbox/not_this':
+        rt.cards.notThis('${body['key'] ?? ''}');
+        rt.inboxChanged();
+      case 'inbox/delete':
+        rt.cards.delete('${body['key'] ?? ''}');
+        rt.inboxChanged();
       default:
         throw const FriendActionRefused('Unknown action', 404);
     }

@@ -7,6 +7,7 @@ import 'package:mai_an_core/friends.dart' show FriendActionRefused;
 import '../core/notify.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../sync/friends_phone.dart';
+import 'friend_cards_ui.dart';
 import '../sync/qr_scan_page.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
@@ -88,7 +89,8 @@ class _FriendsGroupState extends State<FriendsGroup> {
       );
     }
     final name = s['name'] as String?;
-    if (name == null || _renaming) return GroupBody(children: [_nameForm(name)]);
+    if (name == null || _renaming)
+      return GroupBody(children: [_nameForm(name)]);
     final all = _friends(s);
     final asks = all.where((x) => x['state'] == 'pendingIn').toList();
     final waiting = all.where((x) => x['state'] == 'pendingOut').toList();
@@ -98,6 +100,22 @@ class _FriendsGroupState extends State<FriendsGroup> {
         if (s['rotate_suggested'] == true) _rotateCard(),
         if (s['error'] case final String e)
           Dim("The friend link isn't running: $e", color: Tokens.amber),
+        if (friends.isNotEmpty)
+          SettingsSection(
+            header: 'Songs from friends',
+            children: [
+              SettingsTile.nav(
+                leading: const SettingsIcon(Icons.inbox_rounded),
+                title: 'Inbox',
+                subtitle: switch ((s['unread'] as num?)?.toInt() ?? 0) {
+                  0 => 'Songs friends sent, and the ones you sent',
+                  1 => '1 new song',
+                  final n => '$n new songs',
+                },
+                onTap: () => showFriendInbox(context, f),
+              ),
+            ],
+          ),
         SettingsSection(
           header: 'Friends',
           info:
@@ -266,7 +284,9 @@ class _FriendsGroupState extends State<FriendsGroup> {
   static String canSee(Map<String, Object?> x) {
     final g = (x['grants'] as Map?) ?? const {};
     return [
-      g['library'] == true ? 'your whole song list' : 'only playlists you share',
+      g['library'] == true
+          ? 'your whole song list'
+          : 'only playlists you share',
       if (g['now_playing'] == true) "what you're playing",
       if (g['listen_along'] == true) 'listening along',
       if (g['cards'] == false) 'no song cards',
@@ -606,7 +626,8 @@ class QrSvg extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = double.tryParse(
+    final size =
+        double.tryParse(
           RegExp(r'viewBox="0 0 (\d+)').firstMatch(svg)?.group(1) ?? '',
         ) ??
         0;

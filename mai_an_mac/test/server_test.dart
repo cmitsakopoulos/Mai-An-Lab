@@ -1601,6 +1601,25 @@ void main() {
       expect(rt.store.deviceUids, [rt.store.deviceUid]);
     });
 
+    test('song cards: inbox is empty, sending refuses in words', () async {
+      await srv.friends.tick();
+      if (!dylib.existsSync()) return;
+      var r = await fri('inbox', {});
+      expect(r.status, 200, reason: r.text);
+      expect(r.json['inbox'], isEmpty);
+      expect(r.json['sent'], isEmpty);
+      expect((await fri('')).json['unread'], 0);
+      // A reference the catalogue doesn't know.
+      r = await fri('send', {
+        'to': ['x'],
+        'ref': 'song:999999',
+      });
+      expect(r.status, 409);
+      expect(r.text, contains('no longer in the library'));
+      r = await fri('inbox/delete', {'key': 'nope'});
+      expect(r.status, lessThan(500), reason: r.text);
+    });
+
     test('friends\' keys are denied on the household tunnel', () async {
       await srv.friends.tick();
       final rt = srv.friends.runtime;

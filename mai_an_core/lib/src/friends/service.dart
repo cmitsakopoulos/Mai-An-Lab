@@ -445,7 +445,7 @@ class FriendService {
     final waiting =
         store
             .messages(outgoing: true)
-            .where((m) => !m.delivered && (only == null || m.friend == only))
+            .where((m) => m.waiting && (only == null || m.friend == only))
             .toList()
           ..sort((a, b) => a.at.compareTo(b.at));
     final byFriend = <String, List<FriendMessageRecord>>{};
@@ -458,7 +458,13 @@ class FriendService {
       final needsFriend = e.value.any((m) => m.type != FriendType.addAccept);
       if (needsFriend && !f.isFriend) continue;
       try {
-        if (needsFriend && f.caps.isEmpty) f = await hello(f);
+        // Ask again what they can do when a message needs more than they
+        // said (they may have updated).
+        final missing = e.value.any((m) {
+          final cap = FriendType.capFor(m.type);
+          return cap != null && !f!.caps.contains(cap);
+        });
+        if (needsFriend && (f.caps.isEmpty || missing)) f = await hello(f);
         for (final m in e.value) {
           final cap = FriendType.capFor(m.type);
           if (cap != null && !f.caps.contains(cap)) continue; // they can't
@@ -469,6 +475,9 @@ class FriendService {
           if (reply.type == FriendType.ok) {
             store.markDelivered(m);
             n++;
+          } else if (_final.contains(reply.body['reason'])) {
+            store.markRefused(m, '${reply.body['reason']}');
+            _log('', 'refused: ${reply.body['reason']}', friend: f.identity);
           } else {
             store.markTried(m);
             _log('', 'refused: ${reply.body['reason']}', friend: f.identity);
@@ -486,6 +495,9 @@ class FriendService {
     }
     return n;
   }
+
+  /// Refusals that won't change on a retry.
+  static const _final = {'not_allowed', 'bad_card', 'malformed', 'too_large'};
 
   /// Tells every friend about a new roster (best effort; a later hello
   /// carries it too).

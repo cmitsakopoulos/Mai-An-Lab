@@ -26,6 +26,7 @@ import 'library_dialogs.dart';
 import 'playlist_actions.dart';
 import 'selection.dart';
 import 'track_menu.dart';
+import '../settings/friend_cards_ui.dart' show cardFriends, sendToFriend;
 import 'track_query.dart';
 import 'track_row.dart';
 import '../ui/anchored_menu.dart';
@@ -760,6 +761,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
       kept: widget.sync?.keepHere.isKept(t.songUid) ?? false,
       keep: _keepAction(t),
       convert: _canConvert ? () => _convert([t]) : null,
+      sendToFriend: switch (widget.sync?.friends) {
+        final f? when cardFriends(f).isNotEmpty => () => sendToFriend(
+          context,
+          f,
+          path: t.path,
+          songUid: t.songUid,
+          what: '“${t.title}”',
+        ),
+        _ => null,
+      },
     );
   }
 

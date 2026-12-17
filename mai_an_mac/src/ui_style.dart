@@ -742,6 +742,7 @@ details.fold[open] .fold-body{animation:fold .22s cubic-bezier(.2,.8,.2,1)}
 .rel small{font-size:11.5px;color:var(--mute)}
 button.chip{cursor:pointer;color:inherit;font-family:inherit}
 button.chip:hover{border-color:var(--line2)}
+button.chip.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
 .item>input[type=checkbox]{flex:none;margin:0 2px 0 0}
 button.pill{border-radius:99px;padding:6px 10px 6px 13px;max-width:240px;font-weight:550;color:var(--mute)}
 button.pill:hover{color:var(--ink)}

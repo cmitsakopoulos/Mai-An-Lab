@@ -850,12 +850,22 @@ class UiServer {
         503,
       );
     }
+    final body = await _body(req);
+    // The pages name a song by its reference (a phone path or song:<id>).
+    if (action == 'send' && body['song_uid'] == null && body['ref'] is String) {
+      final sid = server.playback.songOf(body['ref']! as String);
+      final song = sid == null ? null : rt.store.cells.catalogue.song(sid);
+      body['song_uid'] = song?['uid'];
+      if (body['song_uid'] == null) {
+        return _bad(req, 'That song is no longer in the library', 409);
+      }
+    }
     final Map<String, Object?> extra;
     try {
       extra = await friendAction(
         rt,
         action,
-        await _body(req),
+        body,
         // A Companion that never had the household key makes it now.
         makeKey: () async {
           if (server.role != DeviceRole.server) {

@@ -35,6 +35,16 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   each friend sees, remove, and turn Hide our address on or off. The
   phone's friend key is sealed on the phone. Friends never wake the
   phone; it answers only while the app runs.
+- **Send a song to a friend (F2).** "Send to a friend…" in a song's menu
+  in the Library, and in Now playing (with where you are in the song), on
+  the phone and the Companion. Add a note if you like. The friend gets the
+  song's name and artist, never the music. Their inbox ("Songs from
+  friends" in Settings → Friends) plays it from their own library. If it
+  isn't there, "Find this" opens Search, and if the match is only a
+  guess, "Not this one" undoes it. A card sent while the friend is away
+  goes when any device in your household reaches them. The phone and the
+  Companion say when a new song arrives. Turn cards off for a friend in
+  what they can see.
 
 ### Security
 

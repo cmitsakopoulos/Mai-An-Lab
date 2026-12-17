@@ -9,6 +9,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../data/catalogue_sync.dart' show catalogueOf;
 import '../data/library_repository.dart';
+import '../data/library_sync_jobs.dart' show songUidAtJob;
 import 'friend_link.dart';
 import 'household_login_bridge.dart';
 import 'p2p_link.dart';
@@ -45,6 +46,20 @@ class PhoneFriends extends ChangeNotifier {
   final String? Function()? relay;
   final P2pLib? Function() _libOf;
 
+  /// Plays song [uid] (a friend's song card), from [startMs] when given;
+  /// set by the app shell, which has the player.
+  Future<void> Function(String uid, int? startMs)? playSong;
+
+  /// Opens Search on [query] ("Find this" on a card the library lacks).
+  void Function(String query)? findOnline;
+
+  /// Says when song cards arrive; the app shell sends it as a notice.
+  void Function(int fresh)? onNewCards;
+
+  /// The running app's friends, for screens built without the sync
+  /// manager (Now playing); set by the app shell.
+  static PhoneFriends? active;
+
   static const idPref = 'friend_id';
   static const secretPref = 'friend_secret';
 
@@ -74,9 +89,10 @@ class PhoneFriends extends ChangeNotifier {
   /// page's state with them. Calls in flight are shared.
   Future<void> tick() async {
     try {
-      await (_ticking ??= _call(null, const {}).whenComplete(
-        () => _ticking = null,
-      ));
+      await (_ticking ??= _call(
+        null,
+        const {},
+      ).whenComplete(() => _ticking = null));
     } catch (e) {
       debugPrint('friends: ${e.runtimeType}');
     }
@@ -163,13 +179,21 @@ class PhoneFriends extends ChangeNotifier {
       ..remove('status')
       ..remove('link')
       ..remove('svg')
-      ..remove('added');
+      ..remove('added')
+      ..remove('inbox')
+      ..remove('sent')
+      ..remove('held');
     _show(shown);
     return r;
   }
 
   void _show(Map<String, Object?> s) {
     if (jsonEncode(s) == jsonEncode(state)) return;
+    final was = (state['unread'] as num?)?.toInt();
+    final now = (s['unread'] as num?)?.toInt() ?? 0;
+    // Not on the first look: cards from before the app started are
+    // counted on the Friends page, not announced.
+    if (was != null && now > was) onNewCards?.call(now - was);
     state = s;
     notifyListeners();
   }
@@ -252,6 +276,7 @@ Future<Map<String, Object?>> _run(
       store: FriendStore(catalogueOf(db)),
       deviceKey: id,
       role: DeviceRole.phone,
+      caps: const [FriendCap.songCard],
       householdKey: () => made.key,
       relay: () => made.relay,
       log: (m) => debugPrint('friends: $m'),
@@ -289,13 +314,21 @@ Future<Map<String, Object?>> _run(
       await rt.tick();
       return shown();
   }
+  // The library names a song by its file's path; grey rows by their uid.
+  if (action == 'send' && args['song_uid'] == null) {
+    final path = args['path'];
+    final uid = path is String ? songUidAtJob(db, path) : null;
+    if (uid == null) {
+      return {
+        ...shown(),
+        'refused': 'That song is no longer in the library',
+        'status': 409,
+      };
+    }
+    args['song_uid'] = uid;
+  }
   try {
-    final extra = await friendAction(
-      rt,
-      action,
-      args,
-      qrSvg: w.lib.qrSvg,
-    );
+    final extra = await friendAction(rt, action, args, qrSvg: w.lib.qrSvg);
     await rt.tick();
     return {...shown(), ...extra};
   } on FriendActionRefused catch (e) {

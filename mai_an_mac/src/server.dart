@@ -1712,6 +1712,16 @@ class CompanionServer {
       _changed();
       unawaited(remote.refreshDeny());
     },
+    // The server keeps cards for the household but tells no one (5.1.1).
+    onCard: (from, card) {
+      if (role == DeviceRole.server) return;
+      _notify(
+        '$from sent you a song',
+        card.song.artist.isEmpty
+            ? card.song.title
+            : '${card.song.title} · ${card.song.artist}',
+      );
+    },
   );
   final int beaconUdpPort;
   final int? beaconAnnouncePort;
@@ -4816,7 +4826,11 @@ class CompanionServer {
       },
       'mcp': {'on': mcpKey.on, 'rev': mcp.usedRev},
       'page': {'on': pageHandler != null, 'rev': pageAccess.rev},
-      'friends': {'rev': friends.rev},
+      'friends': {
+        'rev': friends.rev,
+        'unread': friends.unread,
+        'can_send': friends.canSend,
+      },
       'household': {
         'rev': keys.rev + peers.rev,
         'busy': peers.all.any((p) => p.running),

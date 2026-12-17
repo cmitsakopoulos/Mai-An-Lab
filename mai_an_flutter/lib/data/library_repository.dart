@@ -418,6 +418,25 @@ class LibraryRepository {
 
   Future<List<Track>> allTracks() => _db.run(_selectAllTracks);
 
+  /// Song [uid] as a Library row: this phone's file of it, else a grey row,
+  /// else null (a friend's song card names it; PLAN_FRIENDS F2).
+  Future<Track?> trackOfSong(String uid) => _db.run((db) {
+    final r = db.select(
+      '''
+      SELECT t.id, t.path, t.title, t.duration, t.format, t.track_num,
+             t.added_date, t.album_id, al.artist_id, t.bitrate,
+             ar.name AS artist, al.title AS album
+      FROM files f JOIN songs s ON s.id = f.song_id
+      JOIN tracks t ON t.path = f.path
+      JOIN albums al ON t.album_id = al.id
+      JOIN artists ar ON al.artist_id = ar.id
+      WHERE s.uid = ? AND f.location_id = ? LIMIT 1
+    ''',
+      [uid, phoneLocation(db)],
+    );
+    return r.isEmpty ? greyTrackJob(db, uid) : trackFromRow(r.first);
+  });
+
   /// The songs this phone has no file of and another device holds (4.5),
   /// as grey rows (`Track.onPhone` false). See grey_songs.dart.
   Future<List<Track>> greyTracks() => _db.run(greyTracksJob);

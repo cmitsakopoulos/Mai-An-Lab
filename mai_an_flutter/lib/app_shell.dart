@@ -15,6 +15,9 @@ import 'downloads/downloads_page.dart';
 import 'downloads/download_queue.dart';
 import 'library/browse_controller.dart';
 import 'library/library_controller.dart';
+import 'library/grey_actions.dart' show streamGrey;
+import 'stream/stream_path.dart' show streamedSong;
+import 'sync/friends_phone.dart' show PhoneFriends;
 import 'library/library_screen.dart';
 import 'library/selection.dart';
 import 'onboarding/onboarding.dart';
@@ -168,8 +171,66 @@ class AppShellState extends State<AppShell> {
         if (mounted) unawaited(showSoulseekSheet(context, s));
       });
     }
+    if (widget.settings?.sync?.friends case final f?) {
+      widget.router?.register('friends', (_) => _openFriends());
+      PhoneFriends.active = f;
+      f
+        ..playSong = _playFriendSong
+        ..findOnline = (q) {
+          Navigator.of(context).popUntil((r) => r.isFirst);
+          _searchFor(q);
+        }
+        ..onNewCards = (n) => notify(
+          'Songs from friends',
+          n == 1 ? 'A friend sent you a song' : '$n songs from friends',
+          navigateTo: 'friends',
+        );
+    }
     if (widget.onboarding case final flow?) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _onboard(flow));
+    }
+  }
+
+  /// A song-card notice opens Settings → Friends.
+  void _openFriends() {
+    final deps = widget.settings;
+    if (deps == null) return;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (mounted) openSettings(context, deps, initial: SettingsPage.friends);
+      })
+      ..ensureVisualUpdate();
+  }
+
+  /// Plays a friend's song card (PLAN_FRIENDS F2): this phone's file, else
+  /// streamed from the household like any grey row; then to where they said.
+  Future<void> _playFriendSong(String uid, int? startMs) async {
+    final f = widget.settings?.sync?.friends;
+    final p = widget.player.value;
+    final t = await f?.repository()?.trackOfSong(uid);
+    if (t == null || p == null) {
+      notify(
+        'Friends',
+        'That song is no longer in the library',
+        kind: NoticeKind.problem,
+      );
+      return;
+    }
+    if (t.path.isEmpty) {
+      await streamGrey(
+        widget.settings?.sync,
+        p,
+        t,
+        say: (m) => notifyText('Friends', m),
+      );
+    } else {
+      await p.playTrack(t, context: [t]);
+    }
+    if (startMs != null && startMs > 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      if (streamedSong(p.currentPath) == uid || p.currentPath == t.path) {
+        p.seek(Duration(milliseconds: startMs));
+      }
     }
   }
 
@@ -258,9 +319,7 @@ class AppShellState extends State<AppShell> {
             : (query, source) {
                 final sc = widget.searchController!;
                 switchTab(AppTab.search);
-                unawaited(
-                  sc.setSource(source).then((_) => sc.search(query)),
-                );
+                unawaited(sc.setSource(source).then((_) => sc.search(query)));
               },
       ),
     );
@@ -280,6 +339,14 @@ class AppShellState extends State<AppShell> {
     _dockHeight.dispose();
     widget.router?.unregister('library');
     widget.router?.unregister('soulseek');
+    if (widget.settings?.sync?.friends case final f?) {
+      widget.router?.unregister('friends');
+      if (PhoneFriends.active == f) PhoneFriends.active = null;
+      f
+        ..playSong = null
+        ..findOnline = null
+        ..onNewCards = null;
+    }
     if (widget.downloads != null) widget.router?.unregister('downloads');
     if (widget.settings?.sync != null) widget.router?.unregister('sync');
     if (widget.settings?.workbench != null) {
@@ -375,7 +442,12 @@ class AppShellState extends State<AppShell> {
       if (t.artist.trim().isNotEmpty && t.artist.trim() != 'Unknown')
         t.artist.trim(),
     ];
-    final query = parts.join(' ').trim();
+    _searchFor(parts.join(' '));
+  }
+
+  /// Opens Search on [query].
+  void _searchFor(String query) {
+    query = query.trim();
     if (query.isEmpty) return;
     switchTab(AppTab.search);
     final sc = widget.searchController;
@@ -526,7 +598,8 @@ class AppShellState extends State<AppShell> {
                                 widget.searchController?.soulseek == null
                                 ? null
                                 : () {
-                                    final s = widget.searchController!.soulseek!;
+                                    final s =
+                                        widget.searchController!.soulseek!;
                                     final q = widget.downloads;
                                     unawaited(
                                       showSoulseekSheet(

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import '../../household_logins.dart' show HouseholdKey;
 import '../roles.dart';
+import 'cards.dart';
 import 'protocol.dart';
 import 'service.dart';
 import 'store.dart';
@@ -52,6 +53,8 @@ class FriendsRuntime {
   }) {
     service = FriendService(store, transport: _Forward(this), caps: caps);
     service.onChange = _changed;
+    cards = FriendCards(store);
+    service.on(FriendType.songCard, _takeCard);
   }
 
   final FriendStore store;
@@ -75,6 +78,10 @@ class FriendsRuntime {
   final void Function(String)? log;
 
   late final FriendService service;
+  late final FriendCards cards;
+
+  /// A friend sent a song (for a notification): their name and the card.
+  void Function(String from, SongCard card)? onCard;
 
   /// Fires after anything the Friends pages show changed.
   final _changes = StreamController<void>.broadcast();
@@ -100,6 +107,9 @@ class FriendsRuntime {
   /// Whether this device can sign rosters and add friends: it has the
   /// household key and isn't the server.
   bool get canSign => role != DeviceRole.server && householdKey() != null;
+
+  /// The inbox changed here (read, deleted): pages show the new count.
+  void inboxChanged() => _changed();
 
   void _changed() {
     if (!_changes.isClosed) _changes.add(null);
@@ -237,6 +247,41 @@ class FriendsRuntime {
     for (final d in store.devices) d.key,
   };
 
+  // ── Song cards (F2) ──
+
+  Future<FriendMessage> _takeCard(FriendRecord f, FriendMessage m) async {
+    if (!f.grants.cards) throw const FriendProtocolError('not_allowed');
+    if (m.id.isEmpty) throw const FriendProtocolError('malformed');
+    final card = SongCard.fromJson(m.body);
+    if (card == null) throw const FriendProtocolError('bad_card');
+    if (cards.receive(f, m.id, card)) {
+      _changed();
+      try {
+        onCard?.call(f.name, card);
+      } catch (_) {}
+    }
+    return FriendMessage.ok();
+  }
+
+  /// Sends [songUid] to each of [friends], now when they're reachable,
+  /// otherwise held: any device of the household tries again (section 5).
+  /// Returns how many went now.
+  Future<int> sendSong(
+    List<String> friends,
+    String songUid, {
+    String? note,
+    int? startMs,
+  }) async {
+    final queued = cards.queue(friends, songUid, note: note, startMs: startMs);
+    await tick(deliverNow: true);
+    _changed();
+    final keys = {for (final m in queued) m.key};
+    return store
+        .messages(outgoing: true)
+        .where((m) => keys.contains(m.key) && m.delivered)
+        .length;
+  }
+
   // ── Actions for the Friends pages ──
 
   /// Adding friends and rotating happen on a phone or Companion: the
@@ -367,6 +412,7 @@ class FriendsRuntime {
       'relay_only': store.relayOnly,
       'rotate_suggested': store.rotateSuggested,
       'inviting': service.addWindowOpen,
+      'unread': cards.unread,
       'friends': [
         for (final f in store.friends..sort(_byName))
           {
@@ -379,9 +425,12 @@ class FriendsRuntime {
             'added_at': f.addedAt,
             'last_seen': f.lastSeen,
             'caps': f.caps,
+            'cards':
+                f.isFriend &&
+                (f.caps.isEmpty || f.caps.contains(FriendCap.songCard)),
             'waiting': store
                 .messages(outgoing: true)
-                .where((m) => m.friend == f.identity && !m.delivered)
+                .where((m) => m.friend == f.identity && m.waiting)
                 .length,
           },
       ],

@@ -5,6 +5,9 @@ import 'package:flutter/services.dart';
 
 import '../../library/library_controller.dart';
 import '../../library/playlist_actions.dart';
+import '../../settings/friend_cards_ui.dart' show cardFriends, sendToFriend;
+import '../../stream/stream_path.dart' show streamedSong;
+import '../../sync/friends_phone.dart' show PhoneFriends;
 import 'package:mai_an_core/catalogue.dart' show CopyChoice;
 
 import '../../ui/app_switch.dart';
@@ -168,6 +171,24 @@ class _NowPlayingState extends State<NowPlaying> {
                                         color: Tokens.dim,
                                         tooltip: 'Add to playlist',
                                         onPressed: () => pl.addPlaying(context),
+                                      ),
+                                    if (PhoneFriends.active case final f?
+                                        when p.currentPath.isNotEmpty &&
+                                            cardFriends(f).isNotEmpty)
+                                      IconButton(
+                                        icon: const Icon(Icons.send_rounded),
+                                        color: Tokens.dim,
+                                        tooltip: 'Send to a friend',
+                                        onPressed: () => sendToFriend(
+                                          context,
+                                          f,
+                                          path: p.currentPath,
+                                          songUid: streamedSong(p.currentPath),
+                                          what:
+                                              '“${p.queue.current?.title ?? 'This song'}”',
+                                          startMs:
+                                              p.position.value.inMilliseconds,
+                                        ),
                                       ),
                                     _QueuePill(
                                       onTap: () => QueueSheet.open(context, p),

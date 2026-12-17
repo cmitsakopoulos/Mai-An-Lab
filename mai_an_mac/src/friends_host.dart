@@ -21,6 +21,7 @@ class FriendsHost {
     this.relay,
     this.log,
     this.onChange,
+    this.onCard,
   });
 
   final Settings settings;
@@ -34,6 +35,9 @@ class FriendsHost {
   /// Something the Friends card shows changed, or the tunnel's deny list.
   final void Function()? onChange;
 
+  /// A friend sent a song.
+  final void Function(String from, SongCard card)? onCard;
+
   FriendsRuntime? _rt;
   DeviceRole? _rtRole;
   StreamSubscription<void>? _sub;
@@ -46,6 +50,12 @@ class FriendsHost {
   int get rev => _rev;
 
   FriendsRuntime? get runtime => _rt;
+
+  /// Song cards not opened yet.
+  int get unread => _rt?.cards.unread ?? 0;
+
+  /// Whether there is a friend to send a song to.
+  bool get canSend => _rt?.store.friends.any((f) => f.isFriend) ?? false;
 
   /// Takes household device [uid] off the friend roster: it was unpaired
   /// here. The next tick signs a roster without it and suggests a new key.
@@ -92,6 +102,7 @@ class FriendsHost {
       if (made == null) return;
       rt = _rt = made;
       _rtRole = r;
+      rt.onCard = onCard;
       _sub = rt.changes.listen((_) {
         _rev++;
         onChange?.call();
@@ -121,6 +132,7 @@ class FriendsHost {
       householdKey: householdKey,
       relay: relay,
       log: log,
+      caps: const [FriendCap.songCard],
       start: lib == null
           ? null
           : ({required allow, required open, required relayOnly}) async {

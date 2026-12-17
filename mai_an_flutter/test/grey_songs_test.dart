@@ -144,6 +144,22 @@ void main() {
     expect(mine, hasLength(2));
   });
 
+  test('a friend\'s song card finds the song as a Library row', () async {
+    final here = await repo.songUidAt('/m/here.flac');
+    expect(here, isNotNull);
+    final mine = await repo.trackOfSong(here!);
+    expect(mine?.path, '/m/here.flac');
+    expect(mine?.title, 'Here');
+
+    await song('u-away', 'Away');
+    final away = await repo.trackOfSong('u-away');
+    expect(away?.path, isEmpty);
+    expect(away?.songUid, 'u-away');
+    expect(away?.title, 'Away');
+
+    expect(await repo.trackOfSong('u-nope'), isNull);
+  });
+
   test('the copies elsewhere of a phone file, and Delete from library', () async {
     await repo.debugExecute([
       (

@@ -98,6 +98,22 @@ void main() {
           f.act('add', {'link': 'maian://friend?nonsense'}),
           throwsA(isA<FriendActionRefused>()),
         );
+        // Song cards (F2): a path the library doesn't hold is refused.
+        await expectLater(
+          f.act('send', {
+            'path': '/nope.flac',
+            'to': ['x'],
+          }),
+          throwsA(
+            isA<FriendActionRefused>().having(
+              (e) => e.message,
+              'message',
+              contains('no longer in the library'),
+            ),
+          ),
+        );
+        expect((await f.act('inbox'))['inbox'], isEmpty);
+        expect(f.state.containsKey('inbox'), isFalse);
         // The same friend key after a restart.
         final again = make();
         await again.tick();

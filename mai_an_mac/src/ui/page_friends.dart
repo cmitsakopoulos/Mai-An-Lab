@@ -3,8 +3,9 @@
 /// a link, requests to accept, and each friend with what they may see.
 /// The phone's Friends page shows the same.
 const uiFriendsJs = r'''
-import {el, fill, badge, btn, post, get, notify, agoMs, copyText, fieldError} from '/js/core.js';
+import {el, fill, badge, btn, post, get, notify, agoMs, copyText, fieldError, clock} from '/js/core.js';
 import {confirmPrompt, openSheet} from '/js/components.js';
+import {app} from '/js/state.js';
 
 let rev = null, info = null, loading = false, invite = null, adding = false, busy = false, renaming = false;
 
@@ -179,12 +180,118 @@ function rotateBanner() {
       btn('Not now', () => act('rotate/dismiss'), 'ghost')));
 }
 
+// ── Song cards (F2) ──
+
+/// Send to a friend…: the song behind [ref] (a phone path or song:<id>),
+/// with a note and, from Now playing, where to start.
+export async function sendToFriend(ref, what, startMs) {
+  let now;
+  try { now = await get('/api/friends'); } catch (_) { notify('Friends aren\'t ready yet', {kind: 'problem'}); return; }
+  const fs = (now.friends || []).filter(f => f.state === 'friend' && f.cards !== false);
+  if (!fs.length) { notify('Add a friend first: Settings → Friends', {kind: 'problem'}); return; }
+  const picks = fs.map(f => {
+    const on = el('input', {type: 'checkbox'});
+    if (fs.length === 1) on.checked = true;
+    return [f, on, el('label', {class: 'opt', style: 'cursor:pointer'},
+      el('div', {}, el('div', {class: 't'}, f.name), el('div', {class: 'x'}, f.last_seen ? 'in touch ' + agoMs(f.last_seen) : 'not in touch yet')),
+      el('span', {class: 'switch'}, on, el('span', {})))];
+  });
+  const note = el('textarea', {rows: '3', maxlength: '500', placeholder: 'A note (optional)', 'aria-label': 'Note', style: 'width:100%;resize:vertical'});
+  const from = el('input', {type: 'checkbox'});
+  from.checked = startMs > 5000;
+  const sheet = openSheet({
+    title: 'Send to a friend',
+    subtitle: what,
+    body: el('div', {},
+      ...picks.map(p => p[2]),
+      el('div', {style: 'padding-top:10px'}, note),
+      startMs > 5000 ? el('label', {class: 'row', style: 'gap:8px;padding-top:8px;cursor:pointer'}, from, el('span', {class: 'small'}, 'Start from ' + clock(startMs))) : null,
+      el('div', {class: 'tiny mute', style: 'padding-top:10px'}, 'They get the song\'s name and artist, and play it from their own library or find it themselves. The music itself never leaves your household.')),
+    actions: [
+      btn('Cancel', () => sheet.close(), 'ghost'),
+      btn('Send', async () => {
+        const to = picks.filter(p => p[1].checked).map(p => p[0].identity);
+        if (!to.length) { notify('Pick a friend', {kind: 'problem'}); return; }
+        const r = await post('/api/friends/send', {to, ref, note: note.value, start_ms: from.checked ? Math.round(startMs) : null});
+        if (!r._ok) return;
+        sheet.close();
+        if (r.held) notify(r.sent ? 'Sent. It goes to the others when they\'re online.' : 'It goes when they\'re online.');
+        else notify('Sent');
+      }, '', 'send'),
+    ],
+  });
+}
+
+function cardRow(c, sheet) {
+  const m = c.match || {}, song = c.song || {};
+  const where = m.where || 'none';
+  const ref = m.song ? 'song:' + m.song : null;
+  const play = () => {
+    if (!ref) return;
+    post('/api/friends/inbox/read', {key: c.key});
+    app.playPaths([ref], 0, '“' + song.title + '”');
+    if (c.start_ms) setTimeout(() => post('/api/now/cmd', {op: 'seek', ms: c.start_ms}), 700);
+    sheet.close();
+  };
+  const find = () => {
+    post('/api/friends/inbox/read', {key: c.key});
+    sheet.close();
+    app.searchOnline([song.artist, song.title].filter(Boolean).join(' '), 'qobuz');
+  };
+  const tag = where === 'none' ? badge('Not in your library', 'dev')
+    : m.confidence === 'probable' ? badge('Probably', 'warn') : null;
+  return el('div', {class: 'row', style: 'gap:10px;padding:8px 0;border-bottom:1px solid var(--line)' + (where === 'none' ? ';opacity:.75' : '')},
+    el('div', {class: 'grow'},
+      el('div', {style: c.read ? '' : 'font-weight:600'}, song.title, song.artist ? ' · ' + song.artist : '', ' ', tag),
+      el('div', {class: 'tiny mute'}, 'From ' + c.from + ' · ' + agoMs(c.at) + (c.start_ms ? ' · from ' + clock(c.start_ms) : '')),
+      c.note ? el('div', {class: 'small', style: 'padding-top:4px;white-space:pre-wrap'}, '“' + c.note + '”') : null),
+    ref ? btn('Play', play, '', 'play') : btn('Find this', find, 'ghost', 'search'),
+    m.confidence === 'probable' ? btn('Not this one', async () => { await post('/api/friends/inbox/not_this', {key: c.key}); refresh(); }, 'ghost') : null,
+    btn('', async () => { await post('/api/friends/inbox/delete', {key: c.key}); refresh(); }, 'icon', 'x'));
+  function refresh() { sheet.reload(); }
+}
+
+function sentRow(c) {
+  const st = c.state === 'delivered' ? badge('Delivered', 'ok')
+    : c.state === 'refused' ? badge('Not accepted', 'bad') : badge('Waiting', 'warn');
+  return el('div', {class: 'row', style: 'gap:10px;padding:8px 0;border-bottom:1px solid var(--line)'},
+    el('div', {class: 'grow'},
+      el('div', {}, c.title, c.artist ? ' · ' + c.artist : ''),
+      el('div', {class: 'tiny mute'}, 'To ' + c.to + ' · ' + agoMs(c.at) + (c.state === 'refused' ? ' · they don\'t take song cards' : c.state === 'waiting' ? ' · goes when they\'re online' : ''))),
+    st);
+}
+
+/// Songs from friends: the inbox, and what this household sent.
+export async function openInbox() {
+  let tab = 'in';
+  const sheet = openSheet({title: 'Songs from friends', subtitle: 'Each plays from your own library. Not there? Find it in Search.', body: el('div', {class: 'small mute'}, 'Loading…'), width: '640px'});
+  sheet.reload = async () => {
+    let r;
+    try { r = await post('/api/friends/inbox', {}); } catch (_) { return; }
+    if (!r._ok) return;
+    const inbox = r.inbox || [], sent = r.sent || [];
+    const tabs = el('div', {class: 'row', style: 'gap:6px;padding-bottom:8px'},
+      btn('Received' + (inbox.length ? ' (' + inbox.length + ')' : ''), () => { tab = 'in'; sheet.reload(); }, tab === 'in' ? 'chip on' : 'chip'),
+      btn('Sent' + (sent.length ? ' (' + sent.length + ')' : ''), () => { tab = 'out'; sheet.reload(); }, tab === 'out' ? 'chip on' : 'chip'));
+    const list = tab === 'in'
+      ? (inbox.length ? inbox.map(c => cardRow(c, sheet)) : [el('div', {class: 'small mute', style: 'padding:10px 0'}, 'Nothing yet. When a friend sends you a song, it shows here.')])
+      : (sent.length ? sent.map(sentRow) : [el('div', {class: 'small mute', style: 'padding:10px 0'}, 'Send a song from its menu in the Library: Send to a friend.')]);
+    sheet.setBody([tabs, ...list]);
+    sheet.setActions([
+      tab === 'in' && inbox.some(c => !c.read) ? btn('Mark all read', async () => { await post('/api/friends/inbox/read', {}); sheet.reload(); }, 'ghost') : null,
+      btn('Done', () => sheet.close()),
+    ]);
+  };
+  sheet.reload();
+}
+
 function draw() {
   if (!info) return;
   const fs = info.friends || [];
   const friends = fs.filter(f => f.state === 'friend');
   const asks = fs.filter(f => f.state === 'pendingIn');
   fill('friRight', asks.length ? badge(asks.length === 1 ? '1 request' : asks.length + ' requests', 'warn')
+    : info.unread ? badge(info.unread === 1 ? '1 new song' : info.unread + ' new songs', 'acc')
     : friends.length ? badge(friends.length === 1 ? '1 friend' : friends.length + ' friends', 'ok') : null);
   if (info.available === false) {
     fill('friBody', el('div', {class: 'small mute', style: 'padding:6px 0'}, 'Friends can\'t run on this computer: its link library is missing.'));
@@ -201,6 +308,9 @@ function draw() {
     info.rotate_suggested && info.can_sign ? rotateBanner() : null,
     el('div', {class: 'tiny mute', style: 'padding:4px 0 8px'}, 'Friends see you as “' + info.name + '”. ', info.can_sign ? btn('Change', () => { renaming = true; draw(); }, 'ghost') : null),
     info.error ? el('div', {class: 'small', style: 'padding:4px 0;color:var(--warn)'}, 'The friend link isn\'t running: ' + info.error) : null,
+    friends.length ? el('div', {class: 'row', style: 'gap:8px;padding:6px 0 8px'},
+      el('div', {class: 'grow small'}, 'Songs from friends', info.unread ? ' ' : '', info.unread ? badge(info.unread + ' new', 'acc') : null),
+      btn('Open', () => openInbox(), 'ghost')) : null,
     rows.length ? rows.map(friendRow) : el('div', {class: 'small mute', style: 'padding:6px 0'}, 'No friends yet. Friends see song names and what you choose to share. Music never leaves your household.'),
     invite ? inviteBox() : adding ? addForm()
       : info.can_sign ? el('div', {class: 'row', style: 'gap:8px;padding:8px 0'},
