@@ -51,7 +51,7 @@ const kSettingEntries = [
     page: SettingsPage.companion,
     title: 'Companion & Sync',
     subtitle: 'Wireless feature offload and device transfers',
-    category: 'LIBRARY & SYNC',
+    category: 'PEOPLE & DEVICES',
     icon: Icons.sync_rounded,
     keywords: [
       'companion', 'sync', 'offload', 'dsp', 'mac', 'android', 'wireless', //
@@ -62,7 +62,7 @@ const kSettingEntries = [
     page: SettingsPage.friends,
     title: 'Friends',
     subtitle: 'Other households you share song names with',
-    category: 'LIBRARY & SYNC',
+    category: 'PEOPLE & DEVICES',
     icon: Icons.people_alt_rounded,
     keywords: [
       'friends', 'friend', 'invite', 'share', 'sharing', 'household', //
@@ -73,7 +73,7 @@ const kSettingEntries = [
     page: SettingsPage.party,
     title: 'Party',
     subtitle: 'Guests on your Wi-Fi add songs to the queue',
-    category: 'LIBRARY & SYNC',
+    category: 'PEOPLE & DEVICES',
     icon: Icons.celebration_rounded,
     keywords: [
       'party',
@@ -90,7 +90,7 @@ const kSettingEntries = [
     page: SettingsPage.storage,
     title: 'Storage & Paths',
     subtitle: 'Library and download locations',
-    category: 'LIBRARY & SYNC',
+    category: 'LIBRARY',
     icon: Icons.storage_rounded,
     keywords: [
       'download', 'path', 'folder', 'directory', 'streamrip', 'location', //
@@ -102,7 +102,7 @@ const kSettingEntries = [
     page: SettingsPage.account,
     title: 'Authentication',
     subtitle: 'Qobuz & Deezer credentials',
-    category: 'SERVICES & AI',
+    category: 'ACCOUNTS',
     icon: Icons.lock_person_rounded,
     keywords: [
       'qobuz', 'deezer', 'arl', 'token', 'login', 'auth', 'credentials', //
@@ -114,7 +114,7 @@ const kSettingEntries = [
     page: SettingsPage.assistant,
     title: 'AI Assistant (Jarvis)',
     subtitle: 'Google Gemini API key, providers & LLM settings',
-    category: 'SERVICES & AI',
+    category: 'ACCOUNTS',
     icon: Icons.smart_toy_rounded,
     keywords: [
       'gemini', 'ollama', 'api key', 'llm', 'jarvis', 'ai', 'assistant', //
@@ -128,7 +128,7 @@ const kSettingEntries = [
     page: SettingsPage.appearance,
     title: 'Appearance',
     subtitle: 'Glass opacity, accent colors and UI behavior',
-    category: 'LOOK & FEEL',
+    category: 'APP',
     icon: Icons.palette_rounded,
     keywords: [
       'accent', 'color', 'theme', 'dark', 'light', 'visual', 'ui', //
@@ -142,7 +142,7 @@ const kSettingEntries = [
     page: SettingsPage.audio,
     title: 'Audio & DSP',
     subtitle: 'Equalizer, presets & dynamism enhancement',
-    category: 'LOOK & FEEL',
+    category: 'LISTENING',
     icon: Icons.graphic_eq_rounded,
     keywords: [
       'eq', 'equalizer', 'bands', 'gain', 'dynamism', 'preset', 'acoustic', //
@@ -155,7 +155,7 @@ const kSettingEntries = [
     page: SettingsPage.haptics,
     title: 'Haptic Feedback',
     subtitle: 'Vibration settings and intensity controls',
-    category: 'LOOK & FEEL',
+    category: 'LISTENING',
     icon: Icons.vibration_rounded,
     keywords: [
       'vibration', 'haptic', 'intensity', 'feedback', 'touch', 'tactile', //
@@ -166,7 +166,7 @@ const kSettingEntries = [
     page: SettingsPage.metadata,
     title: 'Metadata',
     subtitle: 'Fix artist tags that power Auto-Play recommendations',
-    category: 'LIBRARY & SYNC',
+    category: 'LIBRARY',
     icon: Icons.label_important_rounded,
     keywords: [
       'metadata', 'artist', 'tags', 'workbench', 'wizard', 'enrichment', //
@@ -178,7 +178,7 @@ const kSettingEntries = [
     page: SettingsPage.permissions,
     title: 'Permissions',
     subtitle: 'Notifications, audio, and file access',
-    category: 'SYSTEM',
+    category: 'APP',
     icon: Icons.shield_outlined,
     keywords: [
       'permissions', 'audio', 'mic', 'microphone', 'record', //
@@ -190,7 +190,7 @@ const kSettingEntries = [
     page: SettingsPage.database,
     title: 'Database Management',
     subtitle: 'Wipe database, compute DSP & PCA',
-    category: 'SYSTEM',
+    category: 'LIBRARY',
     icon: Icons.dns_rounded,
     keywords: [
       'database', 'db', 'wipe', 'reset', 'pca', 'dsp computation', //
@@ -202,7 +202,7 @@ const kSettingEntries = [
     page: SettingsPage.advanced,
     title: 'Advanced',
     subtitle: 'Edit TOML config and data maintenance',
-    category: 'SYSTEM',
+    category: 'APP',
     icon: Icons.terminal_rounded,
     keywords: [
       'toml', 'config', 'advanced', 'raw', 'editor', 'maintenance', //
@@ -215,7 +215,7 @@ const kSettingEntries = [
     page: SettingsPage.updates,
     title: 'Updates',
     subtitle: 'New versions from GitHub and the Soulseek engine',
-    category: 'SYSTEM',
+    category: 'APP',
     icon: Icons.system_update_rounded,
     keywords: [
       'update', 'updates', 'upgrade', 'new version', 'github', 'release', //
@@ -226,7 +226,7 @@ const kSettingEntries = [
     page: SettingsPage.about,
     title: 'About',
     subtitle: 'App version and developer info',
-    category: 'SYSTEM',
+    category: 'APP',
     icon: Icons.info_outline_rounded,
     keywords: [
       'about', 'version', 'developer', 'info', 'github', 'release', //

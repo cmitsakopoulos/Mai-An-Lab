@@ -216,7 +216,7 @@ void main() {
       await tester.pump();
       expect(find.text('SEARCH RESULTS (2)'), findsOneWidget);
       expect(
-        find.text('[SYSTEM] Wipe database, compute DSP & PCA'),
+        find.text('[LIBRARY] Wipe database, compute DSP & PCA'),
         findsOneWidget,
       );
       await tester.enterText(find.byType(TextField), 'xyzzy');

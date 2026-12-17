@@ -356,11 +356,7 @@
   {
    "query": "sync",
    "titles": [
-    "Companion & Sync",
-    "Friends",
-    "Party",
-    "Storage & Paths",
-    "Metadata"
+    "Companion & Sync"
    ]
   },
   {
@@ -423,47 +419,41 @@
    "titles": []
   },
   {
-   "query": "library & sync",
+   "query": "people & devices",
    "titles": [
     "Companion & Sync",
     "Friends",
-    "Party",
-    "Storage & Paths",
-    "Metadata"
+    "Party"
    ]
   },
   {
-   "query": "look & feel",
+   "query": "listening",
    "titles": [
-    "Appearance",
     "Audio & DSP",
     "Haptic Feedback"
    ]
   },
   {
-   "query": "services",
+   "query": "accounts",
    "titles": [
     "Authentication",
     "AI Assistant (Jarvis)"
    ]
   },
   {
-   "query": "system",
+   "query": "library",
    "titles": [
-    "AI Assistant (Jarvis)",
-    "Permissions",
-    "Database Management",
-    "Advanced",
-    "Updates",
-    "About"
+    "Storage & Paths",
+    "Metadata",
+    "Database Management"
    ]
   },
   {
-   "query": "SYSTEM",
+   "query": "APP",
    "titles": [
-    "AI Assistant (Jarvis)",
+    "Authentication",
+    "Appearance",
     "Permissions",
-    "Database Management",
     "Advanced",
     "Updates",
     "About"

@@ -472,27 +472,30 @@ class _Hub extends StatelessWidget {
         );
       }
       children.addAll([
-        _group(context, 'Look & Feel', [
-          _entry(SettingsPage.appearance),
+        _group(context, 'Listening', [
           _entry(SettingsPage.audio),
           _entry(SettingsPage.haptics),
         ]),
-        _group(context, 'Library & Sync', [
+        if (hasSync || hasFriends || hasParty)
+          _group(context, 'People & Devices', [
+            if (hasSync) _entry(SettingsPage.companion),
+            if (hasFriends) _entry(SettingsPage.friends),
+            if (hasParty) _entry(SettingsPage.party),
+          ]),
+        _group(context, 'Library', [
           _entry(SettingsPage.storage),
           if (hasWorkbench) _entry(SettingsPage.metadata),
-          if (hasSync) _entry(SettingsPage.companion),
-          if (hasFriends) _entry(SettingsPage.friends),
-          if (hasParty) _entry(SettingsPage.party),
+          _entry(SettingsPage.database),
         ]),
-        _group(context, 'Services & AI', [
+        _group(context, 'Accounts', [
           _entry(SettingsPage.account),
           _entry(SettingsPage.assistant),
         ]),
-        _group(context, 'System', [
+        _group(context, 'App', [
+          _entry(SettingsPage.appearance),
           _entry(SettingsPage.permissions),
-          _entry(SettingsPage.database),
-          _entry(SettingsPage.advanced),
           if (updater != null) _entry(SettingsPage.updates),
+          _entry(SettingsPage.advanced),
           _entry(SettingsPage.about),
         ]),
       ]);
