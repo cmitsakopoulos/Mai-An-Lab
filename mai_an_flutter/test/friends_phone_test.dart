@@ -103,6 +103,24 @@ void main() {
       await expectLater(failed.inspect(), throwsA(isA<FriendActionRefused>()));
     }, skip: p2pTestSkip());
 
+    test('adding before the household key arrives is a refusal', () async {
+      final f = make();
+      expect(await logins.key(), isNull);
+      // Refused on the database isolate: it crosses as the page's words,
+      // not as a DbWorkerException.
+      await expectLater(
+        f.act('add', {'link': 'maian://friend?nonsense'}),
+        throwsA(
+          isA<FriendActionRefused>().having(
+            (e) => e.message,
+            'message',
+            'Sync your household key first.',
+          ),
+        ),
+      );
+      await f.stop();
+    }, skip: p2pTestSkip());
+
     test('no link library: the page says so', () async {
       final f = make(lib: () => null);
       await f.tick();

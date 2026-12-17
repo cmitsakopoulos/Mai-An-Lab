@@ -101,6 +101,7 @@ class RtHouse {
     String devName, {
     DeviceRole role = DeviceRole.phone,
     bool invitationsOnly = false,
+    bool Function()? hasKey,
   }) {
     final dev = Dev(devName, seed: devName.codeUnitAt(0) + _r.nextInt(1000));
     final key = randomKey(_r);
@@ -113,7 +114,8 @@ class RtHouse {
       store: store,
       deviceKey: key,
       role: role,
-      householdKey: () => role == DeviceRole.server ? null : hk,
+      householdKey: () =>
+          role == DeviceRole.server || hasKey?.call() == false ? null : hk,
       invitationsOnly: invitationsOnly,
       start: ({required allow, required open, required relayOnly}) async {
         if (net.failStart case final e?) throw e;
@@ -431,6 +433,25 @@ void main() {
         ap.rt.accept(asked.identity),
         throwsA(isA<FriendProtocolError>()),
       );
+    });
+
+    test('accepting before the roster has synced refuses cleanly', () async {
+      var keyed = true;
+      final ap = a.add('a', invitationsOnly: true, hasKey: () => keyed);
+      final bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      await bp.rt.add(await ap.rt.invite());
+      final asked = ap.store.friends.single;
+      // The friend record synced in, the roster cell did not (yet).
+      keyed = false;
+      ap.store.cells.write(FriendEntity.roster, 'self', null);
+      expect(ap.store.roster, isNull);
+      await expectLater(
+        ap.rt.accept(asked.identity),
+        throwsA(isA<FriendActionRefused>()),
+      );
+      expect(ap.store.friends.single.state, FriendState.pendingIn);
     });
 
     test('a window closed while the roster is checked refuses', () async {

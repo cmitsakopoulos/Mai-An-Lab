@@ -342,10 +342,6 @@ Future<Map<String, Object?>> _run(
     ..relay = relay
     ..secret = secret;
   final rt = w.rt;
-  // A phone joining a named household must first receive its key via pairing.
-  if (action == 'add' && w.key == null) {
-    throw const FriendActionRefused('Sync your household key first.');
-  }
   // A phone makes the household key when it names the household.
   Map<String, Object?> shown() => {...rt.toJson(), 'can_sign': true};
   final args = (jsonDecode(body) as Map).cast<String, Object?>();
@@ -361,6 +357,11 @@ Future<Map<String, Object?>> _run(
       return shown();
   }
   try {
+    // A phone joining a named household must first receive its key via
+    // pairing. Refused here so it crosses the DbWorker as a refusal.
+    if (action == 'add' && w.key == null) {
+      throw const FriendActionRefused('Sync your household key first.');
+    }
     final extra = await friendAction(rt, action, args, qrSvg: w.lib.qrSvg);
     await rt.tick();
     return {...shown(), ...extra};
