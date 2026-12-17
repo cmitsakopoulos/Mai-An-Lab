@@ -549,3 +549,12 @@ class FriendUnreachable implements Exception {
   @override
   String toString() => 'FriendUnreachable($friend: $cause)';
 }
+
+/// This device's own friend link isn't running (it couldn't start, or the
+/// library dropped it twice): nothing was sent, the other side wasn't
+/// tried.
+class FriendLinkDown extends FriendUnreachable {
+  const FriendLinkDown(super.friend, super.cause);
+  @override
+  String toString() => 'FriendLinkDown($friend: $cause)';
+}

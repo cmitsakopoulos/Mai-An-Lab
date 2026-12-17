@@ -135,7 +135,8 @@ class _FriendsGroupState extends State<FriendsGroup> {
               leading: const SettingsIcon(Icons.qr_code_2_rounded),
               title: 'Show my invite',
               subtitle: s['inviting'] == true
-                  ? 'Showing now, for up to 10 minutes'
+                  ? 'Open for up to 10 minutes, while Mai An stays on '
+                        'screen here'
                   : 'A QR code and a link, for 10 minutes',
               onTap: _busy ? null : _showInvite,
             ),
@@ -432,8 +433,11 @@ class _FriendsGroupState extends State<FriendsGroup> {
               ),
               const SizedBox(height: 6),
               const Dim(
-                'In Mai An: Settings → Friends → Scan their invite. It works '
-                'for 10 minutes, from anywhere, while Mai An is open here.',
+                'In Mai An: Settings → Friends → Scan their invite, or open '
+                'the link. It works for 10 minutes, from anywhere, but only '
+                'while this phone can answer: keep Mai An on screen here '
+                'until they have asked (or keep music playing). If Mai An '
+                'closes or the phone sleeps, make a new invite.',
                 size: 13,
               ),
               const SizedBox(height: 16),
@@ -467,7 +471,11 @@ class _FriendsGroupState extends State<FriendsGroup> {
   Future<void> _add(String link) async {
     final r = await _act('add', {'link': link});
     if (r != null) {
-      notify('Friends', 'Asked ${r['added'] ?? 'them'}. They need to accept.');
+      notify(
+        'Friends',
+        'Asked ${r['added'] ?? 'them'}. Once they accept, you become '
+            'friends the next time both of your Mai Ans are open.',
+      );
     }
   }
 

@@ -1,6 +1,6 @@
 import 'listen.dart';
 import 'protocol.dart';
-import 'service.dart' show FriendUnreachable;
+import 'service.dart' show FriendLinkDown, FriendUnreachable;
 import 'runtime.dart';
 import 'store.dart';
 
@@ -268,27 +268,60 @@ Future<Map<String, Object?>> friendAction(
   return const {};
 }
 
-/// [e] as the words the Friends pages show.
+/// [e] as the words the Friends pages show. Each cause has its own words
+/// (PLAN_FRIENDS P0): the other side unreachable, an invite that ran out
+/// or was closed, this device without the household key or with its own
+/// link down, a damaged link, this household's own invite, a household
+/// already listed. What to do next is in the sentence.
 String friendErrorText(Object e) => switch (e) {
   FriendActionRefused(:final message) => message,
   FriendNameNeeded() => 'Name your household first',
+  FriendKeyNeeded() =>
+    "This device doesn't have your household's key yet. Connect it once "
+        'to Mai An on your computer (or another device of your household), '
+        'then try again.',
   FriendProtocolError(reason: 'not_open') =>
-    'That invite has run out or was closed. Ask for a new one.',
-  FriendProtocolError(reason: 'self') => "That's this household's own invite",
+    'This invite has run out or was closed. Ask them for a new one.',
+  FriendProtocolError(reason: 'self') =>
+    "That's your own household's invite. Send it to a friend instead.",
   FriendProtocolError(reason: 'not_an_invite') =>
-    "That isn't a Mai An friend invite",
+    "That isn't a Mai An friend invite. Ask them to send the link again, "
+        'or scan their QR code.',
   FriendProtocolError(reason: 'bad_roster') =>
-    "That invite couldn't be checked",
+    "This invite is damaged or incomplete, so it couldn't be checked. Ask "
+        'them to send it again, or scan their QR code.',
+  FriendProtocolError(reason: 'duplicate') => 'Already listed in Friends.',
+  FriendProtocolError(reason: 'rate_limited') =>
+    'They had too many requests just now. Wait a minute and try again.',
   FriendProtocolError(reason: 'not_shared') =>
     'That playlist is no longer shared with you',
   FriendProtocolError(reason: 'read_only') =>
     'Only the owner can change this playlist',
-  FriendProtocolError(reason: 'duplicate') => 'Already listed in Friends.',
   FriendProtocolError(:final reason) => 'Refused: $reason',
-  FriendUnreachable() =>
-    "Couldn't reach them. The device that showed the invite must be online.",
+  FriendUnreachable() => _unreachableText(e),
   StateError(:final message) => message,
   ArgumentError(:final message) => '$message',
   FormatException(:final message) => message,
   _ => '$e',
 };
+
+/// Why [e] didn't arrive: this device's own link, a device that answered
+/// but no longer takes requests on that invite, or nobody answering.
+String _unreachableText(FriendUnreachable e) {
+  for (Object? c = e; c != null; c = c is FriendUnreachable ? c.cause : null) {
+    if (c is FriendLinkDown) {
+      return "Mai An's friend link isn't running on this device. Try again "
+          'in a moment.';
+    }
+    // maian_p2p closes a stranger's connection with these when the
+    // invite's window is shut.
+    final s = '$c';
+    if (s.contains('not a friend') || s.contains('add window over')) {
+      return 'Their Mai An answered, but this invite has run out or was '
+          'closed. Ask them for a new one.';
+    }
+  }
+  return "Couldn't reach them: their Mai An may be closed or asleep, and "
+      'an invite only works while Mai An is open there. Ask them to open '
+      'Mai An and keep it on screen, then try again.';
+}

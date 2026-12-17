@@ -1935,4 +1935,119 @@ void main() {
       expect(bp.rt.running, isTrue);
     });
   });
+
+  group('error words (P0)', () {
+    test('each cause has its own words', () {
+      final texts = {
+        'unreachable': friendErrorText(
+          FriendUnreachable('x', StateError('connect: timed out')),
+        ),
+        'closed (gate shut)': friendErrorText(
+          FriendUnreachable(
+            'x',
+            StateError('open: closed by peer: not a friend (code 1)'),
+          ),
+        ),
+        'closed (window over)': friendErrorText(
+          FriendUnreachable('x', 'read: closed by peer: add window over'),
+        ),
+        'expired': friendErrorText(const FriendProtocolError('not_open')),
+        'no key': friendErrorText(const FriendKeyNeeded()),
+        'link down': friendErrorText(
+          const FriendUnreachable(
+            'x',
+            FriendLinkDown('k', 'friend link not running'),
+          ),
+        ),
+        'invalid': friendErrorText(const FriendProtocolError('not_an_invite')),
+        'damaged': friendErrorText(const FriendProtocolError('bad_roster')),
+        'own': friendErrorText(const FriendProtocolError('self')),
+        'duplicate': friendErrorText(const FriendProtocolError('duplicate')),
+        'no name': friendErrorText(const FriendNameNeeded()),
+      };
+      expect(texts['unreachable'], contains("Couldn't reach them"));
+      expect(texts['closed (gate shut)'], contains('run out or was closed'));
+      expect(texts['closed (window over)'], texts['closed (gate shut)']);
+      expect(texts['expired'], contains('run out or was closed'));
+      expect(texts['no key'], contains("household's key"));
+      expect(texts['link down'], contains('on this device'));
+      expect(texts['invalid'], contains("isn't a Mai An friend invite"));
+      expect(texts['damaged'], contains('damaged'));
+      expect(texts['own'], contains('your own household'));
+      expect(texts['duplicate'], 'Already listed in Friends.');
+      // Apart from the two ways of saying a window shut, all differ.
+      final distinct = {...texts.values};
+      expect(distinct, hasLength(texts.length - 1));
+      // Nothing raw leaks into the words.
+      for (final t in texts.values) {
+        expect(t, isNot(contains('FriendUnreachable')));
+        expect(t, isNot(contains('code 1')));
+      }
+    });
+
+    Future<String> refusal(Future<Object?> f) async {
+      try {
+        await f;
+      } on FriendActionRefused catch (e) {
+        return e.message;
+      }
+      fail('not refused');
+    }
+
+    test('a phone without the household key is told so', () async {
+      var keyed = false;
+      final ap = a.add('a', hasKey: () => keyed);
+      final bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      final link = await bp.rt.invite();
+      expect(
+        await refusal(friendAction(ap.rt, 'add', {'link': link})),
+        friendErrorText(const FriendKeyNeeded()),
+      );
+      expect(ap.store.friends, isEmpty);
+      expect(bp.store.friends, isEmpty);
+      keyed = true;
+      await a.settleAll();
+      await friendAction(ap.rt, 'add', {'link': link});
+      expect(bp.store.friends.single.state, FriendState.pendingIn);
+    });
+
+    test('this household\'s own invite, a bad link, nobody there', () async {
+      final ap = a.add('a'), bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      final own = await ap.rt.invite();
+      expect(
+        await refusal(friendAction(ap.rt, 'add', {'link': own})),
+        contains('your own household'),
+      );
+      expect(
+        await refusal(
+          friendAction(ap.rt, 'add', {'link': 'maian://friend?v=1&t=zz'}),
+        ),
+        contains("isn't a Mai An friend invite"),
+      );
+      // Ben's invite, then his phone goes away (Mai An closed there).
+      final link = await bp.rt.invite();
+      net.up.remove(bp.rt.deviceKey);
+      expect(
+        await refusal(friendAction(ap.rt, 'add', {'link': link})),
+        contains("Couldn't reach them"),
+      );
+      expect(ap.store.friend(bp.store.identityPublic!), isNull);
+    });
+
+    test('this device\'s own link down is not blamed on them', () async {
+      final ap = a.add('a'), bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      final link = await bp.rt.invite();
+      net.failStart = StateError('no network');
+      expect(
+        await refusal(friendAction(ap.rt, 'add', {'link': link})),
+        contains("friend link isn't running on this device"),
+      );
+    });
+  });
 }

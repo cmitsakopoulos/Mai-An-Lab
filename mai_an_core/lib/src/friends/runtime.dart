@@ -571,10 +571,13 @@ class FriendsRuntime {
   /// Adding friends and rotating happen on a phone or Companion: the
   /// devices people use, which hold the household key.
   void _mustSign() {
-    if (!canSign) {
+    if (role == DeviceRole.server) {
       throw StateError('Use a phone or Companion of this household');
     }
+    // Naming makes the household key on a device that never had one, so
+    // a missing name is asked for first.
     if (store.householdName == null) throw const FriendNameNeeded();
+    if (householdKey() == null) throw const FriendKeyNeeded();
   }
 
   /// Names this household for friends; a new roster goes to them.
@@ -837,7 +840,7 @@ class _Forward implements FriendTransport {
       if (before == null || before.stopped) await _rt._applyEndpoint();
       final ep = _rt._endpoint;
       if (ep == null || ep.stopped) {
-        throw FriendUnreachable(key, _rt._error ?? 'friend link not running');
+        throw FriendLinkDown(key, _rt._error ?? 'friend link not running');
       }
       try {
         return await ep.request(key, body, relay: relay);
@@ -845,10 +848,18 @@ class _Forward implements FriendTransport {
         // The library dropped the endpoint before the request left (its
         // handle was unknown): start a new one and send once more.
         _rt._forget(ep);
-        if (attempt > 0) throw FriendUnreachable(key, e);
+        if (attempt > 0) throw FriendLinkDown(key, e);
       }
     }
   }
+}
+
+/// Adding friends needs the household key on this device: the identity
+/// that signs the roster is sealed under it.
+class FriendKeyNeeded implements Exception {
+  const FriendKeyNeeded();
+  @override
+  String toString() => "This device doesn't have the household key yet";
 }
 
 /// Adding friends needs a name for this household first.
