@@ -13,6 +13,7 @@ import 'package:mai_an_core/hub_lines.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
+        withLayout,
         canFor,
         LyricsLookupError,
         SongCopy,
@@ -2618,6 +2619,10 @@ class CompanionServer {
   /// Each device's vector as it last pulled from here, by catalogue id.
   final _pulled = <String, (Map<String, int>, DateTime)>{};
 
+  /// When sync rows last moved to or from each device, and which way
+  /// (true: to them).
+  final _syncMoved = <String, (DateTime, bool)>{};
+
   void _notePull(String? uid, String name, Map vector) {
     uid ??= _phoneUid(name);
     if (uid == null) return;
@@ -2780,20 +2785,33 @@ class CompanionServer {
       _music = musicSpread(cat);
       _musicAt = now;
     }
-    return _graphTimeline.feed(
-      buildGraph(
-        here: here,
-        devices: devices,
-        extra: extra,
-        links: links,
-        flows: flows,
-        wakeable: wakeable,
-        music: _music,
-        sync: {
-          for (final e in _pulled.entries)
-            e.key: (behind: changesNotSeen(cat, e.value.$1), at: e.value.$2),
-        },
-      ).toJson(),
+    // Round 2 D4: a sync round shows as a sync flow, while it runs (another
+    // computer) or for a few seconds after rows moved (a phone or peer).
+    for (final p in peers.all) {
+      if (p.running) flows.add(Flow(p.uid, what: 'sync', toThem: true));
+    }
+    for (final e in _syncMoved.entries) {
+      if (now.difference(e.value.$1) < const Duration(seconds: 4) &&
+          !flows.any((f) => f.uid == e.key && f.what == 'sync')) {
+        flows.add(Flow(e.key, what: 'sync', toThem: e.value.$2));
+      }
+    }
+    return withLayout(
+      _graphTimeline.feed(
+        buildGraph(
+          here: here,
+          devices: devices,
+          extra: extra,
+          links: links,
+          flows: flows,
+          wakeable: wakeable,
+          music: _music,
+          sync: {
+            for (final e in _pulled.entries)
+              e.key: (behind: changesNotSeen(cat, e.value.$1), at: e.value.$2),
+          },
+        ).toJson(),
+      ),
     );
   }
 
@@ -4346,6 +4364,13 @@ class CompanionServer {
       return _json(req, {'error': e.message}, 400);
     } on TypeError {
       return _json(req, {'error': 'Not a sync request'}, 400);
+    }
+    {
+      final rows = op == 'pull' ? out['rows'] : body['rows'];
+      final uid = peer ?? key?['uid'] as String? ?? _phoneUid(who);
+      if (uid != null && rows is List && rows.isNotEmpty) {
+        _syncMoved[uid] = (DateTime.now(), op == 'pull');
+      }
     }
     if (peer == null) {
       // The phone taking rows in (pull) or handing them here (accept).

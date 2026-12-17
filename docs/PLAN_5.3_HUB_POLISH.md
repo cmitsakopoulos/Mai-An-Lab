@@ -202,6 +202,35 @@ Connections and Music and merge the other two into one, animated better.
     static layer in its own `RepaintBoundary`/picture. The ticker drives
     only the moving layer.
 
+### Revised (user, 2026-12-17: "Proceed")
+
+These replace D1 and the ring part of D4:
+
+- **R1 Two lenses: Connections · Music.** There is no Activity lens.
+  Syncing, streams and transfers always move on their edges, whatever the
+  lens. A saved `sync` or `activity` lens opens as Connections.
+- **R2 No rings.**
+  - In sync: nothing.
+  - Behind: a small amber count badge ("312").
+  - Syncing: green beads both ways along the edge.
+  - Round done: one soft ripple, and the badge fades.
+  - A device is a clean round icon with a soft glow when it is online.
+- **R3 Edges for many devices:**
+  - Spokes bow a little, alternately, once there are five or more (the
+    `bend` from core).
+  - Lines and looks thin with `scale`.
+  - Labels show only on the picked edge once `crowded`.
+  - Edges grow out from the middle the first time they are drawn, and a
+    device that joins slides in.
+  - Bead speed follows the rate, and a link that goes quiet fades slowly.
+- **R4 Device sheet in the app's style (Android):**
+  - `showFrostedSheet`.
+  - Header: the device's tinted icon tile, its name and a status chip.
+  - Facts as icon rows, short.
+  - Actions where they apply: Use this computer, Wake, Sync now.
+  - A tap on an edge opens the same sheet, about the link.
+- The Mac drops Sync/Activity and the rings the same way.
+
 ### Stages
 
 | Stage | What | Where |
