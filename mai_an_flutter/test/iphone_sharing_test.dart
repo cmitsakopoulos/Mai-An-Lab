@@ -3,6 +3,7 @@ import 'dart:ui' show CheckedState;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/downloads/completion_pipeline.dart';
 import 'package:mai_an_lab/soulseek/iphone_sharing.dart';
 import 'package:mai_an_lab/soulseek/iphone_sharing_page.dart';
 import 'package:mai_an_lab/soulseek/iphone_soulseek_account.dart';
@@ -130,6 +131,40 @@ void put(String path, [int size = 2048]) {
     ..writeAsBytesSync(List.generate(size, (i) => i % 251));
 }
 
+/// A valid minimal 16-bit mono PCM WAV file readable by TinyTag.
+void putWav(String path, {int samples = 8000}) {
+  final dataLen = samples * 2;
+  final bytes = <int>[
+    // RIFF header
+    0x52, 0x49, 0x46, 0x46,
+    ..._le32(36 + dataLen),
+    0x57, 0x41, 0x56, 0x45,
+    // fmt chunk
+    0x66, 0x6d, 0x74, 0x20,
+    ..._le32(16),
+    1, 0, // PCM
+    1, 0, // mono
+    ..._le32(8000),
+    ..._le32(16000),
+    2, 0,
+    16, 0,
+    // data chunk
+    0x64, 0x61, 0x74, 0x61,
+    ..._le32(dataLen),
+    ...List<int>.filled(dataLen, 0),
+  ];
+  File(path)
+    ..parent.createSync(recursive: true)
+    ..writeAsBytesSync(bytes);
+}
+
+List<int> _le32(int v) => [
+  v & 0xff,
+  (v >> 8) & 0xff,
+  (v >> 16) & 0xff,
+  (v >> 24) & 0xff,
+];
+
 class World {
   World._(this.tmp, this.docs, this.data, this.music);
   final Directory tmp;
@@ -141,6 +176,7 @@ class World {
   String account = 'synthetic-user';
   String container = 'container-a';
   String musicPath = '';
+  Future<void> Function()? beforeFacts;
 
   static Future<World> make() async {
     final tmp = await Directory.systemTemp.createTemp('iphone-sharing-');
@@ -159,18 +195,26 @@ class World {
     return p;
   }
 
-  Future<IPhoneSharing> sharing() async {
+  Future<IPhoneSharing> sharing({
+    int ledgerMaxEntries = IPhoneDownloadLedger.defaultMaxEntries,
+  }) async {
     final folder = IPhoneShareFolder(docs, data);
     await folder.load();
     final s = IPhoneSharing(
       documents: docs,
       folder: folder,
       libraryStore: IPhoneLibraryShareStore(data),
-      ledger: IPhoneDownloadLedger(docs.path, data),
+      ledger: IPhoneDownloadLedger(
+        docs.path,
+        data,
+        maxEntries: ledgerMaxEntries,
+      ),
       history: IPhoneUploadHistory(data),
       music: () => musicPath,
-      libraryFacts: () async =>
-          LibraryFacts(paths: [...libraryPaths], ignored: {...ignored}),
+      libraryFacts: () async {
+        await beforeFacts?.call();
+        return LibraryFacts(paths: [...libraryPaths], ignored: {...ignored});
+      },
       accountIdentity: () async => 'direct/fixture/$account',
       container: () async => container,
     );
@@ -185,66 +229,110 @@ void main() {
   tearDown(() => w.tmp.delete(recursive: true));
 
   group('library scope', () {
-    test('only eligible library audio: downloads and others left out', () {
-      final keep1 = w.lib('Artist/Album/01 - One.flac', 3000);
-      final keep2 = w.lib('Top.mp3', 1000);
-      w.lib('Soulseek/peer/Album/02 - Dl.mp3');
-      w.lib('Soulseek-1a2b/03 - Mac.mp3');
-      final ledgered = w.lib('Artist/Album/04 - Downloaded.m4a');
-      w.lib('.hidden/05.mp3');
+    test('conservative classification: verified manual vs unknown origin vs '
+        'known downloads vs ineligible', () {
+      final manual = w.lib('Artist/Album/01 - Verified Manual.flac', 3000);
+      final preManual = w.lib('Artist/Album/02 - PreUpgrade Manual.mp3', 1000);
+      final preDl = w.lib('Artist/Album/03 - Older Untracked Dl.mp3', 1200);
+      w.lib('Soulseek/peer/Album/04 - Slsk.mp3');
+      w.lib('Soulseek-1a2b/05 - Mac.mp3');
+      final ledgered = w.lib('Artist/Album/06 - Recorded Dl.m4a');
+      w.lib('.hidden/07.mp3');
       w.lib('Artist/Album/cover.jpg');
-      w.lib('Artist/Album/06 - Empty.mp3', 0);
-      final deleted = w.lib('Artist/Album/07 - Deleted.flac');
+      w.lib('Artist/Album/08 - Empty.mp3', 0);
+      final deleted = w.lib('Artist/Album/09 - Deleted.flac');
       // A link to a file outside Music, and a linked folder.
       final outside = '${w.tmp.path}/outside.mp3';
       put(outside);
-      Link('${w.music}/Artist/Album/08 - Link.mp3').createSync(outside);
-      w.libraryPaths.add('${w.music}/Artist/Album/08 - Link.mp3');
+      Link('${w.music}/Artist/Album/10 - Link.mp3').createSync(outside);
+      w.libraryPaths.add('${w.music}/Artist/Album/10 - Link.mp3');
       Directory('${w.tmp.path}/elsewhere').createSync();
-      put('${w.tmp.path}/elsewhere/09.mp3');
+      put('${w.tmp.path}/elsewhere/11.mp3');
       Link('${w.music}/Linked').createSync('${w.tmp.path}/elsewhere');
-      w.libraryPaths.add('${w.music}/Linked/09.mp3');
+      w.libraryPaths.add('${w.music}/Linked/11.mp3');
       // Not indexed by the library, and outside Music.
-      put('${w.music}/Artist/Album/10 - Unindexed.mp3');
-      w.libraryPaths.add('${w.docs.path}/Other/11.mp3');
+      put('${w.music}/Artist/Album/12 - Unindexed.mp3');
+      w.libraryPaths.add('${w.docs.path}/Other/13.mp3');
       w.libraryPaths.add('${w.music}/Artist/../../escape.mp3');
 
-      final scope = evaluateLibraryScope(
+      final conservative = evaluateLibraryScope(
         LibraryScopeInput(
           root: w.music,
           facts: LibraryFacts(
             paths: w.libraryPaths,
             ignored: {deleted},
-            details: {keep1: (215, 1000)},
+            details: {manual: (215, 1000)},
           ),
           downloaded: {ledgered},
+          verifiedManual: {manual},
         ),
       );
-      expect(scope.entries.map((e) => e.path), [keep1, keep2]..sort());
-      expect(scope.files, 2);
-      expect(scope.bytes, 4000);
-      expect(scope.downloadsLeftOut, 3);
+      expect(conservative.entries.map((e) => e.path), [manual]);
+      expect(conservative.files, 1);
+      expect(conservative.bytes, 3000);
+      expect(conservative.downloadsLeftOut, 3);
+      expect(
+        conservative.unknownOrigin.map((e) => e.path),
+        [preManual, preDl]..sort(),
+      );
+      expect(conservative.unknownOriginLeftOut, 2);
       // hidden, cover, empty, deleted, link, linked folder, traversal
-      expect(scope.otherLeftOut, 7);
-      final one = scope.entries.firstWhere((e) => e.path == keep1);
-      expect(one.virtualPath, r'@@maian\Artist\Album\01 - One.flac');
+      expect(conservative.otherLeftOut, 7);
+      final one = conservative.entries.single;
+      expect(
+        one.virtualPath,
+        r'@@maian\Artist\Album\01 - Verified Manual.flac',
+      );
       expect(one.length, 215);
-      expect(scope.folders.first, ('Artist', 1));
+      expect(conservative.folders.first, ('Artist', 1));
 
-      final withDownloads = evaluateLibraryScope(
+      // Deliberately including unknown origin (preview mode) includes the two
+      // ambiguous pre-upgrade files, while still excluding known downloads.
+      final withUnknown = evaluateLibraryScope(
         LibraryScopeInput(
           root: w.music,
           facts: LibraryFacts(paths: w.libraryPaths, ignored: {deleted}),
           downloaded: {ledgered},
-          includeDownloads: true,
+          verifiedManual: {manual},
+          includeUnknownOrigin: true,
         ),
       );
-      expect(withDownloads.files, 5);
-      expect(withDownloads.downloadsLeftOut, 0);
+      expect(withUnknown.files, 3);
+      expect(withUnknown.unknownOriginLeftOut, 0);
+      expect(withUnknown.downloadsLeftOut, 3);
+
+      // Enforced approvedUnknown map only includes the exact approved snapshot.
+      final enforced = evaluateLibraryScope(
+        LibraryScopeInput(
+          root: w.music,
+          facts: LibraryFacts(paths: w.libraryPaths, ignored: {deleted}),
+          downloaded: {ledgered},
+          verifiedManual: {manual},
+          includeUnknownOrigin: true,
+          approvedUnknown: {'Artist/Album/02 - PreUpgrade Manual.mp3': 1000},
+        ),
+      );
+      expect(enforced.entries.map((e) => e.path), [manual, preManual]..sort());
+      expect(enforced.unknownOriginLeftOut, 1);
+
+      // Including both downloads and unknown origin shares all 6 valid files.
+      final withAll = evaluateLibraryScope(
+        LibraryScopeInput(
+          root: w.music,
+          facts: LibraryFacts(paths: w.libraryPaths, ignored: {deleted}),
+          downloaded: {ledgered},
+          verifiedManual: {manual},
+          includeDownloads: true,
+          includeUnknownOrigin: true,
+        ),
+      );
+      expect(withAll.files, 6);
+      expect(withAll.downloadsLeftOut, 0);
+      expect(withAll.unknownOriginLeftOut, 0);
     });
   });
 
-  group('choices and consent', () {
+  group('choices, provenance and consent', () {
     test('upgrade keeps build 27 default, explicit folder and off', () async {
       var s = await w.sharing();
       expect(s.source, IPhoneShareSource.folder);
@@ -260,31 +348,102 @@ void main() {
       s = await w.sharing();
       expect(s.source, IPhoneShareSource.folder);
       expect(s.root, '${w.docs.path}/Mine');
-      // Library sharing is off by default.
       expect(s.libraryStore.enabled, isFalse);
     });
 
-    test('library opt-in shares existing and future music; fails closed '
-        'when the account, folder or install changes', () async {
-      w.lib('Artist/Album/01.flac', 1500);
-      w.lib('Soulseek/peer/02.flac');
+    test('older untracked download mixed with manual files stays private by '
+        'default; preview and effective set agree on consent, rescan, import '
+        'and restart', () async {
+      final oldManual = w.lib('Artist/Album/01 - Old Manual.flac', 1500);
+      final oldDl = w.lib('Artist/Album/02 - Old Qobuz Dl.flac', 1800);
+      w.lib('Soulseek/peer/03 - Slsk.flac', 900);
+      // Pre-existing file on disk not yet indexed in SQLite before opt-in.
+      final unindexedPre = '${w.music}/Artist/Album/04 - Unindexed Pre.flac';
+      put(unindexedPre, 700);
+
       final s = await w.sharing();
-      final preview = await s.previewLibrary();
+      final previewDefault = await s.previewLibrary();
+      // Conservative default: neither pre-upgrade file is auto-shared.
+      expect(previewDefault.files, 0);
+      expect(previewDefault.downloadsLeftOut, 1);
+      expect(previewDefault.unknownOriginLeftOut, 2);
       expect(
-        (preview.files, preview.bytes, preview.downloadsLeftOut),
-        (1, 1500, 1),
+        previewDefault.unknownOrigin.map((e) => e.path),
+        [oldManual, oldDl]..sort(),
       );
-      await s.enableLibrary(preview, includeDownloads: false);
+
+      // Opt in with unknown origin OFF: 0 shared now, eligible new music follows.
+      await s.enableLibrary(
+        previewDefault,
+        includeDownloads: false,
+        includeUnknownOrigin: false,
+      );
       expect(s.source, IPhoneShareSource.library);
       expect(File('${w.data}/iphone-soulseek-share').readAsStringSync(), '');
-      expect(s.root, w.music);
-      expect(s.fileCount, 1);
-      expect(s.totalBytes, 1500);
+      expect(s.fileCount, 0);
 
-      // Music added later is shared on the next rescan.
-      w.lib('Artist/Album/03 - New.flac', 500);
+      // Even if the unindexed pre-upgrade file is later scanned, it was on disk
+      // at opt-in and stays private (unknown origin).
+      w.libraryPaths.add(unindexedPre);
+      await s.recordLibraryAdditions([unindexedPre]);
       await s.rescan();
-      expect((s.fileCount, s.totalBytes), (2, 2000));
+      expect(s.fileCount, 0);
+
+      // A genuinely new manual file added AFTER opt-in is shared automatically.
+      final newManual = w.lib('Artist/Album/05 - New Manual.flac', 500);
+      await s.recordLibraryAdditions([newManual]);
+      await s.rescan();
+      expect((s.fileCount, s.totalBytes), (1, 500));
+      expect(s.shares.entries!.map((e) => e.path), [newManual]);
+
+      // Restart preserves the exact effective set.
+      final restarted = await w.sharing();
+      await restarted.rescan();
+      expect(restarted.source, IPhoneShareSource.library);
+      expect(restarted.reviewReason, isNull);
+      expect((restarted.fileCount, restarted.totalBytes), (1, 500));
+      expect(restarted.shares.entries!.map((e) => e.path), [newManual]);
+
+      // Now deliberately include reviewed unknown-origin files.
+      final previewWithUnknown = await restarted.previewLibrary(
+        includeDownloads: false,
+        includeUnknownOrigin: true,
+      );
+      expect(previewWithUnknown.files, 4); // newManual + 3 unknown-origin
+      expect(previewWithUnknown.downloadsLeftOut, 1);
+      await restarted.enableLibrary(
+        previewWithUnknown,
+        includeDownloads: false,
+        includeUnknownOrigin: true,
+      );
+      expect(
+        restarted.shares.entries!.map((e) => e.path).toList(),
+        previewWithUnknown.entries.map((e) => e.path).toList(),
+      );
+
+      // Rescan and restart match the confirmed preview identically.
+      await restarted.rescan();
+      expect(
+        restarted.shares.entries!.map((e) => e.path).toList(),
+        previewWithUnknown.entries.map((e) => e.path).toList(),
+      );
+      final restarted2 = await w.sharing();
+      await restarted2.rescan();
+      expect(
+        restarted2.shares.entries!.map((e) => e.path).toList(),
+        previewWithUnknown.entries.map((e) => e.path).toList(),
+      );
+    });
+
+    test('fails closed on account, folder, container, legacy v1 consent or '
+        'corrupt consent file', () async {
+      final s = await w.sharing();
+      final p = await s.previewLibrary();
+      await s.enableLibrary(p, includeDownloads: false);
+      final newTrack = w.lib('Artist/01 - New.flac', 600);
+      await s.recordLibraryAdditions([newTrack]);
+      await s.rescan();
+      expect(s.fileCount, 1);
 
       // Another account: on hold, nothing shared.
       w.account = 'someone-else';
@@ -292,20 +451,19 @@ void main() {
       expect(s.reviewReason, contains('account'));
       expect(s.root, '');
       expect(s.fileCount, 0);
-      // Back to the confirmed account resumes.
       w.account = 'synthetic-user';
       await s.rescan();
       expect(s.reviewReason, isNull);
-      expect(s.fileCount, 2);
+      expect(s.fileCount, 1);
 
-      // A restore into a new container.
+      // Restore into a new container.
       w.container = 'container-b';
       await s.rescan();
       expect(s.reviewReason, contains('restored'));
       expect(s.fileCount, 0);
       w.container = 'container-a';
 
-      // The library folder moved.
+      // Library folder moved.
       final other = Directory('${w.docs.path}/Elsewhere')..createSync();
       w.musicPath = other.path;
       await s.rescan();
@@ -313,29 +471,195 @@ void main() {
       expect(s.fileCount, 0);
       w.musicPath = w.music;
 
-      // Reloaded from disk with the same identity: still on.
-      final again = await w.sharing();
-      expect(again.source, IPhoneShareSource.library);
-      expect(again.reviewReason, isNull);
+      // Legacy v1 consent from 8eb924d holds sharing (no silent fallback).
+      File('${w.data}/iphone-soulseek-library-share.json').writeAsStringSync(
+        '{"version":1,"scope":"Music","includeDownloads":false,'
+        '"account":"x","container":"y","confirmedAtMs":1,"files":1,"bytes":10}',
+      );
+      final legacy = await w.sharing();
+      expect(legacy.source, IPhoneShareSource.library);
+      expect(legacy.reviewReason, contains('updated'));
+      expect(legacy.root, '');
+
+      // Corrupt consent file holds sharing (never falls back).
+      File(
+        '${w.data}/iphone-soulseek-library-share.json',
+      ).writeAsStringSync('{not json');
+      final corrupt = await w.sharing();
+      expect(corrupt.source, IPhoneShareSource.library);
+      expect(corrupt.reviewReason, isNotNull);
+      expect(corrupt.root, '');
     });
 
-    test(
-      'an unreadable consent file holds sharing (never falls back)',
-      () async {
-        File(
-          '${w.data}/iphone-soulseek-library-share.json',
-        ).writeAsStringSync('{not json');
-        final s = await w.sharing();
-        expect(s.source, IPhoneShareSource.library);
-        expect(s.reviewReason, isNotNull);
-        expect(s.root, '');
-      },
-    );
+    test('evicting oldest download record when ledger fills NEVER makes that '
+        'prior download automatically shareable', () async {
+      final preReviewed = w.lib('Artist/01 - PreReviewed.flac', 1000);
+      final s = await w.sharing(ledgerMaxEntries: 2);
+      // Even when the user deliberately included pre-existing unknown-origin
+      // music, a later download whose record is evicted MUST stay private!
+      final preview = await s.previewLibrary(
+        includeDownloads: false,
+        includeUnknownOrigin: true,
+      );
+      await s.enableLibrary(
+        preview,
+        includeDownloads: false,
+        includeUnknownOrigin: true,
+      );
+      expect(s.shares.entries!.map((e) => e.path), [preReviewed]);
+
+      // Download outside a recognized Soulseek folder.
+      final evictedDl = w.lib('Artist/02 - FirstDownload.flac', 1100);
+      await s.recordDownloads([evictedDl]);
+      await s.rescan();
+      expect(s.shares.entries!.map((e) => e.path), [preReviewed]);
+      expect(s.libraryScope!.downloadsLeftOut, 1);
+
+      // Fill and exceed the 2-entry cap so FirstDownload.flac is evicted.
+      final dl2 = w.lib('Artist/03 - SecondDownload.flac', 1200);
+      final dl3 = w.lib('Artist/04 - ThirdDownload.flac', 1300);
+      await s.recordDownloads([dl2, dl3]);
+      expect(s.ledger.downloadsEvicted, isTrue);
+      expect(s.ledger.paths.contains(evictedDl), isFalse);
+
+      // Even after eviction, rescan, scan-addition attempt, and full restart,
+      // FirstDownload.flac stays private (unknown origin), NEVER shareable.
+      await s.recordLibraryAdditions([evictedDl]);
+      await s.rescan();
+      expect(s.shares.entries!.map((e) => e.path), [preReviewed]);
+      expect(s.libraryScope!.unknownOriginLeftOut, 1);
+      expect(s.libraryScope!.provenanceIncomplete, isTrue);
+
+      final restarted = await w.sharing(ledgerMaxEntries: 2);
+      await restarted.rescan();
+      expect(restarted.ledger.downloadsEvicted, isTrue);
+      expect(restarted.shares.entries!.map((e) => e.path), [preReviewed]);
+      expect(restarted.libraryScope!.unknownOriginLeftOut, 1);
+    });
+
+    test('missing, partially written and corrupt provenance hold sharing and '
+        'never expose prior downloads', () async {
+      final priorDl = w.lib('Artist/01 - PriorDl.flac', 1000);
+      final s = await w.sharing();
+      await s.recordDownloads([priorDl]);
+      final preview = await s.previewLibrary();
+      await s.enableLibrary(preview, includeDownloads: false);
+      final newManual = w.lib('Artist/02 - NewManual.flac', 1500);
+      await s.recordLibraryAdditions([newManual]);
+      await s.rescan();
+      expect(s.shares.entries!.map((e) => e.path), [newManual]);
+
+      final ledgerFile = File('${w.data}/iphone-downloaded-files.json');
+
+      // 1. Missing provenance file -> fails closed to review, 0 shared.
+      ledgerFile.deleteSync();
+      var reloaded = await w.sharing();
+      await reloaded.rescan();
+      expect(reloaded.reviewReason, contains('missing'));
+      expect(reloaded.root, '');
+      expect(reloaded.fileCount, 0);
+      var p = await reloaded.previewLibrary();
+      expect(p.files, 0);
+      expect(p.unknownOrigin.map((e) => e.path), contains(priorDl));
+
+      // 2. Partially written (truncated JSON) -> fails closed, unreadable.
+      ledgerFile.writeAsStringSync(
+        '{"version":2,"downloads":["Music/Artist/01 - Prior',
+      );
+      reloaded = await w.sharing();
+      await reloaded.rescan();
+      expect(reloaded.ledger.unreadable, isTrue);
+      expect(reloaded.reviewReason, contains('could not be read'));
+      expect(reloaded.root, '');
+      expect(reloaded.fileCount, 0);
+      p = await reloaded.previewLibrary();
+      expect(p.provenanceUnreadable, isTrue);
+      expect(p.files, 0);
+      expect(p.unknownOrigin.map((e) => e.path), contains(priorDl));
+
+      // 3. Empty 0-byte truncated file -> fails closed, unreadable.
+      ledgerFile.writeAsStringSync('');
+      reloaded = await w.sharing();
+      expect(reloaded.ledger.unreadable, isTrue);
+      expect(reloaded.reviewReason, contains('could not be read'));
+      expect(reloaded.root, '');
+
+      // 4. Orphaned .tmp file with no committed main file -> interrupted write.
+      ledgerFile.deleteSync();
+      File('${ledgerFile.path}.tmp').writeAsStringSync('{"version":2');
+      reloaded = await w.sharing();
+      expect(reloaded.ledger.unreadable, isTrue);
+      expect(reloaded.reviewReason, contains('could not be read'));
+      File('${ledgerFile.path}.tmp').deleteSync();
+
+      // 5. Corrupt schema -> fails closed, unreadable.
+      ledgerFile.writeAsStringSync('{"version":2,"downloads":"not-a-list"}');
+      reloaded = await w.sharing();
+      expect(reloaded.ledger.unreadable, isTrue);
+      expect(reloaded.reviewReason, contains('could not be read'));
+      expect(reloaded.root, '');
+    });
+
+    test('change while preview is open rejects stale confirmation without '
+        'saving or publishing', () async {
+      w.lib('Artist/01 - Initial.flac', 1000);
+      final s = await w.sharing();
+      final preview = await s.previewLibrary(
+        includeDownloads: false,
+        includeUnknownOrigin: true,
+      );
+      expect(preview.files, 1);
+
+      // 1. Account changes while preview is open.
+      w.account = 'other-account';
+      await expectLater(
+        s.enableLibrary(
+          preview,
+          includeDownloads: false,
+          includeUnknownOrigin: true,
+        ),
+        throwsA(isA<LibraryPreviewChangedException>()),
+      );
+      expect(s.libraryStore.enabled, isFalse);
+      w.account = 'synthetic-user';
+
+      // 2. A new file arrives while preview is open.
+      w.lib('Artist/02 - ArrivedMidPreview.flac', 2000);
+      await expectLater(
+        s.enableLibrary(
+          preview,
+          includeDownloads: false,
+          includeUnknownOrigin: true,
+        ),
+        throwsA(isA<LibraryPreviewChangedException>()),
+      );
+      expect(s.libraryStore.enabled, isFalse);
+
+      // 3. A file is resized while preview is open.
+      final fresh = await s.previewLibrary(
+        includeDownloads: false,
+        includeUnknownOrigin: true,
+      );
+      put('${w.music}/Artist/01 - Initial.flac', 4000);
+      await expectLater(
+        s.enableLibrary(
+          fresh,
+          includeDownloads: false,
+          includeUnknownOrigin: true,
+        ),
+        throwsA(isA<LibraryPreviewChangedException>()),
+      );
+      expect(s.libraryStore.enabled, isFalse);
+    });
 
     test('stop sharing clears both choices', () async {
       w.lib('A/01.flac');
       final s = await w.sharing();
-      await s.enableLibrary(await s.previewLibrary(), includeDownloads: false);
+      await s.enableLibrary(
+        await s.previewLibrary(includeUnknownOrigin: true),
+        includeDownloads: false,
+        includeUnknownOrigin: true,
+      );
       await s.stopSharing();
       expect(s.source, IPhoneShareSource.off);
       expect(
@@ -344,21 +668,9 @@ void main() {
       );
       expect((await w.sharing()).source, IPhoneShareSource.off);
     });
-
-    test('downloads recorded by the library stay out', () async {
-      final dl = w.lib('Artist/Album/Downloaded.flac');
-      w.lib('Artist/Album/Mine.flac');
-      final s = await w.sharing();
-      await s.ledger.record([dl, '/elsewhere/x.flac']);
-      final again = await w.sharing();
-      final preview = await again.previewLibrary();
-      expect(preview.files, 1);
-      expect(preview.downloadsLeftOut, 1);
-      expect((await again.previewLibrary(includeDownloads: true)).files, 2);
-    });
   });
 
-  group('live session', () {
+  group('live session, no brief publication and revoked access', () {
     late ShareEngine engine;
     late SoulseekSession phone;
     late IPhoneSharing s;
@@ -386,7 +698,8 @@ void main() {
     });
     tearDown(() => phone.dispose());
 
-    test('states, live counts, revoke-first publishing and stop', () async {
+    test('states, live counts, revoke-first publishing, mid-scan account '
+        'recheck and stop', () async {
       put('${w.docs.path}/Soulseek Share/A/01.flac', 700);
       put('${w.docs.path}/Soulseek Share/A/notes.txt', 50);
       await s.rescan();
@@ -403,7 +716,11 @@ void main() {
       w.lib('Artist/01.flac', 300);
       w.lib('Artist/02.flac', 300);
       engine.published.clear();
-      await s.enableLibrary(await s.previewLibrary(), includeDownloads: false);
+      await s.enableLibrary(
+        await s.previewLibrary(includeUnknownOrigin: true),
+        includeDownloads: false,
+        includeUnknownOrigin: true,
+      );
       expect(engine.published.map((l) => l.length), [0, 2]);
       expect(s.liveFiles, 2);
       expect(
@@ -411,9 +728,13 @@ void main() {
         isTrue,
       );
 
-      // A changed account while online: withdrawn on the next update.
-      w.account = 'someone-else';
+      // Account changes DURING scan/publish: rechecked before publishing, so
+      // live shares are withdrawn rather than publishing stale files.
+      w.beforeFacts = () async {
+        w.account = 'mid-scan-other';
+      };
       await s.rescan();
+      w.beforeFacts = null;
       expect(s.state, IPhoneShareState.review);
       expect(engine.live, isEmpty);
 
@@ -428,64 +749,180 @@ void main() {
       expect(s.liveFiles, 0);
     });
 
-    test('upload progress, cancel, revoke and session end make a bounded '
-        'history without peer names', () async {
+    test('no brief publication before a new download is classified, including '
+        'via DownloadCompletionPipeline and automatic refresh', () async {
+      final manual = w.lib('Artist/01 - Mine.flac', 500);
+      await s.enableLibrary(
+        await s.previewLibrary(includeUnknownOrigin: true),
+        includeDownloads: false,
+        includeUnknownOrigin: true,
+      );
       await phone.goOnline(explicitStart: true);
       await settle();
-      engine.upload(1, 'queued');
-      engine.upload(1, 'transferring', bytes: 400);
-      await settle();
-      expect(phone.uploads.single.progress, 0.4);
-      await s.cancelUpload(phone.uploads.single);
-      expect(engine.engineCalls.last.$1, 'cancelUpload');
-      expect(engine.engineCalls.last.$2, {'id': 1});
-      engine.upload(1, 'cancelled', bytes: 400);
-      engine.upload(1, 'cancelled', bytes: 400); // duplicate
-      engine.upload(2, 'transferring', bytes: 100);
-      engine.upload(2, 'cancelled', bytes: 100, reason: 'revoked');
-      engine.upload(3, 'completed', bytes: 1000);
-      engine.upload(4, 'failed', bytes: 10);
-      engine.upload(5, 'transferring', bytes: 50);
-      await settle();
-      await phone.goOffline(OfflineReason.user);
-      await settle();
-      final statuses = s.history.records.map((r) => r.status).toList();
-      expect(statuses, [
-        'interrupted',
-        'failed',
-        'completed',
-        'stopped',
-        'cancelled',
-      ]);
-      expect(s.history.records[2].sent, 1000);
-      await s.history.saved;
-      final saved = File(
-        '${w.data}/iphone-soulseek-upload-history.json',
-      ).readAsStringSync();
-      expect(saved, isNot(contains('synthetic-peer')));
-      expect(saved, isNot(contains('@@maian')));
-      expect(saved, contains('01 - Song.flac'));
+      expect(engine.live.map((f) => f['path']), [manual]);
+      engine.published.clear();
 
-      final reloaded = IPhoneUploadHistory(w.data);
-      await reloaded.load();
-      expect(reloaded.records.length, 5);
-      for (var i = 0; i < 60; i++) {
-        reloaded.onUpload(
-          SoulseekUpload(
-            id: 100 + i,
-            username: 'p',
-            filename: r'@@maian\A\x.flac',
-            size: 1,
-            state: UploadState.completed,
-          ),
+      // Run a real DownloadCompletionPipeline into Music/Artist with a valid
+      // WAV file. Verify onBeforeFile classifies it BEFORE renameSync and
+      // catalogueInsert, and an immediate refresh NEVER publishes it!
+      final staging = Directory('${w.tmp.path}/dl-stage')..createSync();
+      final src = '${staging.path}/02 - FreshQobuz.wav';
+      putWav(src);
+      var classifiedBeforeRename = false;
+      final pipe = DownloadCompletionPipeline(
+        isPhone: true,
+        onBeforeFile: (finalPath) async {
+          expect(File(finalPath).existsSync(), isFalse);
+          await s.recordDownloads([finalPath]);
+          classifiedBeforeRename = true;
+        },
+        catalogueInsert: (tracks) async {
+          // Simulate catalogueTracks: recordDownloads runs before DB insert,
+          // then an immediate rescan / automatic refresh runs.
+          await s.recordDownloads([for (final t in tracks) t.path]);
+          for (final t in tracks) {
+            w.libraryPaths.add(t.path);
+          }
+          await s.rescan();
+          return true;
+        },
+      );
+      final result = await pipe.complete(
+        DownloadCompletionRequest(
+          sourcePath: src,
+          source: 'qobuz',
+          targetDir: '${w.music}/Artist',
+        ),
+      );
+      expect(classifiedBeforeRename, isTrue);
+      expect(result.catalogued, isTrue);
+      // Also trigger another automatic refresh.
+      await s.recordLibraryAdditions([result.finalPath]);
+      await s.rescan();
+      // Every single published list across the entire download + refresh cycle
+      // must contain ONLY the manual file — never the new download!
+      for (final snapshot in engine.published) {
+        expect(
+          snapshot.any((f) => f['path'] == result.finalPath),
+          isFalse,
+          reason: 'New download must never be briefly published',
         );
       }
-      expect(reloaded.records.length, IPhoneUploadHistory.maxEntries);
-      await reloaded.clear();
-      final cleared = IPhoneUploadHistory(w.data);
-      await cleared.load();
-      expect(cleared.records, isEmpty);
+      expect(engine.live.map((f) => f['path']), [manual]);
+      expect(s.libraryScope!.downloadsLeftOut, 1);
     });
+
+    test(
+      'revoked access on folder and library withdraws live shares',
+      () async {
+        // 1. Folder mode: chmod 000 revokes read access -> error & empty live.
+        final sharedDir = Directory('${w.docs.path}/MyShare')..createSync();
+        put('${sharedDir.path}/01.flac', 800);
+        await s.chooseFolder(sharedDir.path);
+        await phone.goOnline(explicitStart: true);
+        await settle();
+        expect(engine.live.length, 1);
+
+        Process.runSync('chmod', ['000', sharedDir.path]);
+        addTearDown(() => Process.runSync('chmod', ['755', sharedDir.path]));
+        await s.rescan();
+        expect(s.state, IPhoneShareState.error);
+        expect(engine.live, isEmpty);
+        Process.runSync('chmod', ['755', sharedDir.path]);
+
+        // 2. Library mode: chmod 000 on Music -> review hold & empty live.
+        w.lib('Artist/01.flac', 900);
+        await s.enableLibrary(
+          await s.previewLibrary(includeUnknownOrigin: true),
+          includeDownloads: false,
+          includeUnknownOrigin: true,
+        );
+        expect(engine.live.length, 1);
+
+        Process.runSync('chmod', ['000', w.music]);
+        addTearDown(() => Process.runSync('chmod', ['755', w.music]));
+        await s.rescan();
+        expect(s.state, IPhoneShareState.review);
+        expect(engine.live, isEmpty);
+        Process.runSync('chmod', ['755', w.music]);
+      },
+    );
+
+    test(
+      'upload progress, cancel, revoke, bounded history and log privacy',
+      () async {
+        final logs = <String>[];
+        final origPrint = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        addTearDown(() => debugPrint = origPrint);
+
+        put('${w.docs.path}/Soulseek Share/A/01.flac', 700);
+        await s.rescan();
+        await phone.goOnline(explicitStart: true);
+        await settle();
+        engine.upload(1, 'queued');
+        engine.upload(1, 'transferring', bytes: 400);
+        await settle();
+        expect(phone.uploads.single.progress, 0.4);
+        await s.cancelUpload(phone.uploads.single);
+        expect(engine.engineCalls.last.$1, 'cancelUpload');
+        expect(engine.engineCalls.last.$2, {'id': 1});
+        engine.upload(1, 'cancelled', bytes: 400);
+        engine.upload(1, 'cancelled', bytes: 400); // duplicate
+        engine.upload(2, 'transferring', bytes: 100);
+        engine.upload(2, 'cancelled', bytes: 100, reason: 'revoked');
+        engine.upload(3, 'completed', bytes: 1000);
+        engine.upload(4, 'failed', bytes: 10);
+        engine.upload(5, 'transferring', bytes: 50);
+        await settle();
+        await phone.goOffline(OfflineReason.user);
+        await settle();
+        final statuses = s.history.records.map((r) => r.status).toList();
+        expect(statuses, [
+          'interrupted',
+          'failed',
+          'completed',
+          'stopped',
+          'cancelled',
+        ]);
+        expect(s.history.records[2].sent, 1000);
+        await s.history.saved;
+        final saved = File(
+          '${w.data}/iphone-soulseek-upload-history.json',
+        ).readAsStringSync();
+        expect(saved, isNot(contains('synthetic-peer')));
+        expect(saved, isNot(contains('@@maian')));
+        expect(saved, contains('01 - Song.flac'));
+
+        // Logs must not leak user paths or peer names.
+        for (final line in logs) {
+          expect(line, isNot(contains(w.tmp.path)));
+          expect(line, isNot(contains('synthetic-peer')));
+        }
+
+        final reloaded = IPhoneUploadHistory(w.data);
+        await reloaded.load();
+        expect(reloaded.records.length, 5);
+        for (var i = 0; i < 60; i++) {
+          reloaded.onUpload(
+            SoulseekUpload(
+              id: 100 + i,
+              username: 'p',
+              filename: r'@@maian\A\x.flac',
+              size: 1,
+              state: UploadState.completed,
+            ),
+          );
+        }
+        expect(reloaded.records.length, IPhoneUploadHistory.maxEntries);
+        await reloaded.clear();
+        final cleared = IPhoneUploadHistory(w.data);
+        await cleared.load();
+        expect(cleared.records, isEmpty);
+      },
+    );
   });
 
   group('page', () {
@@ -529,37 +966,67 @@ void main() {
       iphoneDirectEngine: () => engine,
     );
 
-    testWidgets('narrow, large text, both themes: no overflow; accessible', (
-      tester,
-    ) async {
+    testWidgets('scrolled uploads and controls at 2x in both themes: no '
+        'overflow, accessible targets and contrast', (tester) async {
       final semantics = tester.ensureSemantics();
+      final engine = ShareEngine();
       final s = await tester.runAsync(() async {
         put('${w.docs.path}/Soulseek Share/A/01.flac', 700);
         final s = await w.sharing();
         await s.rescan();
         return s;
       });
-      final phone = direct(ShareEngine());
+      final phone = direct(engine);
       addTearDown(phone.dispose);
       s!.attach(phone);
+      await tester.runAsync(() async {
+        await phone.goOnline(explicitStart: true);
+        engine.upload(
+          1,
+          'transferring',
+          bytes: 400,
+          size: 1000,
+          name: '01 - Alpha Tone.flac',
+        );
+        engine.upload(2, 'queued', size: 2000, name: '02 - Waiting Tone.flac');
+        engine.upload(
+          3,
+          'completed',
+          bytes: 1000,
+          size: 1000,
+          name: '03 - Finished Tone.flac',
+        );
+        await settle();
+      });
       for (final b in Brightness.values) {
         for (final (width, scale) in [(320.0, 2.0), (390.0, 1.0)]) {
           await pump(tester, s, brightness: b, width: width, scale: scale);
           expect(tester.takeException(), isNull);
-          expect(find.text('1 song ready'), findsOneWidget);
+          // Scroll to uploads and history controls and verify no overflow.
           await tester.scrollUntilVisible(
-            find.text('Stop sharing'),
+            find.text('Uploads now'),
             200,
             scrollable: find.byType(Scrollable).first,
           );
+          expect(find.textContaining('Alpha Tone'), findsOneWidget);
+          expect(
+            find.textContaining('Waiting for a free upload slot'),
+            findsOneWidget,
+          );
+          await tester.scrollUntilVisible(
+            find.text('Clear history'),
+            200,
+            scrollable: find.byType(Scrollable).first,
+          );
+          expect(find.text('Clear history'), findsOneWidget);
           expect(tester.takeException(), isNull);
         }
       }
-      await pump(tester, s);
-      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
-      await expectLater(tester, meetsGuideline(textContrastGuideline));
-      await pump(tester, s, brightness: Brightness.light);
-      await expectLater(tester, meetsGuideline(textContrastGuideline));
+      for (final b in Brightness.values) {
+        await pump(tester, s, brightness: b);
+        await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+      }
       final folder = tester.getSemantics(find.text('One folder'));
       expect(folder.flagsCollection.isChecked, CheckedState.isTrue);
       expect(
@@ -572,45 +1039,168 @@ void main() {
       semantics.dispose();
     });
 
-    testWidgets('consent needs the rights box and shows count and size', (
-      tester,
-    ) async {
+    testWidgets('consent shows unknown-origin review off by default, wraps '
+        'folder names at 2x, shows local song list, and rejects mid-preview '
+        'changes', (tester) async {
       final s = await tester.runAsync(() async {
-        w.lib('Artist/Album/01.flac', 1500);
-        w.lib('Soulseek/x/02.flac');
+        w.lib('Synthetic Artist/Album/01 - Old Manual.flac', 1500);
+        w.lib('Fixture Ensemble/Suite/02 - Old Untracked.flac', 2200);
+        w.lib('Soulseek/x/03 - Slsk.flac', 1200);
         return w.sharing();
       });
       final phone = direct(ShareEngine());
       addTearDown(phone.dispose);
       s!.attach(phone);
-      await pump(tester, s);
+
+      Future<void> reveal(
+        Finder target,
+        Finder scrollable, {
+        double delta = 150,
+      }) async {
+        if (target.evaluate().isEmpty) {
+          await tester.scrollUntilVisible(
+            target,
+            delta,
+            scrollable: scrollable,
+          );
+        }
+        await tester.runAsync(
+          () =>
+              Scrollable.ensureVisible(tester.element(target), alignment: 0.5),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> waitLoaded() async {
+        for (var i = 0; i < 20; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+          await tester.pump();
+          if (find.byType(CircularProgressIndicator).evaluate().isEmpty &&
+              find.text('Checking library…').evaluate().isEmpty) {
+            break;
+          }
+        }
+        await tester.pumpAndSettle();
+      }
+
+      for (final b in Brightness.values) {
+        await pump(tester, s, brightness: b, width: 390, scale: 2.0);
+        await reveal(find.text('Library music'), find.byType(Scrollable).first);
+        await tester.tap(find.text('Library music'));
+        await tester.pump();
+        await waitLoaded();
+
+        expect(find.text('Share your library?'), findsOneWidget);
+        // Conservative default: 0 songs shared now, 2 unknown-origin left out.
+        expect(find.text('0 songs shared now'), findsOneWidget);
+        expect(
+          find.textContaining('Known downloads left out: 1 file.'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            'Existing music with unknown origin left out: 2 songs.',
+          ),
+          findsOneWidget,
+        );
+        // No blanket overpromise about "other downloads saved in Music".
+        expect(
+          find.textContaining('other downloads saved in Music'),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+
+        // Open the local review sheet to inspect unknown-origin songs.
+        final seeBtn = find.text('See 2 songs with unknown origin');
+        await reveal(seeBtn, find.byType(Scrollable).last);
+        await tester.tap(seeBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('Existing music with unknown origin'), findsOneWidget);
+        expect(find.text('01 - Old Manual.flac'), findsOneWidget);
+        expect(find.text('02 - Old Untracked.flac'), findsOneWidget);
+        await tester.tap(find.text('Done'));
+        await tester.pumpAndSettle();
+
+        // Opt into unknown origin -> folder rows wrap without ellipsis!
+        final unknownToggle = find.text(
+          'Also share existing music with unknown origin',
+        );
+        await reveal(unknownToggle, find.byType(Scrollable).last, delta: -150);
+        await tester.tap(unknownToggle);
+        await tester.pump();
+        await waitLoaded();
+
+        final folderFinder = find.text('Synthetic Artist · 1 song');
+        await reveal(folderFinder, find.byType(Scrollable).last, delta: -150);
+        final folderText = tester.widget<Text>(folderFinder);
+        expect(folderText.overflow, isNot(TextOverflow.ellipsis));
+        expect(folderText.maxLines, isNull);
+
+        // Check scrolled consent controls at 2x in both themes (no overflow).
+        final cancelBtn = find.text('Cancel');
+        await reveal(cancelBtn, find.byType(Scrollable).last);
+        expect(tester.takeException(), isNull);
+        await tester.tap(cancelBtn);
+        await tester.pumpAndSettle();
+      }
+
+      // Now test mid-preview change in the consent sheet!
+      await pump(
+        tester,
+        s,
+        brightness: Brightness.dark,
+        width: 390,
+        scale: 1.0,
+      );
+      await reveal(find.text('Library music'), find.byType(Scrollable).first);
       await tester.tap(find.text('Library music'));
       await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      await waitLoaded();
+
+      await reveal(
+        find.text('Also share existing music with unknown origin'),
+        find.byType(Scrollable).last,
+      );
+      await tester.tap(
+        find.text('Also share existing music with unknown origin'),
       );
       await tester.pump();
-      expect(find.text('Share your library?'), findsOneWidget);
-      expect(find.textContaining('1 song ·'), findsOneWidget);
-      expect(
-        find.textContaining('Left out: 1 downloaded file'),
-        findsOneWidget,
-      );
-      final confirm = find.widgetWithText(FilledButton, 'Share 1 song');
-      await tester.scrollUntilVisible(
-        confirm,
-        120,
-        scrollable: find.byType(Scrollable).last,
-      );
+      await waitLoaded();
+
+      final rights = find.text('I have the right to share this music');
+      final confirm = find.widgetWithText(FilledButton, 'Share 2 songs');
+      await reveal(confirm, find.byType(Scrollable).last);
       expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
-      await tester.ensureVisible(
-        find.text('I have the right to share this music'),
-      );
-      await tester.pump();
-      await tester.tap(find.text('I have the right to share this music'));
+      await reveal(rights, find.byType(Scrollable).last, delta: -150);
+      await tester.tap(rights);
       await tester.pump();
       expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
+
+      // Mutate the library while the preview is open!
+      await tester.runAsync(() async {
+        w.lib('Third Band/Album/04 - Sneaky.flac', 3000);
+      });
+      await reveal(confirm, find.byType(Scrollable).last);
+      await tester.tap(confirm);
+      await tester.pump();
+      await waitLoaded();
+
+      // Sheet stays open, nothing enabled yet, warning shown, count refreshed to 3!
       expect(s.libraryStore.enabled, isFalse);
+      final warning = find.textContaining(
+        'Your library changed while the preview was open',
+      );
+      await reveal(warning, find.byType(Scrollable).last, delta: -150);
+      expect(warning, findsOneWidget);
+      final refreshedConfirm = find.widgetWithText(
+        FilledButton,
+        'Share 3 songs',
+      );
+      await reveal(refreshedConfirm, find.byType(Scrollable).last);
+      expect(refreshedConfirm, findsOneWidget);
+      expect(tester.widget<FilledButton>(refreshedConfirm).onPressed, isNull);
     });
 
     testWidgets('Mac Companion and off states say nothing is shared here', (

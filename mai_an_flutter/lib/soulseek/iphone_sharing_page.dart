@@ -11,6 +11,7 @@ import 'iphone_sharing.dart';
 import 'soulseek_models.dart';
 import 'soulseek_results.dart';
 import 'soulseek_session.dart';
+import 'soulseek_shares.dart' show ShareEntry;
 
 String _size(int bytes) => bytes <= 0
     ? '0 bytes'
@@ -86,7 +87,7 @@ class _IPhoneSharingPageState extends State<IPhoneSharingPage> {
       if (mounted) notifyText('Sharing', e.message);
     } catch (e) {
       if (mounted) notifyText('Sharing', 'Could not change sharing.');
-      debugPrint('Sharing: $e');
+      debugPrint('Sharing: ${e.runtimeType}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -107,14 +108,7 @@ class _IPhoneSharingPageState extends State<IPhoneSharingPage> {
   }
 
   Future<void> _library() async {
-    final confirmed = await showLibrarySharingConsent(context, _s);
-    if (confirmed == null || !mounted) return;
-    await _run(
-      () => _s.enableLibrary(
-        confirmed.scope,
-        includeDownloads: confirmed.includeDownloads,
-      ),
-    );
+    await showLibrarySharingConsent(context, _s);
   }
 
   Future<void> _stop() async {
@@ -235,27 +229,35 @@ class _Heading extends StatelessWidget {
   final Widget? trailing;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 6),
-    child: Row(
-      children: [
-        Expanded(
-          child: Semantics(
-            header: true,
-            child: Text(
-              text,
-              style: TextStyle(
-                color: context.tones.text,
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
+  Widget build(BuildContext context) {
+    final header = Semantics(
+      header: true,
+      child: Text(
+        text,
+        style: TextStyle(
+          color: context.tones.text,
+          fontSize: 17,
+          fontWeight: FontWeight.w700,
         ),
-        ?trailing,
-      ],
-    ),
-  );
+      ),
+    );
+    final stacked =
+        trailing != null && MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: stacked
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [header, trailing!],
+            )
+          : Row(
+              children: [
+                Expanded(child: header),
+                ?trailing,
+              ],
+            ),
+    );
+  }
 }
 
 class _Card extends StatelessWidget {
@@ -356,7 +358,11 @@ class _StatusCard extends StatelessWidget {
       IPhoneShareSource.folder => 'Source: folder ${_lastPart(s.folder.path)}',
       IPhoneShareSource.library =>
         'Source: library (Music)'
-            '${s.libraryStore.consent?.includeDownloads == true ? ', with downloads' : ', downloads left out'}',
+            '${s.libraryStore.consent?.includeDownloads == true
+                ? ', with downloads'
+                : s.libraryStore.consent?.includeUnknownOrigin == true
+                ? ', known downloads left out'
+                : ', downloads and unreviewed files left out'}',
     };
     return Semantics(
       container: true,
@@ -416,8 +422,9 @@ class _StatusCard extends StatelessWidget {
 
   static String _emptyGuidance(IPhoneSharing s) =>
       s.source == IPhoneShareSource.library
-      ? 'No library music can be shared. Add music in Files › Mai An › Music, '
-            'then tap Rescan.'
+      ? 'No library songs are shared right now. Add new music in '
+            'Files › Mai An › Music, or tap Review to check existing songs '
+            'with unknown origin.'
       : 'Add MP3, FLAC, M4A, WAV, OGG, Opus or AAC files to '
             'Files › On My iPhone › Mai An › ${_lastPart(s.folder.path)}, '
             'then tap Rescan.';
@@ -554,11 +561,13 @@ class _SourceDetails extends StatelessWidget {
               s.reviewReason ??
               [
                 consent?.includeDownloads == true
-                    ? 'Downloads included'
+                    ? 'Known downloads included'
                     : scope != null && scope.downloadsLeftOut > 0
-                    ? 'Downloads left out (${_count(scope.downloadsLeftOut)})'
-                    : 'Downloads left out',
-                'new music is shared automatically',
+                    ? 'Known downloads left out (${_count(scope.downloadsLeftOut)})'
+                    : 'Known downloads left out',
+                if (scope != null && scope.unknownOriginLeftOut > 0)
+                  '${_count(scope.unknownOriginLeftOut)} unknown-origin left out',
+                'eligible new music is shared automatically',
               ].join(' · '),
           action: 'Review',
           onTap: busy ? null : onReview,
@@ -915,8 +924,9 @@ class _Explainer extends StatelessWidget {
               item(
                 Icons.download_rounded,
                 'Downloads',
-                'Files you get from Soulseek, saved in Music › Soulseek. Not '
-                    'shared unless you include them.',
+                'Files downloaded in Mai An (such as Music › Soulseek). '
+                    'Known downloads and existing music with unknown origin '
+                    'stay private unless you include them.',
               ),
               item(
                 Icons.library_music_outlined,
@@ -937,18 +947,13 @@ class _Explainer extends StatelessWidget {
   }
 }
 
-/// The user's confirmed library preview.
-typedef LibraryConsentResult = ({
-  LibraryShareScope scope,
-  bool includeDownloads,
-});
-
-/// The informed opt-in: what will be visible, how much, and that future
-/// music follows. Returns null unless the user confirms.
-Future<LibraryConsentResult?> showLibrarySharingConsent(
+/// The informed opt-in: what will be visible, how much, local review of
+/// unknown-origin files, and that eligible new music follows. Returns true
+/// when library sharing was confirmed and applied, or null/false on cancel.
+Future<bool?> showLibrarySharingConsent(
   BuildContext context,
   IPhoneSharing sharing,
-) => showFrostedSheet<LibraryConsentResult>(
+) => showFrostedSheet<bool>(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
@@ -967,9 +972,12 @@ class _LibraryConsent extends StatefulWidget {
 class _LibraryConsentState extends State<_LibraryConsent> {
   late bool _downloads =
       widget.sharing.libraryStore.consent?.includeDownloads ?? false;
+  bool _includeUnknown = false;
   bool _rights = false;
+  bool _confirming = false;
   LibraryShareScope? _scope;
   String? _error;
+  String? _notice;
   int _request = 0;
 
   @override
@@ -987,6 +995,7 @@ class _LibraryConsentState extends State<_LibraryConsent> {
     try {
       final scope = await widget.sharing.previewLibrary(
         includeDownloads: _downloads,
+        includeUnknownOrigin: _includeUnknown,
       );
       if (mounted && mine == _request) setState(() => _scope = scope);
     } on FileSystemException catch (e) {
@@ -998,12 +1007,72 @@ class _LibraryConsentState extends State<_LibraryConsent> {
     }
   }
 
+  Future<void> _confirm(LibraryShareScope scope) async {
+    if (_confirming) return;
+    setState(() {
+      _confirming = true;
+      _notice = null;
+      _error = null;
+    });
+    try {
+      await widget.sharing.enableLibrary(
+        scope,
+        includeDownloads: _downloads,
+        includeUnknownOrigin: _includeUnknown,
+      );
+      if (mounted) Navigator.pop(context, true);
+    } on LibraryPreviewChangedException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _confirming = false;
+        _rights = false;
+        _notice = e.message;
+      });
+      unawaited(_load());
+    } on FileSystemException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _confirming = false;
+        _rights = false;
+        _error = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      debugPrint('Sharing confirm: ${e.runtimeType}');
+      setState(() {
+        _confirming = false;
+        _rights = false;
+        _notice = 'Could not update sharing. Review the list and try again.';
+      });
+      unawaited(_load());
+    }
+  }
+
+  Future<void> _showSongs({
+    required String title,
+    required String subtitle,
+    required String root,
+    required List<ShareEntry> items,
+  }) => showFrostedSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (_) => _LocalSongsSheet(
+      title: title,
+      subtitle: subtitle,
+      root: root,
+      items: items,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final scope = _scope;
     final review = widget.sharing.reviewReason;
     final reviewing = widget.sharing.source == IPhoneShareSource.library;
     final h = Tokens.pagePad(context);
+    final warn = context.status(Tokens.amber);
     final text = TextStyle(
       color: context.tones.text,
       fontSize: 15,
@@ -1020,7 +1089,7 @@ class _LibraryConsentState extends State<_LibraryConsent> {
         ],
       ),
     );
-    final canConfirm = scope != null && scope.files > 0 && _rights;
+    final canConfirm = scope != null && _rights && !_confirming;
     return ConstrainedBox(
       constraints: BoxConstraints(
         maxHeight: MediaQuery.sizeOf(context).height * 0.88,
@@ -1048,6 +1117,16 @@ class _LibraryConsentState extends State<_LibraryConsent> {
           if (review != null) ...[
             const SizedBox(height: 6),
             Text('$review Confirm again to resume sharing.', style: text),
+          ],
+          if (_notice != null) ...[
+            const SizedBox(height: 10),
+            _Card(
+              border: warn.withValues(alpha: 0.6),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(_notice!, style: text),
+              ),
+            ),
           ],
           const SizedBox(height: 12),
           Text(
@@ -1080,7 +1159,7 @@ class _LibraryConsentState extends State<_LibraryConsent> {
                     children: [
                       Text(
                         s.files == 0
-                            ? 'No eligible music'
+                            ? '0 songs shared now'
                             : '${_songs(s.files)} · ${_size(s.bytes)}',
                         style: TextStyle(
                           color: context.tones.text,
@@ -1090,13 +1169,22 @@ class _LibraryConsentState extends State<_LibraryConsent> {
                       ),
                       const SizedBox(height: 4),
                       Text('From Files › Mai An › Music', style: dim),
+                      if (s.files == 0 &&
+                          (s.unknownOrigin.isNotEmpty ||
+                              s.downloadsLeftOut > 0)) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Existing downloads and unreviewed files stay '
+                          'private unless included below.',
+                          style: dim,
+                        ),
+                      ],
                       for (final (name, n) in s.folders.take(4))
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
                           child: Text(
                             '${name.isEmpty ? 'Music (top level)' : name} · ${_songs(n)}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            softWrap: true,
                             style: dim,
                           ),
                         ),
@@ -1105,24 +1193,89 @@ class _LibraryConsentState extends State<_LibraryConsent> {
                           padding: const EdgeInsets.only(top: 4),
                           child: Text(
                             'and ${_count(s.folders.length - 4)} more folders',
+                            softWrap: true,
                             style: dim,
                           ),
                         ),
+                      if (s.entries.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 8,
+                              ),
+                              foregroundColor: Tokens.legibleAccent(
+                                context.source('soulseek'),
+                              ),
+                            ),
+                            icon: const Icon(Icons.list_alt_rounded, size: 18),
+                            label: Text('See ${_songs(s.files)} to share'),
+                            onPressed: () => unawaited(
+                              _showSongs(
+                                title: 'Songs to share',
+                                subtitle:
+                                    'These ${_songs(s.files)} (${_size(s.bytes)}) '
+                                    'will be visible to Soulseek peers while '
+                                    'online.',
+                                root: s.root,
+                                items: s.entries,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 },
               ),
             ),
           ),
+          if (scope != null &&
+              (scope.provenanceUnreadable || scope.provenanceIncomplete)) ...[
+            const SizedBox(height: 10),
+            _Card(
+              border: warn.withValues(alpha: 0.6),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  scope.provenanceUnreadable
+                      ? 'Download history could not be read, so existing files '
+                            'outside Soulseek folders are treated as unknown '
+                            'origin and kept private unless you include them.'
+                      : 'Older download records are no longer kept, so '
+                            'unrecorded files stay private as unknown origin '
+                            'unless you review and include them.',
+                  style: text,
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
-          bullet('Music you add to the library later is shared automatically.'),
+          bullet(
+            'New music you add to Music (outside downloads) is shared '
+            'automatically.',
+          ),
           if (scope != null)
             bullet(
               [
                 _downloads
-                    ? 'Downloads are included.'
-                    : 'Left out: ${_count(scope.downloadsLeftOut)} downloaded '
+                    ? 'Known downloads are included.'
+                    : 'Known downloads left out: '
+                          '${_count(scope.downloadsLeftOut)} '
                           'file${scope.downloadsLeftOut == 1 ? '' : 's'}.',
+                if (scope.unknownOrigin.isNotEmpty)
+                  _includeUnknown
+                      ? 'Including ${_count(scope.unknownOrigin.length)} '
+                            'reviewed existing '
+                            'song${scope.unknownOrigin.length == 1 ? '' : 's'} '
+                            'with unknown origin.'
+                      : 'Existing music with unknown origin left out: '
+                            '${_count(scope.unknownOriginLeftOut)} '
+                            'song${scope.unknownOriginLeftOut == 1 ? '' : 's'}.',
                 if (scope.otherLeftOut > 0)
                   '${_count(scope.otherLeftOut)} other '
                       'file${scope.otherLeftOut == 1 ? ' is' : 's are'} not '
@@ -1136,19 +1289,74 @@ class _LibraryConsentState extends State<_LibraryConsent> {
           Material(
             type: MaterialType.transparency,
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (scope != null && scope.unknownOrigin.isNotEmpty) ...[
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: _includeUnknown,
+                    onChanged: _confirming
+                        ? null
+                        : (v) {
+                            setState(() => _includeUnknown = v ?? false);
+                            unawaited(_load());
+                          },
+                    title: Text(
+                      'Also share existing music with unknown origin',
+                      style: text,
+                    ),
+                    subtitle: Text(
+                      'Off by default. Mai An can’t tell if these '
+                      '${_songs(scope.unknownOrigin.length)} '
+                      '(${_size(scope.unknownOriginBytes)}) were added by you '
+                      'or downloaded earlier.',
+                      style: dim,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                        foregroundColor: context.tones.text,
+                        side: BorderSide(color: context.tones.surface2),
+                      ),
+                      icon: const Icon(Icons.visibility_outlined),
+                      label: Text(
+                        'See ${_songs(scope.unknownOrigin.length)} with '
+                        'unknown origin',
+                      ),
+                      onPressed: () => unawaited(
+                        _showSongs(
+                          title: 'Existing music with unknown origin',
+                          subtitle:
+                              'Mai An has no reliable record of how these '
+                              '${_songs(scope.unknownOrigin.length)} '
+                              '(${_size(scope.unknownOriginBytes)}) entered '
+                              'Music. They stay private unless you include '
+                              'them.',
+                          root: scope.root,
+                          items: scope.unknownOrigin,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   controlAffinity: ListTileControlAffinity.leading,
                   value: _downloads,
-                  onChanged: (v) {
-                    setState(() => _downloads = v ?? false);
-                    unawaited(_load());
-                  },
+                  onChanged: _confirming
+                      ? null
+                      : (v) {
+                          setState(() => _downloads = v ?? false);
+                          unawaited(_load());
+                        },
                   title: Text('Also share downloaded music', style: text),
                   subtitle: Text(
-                    'Off: Soulseek downloads and other downloads saved in Music '
-                    'stay private.',
+                    'Off: Soulseek folders and recorded downloads stay '
+                    'private.',
                     style: dim,
                   ),
                 ),
@@ -1156,7 +1364,9 @@ class _LibraryConsentState extends State<_LibraryConsent> {
                   contentPadding: EdgeInsets.zero,
                   controlAffinity: ListTileControlAffinity.leading,
                   value: _rights,
-                  onChanged: (v) => setState(() => _rights = v ?? false),
+                  onChanged: _confirming
+                      ? null
+                      : (v) => setState(() => _rights = v ?? false),
                   title: Text(
                     'I have the right to share this music',
                     style: text,
@@ -1174,16 +1384,15 @@ class _LibraryConsentState extends State<_LibraryConsent> {
                 backgroundColor: context.source('soulseek'),
                 foregroundColor: Tokens.onAccent(context.source('soulseek')),
               ),
-              onPressed: canConfirm
-                  ? () => Navigator.pop<LibraryConsentResult>(context, (
-                      scope: scope,
-                      includeDownloads: _downloads,
-                    ))
-                  : null,
+              onPressed: canConfirm ? () => unawaited(_confirm(scope)) : null,
               child: Text(
-                scope == null || scope.files == 0
+                _confirming
+                    ? 'Checking library…'
+                    : scope == null
                     ? 'Share library'
-                    : 'Share ${_songs(scope.files)}',
+                    : scope.files > 0
+                    ? 'Share ${_songs(scope.files)}'
+                    : 'Share new music only',
               ),
             ),
           ),
@@ -1194,8 +1403,135 @@ class _LibraryConsentState extends State<_LibraryConsent> {
               style: TextButton.styleFrom(
                 minimumSize: const Size.fromHeight(48),
               ),
-              onPressed: () => Navigator.pop(context),
+              onPressed: _confirming ? null : () => Navigator.pop(context),
               child: const Text('Cancel'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Local read-only list of affected songs so the user can see exact files
+/// before consenting. Everything wraps naturally with zero ellipses.
+class _LocalSongsSheet extends StatelessWidget {
+  const _LocalSongsSheet({
+    required this.title,
+    required this.subtitle,
+    required this.root,
+    required this.items,
+  });
+  final String title;
+  final String subtitle;
+  final String root;
+  final List<ShareEntry> items;
+
+  String _relativeFolder(String path) {
+    final rel = path.startsWith('$root/')
+        ? path.substring(root.length + 1)
+        : path;
+    final cut = rel.lastIndexOf('/');
+    return cut <= 0 ? 'Music (top level)' : rel.substring(0, cut);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final h = Tokens.pagePad(context);
+    final bottom = 24 + MediaQuery.viewPaddingOf(context).bottom;
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(h, 0, h, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      color: context.tones.text,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  subtitle,
+                  style: TextStyle(
+                    color: context.tones.dim,
+                    fontSize: 14,
+                    height: 1.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Flexible(
+            child: ListView.separated(
+              shrinkWrap: true,
+              padding: EdgeInsets.fromLTRB(h, 4, h, 12),
+              itemCount: items.length,
+              separatorBuilder: (_, _) =>
+                  Divider(height: 1, color: context.tones.surface2),
+              itemBuilder: (context, i) {
+                final e = items[i];
+                final name = _lastPart(e.path);
+                final folder = _relativeFolder(e.path);
+                final size = _size(e.size);
+                return Semantics(
+                  container: true,
+                  label: '$name, in $folder, $size',
+                  child: ExcludeSemantics(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            name,
+                            softWrap: true,
+                            style: TextStyle(
+                              color: context.tones.text,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '$folder · $size',
+                            softWrap: true,
+                            style: TextStyle(
+                              color: context.tones.dim,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(h, 8, h, bottom),
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+                backgroundColor: context.source('soulseek'),
+                foregroundColor: Tokens.onAccent(context.source('soulseek')),
+              ),
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Done'),
             ),
           ),
         ],

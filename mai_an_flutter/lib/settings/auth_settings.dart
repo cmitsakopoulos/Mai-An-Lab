@@ -267,33 +267,99 @@ class _AuthGroupState extends State<AuthGroup> {
   Widget _phoneSharingSection(IPhoneSharing sharing) {
     final sk = _sk;
     const slots = [1, 2, 3, 4, 5, 6, 8, 10];
-    return SettingsAnchor(
-      id: 'account.soulseek_sharing',
-      child: SettingsSection(
-        header: 'Sharing on this iPhone',
-        footer:
-            'Choose what peers can see, follow uploads and stop sharing. '
-            'The Mac chooses its own share.',
-        children: [
-          ListenableBuilder(
-            listenable: Listenable.merge([
+    return SettingsSection(
+      header: 'Sharing on this iPhone',
+      footer:
+          'Choose what peers can see, follow uploads and stop sharing. '
+          'The Mac chooses its own share.',
+      children: [
+        ListenableBuilder(
+          listenable: Listenable.merge([sharing, ?sharing.session?.listenable]),
+          builder: (context, _) => SettingsTile.nav(
+            leading: SettingsIcon(
+              Icons.ios_share_rounded,
+              color: context.decor(const Color(0xFFFFD60A)),
+            ),
+            title: 'Sharing',
+            subtitle: sharingSummary(sharing),
+            onTap: () => showIPhoneSharing(
+              context,
               sharing,
-              ?sharing.session?.listenable,
-            ]),
-            builder: (context, _) => SettingsTile.nav(
-              leading: SettingsIcon(
-                Icons.ios_share_rounded,
-                color: context.decor(const Color(0xFFFFD60A)),
-              ),
-              title: 'Sharing',
-              subtitle: sharingSummary(sharing),
-              onTap: () => showIPhoneSharing(
-                context,
-                sharing,
-                pickFolder: _pickPhoneFolder,
-              ),
+              pickFolder: _pickPhoneFolder,
             ),
           ),
+        ),
+        SettingsPickerTile<int>(
+          title: 'Uploads at once',
+          value: sk.uploadSlotsWifi < sk.uploadSlotsCellular
+              ? sk.uploadSlotsWifi
+              : sk.uploadSlotsCellular,
+          options: [for (final n in slots) SettingsOption(n, '$n')],
+          onChanged: (n) async {
+            await d.config.update({
+              'soulseek': {'upload_slots_wifi': n, 'upload_slots_cellular': n},
+            });
+            if (mounted) setState(() {});
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _sharingSection() {
+    final sharing = d.iphoneSharing;
+    if (sharing != null) sharing.pickFolder ??= _pickPhoneFolder;
+    return SettingsAnchor(
+      id: 'account.soulseek_sharing',
+      child: sharing != null
+          ? _phoneSharingSection(sharing)
+          : _legacySharingSection(),
+    );
+  }
+
+  Widget _legacySharingSection() {
+    final shares = d.soulseekShares!;
+    final sk = _sk;
+    final root = shares.folder();
+    const slots = [1, 2, 3, 4, 5, 6, 8, 10];
+    return SettingsSection(
+      header: Platform.isIOS ? 'Sharing on this iPhone' : 'Soulseek sharing',
+      footer: Platform.isIOS
+          ? 'The direct route shares audio from this folder. Changing folders ends the direct session. The Mac chooses its own share.'
+          : 'Everything in this folder is shared while you are online.',
+      info:
+          'Soulseek asks everyone to share. While you are online, other '
+          'users can search and download the music in this folder, and '
+          'only this folder. Put in it only music you are allowed to '
+          'share. Uploads stop when you go offline.',
+      children: [
+        SettingsTile.nav(
+          leading: SettingsIcon(
+            Icons.folder_shared_rounded,
+            color: context.decor(const Color(0xFFFFD60A)),
+          ),
+          title: 'Shared folder',
+          subtitle: root.isEmpty ? 'No shared folder' : root,
+          onTap: Platform.isAndroid || shares.iphoneFolder != null
+              ? _pickShareFolder
+              : null,
+        ),
+        if (shares.iphoneFolder != null && root.isNotEmpty)
+          SettingsTile.action(
+            title: 'Stop sharing this folder',
+            onTap: () => _setPhoneShare(null),
+          ),
+        ListenableBuilder(
+          listenable: shares,
+          builder: (context, _) => SettingsTile.action(
+            title: shares.scanning ? 'Reading the folder…' : 'Rescan',
+            subtitle: shares.entries == null
+                ? 'Read when you next go online.'
+                : '${shares.fileCount} file${shares.fileCount == 1 ? '' : 's'} ${shares.iphoneFolder == null ? 'shared' : 'found'}',
+            onTap: shares.scanning ? null : _rescanShares,
+          ),
+        ),
+        if (shares.iphoneFolder != null)
           SettingsPickerTile<int>(
             title: 'Uploads at once',
             value: sk.uploadSlotsWifi < sk.uploadSlotsCellular
@@ -309,94 +375,23 @@ class _AuthGroupState extends State<AuthGroup> {
               });
               if (mounted) setState(() {});
             },
+          )
+        else ...[
+          SettingsPickerTile<int>(
+            title: 'Uploads at once on Wi-Fi',
+            value: sk.uploadSlotsWifi,
+            options: [for (final n in slots) SettingsOption(n, '$n')],
+            onChanged: (n) => _setSlots('upload_slots_wifi', n),
+          ),
+          SettingsPickerTile<int>(
+            title: 'Uploads at once on mobile data',
+            info: 'No speed limit: fewer at once each finish sooner.',
+            value: sk.uploadSlotsCellular,
+            options: [for (final n in slots) SettingsOption(n, '$n')],
+            onChanged: (n) => _setSlots('upload_slots_cellular', n),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _sharingSection() {
-    if (d.iphoneSharing case final sharing?) {
-      sharing.pickFolder ??= _pickPhoneFolder;
-      return _phoneSharingSection(sharing);
-    }
-    final shares = d.soulseekShares!;
-    final sk = _sk;
-    final root = shares.folder();
-    const slots = [1, 2, 3, 4, 5, 6, 8, 10];
-    return SettingsAnchor(
-      id: 'account.soulseek_sharing',
-      child: SettingsSection(
-        header: Platform.isIOS ? 'Sharing on this iPhone' : 'Soulseek sharing',
-        footer: Platform.isIOS
-            ? 'The direct route shares audio from this folder. Changing folders ends the direct session. The Mac chooses its own share.'
-            : 'Everything in this folder is shared while you are online.',
-        info:
-            'Soulseek asks everyone to share. While you are online, other '
-            'users can search and download the music in this folder, and '
-            'only this folder. Put in it only music you are allowed to '
-            'share. Uploads stop when you go offline.',
-        children: [
-          SettingsTile.nav(
-            leading: SettingsIcon(
-              Icons.folder_shared_rounded,
-              color: context.decor(const Color(0xFFFFD60A)),
-            ),
-            title: 'Shared folder',
-            subtitle: root.isEmpty ? 'No shared folder' : root,
-            onTap: Platform.isAndroid || shares.iphoneFolder != null
-                ? _pickShareFolder
-                : null,
-          ),
-          if (shares.iphoneFolder != null && root.isNotEmpty)
-            SettingsTile.action(
-              title: 'Stop sharing this folder',
-              onTap: () => _setPhoneShare(null),
-            ),
-          ListenableBuilder(
-            listenable: shares,
-            builder: (context, _) => SettingsTile.action(
-              title: shares.scanning ? 'Reading the folder…' : 'Rescan',
-              subtitle: shares.entries == null
-                  ? 'Read when you next go online.'
-                  : '${shares.fileCount} file${shares.fileCount == 1 ? '' : 's'} ${shares.iphoneFolder == null ? 'shared' : 'found'}',
-              onTap: shares.scanning ? null : _rescanShares,
-            ),
-          ),
-          if (shares.iphoneFolder != null)
-            SettingsPickerTile<int>(
-              title: 'Uploads at once',
-              value: sk.uploadSlotsWifi < sk.uploadSlotsCellular
-                  ? sk.uploadSlotsWifi
-                  : sk.uploadSlotsCellular,
-              options: [for (final n in slots) SettingsOption(n, '$n')],
-              onChanged: (n) async {
-                await d.config.update({
-                  'soulseek': {
-                    'upload_slots_wifi': n,
-                    'upload_slots_cellular': n,
-                  },
-                });
-                if (mounted) setState(() {});
-              },
-            )
-          else ...[
-            SettingsPickerTile<int>(
-              title: 'Uploads at once on Wi-Fi',
-              value: sk.uploadSlotsWifi,
-              options: [for (final n in slots) SettingsOption(n, '$n')],
-              onChanged: (n) => _setSlots('upload_slots_wifi', n),
-            ),
-            SettingsPickerTile<int>(
-              title: 'Uploads at once on mobile data',
-              info: 'No speed limit: fewer at once each finish sooner.',
-              value: sk.uploadSlotsCellular,
-              options: [for (final n in slots) SettingsOption(n, '$n')],
-              onChanged: (n) => _setSlots('upload_slots_cellular', n),
-            ),
-          ],
-        ],
-      ),
+      ],
     );
   }
 

@@ -37,29 +37,76 @@ void main() {
     debugPrint('SHARINGCAP:$name');
   }
 
+  final hostState =
+      ValueNotifier<({Widget child, Brightness brightness, double dock})>((
+        child: const Scaffold(),
+        brightness: Brightness.dark,
+        dock: 0,
+      ));
+  var hostMounted = false;
+
   Future<void> host(
     WidgetTester tester,
     Widget child, {
     Brightness brightness = Brightness.dark,
     double dock = 0,
   }) async {
-    await tester.pumpWidget(
-      RepaintBoundary(
-        key: boundary,
-        child: MaterialApp(
-          key: UniqueKey(),
-          debugShowCheckedModeBanner: false,
-          theme: Tokens.theme(brightness: brightness),
-          builder: (context, page) => MediaQuery(
-            data: MediaQuery.of(
-              context,
-            ).copyWith(textScaler: TextScaler.linear(_scale)),
-            child: ShellInsets(bottom: dock, child: page!),
+    hostState.value = (child: child, brightness: brightness, dock: dock);
+    if (!hostMounted) {
+      hostMounted = true;
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: ValueListenableBuilder(
+            valueListenable: hostState,
+            builder: (context, s, _) => MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: Tokens.theme(brightness: s.brightness),
+              builder: (context, page) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(_scale)),
+                child: ShellInsets(bottom: s.dock, child: page!),
+              ),
+              home: s.child,
+            ),
           ),
-          home: child,
         ),
+      );
+    }
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> reveal(
+    WidgetTester tester,
+    Finder target,
+    Finder scrollable, {
+    double delta = 180,
+    double alignment = 0.2,
+  }) async {
+    if (target.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(target, delta, scrollable: scrollable);
+    }
+    await tester.runAsync(
+      () => Scrollable.ensureVisible(
+        tester.element(target),
+        alignment: alignment,
       ),
     );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> waitLoaded(WidgetTester tester) async {
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+      if (find.byType(CircularProgressIndicator).evaluate().isEmpty &&
+          find.text('Checking library…').evaluate().isEmpty) {
+        break;
+      }
+    }
     await tester.pumpAndSettle();
   }
 
@@ -97,7 +144,7 @@ void main() {
     await host(tester, page(key: UniqueKey()), brightness: Brightness.light);
     await shot(tester, '02-offline-ready-light$suffix');
 
-    // 2. Online with uploads and history.
+    // 2. Online with uploads and history (scrolled to uploads & history in both themes).
     await tester.runAsync(() => phone.goOnline(explicitStart: true));
     await tester.runAsync(() => s.rescan());
     const mb = 1024 * 1024;
@@ -132,10 +179,40 @@ void main() {
     );
     engine.upload(7, 'queued', size: 25 * mb, name: '03 - Gamma Tone.flac');
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+
     await host(tester, page(key: UniqueKey()));
     await shot(tester, '03-available-dark$suffix');
-    await tester.drag(find.byType(Scrollable).first, const Offset(0, -560));
+    await reveal(
+      tester,
+      find.text('Uploads now'),
+      find.byType(Scrollable).first,
+      alignment: 0.12,
+    );
     await shot(tester, '04-uploads-dark$suffix');
+    await reveal(
+      tester,
+      find.text('Recent uploads'),
+      find.byType(Scrollable).first,
+      alignment: 0.12,
+    );
+    await shot(tester, '04c-history-dark$suffix');
+
+    await host(tester, page(key: UniqueKey()), brightness: Brightness.light);
+    await reveal(
+      tester,
+      find.text('Uploads now'),
+      find.byType(Scrollable).first,
+      alignment: 0.12,
+    );
+    await shot(tester, '04b-uploads-light$suffix');
+    await reveal(
+      tester,
+      find.text('Recent uploads'),
+      find.byType(Scrollable).first,
+      alignment: 0.12,
+    );
+    await shot(tester, '04d-history-light$suffix');
+
     await host(
       tester,
       page(key: UniqueKey()),
@@ -161,14 +238,19 @@ void main() {
     );
     await tester.tap(find.text('Open Soulseek'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
+    await reveal(
+      tester,
       find.text('Sharing'),
-      120,
-      scrollable: find.byType(Scrollable).last,
+      find.byType(Scrollable).last,
+      delta: 120,
+      alignment: 0.5,
     );
     await shot(tester, '06-soulseek-sheet-entry-dark$suffix');
+    Navigator.of(tester.element(find.text('Sharing'))).pop();
+    await tester.pumpAndSettle();
 
-    // 4. Library opt-in preview.
+    // 4. Library opt-in preview: conservative default, local unknown-origin
+    //    review, wrapped folders and consent controls in BOTH themes.
     await tester.runAsync(() async {
       w!.lib('Synthetic Artist/Generated Album/01 - Alpha Tone.flac', 9 << 20);
       w.lib('Synthetic Artist/Generated Album/02 - Beta Tone.flac', 8 << 20);
@@ -176,47 +258,134 @@ void main() {
       w.lib('Soulseek/peer/Downloaded/01 - Dl.flac', 7 << 20);
       w.lib('Fixture Ensemble/Test Suite/notes.txt', 100);
     });
-    await host(tester, page(key: UniqueKey()));
-    await tester.runAsync(
-      () => Scrollable.ensureVisible(
-        tester.element(find.text('Library music')),
-        alignment: 0.5,
-      ),
+
+    // Light theme pass for consent folders, local songs list and controls.
+    await host(tester, page(key: UniqueKey()), brightness: Brightness.light);
+    await reveal(
+      tester,
+      find.text('Library music'),
+      find.byType(Scrollable).first,
+      alignment: 0.5,
     );
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Library music'));
     await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 500)),
+    await waitLoaded(tester);
+    await reveal(
+      tester,
+      find.text('See 3 songs with unknown origin'),
+      find.byType(Scrollable).last,
+      alignment: 0.5,
     );
+    await tester.tap(find.text('See 3 songs with unknown origin'));
     await tester.pumpAndSettle();
-    await shot(tester, '07-library-consent-dark$suffix');
-    await tester.scrollUntilVisible(
+    await shot(tester, '07c-unknown-origin-songs-light$suffix');
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    await reveal(
+      tester,
+      find.text('Also share existing music with unknown origin'),
+      find.byType(Scrollable).last,
+      delta: -180,
+      alignment: 0.4,
+    );
+    await tester.tap(
+      find.text('Also share existing music with unknown origin'),
+    );
+    await tester.pump();
+    await waitLoaded(tester);
+    await reveal(
+      tester,
+      find.text('Share your library?'),
+      find.byType(Scrollable).last,
+      delta: -200,
+      alignment: 0.0,
+    );
+    await shot(tester, '07e-library-consent-folders-light$suffix');
+    await reveal(
+      tester,
       find.text('I have the right to share this music'),
-      120,
-      scrollable: find.byType(Scrollable).last,
+      find.byType(Scrollable).last,
+      alignment: 0.5,
     );
-    await tester.runAsync(
-      () => Scrollable.ensureVisible(
-        tester.element(find.text('I have the right to share this music')),
-        alignment: 0.5,
-      ),
-    );
-    await tester.pumpAndSettle();
     await tester.tap(find.text('I have the right to share this music'));
     await tester.pumpAndSettle();
-    await shot(tester, '08-library-consent-confirm-dark$suffix');
-    final confirm = find.textContaining(RegExp(r'^Share \d'));
-    await tester.runAsync(
-      () => Scrollable.ensureVisible(tester.element(confirm), alignment: 0.5),
+    await reveal(
+      tester,
+      find.text('Cancel'),
+      find.byType(Scrollable).last,
+      alignment: 1.0,
     );
+    await shot(tester, '08b-library-consent-controls-light$suffix');
+    await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
+
+    // Dark theme pass + confirmation.
+    await host(tester, page(key: UniqueKey()));
+    await reveal(
+      tester,
+      find.text('Library music'),
+      find.byType(Scrollable).first,
+      alignment: 0.5,
+    );
+    await tester.tap(find.text('Library music'));
+    await tester.pump();
+    await waitLoaded(tester);
+    await shot(tester, '07-library-consent-default-dark$suffix');
+
+    await reveal(
+      tester,
+      find.text('See 3 songs with unknown origin'),
+      find.byType(Scrollable).last,
+      alignment: 0.5,
+    );
+    await tester.tap(find.text('See 3 songs with unknown origin'));
+    await tester.pumpAndSettle();
+    await shot(tester, '07b-unknown-origin-songs-dark$suffix');
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+
+    await reveal(
+      tester,
+      find.text('Also share existing music with unknown origin'),
+      find.byType(Scrollable).last,
+      delta: -180,
+      alignment: 0.4,
+    );
+    await tester.tap(
+      find.text('Also share existing music with unknown origin'),
+    );
+    await tester.pump();
+    await waitLoaded(tester);
+    await reveal(
+      tester,
+      find.text('Share your library?'),
+      find.byType(Scrollable).last,
+      delta: -200,
+      alignment: 0.0,
+    );
+    await shot(tester, '07d-library-consent-folders-dark$suffix');
+
+    await reveal(
+      tester,
+      find.text('I have the right to share this music'),
+      find.byType(Scrollable).last,
+      alignment: 0.5,
+    );
+    await tester.tap(find.text('I have the right to share this music'));
+    await tester.pumpAndSettle();
+    await reveal(
+      tester,
+      find.text('Cancel'),
+      find.byType(Scrollable).last,
+      alignment: 1.0,
+    );
+    await shot(tester, '08-library-consent-controls-dark$suffix');
+
+    final confirm = find.textContaining(RegExp(r'^Share \d'));
+    await reveal(tester, confirm, find.byType(Scrollable).last, alignment: 0.5);
     await tester.tap(confirm);
     await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 500)),
-    );
-    await tester.pumpAndSettle();
+    await waitLoaded(tester);
     await shot(tester, '09-library-sharing-dark$suffix');
 
     // 5. Fail closed: another account.
@@ -231,9 +400,9 @@ void main() {
     await host(tester, page(key: UniqueKey()), brightness: Brightness.light);
     await shot(tester, '11-not-sharing-light$suffix');
 
-    // Unmount the page before the session goes away.
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pumpAndSettle();
+    // Unmount the page while keeping MaterialApp mounted so simulator
+    // semantics stay consistent before the session goes away.
+    await host(tester, const Scaffold());
     await tester.runAsync(() async {
       await phone.goOffline(OfflineReason.user);
       phone.dispose();
