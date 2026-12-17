@@ -1370,7 +1370,7 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget? _queryNotes(SearchTabController ctrl, {required bool finished}) {
     if (ctrl.soulseek?.isIPhone != true || ctrl.editingQuery) return null;
     final direct = ctrl.soulseek?.iphoneMode == IPhoneSoulseekMode.direct;
-    final searched = ctrl.typedQuery == null ? null : ctrl.activeQuery;
+    final searched = ctrl.typedQuery == null ? null : ctrl.searchedText;
     final counts = ctrl.resultCounts;
     final settled = finished && !ctrl.soulseekSearching && ctrl.isSoulseek;
     final hidden = settled && counts.shown > 0 && counts.shown < counts.total
@@ -1399,7 +1399,9 @@ class _SearchScreenState extends State<SearchScreen> {
     return SoulseekQueryNotes(
       searched: searched,
       typed: ctrl.typedQuery,
-      onSearchAsTyped: () => unawaited(ctrl.searchAsTyped()),
+      onSearchAsTyped: ctrl.offersAsTyped
+          ? () => unawaited(ctrl.searchAsTyped())
+          : null,
       choices: choices,
       onChoose: (c) => unawaited(ctrl.chooseSpelling(c)),
       hints: hints,

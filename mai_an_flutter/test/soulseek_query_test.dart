@@ -20,11 +20,11 @@ void main() {
     });
 
     test('normalizes Unicode spaces and pasted invisible characters', () {
-      expect(tidy('Artist  Song'), 'Artist Song');
-      expect(tidy('Artist Song　Live'), 'Artist Song Live');
-      expect(tidy('Artist Song\t\nB'), 'Artist Song B');
-      expect(tidy('﻿Artist​ Song­'), 'Artist Song');
-      expect(tidy('‎Artist‏ Song'), 'Artist Song');
+      expect(tidy('Artist\u00A0\u00A0Song'), 'Artist Song');
+      expect(tidy('Artist\u2003Song\u3000Live'), 'Artist Song Live');
+      expect(tidy('Artist\u202FSong\t\nB'), 'Artist Song B');
+      expect(tidy('\uFEFFArtist\u200B Song\u00AD'), 'Artist Song');
+      expect(tidy('\u200EArtist\u200F Song'), 'Artist Song');
     });
 
     test('removes only clear trailing video labels', () {
@@ -78,21 +78,22 @@ void main() {
         'Mötley Crüe',
         'U2',
         'M83',
-        'B',
         '"Exact Words" Artist',
         'Artist -live -remix',
         '*adiohead creep',
         'Artist & Friends',
         'Simon + Garfunkel',
         'Song?',
-        'Ry X',
         'نجوى كرم',
         'मेरा गाना',
-        'a‍b',
-        'سلام‌ها',
+        'a\u200Db',
+        'سلام\u200Cها',
       ]) {
         expect(tidy(keep), keep, reason: keep);
-        expect(tidySoulseekQuery(keep).showsChange, isFalse, reason: keep);
+        // Only the engine's own one-letter rule changes what Soulseek gets.
+        final t = tidySoulseekQuery(keep);
+        expect(t.wire, soulseekWireText(keep), reason: keep);
+        expect(t.offersAsTyped, isFalse, reason: keep);
       }
     });
 
@@ -107,17 +108,52 @@ void main() {
       final exclusions = tidySoulseekQuery('-live — -remix');
       expect(exclusions.searchable, isFalse);
       expect(exclusions.problem, kQueryOnlyExclusions);
-      expect(tidySoulseekQuery(' ​').searchable, isFalse);
+      expect(tidySoulseekQuery('\u00A0\u200B').searchable, isFalse);
       expect(tidySoulseekQuery('*').searchable, isFalse);
     });
 
     test('says what changed only when more than ordinary spaces changed', () {
       expect(tidySoulseekQuery('Artist  Song').showsChange, isFalse);
       expect(tidySoulseekQuery('Artist - Song').showsChange, isTrue);
-      expect(tidySoulseekQuery('Artist Song').showsChange, isTrue);
+      expect(tidySoulseekQuery('Artist\u00A0Song').showsChange, isTrue);
+      // The engine already drops one-character words such as a lone dash,
+      // so searching as typed would send the same words: not offered.
+      final dash = tidySoulseekQuery('Radiohead  —  Creep');
+      expect(dash.wire, 'Radiohead Creep');
+      expect(dash.asTypedWire, 'Radiohead Creep');
+      expect(dash.offersAsTyped, isFalse);
+      final label = tidySoulseekQuery('Artist – Song (Official Video)');
+      expect(label.wire, 'Artist Song');
+      expect(label.asTypedWire, 'Artist Song (Official Video)');
+      expect(label.offersAsTyped, isTrue);
+      final nbsp = tidySoulseekQuery('Artist\u00A0Song');
+      expect(nbsp.wire, 'Artist Song');
+      expect(nbsp.asTypedWire, 'Artist\u00A0Song', reason: 'one word');
+      expect(nbsp.offersAsTyped, isTrue);
       final t = tidySoulseekQuery('  Artist – Song (Official Video) ');
       expect(t.original, 'Artist – Song (Official Video)');
       expect(t.query, 'Artist Song');
+    });
+
+    test('mirrors the engine: one-letter words never reach Soulseek', () {
+      expect(soulseekWireText('Radiohead  —  Creep'), 'Radiohead Creep');
+      expect(
+        soulseekWireText('FiXture    x -skip  alpha'),
+        'FiXture alpha -skip',
+      );
+      expect(soulseekWireText('a -b -b --c d'), '-b -c');
+      final ryx = tidySoulseekQuery('Ry X');
+      expect(ryx.query, 'Ry X', reason: 'the text sent to the engine');
+      expect(ryx.wire, 'Ry');
+      expect(ryx.showsChange, isTrue, reason: 'says what was searched');
+      for (final text in ['B', 'B -live', 'x — y', '坂 -本龍']) {
+        final t = tidySoulseekQuery(text);
+        expect(t.searchable, isFalse, reason: text);
+        expect(t.problem, kQueryTooShort, reason: text);
+        expect(verbatimSoulseekQuery(text).searchable, isFalse);
+      }
+      expect(tidySoulseekQuery('坂本 龍一').wire, '坂本 龍一');
+      expect(tidySoulseekQuery('U2').searchable, isTrue);
     });
 
     test('is idempotent', () {
@@ -133,10 +169,13 @@ void main() {
       }
     });
 
-    test('verbatim keeps the text exactly and never shows a change', () {
+    test('verbatim keeps the text exactly and never offers itself', () {
       final v = verbatimSoulseekQuery('  Radiohead  —  Creep ');
       expect(v.query, 'Radiohead  —  Creep');
-      expect(v.showsChange, isFalse);
+      expect(v.wire, 'Radiohead Creep');
+      expect(v.showsChange, isTrue, reason: 'the engine drops the dash');
+      expect(v.offersAsTyped, isFalse);
+      expect(verbatimSoulseekQuery('Artist Song').showsChange, isFalse);
       expect(verbatimSoulseekQuery(' — ').searchable, isFalse);
       expect(verbatimSoulseekQuery('-x').problem, kQueryOnlyExclusions);
     });

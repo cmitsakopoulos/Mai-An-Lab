@@ -141,6 +141,13 @@ class SearchTabController extends ChangeNotifier {
   String? _typedQuery;
   String? get typedQuery => _typedQuery;
 
+  /// What the Soulseek server received for the search on screen, and
+  /// whether "Search as typed" would send different words.
+  String _searchedWire = '';
+  String get searchedText => _searchedWire;
+  bool _offersAsTyped = false;
+  bool get offersAsTyped => _offersAsTyped;
+
   /// iPhone: "Did you mean?" choices for the search on screen, from names
   /// on this iPhone. Showing them sends nothing.
   List<SpellingChoice> _spelling = const [];
@@ -587,6 +594,8 @@ class SearchTabController extends ChangeNotifier {
     var query = rawQuery.trim();
     final tidyHere = soulseek?.isIPhone == true;
     String? typed;
+    var wire = '';
+    var asTypedOffered = false;
     if (tidyHere && query.isNotEmpty) {
       if (asTyped) queryMemory.keepAsTyped(query);
       // A chosen spelling is searched exactly as shown on its button.
@@ -598,6 +607,8 @@ class SearchTabController extends ChangeNotifier {
         return;
       }
       if (t.showsChange) typed = t.original;
+      wire = t.wire;
+      asTypedOffered = t.offersAsTyped;
       query = t.query;
     }
     if (query.isEmpty) {
@@ -608,6 +619,8 @@ class SearchTabController extends ChangeNotifier {
     final id = ++_searchId;
     _resetQueryNotes();
     _typedQuery = typed;
+    _searchedWire = wire;
+    _offersAsTyped = asTypedOffered;
     _chosen = choice;
     if (tidyHere) unawaited(_loadSpelling(query, id));
     _searchSummary = null;
@@ -850,7 +863,7 @@ class SearchTabController extends ChangeNotifier {
   /// run so repeating it stays as typed in either screen.
   Future<void> searchAsTyped() async {
     final typed = _typedQuery;
-    if (typed == null) return;
+    if (typed == null || !_offersAsTyped) return;
     await search(typed, asTyped: true);
   }
 
@@ -860,6 +873,8 @@ class SearchTabController extends ChangeNotifier {
 
   void _resetQueryNotes() {
     _typedQuery = null;
+    _searchedWire = '';
+    _offersAsTyped = false;
     _spelling = const [];
     _chosen = null;
     _queryProblem = null;

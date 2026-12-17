@@ -54,6 +54,10 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
   /// changed it, and "Did you mean?" choices for it (local only).
   String? searched;
   String? typed;
+  bool asTypedOffered = false;
+
+  /// What went to the engine for the last submission.
+  String term = '';
   List<SpellingChoice> choices = const [];
   SpellingChoice? chosen;
 
@@ -111,7 +115,7 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
       });
       return;
     }
-    final term = tidy.query;
+    final term = this.term = tidy.query;
     final next = DirectSearchControl();
     setState(() {
       control = next;
@@ -121,8 +125,9 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
       problem = null;
       problemTone = false;
       hints = const [];
-      searched = term;
+      searched = tidy.wire;
       typed = tidy.showsChange ? tidy.original : null;
+      asTypedOffered = tidy.offersAsTyped;
       choices = const [];
       chosen = choice;
       status = 'Sending your search…';
@@ -229,12 +234,12 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
         if (!current(attempt) || !identical(control, c)) return;
         c.incomplete = true;
         unawaited(subscription?.cancel());
-        _finish(attempt, searched ?? '', c);
+        _finish(attempt, term, c);
       });
       return;
     }
     unawaited(subscription?.cancel());
-    _finish(attempt, searched ?? '', c);
+    _finish(attempt, term, c);
   }
 
   Future<void> _loadSpelling(String term, int attempt) async {
@@ -339,7 +344,7 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
                       SoulseekQueryNotes(
                         searched: typed == null ? null : searched,
                         typed: typed,
-                        onSearchAsTyped: _searchAsTyped,
+                        onSearchAsTyped: asTypedOffered ? _searchAsTyped : null,
                         choices: choices,
                         onChoose: _choose,
                         hints: running ? const [] : hints,

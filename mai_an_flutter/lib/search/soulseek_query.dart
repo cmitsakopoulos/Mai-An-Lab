@@ -26,13 +26,23 @@ class QueryTidy {
     this.query,
     this.problem, {
     this.verbatim = false,
+    this.wire = '',
+    this.asTypedWire = '',
   });
 
   /// The text as typed, without outer spaces.
   final String original;
 
-  /// What goes to Soulseek. Empty when [problem] is set.
+  /// What goes to the Soulseek engine. Empty when [problem] is set.
   final String query;
+
+  /// What the Soulseek server receives for [query]: the engine keeps only
+  /// words longer than one character and puts exclusions last
+  /// ([soulseekWireText]).
+  final String wire;
+
+  /// What the server would receive for [original] exactly as typed.
+  final String asTypedWire;
 
   /// Why nothing can be sent for this text, or null.
   final String? problem;
@@ -42,18 +52,75 @@ class QueryTidy {
   /// The user asked for the text exactly as typed.
   final bool verbatim;
 
-  /// The search differs from what was typed by more than ordinary spaces,
-  /// so the screen says what it actually searched.
-  bool get showsChange =>
-      searchable &&
-      !verbatim &&
-      query != original.split(_asciiSpaces).join(' ');
+  /// What Soulseek receives differs from what was typed by more than
+  /// ordinary spaces, so the screen says what it actually searched.
+  bool get showsChange => searchable && !_sameWords(wire, original);
+
+  /// "Search as typed" would send different words than this search.
+  bool get offersAsTyped =>
+      searchable && !verbatim && asTypedWire.isNotEmpty && asTypedWire != wire;
+
+  /// The same words in the same order and the same exclusions in any
+  /// order: what the server matches on.
+  static bool _sameWords(String a, String b) {
+    ({List<String> terms, Set<String> out}) split(String text) {
+      final tokens = text.split(_asciiSpaces).where((t) => t.isNotEmpty);
+      bool excluded(String t) => t.startsWith('-') && t.length > 1;
+      return (
+        terms: [
+          for (final t in tokens)
+            if (!excluded(t)) t,
+        ],
+        out: {
+          for (final t in tokens)
+            if (excluded(t)) t.replaceFirst(RegExp(r'^-+'), ''),
+        },
+      );
+    }
+
+    final x = split(a);
+    final y = split(b);
+    return x.terms.join(' ') == y.terms.join(' ') &&
+        x.out.length == y.out.length &&
+        x.out.containsAll(y.out);
+  }
 
   static final _asciiSpaces = RegExp(r'[ \t]+');
 }
 
+/// What the Soulseek server receives for [text], as the engine builds it
+/// (Soulseek.NET `SearchQuery` and `SearchAsync`): split on ASCII spaces,
+/// words of one UTF-16 unit dropped, exclusions de-duplicated and last.
+String soulseekWireText(String text) {
+  final tokens = text.split(' ');
+  bool excluded(String t) => t.startsWith('-') && t.length > 1;
+  final terms = [
+    for (final t in tokens)
+      if (!excluded(t) && t.length > 1) t,
+  ];
+  final exclusions = <String>{
+    for (final t in tokens)
+      if (excluded(t)) t.replaceFirst(RegExp(r'^-+'), ''),
+  };
+  return [...terms, for (final e in exclusions) '-$e'].join(' ');
+}
+
+/// The wire text has a word to find: not only exclusions or nothing.
+bool _wireSearchable(String wire) => wire
+    .split(' ')
+    .any(
+      (t) =>
+          t.isNotEmpty &&
+          !t.startsWith('-') &&
+          t.replaceAll('*', '').isNotEmpty,
+    );
+
 /// Shown when the text has no word to look for.
 const kQueryNeedsWord = 'Type an artist, album or song to search for.';
+
+/// Shown when Soulseek would drop every word: it skips one-letter words.
+const kQueryTooShort =
+    'Soulseek skips one-letter words. Add a longer word to search for.';
 
 /// Shown when every word is an exclusion: Soulseek would match nothing.
 const kQueryOnlyExclusions =
@@ -221,9 +288,20 @@ QueryTidy _checked(
       meaningful.any(_isExclusion) ? kQueryOnlyExclusions : kQueryNeedsWord,
     );
   }
-  return verbatim
-      ? QueryTidy._(original, original, null, verbatim: true)
-      : QueryTidy._(original, words.join(' '), null);
+  final query = verbatim ? original : words.join(' ');
+  final wire = soulseekWireText(query);
+  if (!_wireSearchable(wire)) {
+    return QueryTidy._(original, '', kQueryTooShort);
+  }
+  final asTypedWire = soulseekWireText(original);
+  return QueryTidy._(
+    original,
+    query,
+    null,
+    verbatim: verbatim,
+    wire: wire,
+    asTypedWire: _wireSearchable(asTypedWire) ? asTypedWire : '',
+  );
 }
 
 List<String> _words(String text) => [

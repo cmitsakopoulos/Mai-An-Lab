@@ -225,6 +225,12 @@ void main() {
       expect(queries(), ['Radiohead Creep']);
       expect(search.activeQuery, 'Radiohead Creep');
       expect(search.typedQuery, 'Radiohead  —  Creep');
+      expect(search.searchedText, 'Radiohead Creep');
+      expect(
+        search.offersAsTyped,
+        isFalse,
+        reason: 'the engine drops the lone dash either way',
+      );
       wire.answer('Radiohead - Creep.flac', peers: 2);
       await done;
       await settle();
@@ -237,7 +243,7 @@ void main() {
       for (final (typed, expected) in [
         ('Artist – Song (Official Video)', 'Artist Song'),
         (
-          '坂本龍一 — Ryuichi Sakamoto [Official Music Video]',
+          '坂本龍一\u00A0—\u00A0Ryuichi\u2003Sakamoto [Official Music Video]',
           '坂本龍一 Ryuichi Sakamoto',
         ),
         ('Björk – Jóga (Live)', 'Björk Jóga (Live)'),
@@ -265,29 +271,38 @@ void main() {
 
     test('Search as typed sends the original once and is remembered, also '
         'for the Public Search memory', () async {
-      final first = search.search('Radiohead  —  Creep');
+      final first = search.search('Radiohead – Creep (Official Video)');
       await sent(1);
       wire.answer('a.flac');
       await first;
       await settle();
       final asTyped = search.searchAsTyped();
       await sent(2);
-      expect(queries(), ['Radiohead Creep', 'Radiohead  —  Creep']);
-      expect(search.typedQuery, isNull);
-      expect(search.activeQuery, 'Radiohead  —  Creep');
+      expect(queries(), [
+        'Radiohead Creep',
+        'Radiohead – Creep (Official Video)',
+      ]);
+      expect(search.activeQuery, 'Radiohead – Creep (Official Video)');
+      // The engine still drops the lone dash; the card says so and offers
+      // nothing further.
+      expect(search.searchedText, 'Radiohead Creep (Official Video)');
+      expect(search.typedQuery, 'Radiohead – Creep (Official Video)');
+      expect(search.offersAsTyped, isFalse);
       wire.answer('b.flac');
       await asTyped;
       await settle();
-      expect(memory.asTyped('Radiohead  —  Creep'), isTrue);
+      expect(memory.asTyped('Radiohead – Creep (Official Video)'), isTrue);
 
       // Repeating the same text later stays as typed; a changed text is
       // tidied again.
-      final repeat = search.search('Radiohead  —  Creep');
+      final repeat = search.search('Radiohead – Creep (Official Video)');
       await sent(3);
-      expect(queries().last, 'Radiohead  —  Creep');
+      expect(queries().last, 'Radiohead – Creep (Official Video)');
       wire.answer('c.flac');
       await repeat;
-      final changed = search.search('Radiohead  —  Karma Police');
+      final changed = search.search(
+        'Radiohead – Karma Police (Official Video)',
+      );
       await sent(4);
       expect(queries().last, 'Radiohead Karma Police');
       wire.answer('d.flac');
@@ -299,7 +314,13 @@ void main() {
     test(
       'text with nothing to look for sends nothing and does not log in',
       () async {
-        for (final text in [' — – | ', '-live — -remix', ' ​']) {
+        for (final text in [
+          ' — – | ',
+          '-live — -remix',
+          '\u00A0\u200B',
+          'B -live',
+          'x — y',
+        ]) {
           await search.search(text);
           await settle(20);
           expect(search.queryProblem, isNotNull, reason: text);
@@ -307,6 +328,8 @@ void main() {
         }
         expect(wire.connects, 0);
         expect(wire.searches, isEmpty);
+        expect(search.queryProblem, kQueryTooShort);
+        await search.search(' — ');
         expect(search.queryProblem, kQueryNeedsWord);
         await search.search('-live -remix');
         expect(search.queryProblem, kQueryOnlyExclusions);
@@ -529,11 +552,11 @@ void main() {
           scale: scale,
           brightness: brightness,
         );
-        await submitField(t, 'Radiohed  —  Creep');
+        await submitField(t, 'Radiohed – Creep (Official Video)');
         expect(wire.connects, 1);
         expect(queries(), ['Radiohed Creep']);
         final field = t.widget<TextField>(find.byType(TextField).first);
-        expect(field.controller!.text, 'Radiohed  —  Creep');
+        expect(field.controller!.text, 'Radiohed – Creep (Official Video)');
         wire.quiet();
         await frames(t);
         // Typing alone sends nothing.
@@ -564,13 +587,18 @@ void main() {
         expect(t.getSize(asTyped).height, greaterThanOrEqualTo(44));
         await t.tap(asTyped);
         await frames(t);
-        expect(queries(), ['Radiohed Creep', 'Radiohed  —  Creep']);
-        expect(field.controller!.text, 'Radiohed  —  Creep');
+        expect(queries(), [
+          'Radiohed Creep',
+          'Radiohed – Creep (Official Video)',
+        ]);
+        expect(field.controller!.text, 'Radiohed – Creep (Official Video)');
         wire.quiet();
         await frames(t);
 
         final choiceNow = find.byKey(
-          const ValueKey('soulseek-did-you-mean-Radiohead  —  Creep'),
+          const ValueKey(
+            'soulseek-did-you-mean-Radiohead – Creep (Official Video)',
+          ),
         );
         // The as-typed search keeps the separators; the word-level choice
         // keeps them too.
@@ -582,10 +610,10 @@ void main() {
         await frames(t);
         expect(queries(), [
           'Radiohed Creep',
-          'Radiohed  —  Creep',
-          'Radiohead  —  Creep',
+          'Radiohed – Creep (Official Video)',
+          'Radiohead – Creep (Official Video)',
         ]);
-        expect(field.controller!.text, 'Radiohead  —  Creep');
+        expect(field.controller!.text, 'Radiohead – Creep (Official Video)');
         wire.answer('Radiohead - Creep.flac');
         await frames(t);
         expect(search.iphoneMatches, hasLength(1));
@@ -725,7 +753,7 @@ void main() {
     testWidgets('screen switching: General then Public then General shares '
         'the as-typed choice and sends one request per submission', (t) async {
       await mountSearch(t);
-      await submitField(t, 'Fixture  —  Tone');
+      await submitField(t, 'Fixture – Tone (Official Audio)');
       expect(queries(), ['Fixture Tone']);
       wire.quiet();
       await frames(t);
@@ -733,14 +761,21 @@ void main() {
       await frames(t);
       wire.quiet();
       await frames(t);
-      expect(queries(), ['Fixture Tone', 'Fixture  —  Tone']);
+      expect(queries(), ['Fixture Tone', 'Fixture – Tone (Official Audio)']);
 
       await mountPublic(t);
       expect(wire.searches, hasLength(2), reason: 'opening sends nothing');
-      await t.enterText(find.byType(TextField).first, 'Fixture  —  Tone');
+      await t.enterText(
+        find.byType(TextField).first,
+        'Fixture – Tone (Official Audio)',
+      );
       await t.tap(find.text('Search').first);
       await frames(t);
-      expect(queries().last, 'Fixture  —  Tone', reason: 'remembered');
+      expect(
+        queries().last,
+        'Fixture – Tone (Official Audio)',
+        reason: 'remembered',
+      );
       wire.answer('tone.flac');
       await frames(t);
 
