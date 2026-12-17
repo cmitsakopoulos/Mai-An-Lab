@@ -127,8 +127,10 @@ const qDeg = (a, c, b, t) => {
 const f1 = v => v.toFixed(1);
 
 /// Something that runs along [path] for ever: SMIL, so it needs no timer.
+/// It starts [begin] seconds into its run (a negative begin), so nothing
+/// waits parked at the corner for its turn.
 function rider(shape, path, dur, begin, extra) {
-  const m = sv('animateMotion', Object.assign({path, dur: dur + 's', begin: begin + 's', repeatCount: 'indefinite', rotate: 'auto'}, extra || {}));
+  const m = sv('animateMotion', Object.assign({path, dur: dur + 's', begin: (+begin ? '-' + begin : '0') + 's', repeatCount: 'indefinite', rotate: 'auto'}, extra || {}));
   shape.append(m);
   return shape;
 }
