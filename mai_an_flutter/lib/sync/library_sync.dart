@@ -41,6 +41,10 @@ class LibrarySyncer {
   bool _running = false;
   bool _again = false;
 
+  /// Whether a round is on, for what draws it (the Hub's graph shows this
+  /// phone's sync on its link).
+  final busy = ValueNotifier<bool>(false);
+
   /// This phone's id in the catalogue, said when pairing (5.0 C.1) so a
   /// computer replaces its key when it pairs again. Null without a library.
   Future<String?> deviceUid() async {
@@ -77,6 +81,7 @@ class LibrarySyncer {
       return null;
     }
     _running = true;
+    busy.value = true;
     SyncReport? report;
     try {
       do {
@@ -108,6 +113,7 @@ class LibrarySyncer {
       report = null;
     } finally {
       _running = false;
+      busy.value = false;
     }
     return report;
   }

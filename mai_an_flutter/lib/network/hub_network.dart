@@ -149,6 +149,20 @@ class _HubNetworkState extends State<HubNetwork> {
     return 'on $day, $time';
   }
 
+  /// When the graph shown was last true, as a chip.
+  Widget _asOf(DateTime t) => Container(
+    margin: const EdgeInsets.symmetric(horizontal: 6),
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+    decoration: BoxDecoration(
+      color: Tokens.dim.withValues(alpha: 0.14),
+      borderRadius: BorderRadius.circular(99),
+    ),
+    child: Text(
+      'as of ${_when(t)}',
+      style: const TextStyle(fontSize: 11.5, color: Tokens.dim),
+    ),
+  );
+
   Widget _framed(Widget section) => Padding(
     padding: EdgeInsets.fromLTRB(
       Tokens.pagePad(context),
@@ -266,44 +280,50 @@ class _HubNetworkState extends State<HubNetwork> {
     final graph = HouseholdModel.parse(graphJson);
     return SettingsSection(
       header: 'Network',
-      headerTrailing: stale ? _open : null,
+      headerTrailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (stale)
+            _asOf(staleAt)
+          else if (_netLoading)
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          else
+            IconButton(
+              icon: const Icon(Icons.refresh_rounded, size: 20),
+              tooltip: 'Look again',
+              onPressed: () => _loadNet(manual: true),
+            ),
+          ?_open,
+        ],
+      ),
       info: stale
-          ? 'Every device that shares your library, as the computer this '
-                'phone was connected to last saw it. It comes alive again '
-                'when this phone links.'
-          : 'Every device that shares your library, as the computer this phone '
-                'is connected to sees it: how each is reached, what it holds and '
-                'how far behind it is. Tap a device or a link for more. The delay '
-                'is the time for one round trip. '
-                "Remove a device on the computer's page, Network.",
+          ? 'As the computer last saw it. It comes alive again when this '
+                'phone links.'
+          : 'How each device is reached and what it holds. Tap a device or '
+                'a link for more.',
       children: [
-        SettingsTile(
-          leading: dotIcon(Icons.computer_rounded, true),
-          title: '${me['name'] ?? 'This computer'}',
-          subtitle: [
-            _roleOf(me),
-            if (stale)
-              'Not connected · as of ${_when(staleAt)}'
-            else
-              'Connected',
-            ?formatNote(me['keep_format']),
-            if (_amounts(me).isNotEmpty) _amounts(me),
-          ].join(' · '),
-          trailing: stale
-              ? null
-              : _netLoading
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : IconButton(
-                  icon: const Icon(Icons.refresh_rounded, size: 20),
-                  tooltip: 'Look again',
-                  onPressed: () => _loadNet(manual: true),
-                ),
-          onTap: widget.onOpenDevices,
-        ),
+        if (graph == null)
+          SettingsTile(
+            leading: dotIcon(Icons.computer_rounded, true),
+            title: '${me['name'] ?? 'This computer'}',
+            subtitle: [
+              _roleOf(me),
+              if (stale)
+                'Not connected · as of ${_when(staleAt)}'
+              else
+                'Connected',
+              ?formatNote(me['keep_format']),
+              if (_amounts(me).isNotEmpty) _amounts(me),
+            ].join(' · '),
+            onTap: widget.onOpenDevices,
+          ),
         if (graph != null)
           HouseholdGraph(
             model: graph,
@@ -312,6 +332,7 @@ class _HubNetworkState extends State<HubNetwork> {
             stale: stale,
             initialLens: m.graphMemory.lens,
             onLens: (l) => m.graphMemory.lens = l,
+            syncing: m.librarySync?.busy,
           ),
         if (graph == null)
           for (final c in computers)

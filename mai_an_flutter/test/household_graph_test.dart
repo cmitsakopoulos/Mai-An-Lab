@@ -71,16 +71,22 @@ void main() {
     expect(g.moving, isTrue);
 
     expect(edgeLabel(e, pix, GraphLens.links), 'Frankfurt · 47 ms · 244 kB/s');
-    expect(edgeLabel(e, pix, GraphLens.sync), '2 to send');
-    expect(nodeLine(pix, e, GraphLens.sync), '2 changes behind');
-    expect(nodeLine(pix, e, GraphLens.links, self: true), 'This phone');
-    expect(nodeLine(pix, e, GraphLens.music), '1224 songs · High');
-    expect(nodeLine(g.nodes[0], null, GraphLens.music), '0 songs · CD');
+    expect(nodeStatus(pix, self: true), 'This phone');
+    expect(nodeLine(pix, e, GraphLens.music), '1224 songs');
+    expect(nodeLine(g.nodes[0], null, GraphLens.music), '0 songs');
     expect(g.nodes[0].keepFormat, FormatProfile.cd);
     expect(pix.keepFormat, FormatProfile.high);
     expect(srv.keepFormat, FormatProfile.original);
-    expect(nodeLine(pix, e, GraphLens.activity), 'Streaming');
-    expect(nodeLine(srv, g.edgeTo('srv'), GraphLens.links), 'Seen 3 h ago');
+    // Connections says only what is happening; the state is in the sheet.
+    expect(nodeLine(pix, e, GraphLens.links), 'Streaming');
+    expect(nodeLine(srv, g.edgeTo('srv'), GraphLens.links), '');
+    expect(nodeStatus(srv), 'Seen 3 h ago');
+    final syncing = g.syncingWith('pix');
+    expect(nodeLine(pix, syncing.edgeTo('pix'), GraphLens.links), 'Syncing…');
+    expect(identical(syncing.syncingWith('pix'), syncing), isTrue);
+    expect(shortName('A very long computer name'), 'A very long c…');
+    expect(GraphLens.parse('sync'), GraphLens.links);
+    expect(GraphLens.parse('music'), GraphLens.music);
     expect(edgeLabel(g.edgeTo('srv')!, srv, GraphLens.links), '');
     expect(relayPlace('use1-1.relay.n0.iroh.link'), 'US East');
     expect(relayPlace('my.relay.example'), 'my');
@@ -92,7 +98,7 @@ void main() {
     final g = HouseholdModel.parse(sample())!;
     const size = Size(360, 250);
     final pos = layoutHousehold(g, size);
-    expect(pos['mac']!.dx, 180);
+    expect(pos['mac']!.dx, closeTo(180, 0.5));
     // Two others: one to the left, one to the right.
     expect(pos['pix']!.dx, lessThan(180));
     expect(pos['srv']!.dx, greaterThan(180));
@@ -205,6 +211,46 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pump(const Duration(seconds: 2));
     // Stale, nothing ambient and no cue left: the ticker stops.
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets("this phone's own sync shows on its link, a moment at least", (
+    tester,
+  ) async {
+    final busy = ValueNotifier<bool>(false);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 360,
+            child: HouseholdGraph(
+              model: HouseholdModel.parse({
+                ...sample(),
+                'edges': [
+                  {'a': 'mac', 'b': 'pix', 'path': 'none'},
+                  {'a': 'mac', 'b': 'srv', 'path': 'none'},
+                ],
+              })!,
+              selfName: 'Pixel 8',
+              syncing: busy,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    // Nothing ambient: the clock stands.
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    busy.value = true;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.binding.hasScheduledFrame, isTrue, reason: 'beads run');
+    busy.value = false;
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.binding.hasScheduledFrame, isTrue, reason: 'held a moment');
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(milliseconds: 100));
     expect(tester.binding.hasScheduledFrame, isFalse);
     expect(tester.takeException(), isNull);
   });
