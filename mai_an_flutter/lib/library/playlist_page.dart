@@ -666,6 +666,14 @@ class _PlaylistPageState extends State<PlaylistPage> {
               children: [
                 item('edit', Icons.edit_outlined, 'Name and colour', on: w),
                 if (_editable) ...[
+                  item('addsongs', Icons.playlist_add_rounded, 'Add songs…'),
+                  if (rule != null && !rule.live)
+                    item(
+                      'extend',
+                      Icons.east_rounded,
+                      'Extend the walk',
+                      sub: '$_walkCount more, no repeats',
+                    ),
                   item(
                     'sort',
                     Icons.sort_rounded,
@@ -745,6 +753,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
     switch (picked) {
       case 'edit':
         actions.edit(context, p);
+      case 'addsongs':
+        await _addSongs(p);
+      case 'extend':
+        await _walkOn(p);
       case 'rebuild':
         await _rebuild(p);
       case 'sort':
@@ -985,19 +997,55 @@ class _Header extends StatelessWidget {
         12,
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          PlaylistCover(
-            tracks: cover,
-            accent: accent,
-            size: 168,
-            icon: r == null
-                ? CategoryIcons.playlist
-                : Icons.auto_awesome_rounded,
+          // Cover on the left, Play and Shuffle beside it: a big cover
+          // without a tall stack of rows under it.
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              PlaylistCover(
+                tracks: cover,
+                accent: accent,
+                size: 184,
+                icon: r == null
+                    ? CategoryIcons.playlist
+                    : Icons.auto_awesome_rounded,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: primary,
+                        foregroundColor: Tokens.onAccent(primary),
+                        minimumSize: const Size.fromHeight(48),
+                      ),
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      label: const Text('Play'),
+                      onPressed: onPlay,
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: primary,
+                        minimumSize: const Size.fromHeight(48),
+                        side: BorderSide(color: Tokens.tintEdge(primary)),
+                      ),
+                      icon: const Icon(Icons.shuffle_rounded),
+                      label: const Text('Shuffle'),
+                      onPressed: onShuffle,
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 14),
           Text(
             playlist.displayName,
-            textAlign: TextAlign.center,
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
@@ -1012,60 +1060,22 @@ class _Header extends StatelessWidget {
             style: const TextStyle(color: Tokens.dim, fontSize: 13),
           ),
           if (r != null) ...[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(Tokens.radiusPill),
-                border: Border.all(color: Tokens.tintEdge(accent)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.auto_awesome_rounded, size: 14, color: accent),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      r.live ? '${r.describe} · updates itself' : r.describe,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Tokens.text, fontSize: 12),
-                    ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Icon(Icons.auto_awesome_rounded, size: 14, color: accent),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    r.live ? '${r.describe} · updates itself' : r.describe,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Tokens.dim, fontSize: 12),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ],
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: primary,
-                    foregroundColor: Tokens.onAccent(primary),
-                    minimumSize: const Size.fromHeight(46),
-                  ),
-                  icon: const Icon(Icons.play_arrow_rounded),
-                  label: const Text('Play'),
-                  onPressed: onPlay,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: primary,
-                    minimumSize: const Size.fromHeight(46),
-                    side: BorderSide(color: Tokens.tintEdge(primary)),
-                  ),
-                  icon: const Icon(Icons.shuffle_rounded),
-                  label: const Text('Shuffle'),
-                  onPressed: onShuffle,
-                ),
-              ),
-            ],
-          ),
           if (editable && tracks.length > 1)
             const Padding(
               padding: EdgeInsets.only(top: 8),

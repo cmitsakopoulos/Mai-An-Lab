@@ -113,6 +113,8 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   Accounts, App. The gear on Search and Jarvis now opens Settings at the
   top instead of jumping to Authentication or AI Assistant.
 
+- Android playlists: each playlist in the list is a card with a big cover and Play/Shuffle beside the name; the "Seed walk"-style label is gone (a small sparkle badge marks smart ones). On a playlist's page the cover is bigger, with Play and Shuffle to its right. Add songs and Extend the walk are also in the playlist's ⋯ menu, next to Rebuild.
+
 ### Fixed
 
 - Android: long pop-up menus (a playlist song's options) were cut off at half the screen, hiding "Remove from this playlist". Sheets now grow to 90% of the screen and scroll when longer.
