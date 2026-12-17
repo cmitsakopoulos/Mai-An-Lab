@@ -1,5 +1,6 @@
 // PLAN_FRIENDS F1: the phone's friends run on the library's database
 // isolate; this side keeps the friend key and the household key.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -68,6 +69,39 @@ void main() {
       savePref: (k, v) async => prefs[k] = v,
       lib: lib ?? () => P2pLib.open([p2pTestLibrary]),
     );
+
+    test('a preview while the library opens waits for it', () async {
+      LibraryRepository? opened;
+      final ready = Completer<void>();
+      final f = PhoneFriends(
+        repository: () => opened,
+        logins: logins,
+        pref: (k) => prefs[k],
+        savePref: (k, v) async => prefs[k] = v,
+        lib: () => P2pLib.open([p2pTestLibrary]),
+        ready: ready.future,
+      );
+      var done = false;
+      final read = f.inspect();
+      unawaited(read.then((_) => done = true));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(done, isFalse, reason: 'no repository yet: wait, not refuse');
+      opened = repo;
+      ready.complete();
+      expect((await read)['available'], isTrue);
+      expect(prefs, isEmpty);
+
+      // A library that failed to open is still refused, not waited on.
+      final failed = PhoneFriends(
+        repository: () => null,
+        logins: logins,
+        pref: (k) => prefs[k],
+        savePref: (k, v) async => prefs[k] = v,
+        lib: () => P2pLib.open([p2pTestLibrary]),
+        ready: Future<void>.error(StateError('no database'))..ignore(),
+      );
+      await expectLater(failed.inspect(), throwsA(isA<FriendActionRefused>()));
+    }, skip: p2pTestSkip());
 
     test('no link library: the page says so', () async {
       final f = make(lib: () => null);

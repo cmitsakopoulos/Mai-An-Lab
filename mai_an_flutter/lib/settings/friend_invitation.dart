@@ -9,10 +9,17 @@ import '../sync/p2p_link.dart';
 
 /// The OS may deliver before Dart starts. Install the handler before draining
 /// the single pending URL. A new link never replaces a preview under a tap.
+///
+/// On a cold launch the library may still be opening: the pending URL stays
+/// with the scene bridge until [PhoneFriends.whenReady], so it is never taken
+/// only to find Friends unavailable.
 class FriendLinks {
   static const _channel = MethodChannel('mai_an/friend_links');
+  bool _disposed = false;
 
   Future<void> start(BuildContext context, PhoneFriends friends) async {
+    await friends.whenReady();
+    if (_disposed || !context.mounted) return;
     void receive(Object? value) {
       if (context.mounted && value is String) {
         unawaited(reviewFriend(context, friends, link: value));
@@ -29,7 +36,10 @@ class FriendLinks {
     }
   }
 
-  void dispose() => _channel.setMethodCallHandler(null);
+  void dispose() {
+    _disposed = true;
+    _channel.setMethodCallHandler(null);
+  }
 }
 
 /// Version 1 as emitted by the current phone and Companion. Only contact

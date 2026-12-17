@@ -995,6 +995,8 @@ Future<void> startApp({
       savePref: syncHost.savePref,
       vault: const MobileSecretVault.friend(),
       relay: () => sync.remote?.relay,
+      // A cold-start maian://friend link waits for the database to open.
+      ready: loaded,
     );
     sync.friends = friends;
     householdLogins.onReseal = friends.reseal;

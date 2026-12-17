@@ -31,9 +31,11 @@ class PhoneFriends extends ChangeNotifier {
     this.vault,
     this.relay,
     P2pLib? Function()? lib,
+    Future<void>? ready,
   }) : _pref = pref,
        _savePref = savePref,
-       _libOf = lib ?? P2pLib.platform;
+       _libOf = lib ?? P2pLib.platform,
+       _ready = ready ?? Future.value();
 
   final LibraryRepository? Function() repository;
   final HouseholdLoginBridge logins;
@@ -44,6 +46,15 @@ class PhoneFriends extends ChangeNotifier {
   /// The household's own relay, or null for n0's.
   final String? Function()? relay;
   final P2pLib? Function() _libOf;
+
+  /// Completes once the library has opened (main's `library.load()`). On a
+  /// cold launch a friend link can arrive first; it waits for this rather
+  /// than finding no repository.
+  final Future<void> _ready;
+
+  /// [_ready], never throwing: a library that failed to open leaves no
+  /// repository, and [inspect] says Friends is unavailable.
+  Future<void> whenReady() => _ready.then((_) {}, onError: (_) {});
 
   static const idPref = 'friend_id';
   static const secretPref = 'friend_secret';
@@ -71,6 +82,7 @@ class PhoneFriends extends ChangeNotifier {
   /// Read only. A preview never creates keys, advances the outbox, registers
   /// this device, or starts the endpoint.
   Future<Map<String, Object?>> inspect() async {
+    await whenReady();
     final repo = repository();
     if (repo == null ||
         !repo.writable ||
