@@ -650,7 +650,7 @@ class LibraryLink {
         'count': trackCount,
         'seconds': trackSecs,
         'plays': trackPlays,
-        'losslessPct': trackCount > 0 ? (lossless * 100 / trackCount).round() : 0,
+        'lossless_pct': trackCount > 0 ? (lossless * 100 / trackCount).round() : 0,
         'covers': trackCovers,
       },
       'genres': {

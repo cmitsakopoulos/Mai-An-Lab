@@ -371,7 +371,7 @@ class UiServer {
               'application/json',
               jsonEncode(
                 by == 'overview'
-                    ? server.library.overview(where: server.where)
+                    ? {'overview': server.library.overview(where: server.where)}
                     : {
                         'groups': server.library.groups(
                           by,
