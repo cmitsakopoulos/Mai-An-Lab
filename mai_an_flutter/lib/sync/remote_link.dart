@@ -41,16 +41,25 @@ abstract interface class SecretVault {
 class MobileSecretVault implements SecretVault {
   const MobileSecretVault({
     MethodChannel channel = const MethodChannel('mai_an/app'),
-  }) : _ch = channel;
+  }) : _ch = channel,
+       _slot = 'Secret';
+  const MobileSecretVault.household()
+    : _ch = const MethodChannel('mai_an/app'),
+      _slot = 'Household';
+  const MobileSecretVault.friend()
+    : _ch = const MethodChannel('mai_an/app'),
+      _slot = 'Friend';
   const MobileSecretVault.providers()
-    : _ch = const MethodChannel('mai_an/provider_vault');
+    : _ch = const MethodChannel('mai_an/provider_vault'),
+      _slot = 'Secret';
+  final String _slot;
   final MethodChannel _ch;
   @override
   Future<String> seal(String plain) async =>
-      (await _ch.invokeMethod<String>('sealSecret', plain))!;
+      (await _ch.invokeMethod<String>('seal$_slot', plain))!;
   @override
   Future<String?> open(String sealed) =>
-      _ch.invokeMethod<String>('openSecret', sealed);
+      _ch.invokeMethod<String>('open$_slot', sealed);
 }
 
 class RemoteLink extends ChangeNotifier {

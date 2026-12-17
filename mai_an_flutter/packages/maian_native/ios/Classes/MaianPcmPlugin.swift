@@ -148,16 +148,28 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
     case "deviceHealth":
       Task { @MainActor in result(DeviceHealth.read()) }
       return
-    case "sealSecret", "openSecret":
+    case "sealSecret", "openSecret", "sealFriend", "openFriend", "sealHousehold", "openHousehold":
       guard let input = call.arguments as? String else {
         result(FlutterError(code: "INVALID_ARGUMENT", message: "Expected an identity string", details: nil))
         return
       }
       do {
-        if call.method == "sealSecret" {
-          result(try RemoteIdentityStore.seal(input))
-        } else {
+        // Separate device-only slots. An older household handle can still
+        // be read from its original slot but must never write to it.
+        let account: String
+        switch call.method {
+        case "sealFriend", "openFriend": account = "friends.device.v1"
+        case "sealHousehold", "openHousehold": account = "household.key.v1"
+        default: account = "iroh.identity"
+        }
+        if call.method.hasPrefix("seal") {
+          result(try RemoteIdentityStore.seal(input, account: account))
+        } else if let value = try RemoteIdentityStore.open(input, account: account) {
+          result(value)
+        } else if call.method == "openHousehold" {
           result(try RemoteIdentityStore.open(input))
+        } else {
+          result(nil)
         }
       } catch {
         result(FlutterError(code: "KEYCHAIN", message: error.localizedDescription, details: nil))

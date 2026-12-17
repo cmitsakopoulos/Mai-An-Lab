@@ -640,7 +640,7 @@ Future<void> startApp({
     settings: settings,
     pref: syncHost.pref,
     savePref: syncHost.savePref,
-    vault: mobileVault,
+    vault: Platform.isIOS ? const MobileSecretVault.household() : mobileVault,
   );
   sync.householdLogins = householdLogins;
   settings.addListener(() => unawaited(householdLogins.reconcile()));

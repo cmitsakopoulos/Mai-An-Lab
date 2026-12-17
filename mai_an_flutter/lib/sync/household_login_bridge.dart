@@ -60,9 +60,17 @@ class HouseholdLoginBridge {
 
   /// The household key, made now if this phone never had one (naming the
   /// household for friends seals its identity under it).
-  Future<HouseholdKey> ensureKey() async {
+  Future<HouseholdKey>? _creating;
+  Future<HouseholdKey> ensureKey() =>
+      _creating ??= _ensureKey().whenComplete(() => _creating = null);
+
+  Future<HouseholdKey> _ensureKey() async {
     final k = await key();
     if (k != null) return k;
+    if (_pref(keyPref) case final String handle when handle.isNotEmpty) {
+      _keyLoaded = false;
+      throw StateError('Stored household key unavailable');
+    }
     final made = HouseholdKey.generate();
     await _keep(made);
     return made;
@@ -207,10 +215,7 @@ class HouseholdLoginBridge {
           }
           marks[source] = LoginMark(hash: localHash, clock: cell?.clock);
         case LoginStep.publish:
-          if (k == null) {
-            k = HouseholdKey.generate();
-            await _keep(k);
-          }
+          k ??= await ensureKey();
           final clock = await repo.householdLoginWrite(
             source,
             local,

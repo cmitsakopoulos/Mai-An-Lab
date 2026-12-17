@@ -30,9 +30,9 @@ enum RemoteIdentityStore {
     return reference(data)
   }
 
-  static func open(_ handle: String) throws -> String? {
+  static func open(_ handle: String, account: String = "iroh.identity") throws -> String? {
     guard handle.hasPrefix("keychain-v1:") else { return nil }
-    guard let data = try read("iroh.identity"), reference(data) == handle else { return nil }
+    guard let data = try read(account), reference(data) == handle else { return nil }
     return String(data: data, encoding: .utf8)
   }
 
