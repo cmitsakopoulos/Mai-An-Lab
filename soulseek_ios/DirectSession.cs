@@ -63,7 +63,13 @@ sealed class DirectSession
     }
     readonly ShareIndex.Builder shareBuilder = new();
     readonly object gate = new();
-    ShareIndex shares = ShareIndex.Empty;
+    // Replaced whole on each committed setShares. Browse, search answers and
+    // every upload open read the current index, so a revocation is immediate.
+    volatile ShareIndex shares = ShareIndex.Empty;
+    // Uploads by job, with the entry they were accepted for. A new index
+    // that no longer lists that exact file cancels the upload, queued or not.
+    readonly ConcurrentDictionary<int, (string Name, ShareIndex.Entry Entry)> uploads = new();
+    readonly ConcurrentDictionary<int, byte> revoked = new();
     SoulseekClient? client;
     DownloadJournal journal = null!;
     readonly ConcurrentDictionary<int, DownloadJournal.Entry> downloads = new();
@@ -179,8 +185,10 @@ sealed class DirectSession
                             }
                             break;
                         case "setShares":
-                            shares = shareBuilder.Add(p) ?? shares;
+                            if (shareBuilder.Add(p) is { } next) ApplyShares(next);
                             break;
+                        case "shareStatus":
+                            return ShareStatus();
                         case "setUploadLimits":
                             slots = Math.Min((int)Calls.Num(p, "wifi", 1, 10), (int)Calls.Num(p, "cellular", 1, 10));
                             break;
@@ -408,9 +416,10 @@ sealed class DirectSession
             startingToken: RandomNumberGenerator.GetInt32(1, int.MaxValue),
             autoAcknowledgePrivateMessages: false, acceptPrivateRoomInvitations: false,
             browseResponseResolver: (_, _) => Task.FromResult(new BrowseResponse(hidden ? [] :
-                shares.Browse(excluded).Select(g => DirectoryEntry(g.Key, g)))),
+                shares.Browse(excluded).Select(g => g.Where(Present).ToList()).Where(g => g.Count > 0)
+                    .Select(g => DirectoryEntry(g[0].Folder, g)))),
             directoryContentsResolver: (_, _, _, folder) => Task.FromResult<IEnumerable<Soulseek.Directory>>(
-                !hidden && shares.Folder(folder, excluded) is { Count: > 0 } entries ? [DirectoryEntry(folder, entries)] : []),
+                !hidden && shares.Folder(folder, excluded).Where(Present).ToList() is { Count: > 0 } entries ? [DirectoryEntry(folder, entries)] : []),
             userInfoResolver: (_, _) => Task.FromResult(new UserInfo("Mai An for iPhone", uploadSlots: slots,
                 queueLength: 0, hasFreeUploadSlot: !hidden && jobs.Keys.Count(i => i < 0) < slots)),
             listenPort: listenPort > 0 ? listenPort : 50000,
@@ -426,7 +435,7 @@ sealed class DirectSession
             searchResponseResolver: (_, token, query) =>
             {
                 if (hidden) return Task.FromResult<SearchResponse>(null!);
-                var files = shares.Search(query.SearchText, excluded).Select(e =>
+                var files = shares.Search(query.SearchText, excluded).Where(Present).Select(e =>
                     new Soulseek.File(1, e.VirtualPath, e.Size, Path.GetExtension(e.RealPath).TrimStart('.'))).ToList();
                 return Task.FromResult(files.Count == 0 ? null! : new SearchResponse(user, token, true, 0, 0, files));
             },
@@ -1285,14 +1294,64 @@ sealed class DirectSession
         catch { handle.Dispose(); throw; }
     }
 
+    /// <summary>The file is still the regular, unlinked file of this size that was listed.</summary>
+    static bool Present(ShareIndex.Entry e)
+    {
+        try
+        {
+            var info = new FileInfo(e.RealPath);
+            return info.Exists && info.LinkTarget == null && info.Length == e.Size;
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    static bool Same(ShareIndex.Entry? now, ShareIndex.Entry accepted) =>
+        now != null && now.RealPath == accepted.RealPath && now.Size == accepted.Size;
+
+    void ApplyShares(ShareIndex next)
+    {
+        shares = next;
+        foreach (var (id, upload) in uploads)
+            if (!Same(next.Lookup(upload.Name), upload.Entry))
+            {
+                revoked.TryAdd(id, 0);
+                Cancel(-id);
+            }
+        var c = client;
+        if (c == null || !c.State.HasFlag(SoulseekClientStates.LoggedIn)) return;
+        _ = c.SetSharedCountsAsync(next.FolderCount, next.FileCount).ContinueWith(
+            t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+    }
+
+    // What a peer can be offered right now: counts only, never a path.
+    JsonObject ShareStatus()
+    {
+        var now = shares;
+        var listed = now.Browse([]).SelectMany(g => g).ToList();
+        return new JsonObject { ["files"] = listed.Count, ["folders"] = now.FolderCount,
+            ["bytes"] = listed.Sum(e => e.Size), ["paused"] = hidden,
+            ["active"] = uploads.Count };
+    }
+
     Task EnqueueUpload(string user, IPEndPoint endpoint, string name)
     {
         if (hidden) throw new DownloadEnqueueException("Sharing is paused.");
         var index = shares;
         if (excluded.Any(x => name.Contains(x, StringComparison.OrdinalIgnoreCase))) throw new DownloadEnqueueException("File not shared.");
         var entry = index.Lookup(name) ?? throw new DownloadEnqueueException("File not shared.");
+        if (!Present(entry)) throw new DownloadEnqueueException("File not shared.");
         var id = Interlocked.Increment(ref nextUpload);
-        StartJob(-id, async (ct, _) =>
+        uploads[id] = (name, entry);
+        // A revocation committed between the lookup and the registration.
+        if (!Same(shares.Lookup(name), entry)) { uploads.TryRemove(id, out _); throw new DownloadEnqueueException("File not shared."); }
+        try { StartUpload(id, user, name, entry); }
+        catch { uploads.TryRemove(id, out _); throw; }
+        return Task.CompletedTask;
+    }
+
+    void StartUpload(int id, string user, string name, ShareIndex.Entry entry)
+    {
+        StartJob(-id, async (ct, job) =>
         {
             long bytes = 0;
             var progress = new Stopwatch();
@@ -1300,14 +1359,23 @@ sealed class DirectSession
             {
                 ["kind"] = "event", ["type"] = "upload", ["json"] = new JsonObject {
                     ["id"] = id, ["username"] = user, ["filename"] = name, ["size"] = entry.Size,
-                    ["bytes"] = bytes, ["state"] = state, ["message"] = message }
+                    ["bytes"] = bytes, ["state"] = state, ["message"] = message,
+                    ["reason"] = revoked.ContainsKey(id) ? "revoked" : null }
             });
             try
             {
                 Report("queued");
                 var t = await client!.UploadAsync(user, name, entry.Size, offset =>
                 {
-                    DownloadJournal.CheckPath(index.Root, entry.RealPath);
+                    // Open time: the file must still be listed, unchanged, inside
+                    // the current root, with no link anywhere on its path.
+                    var now = shares;
+                    if (hidden || !Same(now.Lookup(name), entry))
+                    {
+                        revoked.TryAdd(id, 0);
+                        throw new IOException("No longer shared.");
+                    }
+                    DownloadJournal.CheckPath(now.Root, entry.RealPath);
                     var stream = OpenSharedAudio(entry.RealPath);
                     if (stream.Length != entry.Size) { stream.Dispose(); throw new IOException("Shared file changed."); }
                     stream.Position = offset;
@@ -1324,9 +1392,17 @@ sealed class DirectSession
                 bytes = t.BytesTransferred;
                 Report("completed");
             }
-            catch (Exception e) { Report(ct.IsCancellationRequested ? "cancelled" : "failed", e.Message); }
+            catch (Exception e)
+            {
+                Report(ct.IsCancellationRequested || revoked.ContainsKey(id) ? "cancelled" : "failed",
+                    revoked.ContainsKey(id) ? "No longer shared." : e.Message);
+            }
+            finally
+            {
+                uploads.TryRemove(id, out _);
+                revoked.TryRemove(id, out _);
+            }
         });
-        return Task.CompletedTask;
     }
 }
 
