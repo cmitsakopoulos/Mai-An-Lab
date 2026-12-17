@@ -36,6 +36,10 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   most played songs to play from your own copies. **Send a song** from the
   chat: what's playing, or any song in your library, with the typed text as
   its note.
+- Settings → Friends keeps set-up only (invites, who sees what, privacy,
+  household name); listening along, songs, shared playlists, taste and
+  presets moved to Together, with a link there. Friend notifications open
+  Together.
 - **Playlists: Add more.** The end of a playlist's page is now the one
   place to grow it: search the library, continue the walk (seed walks), or
   walk from the last song: a fresh walk from whatever is last now, so you

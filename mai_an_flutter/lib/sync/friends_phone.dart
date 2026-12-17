@@ -67,6 +67,9 @@ class PhoneFriends extends ChangeNotifier {
   /// Saves a friend's EQ preset here, or uses their Punch settings (F7).
   Future<void> Function(Map<String, Object?> preset)? usePreset;
 
+  /// Opens the Together tab (from Settings → Friends).
+  VoidCallback? openTogether;
+
   /// Says when friends send presets.
   void Function(int fresh)? onNewPresets;
 

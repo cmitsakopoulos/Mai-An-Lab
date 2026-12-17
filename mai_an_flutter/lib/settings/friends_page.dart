@@ -7,10 +7,6 @@ import 'package:mai_an_core/friends.dart' show FriendActionRefused;
 import '../core/notify.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../sync/friends_phone.dart';
-import 'friend_cards_ui.dart';
-import 'friend_playlists_ui.dart';
-import 'friend_presets_ui.dart';
-import 'friend_taste_ui.dart';
 import '../sync/qr_scan_page.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
@@ -104,46 +100,20 @@ class _FriendsGroupState extends State<FriendsGroup> {
         if (s['rotate_suggested'] == true) _rotateCard(),
         if (s['error'] case final String e)
           Dim("The friend link isn't running: $e", color: Tokens.amber),
-        ?_listening(s),
-        if (friends.isNotEmpty)
+        if (f.openTogether case final open?)
           SettingsSection(
-            header: 'Songs from friends',
+            header: 'Together',
             children: [
               SettingsTile.nav(
-                leading: const SettingsIcon(Icons.inbox_rounded),
-                title: 'Inbox',
-                subtitle: switch ((s['unread'] as num?)?.toInt() ?? 0) {
-                  0 => 'Songs friends sent, and the ones you sent',
-                  1 => '1 new song',
-                  final n => '$n new songs',
+                leading: const SettingsIcon(Icons.people_alt_rounded),
+                title: 'Chats, songs and listening along',
+                subtitle: switch (((s['unread'] as num?)?.toInt() ?? 0) +
+                    ((s['chat_unread'] as num?)?.toInt() ?? 0)) {
+                  0 => 'In the Together tab',
+                  1 => '1 new, in the Together tab',
+                  final n => '$n new, in the Together tab',
                 },
-                onTap: () => showFriendInbox(context, f),
-              ),
-              SettingsTile.nav(
-                leading: const SettingsIcon(Icons.queue_music_rounded),
-                title: 'Shared playlists',
-                subtitle: switch ((s['shared_new'] as num?)?.toInt() ?? 0) {
-                  0 => 'Playlists friends shared, and the ones you share',
-                  1 => '1 new or changed',
-                  final n => '$n new or changed',
-                },
-                onTap: () => showSharedPlaylists(context, f),
-              ),
-              SettingsTile.nav(
-                leading: const SettingsIcon(Icons.insights_rounded),
-                title: 'Taste',
-                subtitle: 'How your tastes match, and what your circle plays',
-                onTap: () => showFriendTaste(context, f),
-              ),
-              SettingsTile.nav(
-                leading: const SettingsIcon(Icons.equalizer_rounded),
-                title: 'Presets',
-                subtitle: switch ((s['presets_new'] as num?)?.toInt() ?? 0) {
-                  0 => 'EQ and Punch presets, from friends and to them',
-                  1 => '1 new preset',
-                  final n => '$n new presets',
-                },
-                onTap: () => showFriendPresets(context, f),
+                onTap: open,
               ),
             ],
           ),
@@ -323,100 +293,6 @@ class _FriendsGroupState extends State<FriendsGroup> {
       if (g['taste'] == true) 'your taste',
       if (g['cards'] == false) 'no song cards',
     ].join(' · ');
-  }
-
-  static String _song(Object? song) {
-    if (song is! Map) return 'Waiting for a song';
-    final a = song['artist'];
-    return a is String && a.isNotEmpty
-        ? '${song['title']} · $a'
-        : '${song['title']}';
-  }
-
-  /// What friends play, and listening along (F4): the same as the
-  /// Companion's Friends card.
-  Widget? _listening(Map<String, Object?> s) {
-    final l = (s['listen'] as Map?) ?? const {};
-    final following = l['following'] as Map?;
-    final leading = [
-      for (final x in (l['leading'] as List?) ?? const [])
-        if (x is Map) x,
-    ];
-    final now = [
-      for (final x in (s['now'] as List?) ?? const [])
-        if (x is Map && x['friend'] != following?['friend']) x,
-    ];
-    if (following == null && leading.isEmpty && now.isEmpty) return null;
-    return SettingsSection(
-      header: 'Listening',
-      info:
-          'Listening along plays your own copy of the song they play, in '
-          'step with them. A song you don\'t have is skipped and left in '
-          'your inbox. Playing something else stops it.',
-      children: [
-        if (following != null)
-          SettingsTile(
-            leading: const SettingsIcon(Icons.headphones_rounded),
-            title: 'Listening along with ${following['name']}',
-            subtitle:
-                _song(following['song']) +
-                (following['playing'] == true ? '' : ' · paused'),
-            trailing: TextButton(
-              onPressed: _busy ? null : () => _act('listen/leave'),
-              child: const Text('Leave'),
-            ),
-          ),
-        if (leading.isNotEmpty)
-          SettingsTile(
-            leading: const SettingsIcon(Icons.group_rounded),
-            title: leading.length == 1
-                ? '${leading.single['name']} is listening along'
-                : '${leading.length} friends are listening along',
-            subtitle: 'They hear what you play',
-            trailing: TextButton(
-              onPressed: _busy ? null : () => _act('listen/stop'),
-              child: const Text('Stop'),
-            ),
-          ),
-        for (final x in leading)
-          if (x['can_hand_over'] == true)
-            SettingsTile(
-              title: 'Let ${x['name']} choose the songs',
-              trailing: TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => _act('listen/handover', {'device': x['device']}),
-                child: const Text('Hand over'),
-              ),
-            ),
-        for (final x in now)
-          SettingsTile(
-            leading: const SettingsIcon(Icons.music_note_rounded),
-            title:
-                '${x['name']} ${x['playing'] == true ? 'is playing' : 'paused'}',
-            subtitle:
-                _song(x['song']) +
-                ((x['match'] as Map?)?['where'] == 'none'
-                    ? ' · not in your library'
-                    : ''),
-            trailing: x['can_listen'] == true
-                ? TextButton(
-                    onPressed: _busy
-                        ? null
-                        : () async {
-                            if (await _act('listen/join', {
-                                  'friend': x['friend'],
-                                }) !=
-                                null) {
-                              unawaited(f.report());
-                            }
-                          },
-                    child: const Text('Listen along'),
-                  )
-                : null,
-          ),
-      ],
-    );
   }
 
   Widget _friendTile(Map<String, Object?> x) {

@@ -37,10 +37,10 @@ class TogetherScreen extends StatefulWidget {
   final void Function([SettingsPage?])? onOpenSettings;
 
   @override
-  State<TogetherScreen> createState() => _TogetherScreenState();
+  State<TogetherScreen> createState() => TogetherScreenState();
 }
 
-class _TogetherScreenState extends State<TogetherScreen> {
+class TogetherScreenState extends State<TogetherScreen> {
   PhoneFriends? get f => widget.friends;
   List<Map<String, Object?>> _chats = const [];
   bool _busy = false;
@@ -55,10 +55,10 @@ class _TogetherScreenState extends State<TogetherScreen> {
   }
 
   @override
-  void didUpdateWidget(TogetherScreen old) {
-    super.didUpdateWidget(old);
-    if (old.friends != widget.friends) {
-      old.friends?.removeListener(_changed);
+  void didUpdateWidget(TogetherScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.friends != widget.friends) {
+      oldWidget.friends?.removeListener(_changed);
       widget.friends?.addListener(_changed);
       unawaited(_loadChats());
     }
@@ -114,6 +114,16 @@ class _TogetherScreenState extends State<TogetherScreen> {
   }
 
   void _settings([SettingsPage? page]) => widget.onOpenSettings?.call(page);
+
+  /// Opens friend [identity]'s chat (a notification's target).
+  void openChat(String identity) {
+    for (final x in (f?.state['friends'] as List?) ?? const []) {
+      if (x is Map && x['identity'] == identity) {
+        _openChat(identity, '${x['name']}');
+        return;
+      }
+    }
+  }
 
   void _openChat(String identity, String name) {
     final f = this.f;

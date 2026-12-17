@@ -161,9 +161,12 @@ class AppShellState extends State<AppShell> {
       });
     }
     if (widget.settings?.sync?.friends case final f?) {
-      widget.router?.register('friends', (_) => _openFriends());
+      // Friend notices open Together; 'together:chat:<id>' opens a chat.
+      widget.router?.register('friends', (_) => _openTogether(''));
+      widget.router?.register('together', _openTogether);
       PhoneFriends.active = f;
       f
+        ..openTogether = (() => _openTogether(''))
         ..playSong = _playFriendSong
         ..findOnline = (q) {
           Navigator.of(context).popUntil((r) => r.isFirst);
@@ -209,13 +212,19 @@ class AppShellState extends State<AppShell> {
     }
   }
 
-  /// A song-card notice opens Settings → Friends.
-  void _openFriends() {
-    final deps = widget.settings;
-    if (deps == null) return;
+  final _together = GlobalKey<TogetherScreenState>();
+
+  /// Friend notices and Settings → Friends open the Together tab; with
+  /// [action] `chat:<identity>`, that friend's chat.
+  void _openTogether(String action) {
     WidgetsBinding.instance
       ..addPostFrameCallback((_) {
-        if (mounted) openSettings(context, deps, initial: SettingsPage.friends);
+        if (!mounted) return;
+        Navigator.of(context).popUntil((r) => r.isFirst);
+        switchTab(AppTab.together);
+        if (action.startsWith('chat:')) {
+          _together.currentState?.openChat(action.substring(5));
+        }
       })
       ..ensureVisualUpdate();
   }
@@ -505,9 +514,12 @@ class AppShellState extends State<AppShell> {
     widget.router?.unregister('library');
     widget.router?.unregister('soulseek');
     if (widget.settings?.sync?.friends case final f?) {
-      widget.router?.unregister('friends');
+      widget.router
+        ?..unregister('friends')
+        ..unregister('together');
       if (PhoneFriends.active == f) PhoneFriends.active = null;
       f
+        ..openTogether = null
         ..playSong = null
         ..findOnline = null
         ..onNewCards = null
@@ -684,6 +696,7 @@ class AppShellState extends State<AppShell> {
               _FadeTab(
                 active: tab == AppTab.together,
                 child: TogetherScreen(
+                  key: _together,
                   friends: widget.settings?.sync?.friends,
                   sync: widget.settings?.sync,
                   assistant: _hasJarvis ? widget.assistant : null,
