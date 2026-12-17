@@ -8,6 +8,8 @@ import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'soulseek_chat_ui.dart';
 import 'iphone_soulseek_account_dialog.dart';
+import 'iphone_sharing.dart' show iphoneSharingOf;
+import 'iphone_sharing_page.dart' show IPhoneSharingRow;
 import 'soulseek_legal.dart';
 import 'soulseek_models.dart';
 import 'soulseek_results.dart';
@@ -501,9 +503,20 @@ class _SoulseekSheet extends StatelessWidget {
                 for (final t in transfers)
                   SoulseekDownloadRow(transfer: t, session: s),
               ],
+              // iPhone: sharing, uploads and their history have one place.
+              if (iphoneSharingOf[s] case final sharing?
+                  when sharing.pickFolder != null) ...[
+                const SizedBox(height: 6),
+                IPhoneSharingRow(
+                  sharing: sharing,
+                  pickFolder: sharing.pickFolder!,
+                  dense: true,
+                ),
+              ]
               // Only when someone is downloading from us: no empty
               // section for a feature most sessions never see.
-              if (s.uploads case final uploads when uploads.isNotEmpty) ...[
+              else if (s.uploads case final uploads
+                  when uploads.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Row(
                   children: [

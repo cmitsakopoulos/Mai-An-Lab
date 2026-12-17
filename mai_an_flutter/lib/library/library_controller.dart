@@ -388,6 +388,7 @@ class LibraryController extends ChangeNotifier
     final repo = _repo;
     if (tracks.isEmpty || repo == null || !repo.writable) return false;
     await repo.insertTracksBatch(tracks, const {});
+    onDownloadedFiles?.call([for (final t in tracks) t.path]);
     // The transaction committed. A view refresh error must not make the
     // caller roll back a file already referenced by the catalogue.
     try {
@@ -517,6 +518,7 @@ class LibraryController extends ChangeNotifier
     });
     if (rows.isEmpty) throw const FormatException('Unreadable audio');
     await repo.insertTracksBatch(rows, await repo.artistAliases());
+    onDownloadedFiles?.call(paths);
     await reload();
     onIndexed?.call();
   }
@@ -529,6 +531,10 @@ class LibraryController extends ChangeNotifier
 
   /// A scan indexed something (main.py `schedule_metadata_enrichment`).
   void Function()? onIndexed;
+
+  /// Downloaded files that were just added to the library (iPhone sharing
+  /// keeps them private unless the user includes downloads).
+  void Function(List<String> paths)? onDownloadedFiles;
 
   /// Bumped whenever a library scan completes so Jarvis can re-greet if
   /// needed (assistant.py `_init_greeted = False`).

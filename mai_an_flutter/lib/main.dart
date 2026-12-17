@@ -77,6 +77,8 @@ import 'soulseek/soulseek_engine.dart';
 import 'soulseek/soulseek_session.dart';
 import 'soulseek/soulseek_through_mac.dart';
 import 'soulseek/soulseek_shares.dart';
+import 'soulseek/iphone_sharing.dart';
+import 'settings/folder_browser.dart' show showFolderBrowser;
 import 'soulseek/soulseek_store.dart';
 import 'search/landing_controller.dart';
 import 'search/new_releases.dart';
@@ -349,15 +351,76 @@ Future<void> startApp({
       ? null
       : IPhoneShareFolder(iphoneDocuments, dataDir);
   await iphoneShare?.load();
-  final soulseekShares = ShareLibrary(
-    folder: () =>
-        iphoneShare?.path ??
-        soulseekShareFolder(settings.config.sources.soulseek),
-    iphoneFolder: iphoneShare,
-    scan: iphoneShare?.scan ?? scanShareFolder,
-  );
-  late final SettingsDeps settingsDeps;
   final directAvailable = Platform.isIOS && IPhoneDirectWire.available;
+  // Sharing on this iPhone: one folder or (separately confirmed) the
+  // library's music, never downloads unless the user includes them.
+  final iphoneSharing = iphoneDocuments == null
+      ? null
+      : IPhoneSharing(
+          documents: iphoneDocuments,
+          folder: iphoneShare!,
+          libraryStore: IPhoneLibraryShareStore(dataDir),
+          ledger: IPhoneDownloadLedger(iphoneDocuments.path, dataDir),
+          history: IPhoneUploadHistory(dataDir),
+          music: () => iphoneMusic!,
+          libraryFacts: () async {
+            final repo = library.repository;
+            if (repo == null) return const LibraryFacts(paths: []);
+            final paths = await repo.pathMtimeMap();
+            final ignored = await repo.ignoredFiles();
+            final tracks = await repo.tracksBrief(paths.keys.toList());
+            return LibraryFacts(
+              paths: paths.keys.toList(),
+              ignored: ignored.keys.toSet(),
+              details: {
+                for (final t in tracks.values)
+                  t.path: (t.duration.round(), t.bitrate?.round()),
+              },
+            );
+          },
+          accountIdentity: () async {
+            if (!directAvailable) return null;
+            final saved = await IPhoneSoulseekAccount(
+              simulatorFixture: simulatorFixture != null,
+            ).read();
+            return saved == null
+                ? null
+                : 'direct/${simulatorFixture != null ? 'fixture' : 'public'}/${saved.username}';
+          },
+          excludedDirs: () {
+            final music = iphoneMusic!;
+            final downloads = settings.config.downloadsFolder;
+            return downloads.startsWith('$music/') ? [downloads] : const [];
+          },
+        );
+  await iphoneSharing?.load();
+  if (iphoneSharing != null) {
+    iphoneSharing.pickFolder = (context) async {
+      final sp = await storagePathsFor(dataDir);
+      if (!context.mounted) return null;
+      return showFolderBrowser(
+        context,
+        label: 'Shared Folder',
+        isPrivate: sp.isAppPrivate,
+        documentsDir: iphoneDocuments!.path,
+      );
+    };
+    library.onDownloadedFiles = (paths) =>
+        unawaited(iphoneSharing.ledger.record(paths));
+    var generation = library.scanGeneration;
+    library.addListener(() {
+      if (library.scanGeneration == generation) return;
+      generation = library.scanGeneration;
+      iphoneSharing.libraryChanged();
+    });
+  }
+  final soulseekShares =
+      iphoneSharing?.shares ??
+      ShareLibrary(
+        folder: () => soulseekShareFolder(settings.config.sources.soulseek),
+        scan: scanShareFolder,
+      );
+  late final SettingsDeps settingsDeps;
   final iphonePreference =
       Platform.isIOS && (directAvailable || companionLabConfigured)
       ? IPhoneSoulseekPreference(dataDir)
@@ -421,6 +484,7 @@ Future<void> startApp({
   );
   // The engine owns the peer transfer. Filing can outlive the connection,
   // including a low-battery pause while Android converts the file.
+  iphoneSharing?.attach(soulseek);
   soulseek.onCompleted = (transfer, progress) async {
     if (soulseek.isIPhone) {
       final path = transfer.localPath!;
@@ -1005,6 +1069,7 @@ Future<void> startApp({
   final onboard = writable && await needsOnboarding(dataDir);
   final storage = onboard ? await storagePathsFor(dataDir) : null;
   settingsDeps = SettingsDeps(
+    iphoneSharing: iphoneSharing,
     iphoneSoulseekMusic: iphoneMusic,
     iphoneSoulseek: soulseek.isIPhone ? soulseek : null,
     dataDir: dataDir,

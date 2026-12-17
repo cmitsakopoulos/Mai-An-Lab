@@ -28,6 +28,7 @@ import '../ui/glass_search_bar.dart';
 import '../soulseek/soulseek_shares.dart';
 import '../soulseek/soulseek_session.dart';
 import '../soulseek/soulseek_ui.dart';
+import '../soulseek/iphone_sharing.dart' show IPhoneSharing;
 import '../soulseek/companion_lab_engine.dart';
 import '../soulseek/companion_lab_page.dart';
 import '../soulseek/iphone_direct_search.dart';
@@ -48,6 +49,7 @@ class SettingsDeps {
     this.soulseekShares,
     this.iphoneSoulseek,
     this.iphoneSoulseekMusic,
+    this.iphoneSharing,
   });
 
   final String dataDir;
@@ -71,6 +73,9 @@ class SettingsDeps {
   final ShareLibrary? soulseekShares;
   final SoulseekSession? iphoneSoulseek;
   final String? iphoneSoulseekMusic;
+
+  /// Sharing on this iPhone; null elsewhere (and in tests).
+  final IPhoneSharing? iphoneSharing;
 }
 
 IPhoneCompanionRoute companionSelectorRoute(

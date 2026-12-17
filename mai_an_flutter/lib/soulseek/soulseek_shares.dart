@@ -51,6 +51,9 @@ class IPhoneShareFolder {
                 !p.contains(r'\'),
           );
 
+  /// The chosen folder exists inside Documents with no link on its path.
+  bool get accessible => _accessible(_relative);
+
   bool _accessible(String relative) {
     if (!_safe(relative)) return false;
     try {
