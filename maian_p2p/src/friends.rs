@@ -12,9 +12,11 @@
 //! body; the reply comes back the same way on the same stream. Bodies are
 //! at most [MAX_BODY] bytes.
 //!
-//! Who gets in: keys on a friend's roster ([FriendGate::allow]); while the
-//! add window is open ([FriendGate::open]), any key, for [ADD_WINDOW] per
-//! connection (Dart only accepts an add request from them).
+//! Who gets in: keys on a friend's roster ([FriendGate::allow]); while an
+//! invite is active ([FriendGate::open]), any key within the stranger budget
+//! ([MAX_STRANGERS] concurrent, [STRANGER_TTL] per connection, and
+//! [STRANGER_RATE_PER_MIN] requests/minute globally). Dart only accepts an
+//! `add_request` from strangers.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -22,11 +24,12 @@ use std::{
         Arc, Condvar, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl, SecretKey,
+    Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl, SecretKey, Watcher,
+    address_lookup::{DnsAddressLookup, PkarrResolver},
     endpoint::{Connection, RecvStream, SendStream, presets},
 };
 use serde_json::{Value, json};
@@ -51,9 +54,19 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long to wait before dialing a key discovery didn't know yet.
 const DIAL_RETRY: Duration = Duration::from_millis(750);
 
-/// How long a key that isn't a friend's may stay connected while the add
-/// window is open.
-const ADD_WINDOW: Duration = Duration::from_secs(120);
+/// How long a key that isn't a friend's may stay connected while an invite
+/// is active (P1 stranger budget).
+const STRANGER_TTL: Duration = Duration::from_secs(30);
+
+/// Concurrent non-admitted connections allowed at once so a leaked link
+/// cannot starve existing friends.
+const MAX_STRANGERS: usize = 8;
+
+/// Global cap on stranger requests per rolling minute.
+const STRANGER_RATE_PER_MIN: usize = 20;
+
+/// Maximum per-peer dial entries retained for diagnostics.
+const MAX_DIAL_HISTORY: usize = 64;
 
 #[derive(Clone, Debug, Default)]
 pub struct FriendGate {
@@ -74,7 +87,25 @@ struct Waiting {
     reply: oneshot::Sender<Vec<u8>>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug)]
+struct LastDial {
+    peer: String,
+    at: u64,
+    ms: u64,
+    result: &'static str,
+}
+
+impl LastDial {
+    fn to_json(&self) -> Value {
+        json!({
+            "peer": self.peer,
+            "at": self.at,
+            "ms": self.ms,
+            "result": self.result,
+        })
+    }
+}
+
 struct Shared {
     gate: Mutex<FriendGate>,
     queue: Mutex<VecDeque<Waiting>>,
@@ -82,6 +113,11 @@ struct Shared {
     taken: Mutex<HashMap<u64, oneshot::Sender<Vec<u8>>>>,
     inbound: Mutex<HashMap<EndpointId, Connection>>,
     outbound: tokio::sync::Mutex<HashMap<EndpointId, Connection>>,
+    strangers: Arc<Semaphore>,
+    stranger_ttl: Duration,
+    stranger_reqs: Mutex<VecDeque<Instant>>,
+    last_dial: Mutex<Option<LastDial>>,
+    dials: Mutex<HashMap<EndpointId, LastDial>>,
     next_id: AtomicU64,
     requests_in: AtomicU64,
     requests_out: AtomicU64,
@@ -91,6 +127,31 @@ struct Shared {
     log: Arc<Log>,
 }
 
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            gate: Default::default(),
+            queue: Default::default(),
+            ready: Default::default(),
+            taken: Default::default(),
+            inbound: Default::default(),
+            outbound: Default::default(),
+            strangers: Arc::new(Semaphore::new(MAX_STRANGERS)),
+            stranger_ttl: STRANGER_TTL,
+            stranger_reqs: Default::default(),
+            last_dial: Default::default(),
+            dials: Default::default(),
+            next_id: Default::default(),
+            requests_in: Default::default(),
+            requests_out: Default::default(),
+            refused: Default::default(),
+            last_error: Default::default(),
+            stopped: Default::default(),
+            log: Default::default(),
+        }
+    }
+}
+
 impl Shared {
     fn error(&self, e: impl std::fmt::Display) {
         *self.last_error.lock().unwrap() = Some(e.to_string());
@@ -98,6 +159,53 @@ impl Shared {
 
     fn pending(&self) -> usize {
         self.queue.lock().unwrap().len() + self.taken.lock().unwrap().len()
+    }
+
+    fn take_stranger_rate(&self) -> bool {
+        let now = Instant::now();
+        let cutoff = now.checked_sub(Duration::from_secs(60)).unwrap_or(now);
+        let mut q = self.stranger_reqs.lock().unwrap();
+        while q.front().is_some_and(|t| *t < cutoff) {
+            q.pop_front();
+        }
+        if q.len() >= STRANGER_RATE_PER_MIN {
+            return false;
+        }
+        q.push_back(now);
+        true
+    }
+
+    fn record_dial(&self, peer: EndpointId, elapsed: Duration, result: &'static str) {
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let entry = LastDial {
+            peer: peer.to_string(),
+            at,
+            ms: elapsed.as_millis() as u64,
+            result,
+        };
+        *self.last_dial.lock().unwrap() = Some(entry.clone());
+        let mut dials = self.dials.lock().unwrap();
+        if dials.len() >= MAX_DIAL_HISTORY && !dials.contains_key(&peer) {
+            if let Some(oldest) = dials.iter().min_by_key(|(_, d)| d.at).map(|(k, _)| *k) {
+                dials.remove(&oldest);
+            }
+        }
+        dials.insert(peer, entry);
+    }
+}
+
+fn classify_dial_error(err: &str) -> &'static str {
+    if err.contains("timed out") || err.contains("timeout") {
+        "timeout"
+    } else if err.contains("not a friend") || err.contains("add window over") || err.contains("busy") {
+        "refused"
+    } else if err.contains("addressing") || err.contains("no address") {
+        "no_address"
+    } else {
+        "closed"
     }
 }
 
@@ -126,7 +234,12 @@ impl Friends {
     ) -> Result<Friends, String> {
         let mut b = match &relay {
             None => Endpoint::builder(presets::N0),
+            // F18: keep n0 address resolvers even with a custom relay so a
+            // self-hosted household can still reach n0-hosted friends without
+            // publishing its own address to n0.
             Some(u) => Endpoint::builder(presets::Minimal)
+                .address_lookup(PkarrResolver::n0_dns())
+                .address_lookup(DnsAddressLookup::n0_dns())
                 .relay_mode(RelayMode::Custom(RelayMap::from(u.clone()))),
         }
         .secret_key(secret)
@@ -198,20 +311,37 @@ impl Friends {
     }
 
     /// Sends `body` to friend device `peer` and returns its reply.
+    /// When `wait_online` is set and the home relay is not connected yet,
+    /// waits up to `wait_online` for the endpoint to come online before
+    /// dialing (fixes cold-start cellular timeouts, F10).
     pub async fn request(
         &self,
         peer: EndpointId,
         relay: Option<RelayUrl>,
         body: Vec<u8>,
         timeout: Duration,
+        wait_online: Option<Duration>,
     ) -> Result<Vec<u8>, String> {
         if body.len() > MAX_BODY {
             return Err("too large".into());
         }
         self.shared.requests_out.fetch_add(1, Ordering::Relaxed);
-        let conn = self
-            .connection(peer, relay.or_else(|| self.relay.clone()), timeout.min(CONNECT_TIMEOUT))
-            .await?;
+        let started = Instant::now();
+        if let Some(wait) = wait_online
+            && !wait.is_zero()
+            && !self.is_online()
+        {
+            let _ = tokio::time::timeout(wait, self.endpoint.online()).await;
+        }
+        // F18: never substitute our own self-hosted relay for a peer whose
+        // roster has none (they live on n0 and are resolved via Pkarr/DNS).
+        let conn = match self.connection(peer, relay, timeout.min(CONNECT_TIMEOUT)).await {
+            Ok(c) => c,
+            Err(e) => {
+                self.shared.record_dial(peer, started.elapsed(), classify_dial_error(&e));
+                return Err(e);
+            }
+        };
         let r = tokio::time::timeout(timeout, async {
             let (mut send, mut recv) = conn.open_bi().await.map_err(|e| format!("open: {e}"))?;
             write_frame(&mut send, &body).await?;
@@ -221,11 +351,27 @@ impl Friends {
         .await
         .map_err(|_| "timed out".to_string())
         .and_then(|r| r);
-        if r.is_err() {
-            // A broken connection is dialed afresh next time.
-            self.shared.outbound.lock().await.remove(&peer);
+        match &r {
+            Ok(_) => self.shared.record_dial(peer, started.elapsed(), "ok"),
+            Err(e) => {
+                // A broken connection is dialed afresh next time.
+                self.shared.outbound.lock().await.remove(&peer);
+                let detail = conn
+                    .close_reason()
+                    .map(|r| format!("{e} ({r})"))
+                    .unwrap_or_else(|| e.clone());
+                self.shared.record_dial(peer, started.elapsed(), classify_dial_error(&detail));
+            }
         }
         r
+    }
+
+    fn is_online(&self) -> bool {
+        self.endpoint
+            .home_relay_status()
+            .get()
+            .into_iter()
+            .any(|r| r.is_connected())
     }
 
     /// A cached connection to `peer`, or a new one. A key that discovery
@@ -274,19 +420,31 @@ impl Friends {
         let s = &self.shared;
         let addr = self.endpoint.addr();
         let g = s.gate.lock().unwrap();
+        let last_dial = s.last_dial.lock().unwrap().as_ref().map(LastDial::to_json);
+        let dials: serde_json::Map<String, Value> = s
+            .dials
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_json()))
+            .collect();
         json!({
             "id": self.endpoint.id().to_string(),
             "relay": self.relay.as_ref().map(|u| u.to_string()),
             "relay_only": self.relay_only,
+            "online": self.is_online(),
             "home_relay": addr.relay_urls().next().map(|u| u.to_string()),
             "open": g.open,
             "allowed": g.allow.len(),
             "inbound": s.inbound.lock().unwrap().len(),
+            "strangers": MAX_STRANGERS.saturating_sub(s.strangers.available_permits()),
             "pending": s.pending(),
             "requests_in": s.requests_in.load(Ordering::Relaxed),
             "requests_out": s.requests_out.load(Ordering::Relaxed),
             "refused": s.refused.load(Ordering::Relaxed),
             "last_error": s.last_error.lock().unwrap().clone(),
+            "last_dial": last_dial,
+            "dials": dials,
         })
     }
 
@@ -349,16 +507,26 @@ async fn serve(endpoint: Endpoint, s: Arc<Shared>) {
                 conn.close(1u32.into(), b"not a friend");
                 return;
             }
-            if !admitted {
+            let _stranger_permit = if !admitted {
+                let Ok(permit) = s.strangers.clone().try_acquire_owned() else {
+                    s.refused.fetch_add(1, Ordering::Relaxed);
+                    s.log.push("friend.busy", json!({ "peer": peer.to_string() }));
+                    conn.close(2u32.into(), b"busy");
+                    return;
+                };
                 let c = conn.clone();
                 let s2 = s.clone();
+                let ttl = s.stranger_ttl;
                 tokio::spawn(async move {
-                    tokio::time::sleep(ADD_WINDOW).await;
+                    tokio::time::sleep(ttl).await;
                     if !s2.gate.lock().unwrap().admits(&c.remote_id()) {
                         c.close(1u32.into(), b"add window over");
                     }
                 });
-            }
+                Some(permit)
+            } else {
+                None
+            };
             s.inbound.lock().unwrap().insert(peer, conn.clone());
             s.log.push("friend.up", json!({ "peer": peer.to_string(), "dir": "in" }));
             let slots = Arc::new(Semaphore::new(PER_CONN));
@@ -392,6 +560,8 @@ async fn one(peer: EndpointId, mut send: SendStream, mut recv: RecvStream, s: &A
     s.requests_in.fetch_add(1, Ordering::Relaxed);
     let answer = if std::str::from_utf8(&body).is_err() {
         reply_error("malformed")
+    } else if !s.gate.lock().unwrap().admits(&peer) && !s.take_stranger_rate() {
+        reply_error("busy")
     } else if s.pending() >= PENDING_MAX {
         reply_error("busy")
     } else {
@@ -469,7 +639,21 @@ mod tests {
             .map_err(|_| "timeout".to_string())?
             .map_err(|e| e.to_string())?;
         a.shared.outbound.lock().await.insert(to.id, conn);
-        a.request(to.id, None, body.as_bytes().to_vec(), Duration::from_secs(10)).await
+        a.request(to.id, None, body.as_bytes().to_vec(), Duration::from_secs(10), None).await
+    }
+
+    async fn local_ep(k: SecretKey, g: FriendGate, ttl: Duration) -> Arc<Friends> {
+        let ep = Endpoint::builder(presets::Minimal)
+            .secret_key(k)
+            .alpns(vec![ALPN.to_vec()])
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let shared = Arc::new(Shared { stranger_ttl: ttl, ..Shared::default() });
+        *shared.gate.lock().unwrap() = g;
+        let tasks = vec![tokio::spawn(serve(ep.clone(), shared.clone()))];
+        Arc::new(Friends { endpoint: ep, relay: None, relay_only: false, shared, tasks })
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -529,6 +713,105 @@ mod tests {
         ask(&a, &addr, "1").await.unwrap();
         b.set(gate(&[], false));
         assert_eq!(b.status()["inbound"], 0);
-        assert!(a.request(addr.id, None, b"2".to_vec(), Duration::from_secs(5)).await.is_err());
+        assert!(a.request(addr.id, None, b"2".to_vec(), Duration::from_secs(5), None).await.is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stranger_budget_refuses_ninth_and_keeps_friends_served() {
+        let friend_key = SecretKey::generate();
+        let host = local_ep(
+            SecretKey::generate(),
+            gate(&[friend_key.public()], true),
+            Duration::from_secs(30),
+        )
+        .await;
+        echo(host.clone());
+        let addr = host.endpoint.addr();
+
+        // Fill all MAX_STRANGERS (8) concurrent stranger slots.
+        let mut held = Vec::new();
+        for i in 0..MAX_STRANGERS {
+            let s = local_ep(SecretKey::generate(), gate(&[], false), STRANGER_TTL).await;
+            let reply = ask(&s, &addr, &format!("s{i}")).await.unwrap();
+            assert_eq!(String::from_utf8(reply).unwrap(), format!("echo:s{i}"));
+            held.push(s);
+        }
+        assert_eq!(host.status()["strangers"], MAX_STRANGERS);
+
+        // 9th stranger is closed with "busy" over budget.
+        let ninth = local_ep(SecretKey::generate(), gate(&[], false), STRANGER_TTL).await;
+        assert!(ask(&ninth, &addr, "overflow").await.is_err());
+        assert!(host.status()["refused"].as_u64().unwrap() >= 1);
+
+        // An admitted friend is never starved by the stranger flood.
+        let friend = local_ep(friend_key, gate(&[], false), STRANGER_TTL).await;
+        let reply = ask(&friend, &addr, "friend").await.unwrap();
+        assert_eq!(String::from_utf8(reply).unwrap(), "echo:friend");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stranger_ttl_closes_connection_and_frees_slot() {
+        let host = local_ep(
+            SecretKey::generate(),
+            gate(&[], true),
+            Duration::from_millis(200),
+        )
+        .await;
+        echo(host.clone());
+        let addr = host.endpoint.addr();
+
+        let stranger = local_ep(SecretKey::generate(), gate(&[], false), STRANGER_TTL).await;
+        let conn = stranger.endpoint.connect(addr.clone(), ALPN).await.unwrap();
+        stranger.shared.outbound.lock().await.insert(addr.id, conn.clone());
+        let reply = stranger
+            .request(addr.id, None, b"hi".to_vec(), Duration::from_secs(5), None)
+            .await
+            .unwrap();
+        assert_eq!(String::from_utf8(reply).unwrap(), "echo:hi");
+        assert_eq!(host.status()["strangers"], 1);
+
+        // Once the stranger TTL passes, the connection closes with "add window over"
+        // and frees its stranger budget slot.
+        let reason = tokio::time::timeout(Duration::from_secs(2), conn.closed())
+            .await
+            .expect("stranger connection should close after TTL");
+        assert!(
+            reason.to_string().contains("add window over"),
+            "unexpected close reason: {reason}"
+        );
+        // Give serve() a moment to exit its accept_bi loop and drop the permit.
+        for _ in 0..20 {
+            if host.status()["strangers"] == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(host.status()["strangers"], 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn status_reports_online_and_last_dial() {
+        let (a, b, addr) = pair(false, true).await;
+        echo(b.clone());
+
+        let initial = a.status();
+        assert_eq!(initial["online"], false);
+        assert!(initial["last_dial"].is_null());
+
+        ask(&a, &addr, "ping").await.unwrap();
+        let after_ok = a.status();
+        assert_eq!(after_ok["last_dial"]["peer"], addr.id.to_string());
+        assert_eq!(after_ok["last_dial"]["result"], "ok");
+        assert!(after_ok["last_dial"]["at"].as_u64().unwrap() > 0);
+        assert_eq!(after_ok["dials"][addr.id.to_string()]["result"], "ok");
+
+        // Removing from the gate causes the next dial to fail and update last_dial.
+        b.set(gate(&[], false));
+        let _ = a
+            .request(addr.id, None, b"blocked".to_vec(), Duration::from_secs(3), None)
+            .await;
+        let after_err = a.status();
+        assert_eq!(after_err["last_dial"]["peer"], addr.id.to_string());
+        assert_ne!(after_err["last_dial"]["result"], "ok");
     }
 }
