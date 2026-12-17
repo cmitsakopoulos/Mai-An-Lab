@@ -472,17 +472,18 @@ class _SoulseekSheet extends StatelessWidget {
               ],
               const SizedBox(height: 10),
               if (s.isIPhone) ...[
-                Row(
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
                       'Downloads (${transfers.length})',
-                      style: const TextStyle(
-                        color: Tokens.text,
+                      style: TextStyle(
+                        color: context.tones.text,
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const Spacer(),
                     if (transfers.any((t) => t.state.isFinished))
                       TextButton(
                         onPressed: s.clearFinished,
@@ -492,12 +493,12 @@ class _SoulseekSheet extends StatelessWidget {
                 ),
                 ResumeDirectDownloads(session: s),
                 if (transfers.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
                     child: Text(
                       'Nothing yet. Pick Soulseek in Search and tap download '
                       'on a file or folder.',
-                      style: TextStyle(color: Tokens.dim, fontSize: 12),
+                      style: TextStyle(color: context.tones.dim, fontSize: 12),
                     ),
                   ),
                 for (final t in transfers)

@@ -231,6 +231,39 @@ void main() {
     expect(r!.files.single.latin1Filename, isTrue);
   });
 
+  testWidgets('iPhone sheet keeps Downloads readable above Sharing at 3.1×', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(
+          brightness: Brightness.light,
+        ).copyWith(platform: TargetPlatform.iOS),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(3.1)),
+          child: child!,
+        ),
+        home: const Scaffold(),
+      ),
+    );
+    unawaited(showSoulseekSheet(tester.element(find.byType(Scaffold)), phone));
+    await tester.pumpAndSettle();
+    final heading = find.text('Downloads (0)');
+    await tester.scrollUntilVisible(
+      heading,
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getRect(heading).right, lessThanOrEqualTo(300));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('UI sheet: Mac online dialog offers Use it there and Take over', (
     tester,
   ) async {
