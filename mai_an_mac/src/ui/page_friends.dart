@@ -8,7 +8,7 @@ import {confirmAction, confirmPrompt, openSheet} from '/js/components.js';
 import {app} from '/js/state.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 
-let rev = null, info = null, loading = false, invite = null, adding = false, busy = false, renaming = false;
+let rev = null, info = null, loading = false, invite = null, creating = false, adding = false, busy = false, renaming = false;
 
 /// Called with every state: fetches again when friends changed.
 export function renderFriends(s) {
@@ -66,15 +66,101 @@ function nameForm() {
     row);
 }
 
+function relayLabel(raw) {
+  if (!raw) return 'connecting…';
+  let host = raw;
+  try { host = new URL(raw).hostname.toLowerCase(); } catch (_) {}
+  if (host.startsWith('euc')) return 'Mai An relay (Europe)';
+  if (host.startsWith('use')) return 'Mai An relay (US East)';
+  if (host.startsWith('usw')) return 'Mai An relay (US West)';
+  if (host.startsWith('aps')) return 'Mai An relay (Asia)';
+  if (host.endsWith('.relay.n0.iroh.link')) return 'Mai An relay';
+  return host;
+}
+
+function linkSummary() {
+  if (!info.running) return 'Friend link: idle (starts automatically when you have friends or an active invitation).';
+  const ep = info.endpoint || {};
+  return (ep.online ? 'Friend link: running · ' : 'Friend link: starting · ') + relayLabel(ep.home_relay);
+}
+
+function expiryText(inv) {
+  if (!inv || inv.never_expires || !inv.expires_at) return 'Until turned off';
+  const left = inv.expires_at - Date.now();
+  if (left <= 0) return 'Expired';
+  const hours = Math.floor(left / 3600000);
+  if (hours < 24) return hours <= 1 ? 'Under 1 hour left' : hours + ' hours left';
+  const days = Math.ceil(left / 86400000);
+  return days === 1 ? '1 day left' : days + ' days left';
+}
+
+function untilPhrase(inv) {
+  if (!inv) return 'for 7 days';
+  if (inv.never_expires || !inv.expires_at) return 'until you turn it off';
+  return 'until ' + new Date(inv.expires_at).toLocaleDateString(undefined, {day: 'numeric', month: 'short'});
+}
+
+function usesText(inv) {
+  const n = inv.uses || 0, cap = inv.cap || 3;
+  if (n === 0) return 'not used yet';
+  return (n === 1 ? '1 request' : n + ' requests') + ' (cap ' + cap + ')';
+}
+
+function inviteCreator() {
+  const label = el('input', {type: 'text', placeholder: 'For Chris (optional)', 'aria-label': 'Invitation label', maxlength: '60', autocomplete: 'off', style: 'flex:1;min-width:180px'});
+  const ttl = el('select', {'aria-label': 'Invitation lifetime'},
+    el('option', {value: '1'}, '1 day'),
+    el('option', {value: '7', selected: true}, '7 days (default)'),
+    el('option', {value: '0'}, 'Until turned off'));
+  const make = btn('Create invitation', async () => {
+    const r = await act('invite', {ttl_days: Number(ttl.value), label: label.value.trim()});
+    if (r && r._ok) { creating = false; invite = {link: r.link, svg: r.svg, inv: r.invite}; draw(); }
+  }, '', 'send');
+  label.addEventListener('keydown', e => { if (e.key === 'Enter') make.click(); });
+  return el('div', {style: 'margin:8px 0;padding:10px;border:1px solid var(--line);border-radius:10px'},
+    el('div', {class: 't', style: 'padding-bottom:6px'}, 'Invite someone'),
+    el('div', {class: 'row', style: 'gap:8px;flex-wrap:wrap'}, label, ttl, make, btn('Cancel', () => { creating = false; draw(); }, 'ghost')),
+    el('div', {class: 'tiny mute', style: 'padding-top:6px'}, 'One person per link (up to 3 requests). This computer answers while your phone sleeps, and you can turn it off anytime.'));
+}
+
 function inviteBox() {
   const box = el('div', {class: 'qrbox'});
   if (invite.svg) box.innerHTML = invite.svg;
+  const inv = invite.inv || {};
+  const title = inv.label ? 'Invitation · ' + inv.label : 'Invitation ready';
   return el('div', {class: 'qrpair', style: 'margin:8px 0'}, invite.svg ? box : null, el('div', {class: 'grow'},
-    el('div', {class: 't'}, 'Show this to a friend'),
-    el('div', {class: 'small mute'}, 'In Mai An on their phone: Friends → Scan. On a Companion: Settings → Friends → Add with a link. It works for 10 minutes, from anywhere, while this computer is on.'),
+    el('div', {class: 't'}, title),
+    el('div', {class: 'small mute'}, 'Works ' + untilPhrase(inv) + ', for one person (up to ' + (inv.cap || 3) + ' requests). This computer answers while your phone sleeps.'),
     el('div', {class: 'btns', style: 'margin-top:10px'},
       btn('Copy link', () => copyText(invite.link, 'Invite link copied'), 'ghost', 'copy'),
-      btn('Close', async () => { await act('invite/close'); invite = null; draw(); }, 'ghost'))));
+      inv.id ? btn('New link', async () => {
+        const r = await act('invite/regenerate', {id: inv.id});
+        if (r && r._ok) { invite = {link: r.link, svg: r.svg, inv: r.invite}; notify('Previous link turned off; new link ready'); draw(); }
+      }, 'ghost', 'refresh') : null,
+      inv.id ? btn('Turn off', async () => {
+        await act('invite/revoke', {id: inv.id}, () => { invite = null; notify('Invitation turned off'); });
+      }, 'ghost') : null,
+      btn('Hide', () => { invite = null; draw(); }, 'ghost'))));
+}
+
+function invitesBlock() {
+  const active = (info.invites || []).filter(i => i.active);
+  if (!active.length) return null;
+  return el('div', {style: 'padding:8px 0'},
+    el('div', {class: 'small', style: 'font-weight:600;padding-bottom:4px'}, 'Active invitations'),
+    ...active.map(inv => el('div', {class: 'row', style: 'gap:8px;padding:6px 0;border-bottom:1px solid var(--line)'},
+      el('div', {class: 'grow'},
+        el('div', {class: 'small'}, inv.label || 'Friend invitation'),
+        el('div', {class: 'tiny mute'}, expiryText(inv) + ' · ' + usesText(inv))),
+      inv.link ? btn('Copy', () => copyText(inv.link, 'Invite link copied'), 'ghost', 'copy') : null,
+      btn('New link', async () => {
+        const r = await act('invite/regenerate', {id: inv.id});
+        if (r && r._ok) { invite = {link: r.link, svg: r.svg, inv: r.invite}; notify('Previous link turned off; new link ready'); draw(); }
+      }, 'ghost'),
+      btn('Turn off', () => act('invite/revoke', {id: inv.id}, () => {
+        if (invite && invite.inv && invite.inv.id === inv.id) invite = null;
+        notify('Invitation turned off');
+      }), 'ghost'))));
 }
 
 function addForm() {
@@ -119,12 +205,11 @@ export async function openAddFriend(goFriends) {
     body: [
       el('div', {class: 'qrpair', style: 'margin:4px 0 14px'}, r.svg ? box : null, el('div', {class: 'grow'},
         el('div', {class: 't'}, 'Show this to a friend'),
-        el('div', {class: 'small mute'}, 'In Mai An on their phone: Friends → Scan. It works for 10 minutes, from anywhere, while this computer is on.'),
+        el('div', {class: 'small mute'}, 'In Mai An on their phone: Friends → Scan, or tap the link. Works for 7 days, for one person, while this computer is on. Manage or turn it off in Settings → Friends.'),
         el('div', {class: 'btns', style: 'margin-top:10px'}, btn('Copy link', () => copyText(r.link, 'Invite link copied'), 'ghost', 'copy')))),
       el('div', {class: 'small mute', style: 'padding-bottom:8px'}, 'Or paste the invite link they sent you:'),
       row,
     ],
-    onClose: () => { if (info && info.inviting) act('invite/close'); },
   });
   setTimeout(() => input.focus(), 50);
 }
@@ -149,11 +234,28 @@ function friendRow(f) {
   } else {
     actions = [btn('Details', () => details(f), 'ghost')];
   }
+  const sub = f.state === 'pendingIn'
+    ? seen(f) + (f.via_label ? ' · via “' + f.via_label + '”' : '')
+    : seen(f) + (f.state === 'friend' ? ' · sees ' + canSee(f) : '');
   return el('div', {class: 'row', style: 'gap:8px;padding:8px 0'},
     el('div', {class: 'grow'},
       el('div', {}, title, ' ', f.state === 'pendingIn' ? badge('Request', 'warn') : null),
-      el('div', {class: 'tiny mute'}, seen(f) + (f.state === 'friend' ? ' · sees ' + canSee(f) : ''))),
+      el('div', {class: 'tiny mute'}, sub),
+      f.state === 'pendingIn' && f.via_uses > 1 ? el('div', {class: 'tiny', style: 'color:var(--warn)'}, 'More than one household used this link — check who sent it.') : null,
+      f.state === 'pendingIn' && f.safety_code ? el('div', {class: 'tiny mute'}, 'Safety code: ' + f.safety_code + ' (optional check)') : null),
     ...actions);
+}
+
+function dialLine(d) {
+  const role = d.role === 'companion' ? 'Computer' : d.role === 'server' ? 'Server' : 'Phone';
+  const dial = d.last_dial;
+  if (!dial) return role + ' · not tried yet';
+  const when = dial.at ? agoMs(dial.at) + ': ' : '';
+  const what = dial.result === 'ok' ? 'answered'
+    : dial.result === 'timeout' ? 'no answer (closed or asleep)'
+    : dial.result === 'refused' ? 'refused'
+    : dial.result === 'no_address' ? 'address not found yet' : 'connection closed';
+  return role + ' · ' + when + what;
 }
 
 function details(f) {
@@ -169,12 +271,21 @@ function details(f) {
     return el('label', {class: 'opt', style: 'cursor:pointer'}, el('div', {}, el('div', {class: 't'}, t), el('div', {class: 'x'}, x)), el('span', {class: 'switch'}, on, el('span', {})));
   });
   const summary = el('div', {class: 'small', style: 'padding:6px 0'}, 'They see ' + canSee(f) + '.');
+  const devs = f.roster_devices || [];
   const sheet = openSheet({
     title: f.name,
     subtitle: f.household && f.household !== f.name ? 'Their household calls itself ' + f.household : 'Friends since ' + new Date(f.added_at).toLocaleDateString(),
     body: el('div', {},
       el('div', {class: 'small', style: 'font-weight:600;padding-bottom:4px'}, 'Name'),
       name,
+      f.safety_code ? el('div', {style: 'margin-top:14px;padding:10px;border:1px solid var(--line);border-radius:10px'},
+        el('div', {class: 'tiny mute'}, 'Safety code (optional check)'),
+        el('div', {class: 'small', style: 'font-weight:600;padding:2px 0;user-select:all'}, f.safety_code),
+        el('div', {class: 'tiny mute'}, 'If you want to be sure, check these six words match on ' + f.name + '\'s Mai An.')) : null,
+      el('div', {style: 'margin-top:14px;padding:10px;border:1px solid var(--line);border-radius:10px'},
+        el('div', {class: 'tiny mute', style: 'padding-bottom:4px'}, 'Connection'),
+        el('div', {class: 'small'}, linkSummary()),
+        ...devs.map(d => el('div', {class: 'tiny mute'}, dialLine(d)))),
       el('div', {class: 'small', style: 'font-weight:600;padding:14px 0 4px'}, 'What ' + f.name + ' can do'),
       summary,
       ...toggles,
@@ -705,14 +816,16 @@ function draw() {
   const rows = [...asks, ...fs.filter(f => f.state === 'pendingOut'), ...friends];
   fill('friBody',
     info.rotate_suggested && info.can_sign ? rotateBanner() : null,
-    el('div', {class: 'tiny mute', style: 'padding:4px 0 8px'}, 'Friends see you as “' + info.name + '”. ', info.can_sign ? btn('Change', () => { renaming = true; draw(); }, 'ghost') : null),
+    el('div', {class: 'tiny mute', style: 'padding:4px 0 4px'}, 'Friends see you as “' + info.name + '”. ', info.can_sign ? btn('Change', () => { renaming = true; draw(); }, 'ghost') : null),
+    el('div', {class: 'tiny mute', style: 'padding-bottom:6px'}, linkSummary()),
     info.error ? el('div', {class: 'small', style: 'padding:4px 0;color:var(--warn)'}, 'The friend link isn\'t running: ' + info.error) : null,
     rows.length ? rows.map(friendRow) : el('div', {class: 'small mute', style: 'padding:6px 0'}, 'No friends yet. Friends see song names and what you choose to share. Music never leaves your household.'),
-    invite ? inviteBox() : adding ? addForm()
+    invite ? inviteBox() : creating ? inviteCreator() : adding ? addForm()
       : info.can_sign ? el('div', {class: 'row', style: 'gap:8px;padding:8px 0'},
-          btn('Show invite', async () => { const r = await act('invite'); if (r && r._ok) { invite = {link: r.link, svg: r.svg}; draw(); } }, '', 'send'),
+          btn('Invite someone', () => { creating = true; draw(); }, '', 'send'),
           btn('Add with a link', () => { adding = true; draw(); }, 'ghost', 'plus'))
       : el('div', {class: 'small mute', style: 'padding:6px 0'}, 'Add friends from a phone or Companion.'),
+    invitesBlock(),
     friends.length ? noticesBlock() : null,
     relayRow());
 }
