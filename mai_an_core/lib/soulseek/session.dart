@@ -2760,9 +2760,47 @@ class SoulseekSession extends Notifier {
       known
         ..state = u.state
         ..bytes = u.bytes
-        ..message = u.message;
+        ..message = u.message
+        ..reason = u.reason;
     }
+    onUpload?.call(_uploads[u.id]!);
     notifyListeners();
+  }
+
+  /// Each upload change as the engine reports it (iPhone upload history).
+  void Function(SoulseekUpload upload)? onUpload;
+
+  /// Replaces what a connected iPhone Direct session shares, without ending
+  /// it. The engine swaps its index when the last part arrives and cancels
+  /// any queued or active upload of a file the new list no longer holds.
+  /// False when there is no Direct session to update.
+  Future<bool> publishDirectShares(List<Map<String, Object?>> parts) async {
+    final engine = _engine;
+    if (_iphoneMode != IPhoneSoulseekMode.direct ||
+        !isConnected ||
+        engine == null) {
+      return false;
+    }
+    for (final part in parts) {
+      await engine.call('setShares', part);
+    }
+    return true;
+  }
+
+  /// What the Direct engine offers peers right now: `files`, `folders`,
+  /// `bytes`, `paused`. Null without a connected Direct session.
+  Future<Map<String, Object?>?> directShareStatus() async {
+    final engine = _engine;
+    if (_iphoneMode != IPhoneSoulseekMode.direct ||
+        !isConnected ||
+        engine == null) {
+      return null;
+    }
+    try {
+      return await engine.call('shareStatus');
+    } on SoulseekEngineException {
+      return null;
+    }
   }
 
   /// Stops sending a file to another user.
