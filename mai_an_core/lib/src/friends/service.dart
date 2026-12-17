@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'identity.dart' show isKeyHex;
@@ -91,12 +92,17 @@ class FriendService {
     required this.transport,
     this.caps = FriendCap.all,
     FriendRateLimit? limits,
+    this.raceStagger = const Duration(milliseconds: 1500),
   }) : limits = limits ?? FriendRateLimit(now: store.nowAsDate);
 
   final FriendStore store;
   final FriendTransport transport;
   final List<String> caps;
   final FriendRateLimit limits;
+
+  /// Delay before trying the next roster device in [send] `race` mode when
+  /// the preferred device has not answered yet.
+  final Duration raceStagger;
   final _handlers = <String, FriendHandler>{};
   final log = <FriendLogEntry>[];
 
@@ -119,9 +125,14 @@ class FriendService {
     if (log.length > 200) log.removeRange(0, log.length - 200);
   }
 
-  // ── Add window ──
+  // ── Add window & persistent invites ──
 
-  bool get addWindowOpen => _addToken != null && store.nowMs < _addUntil;
+  bool get legacyWindowOpen => _addToken != null && store.nowMs < _addUntil;
+
+  /// True while either a legacy in-memory add window or any household-synced
+  /// persistent invite is active: every capable device opens its gate under
+  /// the Rust stranger budget (PLAN_FRIENDS P1).
+  bool get addWindowOpen => legacyWindowOpen || store.activeInvites.isNotEmpty;
 
   /// Opens the add window and returns the invite to show as a QR code or
   /// link. Needs this household's roster.
@@ -281,8 +292,36 @@ class FriendService {
 
   Future<FriendMessage> _addRequest(String peer, FriendMessage m) async {
     final token = m.body['token'];
-    if (!addWindowOpen || token is! String || token != _addToken) {
+    if (token is! String || token.isEmpty) {
       throw const FriendProtocolError('not_open');
+    }
+    final inv = store.inviteByToken(token);
+    if (inv != null) {
+      return _addRequestPersistent(peer, m, inv);
+    }
+    // Legacy 5.3 in-memory add window fallback (24-hex token).
+    if (legacyWindowOpen && token == _addToken) {
+      return _addRequestLegacy(peer, m);
+    }
+    // P1 persistent invites use 32-hex tokens: if not yet in local cells,
+    // answer unknown_token (retryable while household sync catches up).
+    if (token.length >= 32) {
+      throw const FriendProtocolError('unknown_token');
+    }
+    throw const FriendProtocolError('not_open');
+  }
+
+  Future<FriendMessage> _addRequestPersistent(
+    String peer,
+    FriendMessage m,
+    FriendInviteRecord inv,
+  ) async {
+    final now = store.nowMs;
+    if (inv.state == FriendInviteState.revoked) {
+      throw const FriendProtocolError('revoked');
+    }
+    if (inv.isExpired(now)) {
+      throw const FriendProtocolError('expired');
     }
     final r = Roster.fromJson(m.body['roster']);
     if (r == null || !r.hasDevice(peer) || !await r.verify()) {
@@ -291,21 +330,54 @@ class FriendService {
     if (r.identity == store.identityPublic) {
       throw const FriendProtocolError('self');
     }
+    // Re-check invite state after async signature verification.
+    final latest = store.invite(inv.id);
+    if (latest == null || latest.state == FriendInviteState.revoked) {
+      throw const FriendProtocolError('revoked');
+    }
+    if (latest.isExpired(store.nowMs)) {
+      throw const FriendProtocolError('expired');
+    }
+    final alreadyUsed = store.hasInviteUse(latest.id, r.identity);
+    if (!alreadyUsed) {
+      if (latest.state == FriendInviteState.done) {
+        throw const FriendProtocolError('used');
+      }
+      if (store.inviteUses(latest.id).length >= latest.cap) {
+        throw const FriendProtocolError('used');
+      }
+      store.recordUse(latest.id, requester: r.identity, name: r.name);
+    }
+
     final held = store.friend(r.identity);
+    var mutual = false;
     if (held != null && held.isFriend) {
-      // Already friends: take the roster if newer.
       store.putFriend(await _takeRoster(held, m.body['roster'], peer) ?? held);
+    } else if (held?.state == FriendState.pendingOut) {
+      mutual = true;
+      store.putFriend(
+        held!.copyWith(
+          roster: (await Roster.accept(held.roster, r)) ?? r,
+          state: FriendState.friend,
+          via: latest.id,
+        ),
+      );
+      store.markInviteDone(latest.id);
+      store.queue(r.identity, FriendType.addAccept, {
+        if (store.roster case final o?) 'roster': o.toJson(),
+      });
+    } else if (held?.state == FriendState.pendingIn && alreadyUsed) {
+      // Idempotent retry: refresh roster if newer without duplicating state.
+      store.putFriend(await _takeRoster(held!, m.body['roster'], peer) ?? held);
     } else {
       store.putFriend(
         FriendRecord(
           identity: r.identity,
           name: r.name,
           roster: r,
-          // Both scanned each other: that is consent from both sides.
-          state: held?.state == FriendState.pendingOut
-              ? FriendState.friend
-              : FriendState.pendingIn,
+          state: FriendState.pendingIn,
           addedAt: store.nowMs,
+          via: latest.id,
         ),
       );
     }
@@ -313,6 +385,51 @@ class FriendService {
     onChange?.call();
     return FriendMessage.ok({
       if (store.roster case final o?) 'roster': o.toJson(),
+      if (latest.expiresAt > 0) 'exp': latest.expiresAt,
+      if (mutual) 'mutual': true,
+    });
+  }
+
+  Future<FriendMessage> _addRequestLegacy(String peer, FriendMessage m) async {
+    final r = Roster.fromJson(m.body['roster']);
+    if (r == null || !r.hasDevice(peer) || !await r.verify()) {
+      throw const FriendProtocolError('bad_roster');
+    }
+    // Re-check legacy window after async verify.
+    if (!legacyWindowOpen || m.body['token'] != _addToken) {
+      throw const FriendProtocolError('not_open');
+    }
+    if (r.identity == store.identityPublic) {
+      throw const FriendProtocolError('self');
+    }
+    final held = store.friend(r.identity);
+    var mutual = false;
+    if (held != null && held.isFriend) {
+      // Already friends: take the roster if newer.
+      store.putFriend(await _takeRoster(held, m.body['roster'], peer) ?? held);
+    } else {
+      mutual = held?.state == FriendState.pendingOut;
+      store.putFriend(
+        FriendRecord(
+          identity: r.identity,
+          name: r.name,
+          roster: r,
+          // Both scanned each other: that is consent from both sides.
+          state: mutual ? FriendState.friend : FriendState.pendingIn,
+          addedAt: store.nowMs,
+        ),
+      );
+      if (mutual) {
+        store.queue(r.identity, FriendType.addAccept, {
+          if (store.roster case final o?) 'roster': o.toJson(),
+        });
+      }
+    }
+    _log(peer, 'add request', friend: r.identity);
+    onChange?.call();
+    return FriendMessage.ok({
+      if (store.roster case final o?) 'roster': o.toJson(),
+      if (mutual) 'mutual': true,
     });
   }
 
@@ -329,16 +446,35 @@ class FriendService {
 
   // ── Outgoing ──
 
-  /// Sends [m] to [f]'s devices, always-on first, and returns the first
-  /// reply. Throws [FriendUnreachable] when none answered.
+  /// Sends [m] to [f]'s devices, always-on first (or [prefer] first when
+  /// given), and returns the first reply. With [race] true, dials [prefer]
+  /// first and starts each next device if the current one fails or stays
+  /// quiet past [raceStagger], so an always-on Companion answers while the
+  /// inviting phone sleeps. Throws [FriendUnreachable] when none answered.
   Future<FriendMessage> send(
     FriendRecord f,
     FriendMessage m, {
     String? only,
+    String? prefer,
+    bool race = false,
   }) async {
     final bytes = m.encode();
+    final List<RosterDevice> order;
+    if (only != null) {
+      order = [?f.roster.device(only)];
+    } else if (prefer != null && f.roster.device(prefer) != null) {
+      order = [
+        f.roster.device(prefer)!,
+        for (final d in f.roster.dialOrder)
+          if (d.key != prefer) d,
+      ];
+    } else {
+      order = f.roster.dialOrder;
+    }
+    if (race && order.length > 1) {
+      return _sendRace(f.identity, order, bytes, prefer: prefer);
+    }
     Object? last;
-    final order = only == null ? f.roster.dialOrder : [?f.roster.device(only)];
     for (final d in order) {
       try {
         final reply = await transport.request(d.key, bytes, relay: d.relay);
@@ -350,8 +486,118 @@ class FriendService {
     throw FriendUnreachable(f.identity, last);
   }
 
+  static const _finalAddRefusals = {
+    'revoked',
+    'expired',
+    'used',
+    'self',
+    'bad_roster',
+  };
+
+  Future<FriendMessage> _sendRace(
+    String friendId,
+    List<RosterDevice> order,
+    List<int> bytes, {
+    String? prefer,
+  }) async {
+    final done = Completer<FriendMessage>();
+    var nextIndex = 0;
+    var inFlight = 0;
+    Object? lastError;
+    FriendMessage? bestRefusal;
+    Timer? stagger;
+
+    bool isFinal(FriendMessage reply, String devKey) {
+      final reason = reply.body['reason'];
+      if (reason is! String) return false;
+      if (_finalAddRefusals.contains(reason)) return true;
+      // Legacy not_open is final only when it came from `d` and there are no
+      // other devices left to check, or keep trying other devices in case
+      // another device holds the synced invite.
+      return false;
+    }
+
+    int refusalRank(FriendMessage msg) => switch (msg.body['reason']) {
+      'revoked' || 'expired' || 'used' || 'self' || 'bad_roster' => 4,
+      'not_open' => 3,
+      'unknown_token' => 2,
+      _ => 1,
+    };
+
+    void recordRefusal(FriendMessage reply) {
+      if (bestRefusal == null ||
+          refusalRank(reply) > refusalRank(bestRefusal!)) {
+        bestRefusal = reply;
+      }
+    }
+
+    void finishIfExhausted() {
+      if (done.isCompleted) return;
+      if (inFlight == 0 && nextIndex >= order.length) {
+        stagger?.cancel();
+        if (bestRefusal != null) {
+          done.complete(bestRefusal!);
+        } else {
+          done.completeError(FriendUnreachable(friendId, lastError));
+        }
+      }
+    }
+
+    late void Function() launchNext;
+    launchNext = () {
+      if (done.isCompleted || nextIndex >= order.length) return;
+      final d = order[nextIndex++];
+      inFlight++;
+      if (nextIndex < order.length) {
+        stagger?.cancel();
+        stagger = Timer(raceStagger, launchNext);
+      }
+      unawaited(
+        transport.request(d.key, bytes, relay: d.relay).then(
+          (raw) {
+            inFlight--;
+            if (done.isCompleted) return;
+            try {
+              final reply = FriendMessage.decode(raw);
+              if (reply.type == FriendType.ok || isFinal(reply, d.key)) {
+                stagger?.cancel();
+                done.complete(reply);
+                return;
+              }
+              recordRefusal(reply);
+            } catch (e) {
+              lastError = e;
+            }
+            if (nextIndex < order.length) {
+              stagger?.cancel();
+              launchNext();
+            } else {
+              finishIfExhausted();
+            }
+          },
+          onError: (Object e) {
+            inFlight--;
+            if (done.isCompleted) return;
+            lastError = e;
+            if (nextIndex < order.length) {
+              stagger?.cancel();
+              launchNext();
+            } else {
+              finishIfExhausted();
+            }
+          },
+        ),
+      );
+    };
+
+    launchNext();
+    return done.future;
+  }
+
   /// Adds the household in [invite]: verifies its roster, keeps it as
-  /// asked, and sends our request. Returns the pending friend.
+  /// asked, and sends our request (dialing `d` first, then racing the rest
+  /// of the signed roster so an always-on Companion can answer). Returns
+  /// the pending (or mutually accepted) friend.
   Future<FriendRecord> addFromInvite(FriendInvite invite) async {
     final r = invite.roster;
     if (!await r.verify()) throw const FriendProtocolError('bad_roster');
@@ -380,9 +626,11 @@ class FriendService {
         f,
         FriendMessage(
           FriendType.addRequest,
+          id: store.newId(),
           body: {'token': invite.token, 'roster': own.toJson()},
         ),
-        only: invite.device,
+        prefer: invite.device,
+        race: true,
       );
     } catch (_) {
       if (held == null) store.removeFriend(r.identity);
@@ -392,14 +640,24 @@ class FriendService {
       if (held == null) store.removeFriend(r.identity);
       throw FriendProtocolError('${reply.body['reason'] ?? 'refused'}');
     }
+    final latest = store.friend(r.identity) ?? f;
+    var updated = await _takeRoster(latest, reply.body['roster'], '') ?? latest;
+    if (reply.body['mutual'] == true && !updated.isFriend) {
+      updated = updated.copyWith(state: FriendState.friend);
+    }
+    store.putFriend(updated);
     onChange?.call();
     return store.friend(r.identity)!;
   }
 
-  /// Accepts a pending request and tells them.
+  /// Accepts a pending request, marks its source invite done (one person per
+  /// link), and tells them.
   Future<void> accept(String identity) async {
     final f = store.friend(identity);
     if (f == null || f.state != FriendState.pendingIn) return;
+    if (f.via case final invId?) {
+      store.markInviteDone(invId);
+    }
     store.putFriend(f.copyWith(state: FriendState.friend));
     store.queue(identity, FriendType.addAccept, {
       if (store.roster case final r?) 'roster': r.toJson(),

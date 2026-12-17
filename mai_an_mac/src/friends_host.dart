@@ -352,7 +352,12 @@ class _Port implements FriendEndpointPort {
     String? relay,
   }) async {
     try {
-      return await _ep.request(key, body, relay: relay);
+      return await _ep.request(
+        key,
+        body,
+        relay: relay,
+        waitOnline: const Duration(seconds: 5),
+      );
     } on FriendHandleLost {
       throw const FriendEndpointGone();
     }
@@ -360,6 +365,9 @@ class _Port implements FriendEndpointPort {
 
   @override
   Future<void> networkChanged() => _ep.networkChanged();
+
+  @override
+  Map<String, Object?> status() => _ep.status();
 
   @override
   Future<void> stop() => _ep.stop();

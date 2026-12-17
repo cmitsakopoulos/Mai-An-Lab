@@ -245,11 +245,14 @@ class FriendEndpoint {
 
   /// Sends [body] to the friend device [key] and returns its reply;
   /// throws [P2pError] when it can't be reached in [timeout].
+  /// When [waitOnline] is given, maian_p2p waits up to that long for the
+  /// home relay connection before dialing (fixes cold-start cellular races).
   Future<List<int>> request(
     String key,
     List<int> body, {
     String? relay,
     Duration timeout = const Duration(seconds: 15),
+    Duration? waitOnline,
   }) async {
     if (_stopped) throw FriendHandleLost();
     final req = jsonEncode({
@@ -257,6 +260,8 @@ class FriendEndpoint {
       'relay': ?relay,
       'body': utf8.decode(body, allowMalformed: true),
       'timeout_ms': timeout.inMilliseconds,
+      if (waitOnline != null && waitOnline > Duration.zero)
+        'wait_online_ms': waitOnline.inMilliseconds,
     });
     final p = _lib.path, h = handle;
     final r = await Isolate.run(() {

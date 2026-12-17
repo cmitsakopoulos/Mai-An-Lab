@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:cryptography/cryptography.dart';
 import 'package:cryptography/dart.dart';
 
@@ -44,6 +45,15 @@ abstract final class FriendEntity {
   /// key `self`: household-wide friend settings (Relay only).
   static const settings = 'friend_settings';
 
+  /// key = invite id (16 hex, never the token): a household-synced,
+  /// revocable friend invitation holding SHA-256(token) and the sealed
+  /// token (PLAN_FRIENDS P1).
+  static const invite = 'friend_invite';
+
+  /// key `<invite id>|<requester identity>`: grow-only set of households
+  /// that used an invite, so concurrent arrivals merge without lost counts.
+  static const inviteUse = 'friend_invite_use';
+
   static const all = [
     identity,
     roster,
@@ -54,7 +64,177 @@ abstract final class FriendEntity {
     copy,
     now,
     settings,
+    invite,
+    inviteUse,
   ];
+}
+
+/// Default persistent invite lifetime (Raúl approved: 7 days, with 1 day /
+/// 7 days / until turned off options).
+const kFriendInviteDefaultTtl = Duration(days: 7);
+
+/// Default per-invite request cap (one person accepted per link, up to 3
+/// distinct requesting households before the link stops accepting).
+const kFriendInviteCap = 3;
+
+/// Device capability flag recorded in `friend_device` cells indicating this
+/// device can verify household-synced `friend_invite` cells (P1).
+const kFriendDeviceCapInvites2 = 'invites2';
+
+/// Maximum invite label length.
+const kFriendInviteLabelMax = 60;
+
+/// State of a household-synced friend invitation.
+enum FriendInviteState {
+  active,
+  revoked,
+  done;
+
+  static FriendInviteState parse(Object? v) => switch (v) {
+    'revoked' => revoked,
+    'done' => done,
+    _ => active,
+  };
+}
+
+/// One household-synced, revocable invitation (`friend_invite` cell).
+class FriendInviteRecord {
+  const FriendInviteRecord({
+    required this.id,
+    required this.tokenHash,
+    required this.createdBy,
+    required this.createdAt,
+    required this.expiresAt,
+    this.sealedToken,
+    this.keyId,
+    this.cap = kFriendInviteCap,
+    this.label = '',
+    this.state = FriendInviteState.active,
+  });
+
+  final String id;
+
+  /// SHA-256(token) as 64-char lowercase hex. Any household device (including
+  /// a server without the household key) verifies incoming tokens against this.
+  final String tokenHash;
+
+  /// AES-GCM sealed token under the household key (AAD `friend_invite|<id>`),
+  /// so phones and Companions can reconstruct the link/QR without storing the
+  /// raw secret at rest.
+  final String? sealedToken;
+  final String? keyId;
+  final String createdBy;
+  final int createdAt;
+
+  /// Epoch ms when this invite expires, or `0` for "until turned off".
+  final int expiresAt;
+  final int cap;
+  final String label;
+  final FriendInviteState state;
+
+  bool get neverExpires => expiresAt <= 0;
+
+  bool isExpired(int nowMs) => expiresAt > 0 && nowMs >= expiresAt;
+
+  bool isActive(int nowMs) =>
+      state == FriendInviteState.active && !isExpired(nowMs);
+
+  String effectiveState(int nowMs) {
+    if (state == FriendInviteState.revoked) return 'revoked';
+    if (state == FriendInviteState.done) return 'done';
+    if (isExpired(nowMs)) return 'expired';
+    return 'active';
+  }
+
+  FriendInviteRecord copyWith({
+    String? sealedToken,
+    String? keyId,
+    FriendInviteState? state,
+    String? label,
+  }) => FriendInviteRecord(
+    id: id,
+    tokenHash: tokenHash,
+    sealedToken: sealedToken ?? this.sealedToken,
+    keyId: keyId ?? this.keyId,
+    createdBy: createdBy,
+    createdAt: createdAt,
+    expiresAt: expiresAt,
+    cap: cap,
+    label: label ?? this.label,
+    state: state ?? this.state,
+  );
+
+  Map<String, Object?> toJson() => {
+    'h': tokenHash,
+    if (sealedToken != null) 'ts': sealedToken,
+    if (keyId != null) 'k': keyId,
+    'by': createdBy,
+    'at': createdAt,
+    'exp': expiresAt,
+    'cap': cap,
+    if (label.isNotEmpty) 'label': label,
+    'state': state.name,
+  };
+
+  static FriendInviteRecord? fromJson(String id, Map<String, Object?> m) {
+    final h = m['h'];
+    if (h is! String || !isKeyHex(h)) return null;
+    final capRaw = (m['cap'] as num?)?.toInt() ?? kFriendInviteCap;
+    return FriendInviteRecord(
+      id: id,
+      tokenHash: h,
+      sealedToken: m['ts'] is String ? m['ts'] as String : null,
+      keyId: m['k'] is String ? m['k'] as String : null,
+      createdBy: m['by'] is String ? m['by'] as String : '',
+      createdAt: (m['at'] as num?)?.toInt() ?? 0,
+      expiresAt: (m['exp'] as num?)?.toInt() ?? 0,
+      cap: capRaw.clamp(1, 50),
+      label: m['label'] is String ? m['label'] as String : '',
+      state: FriendInviteState.parse(m['state']),
+    );
+  }
+}
+
+/// One household's use of a [FriendInviteRecord] (`friend_invite_use` cell).
+class FriendInviteUse {
+  const FriendInviteUse({
+    required this.inviteId,
+    required this.requester,
+    required this.at,
+    required this.deviceUid,
+    required this.name,
+  });
+
+  final String inviteId;
+  final String requester;
+  final int at;
+  final String deviceUid;
+  final String name;
+
+  Map<String, Object?> toJson() => {
+    'invite': inviteId,
+    'requester': requester,
+    'at': at,
+    'dev': deviceUid,
+    'name': name,
+  };
+}
+
+/// One `friend_device` cell entry with its capabilities and online heartbeat.
+class FriendDeviceEntry {
+  const FriendDeviceEntry({
+    required this.uid,
+    required this.device,
+    this.caps = const [],
+    this.onlineAt,
+  });
+
+  final String uid;
+  final RosterDevice device;
+  final List<String> caps;
+  final int? onlineAt;
+
+  bool get supportsInvites2 => caps.contains(kFriendDeviceCapInvites2);
 }
 
 /// Held per friend: past these, new messages are refused (section 5).
@@ -154,6 +334,7 @@ class FriendRecord {
     this.addedAt = 0,
     this.caps = const [],
     this.lastSeen,
+    this.via,
   });
 
   final String identity;
@@ -169,6 +350,9 @@ class FriendRecord {
   final List<String> caps;
   final int? lastSeen;
 
+  /// Which household invite id created this incoming request, if any (P1).
+  final String? via;
+
   bool get isFriend => state == FriendState.friend;
 
   FriendRecord copyWith({
@@ -179,6 +363,7 @@ class FriendRecord {
     List<String>? caps,
     int? lastSeen,
     String? identity,
+    String? via,
   }) => FriendRecord(
     identity: identity ?? this.identity,
     name: name ?? this.name,
@@ -188,6 +373,7 @@ class FriendRecord {
     addedAt: addedAt,
     caps: caps ?? this.caps,
     lastSeen: lastSeen ?? this.lastSeen,
+    via: via ?? this.via,
   );
 
   Map<String, Object?> toJson() => {
@@ -198,6 +384,7 @@ class FriendRecord {
     'added_at': addedAt,
     if (caps.isNotEmpty) 'caps': caps,
     if (lastSeen != null) 'last_seen': lastSeen,
+    if (via != null && via!.isNotEmpty) 'via': via,
   };
 
   static FriendRecord? fromJson(String identity, Map<String, Object?> m) {
@@ -216,6 +403,9 @@ class FriendRecord {
             if (c is String) c,
       ],
       lastSeen: (m['last_seen'] as num?)?.toInt(),
+      via: m['via'] is String && (m['via'] as String).isNotEmpty
+          ? m['via'] as String
+          : null,
     );
   }
 }
@@ -327,6 +517,16 @@ class FriendStore {
 
   String newId() => hex(List<int>.generate(12, (_) => _random.nextInt(256)));
 
+  String newInviteId() =>
+      hex(List<int>.generate(8, (_) => _random.nextInt(256)));
+
+  /// 128-bit random token (32 hex) for household-wide persistent invites.
+  String newInviteToken() =>
+      hex(List<int>.generate(16, (_) => _random.nextInt(256)));
+
+  static String hashInviteToken(String token) =>
+      crypto.sha256.convert(utf8.encode(token)).toString();
+
   // ── Identity ──
 
   /// The identity sealed in the cell, when [key] opens it. A server (no
@@ -389,6 +589,18 @@ class FriendStore {
     final id = await identity(from);
     if (id == null) return false;
     _writeIdentity(id, to);
+    // Keep active invites' sealed tokens readable under the new household key.
+    for (final inv in invites) {
+      if (inv.state != FriendInviteState.active) continue;
+      final token = unsealInviteToken(inv, from);
+      if (token == null) continue;
+      final sealed = _sealInviteToken(inv.id, token, to);
+      cells.write(
+        FriendEntity.invite,
+        inv.id,
+        inv.copyWith(sealedToken: sealed, keyId: to.id).toJson(),
+      );
+    }
     return true;
   }
 
@@ -406,13 +618,24 @@ class FriendStore {
     required String key,
     required DeviceRole role,
     String? relay,
+    List<String> caps = const [kFriendDeviceCapInvites2],
+    int? onlineAt,
   }) {
     if (!isKeyHex(key)) throw ArgumentError.value(key, 'key');
-    return cells.write(
-      FriendEntity.device,
-      uid,
-      RosterDevice(key: key, role: role, relay: relay).toJson(),
-    );
+    final held = cells.read(FriendEntity.device, uid);
+    final prevOnline = (held?['online_at'] as num?)?.toInt();
+    // Avoid churning the sync log on every tick: only bump online_at when
+    // absent or at least 5 minutes older.
+    final nextOnline = onlineAt == null
+        ? prevOnline
+        : (prevOnline == null || onlineAt - prevOnline >= 300000
+              ? onlineAt
+              : prevOnline);
+    return cells.write(FriendEntity.device, uid, {
+      ...RosterDevice(key: key, role: role, relay: relay).toJson(),
+      if (caps.isNotEmpty) 'caps': caps,
+      'online_at': ?nextOnline,
+    });
   }
 
   /// Takes device [uid] off the roster (unpaired or removed).
@@ -423,6 +646,27 @@ class FriendStore {
     for (final e in cells.all(FriendEntity.device).entries)
       if (e.value.isNotEmpty) e.key,
   ];
+
+  List<FriendDeviceEntry> get deviceEntries {
+    final out = <FriendDeviceEntry>[];
+    for (final e in cells.all(FriendEntity.device).entries) {
+      final dev = RosterDevice.fromJson(e.value);
+      if (dev == null) continue;
+      out.add(
+        FriendDeviceEntry(
+          uid: e.key,
+          device: dev,
+          caps: [
+            if (e.value['caps'] case final List l)
+              for (final c in l)
+                if (c is String) c,
+          ],
+          onlineAt: (e.value['online_at'] as num?)?.toInt(),
+        ),
+      );
+    }
+    return out;
+  }
 
   List<RosterDevice> get devices => [
     for (final v in cells.all(FriendEntity.device).values)
@@ -715,4 +959,171 @@ class FriendStore {
 
   void unshare(String playlist, String friend) =>
       cells.write(FriendEntity.share, '$playlist|$friend', null);
+
+  // ── Persistent household invites (P1) ──
+
+  String _sealInviteToken(String id, String token, HouseholdKey key) {
+    final sealed = _aes
+        .encryptSync(
+          utf8.encode(token),
+          secretKeyData: SecretKeyData(key.bytes),
+          aad: utf8.encode('${FriendEntity.invite}|$id'),
+        )
+        .concatenation();
+    return base64Url.encode(sealed);
+  }
+
+  /// Creates a household-synced, revocable invite cell. Stores SHA-256(token)
+  /// so any household device (including a server) can verify requests, plus
+  /// the token sealed under [key] so phones/Companions can re-show the link.
+  /// Pass [ttl] = `null` or `Duration.zero` for "until turned off".
+  ({FriendInviteRecord record, String token}) createInvite({
+    required HouseholdKey key,
+    Duration? ttl = kFriendInviteDefaultTtl,
+    String? label,
+    int cap = kFriendInviteCap,
+  }) {
+    final id = newInviteId();
+    final token = newInviteToken();
+    final at = nowMs;
+    final exp = (ttl == null || ttl <= Duration.zero)
+        ? 0
+        : at + ttl.inMilliseconds;
+    final trimmed = label?.trim() ?? '';
+    final clipped = trimmed.length > kFriendInviteLabelMax
+        ? trimmed.substring(0, kFriendInviteLabelMax)
+        : trimmed;
+    final rec = FriendInviteRecord(
+      id: id,
+      tokenHash: hashInviteToken(token),
+      sealedToken: _sealInviteToken(id, token, key),
+      keyId: key.id,
+      createdBy: deviceUid,
+      createdAt: at,
+      expiresAt: exp,
+      cap: cap.clamp(1, 50),
+      label: clipped,
+      state: FriendInviteState.active,
+    );
+    cells.write(FriendEntity.invite, id, rec.toJson());
+    return (record: rec, token: token);
+  }
+
+  /// Unseals [inv]'s raw token when [key] matches, verifying its SHA-256 hash.
+  String? unsealInviteToken(FriendInviteRecord inv, HouseholdKey? key) {
+    final ts = inv.sealedToken;
+    if (key == null || ts == null || inv.keyId != key.id) return null;
+    try {
+      final box = SecretBox.fromConcatenation(
+        base64Url.decode(ts),
+        nonceLength: _aes.nonceLength,
+        macLength: _aes.macAlgorithm.macLength,
+      );
+      final plain = _aes.decryptSync(
+        box,
+        secretKeyData: SecretKeyData(key.bytes),
+        aad: utf8.encode('${FriendEntity.invite}|${inv.id}'),
+      );
+      final token = utf8.decode(plain);
+      return hashInviteToken(token) == inv.tokenHash ? token : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  List<FriendInviteRecord> get invites {
+    final out = <FriendInviteRecord>[];
+    for (final e in cells.all(FriendEntity.invite).entries) {
+      final inv = FriendInviteRecord.fromJson(e.key, e.value);
+      if (inv != null) out.add(inv);
+    }
+    out.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return out;
+  }
+
+  List<FriendInviteRecord> get activeInvites {
+    final t = nowMs;
+    return [
+      for (final inv in invites)
+        if (inv.isActive(t)) inv,
+    ];
+  }
+
+  FriendInviteRecord? invite(String id) {
+    final m = cells.read(FriendEntity.invite, id);
+    return m == null ? null : FriendInviteRecord.fromJson(id, m);
+  }
+
+  FriendInviteRecord? inviteByToken(String token) {
+    final h = hashInviteToken(token);
+    for (final inv in invites) {
+      if (inv.tokenHash == h) return inv;
+    }
+    return null;
+  }
+
+  /// Revokes invite [id] with a tombstone state so the revocation syncs across
+  /// every device in the household.
+  bool revokeInvite(String id) {
+    final inv = invite(id);
+    if (inv == null) return false;
+    if (inv.state == FriendInviteState.revoked) return false;
+    return cells.write(
+      FriendEntity.invite,
+      id,
+      inv.copyWith(state: FriendInviteState.revoked).toJson(),
+    );
+  }
+
+  /// Marks invite [id] done once a request through it has been accepted
+  /// (one person per link by default).
+  bool markInviteDone(String id) {
+    final inv = invite(id);
+    if (inv == null || inv.state != FriendInviteState.active) return false;
+    return cells.write(
+      FriendEntity.invite,
+      id,
+      inv.copyWith(state: FriendInviteState.done).toJson(),
+    );
+  }
+
+  List<FriendInviteUse> inviteUses(String inviteId) {
+    final out = <FriendInviteUse>[];
+    for (final e
+        in cells.all(FriendEntity.inviteUse, prefix: '$inviteId|').entries) {
+      final parts = e.key.split('|');
+      if (parts.length != 2) continue;
+      out.add(
+        FriendInviteUse(
+          inviteId: parts[0],
+          requester: parts[1],
+          at: (e.value['at'] as num?)?.toInt() ?? 0,
+          deviceUid: e.value['dev'] is String ? e.value['dev'] as String : '',
+          name: e.value['name'] is String ? e.value['name'] as String : '',
+        ),
+      );
+    }
+    out.sort((a, b) => a.at.compareTo(b.at));
+    return out;
+  }
+
+  bool hasInviteUse(String inviteId, String requester) =>
+      cells.read(FriendEntity.inviteUse, '$inviteId|$requester') != null;
+
+  /// Records that [requester] used [inviteId]. Grow-only and idempotent:
+  /// returns false if [requester] was already recorded for [inviteId].
+  bool recordUse(
+    String inviteId, {
+    required String requester,
+    required String name,
+  }) {
+    final key = '$inviteId|$requester';
+    if (cells.read(FriendEntity.inviteUse, key) != null) return false;
+    cells.write(FriendEntity.inviteUse, key, {
+      'at': nowMs,
+      'dev': deviceUid,
+      'name': name,
+    });
+    return true;
+  }
 }

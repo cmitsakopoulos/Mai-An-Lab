@@ -72,6 +72,12 @@ class LoopEndpoint implements FriendEndpointPort {
     if (gone) stopped = true;
   }
 
+  Map<String, Object?> mockStatus = const {'online': true};
+
+  @override
+  Map<String, Object?> status() =>
+      stopped ? const {'stopped': true} : mockStatus;
+
   @override
   Future<void> stop() async {
     stopped = true;
@@ -217,9 +223,10 @@ void main() {
     expect(as.store.roster!.hasDevice(as.rt.deviceKey), isTrue);
     expect(as.store.roster!.hasDevice(ap.rt.deviceKey), isTrue);
     await expectLater(as.rt.invite(), throwsA(isA<StateError>()));
-    // The phone's invite names the phone, not the server dialed first.
+    // P1 (§7.1): household-wide invites prefer a capable always-on server/Companion
+    // as `d` so even older clients (which dial only `d`) reach it while phones sleep.
     final link = await ap.rt.invite();
-    expect(FriendInvite.parse(link)!.device, ap.rt.deviceKey);
+    expect(FriendInvite.parse(link)!.device, as.rt.deviceKey);
   });
 
   test('a device leaving suggests rotation; rotating moves friends', () async {
@@ -1636,6 +1643,7 @@ void main() {
         bp.store.friends.single.identity,
         const FriendGrants(cards: false),
       );
+      a.now += 1000;
       await ap.rt.sendText(toB, 'blocked');
       expect(ap.rt.chats.thread(toB).last['state'], 'refused');
     });

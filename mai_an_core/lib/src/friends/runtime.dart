@@ -5,9 +5,11 @@ import '../../household_logins.dart' show HouseholdKey;
 import '../roles.dart';
 import 'cards.dart';
 import 'chats.dart';
+import 'identity.dart' show friendSafetyCodeOrNull;
 import 'presets.dart';
 import 'listen.dart';
 import 'protocol.dart';
+import 'roster.dart';
 import 'service.dart';
 import 'shares.dart';
 import 'store.dart';
@@ -36,6 +38,11 @@ abstract interface class FriendEndpointPort implements FriendTransport {
   /// finding out at its next probe. A handle the library no longer knows
   /// shows as [stopped] afterwards (the runtime then starts a new one).
   Future<void> networkChanged();
+
+  /// Live endpoint diagnostics (`online`, `home_relay`, `last_dial`,
+  /// `dials`, `strangers`) from maian_p2p's `status()`. Empty when
+  /// unavailable or in loopback tests.
+  Map<String, Object?> status();
 
   Future<void> stop();
 }
@@ -209,10 +216,21 @@ class FriendsRuntime {
         key: deviceKey,
         role: role,
         relay: relay?.call(),
+        caps: const [kFriendDeviceCapInvites2],
+        onlineAt: running ? store.nowMs : null,
       );
       await _sign();
       await _applyEndpoint();
       if (_endpoint == null) return;
+      // Record online_at once the endpoint has started on this tick too.
+      store.registerDevice(
+        store.deviceUid,
+        key: deviceKey,
+        role: role,
+        relay: relay?.call(),
+        caps: const [kFriendDeviceCapInvites2],
+        onlineAt: store.nowMs,
+      );
       listen.heartbeat();
       if (_rosterToPush && store.roster != null) {
         _rosterToPush = false;
@@ -588,40 +606,176 @@ class FriendsRuntime {
     _changed();
   }
 
-  /// Opens the add window on this device and returns the invite link
-  /// (shown as a QR code too). Fails on a device that can't sign yet.
-  Future<String> invite() async {
+  /// Picks the best `d` device key for a new 4-field `maian://friend` link:
+  /// prefers a capable server, then a capable Companion (preferring one that
+  /// reported online recently), then this device. Old clients (iPhone b44,
+  /// 5.3) dial only `d`, so preferring an always-on capable device helps them
+  /// automatically without an update (PLAN_FRIENDS P1 §7.1).
+  String _bestInviteDevice(Roster r) {
+    final entries = {for (final e in store.deviceEntries) e.device.key: e};
+    bool capable(RosterDevice d) {
+      if (d.key == deviceKey) return true;
+      return entries[d.key]?.supportsInvites2 ?? false;
+    }
+
+    int score(RosterDevice d) {
+      final roleScore = switch (d.role) {
+        DeviceRole.server => 300,
+        DeviceRole.companion => 200,
+        DeviceRole.phone => 100,
+      };
+      final onlineAt = d.key == deviceKey
+          ? (running ? store.nowMs : null)
+          : entries[d.key]?.onlineAt;
+      final recent =
+          onlineAt != null && (store.nowMs - onlineAt) < 24 * 60 * 60 * 1000;
+      return roleScore + (recent ? 50 : 0) + (d.key == deviceKey ? 10 : 0);
+    }
+
+    final candidates = [
+      for (final d in r.devices)
+        if (capable(d)) d,
+    ];
+    if (candidates.isEmpty) return deviceKey;
+    candidates.sort((a, b) => score(b).compareTo(score(a)));
+    return candidates.first.key;
+  }
+
+  /// Whether this household has an always-on capable device (server or
+  /// Companion) on the roster that can answer invites while phones sleep.
+  bool get hasAlwaysOnDevice {
+    final r = store.roster;
+    if (r == null) return false;
+    final entries = {for (final e in store.deviceEntries) e.device.key: e};
+    return r.devices.any((d) {
+      if (d.role != DeviceRole.companion && d.role != DeviceRole.server) {
+        return false;
+      }
+      return d.key == deviceKey || (entries[d.key]?.supportsInvites2 ?? false);
+    });
+  }
+
+  String _inviteUri(Roster r, String token) =>
+      FriendInvite(roster: r, token: token, device: _bestInviteDevice(r))
+          .toUri();
+
+  /// Creates a persistent, household-synced, revocable invite (default 7 days,
+  /// cap 3 requests, one accepted person per link) and returns its record and
+  /// 4-field `maian://friend` link. Pass [ttl] = `null` or `Duration.zero` for
+  /// "until turned off".
+  Future<({FriendInviteRecord invite, String link})> createInvite({
+    Duration? ttl = kFriendInviteDefaultTtl,
+    String? label,
+    int cap = kFriendInviteCap,
+  }) async {
     if (start == null) throw StateError('This build has no friend link');
     _mustSign();
     await tick();
-    if (store.roster == null || !store.roster!.hasDevice(deviceKey)) {
+    final r = store.roster;
+    if (r == null || !r.hasDevice(deviceKey)) {
       throw StateError('Not ready yet');
     }
-    final inv = service.openAddWindow(device: deviceKey);
-    _windowEnd?.cancel();
-    _windowEnd = Timer(
-      const Duration(minutes: 10, seconds: 1),
-      () => unawaited(tick()),
+    final hk = householdKey()!;
+    final created = store.createInvite(
+      key: hk,
+      ttl: ttl,
+      label: label,
+      cap: cap,
     );
     await tick();
     if (!running) {
-      // Never show an invite nobody can reach.
-      service.closeAddWindow();
-      _windowEnd?.cancel();
+      // Never hand out an invite when this device's friend link failed to start.
+      store.revokeInvite(created.record.id);
       await tick();
       _changed();
       throw StateError("Couldn't start the friend link. Try again.");
     }
     _changed();
-    return inv.toUri();
+    return (invite: created.record, link: _inviteUri(r, created.token));
   }
 
-  /// Takes the invite down before it runs out.
+  /// Creates a persistent invite and returns its link (shown as a QR code too).
+  Future<String> invite({
+    Duration? ttl = kFriendInviteDefaultTtl,
+    String? label,
+    int cap = kFriendInviteCap,
+  }) async =>
+      (await createInvite(ttl: ttl, label: label, cap: cap)).link;
+
+  /// Revokes a single persistent invite household-wide.
+  Future<void> revokeInvite(String id) async {
+    if (!store.revokeInvite(id)) return;
+    await tick();
+    _changed();
+  }
+
+  /// Revokes [id] and creates a fresh invite preserving its label, lifetime
+  /// choice, and cap.
+  Future<({FriendInviteRecord invite, String link})> regenerateInvite(
+    String id,
+  ) async {
+    final old = store.invite(id);
+    if (old == null) throw StateError('No such invitation');
+    final Duration? ttl = old.neverExpires
+        ? null
+        : Duration(milliseconds: (old.expiresAt - old.createdAt).clamp(60000, 365 * 86400000));
+    store.revokeInvite(id);
+    return createInvite(ttl: ttl, label: old.label, cap: old.cap);
+  }
+
+  /// Closes any legacy in-memory window and revokes all currently active
+  /// household invites.
   Future<void> closeInvite() async {
     service.closeAddWindow();
     _windowEnd?.cancel();
+    for (final inv in store.activeInvites) {
+      store.revokeInvite(inv.id);
+    }
     await tick();
     _changed();
+  }
+
+  /// View of household invitations for phone and Companion UIs, active first.
+  List<Map<String, Object?>> invitesView() {
+    final now = store.nowMs;
+    final hk = householdKey();
+    final r = store.roster;
+    final all = store.invites;
+    // Active first (newest first), then inactive (newest first).
+    all.sort((a, b) {
+      final aa = a.isActive(now) ? 0 : 1;
+      final ba = b.isActive(now) ? 0 : 1;
+      if (aa != ba) return aa.compareTo(ba);
+      return b.createdAt.compareTo(a.createdAt);
+    });
+    return [
+      for (final inv in all)
+        () {
+          final uses = store.inviteUses(inv.id);
+          final active = inv.isActive(now);
+          String? link;
+          if (active && r != null && hk != null) {
+            final tok = store.unsealInviteToken(inv, hk);
+            if (tok != null) link = _inviteUri(r, tok);
+          }
+          return {
+            'id': inv.id,
+            'label': inv.label,
+            'created_at': inv.createdAt,
+            'expires_at': inv.expiresAt,
+            'never_expires': inv.neverExpires,
+            'cap': inv.cap,
+            'state': inv.effectiveState(now),
+            'active': active,
+            'uses': uses.length,
+            'used_by': [
+              for (final u in uses)
+                {'name': u.name, 'at': u.at, 'requester': u.requester},
+            ],
+            'link': ?link,
+          };
+        }(),
+    ];
   }
 
   /// Adds the household behind an invite link someone showed. Returns the
@@ -749,21 +903,35 @@ class FriendsRuntime {
   Map<String, Object?> toJson() {
     final r = store.roster;
     final shared = shares.incoming();
+    final epStatus = running ? (_endpoint?.status() ?? const {}) : const <String, Object?>{};
+    final epDials = epStatus['dials'] is Map
+        ? (epStatus['dials'] as Map).cast<String, Object?>()
+        : const <String, Object?>{};
+    final ownId = store.identityPublic;
+    final invites = invitesView();
     return {
       'available': available,
       'running': running,
       'error': _error,
       'can_sign': canSign,
       'name': store.householdName,
-      'identity': store.identityPublic,
+      'identity': ownId,
       'devices': r?.devices.length ?? 0,
+      'has_always_on': hasAlwaysOnDevice,
       'relay_only': store.relayOnly,
+      'endpoint': {
+        'online': epStatus['online'] == true,
+        'home_relay': epStatus['home_relay'],
+        'last_dial': epStatus['last_dial'],
+        'strangers': epStatus['strangers'] ?? 0,
+      },
       'notify': {
         'off': [...store.notices.off],
         'muted': [...store.notices.muted],
       },
       'rotate_suggested': store.rotateSuggested,
       'inviting': service.addWindowOpen,
+      'invites': invites,
       'unread': cards.unread,
       'chat_unread': chats.unread(),
       'presets_new': presets.unread,
@@ -782,32 +950,49 @@ class FriendsRuntime {
       'listen': listen.toJson(),
       'friends': [
         for (final f in store.friends..sort(_byName))
-          {
-            'identity': f.identity,
-            'name': f.name,
-            'household': f.roster.name,
-            'state': f.state.name,
-            'grants': f.grants.toJson(),
-            'devices': f.roster.devices.length,
-            'added_at': f.addedAt,
-            'last_seen': f.lastSeen,
-            'caps': f.caps,
-            'cards':
-                f.isFriend &&
-                (f.caps.isEmpty || f.caps.contains(FriendCap.songCard)),
-            'playlists':
-                f.isFriend &&
-                (f.caps.isEmpty || f.caps.contains(FriendCap.sharedPlaylist)),
-            'presets':
-                f.isFriend &&
-                (f.caps.isEmpty || f.caps.contains(FriendCap.presets)),
-            // Only a build that listed it can take messages (5.3).
-            'messages': f.isFriend && f.caps.contains(FriendCap.message),
-            'waiting': store
-                .messages(outgoing: true)
-                .where((m) => m.friend == f.identity && m.waiting)
-                .length,
-          },
+          () {
+            final viaInv = f.via == null ? null : store.invite(f.via!);
+            final viaUses = f.via == null ? 0 : store.inviteUses(f.via!).length;
+            return {
+              'identity': f.identity,
+              'name': f.name,
+              'household': f.roster.name,
+              'state': f.state.name,
+              'grants': f.grants.toJson(),
+              'devices': f.roster.devices.length,
+              'roster_devices': [
+                for (final d in f.roster.devices)
+                  {
+                    'key': d.key,
+                    'role': d.role.name,
+                    if (epDials[d.key] != null) 'last_dial': epDials[d.key],
+                  },
+              ],
+              'added_at': f.addedAt,
+              'last_seen': f.lastSeen,
+              'safety_code': friendSafetyCodeOrNull(ownId, f.identity),
+              if (f.via != null) 'via': f.via,
+              if (viaInv != null && viaInv.label.isNotEmpty)
+                'via_label': viaInv.label,
+              if (viaUses > 0) 'via_uses': viaUses,
+              'caps': f.caps,
+              'cards':
+                  f.isFriend &&
+                  (f.caps.isEmpty || f.caps.contains(FriendCap.songCard)),
+              'playlists':
+                  f.isFriend &&
+                  (f.caps.isEmpty || f.caps.contains(FriendCap.sharedPlaylist)),
+              'presets':
+                  f.isFriend &&
+                  (f.caps.isEmpty || f.caps.contains(FriendCap.presets)),
+              // Only a build that listed it can take messages (5.3).
+              'messages': f.isFriend && f.caps.contains(FriendCap.message),
+              'waiting': store
+                  .messages(outgoing: true)
+                  .where((m) => m.friend == f.identity && m.waiting)
+                  .length,
+            };
+          }(),
       ],
     };
   }

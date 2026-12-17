@@ -48,12 +48,63 @@ Future<Map<String, Object?>> friendAction(
         await makeKey?.call();
         await rt.setName(n);
       case 'invite':
-        final link = await rt.invite();
+        Duration? ttl = kFriendInviteDefaultTtl;
+        if (body.containsKey('ttl_ms')) {
+          final ms = (body['ttl_ms'] as num?)?.toInt() ?? 0;
+          ttl = ms <= 0 ? null : Duration(milliseconds: ms);
+        } else if (body.containsKey('ttl_days')) {
+          final days = (body['ttl_days'] as num?)?.toInt() ?? 0;
+          ttl = days <= 0 ? null : Duration(days: days.clamp(1, 365));
+        }
+        final label = body['label'] is String ? body['label']! as String : null;
+        final cap = (body['cap'] as num?)?.toInt() ?? kFriendInviteCap;
+        final created = await rt.createInvite(ttl: ttl, label: label, cap: cap);
         String? svg;
         try {
-          svg = qrSvg?.call(link);
+          svg = qrSvg?.call(created.link);
         } catch (_) {}
-        return {'link': link, 'svg': ?svg};
+        return {
+          'link': created.link,
+          'svg': ?svg,
+          'invite': {
+            'id': created.invite.id,
+            'label': created.invite.label,
+            'created_at': created.invite.createdAt,
+            'expires_at': created.invite.expiresAt,
+            'never_expires': created.invite.neverExpires,
+            'cap': created.invite.cap,
+          },
+        };
+      case 'invite/list':
+        return {'invites': rt.invitesView()};
+      case 'invite/revoke':
+        final invId = body['id'];
+        if (invId is! String || invId.isEmpty) {
+          throw const FriendActionRefused('Which invitation?', 400);
+        }
+        await rt.revokeInvite(invId);
+      case 'invite/regenerate':
+        final invId = body['id'];
+        if (invId is! String || invId.isEmpty) {
+          throw const FriendActionRefused('Which invitation?', 400);
+        }
+        final created = await rt.regenerateInvite(invId);
+        String? svg;
+        try {
+          svg = qrSvg?.call(created.link);
+        } catch (_) {}
+        return {
+          'link': created.link,
+          'svg': ?svg,
+          'invite': {
+            'id': created.invite.id,
+            'label': created.invite.label,
+            'created_at': created.invite.createdAt,
+            'expires_at': created.invite.expiresAt,
+            'never_expires': created.invite.neverExpires,
+            'cap': created.invite.cap,
+          },
+        };
       case 'invite/close':
         await rt.closeInvite();
       case 'add':
@@ -282,6 +333,18 @@ String friendErrorText(Object e) => switch (e) {
         'then try again.',
   FriendProtocolError(reason: 'not_open') =>
     'This invite has run out or was closed. Ask them for a new one.',
+  FriendProtocolError(reason: 'expired') =>
+    'This invitation has expired. Ask them for a new one.',
+  FriendProtocolError(reason: 'revoked') =>
+    'They turned this invitation off. Ask them for a new one.',
+  FriendProtocolError(reason: 'used') =>
+    'This invitation has already been used. Ask them for a new one.',
+  FriendProtocolError(reason: 'unknown_token') =>
+    'Their devices are still catching up with this invitation. Try again in a '
+        'moment.',
+  FriendProtocolError(reason: 'busy') =>
+    'Their Mai An is busy with too many requests right now. Wait a moment '
+        'and try again.',
   FriendProtocolError(reason: 'self') =>
     "That's your own household's invite. Send it to a friend instead.",
   FriendProtocolError(reason: 'not_an_invite') =>
