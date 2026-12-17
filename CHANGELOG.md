@@ -27,6 +27,15 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   stay plain text. Messages ride the same grant as songs; a friend on an
   older Mai An gets them once they update. Read state syncs across your
   own devices and is never sent to friends.
+- **Clearer matches** (Together): every song from a friend, in chats, the
+  inbox, shared playlists and taste, carries a coloured pill: You have this,
+  Probably yours, or Not in your library. A chat shows what that friend is
+  playing, with Listen along when you have the song, and the playlists they
+  share with you. **Songs you both have** in a chat: how alike your tastes
+  are, artists you both play, how many of their songs you have, and their
+  most played songs to play from your own copies. **Send a song** from the
+  chat: what's playing, or any song in your library, with the typed text as
+  its note.
 - **Playlists: Add more.** The end of a playlist's page is now the one
   place to grow it: search the library, continue the walk (seed walks), or
   walk from the last song: a fresh walk from whatever is last now, so you

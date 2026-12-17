@@ -8,6 +8,7 @@ import '../library/library_dialogs.dart' show confirmDelete;
 import '../sync/friends_phone.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
+import '../together/friend_sheets.dart' show MatchPill;
 import 'settings_page.dart' show Dim;
 
 /// Shared playlists (PLAN_FRIENDS F3) on the phone: Share with friends…,
@@ -597,12 +598,13 @@ class _CopyState extends State<_Copy> {
               ? '${x['title']}'
               : '${x['title']} · $artist',
         ),
-        subtitle: Text(
-          [
-            if (x['album'] case final String a) a,
-            if (uid == null) 'not in your library',
-            if (m['confidence'] == 'probable') 'probably this one',
-          ].join(' · '),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (x['album'] case final String a) Text(a),
+            const SizedBox(height: 2),
+            MatchPill(m),
+          ],
         ),
         onTap: uid != null
             ? () => _play(matched.indexOf(uid))

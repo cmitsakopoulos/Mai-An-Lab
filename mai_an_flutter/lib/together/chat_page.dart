@@ -9,10 +9,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/notify.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
-import '../settings/friend_taste_ui.dart' show showFriendTaste;
+import '../settings/friend_playlists_ui.dart' show showSharedPlaylists;
 import '../sync/friends_phone.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
+import 'friend_sheets.dart';
 
 /// One friend's chat (Together plan T2): messages, song cards and presets
 /// both ways, oldest at the top. Plain text and song identities only:
@@ -42,6 +43,7 @@ class _ChatPageState extends State<ChatPage> {
   final _text = TextEditingController();
   final _scroll = ScrollController();
   List<Map<String, Object?>> _thread = const [];
+  List<Map<String, Object?>> _shared = const [];
   bool _loaded = false;
   bool _sending = false;
   String? _seen;
@@ -90,6 +92,20 @@ class _ChatPageState extends State<ChatPage> {
       if (t.any((x) => x['out'] != true && x['read'] == false)) {
         await f.act('chat/read', {'identity': widget.identity});
       }
+      final sh = await f.act('shared');
+      final mine = [
+        for (final x in (sh['incoming'] as List?) ?? const [])
+          if (x is Map && x['friend'] == widget.identity)
+            x.cast<String, Object?>(),
+      ];
+      final shSig = mine.map((x) => '${x['key']}${x['new']}${x['count']}');
+      if (mounted &&
+          shSig.join() !=
+              _shared
+                  .map((x) => '${x['key']}${x['new']}${x['count']}')
+                  .join()) {
+        setState(() => _shared = mine);
+      }
     } on FriendActionRefused catch (e) {
       if (e.status == 404 && mounted) Navigator.of(context).maybePop();
     } catch (_) {
@@ -128,19 +144,19 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  /// Sends what plays now as a song card, from where it is.
-  Future<void> _sendPlaying() async {
-    final now = f.playerNow?.call();
-    if (now == null || (now.path.isEmpty && now.songUid == null)) {
-      notify('Friends', 'Play a song first, then send it from here.');
-      return;
-    }
+  /// Sends a song card: what plays now (from where it is) or a song
+  /// picked from the library. Song names only, never the file.
+  Future<void> _sendSong() async {
+    final body = await pickSongToSend(context, f);
+    if (body == null) return;
     try {
+      final note = _text.text.trim();
       await f.act('send', {
+        ...body,
         'to': [widget.identity],
-        if (now.songUid != null) 'song_uid': now.songUid else 'path': now.path,
-        'start_ms': now.posMs > 5000 ? now.posMs : null,
+        if (note.isNotEmpty) 'note': note,
       });
+      if (note.isNotEmpty) _text.clear();
       await _load();
     } on FriendActionRefused catch (e) {
       notify('Friends', e.message, kind: NoticeKind.problem);
@@ -236,7 +252,12 @@ class _ChatPageState extends State<ChatPage> {
           IconButton(
             icon: const Icon(Icons.insights_rounded),
             tooltip: 'Songs you both have',
-            onPressed: () => showFriendTaste(context, f),
+            onPressed: () => showFriendOverlap(
+              context,
+              f,
+              identity: widget.identity,
+              name: widget.name,
+            ),
           ),
           if (widget.onFriendSettings case final open?)
             IconButton(
@@ -259,6 +280,8 @@ class _ChatPageState extends State<ChatPage> {
                 style: const TextStyle(color: Tokens.dim, fontSize: 12),
               ),
             ),
+          ?_live(accent),
+          if (_shared.isNotEmpty) _sharedStrip(accent),
           Expanded(
             child: !_loaded
                 ? const Center(child: CircularProgressIndicator())
@@ -292,6 +315,115 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
+  /// "Alex is playing Song" with Listen along while it's live (T3).
+  Widget? _live(Color accent) {
+    final listen = (f.state['listen'] as Map?) ?? const {};
+    final following = listen['following'] as Map?;
+    if (following != null && following['friend'] == widget.identity) {
+      return _strip(
+        accent,
+        icon: Icons.headphones_rounded,
+        text:
+            'Listening along · ${_songLine(following['song'])}'
+            '${following['playing'] == true ? '' : ' · paused'}',
+        action: 'Leave',
+        onTap: () => _do('listen/leave', const {}),
+      );
+    }
+    for (final x in (f.state['now'] as List?) ?? const []) {
+      if (x is! Map || x['friend'] != widget.identity) continue;
+      final has = matchState(x['match']).has;
+      return _strip(
+        accent,
+        icon: Icons.music_note_rounded,
+        text:
+            '${x['playing'] == true ? 'Playing' : 'Paused'} · '
+            '${_songLine(x['song'])}',
+        pill: MatchPill(x['match']),
+        action: x['can_listen'] == true && has ? 'Listen along' : null,
+        onTap: () async {
+          await _do('listen/join', {'friend': x['friend']});
+          unawaited(f.report());
+        },
+      );
+    }
+    return null;
+  }
+
+  String _songLine(Object? song) {
+    if (song is! Map) return '';
+    final a = song['artist'];
+    return a is String && a.isNotEmpty
+        ? '${song['title']} · $a'
+        : '${song['title']}';
+  }
+
+  Widget _strip(
+    Color accent, {
+    required IconData icon,
+    required String text,
+    Widget? pill,
+    String? action,
+    VoidCallback? onTap,
+  }) => Container(
+    margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+    padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+    decoration: BoxDecoration(
+      color: accent.withValues(alpha: 0.10),
+      borderRadius: BorderRadius.circular(Tokens.radiusCard),
+      border: Border.all(color: Tokens.tintEdge(accent)),
+    ),
+    child: Row(
+      children: [
+        Icon(icon, color: accent, size: 20),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                text,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Tokens.text, fontSize: 13),
+              ),
+              if (pill != null) ...[const SizedBox(height: 4), pill],
+            ],
+          ),
+        ),
+        if (action != null) TextButton(onPressed: onTap, child: Text(action)),
+      ],
+    ),
+  );
+
+  /// Playlists this friend shares with you, newest first (T3).
+  Widget _sharedStrip(Color accent) => SizedBox(
+    height: 44,
+    child: ListView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+      children: [
+        for (final x in _shared)
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: ActionChip(
+              avatar: Icon(
+                Icons.queue_music_rounded,
+                size: 16,
+                color: x['new'] == true ? accent : Tokens.dim,
+              ),
+              label: Text('${x['title']}${x['new'] == true ? ' · new' : ''}'),
+              onPressed: () async {
+                await showSharedPlaylists(context, f);
+                unawaited(_load());
+              },
+            ),
+          ),
+      ],
+    ),
+  );
+
   Widget _composer(Color accent, {required bool enabled}) => SafeArea(
     top: false,
     child: Padding(
@@ -301,9 +433,9 @@ class _ChatPageState extends State<ChatPage> {
         children: [
           IconButton(
             icon: const Icon(Icons.music_note_rounded),
-            tooltip: "Send what's playing",
+            tooltip: 'Send a song (with the text as its note)',
             color: accent,
-            onPressed: enabled ? _sendPlaying : null,
+            onPressed: enabled ? _sendSong : null,
           ),
           Expanded(
             child: TextField(
@@ -449,13 +581,6 @@ class _ChatPageState extends State<ChatPage> {
     final start = (x['start_ms'] as num?)?.toInt();
     final title = '${song['title'] ?? ''}';
     final artist = song['artist'] as String?;
-    final (label, color) = out
-        ? ('You sent a song', Tokens.dim)
-        : uid == null
-        ? ('Not in your library', Tokens.dim)
-        : probable
-        ? ('Probably yours', Tokens.amber)
-        : ('You have this', Tokens.accentGreen);
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
       decoration: _bubble(out, accent),
@@ -496,10 +621,30 @@ class _ChatPageState extends State<ChatPage> {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(color: Tokens.dim, fontSize: 12),
                       ),
-                    Text(
-                      start == null ? label : '$label · from ${clock(start)}',
-                      style: TextStyle(color: color, fontSize: 11),
-                    ),
+                    const SizedBox(height: 4),
+                    if (out)
+                      Text(
+                        start == null
+                            ? 'You sent this'
+                            : 'You sent this · from ${clock(start)}',
+                        style: const TextStyle(color: Tokens.dim, fontSize: 11),
+                      )
+                    else
+                      Wrap(
+                        spacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          MatchPill(m),
+                          if (start != null)
+                            Text(
+                              'from ${clock(start)}',
+                              style: const TextStyle(
+                                color: Tokens.dim,
+                                fontSize: 11,
+                              ),
+                            ),
+                        ],
+                      ),
                   ],
                 ),
               ),

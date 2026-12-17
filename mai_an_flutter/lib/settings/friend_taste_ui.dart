@@ -7,6 +7,7 @@ import '../core/notify.dart';
 import '../sync/friends_phone.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
+import '../together/friend_sheets.dart' show MatchPill;
 import 'settings_page.dart' show Dim;
 
 /// Taste (PLAN_FRIENDS F6) on the phone: how your tastes match each
@@ -188,13 +189,9 @@ class _TasteState extends State<_Taste> {
                   artist == null || artist.isEmpty ? title : '$title · $artist',
                   style: const TextStyle(color: Tokens.text, fontSize: 14),
                 ),
-                Dim(
-                  [
-                    '${t['plays'] ?? 0} plays',
-                    if (uid == null) 'not in your library',
-                  ].join(' · '),
-                  size: 12,
-                ),
+                Dim('${t['plays'] ?? 0} plays', size: 12),
+                const SizedBox(height: 2),
+                MatchPill(t),
               ],
             ),
           ),
@@ -282,7 +279,9 @@ class _TasteState extends State<_Taste> {
                             you.isEmpty
                                 ? 'Nothing played this year yet.'
                                 : you
-                                      .map((a) => '${a['name']} (${a['plays']})')
+                                      .map(
+                                        (a) => '${a['name']} (${a['plays']})',
+                                      )
                                       .join(', '),
                             size: 13,
                           ),

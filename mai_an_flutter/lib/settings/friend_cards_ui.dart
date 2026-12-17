@@ -8,6 +8,7 @@ import '../core/notify.dart';
 import '../sync/friends_phone.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
+import '../together/friend_sheets.dart' show MatchPill;
 import 'settings_page.dart' show Dim;
 
 /// Song cards (PLAN_FRIENDS F2) on the phone: Send to a friend…, and the
@@ -315,10 +316,12 @@ class _InboxState extends State<_Inbox> {
                 'From ${c['from']}',
                 _ago((c['at'] as num?)?.toInt() ?? 0),
                 if (start != null) 'from ${_clock(start)}',
-                if (uid == null) 'not in your library',
-                if (probable) 'probably this one',
               ].join(' · '),
               size: 12,
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: MatchPill(m),
             ),
             if (c['note'] case final String note when note.isNotEmpty)
               Padding(
