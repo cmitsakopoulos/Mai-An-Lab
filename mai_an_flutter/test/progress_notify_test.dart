@@ -52,6 +52,7 @@ class _Bridge implements NotificationBridge {
     String icon = '',
     String channel = '',
     int timeoutMs = 0,
+    String? replyTo,
   }) async => calls.add({
     'alert': true,
     'key': key,

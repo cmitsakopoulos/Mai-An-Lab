@@ -79,7 +79,17 @@ class FriendChats {
       case FriendType.message:
         final t = FriendText.fromJson(m.body);
         if (t == null) return null;
-        return {...base, 'text': t.text};
+        final spans = chatSpans(t.text);
+        return {
+          ...base,
+          'text': t.text,
+          // Only with a link in it: which parts may be opened, by the same
+          // rule everywhere (download links stay plain text).
+          if (spans.any((x) => x.url != null))
+            'spans': [
+              for (final x in spans) {'text': x.text, 'url': ?x.url},
+            ],
+        };
       case FriendType.songCard:
         final card = FriendCards.of(m);
         if (card == null) return null;
@@ -129,11 +139,24 @@ class FriendChats {
         'at': last?.at ?? f.addedAt,
         'last': last == null ? null : preview(last),
         'last_out': last?.outgoing ?? false,
+        'last_type': last?.type,
+        // A song card they sent that is surely in the library: the
+        // notification can offer Play (T5).
+        'last_play': last != null && !last.outgoing
+            ? _sureSong(last)
+            : null,
         'unread': unread,
       });
     }
     rows.sort((a, b) => (b['at'] as int).compareTo(a['at'] as int));
     return rows;
+  }
+
+  String? _sureSong(FriendMessageRecord m) {
+    if (m.type != FriendType.songCard) return null;
+    final match = item(m)?['match'];
+    if (match is! Map || match['confidence'] == 'probable') return null;
+    return match['song'] as String?;
   }
 
   /// [m] in a few words, for a chat row or a notification.

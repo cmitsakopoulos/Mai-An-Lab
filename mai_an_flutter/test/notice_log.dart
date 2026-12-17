@@ -73,6 +73,7 @@ class NoticeLog implements NotificationBridge {
     String icon = '',
     String channel = '',
     int timeoutMs = 0,
+    String? replyTo,
   }) async => posted.add((
     title: title,
     body: content,

@@ -1525,18 +1525,57 @@ void main() {
           (await friendAction(ap.rt, 'chat', {'identity': toB}))['thread']!
               as List;
       expect(thread.map((x) => (x as Map)['text']), ['hello there', 'hi back']);
+      expect((thread.first as Map).containsKey('spans'), isFalse);
+      a.now += 1000;
+      b.now += 1000;
+      await bp.rt.sendText(toA, 'look https://example.com and magnet:?xt=1');
+      final linked =
+          ((await friendAction(ap.rt, 'chat', {'identity': toB}))['thread']!
+                      as List)
+                  .last
+              as Map;
+      expect(
+        [
+          for (final x in linked['spans']! as List)
+            if ((x as Map)['url'] != null) x['url'],
+        ],
+        ['https://example.com'],
+      );
       expect((thread.first as Map)['out'], true);
       expect((thread.first as Map)['state'], 'delivered');
       expect((thread.last as Map)['out'], false);
       final rows =
           (await friendAction(bp.rt, 'chats', const {}))['chats']! as List;
       expect((rows.single as Map)['unread'], 1);
-      expect((rows.single as Map)['last'], 'hi back');
+      expect(
+        (rows.single as Map)['last'],
+        'look https://example.com and magnet:?xt=1',
+      );
+      expect((rows.single as Map)['last_type'], 'message');
+      expect((rows.single as Map)['last_play'], isNull);
       await friendAction(bp.rt, 'chat/read', {'identity': toA});
       expect(bp.rt.toJson()['chat_unread'], 0);
       expect(
         (bp.rt.toJson()['friends']! as List).single,
         containsPair('messages', true),
+      );
+    });
+
+    test('notice kinds and muted friends are kept for the household', () async {
+      final (ap, _) = await friends();
+      final toB = ap.store.friends.single.identity;
+      await friendAction(ap.rt, 'notify/kind', {'kind': 'song', 'on': false});
+      await friendAction(ap.rt, 'notify/mute', {'identity': toB});
+      expect(ap.rt.toJson()['notify'], {
+        'off': ['song'],
+        'muted': [toB],
+      });
+      await friendAction(ap.rt, 'notify/kind', {'kind': 'song', 'on': true});
+      await friendAction(ap.rt, 'notify/mute', {'identity': toB, 'on': false});
+      expect(ap.rt.toJson()['notify'], {'off': [], 'muted': []});
+      await expectLater(
+        friendAction(ap.rt, 'notify/kind', {'kind': 'soulseek'}),
+        throwsA(isA<FriendActionRefused>()),
       );
     });
 

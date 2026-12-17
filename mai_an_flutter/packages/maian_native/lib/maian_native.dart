@@ -216,6 +216,7 @@ abstract final class MaianNative {
     bool urgent = false,
     String channel = '',
     int timeoutMs = 0,
+    String? replyTo,
   }) => _invoke<Object?>('showAlertNotification', {
     'key': key,
     'icon': icon,
@@ -227,7 +228,15 @@ abstract final class MaianNative {
     'urgent': urgent,
     'channel': channel,
     'timeoutMs': timeoutMs,
+    'replyTo': replyTo,
   });
+
+  /// Replies typed on friends' notifications while Dart wasn't running
+  /// (`identity\ntext` each); taken once.
+  static Future<List<String>> takePendingReplies() async =>
+      ((await _invoke<List<Object?>>('takePendingReplies')) ?? const [])
+          .map((e) => '$e')
+          .toList();
 
   static Future<void> cancelAlert(String key) =>
       _invoke<Object?>('cancelAlertNotification', {'key': key});

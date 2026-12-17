@@ -160,9 +160,7 @@ class FakeTranscodeBackend implements TranscodeBackend {
     );
     calls.add(call);
 
-    final state = _FakeJobState(
-      cancelled: cancelledJobIds.contains(jobId),
-    );
+    final state = _FakeJobState(cancelled: cancelledJobIds.contains(jobId));
     _activeJobs[jobId] = state;
     activeCount++;
     if (activeCount > maxConcurrentObserved) {
@@ -193,10 +191,7 @@ class FakeTranscodeBackend implements TranscodeBackend {
       );
       while (!state.cancelled && _isBatteryLow(lowBatteryFloor)) {
         final waiter = _batteryWaiter ??= Completer<void>();
-        final racers = <Future<void>>[
-          waiter.future,
-          state.cancelSignal.future,
-        ];
+        final racers = <Future<void>>[waiter.future, state.cancelSignal.future];
         var timedOut = false;
         if (lowBatteryPauseTimeout != null) {
           racers.add(
@@ -278,7 +273,12 @@ class FakeTranscodeBackend implements TranscodeBackend {
             flush: true,
           );
         } else {
-          stagedFile.writeAsBytesSync(const [0x00, 0xFF, 0x13, 0x37], flush: true);
+          stagedFile.writeAsBytesSync(const [
+            0x00,
+            0xFF,
+            0x13,
+            0x37,
+          ], flush: true);
         }
         encoded = FakeEncodedFile(
           inputDurationMs: defaultInputDurationMs,

@@ -698,7 +698,14 @@ class _SearchScreenState extends State<SearchScreen> {
     // surface (F4) and animates open/closed smoothly (F5) while keeping lazy
     // building for 2,000+ results.
     final rows = ctrl.visibleRows(withGet: !ctrl.selectionMode);
-    final groups = <({int startIndex, SearchTreeRow root, List<(int, SearchTreeRow)> children})>[];
+    final groups =
+        <
+          ({
+            int startIndex,
+            SearchTreeRow root,
+            List<(int, SearchTreeRow)> children,
+          })
+        >[];
     for (var i = 0; i < rows.length; i++) {
       final r = rows[i];
       if (r.depth == 0 || groups.isEmpty) {
@@ -721,7 +728,8 @@ class _SearchScreenState extends State<SearchScreen> {
       _seenPlaceKey = _placeKey;
       _seenRowKeys.clear();
     }
-    final animateStreamed = !noMotion && ctrl.isSoulseek && ctrl.soulseekSearching;
+    final animateStreamed =
+        !noMotion && ctrl.isSoulseek && ctrl.soulseekSearching;
     final hadSeenBefore = _seenRowKeys.isNotEmpty;
     return CustomScrollView(
       key: const ValueKey('search-results'),
@@ -762,7 +770,8 @@ class _SearchScreenState extends State<SearchScreen> {
                       tween: Tween(begin: 0, end: 1),
                       duration: const Duration(milliseconds: 180),
                       curve: Curves.easeOut,
-                      builder: (_, v, child) => Opacity(opacity: v, child: child),
+                      builder: (_, v, child) =>
+                          Opacity(opacity: v, child: child),
                       child: w,
                     )
                   : w;

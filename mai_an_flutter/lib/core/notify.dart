@@ -12,7 +12,9 @@ import 'progress_notify.dart';
 /// * [NoticeKind.problem]: something didn't work. One per [Notice.title]
 ///   (the area: "Playlists", "Sync"), kept until dismissed.
 /// * [NoticeKind.done]: a job's outcome, on Task Results, one per title.
-enum NoticeKind { confirm, problem, done }
+/// * [NoticeKind.friend]: something from a friend (Together, T5), on the
+///   Friends channel, with a sound; one per key (one card per friend).
+enum NoticeKind { confirm, problem, done, friend }
 
 /// How long a confirmation stays; longer when it has a button.
 const confirmFor = Duration(seconds: 4);
@@ -83,7 +85,8 @@ class Notices {
 /// it's from ("Library", "Sync"); [body] what happened. [navigateTo] opens
 /// a screen on tap (a [NotificationRouter] target); [action] adds a button
 /// that does the same; [press] adds a button that runs a callback, once, and
-/// [undo] is that button labelled Undo.
+/// [undo] is that button labelled Undo. [replyTo] (a friend's identity)
+/// adds Android's inline Reply.
 void notify(
   String title,
   String body, {
@@ -94,6 +97,7 @@ void notify(
   VoidCallback? undo,
   (String, VoidCallback)? press,
   String icon = '',
+  String? replyTo,
 }) {
   if (undo != null) press = ('Undo', undo);
   if (body.trim().isEmpty) return;
@@ -109,6 +113,7 @@ void notify(
     NoticeKind.confirm => ('confirm', 'confirm', stay),
     NoticeKind.problem => ('problem', key ?? 'problem:$title', Duration.zero),
     NoticeKind.done => ('', key ?? 'done:$title', Duration.zero),
+    NoticeKind.friend => ('friend', key ?? 'friend:$title', Duration.zero),
   };
   (Notices.bridge ?? NotificationBridge.instance)
       .showAlert(
@@ -121,6 +126,7 @@ void notify(
         icon: icon,
         channel: channel,
         timeoutMs: timeout.inMilliseconds,
+        replyTo: replyTo,
       )
       .catchError((Object e) => debugPrint('notice ($k) failed: $e'));
 }

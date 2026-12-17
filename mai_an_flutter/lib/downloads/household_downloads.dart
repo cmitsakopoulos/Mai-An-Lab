@@ -169,9 +169,7 @@ class HouseholdDownloads extends ChangeNotifier {
     } catch (e) {
       throw RpcException(
         RpcException.unavailable,
-        e is StateError
-            ? e.message
-            : 'Cannot reach ${name(target)}.',
+        e is StateError ? e.message : 'Cannot reach ${name(target)}.',
         details: {'action': 'downloadOnThisPhone', 'on': target},
       );
     } finally {
@@ -365,7 +363,8 @@ class HouseholdDownloads extends ChangeNotifier {
       final url = '${e['url'] ?? ''}';
       final rawDate = '${e['date'] ?? ''}';
       final parsed = DateTime.tryParse(rawDate.replaceFirst(' ', 'T'));
-      final ts = parsed?.millisecondsSinceEpoch ??
+      final ts =
+          parsed?.millisecondsSinceEpoch ??
           (DateTime.now().millisecondsSinceEpoch - (i + 1) * 1000);
       final rec = DownloadRecord(
         id: 'legacy_${ts}_$i',

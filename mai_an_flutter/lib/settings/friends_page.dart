@@ -107,8 +107,7 @@ class _FriendsGroupState extends State<FriendsGroup> {
               SettingsTile.nav(
                 leading: const SettingsIcon(Icons.people_alt_rounded),
                 title: 'Chats, songs and listening along',
-                subtitle: switch (((s['unread'] as num?)?.toInt() ?? 0) +
-                    ((s['chat_unread'] as num?)?.toInt() ?? 0)) {
+                subtitle: switch ((s['chat_unread'] as num?)?.toInt() ?? 0) {
                   0 => 'In the Together tab',
                   1 => '1 new, in the Together tab',
                   final n => '$n new, in the Together tab',
@@ -166,6 +165,7 @@ class _FriendsGroupState extends State<FriendsGroup> {
               ),
           ],
         ),
+        _notices(s),
         SettingsSection(
           header: 'Privacy',
           children: [
@@ -189,6 +189,42 @@ class _FriendsGroupState extends State<FriendsGroup> {
             ),
           ],
         ),
+      ],
+    );
+  }
+
+  /// Which friend notices this household gets (Together, T5); shared
+  /// with the Companion. Muting one friend is in their chat's ⋯ menu.
+  Widget _notices(Map<String, Object?> s) {
+    final n = (s['notify'] as Map?) ?? const <Object?, Object?>{};
+    final off = (n['off'] as List?) ?? const [];
+    final muted = ((n['muted'] as List?) ?? const []).length;
+    return SettingsSection(
+      header: 'Notifications',
+      footer: [
+        'For the whole household.',
+        switch (muted) {
+          0 => 'To mute one friend, use ⋯ in their chat.',
+          1 => '1 friend is muted (⋯ in their chat).',
+          _ => '$muted friends are muted (⋯ in their chat).',
+        },
+      ].join(' '),
+      children: [
+        for (final (kind, icon, title) in const [
+          ('message', Icons.chat_bubble_outline_rounded, 'Messages'),
+          ('song', Icons.music_note_rounded, 'Songs sent to you'),
+          ('listen', Icons.headphones_rounded, 'Friends starting to play'),
+          ('playlist', Icons.queue_music_rounded, 'Shared playlists'),
+          ('request', Icons.person_add_alt_rounded, 'Friend requests'),
+        ])
+          SettingsTile.toggle(
+            leading: SettingsIcon(icon),
+            title: title,
+            value: !off.contains(kind),
+            onChanged: _busy
+                ? null
+                : (on) => _act('notify/kind', {'kind': kind, 'on': on}),
+          ),
       ],
     );
   }

@@ -53,8 +53,12 @@ class PhoneFriends extends ChangeNotifier {
   /// Opens Search on [query] ("Find this" on a card the library lacks).
   void Function(String query)? findOnline;
 
-  /// Says when song cards arrive; the app shell sends it as a notice.
-  void Function(int fresh)? onNewCards;
+  /// Something from a friend worth a notification (Together, T5); the
+  /// app shell posts it. Kinds off and muted friends are already left out.
+  void Function(FriendNotice n)? onNotice;
+
+  /// Whose chat is open on screen: their messages aren't announced.
+  String? chatOnScreen;
 
   /// Plays songs [uids] (a friend's shared playlist) from [index]; set by
   /// the app shell.
@@ -69,9 +73,6 @@ class PhoneFriends extends ChangeNotifier {
 
   /// Opens the Together tab (from Settings → Friends).
   VoidCallback? openTogether;
-
-  /// Says when friends send presets.
-  void Function(int fresh)? onNewPresets;
 
   /// Says when friends share playlists or change shared ones.
   void Function(int fresh)? onNewShared;
@@ -225,20 +226,20 @@ class PhoneFriends extends ChangeNotifier {
 
   void _show(Map<String, Object?> s) {
     if (jsonEncode(s) == jsonEncode(state)) return;
-    final was = (state['unread'] as num?)?.toInt();
-    final now = (s['unread'] as num?)?.toInt() ?? 0;
-    // Not on the first look: cards from before the app started are
-    // counted on the Friends page, not announced.
-    if (was != null && now > was) onNewCards?.call(now - was);
+    final prior = state;
+    if (s['available'] == true && _replies.isNotEmpty) {
+      unawaited(_sendReplies());
+    }
+    final wasChats = (state['chat_unread'] as num?)?.toInt();
+    final nowChats = (s['chat_unread'] as num?)?.toInt();
+    if (s['available'] == true && nowChats != null && nowChats != wasChats) {
+      // After this state is shown: the chats call shows it again.
+      scheduleMicrotask(() => unawaited(_announceChats()));
+    }
     final wasShared = (state['shared_new'] as num?)?.toInt();
     final nowShared = (s['shared_new'] as num?)?.toInt() ?? 0;
-    if (wasShared != null && nowShared > wasShared) {
+    if (wasShared != null && nowShared > wasShared && _wants(s, 'playlist')) {
       onNewShared?.call(nowShared - wasShared);
-    }
-    final wasPresets = (state['presets_new'] as num?)?.toInt();
-    final nowPresets = (s['presets_new'] as num?)?.toInt() ?? 0;
-    if (wasPresets != null && nowPresets > wasPresets) {
-      onNewPresets?.call(nowPresets - wasPresets);
     }
     final wasNote = ((state['listen'] as Map?)?['note'] as Map?)?['seq'];
     final note = (s['listen'] as Map?)?['note'] as Map?;
@@ -250,7 +251,171 @@ class PhoneFriends extends ChangeNotifier {
     final wasOn = state['listen_on'] == true;
     state = s;
     notifyListeners();
+    if (prior['available'] == true) {
+      _announceRequests(prior, s);
+      _announcePlaying(prior, s);
+    }
     if (!wasOn && s['listen_on'] == true) unawaited(report());
+  }
+
+  // ── Notifications (Together, T5) ──
+
+  /// Unread per friend as last announced; null until the first look,
+  /// which only takes note (what came before the app started is counted
+  /// in Together, not announced).
+  Map<String, int>? _unreadSeen;
+  bool _announcing = false;
+  bool _announceAgain = false;
+  final _playingSince = <String, int>{};
+
+  /// Whether notices of [kind] are on, and from [friend] when given.
+  @visibleForTesting
+  static bool wants(Map<String, Object?> s, String kind, [String? friend]) =>
+      _wants(s, kind, friend);
+
+  static bool _wants(Map<String, Object?> s, String kind, [String? friend]) {
+    final n = s['notify'];
+    if (n is! Map) return true;
+    if ((n['off'] as List?)?.contains(kind) ?? false) return false;
+    return friend == null ||
+        !((n['muted'] as List?)?.contains(friend) ?? false);
+  }
+
+  /// The number Together's tab shows: unread chats and friend requests.
+  int get badge =>
+      ((state['chat_unread'] as num?)?.toInt() ?? 0) +
+      [
+        for (final f in (state['friends'] as List?) ?? const [])
+          if (f is Map && f['state'] == 'pendingIn') f,
+      ].length;
+
+  Future<void> _announceChats() async {
+    if (_announcing) {
+      _announceAgain = true;
+      return;
+    }
+    _announcing = true;
+    try {
+      do {
+        _announceAgain = false;
+        final rows = ((await act('chats'))['chats'] as List?) ?? const [];
+        final seen = _unreadSeen;
+        final next = <String, int>{};
+        for (final r in rows.whereType<Map<Object?, Object?>>()) {
+          final id = '${r['identity']}';
+          final unread = (r['unread'] as num?)?.toInt() ?? 0;
+          next[id] = unread;
+          if (seen == null) continue;
+          final before = seen[id] ?? 0;
+          if (unread == 0 && before > 0) {
+            onNotice?.call(FriendNotice.clear(id));
+          }
+          if (unread <= before || r['last_out'] == true) continue;
+          final song = r['last_type'] == FriendType.songCard;
+          final kind = song ? 'song' : 'message';
+          if (id == chatOnScreen || !_wants(state, kind, id)) continue;
+          final name = '${r['name'] ?? 'A friend'}';
+          final last = '${r['last'] ?? ''}';
+          onNotice?.call(
+            FriendNotice(
+              kind: kind,
+              friend: id,
+              title: unread > 1 ? '$name ($unread)' : name,
+              body: song
+                  ? 'Sent you ${last.replaceFirst('♪ ', '')}'
+                  : last.split('\n').first,
+              play: r['last_play'] as String?,
+            ),
+          );
+        }
+        _unreadSeen = next;
+      } while (_announceAgain);
+    } catch (e) {
+      debugPrint('friends notices: ${e.runtimeType}');
+    } finally {
+      _announcing = false;
+    }
+  }
+
+  void _announceRequests(Map<String, Object?> was, Map<String, Object?> now) {
+    if (!_wants(now, 'request')) return;
+    Set<String> asking(Map<String, Object?> s) => {
+      for (final f in (s['friends'] as List?) ?? const [])
+        if (f is Map && f['state'] == 'pendingIn') '${f['identity']}',
+    };
+    final before = asking(was);
+    for (final f in (now['friends'] as List?) ?? const []) {
+      if (f is! Map || f['state'] != 'pendingIn') continue;
+      final id = '${f['identity']}';
+      if (before.contains(id)) continue;
+      onNotice?.call(
+        FriendNotice(
+          kind: 'request',
+          friend: id,
+          title: 'Friends',
+          body:
+              '${f['name'] ?? f['household'] ?? 'Someone'} wants to be friends',
+        ),
+      );
+    }
+  }
+
+  /// A friend starting to play something you can listen along to: at
+  /// most once an hour each, so a playlist isn't a stream of notices.
+  void _announcePlaying(Map<String, Object?> was, Map<String, Object?> now) {
+    final before = {
+      for (final x in (was['now'] as List?) ?? const [])
+        if (x is Map && x['playing'] == true) '${x['friend']}',
+    };
+    final t = DateTime.now().millisecondsSinceEpoch;
+    for (final x in (now['now'] as List?) ?? const []) {
+      if (x is! Map || x['playing'] != true || x['can_listen'] != true) {
+        continue;
+      }
+      final id = '${x['friend']}';
+      if (before.contains(id)) continue;
+      if (t - (_playingSince[id] ?? 0) <
+          const Duration(hours: 1).inMilliseconds) {
+        continue;
+      }
+      if (!_wants(now, 'listen', id)) continue;
+      final listen = now['listen'];
+      if (listen is Map && (listen['following'] != null)) continue;
+      _playingSince[id] = t;
+      final song = x['song'] is Map
+          ? x['song'] as Map
+          : const <Object?, Object?>{};
+      onNotice?.call(
+        FriendNotice(
+          kind: 'listen',
+          friend: id,
+          title: '${x['name'] ?? 'A friend'} is playing',
+          body: [song['title'], song['artist']].whereType<String>().join(' · '),
+        ),
+      );
+    }
+  }
+
+  final _replies = <(String, String)>[];
+
+  /// A Reply typed on a message notification: sent now, or once friends
+  /// are running.
+  Future<void> reply(String identity, String text) async {
+    if (text.trim().isEmpty) return;
+    _replies.add((identity, text));
+    if (state['available'] == true) await _sendReplies();
+  }
+
+  Future<void> _sendReplies() async {
+    while (_replies.isNotEmpty) {
+      final (id, text) = _replies.removeAt(0);
+      try {
+        await act('chat/send', {'identity': id, 'text': text});
+        await act('chat/read', {'identity': id});
+      } catch (e) {
+        debugPrint('friends reply: ${e.runtimeType}');
+      }
+    }
   }
 
   // ── The player, for now playing and listening along (F4) ──
@@ -535,4 +700,31 @@ class _Port implements FriendEndpointPort {
 
   @override
   Future<void> stop() => _ep.stop();
+}
+
+/// One friend notification (T5). [clear] takes a friend's card away once
+/// their chat is read.
+class FriendNotice {
+  const FriendNotice({
+    required this.kind,
+    required this.friend,
+    required this.title,
+    required this.body,
+    this.play,
+  });
+
+  const FriendNotice.clear(this.friend)
+    : kind = 'clear',
+      title = '',
+      body = '',
+      play = null;
+
+  /// `message`, `song`, `listen`, `request` or `clear`.
+  final String kind;
+  final String friend;
+  final String title;
+  final String body;
+
+  /// A song card's song, surely in the library: offer Play.
+  final String? play;
 }

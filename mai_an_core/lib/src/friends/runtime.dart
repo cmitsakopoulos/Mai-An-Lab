@@ -634,6 +634,10 @@ class FriendsRuntime {
       'identity': store.identityPublic,
       'devices': r?.devices.length ?? 0,
       'relay_only': store.relayOnly,
+      'notify': {
+        'off': [...store.notices.off],
+        'muted': [...store.notices.muted],
+      },
       'rotate_suggested': store.rotateSuggested,
       'inviting': service.addWindowOpen,
       'unread': cards.unread,

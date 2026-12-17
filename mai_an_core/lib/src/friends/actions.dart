@@ -24,6 +24,9 @@ class FriendActionRefused implements Exception {
 /// [makeKey] runs before naming: the identity is sealed under the
 /// household key, so a device that never had one makes it then. [qrSvg]
 /// draws the invite's QR code.
+/// The kinds of friend notice that can be turned off one by one.
+const kFriendNoticeKinds = {'message', 'song', 'listen', 'playlist', 'request'};
+
 Future<Map<String, Object?>> friendAction(
   FriendsRuntime rt,
   String action,
@@ -85,6 +88,22 @@ Future<Map<String, Object?>> friendAction(
         );
       case 'relay_only':
         await rt.setRelayOnly(body['on'] != false);
+      case 'notify/kind':
+        // A kind of friend notice on or off (T5).
+        final kind = body['kind'];
+        if (kind is! String || !kFriendNoticeKinds.contains(kind)) {
+          throw const FriendActionRefused('Unknown kind of notice', 400);
+        }
+        final off = {...rt.store.notices.off};
+        body['on'] == false ? off.add(kind) : off.remove(kind);
+        rt.store.setNotices(off: off);
+      case 'notify/mute':
+        // One friend's notices muted or not (the chat's ⋯ menu).
+        final id = body['identity'];
+        if (id is! String || id.isEmpty) throw const FriendActionRefused('Which friend?', 400);
+        final muted = {...rt.store.notices.muted};
+        body['on'] == false ? muted.remove(id) : muted.add(id);
+        rt.store.setNotices(muted: muted);
       case 'rotate':
         await rt.rotate();
       case 'rotate/dismiss':

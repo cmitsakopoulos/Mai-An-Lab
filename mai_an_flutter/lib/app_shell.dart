@@ -17,7 +17,11 @@ import 'library/library_controller.dart';
 import 'library/grey_actions.dart' show streamGrey;
 import 'stream/stream_path.dart' show streamedSong;
 import 'together/together_screen.dart';
-import 'sync/friends_phone.dart' show PhoneFriends;
+import 'package:mai_an_core/friends.dart' show friendErrorText;
+import 'package:maian_native/maian_native.dart';
+
+import 'core/progress_notify.dart';
+import 'sync/friends_phone.dart' show FriendNotice, PhoneFriends;
 import 'sync/party_phone.dart' show PartyPlayerNow;
 import 'library/library_screen.dart';
 import 'library/selection.dart';
@@ -172,28 +176,36 @@ class AppShellState extends State<AppShell> {
           Navigator.of(context).popUntil((r) => r.isFirst);
           _searchFor(q);
         }
-        ..onNewCards = ((n) => notify(
-          'Songs from friends',
-          n == 1 ? 'A friend sent you a song' : '$n songs from friends',
-          navigateTo: 'friends',
-        ))
+        ..onNotice = _friendNotice
         ..playSongs = _playFriendSongs
         ..onNewShared = ((n) => notify(
           'Shared playlists',
           n == 1
               ? 'A friend shared or changed a playlist'
               : '$n playlists from friends are new or changed',
-          navigateTo: 'friends',
-        ))
-        ..onNewPresets = ((n) => notify(
-          'Presets from friends',
-          n == 1 ? 'A friend sent you a preset' : '$n presets from friends',
-          navigateTo: 'friends',
+          kind: NoticeKind.friend,
+          key: 'friend:shared',
+          navigateTo: 'together',
         ))
         ..playerNow = _playerForFriends
         ..obey = _obeyListen
         ..onListenNote = (t) =>
-            notify('Listening along', t, navigateTo: 'friends');
+            notify('Listening along', t, navigateTo: 'together');
+      // Replies typed on message notifications: now, and any kept from
+      // before the app was running.
+      _replies = MaianNative.notificationActions.listen((a) {
+        if (a.job != 'friend_reply') return;
+        final (id, text) = _splitReply(a.action);
+        if (id.isNotEmpty) unawaited(f.reply(id, text));
+      });
+      unawaited(
+        MaianNative.takePendingReplies().then((l) {
+          for (final r in l) {
+            final (id, text) = _splitReply(r);
+            if (id.isNotEmpty) unawaited(f.reply(id, text));
+          }
+        }),
+      );
     }
     if (widget.settings?.sync?.party case final party?) {
       party
@@ -213,6 +225,48 @@ class AppShellState extends State<AppShell> {
   }
 
   final _together = GlobalKey<TogetherScreenState>();
+  StreamSubscription<NotificationAction>? _replies;
+
+  static (String, String) _splitReply(String s) {
+    final i = s.indexOf('\n');
+    return i < 0 ? ('', '') : (s.substring(0, i), s.substring(i + 1));
+  }
+
+  /// A friend notification (Together, T5): one card per friend, on the
+  /// Friends channel; a message gets Reply, a song they sent that is here
+  /// gets Play, someone playing gets Listen along.
+  void _friendNotice(FriendNotice n) {
+    final key = 'friend:${n.friend}';
+    if (n.kind == 'clear') {
+      unawaited(
+        (Notices.bridge ?? NotificationBridge.instance).cancelAlert(key),
+      );
+      return;
+    }
+    final chat = 'together:chat:${n.friend}';
+    notify(
+      n.title,
+      n.body,
+      kind: NoticeKind.friend,
+      key: n.kind == 'request' ? 'friend:request:${n.friend}' : key,
+      navigateTo: switch (n.kind) {
+        'request' || 'listen' => 'together',
+        _ => chat,
+      },
+      action: switch (n) {
+        FriendNotice(kind: 'song', play: final uid?) => (
+          'Play',
+          'together:play:$uid',
+        ),
+        FriendNotice(kind: 'listen') => (
+          'Listen along',
+          'together:listen:${n.friend}',
+        ),
+        _ => null,
+      },
+      replyTo: n.kind == 'message' || n.kind == 'song' ? n.friend : null,
+    );
+  }
 
   /// Friend notices and Settings → Friends open the Together tab; with
   /// [action] `chat:<identity>`, that friend's chat.
@@ -224,6 +278,21 @@ class AppShellState extends State<AppShell> {
         switchTab(AppTab.together);
         if (action.startsWith('chat:')) {
           _together.currentState?.openChat(action.substring(5));
+        } else if (action.startsWith('play:')) {
+          unawaited(_playFriendSong(action.substring(5), null));
+        } else if (action.startsWith('listen:')) {
+          unawaited(
+            widget.settings?.sync?.friends
+                ?.act('listen/join', {'friend': action.substring(7)})
+                .catchError((Object e) {
+                  notify(
+                    'Listening along',
+                    friendErrorText(e),
+                    kind: NoticeKind.problem,
+                  );
+                  return const <String, Object?>{};
+                }),
+          );
         }
       })
       ..ensureVisualUpdate();
@@ -522,14 +591,14 @@ class AppShellState extends State<AppShell> {
         ..openTogether = null
         ..playSong = null
         ..findOnline = null
-        ..onNewCards = null
+        ..onNotice = null
         ..playSongs = null
-        ..onNewPresets = null
         ..onNewShared = null
         ..playerNow = null
         ..obey = null
         ..onListenNote = null;
     }
+    _replies?.cancel();
     _partyTimer?.cancel();
     if (widget.settings?.sync?.party case final party?) {
       party
@@ -808,7 +877,15 @@ class AppShellState extends State<AppShell> {
                       ),
                       Theme(
                         data: dockTheme,
-                        child: _TabBar(tab: tab, onSelect: switchTab),
+                        child: ListenableBuilder(
+                          listenable:
+                              widget.settings?.sync?.friends ?? const _Never(),
+                          builder: (context, _) => _TabBar(
+                            tab: tab,
+                            onSelect: switchTab,
+                            badge: widget.settings?.sync?.friends?.badge ?? 0,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -897,10 +974,13 @@ class _ShellInsetsProvider extends StatelessWidget {
 
 /// The floating bottom bar: a frosted glass pill hovering over scrolling content.
 class _TabBar extends StatelessWidget {
-  const _TabBar({required this.tab, required this.onSelect});
+  const _TabBar({required this.tab, required this.onSelect, this.badge = 0});
 
   final AppTab tab;
   final ValueChanged<AppTab> onSelect;
+
+  /// Unread chats and friend requests, on Together's icon.
+  final int badge;
 
   @override
   Widget build(BuildContext context) {
@@ -926,6 +1006,7 @@ class _TabBar extends StatelessWidget {
                   AppTab.search => Icons.search_rounded,
                   AppTab.library => Icons.library_music_rounded,
                 },
+                badge: t == AppTab.together ? badge : 0,
               ),
           ],
           selected: tab,
@@ -991,4 +1072,12 @@ class _FadeTabState extends State<_FadeTab> {
       ),
     );
   }
+}
+
+class _Never implements Listenable {
+  const _Never();
+  @override
+  void addListener(VoidCallback listener) {}
+  @override
+  void removeListener(VoidCallback listener) {}
 }

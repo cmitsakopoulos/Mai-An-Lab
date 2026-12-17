@@ -40,6 +40,16 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   household name); listening along, songs, shared playlists, taste and
   presets moved to Together, with a link there. Friend notifications open
   Together.
+- **Friend notifications** (Android): one card per friend on a new
+  Friends channel, with a sound. A message shows who and what, with
+  **Reply** right in the notification (kept and sent once Mai An runs, if it
+  wasn't); a song they sent says so, with **Play** when it's surely in your
+  library; a friend starting to play something you have offers **Listen
+  along** (at most once an hour each); friend requests and shared playlists
+  too. A tap opens that chat or Together; reading a chat clears its card.
+  Each kind can be turned off in Settings → Friends → Notifications, and
+  one friend muted from ⋯ in their chat; both are household settings. The
+  Together tab shows a count of unread chats and requests.
 - **Playlists: Add more.** The end of a playlist's page is now the one
   place to grow it: search the library, continue the walk (seed walks), or
   walk from the last song: a fresh walk from whatever is last now, so you

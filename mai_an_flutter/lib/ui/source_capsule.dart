@@ -7,7 +7,8 @@ import '../downloads/download_queue.dart';
 import '../search/search_controller.dart';
 import '../soulseek/soulseek_models.dart';
 import '../soulseek/soulseek_session.dart';
-import '../soulseek/soulseek_ui.dart' show showSoulseekSheet, soulseekShortStatus;
+import '../soulseek/soulseek_ui.dart'
+    show showSoulseekSheet, soulseekShortStatus;
 import 'frost.dart';
 import 'tokens.dart';
 
@@ -395,10 +396,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
                               animation: anim,
                               builder: (_, c) => Transform.translate(
                                 offset: Offset(-6.0 * (1.0 - anim.value), 0),
-                                child: FadeTransition(
-                                  opacity: anim,
-                                  child: c,
-                                ),
+                                child: FadeTransition(opacity: anim, child: c),
                               ),
                               child: child,
                             ),
@@ -448,9 +446,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
             ),
             child: showCapsule
                 ? capsuleBody()
-                : const SizedBox.shrink(
-                    key: ValueKey('source-capsule-hidden'),
-                  ),
+                : const SizedBox.shrink(key: ValueKey('source-capsule-hidden')),
           ),
         );
       },

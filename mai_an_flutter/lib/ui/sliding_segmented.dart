@@ -9,11 +9,15 @@ class Segment<T> {
     required this.label,
     this.icon,
     this.color,
+    this.badge = 0,
   });
 
   final T value;
   final String label;
   final IconData? icon;
+
+  /// A count on the icon (unread chats on Together); none at 0.
+  final int badge;
 
   /// Null: the control's [SlidingSegmented.accent].
   final Color? color;
@@ -96,6 +100,7 @@ class SlidingSegmented<T> extends StatelessWidget {
                   child: _Cell(
                     label: s.label,
                     icon: s.icon,
+                    badge: s.badge,
                     active: s.value == selected,
                     color: s.color ?? accent,
                     fontSize: fontSize,
@@ -135,6 +140,7 @@ class _Cell extends StatelessWidget {
   const _Cell({
     required this.label,
     required this.icon,
+    this.badge = 0,
     required this.active,
     required this.color,
     required this.fontSize,
@@ -146,6 +152,7 @@ class _Cell extends StatelessWidget {
 
   final String label;
   final IconData? icon;
+  final int badge;
   final bool active;
   final Color color;
   final double fontSize, iconSize, hPad;
@@ -180,8 +187,11 @@ class _Cell extends StatelessWidget {
                           end: active ? color : context.tones.dim,
                         ),
                         duration: Tokens.motionBase,
-                        builder: (_, c, _) =>
-                            Icon(icon, size: iconSize, color: c),
+                        builder: (_, c, _) => Badge(
+                          isLabelVisible: badge > 0,
+                          label: Text(badge > 99 ? '99+' : '$badge'),
+                          child: Icon(icon, size: iconSize, color: c),
+                        ),
                       ),
                       const SizedBox(width: 4),
                     ],

@@ -43,6 +43,11 @@ object ProgressNotifications {
     // user can turn either down in Android's settings.
     const val CHANNEL_CONFIRM = "confirmations"
     const val CHANNEL_PROBLEMS = "problems"
+    // Friends (PLAN_5.3_TOGETHER.md, T5): messages, songs, invites. They
+    // make a sound, like any messaging app; each kind can be switched off
+    // in Mai An, and the whole channel in Android's settings.
+    const val CHANNEL_FRIENDS = "friends"
+    const val REPLY_KEY = "friend_reply_text"
 
     // A done card with an action button stays until dismissed or acted on;
     // a plain summary still clears itself.
@@ -51,6 +56,7 @@ object ProgressNotifications {
     // the same notification's tap PendingIntent (same id → same request code
     // → FLAG_UPDATE_CURRENT would overwrite one with the other).
     private const val ACTION_REQUEST_OFFSET = 100_000
+    private const val REPLY_REQUEST_OFFSET = 200_000
 
     // build() runs on every progress tick; creating five channels there was
     // five binder calls a second. Once per process is enough (re-creating an
@@ -93,6 +99,9 @@ object ProgressNotifications {
         create(CHANNEL_PROBLEMS, "Problems",
             "Something didn't work: a save, an export, a connection",
             NotificationManager.IMPORTANCE_HIGH, silent = true)
+        create(CHANNEL_FRIENDS, "Friends",
+            "Messages, songs and invites from friends",
+            NotificationManager.IMPORTANCE_HIGH)
 
         // Clean up legacy channel
         try {
@@ -170,6 +179,29 @@ object ProgressNotifications {
      * (a cold start replays it), and Android 12+ forbids a receiver from
      * starting the activity itself.
      */
+    /**
+     * Android's inline Reply for a friend's message: the text goes to
+     * [NotificationActionReceiver], which hands it to Dart (or keeps it
+     * until Dart is up). Mutable, as RemoteInput fills the intent in.
+     */
+    private fun replyAction(context: Context, notificationId: Int, identity: String):
+            NotificationCompat.Action {
+        val intent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = NotificationActionReceiver.ACTION_REPLY
+            putExtra(NotificationActionReceiver.EXTRA_JOB, identity)
+            putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+        }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+        val pi = PendingIntent.getBroadcast(context, notificationId + REPLY_REQUEST_OFFSET, intent, flags)
+        val input = androidx.core.app.RemoteInput.Builder(REPLY_KEY).setLabel("Reply").build()
+        return NotificationCompat.Action.Builder(R.drawable.ic_stat_playback, "Reply", pi)
+            .addRemoteInput(input)
+            .setAllowGeneratedReplies(false)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+            .build()
+    }
+
     fun launchPendingIntent(context: Context, requestCode: Int, target: String): PendingIntent? {
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
             // addFlags, not `flags =`: the launch intent carries NEW_TASK,
@@ -346,6 +378,7 @@ object ProgressNotifications {
         urgent: Boolean,
         channel: String = "",
         timeoutMs: Long = 0L,
+        replyTo: String? = null,
     ): Notification {
         ensureChannels(context)
         val iconRes = if (icon in setOf("download", "sync", "dsp", "metadata"))
@@ -353,6 +386,7 @@ object ProgressNotifications {
         val ch = when (channel) {
             "confirm" -> CHANNEL_CONFIRM
             "problem" -> CHANNEL_PROBLEMS
+            "friend" -> CHANNEL_FRIENDS
             else -> if (urgent) CHANNEL_ALERTS else CHANNEL_RESULTS
         }
         val b = NotificationCompat.Builder(context, ch)
@@ -366,6 +400,7 @@ object ProgressNotifications {
             .setOnlyAlertOnce(ch != CHANNEL_CONFIRM && ch != CHANNEL_PROBLEMS)
             .setAutoCancel(true)
             .setCategory(when {
+                ch == CHANNEL_FRIENDS -> NotificationCompat.CATEGORY_MESSAGE
                 ch == CHANNEL_PROBLEMS -> NotificationCompat.CATEGORY_ERROR
                 urgent -> NotificationCompat.CATEGORY_RECOMMENDATION
                 else -> NotificationCompat.CATEGORY_STATUS
@@ -378,6 +413,7 @@ object ProgressNotifications {
             launchPendingIntent(context, notificationId + ACTION_REQUEST_OFFSET, actionTarget)
                 ?.let { b.addAction(iconRes, actionLabel, it) }
         }
+        if (!replyTo.isNullOrEmpty()) b.addAction(replyAction(context, notificationId, replyTo))
         return b.build()
     }
 }

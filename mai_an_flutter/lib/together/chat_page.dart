@@ -4,7 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mai_an_core/friends.dart'
-    show FriendActionRefused, PresetKind, chatSpans;
+    show FriendActionRefused, PresetKind, chatSpans, friendErrorText;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/notify.dart';
@@ -52,18 +52,37 @@ class _ChatPageState extends State<ChatPage> {
   void initState() {
     super.initState();
     f.addListener(_changed);
+    f.chatOnScreen = widget.identity;
     unawaited(_load());
   }
 
   @override
   void dispose() {
     f.removeListener(_changed);
+    if (f.chatOnScreen == widget.identity) f.chatOnScreen = null;
     _text.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
   void _changed() => unawaited(_load());
+
+  /// Whether this friend's notifications are muted (the household's
+  /// setting, so the Companion keeps quiet too).
+  bool get _muted =>
+      ((f.state['notify'] as Map?)?['muted'] as List?)?.contains(
+        widget.identity,
+      ) ??
+      false;
+
+  Future<void> _mute(bool on) async {
+    try {
+      await f.act('notify/mute', {'identity': widget.identity, 'on': on});
+      notify(widget.name, on ? 'Notifications muted' : 'Notifications back on');
+    } catch (e) {
+      notify(widget.name, friendErrorText(e), kind: NoticeKind.problem);
+    }
+  }
 
   Map<String, Object?>? get _friend {
     for (final x in (f.state['friends'] as List?) ?? const []) {
@@ -259,12 +278,37 @@ class _ChatPageState extends State<ChatPage> {
               name: widget.name,
             ),
           ),
-          if (widget.onFriendSettings case final open?)
-            IconButton(
-              icon: const Icon(Icons.tune_rounded),
-              tooltip: 'What ${widget.name} can see',
-              onPressed: open,
-            ),
+          PopupMenuButton<String>(
+            tooltip: 'More',
+            icon: const Icon(Icons.more_vert_rounded),
+            onSelected: (v) {
+              if (v == 'see') widget.onFriendSettings?.call();
+              if (v == 'mute') unawaited(_mute(!_muted));
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'mute',
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    _muted
+                        ? Icons.notifications_active_outlined
+                        : Icons.notifications_off_outlined,
+                  ),
+                  title: Text(_muted ? 'Unmute' : 'Mute notifications'),
+                ),
+              ),
+              if (widget.onFriendSettings != null)
+                PopupMenuItem(
+                  value: 'see',
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.tune_rounded),
+                    title: Text('What ${widget.name} can see'),
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
       body: Column(

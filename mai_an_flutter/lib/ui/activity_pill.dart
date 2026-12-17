@@ -36,7 +36,9 @@ class _ActivityPillState extends State<ActivityPill> {
       listenable: widget.analysis,
       builder: (context, _) {
         final visible = widget.analysis.running;
-        final card = visible ? _buildAnalysisCard(context, widget.analysis) : null;
+        final card = visible
+            ? _buildAnalysisCard(context, widget.analysis)
+            : null;
         return AnimatedSize(
           duration: Tokens.motionBase,
           curve: Tokens.curveIn,
