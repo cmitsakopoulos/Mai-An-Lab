@@ -506,6 +506,9 @@ class _SearchScreenState extends State<SearchScreen> {
                 bottom: [
                   GlassSearchBar(
                     controller: _queryController,
+                    // The iOS Search key can commit a pending correction.
+                    // Soulseek suggestions must require an explicit choice.
+                    autocorrect: !(phoneSession && ctrl.isSoulseek),
                     leading: topInBar
                         ? backToTop(const Icon(Icons.search, size: 20))
                         : !ctrl.remoteEnabled || separateSource

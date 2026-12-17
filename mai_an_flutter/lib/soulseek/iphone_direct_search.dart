@@ -374,6 +374,7 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
                     if (online) ...[
                       TextField(
                         controller: query,
+                        autocorrect: false,
                         decoration: InputDecoration(
                           labelText: 'Soulseek',
                           suffixIcon: compact

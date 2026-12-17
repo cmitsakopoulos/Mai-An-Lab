@@ -586,6 +586,7 @@ void main() {
         expect(wire.connects, 1);
         expect(queries(), ['Radiohed Creep']);
         final field = t.widget<TextField>(find.byType(TextField).first);
+        expect(field.autocorrect, isFalse);
         expect(field.controller!.text, 'Radiohed – Creep (Official Video)');
         wire.quiet();
         await frames(t);
@@ -735,6 +736,7 @@ void main() {
         await frames(t);
         expect(queries(), ['Radiohed Creep']);
         final field = t.widget<TextField>(find.byType(TextField).first);
+        expect(field.autocorrect, isFalse);
         expect(field.controller!.text, 'Radiohed – Creep (Official Video)');
         expect(find.text('Stop'), findsOneWidget);
         wire.quiet();
