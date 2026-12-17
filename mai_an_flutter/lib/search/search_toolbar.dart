@@ -208,6 +208,62 @@ class SearchFilterAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final count = ctrl.refine.filterCount;
+    if (context.isIPhone && count > 0) {
+      final colors = Theme.of(context).colorScheme;
+      return MergeSemantics(
+        child: Semantics(
+          value: count == 1 ? '1 active filter' : '$count active filters',
+          child: IconButton(
+            tooltip: 'Filter results',
+            style: HeaderAction.style,
+            onPressed: () => showRefineSheet(context, ctrl),
+            icon: SizedBox.square(
+              dimension: 44,
+              child: Stack(
+                children: [
+                  PositionedDirectional(
+                    start: 4,
+                    bottom: 4,
+                    child: Icon(
+                      Icons.tune_rounded,
+                      size: HeaderAction.iconSize,
+                      color: colors.primary,
+                    ),
+                  ),
+                  // One digit (at most seven groups) is part of the icon.
+                  // Speak the count on the button and leave labels scalable.
+                  PositionedDirectional(
+                    end: 0,
+                    top: 0,
+                    child: ExcludeSemantics(
+                      child: Container(
+                        width: 18,
+                        height: 18,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: colors.primary,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Text(
+                          '$count',
+                          textScaler: TextScaler.noScaling,
+                          style: TextStyle(
+                            color: colors.onPrimary,
+                            fontSize: 12,
+                            height: 1,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return Badge(
       isLabelVisible: count > 0,
       label: Text('$count'),
@@ -268,41 +324,57 @@ class _RefineSheetState extends State<_RefineSheet> {
         final accent = Theme.of(context).colorScheme.primary;
         final counts = ctrl.resultCounts;
         void set(SearchRefine next) => ctrl.setRefine(next);
+        // At accessibility sizes a pinned title and Reset can fill the
+        // sheet on a short iPhone. Scroll them with the options instead.
+        final reflow =
+            context.isIPhone && MediaQuery.textScalerOf(context).scale(16) > 24;
+        final title = Text(
+          'Sort & filter · ${ctrl.sourceLabel}',
+          style: TextStyle(
+            color: context.tones.text,
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+          ),
+        );
+        final reset = TextButton(
+          onPressed: r.isDefault
+              ? null
+              : () {
+                  _text.clear();
+                  set(SearchRefine.none);
+                },
+          child: const Text('Reset'),
+        );
+        final action = counts.total == 0
+            ? 'Done'
+            : 'Show ${thousands(counts.shown)} '
+                  'result${counts.shown == 1 ? '' : 's'}';
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 12, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Sort & filter · ${ctrl.sourceLabel}',
-                      style: TextStyle(
-                        color: context.tones.text,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: r.isDefault
-                        ? null
-                        : () {
-                            _text.clear();
-                            set(SearchRefine.none);
-                          },
-                    child: const Text('Reset'),
-                  ),
-                ],
+            if (!reflow)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 12, 4),
+                child: Row(
+                  children: [
+                    Expanded(child: title),
+                    reset,
+                  ],
+                ),
               ),
-            ),
             Flexible(
               child: ListView(
                 shrinkWrap: true,
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
                 children: [
+                  if (reflow) ...[
+                    title,
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: reset,
+                    ),
+                  ],
                   const _SheetLabel('Sort by'),
                   Wrap(
                     spacing: 6,
@@ -417,10 +489,8 @@ class _RefineSheetState extends State<_RefineSheet> {
                 ),
                 onPressed: () => Navigator.of(context).pop(),
                 child: Text(
-                  counts.total == 0
-                      ? 'Done'
-                      : 'Show ${thousands(counts.shown)} '
-                            'result${counts.shown == 1 ? '' : 's'}',
+                  reflow ? 'Done' : action,
+                  semanticsLabel: reflow ? action : null,
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
