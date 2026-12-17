@@ -24,6 +24,8 @@ import 'search_history.dart';
 import 'search_messages.dart';
 import 'search_refine.dart';
 import 'search_sources.dart';
+import 'soulseek_query.dart';
+import 'soulseek_query_ui.dart';
 
 export 'preview_player.dart' show PreviewDownloader, kProgressConnecting;
 export 'result_list.dart' show SearchTreeRow;
@@ -82,7 +84,8 @@ class SearchTabController extends ChangeNotifier {
     this.previewDownloader,
     this.previewStreamTimeout = const Duration(seconds: 6),
     this.soulseek,
-  }) {
+    SoulseekQueryMemory? queryMemory,
+  }) : queryMemory = queryMemory ?? SoulseekQueryMemory.shared {
     soulseek?.trySomeoneElse = _trySomeoneElse;
     sources = SearchSources(config: config, prefs: prefs, soulseek: soulseek);
     results = ResultList(
@@ -127,6 +130,31 @@ class SearchTabController extends ChangeNotifier {
 
   /// The Soulseek session; null leaves Soulseek out of the switch.
   final SoulseekSession? soulseek;
+
+  /// "Search as typed" texts and chosen corrections, shared with the Public
+  /// Search screen for this app run (iPhone only).
+  final SoulseekQueryMemory queryMemory;
+  late final _spellingCache = SpellingVocabularyCache(memory: queryMemory);
+
+  /// iPhone: the text as typed when the search tidied it, else null. The
+  /// field keeps showing it; [activeQuery] is what went to Soulseek.
+  String? _typedQuery;
+  String? get typedQuery => _typedQuery;
+
+  /// iPhone: "Did you mean?" choices for the search on screen, from names
+  /// on this iPhone. Showing them sends nothing.
+  List<SpellingChoice> _spelling = const [];
+  List<SpellingChoice> get didYouMean => _spelling;
+  SpellingChoice? _chosen;
+
+  /// iPhone: why the submitted text could not be searched (no word to look
+  /// for). Nothing was sent.
+  String? _queryProblem;
+  String? get queryProblem => _queryProblem;
+
+  /// Locked files Soulseek peers offered alongside the usable ones shown.
+  int _lockedHidden = 0;
+  int get lockedHidden => _lockedHidden;
 
   /// The computer, while linked (5.2 D23): searches go through it when it
   /// is already online on Soulseek and this phone isn't.
@@ -447,7 +475,7 @@ class SearchTabController extends ChangeNotifier {
 
     // Switching source re-runs the query already typed; on the iPhone that
     // is not a new search, so it never starts a Soulseek session.
-    await search(_activeQuery, connect: false);
+    await search(_typedQuery ?? _activeQuery, connect: false);
   }
 
   /// Shows [buckets] as the current source's answers to [query], as if a
@@ -489,6 +517,7 @@ class SearchTabController extends ChangeNotifier {
   void clearSearch() {
     _searchId++;
     _searchSummary = null;
+    _resetQueryNotes();
     _resetMore();
     _cancelSoulseekSearch();
     _soulseekResults = null;
@@ -512,6 +541,7 @@ class SearchTabController extends ChangeNotifier {
     final id = ++_searchId;
     _activeQuery = raw;
     _draft = true;
+    _resetQueryNotes();
     _cancelSoulseekSearch();
     _soulseekResults = null;
     results.clearAll();
@@ -534,18 +564,44 @@ class SearchTabController extends ChangeNotifier {
   /// selected and no session open, a search the user submits ([connect])
   /// starts one on the selected route first, as on Android, and the query
   /// goes to Soulseek once, after login (SoulseekSession.startForSearch).
+  ///
+  /// On the iPhone the text is tidied first under the one on-device policy
+  /// (soulseek_query.dart) unless [asTyped] or the user chose that for this
+  /// text before; text with nothing to look for sends nothing. [choice] is a
+  /// "Did you mean?" the user tapped.
   Future<void> search(
     String rawQuery, {
     SearchViewMode? mode,
     bool connect = true,
+    bool asTyped = false,
+    SpellingChoice? choice,
   }) async {
-    final query = rawQuery.trim();
+    var query = rawQuery.trim();
+    final tidyHere = soulseek?.isIPhone == true;
+    String? typed;
+    if (tidyHere && query.isNotEmpty) {
+      if (asTyped) queryMemory.keepAsTyped(query);
+      // A chosen spelling is searched exactly as shown on its button.
+      final t = asTyped || choice != null || queryMemory.asTyped(query)
+          ? verbatimSoulseekQuery(query)
+          : tidySoulseekQuery(query);
+      if (t.problem case final problem?) {
+        _refuseQuery(query, problem);
+        return;
+      }
+      if (t.showsChange) typed = t.original;
+      query = t.query;
+    }
     if (query.isEmpty) {
       clearSearch();
       return;
     }
 
     final id = ++_searchId;
+    _resetQueryNotes();
+    _typedQuery = typed;
+    _chosen = choice;
+    if (tidyHere) unawaited(_loadSpelling(query, id));
     _searchSummary = null;
     _remoteBlock = null;
     _soulseekIncomplete = false;
@@ -590,7 +646,7 @@ class SearchTabController extends ChangeNotifier {
         if (connect) {
           // As on Android: the search the user submitted starts the
           // session on the selected route, then goes to Soulseek once.
-          _showSoulseekConnecting(iphone: true);
+          _showSoulseekConnecting(iphone: true, signingIn: true);
           earlyLocal = _runLocalSearch(query, id);
           final open = await _startIPhoneSession(id);
           if (_disposed || _searchId != id) return;
@@ -618,7 +674,10 @@ class SearchTabController extends ChangeNotifier {
       }
     }
     if (isSoulseek && soulseek != null) {
-      _showSoulseekConnecting(iphone: iphone);
+      _showSoulseekConnecting(
+        iphone: iphone,
+        sending: iphone && soulseek!.connectedRoute != null,
+      );
       earlyLocal ??= _runLocalSearch(query, id);
       await _runSoulseekSearch(query, id);
       await earlyLocal;
@@ -716,12 +775,81 @@ class SearchTabController extends ChangeNotifier {
     _notify();
   }
 
-  void _showSoulseekConnecting({required bool iphone}) {
+  /// Runs the search on screen again, as the user last submitted it.
+  Future<void> retrySearch() => search(_typedQuery ?? _activeQuery);
+
+  /// "Search as typed": the text exactly as typed, remembered for this app
+  /// run so repeating it stays as typed in either screen.
+  Future<void> searchAsTyped() async {
+    final typed = _typedQuery;
+    if (typed == null) return;
+    await search(typed, asTyped: true);
+  }
+
+  /// A "Did you mean?" the user tapped: one search for it.
+  Future<void> chooseSpelling(SpellingChoice choice) =>
+      search(choice.query, choice: choice);
+
+  void _resetQueryNotes() {
+    _typedQuery = null;
+    _spelling = const [];
+    _chosen = null;
+    _queryProblem = null;
+    _lockedHidden = 0;
+  }
+
+  /// Text with nothing to search for: say so and send nothing.
+  void _refuseQuery(String text, String problem) {
+    _searchId++;
+    _cancelSoulseekSearch();
+    _soulseekResults = null;
+    _resetQueryNotes();
+    _queryProblem = problem;
+    _searchSummary = null;
+    _activeQuery = text;
+    _draft = false;
+    _remotePending = false;
+    _remoteError = null;
+    _remoteBlock = null;
+    _searchProgressVisible = false;
+    _signal = const SignalState();
+    _localMatches = LocalMatches.empty;
+    exitSelection();
+    results.clearAll();
+    _notify();
+  }
+
+  /// Local only: the library's names and earlier choices, never the network.
+  Future<void> _loadSpelling(String query, int id) async {
+    final repo = repository();
+    final vocabulary = await _spellingCache.of(() async => repo?.allTracks());
+    if (_disposed || _searchId != id) return;
+    final found = spellingChoices(query, vocabulary, memory: queryMemory);
+    if (found.isEmpty) return;
+    _spelling = found;
+    _notify();
+  }
+
+  void _showSoulseekConnecting({
+    required bool iphone,
+    bool signingIn = false,
+    bool sending = false,
+  }) {
     _remotePending = true;
     _remoteError = null;
     _searchProgressVisible = true;
-    _searchProgressStatus = 'Connecting to Soulseek\u2026';
-    _searchProgressDetail = iphone
+    // iPhone: say which step is pending; the search goes out once, after
+    // sign-in, and replies only come after that.
+    _searchProgressStatus = signingIn
+        ? 'Signing in to Soulseek\u2026'
+        : sending
+        ? 'Sending your search\u2026'
+        : 'Connecting to Soulseek\u2026';
+    _searchProgressDetail = signingIn
+        ? 'Your search goes out once you are signed in'
+        : sending
+        ? 'Replies can take a few seconds'
+        : iphone
         ? 'Waiting for peers to answer'
         : 'Checking your VPN';
     _signal = const SignalState(visible: true, level: 1);
@@ -1260,6 +1388,11 @@ class SearchTabController extends ChangeNotifier {
                 _confirmedEmpty);
         if (!stopped && !capped && !_soulseekPartial) {
           results.markComplete('soulseek', query);
+        }
+        _lockedHidden = files > 0 && control != null ? control.locked : 0;
+        if (_chosen case final chosen?
+            when files > 0 && chosen.query == query) {
+          queryMemory.rememberChoice(chosen.from, chosen.query);
         }
         _searchSummary = soulseekSearchMessage(
           running: false,

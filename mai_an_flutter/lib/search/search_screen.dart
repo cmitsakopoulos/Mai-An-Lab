@@ -28,6 +28,8 @@ import 'search_result_adapter.dart';
 import 'search_result_menu.dart';
 import 'search_history.dart';
 import 'search_toolbar.dart';
+import 'soulseek_query.dart';
+import 'soulseek_query_ui.dart';
 import '../soulseek/soulseek_chat_ui.dart';
 import '../soulseek/iphone_soulseek_transfer.dart';
 import '../soulseek/iphone_file_destination.dart';
@@ -190,7 +192,8 @@ class _SearchScreenState extends State<SearchScreen> {
 
   String? _lastControllerQuery;
   void _syncQueryText() {
-    final active = _ctrl.activeQuery;
+    // A tidied iPhone search keeps the text as typed in the field.
+    final active = _ctrl.typedQuery ?? _ctrl.activeQuery;
     if (_lastControllerQuery == active) return;
     _lastControllerQuery = active;
     if (!_ctrl.editingQuery &&
@@ -757,6 +760,21 @@ class _SearchScreenState extends State<SearchScreen> {
     final iphone = session?.isIPhone == true;
     final showSoulseek =
         iphone && !ctrl.editingQuery && session!.connectedRoute != null;
+    // Nothing to search for in the submitted text: nothing was sent.
+    if (ctrl.queryProblem case final problem?) {
+      return ListView(
+        controller: _resultsScroll,
+        padding: EdgeInsets.fromLTRB(
+          Tokens.pagePad(context),
+          topPadding + 6,
+          Tokens.pagePad(context),
+          24 + ShellInsets.bottomOf(context),
+        ),
+        children: [
+          SearchEmptyState(icon: Icons.edit_outlined, message: problem),
+        ],
+      );
+    }
     // Pending remote search: spacer for overlay card, local hits if ready,
     // then skeleton rows.
     if (ctrl.remotePending) {
@@ -770,6 +788,7 @@ class _SearchScreenState extends State<SearchScreen> {
           24 + bottomPadding,
         ),
         children: [
+          ?_queryNotes(ctrl, finished: false),
           if (hasLocalForMode)
             LocalLibrarySection(
               query: ctrl.activeQuery,
@@ -798,7 +817,10 @@ class _SearchScreenState extends State<SearchScreen> {
           Tokens.pagePad(context),
           24 + bottomPadding,
         ),
-        children: [_problemState(ctrl, openAuth: openAuth, compact: false)],
+        children: [
+          ?_queryNotes(ctrl, finished: true),
+          _problemState(ctrl, openAuth: openAuth, compact: false),
+        ],
       );
     }
 
@@ -809,7 +831,7 @@ class _SearchScreenState extends State<SearchScreen> {
           icon: Icons.info_outline_rounded,
           message: done.line,
           actionLabel: 'Try again',
-          onAction: () => unawaited(ctrl.search(ctrl.activeQuery)),
+          onAction: () => unawaited(ctrl.retrySearch()),
           compact: true,
           problem: !ctrl.confirmedEmpty,
         ),
@@ -827,6 +849,10 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
         ),
       );
+    }
+
+    if (_queryNotes(ctrl, finished: true) case final notes?) {
+      children.add(notes);
     }
 
     if (ctrl.betterMatches case final n when n > 0) {
@@ -1297,8 +1323,8 @@ class _SearchScreenState extends State<SearchScreen> {
               soulseek != null &&
               !soulseek.isConnected &&
               block != SoulseekBlock.noVpn =>
-        ('Go online', () => unawaited(ctrl.search(ctrl.activeQuery))),
-      _ => ('Try again', () => unawaited(ctrl.search(ctrl.activeQuery))),
+        ('Go online', () => unawaited(ctrl.retrySearch())),
+      _ => ('Try again', () => unawaited(ctrl.retrySearch())),
     };
     return SearchEmptyState(
       icon: block == SoulseekBlock.noVpn
@@ -1335,7 +1361,51 @@ class _SearchScreenState extends State<SearchScreen> {
         session.connectedRoute == null) {
       return;
     }
-    await ctrl.search(query);
+    await ctrl.retrySearch();
+  }
+
+  /// iPhone: what was actually searched, "Search as typed", "Did you
+  /// mean?" and, once [finished], what is known about a quiet, locked or
+  /// filtered outcome. Null when there is nothing to say.
+  Widget? _queryNotes(SearchTabController ctrl, {required bool finished}) {
+    if (ctrl.soulseek?.isIPhone != true || ctrl.editingQuery) return null;
+    final direct = ctrl.soulseek?.iphoneMode == IPhoneSoulseekMode.direct;
+    final searched = ctrl.typedQuery == null ? null : ctrl.activeQuery;
+    final counts = ctrl.resultCounts;
+    final settled = finished && !ctrl.soulseekSearching && ctrl.isSoulseek;
+    final hidden = settled && counts.shown > 0 && counts.shown < counts.total
+        ? counts.total - counts.shown
+        : 0;
+    final hints = settled
+        ? soulseekSearchHints(
+            query: ctrl.activeQuery,
+            quiet:
+                direct &&
+                ctrl.confirmedEmpty &&
+                ctrl.searchSummary != null &&
+                ctrl.remoteError == null,
+            locked: direct ? ctrl.lockedHidden : 0,
+            hidden: hidden,
+          )
+        : const <String>[];
+    final choices = ctrl.didYouMean;
+    if (!SoulseekQueryNotes.shows(
+      searched: searched,
+      choices: choices,
+      hints: hints,
+    )) {
+      return null;
+    }
+    return SoulseekQueryNotes(
+      searched: searched,
+      typed: ctrl.typedQuery,
+      onSearchAsTyped: () => unawaited(ctrl.searchAsTyped()),
+      choices: choices,
+      onChoose: (c) => unawaited(ctrl.chooseSpelling(c)),
+      hints: hints,
+      hintAction: hidden > 0 ? 'Clear filters' : null,
+      onHintAction: hidden > 0 ? ctrl.clearFilters : null,
+    );
   }
 
   Widget _buildResultRow(
