@@ -4273,9 +4273,11 @@ class CompanionServer {
     } on TypeError {
       return _json(req, {'error': 'Not a sync request'}, 400);
     }
-    if (op == 'pull' && peer == null) {
-      final n = (out['rows'] as List?)?.length ?? 0;
-      if (n > 0) _filling(who, n);
+    if (peer == null) {
+      // The phone taking rows in (pull) or handing them here (accept).
+      final rows = op == 'pull' ? out['rows'] : body['rows'];
+      final n = rows is List ? rows.length : 0;
+      if (n > 0) _filling(who, n, toPhone: op == 'pull');
     }
     if (op == 'accept' && (body['rows'] as List? ?? const []).isNotEmpty) {
       // Answered once the matching is done, so the phone's next pull has
@@ -4285,17 +4287,19 @@ class CompanionServer {
     await _json(req, {'status': 'ok', ...out});
   }
 
-  /// Phones taking in changes from this computer's catalogue right now,
-  /// for the "filling up" animation on their card: name → rows this burst.
-  final _fillingNow = <String, ({int rows, DateTime at})>{};
+  /// Catalogue changes moving between a phone and this computer right now,
+  /// for the "filling up" animation: name → rows this burst, each way.
+  final _fillingNow = <String, ({int toPhone, int toMac})>{};
   Timer? _fillingEnd;
 
   /// How long a card keeps filling after the last page went out.
   static const _fillLinger = Duration(milliseconds: 2500);
 
-  void _filling(String phone, int rows) {
-    final was = _fillingNow[phone];
-    _fillingNow[phone] = (rows: (was?.rows ?? 0) + rows, at: DateTime.now());
+  void _filling(String phone, int rows, {required bool toPhone}) {
+    final was = _fillingNow[phone] ?? (toPhone: 0, toMac: 0);
+    _fillingNow[phone] = toPhone
+        ? (toPhone: was.toPhone + rows, toMac: was.toMac)
+        : (toPhone: was.toPhone, toMac: was.toMac + rows);
     _fillingEnd?.cancel();
     _fillingEnd = Timer(_fillLinger, () {
       _fillingNow.clear();
@@ -4304,8 +4308,9 @@ class CompanionServer {
     _changed();
   }
 
-  Map<String, int> fillingNow() => {
-    for (final e in _fillingNow.entries) e.key: e.value.rows,
+  Map<String, Map<String, int>> fillingNow() => {
+    for (final e in _fillingNow.entries)
+      e.key: {'to_phone': e.value.toPhone, 'to_mac': e.value.toMac},
   };
 
   late final _matcher = Matcher('${home.root.path}/catalogue.db');

@@ -64,6 +64,8 @@ svg{display:block}
 .who-trans.relay{background:color-mix(in srgb,var(--violet) 16%,transparent);color:var(--violet)}
 .who-trans.waking{background:var(--accent-soft);color:var(--accent);animation:pulse 1.5s infinite}
 .who-trans.off{background:var(--card2);color:var(--faint)}
+.who-trans.filling{width:36px;border-radius:9px;background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--blue)}
+.who-trans.filling svg{width:31px;height:23px;overflow:visible}
 .who.moving .who-trans.wifi svg path:nth-child(2){animation:wifi-arc 1.4s ease-in-out infinite}
 .who.moving .who-trans.wifi svg path:nth-child(1){animation:wifi-arc 1.4s ease-in-out .22s infinite}
 .who.moving .who-trans.usb,.who.moving .who-trans.direct,.who.moving .who-trans.relay{animation:trans-glow 1.6s ease-in-out infinite}

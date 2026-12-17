@@ -4,6 +4,7 @@ import {app} from '/js/state.js';
 import {
   $, post, go, el, icon, openMenu, closeMenu, popper, showPop, notify, getMenuOpen,
   liveClient, viaOf, transportOf, batteryBadge, linked, healthWarnings, H_, remote, ago, agoMs, compact,
+  FUEL_SVG, fillingWords,
 } from '/js/core.js';
 import {createEventStream, clearConfirmCache} from '/js/rpc.js';
 import {fromPhone, friendWake, partyWake} from '/js/macplayer.js';
@@ -141,10 +142,14 @@ function renderWho(s) {
   setAttr(whoEl, 'className', 'who' + (live || peerOnly ? ' live' : '') + (moving || linked(s) ? ' moving' : ''));
   setAttr($('whoDot'), 'className', 'dot ' + (live || peerOnly ? 'on' : waking ? 'busy' : ''));
   const wt = $('whoTrans');
-  setAttr(wt, 'className', 'who-trans ' + trans.kind);
-  if (trans.icon !== transIconSig) {
-    transIconSig = trans.icon;
-    wt.replaceChildren(icon(trans.icon));
+  // The catalogue moving with the live phone: a nozzle fills a database.
+  const fill = live ? fillingWords(s, live.name) : null;
+  setAttr(wt, 'className', 'who-trans ' + (fill ? 'filling' : trans.kind));
+  const iconKey = fill ? 'fuel' : trans.icon;
+  if (iconKey !== transIconSig) {
+    transIconSig = iconKey;
+    if (fill) wt.innerHTML = FUEL_SVG;
+    else wt.replaceChildren(icon(trans.icon));
   }
 
   const wName = s.last_client || 'phone';
@@ -152,7 +157,8 @@ function renderWho(s) {
     : waking ? 'Waking ' + wName + '…'
     : peerOnly ? peerOnly.name
     : (s.last_client ? s.last_client + ' not connected' : 'No phone connected');
-  const subText = live
+  const subText = fill ? fill
+    : live
     ? (linked(s) ? 'Live · ' : '') + viaOf(live)
     : waking ? 'Asking the phone to connect…'
     : peerOnly ? 'Household · ' + trans.label + (s.last_client ? ' · ' + s.last_client + ' away' : ' · no phone')

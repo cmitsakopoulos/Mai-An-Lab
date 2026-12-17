@@ -13,9 +13,10 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Added
 
-- Companion: while a phone takes in library changes from the Mac, its card
-  on the Devices page shows a fuel nozzle pumping into a filling database,
-  with "Filling up from this Mac · N changes".
+- Companion: while library changes move between the phone and the Mac, in
+  either direction, the device pill beside the page title (and the phone's
+  card on Devices) shows a fuel nozzle pumping into a filling database, with
+  "Filling up this Mac · N changes" or "Filling up from this Mac · N changes".
 - **Friends groundwork (F0).** Each household gets a friend identity key,
   kept sealed and synced like logins, and a signed list of its devices
   that friends check every message against. A separate friend endpoint

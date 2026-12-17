@@ -133,6 +133,37 @@ export const ICON = {
   server: 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z|M3 15a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z|M7 7h.01|M7 17h.01',
 };
 
+/// A fuel nozzle pumping into a database: the library's catalogue moving
+/// between a phone and this computer. Static markup, no data in it.
+export const FUEL_SVG = '<svg viewBox="0 0 56 42" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+  + '<defs><clipPath id="fpClip"><path d="M5 16v21a12 3.5 0 0 0 24 0V16a12 3.5 0 0 0-24 0z"/></clipPath></defs>'
+  + '<g clip-path="url(#fpClip)"><g class="fp-level"><g transform="translate(0 16)"><path class="fp-wave fp-liquid" stroke="none" d="M-19 0q4.5-2 9 0t9 0t9 0t9 0t9 0t9 0t9 0t9 0V30H-19z"/></g></g></g>'
+  + '<path d="M5 16v21a12 3.5 0 0 0 24 0V16"/><ellipse cx="17" cy="16" rx="12" ry="3.5"/>'
+  + '<path d="M5 23a12 3.5 0 0 0 24 0M5 30a12 3.5 0 0 0 24 0" opacity=".55"/>'
+  + '<circle class="fp-drop" cx="21" cy="9" r="1.2" stroke="none"/><circle class="fp-drop d2" cx="21" cy="9" r="1" stroke="none"/><circle class="fp-drop d3" cx="21" cy="9" r="1.2" stroke="none"/>'
+  + '<g class="fp-nozzle"><path d="M32 3.6 24 4.6q-3 .4-3 3" stroke-width="2.6"/><path d="M32.5 1.5v4.5"/><path d="M34 1h13a3 3 0 0 1 3 3v3H34z"/><path d="M38 7q1 4 6 4"/></g>'
+  + '<path d="M50 5q6 6 3 16t-1 20"/><path class="fp-hose-flow" d="M50 5q6 6 3 16t-1 20" stroke-width="1" opacity=".7"/>'
+  + '</svg>';
+
+export function fuelIcon(cls) {
+  const d = el('span', {class: cls, title: 'Library changes moving'});
+  d.innerHTML = FUEL_SVG;
+  return d;
+}
+
+/// What is filling up between the phone called [name] and this computer
+/// now, in words, or null when nothing is moving.
+export function fillingWords(s, name) {
+  const f = s.filling && name && s.filling[name];
+  if (!f) return null;
+  const n = v => compact(v) + ' change' + (v === 1 ? '' : 's');
+  const down = f.to_phone || 0, up = f.to_mac || 0;
+  if (down && up) return 'Swapping ' + n(down + up) + ' with this Mac';
+  if (down) return 'Filling up from this Mac · ' + n(down);
+  if (up) return 'Filling up this Mac · ' + n(up);
+  return null;
+}
+
 export function icon(name) {
   const s = sv('svg', {viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round'});
   for (const d of (ICON[name] || ICON.dot).split('|')) s.append(sv('path', {d}));
