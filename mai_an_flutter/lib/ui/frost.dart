@@ -270,6 +270,10 @@ Future<T?> showFrostedSheet<T>({
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: isScrollControlled,
+    // Flutter caps a sheet that isn't scroll-controlled at 9/16 of the
+    // screen, which cut the last rows off long menus (a playlist song's
+    // "Remove from this playlist"). Short sheets still size to their rows.
+    scrollControlDisabledMaxHeightRatio: 0.9,
     useSafeArea: useSafeArea,
     backgroundColor: Colors.transparent,
     // Lighter than the default black54 so the glass reads as glass, not as

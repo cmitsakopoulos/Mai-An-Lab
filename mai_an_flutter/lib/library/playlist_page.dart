@@ -515,6 +515,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
     final picked = await showFrostedSheet<String>(
       context: context,
       showDragHandle: true,
+      // Taller than the default half-screen cap: let it grow, and scroll.
+      isScrollControlled: true,
       builder: (sheet) {
         final accent = Theme.of(sheet).colorScheme.primary;
         Widget item(
@@ -530,7 +532,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
           onTap: () => Navigator.pop(sheet, id),
         );
         return SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
             child: Column(
               mainAxisSize: MainAxisSize.min,

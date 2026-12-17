@@ -115,6 +115,8 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- Android: long pop-up menus (a playlist song's options) were cut off at half the screen, hiding "Remove from this playlist". Sheets now grow to 90% of the screen and scroll when longer.
+
 - Companion: a smart playlist's header showed its sparkle icon unsized, so
   it filled half the page beside a tiny cover. The icon is small again, the
   cover is larger, and walk actions (Rebuild, Size, Make plain) sit in one
