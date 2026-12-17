@@ -1235,6 +1235,7 @@ class CompanionServer {
       blocked: () =>
           soulseekUnavailable ?? (providersAllowed ? null : serverNoDownload),
       login: () => downloadCredentials.read('soulseek'),
+      noLogin: _noSoulseekLogin,
       addressSelf: _addressSelf,
       defaultTier: () => 'cd',
       emit: (sub, data) =>
@@ -3269,8 +3270,15 @@ class CompanionServer {
       req.response.persistentConnection = false;
       return _json(req, {'error': 'Too large'}, 400);
     }
-    final key = _keyOf(req);
-    if (key == null) {
+    // Any paired device's own key, or the shared key a phone paired before
+    // 5.0 still uses: refusing that one left such a phone's household key
+    // here forever, and the synced logins locked on this computer.
+    final bearer = req.headers.value('authorization') ?? '';
+    final presented = bearer.startsWith('Bearer ')
+        ? bearer.substring(7).trim()
+        : '';
+    if (presented.isEmpty ||
+        (!_constEq(presented, token) && keys.check(presented) == null)) {
       await req.drain<void>().timeout(const Duration(seconds: 5));
       return _json(req, {'error': 'A paired device is required'}, 401);
     }
@@ -3278,7 +3286,7 @@ class CompanionServer {
       await req.drain<void>().timeout(const Duration(seconds: 5));
       return _json(req, {'error': serverNoDownload}, 403);
     }
-    final auth = req.headers.value('authorization')!.substring(7).trim();
+    final auth = presented;
     final body = await _readJson(req).timeout(const Duration(seconds: 5));
     final theirs = HouseholdKey.unwrap(body?['key'], auth);
     if (body?['key'] != null && theirs == null) {
@@ -3309,6 +3317,19 @@ class CompanionServer {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Why this computer has no Soulseek login it can open: none set for the
+  /// household, or set but sealed with a household key not yet here.
+  String _noSoulseekLogin() {
+    final st = loginStatus()?['soulseek'];
+    if (st is Map && st['locked'] == true) {
+      return 'The household Soulseek login is synced here but still sealed: '
+          'it opens as soon as your phone or another Companion links to '
+          'this Mac, or enter it again in Settings → Logins.';
+    }
+    return 'No Soulseek login yet: add one in Settings → Logins, here or '
+        'on your phone.';
   }
 
   /// After a round with another computer, meet its household key too.

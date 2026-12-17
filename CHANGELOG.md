@@ -102,6 +102,11 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 - Search no longer crashes ("Too many elements") when a search finishes
   while it is putting the list back where you left it.
+- The Companion can use the household's Soulseek, Qobuz and Deezer logins
+  again with a phone paired before 5.0. Such a phone's household key was
+  refused, so the synced logins stayed sealed on the Mac. The Mac now also
+  says what is missing: no login set yet, or one that opens as soon as a
+  phone or computer links.
 
 ### Security
 

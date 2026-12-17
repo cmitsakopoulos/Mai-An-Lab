@@ -927,6 +927,23 @@ void main() {
       expect(saved.readAsBytesSync(), [80, 75, 3, 4, 9, 9]);
     });
 
+    test('a phone on the shared key from before 5.0 trades household keys '
+        'too', () async {
+      final shared = srv.token;
+      final phoneKey = HouseholdKey.generate(
+        now: DateTime.fromMillisecondsSinceEpoch(1000),
+      );
+      final reply = await call(
+        'POST',
+        '/api/v1/household-key',
+        token: shared,
+        json: {'key': phoneKey.wrapFor(shared)},
+      );
+      expect(reply.status, 200, reason: reply.text);
+      expect(HouseholdKey.unwrap(reply.json['key'], shared)!.id, phoneKey.id);
+      expect(srv.downloadCredentials.key!.id, phoneKey.id);
+    });
+
     test(
       'a paired device trades household keys; the older wins (F11)',
       () async {
