@@ -62,6 +62,16 @@ class LoopEndpoint implements FriendEndpointPort {
     return to.handler!(id, body);
   }
 
+  /// How many times the runtime passed on a network change.
+  int networkChanges = 0;
+
+  @override
+  Future<void> networkChanged() async {
+    networkChanges++;
+    // As maian_p2p: an unknown handle marks the endpoint stopped.
+    if (gone) stopped = true;
+  }
+
   @override
   Future<void> stop() async {
     stopped = true;
@@ -1857,6 +1867,72 @@ void main() {
       net.failStart = null;
       expect(await ap.rt.invite(), startsWith('maian://friend'));
       expect(ap.rt.running, isTrue);
+    });
+  });
+
+  group('network changes (P0)', () {
+    String uidOf(Dev d, int songId) =>
+        d.cat.db.select('SELECT uid FROM songs WHERE id = ?', [
+              songId,
+            ]).first['uid']
+            as String;
+
+    Future<(RtDev, RtDev)> friends() async {
+      final ap = a.add('a'), bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      expect(ap.store.friends.single.state, FriendState.friend);
+      return (ap, bp);
+    }
+
+    test('nothing running: no endpoint is started for it', () async {
+      final ap = a.add('a');
+      await a.settleAll();
+      await ap.rt.networkChanged();
+      expect(ap.rt.running, isFalse);
+      expect(net.starts, 0);
+    });
+
+    test('the endpoint is told, and the outbox goes at once', () async {
+      final (ap, bp) = await friends();
+      final ep = net.up[ap.rt.deviceKey]!;
+      final song = ap.dev.addSong('/a/1.flac', {
+        'title': 'Waiting',
+        'artist': 'X',
+      });
+      // Ben's phone is away when the card is sent: it waits.
+      final away = net.up.remove(bp.rt.deviceKey)!;
+      final to = [ap.store.friends.single.identity];
+      expect(await ap.rt.sendSong(to, uidOf(ap.dev, song)), 0);
+      net.up[bp.rt.deviceKey] = away;
+
+      // Offline: the endpoint is told, nothing is tried yet.
+      await ap.rt.networkChanged(online: false);
+      expect(ep.networkChanges, 1);
+      expect(bp.rt.cards.inbox(), isEmpty);
+
+      // Back online: no need to wait for the next five-minute round.
+      await ap.rt.networkChanged();
+      expect(ep.networkChanges, 2);
+      expect(bp.rt.cards.inbox(), hasLength(1));
+      expect(ap.rt.cards.sent().single['state'], 'delivered');
+    });
+
+    test('a handle the library dropped is replaced', () async {
+      final (ap, bp) = await friends();
+      final dead = net.up[ap.rt.deviceKey]!;
+      final starts = net.starts;
+      dead.dropUnderneath(observed: false);
+      await ap.rt.networkChanged();
+      expect(dead.networkChanges, 1);
+      expect(ap.rt.running, isTrue);
+      expect(net.starts, starts + 1);
+      expect(identical(net.up[ap.rt.deviceKey], dead), isFalse);
+      await ap.rt.service.hello(ap.store.friends.single);
+      expect(bp.rt.running, isTrue);
     });
   });
 }

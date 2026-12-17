@@ -5,8 +5,9 @@ part of 'sync_manager.dart';
 /// probe or heartbeat.
 ///
 /// * Android's default network changed (LinkWatch.kt → [networkChanged]):
-///   iroh is told, the link in use is checked now, and a phone that is
-///   back on Wi-Fi looks for the computer on it.
+///   iroh is told (the remote tunnel's endpoint and the friend one), the
+///   link in use is checked now, and a phone that is back on Wi-Fi looks
+///   for the computer on it.
 /// * The remote tunnel's paths changed ([tunnelEvent]): the label shown
 ///   follows the selected path, a closed connection is checked now, and a
 ///   direct path to a private address says the computer is on this LAN.
@@ -65,6 +66,9 @@ extension SyncPaths on CompanionSyncManager {
     _lookAfresh();
     _homeCheckedAt = null;
     if (remote case final r? when r.active) unawaited(r.networkChanged());
+    // The friend endpoint is a second iroh endpoint: it re-checks its
+    // paths too, and what waited for friends goes now (PLAN_FRIENDS P0).
+    unawaited(friends?.networkChanged(online: t != 'none'));
     if (!_enabled || isAsleep) return;
     final c = client;
     if (isConnected && c != null) {

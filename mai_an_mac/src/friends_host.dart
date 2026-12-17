@@ -285,6 +285,11 @@ class FriendsHost {
     );
   }
 
+  /// This computer's network changed or it woke (LinkWatch): the friend
+  /// endpoint re-checks its paths, and what waits for friends goes now.
+  Future<void> networkChanged({bool online = true}) async =>
+      _rt?.networkChanged(online: online);
+
   /// The household key changed for an older one: the identity follows.
   Future<void> reseal(HouseholdKey from, HouseholdKey to) async {
     final cat = catalogue();
@@ -352,6 +357,9 @@ class _Port implements FriendEndpointPort {
       throw const FriendEndpointGone();
     }
   }
+
+  @override
+  Future<void> networkChanged() => _ep.networkChanged();
 
   @override
   Future<void> stop() => _ep.stop();

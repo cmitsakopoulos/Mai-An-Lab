@@ -31,6 +31,12 @@ abstract interface class FriendEndpointPort implements FriendTransport {
   /// starts a new one instead of holding a dead handle.
   bool get stopped;
 
+  /// The OS says the network changed (another Wi-Fi, mobile data, a VPN,
+  /// the computer woke): the endpoint re-checks its paths now instead of
+  /// finding out at its next probe. A handle the library no longer knows
+  /// shows as [stopped] afterwards (the runtime then starts a new one).
+  Future<void> networkChanged();
+
   Future<void> stop();
 }
 
@@ -222,6 +228,23 @@ class FriendsRuntime {
       log?.call('friends: $e');
     }
   });
+
+  /// The OS says the network changed: the friend endpoint re-checks its
+  /// paths now, a dead one is replaced, and while [online] the outbox is
+  /// tried at once (a request or an acceptance waiting for this moment
+  /// goes now, not at the next [deliverEvery]).
+  Future<void> networkChanged({bool online = true}) async {
+    if (_closed) return;
+    final ep = _endpoint;
+    if (ep != null && !ep.stopped) {
+      try {
+        await ep.networkChanged();
+      } catch (e) {
+        log?.call('friends: network change: $e');
+      }
+    }
+    await tick(deliverNow: online);
+  }
 
   Future<void> _sign() async {
     final hk = householdKey();

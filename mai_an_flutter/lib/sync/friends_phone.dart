@@ -133,6 +133,20 @@ class PhoneFriends extends ChangeNotifier {
     }
   }
 
+  /// The OS says the network changed: the friend endpoint re-checks its
+  /// paths now, and while [online] what waits for friends goes at once.
+  Future<void> networkChanged({bool online = true}) =>
+      _quiet('network', {'online': online});
+
+  /// Runs [action] for upkeep, never throwing (nothing to show).
+  Future<void> _quiet(String action, Map<String, Object?> body) async {
+    try {
+      await _call(action, body);
+    } catch (e) {
+      debugPrint('friends $action: ${e.runtimeType}');
+    }
+  }
+
   /// Runs a Friends page action ([friendAction]); throws
   /// [FriendActionRefused] in the words the page shows.
   Future<Map<String, Object?>> act(
@@ -619,6 +633,9 @@ Future<Map<String, Object?>> _run(
     case null:
       await rt.tick();
       return shown();
+    case 'network':
+      await rt.networkChanged(online: args['online'] != false);
+      return shown();
     case 'reseal':
       final from = HouseholdKey.decode(args['from'] as String?);
       final to = HouseholdKey.decode(args['to'] as String?);
@@ -717,6 +734,9 @@ class _Port implements FriendEndpointPort {
       throw const FriendEndpointGone();
     }
   }
+
+  @override
+  Future<void> networkChanged() => _ep.networkChanged();
 
   @override
   Future<void> stop() => _ep.stop();

@@ -169,6 +169,25 @@ void main() {
     );
 
     test(
+      'a network change reaches the live endpoint on the database isolate',
+      () async {
+        final f = make();
+        await f.act('name', {'name': 'Ana'});
+        // Before anything runs: nothing to tell, nothing started.
+        await f.networkChanged();
+        expect(f.state['running'], isFalse);
+        await f.act('invite');
+        expect(f.state['running'], isTrue);
+        await f.networkChanged(online: false);
+        await f.networkChanged();
+        expect(f.state['running'], isTrue);
+        expect(f.state['inviting'], isTrue);
+        await f.stop();
+      },
+      skip: p2pTestSkip(),
+    );
+
+    test(
       'adding before this phone has the household key is a refusal',
       () async {
         // Another household shows a real invite.

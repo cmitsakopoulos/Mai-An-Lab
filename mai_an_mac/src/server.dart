@@ -2133,6 +2133,8 @@ class CompanionServer {
         unawaited(friends.reseal(from, to));
     unawaited(friends.tick());
     remote.onEvent = linkWatch.tunnelEvent;
+    linkWatch.onNetwork = ({required online}) =>
+        unawaited(friends.networkChanged(online: online));
     linkWatch.start();
     return port;
   }

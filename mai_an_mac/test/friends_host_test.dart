@@ -30,6 +30,13 @@ void main() {
     expect(h.libraryMissing, isFalse);
   });
 
+  test('a network change before friends run is a no-op', () async {
+    final h = host(null);
+    await h.networkChanged();
+    await h.networkChanged(online: false);
+    expect(h.runtime, isNull);
+  });
+
   test('a library that will not load: missing', () async {
     final db = sqlite3.openInMemory();
     addTearDown(db.close);

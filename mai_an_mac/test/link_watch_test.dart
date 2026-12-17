@@ -73,6 +73,48 @@ void main() {
     expect(j.events[3].data.containsKey('code'), isFalse);
   });
 
+  test('a network change or a wake tells the friend endpoint', () async {
+    final j = LinkJournal();
+    var addrs = ['en0 192.168.1.5'];
+    final calls = <bool>[];
+    final w = LinkWatch(
+      j,
+      tunnelStatus: () => const {},
+      interfaces: () async => [
+        for (final a in addrs) _Iface(a.split(' ')[0], a.split(' ')[1]),
+      ],
+    )..onNetwork = ({required online}) => calls.add(online);
+    var t = DateTime(2026, 12, 10, 12);
+    Future<void> look([Duration d = const Duration(seconds: 2)]) async {
+      t = t.add(d);
+      await w.tick(t);
+    }
+
+    // The first look is where things start, not a change.
+    await w.tick(t);
+    expect(calls, isEmpty);
+    // Five looks later the list is read again: the same, nothing to say.
+    for (var i = 0; i < 5; i++) {
+      await look();
+    }
+    expect(calls, isEmpty);
+    // Off the Wi-Fi: told, offline.
+    addrs = [];
+    for (var i = 0; i < 5; i++) {
+      await look();
+    }
+    expect(calls, [false]);
+    // On another network: told, online.
+    addrs = ['en0 10.0.0.7'];
+    for (var i = 0; i < 5; i++) {
+      await look();
+    }
+    expect(calls, [false, true]);
+    // The computer slept a minute (same network): told once.
+    await look(const Duration(minutes: 1));
+    expect(calls, [false, true, true]);
+  });
+
   test('5.1 N1: tunnel events replace looking at its status', () async {
     final j = LinkJournal();
     var looked = 0;
