@@ -54,6 +54,7 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
   FriendInvite? _invite;
   String? _ownName;
   String? _safetyCode;
+  bool _mutualPendingIn = false;
   String? _problem;
   String? _nameError;
 
@@ -88,19 +89,22 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
         await f.whenReady();
         if (f.state['starting'] == true) await f.tick();
         final s = f.state;
-        final listed = [
+        final listed = <String, String>{
           for (final x in (s['friends'] as List?) ?? const [])
-            if (x is Map) x['identity'],
-        ];
+            if (x is Map && x['identity'] is String)
+              x['identity']! as String: '${x['state'] ?? ''}',
+        };
+        final existingState = listed[inv.roster.identity];
         if (s['available'] == false) {
           problem =
               "Friends can't run on this phone: its link library is missing.";
         } else if (s['identity'] == inv.roster.identity) {
           problem = friendErrorText(const FriendProtocolError('self'));
-        } else if (listed.contains(inv.roster.identity)) {
+        } else if (existingState != null && existingState != 'pendingIn') {
           problem = friendErrorText(const FriendProtocolError('duplicate'));
         } else {
           invite = inv;
+          _mutualPendingIn = existingState == 'pendingIn';
           _ownName = s['name'] as String?;
           _safetyCode = friendSafetyCodeOrNull(
             s['identity'] as String?,
@@ -137,6 +141,21 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
         await widget.friends.act('name', {'name': name});
         _ownName = name;
       }
+      if (_mutualPendingIn) {
+        final r = await widget.friends.act('accept', {
+          'identity': invite.roster.identity,
+        });
+        if (!mounted) return;
+        Navigator.of(context).pop();
+        notify(
+          'Friends',
+          r['delivered'] == false
+              ? 'You and ${invite.roster.name} are friends. They will see it '
+                    'next time their Mai An is reachable.'
+              : 'You and ${invite.roster.name} are friends!',
+        );
+        return;
+      }
       final r = await widget.friends.act('add', {'link': widget.link.trim()});
       if (!mounted) return;
       // Nothing ran (the library isn't open for writing): not a success.
@@ -149,11 +168,18 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
         return;
       }
       Navigator.of(context).pop();
-      notify(
-        'Friends',
-        'Asked ${r['added'] ?? invite.roster.name}. Once they accept, you '
-            'become friends the next time both of your Mai Ans are open.',
-      );
+      final who = r['added'] ?? invite.roster.name;
+      if (r['mutual'] == true) {
+        notify('Friends', 'You and $who are friends!');
+      } else if (r['delivered'] == false) {
+        notify(
+          'Friends',
+          'Request saved. $who’s Mai An isn’t reachable right now; we’ll '
+              'deliver it automatically.',
+        );
+      } else {
+        notify('Friends', 'Request delivered to $who. Waiting for them to accept.');
+      }
     } on FriendActionRefused catch (e) {
       if (mounted) setState(() => _problem = e.message);
     } catch (_) {
@@ -189,16 +215,21 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
               if (_checking) const LinearProgressIndicator(),
               if (invite != null) ...[
                 Text(
-                  '“${invite.roster.name}” wants to be friends',
+                  _mutualPendingIn
+                      ? '“${invite.roster.name}” already asked to be friends'
+                      : '“${invite.roster.name}” wants to be friends',
                   style: const TextStyle(
                     color: Tokens.text,
                     fontSize: 16,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                const Dim(
-                  'The invitation is signed by that household. Check you '
-                  'know who sent you the link.',
+                Dim(
+                  _mutualPendingIn
+                      ? 'Accepting makes you friends right away — no need to '
+                            'send another request.'
+                      : 'The invitation is signed by that household. Check you '
+                            'know who sent you the link.',
                   size: 13,
                 ),
                 const Dim(
@@ -264,7 +295,7 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
           if (invite != null)
             FilledButton(
               onPressed: _busy ? null : _send,
-              child: const Text('Send request'),
+              child: Text(_mutualPendingIn ? 'Accept' : 'Send request'),
             ),
         ],
       ),

@@ -2,7 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:mai_an_core/friends.dart' show FriendActionRefused;
+import 'package:mai_an_core/friends.dart'
+    show FriendActionRefused, FriendProtocolError, friendErrorText;
 
 import '../core/notify.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
@@ -361,7 +362,22 @@ class _FriendsGroupState extends State<FriendsGroup> {
   static String _seen(Map<String, Object?> x) {
     switch (x['state']) {
       case 'pendingOut':
-        return 'Waiting for them to accept';
+        final status = x['pending_status'] as String?;
+        final ask = x['ask'] as Map?;
+        if (status == 'failed') {
+          final reason = '${ask?['failed'] ?? 'not_open'}';
+          return friendErrorText(FriendProtocolError(reason));
+        }
+        if (status == 'waiting_peer') {
+          final last = (ask?['last'] as num?)?.toInt();
+          final when = last == null ? '' : ' (tried ${_ago(last)})';
+          final err = ask?['last_error'];
+          final why = err == 'unknown_token'
+              ? 'Their devices are still catching up$when'
+              : 'Request not delivered yet$when · retrying automatically';
+          return why;
+        }
+        return 'Request delivered · waiting for them to accept';
       case 'pendingIn':
         return 'Wants to be friends';
     }
@@ -435,9 +451,15 @@ class _FriendsGroupState extends State<FriendsGroup> {
                     onPressed: _busy
                         ? null
                         : () async {
-                            if (await _act('accept', {'identity': id}) !=
-                                null) {
-                              notify('Friends', 'You and $name are friends');
+                            final r = await _act('accept', {'identity': id});
+                            if (r != null) {
+                              notify(
+                                'Friends',
+                                r['delivered'] == false
+                                    ? 'You’re friends. $name will see it next '
+                                          'time their Mai An is reachable.'
+                                    : 'You and $name are friends',
+                              );
                             }
                           },
                     child: const Text('Accept'),
@@ -455,11 +477,40 @@ class _FriendsGroupState extends State<FriendsGroup> {
           ),
         );
       case 'pendingOut':
-        return SettingsTile.nav(
-          leading: const SettingsIcon(Icons.hourglass_top_rounded),
+        final status = x['pending_status'] as String?;
+        final isFailed = status == 'failed';
+        final isWaitingPeer = status == 'waiting_peer';
+        return SettingsCustomTile(
           title: title,
           subtitle: _seen(x),
-          onTap: () => _remove(x, pending: true),
+          child: Row(
+            children: [
+              if (isWaitingPeer) ...[
+                FilledButton.tonal(
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          await _act('retry', {'identity': id});
+                        },
+                  child: const Text('Check now'),
+                ),
+                const SizedBox(width: 8),
+              ],
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () async {
+                        if (await _act('cancel', {'identity': id}) != null) {
+                          notify(
+                            'Friends',
+                            isFailed ? 'Removed' : 'Request cancelled',
+                          );
+                        }
+                      },
+                child: Text(isFailed ? 'Dismiss' : 'Cancel request'),
+              ),
+            ],
+          ),
         );
     }
     return SettingsTile.nav(
@@ -677,11 +728,18 @@ class _FriendsGroupState extends State<FriendsGroup> {
   Future<void> _add(String link) async {
     final r = await _act('add', {'link': link});
     if (r != null) {
-      notify(
-        'Friends',
-        'Asked ${r['added'] ?? 'them'}. Once they accept, you become '
-            'friends the next time both of your Mai Ans are open.',
-      );
+      final who = r['added'] ?? 'them';
+      if (r['mutual'] == true) {
+        notify('Friends', 'You and $who are friends!');
+      } else if (r['delivered'] == false) {
+        notify(
+          'Friends',
+          'Request saved. $who’s Mai An isn’t reachable right now; we’ll '
+              'deliver it automatically.',
+        );
+      } else {
+        notify('Friends', 'Request delivered to $who. Waiting for them to accept.');
+      }
     }
   }
 

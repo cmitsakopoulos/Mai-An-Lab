@@ -161,6 +161,10 @@ class PhoneFriends extends ChangeNotifier {
     const {},
   ).whenComplete(() => _resuming = null);
 
+  /// Household catalogue sync arrived from another device (PLAN_FRIENDS P2):
+  /// pick up synced invites or queued handshakes and deliver at once.
+  Future<void> syncArrived() => _quiet('sync', const {});
+
   /// Runs [action] for upkeep, never throwing (nothing to show).
   Future<void> _quiet(String action, Map<String, Object?> body) async {
     try {
@@ -658,6 +662,9 @@ Future<Map<String, Object?>> _run(
       return shown();
     case 'resumed':
       await rt.tick(deliverNow: true);
+      return shown();
+    case 'sync':
+      await rt.syncArrived();
       return shown();
     case 'network':
       await rt.networkChanged(online: args['online'] != false);
