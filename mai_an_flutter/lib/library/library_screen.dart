@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -19,6 +18,7 @@ import '../ui/progress_banner.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart';
+import '../convert/transcoder.dart';
 import 'convert_copies.dart';
 import 'grey_actions.dart';
 import 'library_controller.dart';
@@ -96,7 +96,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   bool get _canConvert =>
       controller.canWrite &&
-      (Platform.isAndroid || widget.sync?.isConnected == true);
+      (isLocalPhoneTranscoderSupported || widget.sync?.isConnected == true);
 
   void _convert(List<Track> tracks) {
     final sync = widget.sync;
@@ -238,10 +238,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
               _sortMenu(),
               if (controller.canScan)
                 HeaderAction(
-                  icon: Icons.refresh_rounded,
-                  tooltip: 'Scan library',
+                  icon: controller.cancelScan == null
+                      ? Icons.refresh_rounded
+                      : Icons.stop_rounded,
+                  tooltip: controller.cancelScan == null
+                      ? 'Scan library'
+                      : 'Cancel library scan',
                   accent: true,
-                  onPressed: controller.scanning ? null : controller.scan,
+                  onPressed: controller.scanning
+                      ? controller.cancelScan
+                      : controller.scan,
                 ),
               if (widget.onOpenSettings case final open?)
                 HeaderAction(
@@ -297,7 +303,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           : '${c.everything} track${c.everything == 1 ? '' : 's'}';
     }
     if (b.loading && b.rows.isEmpty) return null;
-    final unit = b.view.label.toLowerCase();
+    final label = b.view.label.toLowerCase();
+    final unit = context.isIPhone && b.total == 1
+        ? label.replaceFirst(RegExp(r's$'), '')
+        : label;
     final filtered = b.shown != b.total;
     return filtered
         ? '${b.shown} of ${b.total} $unit${b.closestMatch ? ' · closest' : ''}'
@@ -418,7 +427,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
           // A fixed extent lets Flutter lay out only the visible rows and
           // jump-scroll without measuring the rest.
-          itemExtent: TrackRow.height,
+          itemExtent: TrackRow.heightOf(context),
           itemCount: controller.rows.length,
           itemBuilder: (context, i) {
             final t = controller.rows[i];
@@ -457,32 +466,35 @@ class _LibraryScreenState extends State<LibraryScreen> {
       bool showAllTick = false,
     }) => Builder(
       // The menu grows out of the button, so it needs the button's context.
-      builder: (anchor) => HeaderAction(
-        icon: Icons.sort_rounded,
-        tooltip: 'Sort',
-        onPressed: () async {
-          final picked = await showAnchoredMenu<Object>(
-            anchor,
-            selected: current,
-            items: [
-              for (final v in values)
-                AnchoredMenuItem<Object>(value: v, label: label(v)),
-              if (showAllTick)
-                AnchoredMenuItem<Object>(
-                  value: _showAllItem,
-                  label: 'Show tracks not on this phone',
-                  checked: controller.showAll,
-                  dividerBefore: true,
-                ),
-            ],
-          );
-          if (!mounted || picked == null) return;
-          if (picked is T) {
-            onSelected(picked);
-          } else {
-            controller.setShowAll(!controller.showAll);
-          }
-        },
+      builder: (anchor) => Semantics(
+        value: label(current),
+        child: HeaderAction(
+          icon: Icons.sort_rounded,
+          tooltip: 'Sort',
+          onPressed: () async {
+            final picked = await showAnchoredMenu<Object>(
+              anchor,
+              selected: current,
+              items: [
+                for (final v in values)
+                  AnchoredMenuItem<Object>(value: v, label: label(v)),
+                if (showAllTick)
+                  AnchoredMenuItem<Object>(
+                    value: _showAllItem,
+                    label: 'Show tracks not on this phone',
+                    checked: controller.showAll,
+                    dividerBefore: true,
+                  ),
+              ],
+            );
+            if (!mounted || picked == null) return;
+            if (picked is T) {
+              onSelected(picked);
+            } else {
+              controller.setShowAll(!controller.showAll);
+            }
+          },
+        ),
       ),
     );
     return switch (browse.view) {
@@ -654,6 +666,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           : null,
       kept: widget.sync?.keepHere.isKept(t.songUid) ?? false,
       keep: _keepAction(t),
+      playsOn: widget.player.value?.computer?.on,
       play: _streamAction(t),
       playNext: _streamAction(t, next: true),
       convert: _canConvert && widget.sync?.isConnected == true
@@ -664,7 +677,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   /// Play or Play next on a grey song: it streams (5.0 D2.5).
   VoidCallback? _streamAction(Track t, {bool next = false}) {
-    if (widget.sync?.streamer == null || t.songUid == null) return null;
+    if (t.songUid == null) return null;
+    final onMac = widget.player.value?.computer?.active == true;
+    if ((next || !onMac) && widget.sync?.streamer == null) return null;
     return () => streamGrey(
       widget.sync,
       widget.player.value,

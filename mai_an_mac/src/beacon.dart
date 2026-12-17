@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'bonjour.dart';
 import 'net.dart';
 
 const udpPort = 54545;
@@ -26,7 +27,17 @@ class Beacon {
     this.targets,
     this.role,
     this.log,
-  });
+    bool? bonjour,
+    this.spawn,
+  }) : bonjour = bonjour ?? targets == null;
+
+  /// Also advertise over Bonjour ([BonjourAdvert]), for iPhones. Off by
+  /// default when [targets] are fixed (tests).
+  final bool bonjour;
+
+  /// How the Bonjour tool is started (tests).
+  final Spawn? spawn;
+  BonjourAdvert? _bonjour;
 
   final String name;
 
@@ -88,11 +99,16 @@ class Beacon {
       // A failed send can be reported here, not at the call.
       onError: (Object e) => _warn(e),
     );
+    if (bonjour) {
+      _bonjour = BonjourAdvert(name: name, port: port, spawn: spawn, log: log);
+    }
     unawaited(_announce());
     _timer = Timer.periodic(interval, (_) => _announce());
   }
 
   void stop() {
+    _bonjour?.stop();
+    _bonjour = null;
     _timer?.cancel();
     _timer = null;
     _sock?.close();
@@ -158,8 +174,19 @@ class Beacon {
     return out;
   }
 
+  /// The TXT record: the beacon's own fields, as strings.
+  Future<Map<String, String>> bonjourTxt() async => {
+    'service': beaconMagic,
+    'version': '1',
+    'name': name,
+    'ip': await lanIp(),
+    'port': '$port',
+    if (role?.call() case final r?) 'role': r,
+  };
+
   Future<void> _announce() async {
     if (_sock == null) return;
+    if (_bonjour case final b?) unawaited(bonjourTxt().then(b.update));
     final bytes = await _payload();
     for (final t in await destinations()) {
       _send(bytes, InternetAddress(t), announcePort ?? udp);

@@ -64,7 +64,7 @@ if (mode == "share")
     var dir = Path.GetFullPath((Arg("--dir") ?? ".").Replace("~", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
     foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
     {
-        if (!audio.Contains(Path.GetExtension(f))) continue;
+        if (!args.Contains("--all-files") && !audio.Contains(Path.GetExtension(f))) continue;
         var rel = Path.GetRelativePath(dir, f).Replace('/', '\\');
         shared[$"@@testshare\\{rel}"] = f;
     }
@@ -111,14 +111,31 @@ Task Enqueue(string from, IPEndPoint ep, string filename)
     return Task.CompletedTask;
 }
 
+// In the disposable Companion fixture, reach the engine only through its
+// WireGuard-forwarded listening port. Other TestPeer modes keep their defaults.
+var labKey = Environment.GetEnvironmentVariable("MAIAN_TUNNEL_KEY");
+var labPeer = labKey == null ? null : new ConnectionOptions(
+    proxyOptions: new ProxyOptions("127.0.0.1", 47368, "fixture", labKey));
 var options = new SoulseekClientOptions(
+    listenIPAddress: labPeer == null ? null : IPAddress.Loopback,
+    peerConnectionOptions: labPeer, transferConnectionOptions: labPeer,
     enableListener: true,
     listenPort: listen,
     enableDistributedNetwork: false,
     searchResponseResolver: mode == "share" ? Respond : null,
+    browseResponseResolver: mode == "share" ? (_, _) => Task.FromResult(new BrowseResponse(shared.GroupBy(
+        kv => kv.Key[..kv.Key.LastIndexOf('\\')]).Select(g => new Soulseek.Directory(g.Key,
+            g.Select(kv => new SFile(1, Path.GetFileName(kv.Value), new FileInfo(kv.Value).Length, Path.GetExtension(kv.Value).TrimStart('.'))))))) : null,
     enqueueDownload: mode == "share" ? Enqueue : null);
 client = new SoulseekClient(7602, options);
 client.Disconnected += (_, e) => Console.WriteLine($"disconnected: {e.Message}");
+
+bool localCommunity = host == "127.0.0.1" && Arg("--verify-community-share") != null;
+if (localCommunity)
+    client.PrivateMessageReceived += async (_, e) => {
+        if (e.Username == "isolatedcontroller" && e.Message == "local echo request")
+            await client.SendPrivateMessageAsync(e.Username, "local echo reply");
+    };
 
 if (mode == "chat")
 {
@@ -144,6 +161,35 @@ Console.WriteLine($"logged in to {host}:{port} as {user}, listening on {listen}"
 
 if (mode == "share")
 {
+    var marker = localCommunity ? Arg("--verify-community-share") : labPeer != null ? Arg("--verify-lab-share") : null;
+    if (marker != null)
+    {
+        while (!System.IO.File.Exists(marker)) await Task.Delay(100);
+        var engine = localCommunity ? "isolatedcontroller" : "maian_lab_engine";
+        var name = localCommunity ? @"@@maian\Shared\Chosen.wav" : @"@@maian\Test\Companion tone.wav";
+        var known = shared[localCommunity ? @"@@testshare\Original test melody.wav" : @"@@testshare\Companion tone.wav"];
+        if (localCommunity)
+        {
+            var listing = await client.BrowseAsync(engine);
+            if (listing.Directories.SelectMany(d => d.Files).Single().Filename != "Chosen.wav")
+                throw new InvalidDataException("Unexpected Mac share listing.");
+        }
+        var expected = await System.IO.File.ReadAllBytesAsync(known);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var output = new MemoryStream();
+        await client.DownloadAsync(engine, name, () => Task.FromResult<Stream>(output),
+            size: expected.Length, cancellationToken: limit.Token);
+        if (!output.ToArray().SequenceEqual(expected))
+            throw new InvalidDataException("Host shared different bytes.");
+        try {
+            await client.DownloadAsync(engine, @"@@maian\Test\unshared.wav",
+                () => Task.FromResult<Stream>(new MemoryStream()), size: 1, cancellationToken: limit.Token);
+            throw new InvalidDataException("Host accepted an unshared WAV.");
+        } catch (TransferRejectedException) {
+            Console.WriteLine("Verified host upload bytes and refusal of an unshared file.");
+        }
+        System.IO.File.WriteAllText(marker + ".verified", "verified");
+    }
     Console.WriteLine("serving; Ctrl+C to stop");
     await Task.Delay(Timeout.Infinite);
     return 0;

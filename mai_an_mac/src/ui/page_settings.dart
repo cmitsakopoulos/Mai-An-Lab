@@ -31,7 +31,7 @@ const GROUPS = [
   ['look', 'Look & feel', 'The phone app\'s glass, accent and category colours.'],
   ['sync', 'Sync & Remote', 'Pairing, transfers, and reaching this computer away from home.'],
   ['mac', 'This computer', 'Notifications, login, and what runs in the background.'],
-  ['system', 'Phone system', 'Android-only: haptics and permissions.'],
+  ['system', 'Phone system', 'System permissions and supported haptics.'],
   ['advanced', 'Advanced', 'The phone\'s database, caches and config.toml.'],
 ];
 const TITLE = Object.fromEntries(GROUPS.map(([id, t]) => [id, t]));
@@ -242,7 +242,7 @@ function draw(force = false) {
     !can ? (app.live
       ? stateBox('offline', 'The phone\'s settings show when it\'s connected', app.live.name + ' needs an update to share its settings over the live link.')
       : device === 'phone'
-        ? stateBox('offline', 'The phone\'s settings show when it\'s connected', 'Connect the phone (or turn on Stay reachable). This computer\'s own settings are below.')
+        ? stateBox('offline', 'The phone\'s settings show when it\'s connected', 'Connect the phone. This computer\'s own settings are below.')
         : null) :
     loadError ? stateBox('error', 'Could not load the phone\'s settings', loadError, btn('Try again', () => loadManifest(), 'primary', 'refresh')) :
     !manifest ? stateBox('loading', 'Reading the phone\'s settings…', 'Fetching them over the live link.') : null);
@@ -307,7 +307,7 @@ function draw(force = false) {
     const folded = g === 'system' && !systemOpen && !ts.length;
     if (folded && parts.length) {
       for (const p of parts) if (p.node.dataset && p.node.dataset.block) $('setMacBlocks').append(p.node);
-      cards.replaceChildren(el('button', {class: 'ghost set-unfold', onclick: () => { systemOpen = true; draw(); }}, 'Show ' + rows + ' Android setting' + (rows === 1 ? '' : 's')));
+      cards.replaceChildren(el('button', {class: 'ghost set-unfold', onclick: () => { systemOpen = true; draw(); }}, 'Show ' + rows + ' phone setting' + (rows === 1 ? '' : 's')));
     } else {
       cards.replaceChildren(...parts.map(p => p.node));
     }

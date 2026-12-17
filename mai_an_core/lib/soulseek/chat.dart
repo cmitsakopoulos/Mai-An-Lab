@@ -166,12 +166,16 @@ class SoulseekChat extends Notifier {
   Future<Map<String, Object?>> _call(
     String method, [
     Map<String, Object?> args = const {},
-  ]) {
+  ]) async {
     final engine = _engine();
     if (engine == null || !_online()) {
       throw SoulseekEngineException('Go online in Soulseek first.');
     }
-    return engine.call(method, args);
+    final reply = await engine.call(method, args);
+    if (_engine() != engine) {
+      throw SoulseekEngineException('The Soulseek session changed.');
+    }
+    return reply;
   }
 
   /// Soulseek messages are one line: line breaks become spaces (servers
@@ -481,8 +485,15 @@ class SoulseekChat extends Notifier {
     notifyListeners();
   }
 
+  bool _disposed = false;
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
   @override
   void dispose() {
+    _disposed = true;
     store.removeListener(notifyListeners);
     super.dispose();
   }

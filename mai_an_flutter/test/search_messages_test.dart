@@ -27,6 +27,32 @@ SoulseekTransfer t(
       ..bytes = bytes;
 
 void main() {
+  test('Paused receipts retain exact offsets and handle unknown sizes', () {
+    SoulseekTransfer receipt(int bytes, int total) => SoulseekTransfer(
+      username: 'alice',
+      file: SoulseekFile(filename: 'song.flac', size: total),
+      state: TransferState.paused,
+    )..bytes = bytes;
+    for (final size in [0, -1, 13000000]) {
+      expect(
+        pausedDownload(receipt(0, size)),
+        'Paused before the download started.',
+      );
+    }
+    final partial = receipt(4194321, 13000000);
+    expect(pausedDownload(partial), 'Paused at 4.0 MB of 12.4 MB.');
+    expect(partial.bytes, 4194321);
+    expect(partial.file.size, 13000000);
+    expect(pausedDownload(receipt(1, -1)), 'Paused after 1 byte.');
+    expect(pausedDownload(receipt(32768, 0)), 'Paused after 32 KB.');
+    expect(transferSize(0), 'Size unknown');
+    expect(transferSize(1 << 30), '1.0 GB');
+    final unknown = receipt(0, 0)..state = TransferState.transferring;
+    expect(transferMessage(unknown).line, 'Downloading from alice…');
+    unknown.bytes = 32768;
+    expect(transferMessage(unknown).line, '32 KB received from alice');
+  });
+
   test('every transfer state has a line and the right action', () {
     final now = DateTime(2026, 12, 14, 12);
     final table = <(SoulseekTransfer, SearchMessage)>[

@@ -73,6 +73,23 @@ void main() {
     );
     expect(find.text('Tone 1999'), findsOneWidget);
     expect(find.byType(SearchResultRow).evaluate().length, lessThan(40));
+    final position = Scrollable.of(
+      tester.element(find.text('Tone 1999')),
+    ).position;
+    await tester.pumpAndSettle();
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final last = find.byType(SearchResultRow).last;
+    expect(
+      tester.getBottomLeft(last).dy,
+      lessThan(tester.getTopLeft(find.byTooltip('Back to the top')).dy),
+    );
+    expect(
+      find
+          .descendant(of: last, matching: find.byType(IconButton))
+          .hitTestable(),
+      findsOneWidget,
+    );
   });
 
   testWidgets('header has no result count or Sort button; filters-hidden line clears', (

@@ -109,6 +109,12 @@ class PreviewPlayer extends ChangeNotifier {
       onSnack?.call("Soulseek has no previews. Download the file to play it.");
       return;
     }
+    if (Platform.isIOS && downloader == null) {
+      onSnack?.call(
+        'Provider previews need a verified VPN and DNS route on this iPhone.',
+      );
+      return;
+    }
     final key = keyOf(item);
     final pl = player?.value;
     if (pl == null) {

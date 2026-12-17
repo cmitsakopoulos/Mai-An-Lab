@@ -71,6 +71,17 @@ class FormatBadge extends StatelessWidget {
       FormatBadgeTone.lossy => const Color(0xFFFF9F0A),
       null => formatBadgeColor(label),
     });
+    final text = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.clip,
+      style: TextStyle(
+        fontSize: 9,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 0.3,
+        color: color,
+      ),
+    );
     return Container(
       width: compact ? null : 42,
       height: compact ? null : 21,
@@ -92,17 +103,13 @@ class FormatBadge extends StatelessWidget {
         ),
         borderRadius: BorderRadius.circular(compact ? 4 : 5),
       ),
-      child: Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.clip,
-        style: TextStyle(
-          fontSize: 9,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.3,
-          color: color,
-        ),
-      ),
+      // A fixed-width badge must keep the full format even at 200% text.
+      child: context.isIPhone && !compact
+          ? Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: FittedBox(fit: BoxFit.scaleDown, child: text),
+            )
+          : text,
     );
   }
 }

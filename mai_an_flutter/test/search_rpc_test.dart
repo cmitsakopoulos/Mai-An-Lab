@@ -960,6 +960,51 @@ listen_port = 50300
     },
   );
 
+  test(
+    'paired computer searches only an iPhone route started on the phone',
+    () async {
+      final phone = SoulseekSession(
+        platform: platform,
+        config: () => config.config.sources.soulseek,
+        engineFor: (_) => null,
+        iphoneCompanion: IPhoneCompanionRoute(
+          open: () async {},
+          close: () async {},
+        ),
+        initialIPhoneMode: IPhoneSoulseekMode.companion,
+      );
+      addTearDown(phone.dispose);
+      rpc = RpcRegistry();
+      RemoteSearchService(
+        searcher: searcher,
+        downloads: downloads,
+        config: config,
+        soulseek: phone,
+        soulseekSearchTimeout: const Duration(milliseconds: 250),
+      ).registerRpc(rpc);
+      expect(rpc.can.keys.where((n) => n.startsWith('soulseek.')).toSet(), {
+        'soulseek.state',
+        'soulseek.search',
+        'soulseek.disconnect',
+        // 5.2.1 D22: the computer may take over; the phone only logs out.
+        'soulseek.release',
+      });
+      final offline = await callRpc('soulseek.search', {'query': 'test'});
+      expect((offline['err'] as Map)['code'], RpcException.denied);
+      expect((await callRpc('soulseek.connect'))['ok'], isFalse);
+      await phone.startCompanion(engine, publicNetwork: true);
+      final state = (await callRpc('soulseek.state'))['data'] as Map;
+      expect(state['route'], 'companion');
+      expect(state['canSearch'], isTrue);
+      expect(state['platform'], 'iphone');
+      final frames = <Map<String, Object?>>[];
+      await callRpc('soulseek.search', {'query': 'test'}, frames);
+      expect(frames.any((f) => f['t'] == 'event'), isTrue);
+      await callRpc('soulseek.disconnect');
+      expect(phone.isConnected, isFalse);
+    },
+  );
+
   test('without network facts the gate stays shut', () async {
     final r = RpcRegistry();
     RemoteSearchService(

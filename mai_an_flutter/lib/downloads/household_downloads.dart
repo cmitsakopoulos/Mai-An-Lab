@@ -17,13 +17,23 @@ import 'download_history.dart';
 /// The catalogue is authoritative even while the submitting phone is away.
 /// The live link only speeds up delivery of the same durable changes.
 class HouseholdDownloads extends ChangeNotifier {
-  HouseholdDownloads(this.sync, this.repository, this.session) {
+  HouseholdDownloads(
+    this.sync,
+    this.repository,
+    this.session, {
+    this.localProviders = true,
+  }) {
     session?.beforeLogin = takeLogin;
   }
 
   final CompanionSyncManager sync;
   final LibraryRepository? Function() repository;
   final SoulseekSession? session;
+
+  /// Private iPhone builds cannot verify the provider VPN and DNS locally.
+  final bool localProviders;
+  bool needsComputer(String source) =>
+      !localProviders && (source == 'qobuz' || source == 'deezer');
   final _cards = <String, ProgressNotifier>{};
   Map<String, String> defaults = {};
   List<DownloadJob> jobs = [];
@@ -43,7 +53,10 @@ class HouseholdDownloads extends ChangeNotifier {
       name: 'This phone',
       kind: 'phone',
       reachable: true,
-      sources: {'deezer', 'qobuz', if (session != null) 'soulseek'},
+      sources: {
+        if (localProviders) ...{'deezer', 'qobuz'},
+        if (session != null) 'soulseek',
+      },
     ),
     for (final d in sync.household)
       if (d.uid != self &&
@@ -169,9 +182,7 @@ class HouseholdDownloads extends ChangeNotifier {
     } catch (e) {
       throw RpcException(
         RpcException.unavailable,
-        e is StateError
-            ? e.message
-            : 'Cannot reach ${name(target)}.',
+        e is StateError ? e.message : 'Cannot reach ${name(target)}.',
         details: {'action': 'downloadOnThisPhone', 'on': target},
       );
     } finally {

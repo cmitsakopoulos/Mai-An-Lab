@@ -214,6 +214,17 @@ void main() {
     expect(b.calls[1], {'cancel_alert': 'scan'});
   });
 
+  test('cold launch holds each action until its screen is mounted', () {
+    final router = NotificationRouter();
+    final delivered = <String>[];
+    router.route('sync:transfers');
+    router.route('downloads:retry');
+    router.route('sync:settings');
+    router.register('sync', delivered.add);
+    router.register('downloads', delivered.add);
+    expect(delivered, ['transfers', 'settings', 'retry']);
+  });
+
   test('format_eta', () {
     expect(formatEta(59.9), '~59s left');
     expect(formatEta(61), '~1m 1s left');
@@ -235,5 +246,51 @@ void main() {
     r.unregister('sync');
     r.route('sync');
     expect(got, hasLength(3));
+  });
+
+  group('iOS notification permission (asked by a job the person started)', () {
+    late List<String> asks;
+    setUp(() {
+      asks = [];
+      ProgressNotifier.resetPermissionAsk();
+      ProgressNotifier.askPermission = () async {
+        asks.add('ask');
+        return 'granted';
+      };
+    });
+    tearDown(() {
+      ProgressNotifier.askPermission = null;
+      ProgressNotifier.appInForeground = false;
+      ProgressNotifier.resetPermissionAsk();
+    });
+
+    ProgressNotifier job(String name) =>
+        ProgressNotifier(name, name, asksPermission: true, bridge: b);
+
+    test('the first one on screen asks once', () {
+      ProgressNotifier.appInForeground = true;
+      // The metadata catch-up after launch never asks.
+      ProgressNotifier('metadata', 'Fetching', bridge: b).update(1, 3, 'a');
+      expect(asks, isEmpty);
+      final n = job('download')..update(1, 3, 'one');
+      n.finish('Downloaded 3 tracks', ('Retry', 'downloads:retry'));
+      job('sync').update(1, 2, 'x');
+      expect(asks, ['ask']);
+    });
+
+    test('never from the background or from a summary alone', () {
+      ProgressNotifier.appInForeground = false;
+      job('sync').update(1, 2, 'x');
+      ProgressNotifier.appInForeground = true;
+      job('download').finish('done');
+      expect(asks, isEmpty);
+    });
+
+    test('nothing to ask without a hook (Android asks at start)', () {
+      ProgressNotifier.askPermission = null;
+      ProgressNotifier.appInForeground = true;
+      job('download').update(1, 3, 'one');
+      expect(b.calls, hasLength(1));
+    });
   });
 }

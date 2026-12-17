@@ -29,8 +29,11 @@ import 'search_result_menu.dart';
 import 'search_history.dart';
 import 'search_toolbar.dart';
 import '../soulseek/soulseek_chat_ui.dart';
-import '../soulseek/soulseek_session.dart';
+import '../soulseek/iphone_soulseek_transfer.dart';
+import '../soulseek/iphone_file_destination.dart';
 import '../soulseek/soulseek_models.dart';
+import '../soulseek/soulseek_session.dart';
+import '../soulseek/soulseek_ui.dart' show showSoulseekSheet;
 
 /// Search the library and connected sources, preview and get results.
 class SearchScreen extends StatefulWidget {
@@ -136,6 +139,10 @@ class _SearchScreenState extends State<SearchScreen> {
 
   void _scrollToTop() {
     if (!_resultsScroll.hasClients) return;
+    if (context.reduceMotion) {
+      _resultsScroll.jumpTo(0);
+      return;
+    }
     unawaited(
       _resultsScroll.animateTo(
         0,
@@ -148,6 +155,10 @@ class _SearchScreenState extends State<SearchScreen> {
   void _showBetter() {
     _ctrl.showBetterMatches();
     if (_resultsScroll.hasClients) {
+      if (context.reduceMotion) {
+        _resultsScroll.jumpTo(0);
+        return;
+      }
       unawaited(
         _resultsScroll.animateTo(
           0,
@@ -176,9 +187,14 @@ class _SearchScreenState extends State<SearchScreen> {
     }
   }
 
+  String? _lastControllerQuery;
   void _syncQueryText() {
     final active = _ctrl.activeQuery;
-    if (active.isNotEmpty && _queryController.text != active) {
+    if (_lastControllerQuery == active) return;
+    _lastControllerQuery = active;
+    if (!_ctrl.editingQuery &&
+        active.isNotEmpty &&
+        _queryController.text != active) {
       _queryController.text = active;
       _queryController.selection = TextSelection.collapsed(
         offset: active.length,
@@ -251,6 +267,12 @@ class _SearchScreenState extends State<SearchScreen> {
     if (records.isEmpty) return;
     final peer = records.first['source'] == 'soulseek';
     final queue = widget.downloads;
+    if (peer &&
+        _ctrl.soulseek?.isIPhone == true &&
+        _ctrl.soulseekThrough == null) {
+      unawaited(_downloadSoulseek(records, selection: selection));
+      return;
+    }
     if (queue == null) {
       if (peer) {
         unawaited(_ctrl.downloadSoulseek(records));
@@ -274,6 +296,91 @@ class _SearchScreenState extends State<SearchScreen> {
         onDone: selection ? _ctrl.exitSelection : null,
       ),
     );
+  }
+
+  Future<void> _downloadSoulseek(
+    List<Map<String, Object?>> records, {
+    bool selection = false,
+  }) async {
+    final session = _ctrl.soulseek;
+    if (session?.isIPhone == true) {
+      final route = session!.connectedRoute;
+      final query = _ctrl.activeQuery;
+      if (route == null) {
+        _snack(
+          'Start a Soulseek session and search again to download this copy.',
+        );
+        return;
+      }
+      final tracks = [
+        for (final r in records)
+          if (r['media_type'] == 'album')
+            ..._ctrl.soulseekFolderFiles(r)
+          else
+            r,
+      ];
+      bool current(Map<String, Object?> item) => _ctrl.iphoneMatches.any(
+        (row) =>
+            row['username'] == item['username'] &&
+            identical(row['slsk_file'], item['slsk_file']),
+      );
+      if (tracks.isEmpty || tracks.any((r) => !current(r))) {
+        _snack(
+          'This copy is no longer in the results. Search again to refresh the sources.',
+        );
+        return;
+      }
+      final files = tracks.map((r) => r['slsk_file'] as SoulseekFile).toList();
+      final peers = tracks.map((r) => r['username']).toSet();
+      final permitted = await confirmSoulseekDownload(
+        context,
+        session,
+        files,
+        peers.length == 1 ? '${peers.first}' : '${peers.length} peers',
+      );
+      bool stillCurrent() {
+        if (!mounted) return false;
+        if (session.connectedRoute == route &&
+            _ctrl.activeQuery == query &&
+            tracks.every(current)) {
+          return true;
+        }
+        _snack(
+          'The session or results changed. Choose a current copy to download.',
+        );
+        return false;
+      }
+
+      if (!permitted || !mounted || !stillCurrent()) return;
+      // Folder results can expand while the permission dialog is visible.
+      // Queue exactly the rows shown in that confirmation.
+      Future<void> submit([String? tier]) async {
+        if (!stillCurrent()) return;
+        await _ctrl.downloadSoulseek(
+          tracks,
+          tier: tier,
+          confirmedFolder: records.any((r) => r['media_type'] == 'album'),
+        );
+        if (selection && mounted) _ctrl.exitSelection();
+      }
+
+      final queue = widget.downloads;
+      if (queue == null || !files.any(indexesSoulseekFile)) {
+        await submit();
+      } else {
+        await showQualitySelectorBatch(
+          context,
+          records: tracks,
+          queue: queue,
+          defaultQuality: _ctrl.sourceConfig.defaultQuality,
+          onSnack: _snack,
+          delegatedFiles: _ctrl.delegatedSoulseekFiles(tracks),
+          submit: submit,
+        );
+      }
+      return;
+    }
+    await _ctrl.downloadSoulseek(records);
   }
 
   /// The Soulseek search, saved: the engine runs it while online (M4).
@@ -329,7 +436,12 @@ class _SearchScreenState extends State<SearchScreen> {
                   GlassSearchBar(
                     controller: _queryController,
                     leading: ctrl.remoteEnabled
-                        ? SourcePickerChip(ctrl: ctrl, compact: true)
+                        ? ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: MediaQuery.sizeOf(context).width * .36,
+                            ),
+                            child: SourcePickerChip(ctrl: ctrl, compact: true),
+                          )
                         : null,
                     hintText: !ctrl.remoteEnabled
                         ? 'Search your library…'
@@ -340,6 +452,9 @@ class _SearchScreenState extends State<SearchScreen> {
                     textInputAction: TextInputAction.search,
                     grouped: true,
                     margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
+                    onChanged: ctrl.soulseek?.isIPhone == true
+                        ? ctrl.editQuery
+                        : null,
                     onSubmitted: _submitSearch,
                     onClear: _clearSearch,
                   ),
@@ -430,7 +545,8 @@ class _SearchScreenState extends State<SearchScreen> {
                           value: null,
                           status: m.line,
                           overlay: true,
-                          action: ctrl.soulseekSearching
+                          action:
+                              ctrl.soulseekSearching && !ctrl.stoppingSoulseek
                               ? TextButton(
                                   onPressed: ctrl.stopSoulseekSearch,
                                   child: const Text('Stop'),
@@ -450,10 +566,17 @@ class _SearchScreenState extends State<SearchScreen> {
                           ),
                         ),
                     ];
+                    // Clip the scrolling viewport below the measured header.
+                    // Padding alone lets a scrolled retry sit under its hit box.
+                    final inset =
+                        ctrl.hasActiveQuery && ctrl.soulseek?.isIPhone == true
+                        ? topChromeHeight
+                        : 0.0;
                     return Stack(
                       fit: StackFit.expand,
                       children: [
                         Positioned.fill(
+                          top: inset,
                           child: ctrl.hasActiveQuery
                               ? AnimatedSwitcher(
                                   duration: noMotion
@@ -462,7 +585,7 @@ class _SearchScreenState extends State<SearchScreen> {
                                   child: _buildSearchResults(
                                     context,
                                     ctrl,
-                                    topPadding: topChromeHeight,
+                                    topPadding: topChromeHeight - inset,
                                   ),
                                 )
                               : ListenableBuilder(
@@ -584,6 +707,10 @@ class _SearchScreenState extends State<SearchScreen> {
       SearchViewMode.artists => ctrl.localMatches.artists.isNotEmpty,
     };
 
+    final session = ctrl.soulseek;
+    final iphone = session?.isIPhone == true;
+    final showSoulseek =
+        iphone && !ctrl.editingQuery && session!.connectedRoute != null;
     // Pending remote search: spacer for overlay card, local hits if ready,
     // then skeleton rows.
     if (ctrl.remotePending) {
@@ -614,27 +741,43 @@ class _SearchScreenState extends State<SearchScreen> {
 
     // Remote failed and there are no local matches at all: the problem
     // fills the list (one empty-state component for every cause, M3).
-    if (ctrl.remoteError != null && !ctrl.localMatches.isNotEmpty) {
+    if (!showSoulseek &&
+        ctrl.remoteError != null &&
+        !ctrl.localMatches.isNotEmpty) {
       return ListView(
         controller: _resultsScroll,
         padding: EdgeInsets.fromLTRB(
           Tokens.pagePad(context),
           topPadding + 6,
           Tokens.pagePad(context),
-          24,
+          24 + ShellInsets.bottomOf(context),
         ),
         children: [_problemState(ctrl, openAuth: openAuth, compact: false)],
       );
     }
 
     final children = <Widget>[];
-    if (ctrl.searchSummary case final done?) {
+    if (ctrl.searchSummary case final done? when ctrl.offerSearchRetry) {
+      children.add(
+        SearchEmptyState(
+          icon: Icons.info_outline_rounded,
+          message: done.line,
+          actionLabel: 'Try again',
+          onAction: () => unawaited(ctrl.search(ctrl.activeQuery)),
+          compact: true,
+          problem: !ctrl.confirmedEmpty,
+        ),
+      );
+    } else if (ctrl.searchSummary case final done?) {
       children.add(
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-          child: Text(
-            done.line,
-            style: TextStyle(color: context.tones.dim, fontSize: 12),
+          child: Semantics(
+            liveRegion: true,
+            child: Text(
+              done.line,
+              style: TextStyle(color: context.tones.dim, fontSize: 13),
+            ),
           ),
         ),
       );
@@ -687,12 +830,87 @@ class _SearchScreenState extends State<SearchScreen> {
       );
     }
 
-    // One list, no pages (5.2 P1): group top-level rows with their expanded
-    // children so each expanded album/folder/artist sits in one softly tinted
-    // surface (F4) and animates open/closed smoothly (F5) while keeping lazy
-    // building for 2,000+ results.
+    if (iphone) {
+      children.add(
+        IPhoneSoulseekTransfers(
+          session: session!,
+          library: widget.landing.library,
+          play: widget.onPlayTrack,
+        ),
+      );
+    }
+    if (showSoulseek) {
+      final viaMac = session.iphoneMode == IPhoneSoulseekMode.companion;
+      final route = viaMac
+          ? (session.publicCompanion
+                ? 'Via Mac Companion'
+                : 'Via Mac Companion · Private fixture')
+          : 'On this iPhone';
+      children.add(
+        Text(
+          'Soulseek · $route',
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+      );
+      if (!ctrl.isSoulseek) {
+        final matches = ctrl.iphoneMatches;
+        if (matches.isEmpty) {
+          children.add(
+            Text(
+              ctrl.soulseekSearching
+                  ? 'Searching Soulseek…'
+                  : 'No Soulseek matches',
+            ),
+          );
+        }
+        for (final item in matches.take(ctrl.iphoneLimit)) {
+          children.add(
+            SearchResultRow(
+              item: item,
+              depth: 0,
+              selectionMode: false,
+              selected: false,
+              expanded: false,
+              loadingChildren: false,
+              loadingMore: false,
+              playing: false,
+              previewState: 'idle',
+              onTap: () => _downloadOne(item),
+              onDownload: () => _downloadOne(item),
+              onLongPress: () => _openResultMenu(ctrl, 0, item),
+              onLoadMore: () {},
+            ),
+          );
+        }
+        if (matches.length > ctrl.iphoneLimit) {
+          children.add(
+            TextButton(
+              onPressed: ctrl.moreIPhoneMatches,
+              child: const Text('More Soulseek matches'),
+            ),
+          );
+        }
+        if (ctrl.remoteEnabled && ctrl.remoteError == null) {
+          children.add(
+            Text(
+              ctrl.sourceLabel,
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+          );
+        }
+      }
+    }
+    // One list, no pages (5.2 P1): the rows are built lazily as they
+    // scroll in, so 2,000 results cost what's on screen.
     final rows = ctrl.visibleRows(withGet: !ctrl.selectionMode);
-    final groups = <({int startIndex, SearchTreeRow root, List<(int, SearchTreeRow)> children})>[];
+    final groups =
+        <
+          ({
+            int startIndex,
+            SearchTreeRow root,
+            List<(int, SearchTreeRow)> children,
+          })
+        >[];
     for (var i = 0; i < rows.length; i++) {
       final r = rows[i];
       if (r.depth == 0 || groups.isEmpty) {
@@ -707,7 +925,9 @@ class _SearchScreenState extends State<SearchScreen> {
         transfer.id: transfer,
     };
     final job = widget.downloads?.currentJob;
-    if (rows.isEmpty) _appendEmpty(ctrl, children, hasLocal: hasLocalForMode);
+    if (!ctrl.editingQuery && rows.isEmpty) {
+      _appendEmpty(ctrl, children, hasLocal: hasLocalForMode);
+    }
 
     final hPad = Tokens.pagePad(context);
     final noMotion = MediaQuery.disableAnimationsOf(context);
@@ -715,7 +935,8 @@ class _SearchScreenState extends State<SearchScreen> {
       _seenPlaceKey = _placeKey;
       _seenRowKeys.clear();
     }
-    final animateStreamed = !noMotion && ctrl.isSoulseek && ctrl.soulseekSearching;
+    final animateStreamed =
+        !noMotion && ctrl.isSoulseek && ctrl.soulseekSearching;
     final hadSeenBefore = _seenRowKeys.isNotEmpty;
     return CustomScrollView(
       key: const ValueKey('search-results'),
@@ -756,7 +977,8 @@ class _SearchScreenState extends State<SearchScreen> {
                       tween: Tween(begin: 0, end: 1),
                       duration: const Duration(milliseconds: 180),
                       curve: Curves.easeOut,
-                      builder: (_, v, child) => Opacity(opacity: v, child: child),
+                      builder: (_, v, child) =>
+                          Opacity(opacity: v, child: child),
                       child: w,
                     )
                   : w;
@@ -855,6 +1077,15 @@ class _SearchScreenState extends State<SearchScreen> {
             },
           ),
         ),
+        // The back-to-top action floats 16 px above the measured dock.
+        // Leave its tap target plus the usual 8 px gap below the last Get.
+        SliverToBoxAdapter(
+          child: ValueListenableBuilder(
+            valueListenable: _showTop,
+            builder: (context, show, _) =>
+                SizedBox(height: show ? kMinInteractiveDimension : 0),
+          ),
+        ),
       ],
     );
   }
@@ -916,11 +1147,18 @@ class _SearchScreenState extends State<SearchScreen> {
       );
       return;
     }
-    if (ctrl.remoteError != null || ctrl.searchingLocal) return;
+    if (ctrl.remoteError != null ||
+        ctrl.searchingLocal ||
+        ctrl.soulseekSearching ||
+        (ctrl.offerSearchRetry && !ctrl.confirmedEmpty)) {
+      return;
+    }
     final q = ctrl.activeQuery;
     if (ctrl.isSoulseek && ctrl.soulseek != null) {
-      // Nobody shared anything: tips, and the wishlist keeps looking (E7).
-      final m = noAnswersMessage(q);
+      final m = noAnswersMessage(
+        q,
+        direct: ctrl.soulseek?.iphoneMode == IPhoneSoulseekMode.direct,
+      );
       out.add(
         SearchEmptyState(
           icon: Icons.travel_explore_rounded,
@@ -953,9 +1191,40 @@ class _SearchScreenState extends State<SearchScreen> {
     required VoidCallback? openAuth,
     required bool compact,
   }) {
+    // main.dart deliberately refuses direct provider connections on iOS.
+    // Re-entering credentials or retrying cannot change the route.
+    if (context.isIPhone && !ctrl.isSoulseek) {
+      final view = switch (ctrl.viewMode) {
+        SearchViewMode.artists => LibraryView.artists,
+        SearchViewMode.albums => LibraryView.albums,
+        SearchViewMode.tracks => LibraryView.tracks,
+      };
+      return SearchEmptyState(
+        icon: Icons.vpn_lock_outlined,
+        message:
+            'Search ${ctrl.sourceLabel} on a protected computer. '
+            'This iPhone can’t verify the provider VPN and DNS.',
+        actionLabel: 'Open in Library',
+        onAction: () => widget.onOpenInLibrary(view, ctrl.activeQuery),
+        compact: compact,
+      );
+    }
     final block = ctrl.remoteBlock;
     final soulseek = ctrl.soulseek;
     final (String label, VoidCallback run) = switch (block) {
+      // iPhone: a second login elsewhere, the account online on another
+      // device or no connection chosen: the session sheet, whose Start
+      // session keeps the take-over choice. A search never signs in here.
+      SoulseekBlock.kicked ||
+      SoulseekBlock.inUseElsewhere ||
+      SoulseekBlock.chooseMode
+          when ctrl.isSoulseek &&
+              soulseek != null &&
+              soulseek.isIPhone &&
+              (block != SoulseekBlock.chooseMode ||
+                  soulseek.iphoneMode == null ||
+                  soulseek.kicked) =>
+        ('Open Soulseek', () => unawaited(_openIPhoneSession(ctrl, soulseek))),
       SoulseekBlock.notifications when soulseek != null => (
         'Turn on notifications',
         () => unawaited(soulseek.platform.openNotificationSettings()),
@@ -979,14 +1248,38 @@ class _SearchScreenState extends State<SearchScreen> {
       icon: block == SoulseekBlock.noVpn
           ? Icons.vpn_lock_rounded
           : Icons.cloud_off_rounded,
-      message: block == SoulseekBlock.noVpn
+      message: ctrl.isSoulseek && ctrl.soulseekIncomplete
+          ? 'Replies were incomplete. This iPhone was busy.'
+          : block == SoulseekBlock.noVpn
           ? "This phone's VPN is off. Turn it on, then try again."
+          : ctrl.isSoulseek &&
+                soulseek?.iphoneMode == IPhoneSoulseekMode.direct &&
+                block == null
+          ? ctrl.remoteError!
           : "Couldn't search ${ctrl.sourceLabel}: ${ctrl.remoteError}",
       actionLabel: label,
       onAction: run,
       problem: true,
       compact: compact,
     );
+  }
+
+  /// The session sheet from a Search problem; a session the user opened
+  /// there runs the query on screen once.
+  Future<void> _openIPhoneSession(
+    SearchTabController ctrl,
+    SoulseekSession session,
+  ) async {
+    final query = ctrl.activeQuery;
+    await showSoulseekSheet(context, session);
+    if (!mounted ||
+        query.isEmpty ||
+        ctrl.activeQuery != query ||
+        !ctrl.isSoulseek ||
+        session.connectedRoute == null) {
+      return;
+    }
+    await ctrl.search(query);
   }
 
   Widget _buildResultRow(
@@ -1003,7 +1296,10 @@ class _SearchScreenState extends State<SearchScreen> {
         ctrl.ownsTrack(item)) {
       item = {...item, 'is_in_library': true};
     }
-    final previewable = mType == 'track' && item['previewable'] != false;
+    final previewable =
+        item['source'] != 'soulseek' &&
+        mType == 'track' &&
+        item['previewable'] != false;
     if (mType == 'get_album') {
       final album = item['album_result']! as Map<String, Object?>;
       return Padding(
@@ -1053,7 +1349,10 @@ class _SearchScreenState extends State<SearchScreen> {
       playing: mType == 'track' && ctrl.isRowPlaying(item),
       previewState: ctrl.previewStateFor(item),
       downloadProgress: progress,
-      online: !soulseek || ctrl.soulseek?.isConnected != false,
+      online:
+          !soulseek ||
+          ctrl.soulseek?.isConnected != false ||
+          ctrl.soulseekThrough != null,
       onRetry: failed && _hasAlternates(item)
           ? () => unawaited(_chooseSource(ctrl, item, retry: true))
           : null,
@@ -1065,8 +1364,11 @@ class _SearchScreenState extends State<SearchScreen> {
         } else if (mType == 'artist' || mType == 'album') {
           unawaited(ctrl.toggleNode(item));
         } else {
-          // Nothing to play (a Soulseek file): show what it is.
-          _openResultMenu(ctrl, index, item);
+          if (ctrl.soulseek?.isIPhone == true && item['source'] == 'soulseek') {
+            _downloadOne(item);
+          } else {
+            _openResultMenu(ctrl, index, item);
+          }
         }
       },
       onLongPress: () => ctrl.selectionMode
@@ -1080,8 +1382,15 @@ class _SearchScreenState extends State<SearchScreen> {
   String _getLabel(Map<String, Object?> item) {
     final household = widget.downloads?.household;
     final destination =
-        household?.name(household.targetFor('${item['source']}')) ??
-        'This phone';
+        item['source'] == 'soulseek' && _ctrl.soulseekThrough != null
+        ? _ctrl.soulseekThrough!
+        : item['source'] == 'soulseek' && _ctrl.soulseek?.isIPhone == true
+        ? 'This iPhone'
+        : household?.needsComputer('${item['source']}') == true &&
+              household!.targetFor('${item['source']}').isEmpty
+        ? 'a protected computer'
+        : household?.name(household.targetFor('${item['source']}')) ??
+              'This phone';
     if (item['source'] == 'soulseek' &&
         normalizedDefaultTier(_ctrl.sourceConfig.defaultQuality) == null) {
       final quality = readResult(item).quality;
@@ -1157,7 +1466,10 @@ class _SearchScreenState extends State<SearchScreen> {
     Map<String, Object?> item,
   ) {
     final mType = '${item['media_type'] ?? 'track'}';
-    final previewable = mType == 'track' && item['previewable'] != false;
+    final previewable =
+        item['source'] != 'soulseek' &&
+        mType == 'track' &&
+        item['previewable'] != false;
     final user = item['username'];
     unawaited(
       showSearchResultMenu(context, item, (
@@ -1189,7 +1501,8 @@ class _SearchScreenState extends State<SearchScreen> {
             ? () => ctrl.enterSelection(item)
             : null,
         user: switch ((ctrl.soulseek, item['source'], user)) {
-          (final SoulseekSession s, 'soulseek', final String name) =>
+          (final SoulseekSession s, 'soulseek', final String name)
+              when s.communityAvailable =>
             () => unawaited(showSoulseekUserSheet(context, s, name)),
           _ => null,
         },

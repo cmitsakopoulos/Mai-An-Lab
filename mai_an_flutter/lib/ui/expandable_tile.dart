@@ -16,7 +16,7 @@ class ExpandChevron extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AnimatedRotation(
     turns: expanded ? 0.25 : 0,
-    duration: Tokens.motionBase,
+    duration: context.reduceMotion ? Duration.zero : Tokens.motionBase,
     curve: Curves.decelerate,
     child: Icon(
       Icons.chevron_right_rounded,
@@ -68,52 +68,57 @@ class ExpandableTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isSearch = look == RowLook.search;
-    return ListTile(
-      contentPadding: EdgeInsets.only(
-        left: (isSearch ? (expanded ? 12.0 : 0.0) : 16.0) + indent,
-        right: isSearch ? (expanded ? 8.0 : 0.0) : 12.0,
-      ),
-      tileColor: expanded && !isSearch ? accent.withValues(alpha: tint) : null,
-      // Neutral at rest, the category colour once open: a long list stays
-      // calm and the open branch stands out.
-      leading:
-          leading ??
-          AnimatedSwitcher(
-            duration: Tokens.motionFast,
-            child: Icon(
-              icon,
-              key: ValueKey(expanded),
-              color: expanded ? accent : context.tones.dim,
+    return Semantics(
+      expanded: expanded,
+      child: ListTile(
+        contentPadding: EdgeInsets.only(
+          left: (isSearch ? (expanded ? 12.0 : 0.0) : 16.0) + indent,
+          right: isSearch ? (expanded ? 8.0 : 0.0) : 12.0,
+        ),
+        tileColor: expanded && !isSearch
+            ? accent.withValues(alpha: tint)
+            : null,
+        // Neutral at rest, the category colour once open: a long list stays
+        // calm and the open branch stands out.
+        leading:
+            leading ??
+            AnimatedSwitcher(
+              duration: Tokens.motionFast,
+              child: Icon(
+                icon,
+                key: ValueKey(expanded),
+                color: expanded ? accent : context.tones.dim,
+              ),
             ),
+        title: Text(
+          title,
+          maxLines: titleLines,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: context.tones.text,
+            fontSize: isSearch || context.isIPhone ? 16 : 14,
+            fontWeight: FontWeight.w600,
           ),
-      title: Text(
-        title,
-        maxLines: titleLines,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: context.tones.text,
-          fontSize: isSearch ? 16 : 14,
-          fontWeight: FontWeight.w600,
         ),
-      ),
-      subtitle: Text(
-        subtitle,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: context.tones.dim,
-          fontSize: isSearch ? 13 : 12,
+        subtitle: Text(
+          subtitle,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: context.tones.dim,
+            fontSize: isSearch ? 13 : 12,
+          ),
         ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ...trailing,
+            ExpandChevron(expanded: expanded, accent: accent),
+          ],
+        ),
+        onTap: onTap,
+        onLongPress: onLongPress,
       ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ...trailing,
-          ExpandChevron(expanded: expanded, accent: accent),
-        ],
-      ),
-      onTap: onTap,
-      onLongPress: onLongPress,
     );
   }
 }

@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import '../convert/transcoder.dart';
 import 'package:mai_an_core/formats.dart';
 import 'package:flutter/material.dart';
 
@@ -94,20 +97,34 @@ Future<String?> showQualitySelector(
 Future<String?> showQualitySelectorBatch(
   BuildContext context, {
   required List<Map<String, Object?>> records,
-  required DownloadQueue queue,
+  required DownloadQueue? queue,
   required void Function(String message, {IconData? icon}) onSnack,
   String? defaultQuality,
   VoidCallback? onDone,
   Future<void> Function(String tier)? submit,
   List<SearchResult>? delegatedFiles,
 }) async {
-  if (records.isEmpty) return null;
+  if (records.isEmpty || (queue == null && submit == null)) return null;
   final source = '${records.first['source'] ?? 'qobuz'}';
-  final household = queue.household;
+  // Private Direct and pinned Companion sessions never hand their account
+  // to an addressed household job. Both routes use the selected session.
+  final household = Platform.isIOS && source == 'soulseek'
+      ? null
+      : queue?.household;
   final choices =
       household?.devices.where((d) => d.sources.contains(source)).toList() ??
       [];
   var target = household?.targetFor(source) ?? '';
+  final computerOnly = household?.needsComputer(source) == true;
+  final chooseComputer = computerOnly && target.isEmpty;
+  if (chooseComputer) {
+    if (choices.isEmpty) {
+      onSnack('Connect a protected computer to download from this source.');
+      return null;
+    }
+    // Present the available computer explicitly, even with a preset tier.
+    target = choices.first.uid;
+  }
   final preset = normalizedDefaultTier(defaultQuality);
   Future<void> dispatch(String tier) async {
     if (target.isNotEmpty && household != null) {
@@ -136,25 +153,32 @@ Future<String?> showQualitySelectorBatch(
                 onPressed: () => Navigator.pop(ctx, false),
                 child: const Text('Cancel'),
               ),
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Download on this phone instead'),
-              ),
+              if (!computerOnly)
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('Download on this phone instead'),
+                ),
             ],
           ),
         );
         if (local != true) return;
       }
     }
+    if (Platform.isIOS && (source == 'qobuz' || source == 'deezer')) {
+      onSnack(
+        'This iPhone cannot verify the provider VPN and DNS. Choose a protected computer instead.',
+      );
+      return;
+    }
     if (submit != null) {
       await submit(tier);
       onDone?.call();
     } else {
-      _submitRecords(records, tier, queue, onSnack, onDone);
+      _submitRecords(records, tier, queue!, onSnack, onDone);
     }
   }
 
-  if (preset != null && choices.length <= 1) {
+  if (preset != null && choices.length <= 1 && !chooseComputer) {
     await dispatch(preset);
     return preset;
   }
@@ -301,9 +325,15 @@ Future<String?> showQualitySelectorBatch(
                     ),
                     subtitle: Text(
                       records.first['source'] == 'soulseek'
-                          ? FormatProfile.tryParseTier(
-                              opt.tier,
-                            )!.subtitleForSources(['soulseek'])
+                          ? Platform.isIOS
+                                ? TranscodeCapabilities.forPlatform()
+                                      .localConversionSubtitle(
+                                        FormatProfile.tryParseTier(opt.tier)!,
+                                        sources: const ['soulseek'],
+                                      )
+                                : FormatProfile.tryParseTier(
+                                    opt.tier,
+                                  )!.subtitleForSources(['soulseek'])
                           : opt.tier == 'hires'
                           ? hiResSub
                           : opt.subtitle,

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'dock_material.dart';
 import 'frost.dart';
 import 'tokens.dart';
 
@@ -52,6 +53,7 @@ Future<T?> showAnchoredMenu<T>(
   return Navigator.of(context).push(
     _AnchoredMenuRoute<T>(
       anchor: anchor,
+      reduceMotion: context.reduceMotion,
       theme: Theme.of(context),
       items: items,
       selected: selected,
@@ -64,6 +66,7 @@ Future<T?> showAnchoredMenu<T>(
 class _AnchoredMenuRoute<T> extends PopupRoute<T> {
   _AnchoredMenuRoute({
     required this.anchor,
+    required this.reduceMotion,
     required this.theme,
     required this.items,
     required this.selected,
@@ -72,6 +75,7 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
   });
 
   final Rect anchor;
+  final bool reduceMotion;
   final ThemeData theme;
   final List<AnchoredMenuItem<T>> items;
   final T? selected;
@@ -87,10 +91,12 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
   bool get barrierDismissible => true;
 
   @override
-  Duration get transitionDuration => Tokens.motionSlow;
+  Duration get transitionDuration =>
+      reduceMotion ? Duration.zero : Tokens.motionSlow;
 
   @override
-  Duration get reverseTransitionDuration => Tokens.motionFast;
+  Duration get reverseTransitionDuration =>
+      reduceMotion ? Duration.zero : Tokens.motionFast;
 
   @override
   Widget buildPage(
@@ -99,72 +105,105 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
     Animation<double> secondaryAnimation,
   ) {
     final size = MediaQuery.sizeOf(context);
-    const width = 260.0;
-    final alignRight = anchor.center.dx > size.width / 2;
-    final left = alignRight
-        ? math.max(8.0, anchor.right - width)
-        : math.min(anchor.left, size.width - width - 8);
-    final curved = CurvedAnimation(
-      parent: animation,
-      curve: Curves.easeOutBack,
-      reverseCurve: Tokens.curveOut,
+
+    final safe = MediaQuery.viewPaddingOf(context);
+    final keyboard = MediaQuery.viewInsetsOf(context);
+    final top = safe.top + 8;
+    final bottom = size.height - math.max(safe.bottom, keyboard.bottom) - 8;
+    final start = safe.left + 8;
+    final end = size.width - safe.right - 8;
+    final width = math.min(
+      end - start,
+      math.max(260.0, MediaQuery.textScalerOf(context).scale(14) * 260 / 14),
     );
+    final alignRight = anchor.center.dx > size.width / 2;
+    final left = (alignRight ? anchor.right - width : anchor.left).clamp(
+      start,
+      math.max(start, end - width),
+    );
+    // Grow toward the larger free area. The keyboard may still be leaving
+    // when the menu opens, and the Library has more sorts than fit at AX sizes.
+    final below = math.max(top, anchor.bottom + 6);
+    final above = math.min(bottom, anchor.top - 6);
+    final up = above - top > bottom - below;
+    final height = math.max(0.0, up ? above - top : bottom - below);
     final n = items.length;
-    final menu = Stack(
-      children: [
-        Positioned(
-          left: left,
-          top: anchor.bottom + 6,
-          width: width,
-          child: FadeTransition(
-            opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
-            child: ScaleTransition(
-              alignment: alignRight ? Alignment.topRight : Alignment.topLeft,
-              scale: Tween(begin: 0.85, end: 1.0).animate(curved),
-              child: Material(
-                color: Colors.transparent,
-                // Frosted like the app's other floating chrome.
-                child: GlassSurface(
-                  key: const ValueKey('anchored-menu-glass'),
-                  opacity: GlassScope.opacityOf(context).clamp(.82, 1.0),
-                  radius: 18,
-                  padding: const EdgeInsets.all(6),
-                  // Ink from the rows has to paint above the glass fill.
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final (i, item) in items.indexed)
-                          _StaggeredItem(
-                            animation: CurvedAnimation(
-                              parent: animation,
-                              curve: Interval(
-                                0.1 + 0.4 * i / math.max(1, n),
-                                math.min(1, 0.6 + 0.4 * i / math.max(1, n)),
-                                curve: Tokens.curveIn,
-                              ),
-                            ),
-                            child: _MenuRow(
-                              item: item,
-                              selected: item.checked ?? item.value == selected,
-                              accent: accent,
-                              onTap: () =>
-                                  Navigator.of(context).pop(item.value),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+    Widget entry(int i, AnchoredMenuItem<T> item) {
+      final row = _MenuRow(
+        item: item,
+        selected: item.checked ?? item.value == selected,
+        accent: accent,
+        onTap: () => Navigator.of(context).pop(item.value),
+      );
+      if (reduceMotion) return row;
+      return _StaggeredItem(
+        animation: animation.drive(
+          CurveTween(
+            curve: Interval(
+              0.1 + 0.4 * i / n,
+              0.6 + 0.4 * i / n,
+              curve: Tokens.curveIn,
             ),
           ),
         ),
-      ],
+        child: row,
+      );
+    }
+
+    Widget menu = GlassSurface(
+      key: const ValueKey('anchored-menu-glass'),
+      opacity: context.isIPhone
+          ? DockMaterial.opacity(
+              user: GlassScope.opacityOf(context),
+              light: theme.brightness == Brightness.light,
+              highContrast: MediaQuery.highContrastOf(context),
+              reduceTransparency: false,
+            )
+          : GlassScope.opacityOf(context).clamp(.82, 1.0),
+      radius: 18,
+      padding: const EdgeInsets.all(6),
+      child: Semantics(
+        scopesRoute: true,
+        namesRoute: true,
+        explicitChildNodes: true,
+        label: MaterialLocalizations.of(context).popupMenuLabel,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [for (final (i, item) in items.indexed) entry(i, item)],
+          ),
+        ),
+      ),
     );
-    // This popup is inserted above the tab's local theme by the Navigator.
-    return Theme(data: theme, child: menu);
+    if (!reduceMotion) {
+      menu = FadeTransition(
+        opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
+        child: ScaleTransition(
+          alignment: Alignment(alignRight ? 1 : -1, up ? 1 : -1),
+          scale: animation
+              .drive(CurveTween(curve: Curves.easeOutBack))
+              .drive(Tween(begin: .85, end: 1.0)),
+          child: menu,
+        ),
+      );
+    }
+    return Theme(
+      data: theme,
+      child: Stack(
+        children: [
+          Positioned(
+            left: left.toDouble(),
+            top: up ? null : below,
+            bottom: up ? size.height - above : null,
+            width: width,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: height),
+              child: menu,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -202,28 +241,44 @@ class _MenuRow<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final row = InkWell(
-      borderRadius: BorderRadius.circular(Tokens.radiusControl),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-        decoration: BoxDecoration(
-          color: selected ? accent.withValues(alpha: 0.12) : null,
-          borderRadius: BorderRadius.circular(Tokens.radiusControl),
-        ),
-        child: Row(
-          children: [
-            if (item.leading case final l?) ...[l, const SizedBox(width: 12)],
-            Expanded(
-              child: Opacity(
-                opacity: item.dimmed ? 0.55 : 1,
+    final tint = selected ? accent.withValues(alpha: .12) : Colors.transparent;
+    final bg = Color.alphaBlend(tint, context.tones.surface);
+    final ink = DockMaterial.legible(
+      accent,
+      bg,
+      min: 4.5,
+      ink: context.tones.text,
+    );
+    final row = Semantics(
+      button: true,
+      selected: item.checked == null ? selected : null,
+      checked: item.checked,
+      inMutuallyExclusiveGroup: item.checked == null,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(Tokens.radiusControl),
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          decoration: BoxDecoration(
+            color: tint,
+            borderRadius: BorderRadius.circular(Tokens.radiusControl),
+          ),
+          child: Row(
+            children: [
+              if (item.leading case final l?) ...[l, const SizedBox(width: 12)],
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       item.label,
                       style: TextStyle(
-                        color: selected ? accent : context.tones.text,
+                        color: selected
+                            ? ink
+                            : item.dimmed
+                            ? context.tones.dimOnTint
+                            : context.tones.text,
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
                       ),
@@ -232,26 +287,26 @@ class _MenuRow<T> extends StatelessWidget {
                       const SizedBox(height: 2),
                       Text(
                         s,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: selected
-                              ? context.tones.dimOnTint
-                              : context.tones.dim,
-                          fontSize: 11,
+                          color: DockMaterial.legible(
+                            context.tones.dimOnTint,
+                            bg,
+                            min: 4.5,
+                            ink: context.tones.text,
+                          ),
+                          fontSize: 12,
                         ),
                       ),
                     ],
                   ],
                 ),
               ),
-            ),
-            AnimatedOpacity(
-              opacity: selected ? 1 : 0,
-              duration: Tokens.motionFast,
-              child: Icon(Icons.check_rounded, color: accent, size: 18),
-            ),
-          ],
+              if (selected)
+                Icon(Icons.check_rounded, color: ink, size: 18)
+              else
+                const SizedBox(width: 18),
+            ],
+          ),
         ),
       ),
     );

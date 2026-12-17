@@ -480,6 +480,13 @@ class CompanionSyncManager extends ChangeNotifier {
   /// link stays up in the background only then, or while [isReachable].
   bool Function()? isPlaying;
 
+  /// A handed-over queue plays on the computer while this phone is its remote.
+  bool Function()? isControllingComputer;
+
+  /// The computer is copying songs only this phone holds for its queue
+  /// (MacCopyHold): the link stays in the background until they are there.
+  bool Function()? isMacCopying;
+
   /// Whether the user chose Stay reachable (plan step A4: the Quick
   /// Settings tile): the link stays up in the background, as when playing,
   /// and never idles out.
@@ -1328,7 +1335,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// The player started or stopped: in the background that decides whether
   /// the live link stays. Playback wakes a sync that went idle.
   void playbackChanged() {
-    if (_enabled && isAsleep && _playing) {
+    if (_enabled && isAsleep && (_playing || _controllingComputer)) {
       unawaited(start());
       return;
     }
@@ -1338,11 +1345,18 @@ class CompanionSyncManager extends ChangeNotifier {
 
   bool get _playing => isPlaying?.call() ?? false;
 
+  bool get _controllingComputer => isControllingComputer?.call() ?? false;
+
   bool get _reachable => isReachable?.call() ?? false;
 
   /// Playing, reachable or transferring: a foreground service keeps the
   /// process, and the link is kept in the background.
-  bool get _keepUp => _playing || _reachable || _transferring;
+  bool get _keepUp =>
+      _playing ||
+      _controllingComputer ||
+      _reachable ||
+      _transferring ||
+      (isMacCopying?.call() ?? false);
 
   /// In the foreground, playing, or reachable: the Mac is looked for and
   /// kept, not just polled.
@@ -1402,7 +1416,11 @@ class CompanionSyncManager extends ChangeNotifier {
   void handleAppResume() {
     _lookAfresh();
     if (updater case final u?) unawaited(u.resumed());
-    if (!_enabled || isAsleep) return;
+    if (!_enabled) return;
+    if (isAsleep) {
+      if (_controllingComputer) unawaited(start());
+      return;
+    }
     if (_idleExpired()) {
       unawaited(_maybeSleep());
       return;
@@ -1414,7 +1432,7 @@ class CompanionSyncManager extends ChangeNotifier {
         );
       }
       _syncLive();
-      unawaited(_heartbeatOnce());
+      unawaited(_heartbeatOnce(recheckOnMiss: _controllingComputer));
     } else {
       _startListener();
       unawaited(probeOnce());
@@ -2048,7 +2066,10 @@ class CompanionSyncManager extends ChangeNotifier {
 
   // ── heartbeat and transfers ────────────────────────────────────────────────
 
-  Future<void> _heartbeatOnce({bool background = false}) async {
+  Future<void> _heartbeatOnce({
+    bool background = false,
+    bool recheckOnMiss = false,
+  }) async {
     final c = client;
     if (!isConnected || c == null) return;
     final Map<String, Object?> info;
@@ -2058,6 +2079,7 @@ class CompanionSyncManager extends ChangeNotifier {
       info = await c.ping(timeout: const Duration(seconds: 3));
       c.rttMs = (_clock.elapsed - t0).inMilliseconds;
     } catch (e) {
+      if (!identical(client, c)) return;
       _misses++;
       _journal('keepalive.miss', {
         'n': _misses,
@@ -2067,9 +2089,18 @@ class CompanionSyncManager extends ChangeNotifier {
       });
       if (_misses >= (isLive ? _missesBeforeDropLive : _missesBeforeDrop)) {
         _setDisconnected('The computer stopped responding');
+        if (recheckOnMiss && _attending) unawaited(probeOnce());
+      } else if (recheckOnMiss && !host.inBackground) {
+        await _checkNow(
+          'remote player resumed',
+          timeout: viaRemote(c)
+              ? _tunnelPingTimeout
+              : const Duration(seconds: 2),
+        );
       }
       return;
     }
+    if (!identical(client, c)) return;
     _misses = 0;
     _notePing(info);
     if (info['authorized'] != true) {
@@ -2812,6 +2843,7 @@ class CompanionSyncManager extends ChangeNotifier {
       'sync',
       'Sending to $mac',
       onCancel: cancelSend,
+      asksPermission: true,
     );
     var sent = 0, dup = 0, failed = 0, netFailures = 0;
     final conversionNotes = <String>{};

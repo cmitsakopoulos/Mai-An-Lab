@@ -1,5 +1,6 @@
 // BeaconListener's datagram handling (discovery.py `_listen_loop`), fed by a
 // local UDP socket: what it accepts, ignores and re-reports.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -87,4 +88,61 @@ void main() {
       });
     },
   );
+
+  group('iPhone: Macs found by Bonjour', () {
+    test('are reported like beacons, then again while still seen, and '
+        'forgotten once lost', () async {
+      final found = <Map<String, Object?>>[];
+      final events = StreamController<Map<String, Object?>>();
+      var browsing = 0;
+      final l = BeaconListener(
+        port: 0,
+        targets: const [],
+        holdMulticastLock: false,
+        onDeviceFound: found.add,
+        bonjour: () {
+          browsing++;
+          return events.stream;
+        },
+      );
+      await l.start();
+      expect(browsing, 1);
+      events.add({
+        'event': 'found',
+        'bonjour': 'Studio Mac',
+        'service': beaconMagic,
+        'type': 'beacon',
+        'name': 'Studio Mac',
+        'ip': '192.168.1.60',
+        'port': 8945,
+        'role': 'companion',
+      });
+      // No usable address or port: ignored.
+      events.add({'event': 'found', 'bonjour': 'x', 'ip': '', 'port': 1});
+      events.add({'event': 'found', 'bonjour': 'y', 'ip': '1.2.3.4'});
+      await Future<void>.delayed(Duration.zero);
+      expect(found, [
+        {
+          'bonjour': 'Studio Mac',
+          'service': beaconMagic,
+          'type': 'beacon',
+          'name': 'Studio Mac',
+          'ip': '192.168.1.60',
+          'port': 8945,
+          'role': 'companion',
+        },
+      ]);
+      expect(l.discovered.keys, ['192.168.1.60:8945']);
+
+      events.add({'event': 'lost', 'bonjour': 'Studio Mac'});
+      await Future<void>.delayed(Duration.zero);
+      l.stop();
+      expect(events.hasListener, isFalse, reason: 'browsing stops with it');
+      await events.close();
+    });
+
+    test('off unless asked (Android hears the beacon)', () {
+      expect(BeaconListener().bonjour, isNull);
+    });
+  });
 }

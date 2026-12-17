@@ -1,4 +1,8 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import '../player/ui/artwork.dart';
+import '../ui/dock_material.dart';
+import '../soulseek/soulseek_models.dart' show TransferState;
 import 'package:mai_an_core/download_jobs.dart' as remote;
 
 import '../search/search_messages.dart';
@@ -19,6 +23,93 @@ import 'download_queue.dart';
 
 double? _fraction(double pct) => pct >= 0 ? pct / 100 : null;
 
+/// One summary for the dock and Downloads. Keep
+/// failed and stopped jobs distinct from successful saves. In particular
+/// an interrupted catalogue job is stored as failed with a recovery receipt.
+class DownloadSummary {
+  int queued = 0,
+      downloading = 0,
+      paused = 0,
+      failed = 0,
+      saved = 0,
+      stopped = 0;
+
+  // Queued work keeps the shortcut lit, but has no transfer progress yet.
+  int get active => queued + downloading;
+
+  DownloadSummary.of(DownloadQueue queue) {
+    for (final job in queue.jobs) {
+      switch (job.state) {
+        case JobState.queued:
+          queued++;
+        case JobState.downloading:
+          downloading++;
+        case JobState.done:
+          saved++;
+        case JobState.cancelled:
+          stopped++;
+        case JobState.failed:
+          if (job.status == 'Paused' || job.status == 'Unfinished') {
+            paused++;
+          } else {
+            failed++;
+          }
+      }
+    }
+    for (final t in queue.soulseek?.transfers ?? const []) {
+      switch (t.state) {
+        case TransferState.paused:
+          paused++;
+        case TransferState.failed:
+          failed++;
+        case TransferState.cancelled:
+          stopped++;
+        case TransferState.completed:
+          saved++;
+        case TransferState.requested || TransferState.queuedRemotely:
+          queued++;
+        case TransferState.transferring:
+          downloading++;
+      }
+    }
+    for (final j in queue.household?.jobs ?? const <remote.DownloadJob>[]) {
+      switch (j.phase) {
+        case remote.DownloadJobPhase.pausedInUse:
+          paused++;
+        case remote.DownloadJobPhase.failed:
+          failed++;
+        case remote.DownloadJobPhase.cancelled:
+          stopped++;
+        case remote.DownloadJobPhase.done:
+          saved++;
+        case remote.DownloadJobPhase.queued ||
+            remote.DownloadJobPhase.waitingForHandover:
+          queued++;
+        case remote.DownloadJobPhase.transferring:
+          downloading++;
+      }
+    }
+  }
+
+  bool get needsAttention => failed + paused > 0;
+
+  String get activeLabel => [
+    if (downloading > 0) '$downloading downloading',
+    if (queued > 0) '$queued queued',
+  ].join(' · ');
+
+  String get label {
+    final parts = [
+      if (active > 0) activeLabel,
+      if (paused > 0) '$paused paused',
+      if (failed > 0) '$failed failed',
+      if (saved > 0) '$saved finished',
+      if (stopped > 0) '$stopped stopped',
+    ];
+    return parts.isEmpty ? 'Nothing queued' : parts.join(' · ');
+  }
+}
+
 class DownloadJobRow extends StatelessWidget {
   const DownloadJobRow({
     super.key,
@@ -33,6 +124,7 @@ class DownloadJobRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (context.isIPhone) return _iPhoneRow(context);
     final cyan = Theme.of(context).colorScheme.primary;
     final tones = context.tones;
     final state = job.state;
@@ -170,6 +262,169 @@ class DownloadJobRow extends StatelessWidget {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _iPhoneRow(BuildContext context) {
+    final cyan = Theme.of(context).colorScheme.primary;
+    final state = job.state;
+    final (icon, statusColor) = _stateVisual(context, state, cyan);
+    final tint = DockMaterial.legible(
+      statusColor,
+      context.tones.surface2,
+      min: 4.5,
+      ink: context.tones.text,
+    );
+    final downloading = state == JobState.downloading;
+    final accent = context.source(job.source);
+    final thumb = Container(
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(
+        color: context.tones.surface2,
+        borderRadius: BorderRadius.circular(Tokens.radiusThumb),
+        border: Border.all(color: context.tones.edge),
+      ),
+      clipBehavior: Clip.antiAlias,
+      // Mac transfers carry no artwork URL; remote art comes with the
+      // sources (phase 6).
+      child:
+          job.image.startsWith('http') &&
+              !(Platform.isIOS && Artwork.needsProviderRoute(job.image))
+          ? Image.network(
+              job.image,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => Icon(icon, color: tint, size: 22),
+            )
+          : Icon(icon, color: tint, size: 22),
+    );
+    Widget badge(String text, Color color, double alpha) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: alpha),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: DockMaterial.legible(
+            color,
+            Color.alphaBlend(
+              color.withValues(alpha: alpha),
+              context.tones.surface2,
+            ),
+            min: 4.5,
+            ink: context.tones.text,
+          ),
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+    // The same line as the notification and the Companion page (M4).
+    final statusLine =
+        state == JobState.failed &&
+            (job.status == 'Paused' || job.status == 'Unfinished')
+        ? [job.status, if (job.detail.isNotEmpty) job.detail].join(' · ')
+        : jobMessage(job).line;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      decoration: BoxDecoration(
+        color: downloading
+            ? tint.withValues(alpha: 0.10)
+            : context.tones.surface2,
+        borderRadius: BorderRadius.circular(Tokens.radiusCard),
+        border: Border.all(
+          color: downloading
+              ? context.tones.tintEdge(tint)
+              : context.tones.edge,
+        ),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              thumb,
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      job.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: context.tones.text,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    if (job.artist.isNotEmpty)
+                      Text(
+                        job.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: context.tones.dimOnTint,
+                          fontSize: 13,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (state == JobState.failed || state == JobState.cancelled)
+                IconButton(
+                  icon: const Icon(Icons.refresh_rounded),
+                  color: cyan,
+                  iconSize: 18,
+                  tooltip: 'Retry',
+                  onPressed: () => queue.retry(job.id),
+                ),
+              IconButton(
+                icon: const Icon(Icons.close_rounded),
+                color: context.tones.dimOnTint,
+                iconSize: 18,
+                tooltip: state.terminal ? 'Dismiss' : 'Cancel',
+                onPressed: () => queue.remove(job.id),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                badge(job.source.toUpperCase(), accent, .15),
+                if (job.qualityLabel.isNotEmpty && state != JobState.done)
+                  badge(job.qualityLabel, context.tones.dimOnTint, .10),
+                Text(
+                  statusLine,
+                  style: TextStyle(
+                    color: tint,
+                    fontSize: 13,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (downloading) const SizedBox(height: 6),
+          if (downloading)
+            LinearProgressIndicator(
+              value: _fraction(job.percent),
+              color: tint,
+              backgroundColor: context.tones.surface2,
+              minHeight: 3,
+            )
+          else
+            const SizedBox(height: 3),
         ],
       ),
     );

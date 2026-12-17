@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
@@ -123,7 +124,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
   }
 
   /// Run a write of ours; reload once it (and any other) is done.
-  Future<void> _write(Future<String?> Function() body) async {
+  Future<String?> _write(Future<String?> Function() body) async {
     _writing++;
     String? err;
     try {
@@ -131,7 +132,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     } finally {
       _writing--;
     }
-    if (!mounted) return;
+    if (!mounted) return err;
     if (err != null) {
       PlaylistActions.sayer(context)(err);
       _reloadAfter = true;
@@ -142,6 +143,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     } else if (_writing == 0) {
       _seenRevision = browse.playlistRevision;
     }
+    return err;
   }
 
   List<String> get _order => [for (final t in _tracks) t.path];
@@ -172,16 +174,25 @@ class _PlaylistPageState extends State<PlaylistPage> {
       _selected.removeAll(gone);
     });
     actions.haptics?.trigger('light');
+    final controller = browse;
+    final id = widget.playlistId;
     unawaited(
-      _write(
-        () => browse.removeManyFromPlaylist(widget.playlistId, paths),
-      ).then((_) {
+      _write(() => controller.removeManyFromPlaylist(id, paths)).then((
+        error,
+      ) async {
+        if (error != null) return;
+        final target = await controller.playlistUndo?.remember(
+          id,
+          paths,
+          before,
+        );
         notify(
           'Playlists',
           what ?? 'Removed ${paths.length} songs.',
-          undo: () => _write(
-            () => browse.restoreToPlaylist(widget.playlistId, paths, before),
-          ).then((_) => mounted ? _load() : null),
+          action: target == null ? null : ('Undo', target),
+          undo: target != null
+              ? null
+              : () => controller.restoreToPlaylist(id, paths, before),
         );
       }),
     );
@@ -372,6 +383,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                             t,
                             download: () => _downloadGrey([t]),
                             select: null,
+                            playsOn: actions.player.value?.computer?.on,
                             play: _streamAction(t),
                             playNext: _streamAction(t, next: true),
                           ),
@@ -421,7 +433,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
 
   /// Play or Play next on a grey song: it streams (5.0 D2.5).
   VoidCallback? _streamAction(Track t, {bool next = false}) {
-    if (actions.sync?.streamer == null || t.songUid == null) return null;
+    if (t.songUid == null) return null;
+    final onMac = actions.player.value?.computer?.active == true;
+    if ((next || !onMac) && actions.sync?.streamer == null) return null;
     return () => streamGrey(
       actions.sync,
       actions.player.value,
@@ -437,7 +451,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (_selecting) {
       return SizedBox(
         key: key,
-        height: TrackRow.height,
+        height: TrackRow.heightOf(context),
         child: TrackRow(
           track: t,
           playing: t.path == playing,
@@ -477,7 +491,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       ),
     );
     if (!_editable) {
-      return SizedBox(key: key, height: TrackRow.height, child: row);
+      return SizedBox(key: key, height: TrackRow.heightOf(context), child: row);
     }
     final danger = context.status(const Color(0xFFFF4444));
     return Dismissible(
@@ -492,7 +506,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       onDismissed: (_) => _remove([t.path], what: 'Removed “${t.title}”.'),
       child: ReorderableDelayedDragStartListener(
         index: i,
-        child: SizedBox(height: TrackRow.height, child: row),
+        child: SizedBox(height: TrackRow.heightOf(context), child: row),
       ),
     );
   }
@@ -699,7 +713,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
                   'export',
                   Icons.ios_share_rounded,
                   'Export as M3U',
-                  sub: 'Saved to Downloads',
+                  sub: Platform.isIOS
+                      ? 'Saved to Files → Playlists, then shared'
+                      : 'Saved to Downloads',
                   on: _tracks.isNotEmpty,
                 ),
                 item(
@@ -1185,7 +1201,7 @@ class _GreySection extends StatelessWidget {
             ),
           for (final t in songs)
             SizedBox(
-              height: TrackRow.height,
+              height: TrackRow.heightOf(context),
               child: TrackRow(track: t, onTap: () => onSong(t)),
             ),
         ],

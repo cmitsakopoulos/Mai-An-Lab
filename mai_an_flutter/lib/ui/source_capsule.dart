@@ -5,10 +5,12 @@ import 'package:flutter/services.dart';
 import 'package:mai_an_core/download_jobs.dart' as remote;
 
 import '../downloads/download_queue.dart';
+import '../downloads/download_dock.dart' show DownloadSummary;
 import '../search/search_controller.dart';
 import '../soulseek/soulseek_models.dart';
 import '../soulseek/soulseek_session.dart';
-import '../soulseek/soulseek_ui.dart' show showSoulseekSheet, soulseekShortStatus;
+import '../soulseek/soulseek_ui.dart'
+    show showSoulseekSheet, soulseekShortStatus;
 import 'frost.dart';
 import 'tokens.dart';
 
@@ -51,6 +53,7 @@ enum _RightMode { hidden, active, done, failed }
 
 class _SourceCapsuleState extends State<SourceCapsule> {
   int _prevActive = 0;
+  int _prevSaved = 0;
   int _seenFailures = 0;
   bool _justDone = false;
   Timer? _doneTimer;
@@ -61,6 +64,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
   void initState() {
     super.initState();
     _prevActive = widget.downloads?.visibleActiveCount ?? 0;
+    _prevSaved = _summary?.saved ?? 0;
     _seenFailures = _currentFailures();
     widget.downloads?.addListener(_onDownloadsChanged);
     widget.downloads?.household?.addListener(_onDownloadsChanged);
@@ -76,6 +80,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
       widget.downloads?.addListener(_onDownloadsChanged);
       widget.downloads?.household?.addListener(_onDownloadsChanged);
       _prevActive = widget.downloads?.visibleActiveCount ?? 0;
+      _prevSaved = _summary?.saved ?? 0;
       _seenFailures = _currentFailures();
     }
   }
@@ -86,6 +91,11 @@ class _SourceCapsuleState extends State<SourceCapsule> {
     widget.downloads?.removeListener(_onDownloadsChanged);
     widget.downloads?.household?.removeListener(_onDownloadsChanged);
     super.dispose();
+  }
+
+  DownloadSummary? get _summary {
+    final queue = widget.downloads;
+    return queue == null ? null : DownloadSummary.of(queue);
   }
 
   int _currentFailures() {
@@ -108,7 +118,12 @@ class _SourceCapsuleState extends State<SourceCapsule> {
   void _onDownloadsChanged() {
     final active = widget.downloads?.visibleActiveCount ?? 0;
     final failures = _currentFailures();
-    if (_prevActive > 0 && active == 0 && failures <= _seenFailures) {
+    final saved = _summary?.saved ?? 0;
+    // Stopping or pausing the last item must not announce a successful save.
+    if (_prevActive > 0 &&
+        active == 0 &&
+        failures <= _seenFailures &&
+        (!context.isIPhone || saved > _prevSaved)) {
       _doneTimer?.cancel();
       if (mounted) {
         setState(() => _justDone = true);
@@ -122,6 +137,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
       if (mounted) setState(() => _justDone = false);
     }
     _prevActive = active;
+    _prevSaved = saved;
   }
 
   double? _overallProgress(DownloadQueue q) {
@@ -185,7 +201,8 @@ class _SourceCapsuleState extends State<SourceCapsule> {
         final q = widget.downloads;
         final s = widget.soulseek;
         final search = widget.search;
-        final active = q?.visibleActiveCount ?? 0;
+        final summary = context.isIPhone ? _summary : null;
+        final active = summary?.active ?? q?.visibleActiveCount ?? 0;
         final failures = _currentFailures();
         final unseenFailed = failures > _seenFailures
             ? failures - _seenFailures
@@ -207,6 +224,8 @@ class _SourceCapsuleState extends State<SourceCapsule> {
         // §3.4e: Active downloads or a Soulseek session → every tab;
         // idle + Soulseek offline → only on Search tab with a remote source.
         final showCapsule =
+            (summary != null &&
+                (widget.onSearchTab || summary.needsAttention)) ||
             soulseekUp ||
             rightMode != _RightMode.hidden ||
             (widget.onSearchTab && (search?.remoteEnabled ?? false));
@@ -221,7 +240,9 @@ class _SourceCapsuleState extends State<SourceCapsule> {
           final ended = isSlsk && s != null && s.phase == SoulseekPhase.offline;
           final dotColor = ended ? context.tones.dim : context.source(src);
           final leftTitle = isSlsk ? 'Soulseek' : sourceDisplayName(src);
-          final leftStatus = isSlsk && s != null
+          final leftStatus = context.isIPhone && ended && !s.endedUnseen
+              ? 'Offline'
+              : isSlsk && s != null
               ? soulseekShortStatus(s)
               : (search?.sourceStatus(src).text ?? 'Ready');
           final unread = isSlsk && !ended ? (s?.chat.badgeCount ?? 0) : 0;
@@ -255,6 +276,117 @@ class _SourceCapsuleState extends State<SourceCapsule> {
             }
           }
 
+          if (summary != null) {
+            // Keep the page reachable even with an idle or paused queue.
+            // Each half has one hit target and a complete VoiceOver label.
+            final status = active > 0
+                ? [
+                    if (companionHost != null) 'On $companionHost',
+                    summary.activeLabel,
+                    if (_overallProgress(q!) case final fraction?)
+                      '${(fraction * 100).round()}%',
+                  ].join(' · ')
+                : summary.needsAttention
+                ? summary.label
+                : _justDone
+                ? 'Done'
+                : 'Downloads';
+            final source = [
+              leftTitle,
+              leftStatus,
+              if (unread > 0) '$unread new',
+            ].join(' · ');
+            Widget half(
+              String label,
+              String value,
+              IconData icon,
+              Color color,
+              String text,
+              VoidCallback tap,
+            ) => Expanded(
+              child: Semantics(
+                label: label,
+                value: value,
+                button: true,
+                onTap: tap,
+                excludeSemantics: true,
+                child: InkWell(
+                  onTap: tap,
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(icon, color: color, size: 17),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            text,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: context.tones.text,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+            return Padding(
+              key: const ValueKey('source-capsule-visible'),
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              child: GlassSurface(
+                radius: 24,
+                grouped: widget.grouped,
+                borderColor: borderColor,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Row(
+                    children: [
+                      half(
+                        leftTitle,
+                        leftStatus + (unread > 0 ? ', $unread new' : ''),
+                        unread > 0
+                            ? Icons.mark_chat_unread_rounded
+                            : Icons.circle,
+                        dotColor,
+                        source,
+                        tapLeft,
+                      ),
+                      Container(
+                        width: 1,
+                        height: 24,
+                        color: context.tones.edge,
+                      ),
+                      half(
+                        'Downloads',
+                        summary.label,
+                        summary.needsAttention
+                            ? Icons.error_outline_rounded
+                            : _justDone
+                            ? Icons.check_rounded
+                            : Icons.arrow_circle_down_rounded,
+                        summary.needsAttention
+                            ? context.warning
+                            : context.tones.text,
+                        status,
+                        openDownloads,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
           return Padding(
             key: const ValueKey('source-capsule-visible'),
             padding: const EdgeInsets.only(bottom: 6, left: 12, right: 12),
@@ -396,10 +528,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
                               animation: anim,
                               builder: (_, c) => Transform.translate(
                                 offset: Offset(-6.0 * (1.0 - anim.value), 0),
-                                child: FadeTransition(
-                                  opacity: anim,
-                                  child: c,
-                                ),
+                                child: FadeTransition(opacity: anim, child: c),
                               ),
                               child: child,
                             ),
@@ -449,9 +578,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
             ),
             child: showCapsule
                 ? capsuleBody()
-                : const SizedBox.shrink(
-                    key: ValueKey('source-capsule-hidden'),
-                  ),
+                : const SizedBox.shrink(key: ValueKey('source-capsule-hidden')),
           ),
         );
       },

@@ -1,0 +1,14 @@
+Mai-An Direct for iPhone, based on Soulseek.NET 10.0.2 by JP Dillingham.
+
+This is a modified version of Soulseek.NET.  It is not maintained by,
+endorsed by, or affiliated with the Soulseek.NET project or its author(s).
+
+The iPhone version replaces runtime-bound task completion with typed delegates
+for ahead-of-time compilation, reports port zero in outbound-only sessions,
+preserves the character encoding of filenames offered by peers, and reports
+peer socket use to protect transfers and reclaim stale search connections.
+It also counts protocol stages without including message content.
+See protocol/typed-waiter.patch, protocol/filename-encoding.patch,
+protocol/peer-activity.patch, protocol/search-stages.patch, the shared
+passive.patch, and build.sh.
+The unmodified upstream license, section 7 terms and notices accompany the engine.

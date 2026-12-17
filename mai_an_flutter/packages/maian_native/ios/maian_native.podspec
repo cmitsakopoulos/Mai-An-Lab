@@ -9,6 +9,6 @@ Pod::Spec.new do |s|
   s.source_files = 'Classes/*.swift'
   s.platform = :ios, '17.0'
   s.dependency 'Flutter'
-  s.framework = 'AudioToolbox'
+  s.frameworks = 'AudioToolbox', 'AVFoundation', 'CoreMedia'
   s.swift_version = '5.0'
 end

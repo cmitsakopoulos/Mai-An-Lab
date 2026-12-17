@@ -33,9 +33,12 @@ class ProgressBanner extends StatelessWidget {
     final accent = Theme.of(context).colorScheme.primary;
     final line = Text(
       status,
-      maxLines: 1,
+      maxLines: context.isIPhone ? 2 : 1,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(color: context.tones.dim, fontSize: 11),
+      style: TextStyle(
+        color: context.tones.dim,
+        fontSize: context.isIPhone ? 13 : 11,
+      ),
     );
     return Container(
       margin: overlay
@@ -43,7 +46,11 @@ class ProgressBanner extends StatelessWidget {
           : const EdgeInsets.fromLTRB(16, 0, 16, 8),
       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
       decoration: BoxDecoration(
-        color: overlay ? context.tones.surface.withValues(alpha: 0.95) : null,
+        color: context.isIPhone
+            ? context.tones.surface
+            : overlay
+            ? context.tones.surface.withValues(alpha: 0.95)
+            : null,
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
         border: Border.all(color: context.tones.tintEdge(accent)),
         boxShadow: overlay

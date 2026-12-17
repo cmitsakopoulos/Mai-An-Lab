@@ -7,6 +7,8 @@ import '../search/search_messages.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'soulseek_chat_ui.dart';
+import 'iphone_soulseek_account_dialog.dart';
+import 'soulseek_legal.dart';
 import 'soulseek_models.dart';
 import 'soulseek_results.dart';
 import 'soulseek_session.dart';
@@ -43,6 +45,275 @@ Future<void> showSoulseekSheet(
   ),
 );
 
+/// The single recovery action for a paused album, also while offline: it
+/// starts the session (verifying the VPN) and resumes the pending tracks.
+class ResumeDirectDownloads extends StatefulWidget {
+  const ResumeDirectDownloads({super.key, required this.session});
+  final SoulseekSession session;
+  @override
+  State<ResumeDirectDownloads> createState() => _ResumeDirectDownloadsState();
+}
+
+class _ResumeDirectDownloadsState extends State<ResumeDirectDownloads> {
+  bool _busy = false;
+
+  Future<void> _perform(Future<void> Function() command) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await command();
+    } catch (e) {
+      if (mounted) notifyText('Soulseek', '$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = widget.session;
+    if (session.iphoneMode != IPhoneSoulseekMode.direct) {
+      return const SizedBox.shrink();
+    }
+    final queue = session.directQueue;
+    final running = queue?.running == true;
+    final count = queue?.remaining ?? session.pausedCount;
+    if (count == 0 || (!running && queue != null && !queue.paused)) {
+      return const SizedBox.shrink();
+    }
+    final album = (queue?.items.length ?? count) > 1;
+    // A cover image or booklet is part of the confirmed folder but not a
+    // track: say so instead of counting it as one.
+    final tracks = queue?.remainingTracks ?? count;
+    final others = count - tracks;
+    final what =
+        '$tracks track${tracks == 1 ? '' : 's'}'
+        '${others == 0 ? '' : ', $others other file${others == 1 ? '' : 's'}'}';
+    final action = running ? 'Pause' : 'Resume';
+    final label = album ? 'album' : 'download';
+    final canAct = !_busy && session.phase != SoulseekPhase.connecting;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (queue?.message case final String message when !running)
+          Text(message, style: const TextStyle(fontSize: 12)),
+        if (running &&
+            session.directSessionPolicy == DirectLeavePolicy.continueOverVpn &&
+            session.directExecutionGranted == false)
+          const Text(
+            'Keep Mai An open. iOS has not granted extra time.',
+            style: TextStyle(fontSize: 12),
+          ),
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            TextButton.icon(
+              icon: Icon(running ? Icons.pause : Icons.play_arrow),
+              label: Text(
+                !running && album ? 'Resume album ($what)' : '$action $label',
+              ),
+              onPressed: canAct
+                  ? () => _perform(
+                      running
+                          ? session.pauseDirectQueue
+                          : session.resumeDirectQueue,
+                    )
+                  : null,
+            ),
+            if (running && album)
+              Text('$what left', style: const TextStyle(fontSize: 12)),
+            if (session.connectedRoute != null && album)
+              TextButton(
+                onPressed: !canAct
+                    ? null
+                    : () async {
+                        final yes = await showDialog<bool>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            title: const Text('Cancel remaining downloads?'),
+                            content: const Text(
+                              'Completed files will stay on this iPhone.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context),
+                                child: const Text('Keep'),
+                              ),
+                              TextButton(
+                                onPressed: () => Navigator.pop(context, true),
+                                child: const Text('Cancel album'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (mounted && yes == true) {
+                          await _perform(session.cancelDirectQueue);
+                        }
+                      },
+                child: const Text('Cancel album'),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _DirectOptions extends StatefulWidget {
+  const _DirectOptions(this.session);
+  final SoulseekSession session;
+  @override
+  State<_DirectOptions> createState() => _DirectOptionsState();
+}
+
+class _DirectOptionsState extends State<_DirectOptions> {
+  bool _checking = false;
+
+  Future<void> _check() async {
+    setState(() => _checking = true);
+    try {
+      final report = await widget.session.checkDirectVpnRoute();
+      if (!mounted) return;
+      final proof = report.evidence;
+      notifyText(
+        'VPN route',
+        report.verified && proof != null
+            ? 'Verified via ${proof.interface} at ${TimeOfDay.fromDateTime(proof.verifiedAt.toLocal()).format(context)}. DNS uses the same tunnel.'
+            : report.reason ??
+                  'Route unverified. Direct connections are blocked.',
+      );
+    } catch (_) {
+      if (mounted) notifyText('VPN route', 'Unable to verify the VPN route.');
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = widget.session;
+    final keep = session.directLeavePolicy == DirectLeavePolicy.continueOverVpn;
+    final next =
+        session.directSessionPolicy != null &&
+        session.directSessionPolicy != session.directLeavePolicy;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Continue downloads when I leave'),
+          subtitle: Text(
+            [
+              keep
+                  ? 'One track at a time while iOS allows. Pauses if the VPN changes or iOS stops the task.'
+                  : 'Saves partial files and disconnects when you leave.',
+              if (next) 'This change applies to your next session.',
+            ].join(' '),
+          ),
+          value: keep,
+          onChanged: (v) {
+            try {
+              session.setDirectLeavePolicy(
+                v
+                    ? DirectLeavePolicy.continueOverVpn
+                    : DirectLeavePolicy.disconnect,
+              );
+            } catch (_) {
+              notifyText('Soulseek', 'Could not save the setting.');
+            }
+          },
+        ),
+        TextButton.icon(
+          icon: const Icon(Icons.vpn_lock_outlined),
+          onPressed: _checking ? null : _check,
+          label: Text(_checking ? 'Checking VPN…' : 'Check VPN route'),
+        ),
+      ],
+    );
+  }
+}
+
+class IPhoneSoulseekChoices extends StatelessWidget {
+  const IPhoneSoulseekChoices({
+    super.key,
+    required this.session,
+    this.showLeaveOptions = true,
+  });
+  final bool showLeaveOptions;
+  final SoulseekSession session;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: session.listenable,
+    builder: (context, _) => Material(
+      type: MaterialType.transparency,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (session.isConnected || session.phase == SoulseekPhase.connecting)
+            const Text('Changing modes ends the current session.'),
+          for (final m in IPhoneSoulseekMode.values)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              enabled: session.canChooseMode && session.supportsMode(m),
+              leading: Icon(
+                session.iphoneMode == m
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+              ),
+              title: Text(
+                m == IPhoneSoulseekMode.direct
+                    ? 'On this iPhone'
+                    : 'Via Mac Companion',
+              ),
+              subtitle: Text(
+                m == IPhoneSoulseekMode.direct
+                    ? 'Requires a verified VPN route and protected DNS. Peers may see the public IP address of your VPN.'
+                    : 'Uses your paired Mac and its VPN. Your Mac must be reachable.',
+              ),
+              onTap: () => unawaited(session.chooseIPhoneMode(m)),
+            ),
+          if (showLeaveOptions &&
+              session.iphoneMode == IPhoneSoulseekMode.direct)
+            _DirectOptions(session),
+          if (session.iphoneMode == IPhoneSoulseekMode.direct &&
+              session.iphoneAccount != null)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.key),
+              title: const Text('Soulseek account'),
+              subtitle: const Text('Saved in the Keychain on this iPhone.'),
+              enabled:
+                  session.phase == SoulseekPhase.offline &&
+                  session.canChooseMode,
+              onTap: () async {
+                final message = await showDialog<String>(
+                  context: context,
+                  builder: (_) => IPhoneSoulseekAccountDialog(
+                    store: session.iphoneAccount!,
+                  ),
+                );
+                if (message != null && context.mounted) {
+                  notifyText('Soulseek', message);
+                }
+              },
+            ),
+          if (session.iphoneMode != null)
+            TextButton(
+              onPressed: session.canChooseMode
+                  ? () => session.chooseIPhoneMode(null)
+                  : null,
+              child: const Text('Turn off Soulseek'),
+            ),
+          if (session.note case final note?
+              when note.startsWith('Could not save'))
+            Text(note),
+        ],
+      ),
+    ),
+  );
+}
+
 class _SoulseekSheet extends StatelessWidget {
   const _SoulseekSheet({
     required this.session,
@@ -61,6 +332,7 @@ class _SoulseekSheet extends StatelessWidget {
       builder: (context, _) {
         final s = session;
         final connected = s.isConnected;
+        final transfers = s.transfers;
         final maxH = MediaQuery.sizeOf(context).height * 0.8;
         return ConstrainedBox(
           constraints: BoxConstraints(maxHeight: maxH),
@@ -115,7 +387,15 @@ class _SoulseekSheet extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 14),
-              _VpnLine(session: s),
+              if (s.isIPhone) ...[
+                IPhoneSoulseekChoices(session: s, showLeaveOptions: false),
+                if (s.iphoneMode == IPhoneSoulseekMode.direct)
+                  const Text(
+                    SoulseekLegal.directNotice,
+                    style: TextStyle(fontSize: 12),
+                  ),
+              ] else
+                _VpnLine(session: s),
               const SizedBox(height: 14),
               SizedBox(
                 width: double.infinity,
@@ -133,16 +413,41 @@ class _SoulseekSheet extends StatelessWidget {
                             context.source('soulseek'),
                           ),
                         ),
-                        icon: const Icon(Icons.vpn_lock_rounded),
+                        icon: Icon(
+                          s.isIPhone
+                              ? Icons.play_arrow
+                              : Icons.vpn_lock_rounded,
+                        ),
                         label: Text(
-                          s.pausedCount > 0
+                          s.iphoneMode == IPhoneSoulseekMode.companion
+                              ? 'Open Mac Companion'
+                              : !s.isIPhone && s.pausedCount > 0
                               ? 'Go online and resume ${s.pausedCount}'
+                              : s.isIPhone
+                              ? 'Start session'
                               : 'Go online',
                         ),
-                        onPressed: () => _goOnline(context, s),
+                        onPressed:
+                            s.isIPhone &&
+                                (s.iphoneMode == null || !s.canChooseMode)
+                            ? null
+                            : () => _goOnline(context, s),
                       ),
               ),
-              if (connected) ...[
+              if (connected &&
+                  s.iphoneMode == IPhoneSoulseekMode.direct &&
+                  s.openDirectSearch != null)
+                FilledButton.icon(
+                  onPressed: s.openDirectSearch,
+                  icon: const Icon(Icons.search),
+                  label: const Text('Search public Soulseek'),
+                ),
+              if (connected && s.iphoneMode == IPhoneSoulseekMode.companion)
+                TextButton(
+                  onPressed: () => _goOnline(context, s),
+                  child: const Text('Open Mac Companion'),
+                ),
+              if (connected && !s.isIPhone) ...[
                 const SizedBox(height: 6),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -164,6 +469,38 @@ class _SoulseekSheet extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 10),
+              if (s.isIPhone) ...[
+                Row(
+                  children: [
+                    Text(
+                      'Downloads (${transfers.length})',
+                      style: const TextStyle(
+                        color: Tokens.text,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (transfers.any((t) => t.state.isFinished))
+                      TextButton(
+                        onPressed: s.clearFinished,
+                        child: const Text('Clear finished'),
+                      ),
+                  ],
+                ),
+                ResumeDirectDownloads(session: s),
+                if (transfers.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      'Nothing yet. Pick Soulseek in Search and tap download '
+                      'on a file or folder.',
+                      style: TextStyle(color: Tokens.dim, fontSize: 12),
+                    ),
+                  ),
+                for (final t in transfers)
+                  SoulseekDownloadRow(transfer: t, session: s),
+              ],
               // Only when someone is downloading from us: no empty
               // section for a feature most sessions never see.
               if (s.uploads case final uploads when uploads.isNotEmpty) ...[
@@ -192,11 +529,26 @@ class _SoulseekSheet extends StatelessWidget {
                     onCancel: () => unawaited(s.cancelUpload(u)),
                   ),
               ],
-              SoulseekChatSection(
-                session: s,
-                onOpenDownloads: onOpenDownloads,
-                activeDownloads: activeDownloads,
-              ),
+              if (s.communityAvailable)
+                SoulseekChatSection(
+                  session: s,
+                  onOpenDownloads: onOpenDownloads,
+                  activeDownloads: activeDownloads,
+                ),
+              if (connected &&
+                  s.iphoneMode == IPhoneSoulseekMode.direct &&
+                  !s.communityAvailable)
+                const Text(
+                  'Update the iPhone app to use community features with this engine.',
+                ),
+              if (connected &&
+                  s.iphoneMode == IPhoneSoulseekMode.companion &&
+                  !s.communityAvailable)
+                Text(
+                  s.publicCompanion
+                      ? 'Update the Mac helper to use rooms, messages, browsing and wishlist.'
+                      : 'The local test network supports search and transfers.',
+                ),
             ],
           ),
         );
@@ -210,7 +562,7 @@ class _SoulseekSheet extends StatelessWidget {
     bool takeOver = false,
   }) async {
     try {
-      await s.goOnline(resume: true, takeOver: takeOver);
+      await s.goOnline(explicitStart: true, resume: true, takeOver: takeOver);
     } on SoulseekBlockedException catch (e) {
       if (e.block == SoulseekBlock.inUseElsewhere && !takeOver) {
         // D22: one login per account. Searches already go through the
@@ -239,6 +591,9 @@ class _SoulseekSheet extends StatelessWidget {
         if (take == true && context.mounted) {
           notify('Soulseek', 'Taking over: logging in here in about 30 s');
           return _goOnline(context, s, takeOver: true);
+        }
+        if (take == false && context.mounted) {
+          Navigator.of(context).maybePop();
         }
         return;
       }
@@ -324,6 +679,129 @@ class SoulseekDownloadRow extends StatelessWidget {
       MessageTone.problem => context.status(const Color(0xFFFF453A)),
       _ => context.tones.dim,
     };
+    if (session.isIPhone) {
+      final VoidCallback? run =
+          session.isIPhone && t.state == TransferState.paused
+          ? null
+          : switch (m.action) {
+              MessageAction.stop => () => session.cancel(t),
+              MessageAction.getAgain => () => unawaited(session.retry(t)),
+              MessageAction.goOnline => () => unawaited(
+                session.goOnline(resume: true),
+              ),
+              MessageAction.dismiss => () => session.dismiss(t),
+              // A file still waiting behind the album's active one has not
+              // asked anyone yet: there is no one else to try.
+              MessageAction.trySomeoneElse
+                  when session.trySomeoneElse == null ||
+                      t.queueState == 'pending' =>
+                null,
+              MessageAction.trySomeoneElse => () => session.trySomeoneElse!(t),
+              _ => null,
+            };
+      final inline =
+          session.isIPhone && m.action == MessageAction.trySomeoneElse;
+      final action = run == null || t.hasOriginal || t.switchingPeer
+          ? null
+          : TextButton(
+              style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
+              onPressed: run,
+              child: Text(m.action.label),
+            );
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Soulseek · ${SoulseekResultSet.titleFromFilename(t.file.basename)}',
+                    maxLines: session.isIPhone ? 2 : 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: context.tones.text,
+                      fontSize: session.isIPhone ? 15 : 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    session.isIPhone && t.message != null ? t.message! : m.line,
+                    maxLines: session.isIPhone ? null : 2,
+                    overflow: session.isIPhone
+                        ? TextOverflow.clip
+                        : TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: color,
+                      fontSize: session.isIPhone ? 13 : 11,
+                    ),
+                  ),
+                  if (session.isIPhone && t.sourceNote != null)
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        t.sourceNote!,
+                        style: TextStyle(
+                          color: context.tones.text,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                  if (inline && action != null) action,
+                  if (session.isIPhone &&
+                      t.hasOriginal &&
+                      session.connectedRoute != null)
+                    TextButton.icon(
+                      onPressed: () => session.cancel(t, by: 'restore'),
+                      icon: const Icon(Icons.undo_rounded),
+                      label: const Text('Return to original'),
+                    ),
+                  if (t.state == TransferState.transferring) ...[
+                    const SizedBox(height: 4),
+                    LinearProgressIndicator(
+                      value: t.file.size > 0 ? t.progress : null,
+                      minHeight: 3,
+                      color: context.source('soulseek'),
+                      backgroundColor: context
+                          .source('soulseek')
+                          .withValues(alpha: 0.15),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (run != null && !inline && !t.hasOriginal)
+              m.action == MessageAction.stop
+                  ? IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      color: context.tones.dim,
+                      tooltip: 'Stop',
+                      onPressed: run,
+                    )
+                  : action ?? const SizedBox.shrink(),
+            if (t.state.isFinished && m.action != MessageAction.dismiss)
+              IconButton(
+                tooltip: 'Dismiss',
+                onPressed: () => session.dismiss(t),
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+            // Waiting rows can still be stopped while they offer another way.
+            if (!t.hasOriginal &&
+                m.action != MessageAction.stop &&
+                !t.state.isFinished &&
+                (t.state != TransferState.paused || session.isIPhone))
+              IconButton(
+                icon: const Icon(Icons.close_rounded, size: 18),
+                color: context.tones.dim,
+                tooltip: 'Stop',
+                onPressed: () => session.cancel(t),
+              ),
+          ],
+        ),
+      );
+    }
     final VoidCallback? run = switch (m.action) {
       MessageAction.stop => () => session.cancel(t),
       MessageAction.getAgain => () => unawaited(session.retry(t)),

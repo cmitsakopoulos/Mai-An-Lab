@@ -73,6 +73,8 @@ dependency_overrides:
     path: packages/just_audio
 
 dev_dependencies:
+  integration_test:
+    sdk: flutter
   flutter_test:
     sdk: flutter
 

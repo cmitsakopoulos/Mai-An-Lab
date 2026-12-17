@@ -8,7 +8,10 @@ import 'package:mai_an_core/catalogue.dart'
 
 import '../data/catalogue_sync.dart' show Projected, projectFilesBatch;
 import '../data/library_repository.dart';
+import '../downloads/file_names.dart' show catalogueStagingFolder;
 import 'storage_paths.dart';
+import 'ios_folders.dart';
+import 'library_folder.dart' show iosGrantForOperation;
 import 'tinytag.dart';
 
 /// `LibraryScanner.supported_extensions`.
@@ -27,7 +30,11 @@ const kScanExtensions = [
 /// `os.scandir` order (depth first, a folder's entries in directory order).
 /// Symlinked files count; symlinked folders are not followed. Unreadable
 /// entries and folders are skipped.
-Map<String, double> diskFiles(String root, {bool Function()? stop}) {
+Map<String, double> diskFiles(
+  String root, {
+  bool Function()? stop,
+  bool strict = false,
+}) {
   final out = <String, double>{};
   void scan(String dir) {
     if (stop?.call() ?? false) return;
@@ -35,6 +42,7 @@ Map<String, double> diskFiles(String root, {bool Function()? stop}) {
     try {
       entries = Directory(dir).listSync(followLinks: false);
     } on FileSystemException {
+      if (strict) rethrow;
       return;
     }
     for (final e in entries) {
@@ -45,15 +53,22 @@ Map<String, double> diskFiles(String root, {bool Function()? stop}) {
         if (_supported(e.path)) {
           try {
             final st = FileStat.statSync(e.path);
-            if (st.type == FileSystemEntityType.notFound) continue;
+            if (st.type == FileSystemEntityType.notFound) {
+              if (strict) {
+                throw FileSystemException('Cannot stat music file', e.path);
+              }
+              continue;
+            }
             // Milliseconds: dart:io has no finer mtime (Python: ns). The
             // scanner only rereads a file whose mtime moved by over 1 s.
             out[e.path] = st.modified.microsecondsSinceEpoch / 1e6;
           } on FileSystemException {
+            if (strict) rethrow;
             // skipped, as in Python
           }
         }
-      } else if (e is Directory) {
+      } else if (e is Directory &&
+          _basename(e.path) != catalogueStagingFolder) {
         scan(e.path);
       }
     }
@@ -88,15 +103,23 @@ bool _truthy(Object? v) => v != null && v != '' && v != 0;
 
 /// `_read_tags_batch`: the files tinytag can read and that have a title or
 /// an artist; the rest are skipped.
-List<ScannedTrack> readTagsBatch(List<(String, double)> batch) {
+List<ScannedTrack> readTagsBatch(
+  List<(String, double)> batch, {
+  bool imported = false,
+}) {
   final out = <ScannedTrack>[];
   for (final (path, mtime) in batch) {
     try {
       final tag = TinyTag.get(path);
-      if (!_truthy(tag.title) && !_truthy(tag.artist)) continue;
+      final untagged = !_truthy(tag.title) && !_truthy(tag.artist);
+      if (untagged && (!imported || (tag.duration ?? 0) <= 0)) continue;
+      final name = _basename(path);
+      final title = untagged && name.lastIndexOf('.') > 0
+          ? name.substring(0, name.lastIndexOf('.'))
+          : tag.title ?? name;
       out.add(
         ScannedTrack(
-          title: _truthy(tag.title) ? tag.title! : _basename(path),
+          title: _truthy(title) ? title : name,
           artist: [
             tag.albumartist,
             tag.artist,
@@ -110,11 +133,16 @@ List<ScannedTrack> readTagsBatch(List<(String, double)> batch) {
           addedDate: mtime,
           bitrate: _truthy(tag.bitrate) ? tag.bitrate! : 0,
           trackNum: tag.track,
-          songTags: songTagsOf(tag),
+          songTags: {...songTagsOf(tag), if (untagged) 'title': title},
           songUid: songUidOf(tag),
           facts: fileFactsOf(tag, codec: formatOf(path), mtime: mtime),
         ),
       );
+    } on FileSystemException catch (e) {
+      if (Platform.isIOS && const {1, 13}.contains(e.osError?.errorCode)) {
+        rethrow;
+      }
+      debugPrint('Failed to read $path: $e');
     } catch (e) {
       debugPrint('Failed to parse $path: $e');
     }
@@ -158,19 +186,33 @@ class LibraryScanner {
   /// count: files skipped for lacking tags count too), or null when stopped
   /// before the walk finished (Python returns without completing).
   Future<int?> run() async {
-    if (targetFolder.isEmpty || !Directory(targetFolder).existsSync()) {
+    final grant = await iosGrantForOperation(targetFolder);
+    if (targetFolder.isEmpty ||
+        (grant == null && !Directory(targetFolder).existsSync())) {
+      if (Platform.isIOS) {
+        throw FileSystemException(
+          'Library folder unavailable. Unlock the iPhone and check Files access.',
+          targetFolder,
+        );
+      }
       debugPrint('Target folder does not exist or is empty.');
       return 0;
     }
     final dbState = await repo.pathMtimeMap();
     onProgress?.call(-1, 'Calculating library size...');
     final root = targetFolder;
-    final disk = await Isolate.run(() => diskFiles(root));
+    final disk = grant == null
+        ? await Isolate.run(() => diskFiles(root, strict: Platform.isIOS))
+        : await IosFolders.listAudio(grant, kScanExtensions);
     if (_stop) return null;
 
+    // On iPhone other folders may contain existing local imports or saved
+    // downloads. Only this folder's contents were observed by this scan.
+    bool scanned(String path) =>
+        !IosFolders.enabled || path.startsWith('$root/');
     final deleted = [
       for (final p in dbState.keys)
-        if (!disk.containsKey(p)) p,
+        if (scanned(p) && !disk.containsKey(p)) p,
     ];
     if (deleted.isNotEmpty) await repo.deleteTracksByPaths(deleted);
 
@@ -179,9 +221,10 @@ class LibraryScanner {
     final ignored = await repo.ignoredFiles();
     final unignore = [
       for (final e in ignored.entries)
-        if (!disk.containsKey(e.key) ||
-            e.value == null ||
-            (e.value! - disk[e.key]!).abs() > 1.0)
+        if (scanned(e.key) &&
+            (!disk.containsKey(e.key) ||
+                e.value == null ||
+                (e.value! - disk[e.key]!).abs() > 1.0))
           e.key,
     ];
     if (unignore.isNotEmpty) await repo.unignoreFiles(unignore);
@@ -203,13 +246,17 @@ class LibraryScanner {
     final total = toProcess.length;
     if (total == 0) {
       await repo.pruneOrphans();
-      await _readImports();
-      await _projectStale();
+      if (grant == null) {
+        await _readImports();
+        await _projectStale();
+      }
       return 0;
     }
 
     final aliases = await repo.artistAliases();
-    final bulk = total >= bulkThreshold;
+    // iOS may terminate us between batches. Keep database triggers enabled
+    // there so a half-finished scan still has consistent counts and search.
+    final bulk = !Platform.isIOS && total >= bulkThreshold;
     if (bulk) await repo.beginBulkImport();
     var processed = 0;
     try {
@@ -218,7 +265,15 @@ class LibraryScanner {
         final results = <ScannedTrack>[];
         for (var j = 0; j < chunk.length && !_stop; j += readChunkSize) {
           final sub = chunk.sublist(j, _min(j + readChunkSize, chunk.length));
-          results.addAll(await Isolate.run(() => readTagsBatch(sub)));
+          Future<List<ScannedTrack>> read() =>
+              Isolate.run(() => readTagsBatch(sub));
+          results.addAll(
+            grant == null
+                ? await read()
+                : await IosFolders.read(grant, [
+                    for (final e in sub) e.$1,
+                  ], read),
+          );
           processed += sub.length;
           final current = sub.isEmpty ? '' : _basename(sub.last.$1);
           var msg = '$processed/$total';
@@ -233,9 +288,14 @@ class LibraryScanner {
       if (bulk) await repo.endBulkImport();
     }
     await repo.checkpoint();
+    if (_stop) return null;
     await repo.pruneOrphans();
-    await _readImports();
-    await _projectStale();
+    // An external scan reads provider files. The legacy whole-library
+    // migration and automatic tag rewrites belong to local maintenance.
+    if (grant == null) {
+      await _readImports();
+      await _projectStale();
+    }
     return processed;
   }
 
@@ -276,6 +336,7 @@ class LibraryScanner {
       last = paths;
       final batch = [for (final p in paths) (p, _mtimeOf(p) ?? 0.0)];
       final read = await Isolate.run(() => readTagsBatch(batch));
+      if (_stop) return;
       await repo.catalogueReadImports(paths, read);
       left = (left - paths.length).clamp(0, total);
       onProgress?.call(

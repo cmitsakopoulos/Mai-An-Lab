@@ -222,12 +222,14 @@ class PlayerController extends ChangeNotifier {
     // A missing file isn't preloaded (its load would only fail); the first
     // play pushes instead. Flet skipped the push and then couldn't play.
     final at0 = queue.current!.path;
-    if (streamedSong(at0) != null || await File(at0).exists()) {
+    final handedOver = prefs[ComputerRemote.key] is Map;
+    if (!handedOver &&
+        (streamedSong(at0) != null || await File(at0).exists())) {
       _push(queue.currentIndex, autoplay: false, seekTo: position.value);
     } else {
       _needsPush = true;
     }
-    autoplay?.resume(currentPath);
+    if (!handedOver) autoplay?.resume(currentPath);
     notifyListeners();
   }
 
@@ -242,15 +244,20 @@ class PlayerController extends ChangeNotifier {
     bool generalView = false,
     String? source,
   }) async {
+    final remote = computer;
     if (generalView && queue.isNotEmpty) {
       final existing = queue.entries.indexWhere((t) => t.path == target.path);
       if (existing >= 0) {
+        if (remote != null && remote.active) {
+          await selectQueueRow(existing);
+          return;
+        }
         playTrackAt(existing);
         _userChose(target.path);
         return;
       }
     }
-    if (queue.shuffle) {
+    if (queue.shuffle && remote?.active != true) {
       // Shuffle plays from the ENTIRE library.
       final lib = [
         for (final t in await libraryTracks()) QueueEntry.fromTrack(t),
@@ -275,6 +282,11 @@ class PlayerController extends ChangeNotifier {
       _messages.add('Track not found in current view.');
       return;
     }
+    if (remote != null && remote.active) {
+      final (rows, start) = PlayQueue.playable(items, idx);
+      if (rows.isNotEmpty) await remote.select(rows, start);
+      return;
+    }
     _setQueue(items, idx);
     _userChose(target.path);
   }
@@ -282,6 +294,33 @@ class PlayerController extends ChangeNotifier {
   /// `autoplay.on_user_chose`, after the track-change hook has run.
   void _userChose(String path) =>
       scheduleMicrotask(() => autoplay?.onUserChose(path));
+
+  /// A queue row tapped by the listener, on the selected playback device.
+  Future<void> selectQueueRow(int index) async {
+    if (index < 0 || index >= queue.length) return;
+    final remote = computer;
+    if (remote != null && remote.active) {
+      await remote.select(List.of(queue.entries), index);
+    } else {
+      playTrackAt(index);
+    }
+  }
+
+  /// Keep the queue the Companion accepted for its next handback. Loading
+  /// a paused playlist on the phone can still fetch audio, so defer the
+  /// native playlist and track-change hooks until playback returns here.
+  Future<void> keepComputerQueue(List<QueueEntry> rows, int start) {
+    queue.set(rows, start);
+    _completedTerminal = false;
+    _needsPush = true;
+    final current = queue.current!;
+    _show(current);
+    position.value = Duration.zero;
+    duration = _secs(current.duration);
+    art = backend.artFor(current.src);
+    notifyListeners();
+    return saveQueue();
+  }
 
   void playTrackAt(int index) {
     if (index < 0 || index >= queue.length) return;
@@ -609,6 +648,7 @@ class PlayerController extends ChangeNotifier {
   void setForeground(bool foreground) {
     if (_foreground == foreground) return;
     _foreground = foreground;
+    computer?.setForeground(foreground);
     if (foreground) {
       // Nothing was ticked while hidden.
       _onBackendChange();
@@ -618,7 +658,7 @@ class PlayerController extends ChangeNotifier {
     } else {
       // Nothing may refill auto-play while hidden for long: queue enough to
       // ride it out.
-      autoplay?.prefillForBackground();
+      if (computer?.active != true) autoplay?.prefillForBackground();
       unawaited(_savePosition());
     }
     _syncTicker();

@@ -41,6 +41,14 @@ void main() {
       paths.resolveDownloadDir('${docs.path}/Albums', music),
       '${docs.path}/Albums',
     );
+    expect(
+      () => paths.pickDownloadDir(
+        '${docs.path}/Albums',
+        music,
+        writable: (p) => p == music,
+      ),
+      throwsA(isA<StoragePermissionError>()),
+    );
   });
 
   group('android sandbox paths are private', () {

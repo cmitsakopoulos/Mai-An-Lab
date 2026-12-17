@@ -9,6 +9,41 @@ import 'package:mai_an_lab/soulseek/soulseek_shares.dart';
 void main() {
   const root = '/storage/emulated/0/Music/Soulseek Share';
 
+  test(
+    'direct share selection survives relaunch and rejects substituted roots and links',
+    () async {
+      final tmp = Directory.systemTemp.createTempSync('iphone-share');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final docs = Directory('${tmp.path}/Documents')..createSync();
+      final selected = Directory('${docs.path}/Chosen')..createSync();
+      final other = Directory('${tmp.path}/Other')..createSync();
+      File('${selected.path}/mine.mp3').writeAsBytesSync([1]);
+      File('${other.path}/outside.mp3').writeAsBytesSync([1]);
+      final choice = IPhoneShareFolder(docs, tmp.path);
+      expect(await choice.scan(choice.path), isEmpty);
+      await choice.select(selected.path);
+      final reload = IPhoneShareFolder(docs, tmp.path);
+      await reload.load();
+      expect(reload.path, selected.path);
+      expect(
+        (await reload.scan(reload.path)).single.virtualPath,
+        endsWith('mine.mp3'),
+      );
+      await expectLater(
+        reload.select(other.path),
+        throwsA(isA<FileSystemException>()),
+      );
+      selected.renameSync('${docs.path}/Moved');
+      Link(selected.path).createSync(other.path);
+      expect(await reload.scan(reload.path), isEmpty);
+      expect(reload.path, selected.path);
+      await reload.clear();
+      await choice.load();
+      expect(choice.path, isEmpty);
+      expect(await choice.scan(choice.path), isEmpty);
+    },
+  );
+
   group('virtual paths', () {
     test('folders become backslashes under @@maian', () {
       expect(

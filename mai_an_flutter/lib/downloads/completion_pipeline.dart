@@ -949,7 +949,9 @@ Future<String?> _resolveCover({
     return cover.path;
   }
 
-  if (converting && Platform.isAndroid && sourceExt != 'flac') {
+  if (converting &&
+      (Platform.isAndroid || Platform.isIOS) &&
+      sourceExt != 'flac') {
     try {
       final file = File(sourcePath);
       final art = await MaianNative.resolveArtwork(

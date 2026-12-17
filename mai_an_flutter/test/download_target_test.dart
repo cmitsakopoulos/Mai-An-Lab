@@ -5,12 +5,25 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart' show DeviceRecord, DeviceRole;
+import 'package:mai_an_core/download_jobs.dart'
+    show DownloadJob, DownloadJobPhase;
 import 'package:mai_an_core/search_result.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/downloads/download_dock.dart';
 import 'package:mai_an_lab/downloads/household_downloads.dart';
+import 'package:mai_an_lab/downloads/download_queue.dart'
+    show DownloadQueue, DownloadHost;
 import 'package:mai_an_lab/sync/sync_manager.dart';
 
 import 'sync_fakes.dart';
+
+class _Downloads extends Fake implements DownloadHost {}
+
+class _RemoteJob extends Fake implements DownloadJob {
+  _RemoteJob(this.phase);
+  @override
+  final DownloadJobPhase phase;
+}
 
 class _Host implements SyncHost {
   final prefs = <String, Object?>{};
@@ -83,6 +96,20 @@ void main() {
     expect(h.devices.last.sources, {'qobuz', 'deezer'});
   });
 
+  test('A handover waits in the queue until the computer starts', () {
+    h.jobs = [
+      _RemoteJob(DownloadJobPhase.waitingForHandover),
+      _RemoteJob(DownloadJobPhase.queued),
+      _RemoteJob(DownloadJobPhase.transferring),
+      _RemoteJob(DownloadJobPhase.pausedInUse),
+    ];
+    final summary = DownloadSummary.of(
+      DownloadQueue(_Downloads())..household = h,
+    );
+    expect(summary.active, 3);
+    expect(summary.label, '1 downloading · 2 queued · 1 paused');
+  });
+
   test('the default goes to its device while it can download the source', () {
     h.defaults = {'qobuz': 'mac', 'soulseek': 'mac'};
     expect(h.targetFor('qobuz'), 'mac');
@@ -121,6 +148,26 @@ void main() {
     expect(job.uid, uid);
     expect(h.waiting(job), isTrue);
     expect(h.line(job), 'Waiting for Studio Mac to come online');
+
+    final phone = HouseholdDownloads(
+      sync,
+      () => repo,
+      null,
+      localProviders: false,
+    );
+    await phone.refresh();
+    final queue = DownloadQueue(_Downloads())..household = phone;
+    expect(DownloadSummary.of(queue).label, '1 queued');
+    for (final source in ['qobuz', 'deezer']) {
+      expect(queue.localDownloadBlock(source), contains('protected computer'));
+    }
+    expect(phone.devices.first.sources, isEmpty);
+    expect(phone.devices.last.sources, {'qobuz', 'deezer'});
+    await expectLater(queue.runAddressedHere(uid), throwsStateError);
+    await h.refresh();
+    expect(h.waiting(h.jobs.single), isTrue);
+    expect(h.jobs.single.cancelRequested, isFalse);
+    expect(queue.pending, isEmpty);
 
     expect(await h.cancelWaiting(uid), isTrue);
     final stopped = h.jobs.single;

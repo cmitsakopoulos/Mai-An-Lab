@@ -79,6 +79,22 @@ class _PageHeaderState extends State<PageHeader> {
     final safeTop = MediaQuery.paddingOf(context).top;
     final top =
         _measured ?? safeTop + PageHeader.titleRowHeight + kPageHeaderGap;
+    // Keep large scrolling titles from reading through the iPhone's floating
+    // controls. Let the last edge fade out under the glass.
+    final bg = context.tones.bg;
+    final scrim = context.isIPhone
+        ? LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: const [0, .55, .95, 1],
+            colors: [
+              bg,
+              bg,
+              bg.withValues(alpha: .94),
+              bg.withValues(alpha: 0),
+            ],
+          )
+        : context.tones.headerScrim;
 
     return Stack(
       fit: StackFit.expand,
@@ -91,15 +107,17 @@ class _PageHeaderState extends State<PageHeader> {
           child: SizeReporter(
             onSize: _onSize,
             child: DecoratedBox(
-              decoration: BoxDecoration(gradient: context.tones.headerScrim),
+              decoration: BoxDecoration(gradient: scrim),
               child: Padding(
                 padding: EdgeInsets.only(top: safeTop),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SizedBox(
-                      height: PageHeader.titleRowHeight,
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: PageHeader.titleRowHeight,
+                      ),
                       child: Padding(
                         // 44px targets with 22px icons: an 11px inner inset,
                         // so the last icon's edge lines up with the gutter.
@@ -155,15 +173,18 @@ class _Title extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final heading = Text(
-      title,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: context.tones.text,
-        fontSize: 24,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.4,
+    final heading = Semantics(
+      header: true,
+      child: Text(
+        title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: context.tones.text,
+          fontSize: 24,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.4,
+        ),
       ),
     );
     final detail = caption == null
@@ -178,6 +199,13 @@ class _Title extends StatelessWidget {
               fontWeight: FontWeight.w500,
             ),
           );
+    if (context.isIPhone && detail != null) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [heading, detail],
+      );
+    }
     if (below && detail != null) {
       return FittedBox(
         fit: BoxFit.scaleDown,

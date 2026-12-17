@@ -38,6 +38,11 @@ class SoulseekResultSet {
         artist.isNotEmpty && _owned.contains((title, artist));
   }
 
+  SoulseekResultSet({this.includeAllFiles = false, bool countUsers = false})
+    : _users = countUsers ? <String>{} : null;
+  // Direct splits one native response into multiple <=64 KiB messages.
+  final Set<String>? _users;
+  final bool includeAllFiles;
   final _tracks = <String, Map<String, Object?>>{};
   final _folders = <String, Map<String, Object?>>{};
   final _folderFiles = <String, List<Map<String, Object?>>>{};
@@ -49,7 +54,7 @@ class SoulseekResultSet {
   List<Map<String, Object?>>? _sortedTracks;
   List<Map<String, Object?>>? _sortedAlbums;
 
-  int get responseCount => _responses;
+  int get responseCount => _users?.length ?? _responses;
   int get fileCount => _tracks.length;
 
   /// Peer responses are capped (Soulseek.NET defaults: 250 responses,
@@ -58,18 +63,34 @@ class SoulseekResultSet {
   static const maxFiles = 25000;
   static const maxFilenameLength = 1024;
 
-  bool get full => _responses >= maxResponses || _tracks.length >= maxFiles;
+  // Direct caps native responses before chunking. Finish the last user's
+  // chunks even when that user is number 250.
+  bool get full =>
+      (_users == null && _responses >= maxResponses) ||
+      _tracks.length >= maxFiles;
 
   void add(SoulseekResponse r) {
     if (full || r.username.isEmpty || r.username.length > 64) return;
-    _responses++;
+    final users = _users;
+    if (users != null) {
+      final user = r.username.toLowerCase();
+      if (users.length >= maxResponses && !users.contains(user)) return;
+      users.add(user);
+    } else {
+      _responses++;
+    }
     _sortedTracks = null;
     _sortedAlbums = null;
     for (final f in r.files) {
       if (_tracks.length >= maxFiles) break;
       // Peers choose these strings: skip names no real library has, so a
       // hostile response can't stretch the layout or the sort.
-      if (!_isAudio(f) || f.filename.length > maxFilenameLength) continue;
+      if ((!includeAllFiles && !_isAudio(f)) ||
+          f.filename.isEmpty ||
+          f.size < 0 ||
+          f.filename.length > maxFilenameLength) {
+        continue;
+      }
       // A file seen already (a repeat inside one answer, or the same peer
       // answering twice) would be counted, listed and downloaded twice, and
       // repeats never reach maxFiles, so they could grow a folder forever.
@@ -168,7 +189,7 @@ class SoulseekResultSet {
       'source': 'soulseek',
       'media_type': 'track',
       'id': '${r.username}|${f.filename}',
-      'ui_title': titleFromFilename(f.basename),
+      'ui_title': _isAudio(f) ? titleFromFilename(f.basename) : f.basename,
       'ui_subtitle': [artist, album].where((s) => s.isNotEmpty).join(' — '),
       'ui_detail':
           '${qualityLabel(f)} · ${formatSize(f.size)} · '

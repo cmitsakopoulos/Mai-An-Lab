@@ -127,7 +127,12 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
       borderColor: _focused ? focusedBorder : null,
       padding: EdgeInsets.only(left: widget.leading != null ? 6 : 14, right: 6),
       child: SizedBox(
-        height: widget.height,
+        height: context.isIPhone
+            ? (MediaQuery.textScalerOf(context).scale(15) * 1.2 + 22).clamp(
+                widget.height,
+                double.infinity,
+              )
+            : widget.height,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -136,7 +141,9 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
               const SizedBox(width: 8),
             ] else ...[
               TweenAnimationBuilder<Color?>(
-                duration: Tokens.motionFast,
+                duration: context.reduceMotion
+                    ? Duration.zero
+                    : Tokens.motionFast,
                 tween: ColorTween(
                   end: _focused
                       ? context.tones.text.withValues(alpha: 0.90)
@@ -162,8 +169,11 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
                 ),
                 decoration: InputDecoration(
                   hintText: widget.hintText,
+                  hintMaxLines: 1,
                   hintStyle: TextStyle(
-                    color: context.tones.dim.withValues(alpha: 0.9),
+                    color: context.isIPhone
+                        ? context.tones.dimOnTint
+                        : context.tones.dim.withValues(alpha: 0.9),
                     fontSize: 15,
                     height: 1.2,
                   ),
@@ -193,7 +203,9 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
               builder: (context, value, _) {
                 final hasText = value.text.isNotEmpty;
                 return AnimatedSwitcher(
-                  duration: Tokens.motionFast,
+                  duration: context.reduceMotion
+                      ? Duration.zero
+                      : Tokens.motionFast,
                   switchInCurve: Tokens.curveIn,
                   switchOutCurve: Tokens.curveOut,
                   transitionBuilder: (child, anim) => FadeTransition(
@@ -205,9 +217,9 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
                           key: const ValueKey('clear'),
                           tooltip: widget.clearTooltip,
                           onPressed: _handleClear,
-                          constraints: const BoxConstraints.tightFor(
-                            width: 34,
-                            height: 34,
+                          constraints: BoxConstraints.tightFor(
+                            width: context.isIPhone ? 44 : 34,
+                            height: context.isIPhone ? 44 : 34,
                           ),
                           padding: EdgeInsets.zero,
                           splashRadius: 16,

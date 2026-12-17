@@ -197,6 +197,19 @@ void main() {
     ).registerRpc(rpc);
   });
 
+  test('iPhone keeps the raw account configuration out of paired Settings', () {
+    final restricted = RpcRegistry();
+    RemoteMaintenanceService(
+      sync: m,
+      library: library,
+      config: config,
+      allowRawConfig: false,
+    ).registerRpc(restricted);
+    expect(restricted.can, isNot(contains('config.raw_read')));
+    expect(restricted.can, isNot(contains('config.raw_save')));
+    expect(restricted.can, contains('phone.maintenance_state'));
+  });
+
   tearDown(() async {
     rpc.cancelAll();
     await m.stop();

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../soulseek/soulseek_ui.dart';
+import '../ui/dock_material.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/app_switch.dart';
 import '../ui/frost.dart';
@@ -28,6 +30,8 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
 
   Future<void> _pick() async {
     final ctrl = widget.ctrl;
+    bool computerOnly(String source) =>
+        context.isIPhone && (source == 'qobuz' || source == 'deezer');
     setState(() => _open = true);
     final picked = await showAnchoredMenu<String>(
       context,
@@ -37,14 +41,27 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
           AnchoredMenuItem(
             value: src,
             label: sourceDisplayName(src),
-            subtitle: ctrl.sourceStatus(src).text,
-            dimmed: !ctrl.sourceStatus(src).ready,
+            subtitle: computerOnly(src)
+                ? 'Online search needs a protected computer'
+                : ctrl.sourceStatus(src).text,
+            dimmed: computerOnly(src) || !ctrl.sourceStatus(src).ready,
             leading: _SourceDot(color: context.source(src), size: 10),
           ),
       ],
     );
     if (!mounted) return;
     setState(() => _open = false);
+    final session = ctrl.soulseek;
+    if (mounted &&
+        picked == 'soulseek' &&
+        session != null &&
+        session.isIPhone &&
+        // A saved route is ready for Search. Choose Soulseek again to
+        // manage it, or open setup here if no route has been chosen.
+        (session.iphoneMode == null || ctrl.isSoulseek)) {
+      await showSoulseekSheet(context, session);
+      if (!mounted || session.iphoneMode == null) return;
+    }
     if (picked != null) await ctrl.setSource(picked);
   }
 
@@ -52,8 +69,13 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
   Widget build(BuildContext context) {
     final src = widget.ctrl.selectedSource;
     final color = context.source(src);
+    final duration = context.reduceMotion ? Duration.zero : Tokens.motionBase;
     return Semantics(
       button: true,
+      expanded: _open,
+      onTap: _pick,
+      excludeSemantics: true,
+      hint: 'Change source',
       label: 'Search source: ${sourceDisplayName(src)}',
       child: Tooltip(
         message: 'Change source',
@@ -63,7 +85,7 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
           // source's colour; it grows and shrinks to fit the name.
           child: TweenAnimationBuilder<Color?>(
             tween: ColorTween(end: color),
-            duration: Tokens.motionBase,
+            duration: duration,
             builder: (context, c, child) => GlassSurface(
               key: const ValueKey('source-chip-glass'),
               radius: 999,
@@ -77,7 +99,11 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                   ? const EdgeInsets.fromLTRB(10, 0, 6, 0)
                   : const EdgeInsets.fromLTRB(14, 0, 10, 0),
               child: SizedBox(
-                height: widget.compact ? 34 : 36,
+                height: context.isIPhone
+                    ? 44
+                    : widget.compact
+                    ? 34
+                    : 36,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -86,11 +112,11 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                     SizedBox(width: widget.compact ? 6 : 8),
                     Flexible(
                       child: AnimatedSize(
-                        duration: Tokens.motionBase,
+                        duration: duration,
                         curve: Tokens.curveIn,
                         alignment: Alignment.centerLeft,
                         child: AnimatedSwitcher(
-                          duration: Tokens.motionBase,
+                          duration: duration,
                           layoutBuilder: (current, previous) => Stack(
                             alignment: Alignment.centerLeft,
                             children: [...previous, ?current],
@@ -103,7 +129,17 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                             overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.center,
                             style: TextStyle(
-                              color: c,
+                              color: context.isIPhone
+                                  ? DockMaterial.legible(
+                                      c,
+                                      Color.alphaBlend(
+                                        c.withValues(alpha: _open ? .26 : .16),
+                                        context.tones.surface,
+                                      ),
+                                      min: 4.5,
+                                      ink: context.tones.text,
+                                    )
+                                  : c,
                               fontSize: widget.compact ? 13 : 14,
                               height: 1.0,
                               fontWeight: FontWeight.w700,
@@ -115,7 +151,7 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                     SizedBox(width: widget.compact ? 2 : 4),
                     AnimatedRotation(
                       turns: _open ? 0.5 : 0,
-                      duration: Tokens.motionBase,
+                      duration: duration,
                       curve: Tokens.curveIn,
                       child: Icon(
                         Icons.keyboard_arrow_down_rounded,
@@ -417,30 +453,39 @@ class _Choice extends StatelessWidget {
     final accent = Theme.of(context).colorScheme.primary;
     return Material(
       color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(Tokens.radiusPill),
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: Tokens.motionFast,
-          curve: Tokens.curveIn,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: BoxDecoration(
-            color: selected
-                ? accent.withValues(alpha: 0.18)
-                : context.tones.surface2.withValues(alpha: 0.7),
-            borderRadius: BorderRadius.circular(Tokens.radiusPill),
-            border: Border.all(
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(Tokens.radiusPill),
+          onTap: onTap,
+          child: AnimatedContainer(
+            constraints: BoxConstraints(minHeight: context.isIPhone ? 44 : 0),
+            duration: context.reduceMotion ? Duration.zero : Tokens.motionFast,
+            curve: Tokens.curveIn,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
               color: selected
-                  ? context.tones.tintEdge(accent)
-                  : context.tones.edge,
+                  ? accent.withValues(alpha: 0.18)
+                  : context.tones.surface2.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(Tokens.radiusPill),
+              border: Border.all(
+                color: selected
+                    ? context.tones.tintEdge(accent)
+                    : context.tones.edge,
+              ),
             ),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: selected ? accent : context.tones.text,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: selected ? accent : context.tones.text,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
           ),
         ),

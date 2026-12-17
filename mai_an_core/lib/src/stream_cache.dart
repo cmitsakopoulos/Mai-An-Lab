@@ -177,9 +177,18 @@ class StreamCache {
   /// Moves the finished file of [key] to [dest] (5.0 D2.8: Keep on this
   /// device from the cache) and forgets it; copies it instead while it is
   /// in use ([busy]), so it keeps playing. Null when it isn't finished.
-  Future<File?> take(String key, String dest) async {
+  Future<File?> take(
+    String key,
+    String dest, {
+    Future<File> Function(File)? publish,
+  }) async {
     final f = await finished(key);
     if (f == null) return null;
+    if (publish != null) {
+      final copy = await publish(f);
+      if (!busy.contains(key)) await _delete(key);
+      return copy;
+    }
     await File(dest).parent.create(recursive: true);
     void checkDestination() {
       if (FileSystemEntity.typeSync(dest, followLinks: false) !=

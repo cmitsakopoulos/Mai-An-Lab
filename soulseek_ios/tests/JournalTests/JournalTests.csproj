@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../DownloadJournal.cs" />
+    <Compile Include="../../../soulseek_engine/src/Core/SafePath.cs" />
+    <Compile Include="../../AlbumQueue.cs" />
+  </ItemGroup>
+</Project>

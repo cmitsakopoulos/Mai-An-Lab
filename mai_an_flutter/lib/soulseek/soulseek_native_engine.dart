@@ -42,7 +42,7 @@ class NativeEngineWire implements EngineWire {
 /// binds (the Kotlin side checks the engine's signature and API version),
 /// [disconnect] or the engine's `ended` unbinds, so the engine's process
 /// doesn't outlive the session.
-class NativeSoulseekEngine implements SoulseekEngine {
+class NativeSoulseekEngine implements SoulseekEngine, DirectSearchEngine {
   NativeSoulseekEngine({EngineWire? wire})
     : wire = wire ?? const NativeEngineWire();
 
@@ -63,6 +63,8 @@ class NativeSoulseekEngine implements SoulseekEngine {
   final _ended = StreamController<EngineEnd>.broadcast();
   final _events = StreamController<EngineEvent>.broadcast();
   final _searches = <int, StreamController<SoulseekResponse>>{};
+  final _answered = <int?>{};
+  final _controls = <int, DirectSearchControl>{};
   final _downloads = <int, StreamController<TransferUpdate>>{};
   final _files = <int, SoulseekFile>{};
 
@@ -75,6 +77,13 @@ class NativeSoulseekEngine implements SoulseekEngine {
   @override
   Stream<EngineEvent> get events => _events.stream;
 
+  /// Attach the shared v2 event decoder before opening a transport.
+  @protected
+  void attachWire() {
+    _sub ??= wire.events.listen(_onEvent);
+    _inSession = true;
+  }
+
   @override
   Future<void> connect({
     required String username,
@@ -83,8 +92,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
     required String networkId,
     EngineSetup setup = const EngineSetup(),
   }) async {
-    _sub ??= wire.events.listen(_onEvent);
-    _inSession = true;
+    attachWire();
     final info = await wire.call('soulseekEngineBind');
     final v = info is Map ? info['apiVersion'] : null;
     if (v != apiVersion) {
@@ -165,16 +173,51 @@ class NativeSoulseekEngine implements SoulseekEngine {
       wire.call('soulseekEngineSetDraining', {'on': on});
 
   @override
-  Stream<SoulseekResponse> search(String query) {
+  Stream<SoulseekResponse> search(String query) => _search(query, null);
+
+  @override
+  Stream<SoulseekResponse> searchControlled(
+    String query,
+    DirectSearchControl control,
+  ) => _search(query, control);
+
+  Stream<SoulseekResponse> _search(String query, DirectSearchControl? control) {
     final id = _nextId++;
+    if (control != null) {
+      _controls[id] = control;
+      control.send = (reason) {
+        if (_searches.containsKey(id)) {
+          unawaited(
+            _quiet('soulseekEngineCancelSearch', {
+              'id': id,
+              'reason': reason.name,
+            }),
+          );
+        }
+      };
+    }
     late final StreamController<SoulseekResponse> c;
     c = StreamController<SoulseekResponse>(
       onListen: () => wire
           .call('soulseekEngineSearch', {'id': id, 'query': query})
-          .then<void>((_) {}, onError: (Object e) => _finish(_searches, id, e)),
+          .then<void>(
+            (_) {},
+            onError: (Object e) {
+              _controls.remove(id)?.send = null;
+              _finish(_searches, id, e);
+            },
+          ),
       onCancel: () {
+        _answered.remove(id);
         if (_searches.remove(id) != null) {
-          unawaited(_quiet('soulseekEngineCancelSearch', {'id': id}));
+          _controls.remove(id)?.send = null;
+          unawaited(
+            _quiet('soulseekEngineCancelSearch', {
+              'id': id,
+              if (control != null)
+                'reason': control.requested?.name ?? 'replaced',
+            }),
+          );
         }
       },
     );
@@ -192,6 +235,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
             'id': id,
             'username': username,
             'filename': file.filename,
+            if (file.latin1Filename) 'latin1Filename': true,
             'size': file.size,
           })
           .then<void>(
@@ -215,16 +259,33 @@ class NativeSoulseekEngine implements SoulseekEngine {
     String method, [
     Map<String, Object?> args = const {},
   ]) async {
-    final json = jsonEncode(args);
-    if (utf8.encode(json).length > maxCallArgsBytes) {
-      throw SoulseekEngineException(
-        'Too much to send to the Soulseek engine at once.',
-      );
+    final Object? reply;
+    if (method == 'stageDirectDownloads') {
+      // The private iPhone queue uses in-process FFI. A confirmed folder can
+      // be larger than the Android binder payload limit.
+      reply = await wire.call('soulseekEngineStageDownloads', args);
+    } else if (method == 'queueAdd') {
+      reply = await wire.call('soulseekEngineQueueAdd', args);
+    } else if (method == 'verifyRoute') {
+      reply = await wire.call('soulseekEngineVerifyRoute', args);
+    } else if (method == 'inspectQueue') {
+      reply = await wire.call('soulseekEngineInspectQueue', args);
+    } else if (method == 'queueExecution') {
+      reply = {
+        'granted': await wire.call('soulseekEngineQueueExecution', args),
+      };
+    } else {
+      final json = jsonEncode(args);
+      if (utf8.encode(json).length > maxCallArgsBytes) {
+        throw SoulseekEngineException(
+          'Too much to send to the Soulseek engine at once.',
+        );
+      }
+      reply = await wire.call('soulseekEngineCall', {
+        'method': method,
+        'args': json,
+      });
     }
-    final reply = await wire.call('soulseekEngineCall', {
-      'method': method,
-      'args': json,
-    });
     final m = _object(reply);
     if (m == null) {
       throw SoulseekEngineException(
@@ -246,31 +307,68 @@ class NativeSoulseekEngine implements SoulseekEngine {
       case 'searchResponse':
         final c = _searches[id];
         final r = c == null ? null : parseResponse(e['json']);
-        if (r != null) c!.add(r);
+        if (r != null) {
+          c!.add(r);
+          _answered.add(id);
+        }
       case 'searchDone':
         final err = '${e['error'] ?? ''}';
+        final answered = _answered.remove(id);
+        final stats = _object(e['stats']);
+        final turnedAway =
+            ((stats?['refused'] as num?)?.toInt() ?? 0) +
+            ((stats?['routeRefused'] as num?)?.toInt() ?? 0);
+        final control = _controls.remove(id);
+        if (control != null) {
+          control.send = null;
+          control.locked = (stats?['locked'] as num?)?.toInt() ?? 0;
+          control.incomplete = turnedAway > 0;
+          control.stopped = stats?['reason'] == 'stop';
+          control.truncated =
+              stats?['reason'] == 'cap' || stats?['outcome'] == 'truncated';
+        }
+        // An intentional Stop may also finish with the older engine's
+        // cancellation error. A genuine failure always takes priority.
+        final expectedCancel =
+            control?.requested != null && stats?['outcome'] == 'cancelled';
         _finish(
           _searches,
           id,
-          err.isEmpty ? null : SoulseekEngineException(err),
+          err.isNotEmpty && !expectedCancel
+              ? SoulseekEngineException(err)
+              // Peers turned away: busy, not empty (partial when some answered).
+              : turnedAway > 0
+              ? SoulseekSearchIncomplete(turnedAway, answered: answered)
+              : null,
         );
       case 'transfer':
         final c = _downloads[id];
         final u = c == null ? null : parseTransfer(e['json']);
         if (u == null) return;
         c!.add(u);
-        if (u.state.isFinished) _finish(_downloads, id);
+        if (u.state.isFinished || u.state == TransferState.paused) {
+          _finish(_downloads, id);
+        }
       case 'ended':
         if (!_inSession) return;
         _inSession = false;
         _closeAll();
         _ended.add(
-          EngineEnd(switch (e['reason']) {
-            'network' => EngineEndReason.network,
-            'drained' => EngineEndReason.drained,
-            'died' => EngineEndReason.died,
-            _ => EngineEndReason.kicked,
-          }, e['message'] as String?),
+          EngineEnd(
+            switch (e['reason']) {
+              'network' => EngineEndReason.network,
+              'drained' => EngineEndReason.drained,
+              'kicked' => EngineEndReason.kicked,
+              // Only an explicit kick means the account signed in elsewhere
+              // (it keeps Soulseek offline until the user acts). A missing or
+              // unknown reason is an engine end: iPhone build 32 sent none,
+              // so a VPN route loss read as "signed in somewhere else".
+              _ => EngineEndReason.died,
+            },
+            e['message'] as String?,
+            e['code'] as String?,
+            _object(e['check']),
+          ),
         );
         unawaited(_unbind());
       case 'event':
@@ -291,6 +389,11 @@ class NativeSoulseekEngine implements SoulseekEngine {
   }
 
   void _closeAll() {
+    _answered.clear();
+    for (final c in _controls.values) {
+      c.send = null;
+    }
+    _controls.clear();
     for (final id in [..._searches.keys]) {
       _finish(_searches, id);
     }

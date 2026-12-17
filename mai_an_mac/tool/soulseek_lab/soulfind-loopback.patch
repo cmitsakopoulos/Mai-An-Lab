@@ -1,0 +1,50 @@
+diff --git a/src/db.d b/src/db.d
+index e4ea21e..7d86fd1 100644
+--- a/src/db.d
++++ b/src/db.d
+@@ -106,7 +106,7 @@ final class Database
+
+         // Soulfind is single-threaded. Disable SQLite mutexes for a slight
+         // performance improvement.
+-        config(SQLITE_CONFIG_SINGLETHREAD);
++        // Use the system SQLite threading default for the local fixture.
+
+         initialize();
+         open(db_filename);
+diff --git a/src/server/conns.d b/src/server/conns.d
+index 3fc4ef5..12d5091 100644
+--- a/src/server/conns.d
++++ b/src/server/conns.d
+@@ -137,7 +137,7 @@ final class UserConnections
+                 SocketOptionLevel.SOCKET, SocketOption.REUSEADDR, 1);
+
+         try {
+-            auto listen_address = new InternetAddress(port);
++            auto listen_address = new InternetAddress("127.0.0.1", port);
+             listen_sock.bind(listen_address);
+             listen_sock.listen(conn_backlog_length);
+         }
+@@ -295,22 +295,7 @@ final class UserConnection
+     private InternetAddress find_address()
+     {
+         auto address = cast(InternetAddress) sock.remoteAddress;
+-        if (address.toAddrString != "127.0.0.1")
+-            return address;
+-
+-        // A localhost address isn't always reachable, e.g. if a client binds
+-        // to the local IP address instead of 0.0.0.0, or peers connect from
+-        // different devices on the same local network. Replace the localhost
+-        // address with our local IP address instead.
+-
+-        auto udp_sock = new UdpSocket();
+-        udp_sock.connect(new InternetAddress("10.255.255.255", 1));
+-
+-        auto local_address = new InternetAddress(
+-            (cast(InternetAddress) udp_sock.localAddress).addr, address.port
+-        );
+-        udp_sock.close();
+-        return local_address;
++        return address; // isolated loopback fixture
+     }
+
+     private void setup_socket()

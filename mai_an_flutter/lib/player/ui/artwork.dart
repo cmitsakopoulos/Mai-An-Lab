@@ -35,6 +35,18 @@ class Artwork extends StatelessWidget {
     return lower.startsWith('https://') || lower.startsWith('http://');
   }
 
+  // Cached results may carry provider URLs even when online Search
+  // is blocked. Image.network cannot use the native VPN lease.
+  static bool needsProviderRoute(String url) {
+    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    return [
+      'qobuz.com',
+      'qobuz.fr',
+      'deezer.com',
+      'dzcdn.net',
+    ].any((domain) => host == domain || host.endsWith('.$domain'));
+  }
+
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
@@ -48,6 +60,9 @@ class Artwork extends StatelessWidget {
     );
     Widget imageFor(String src) {
       if (isNetworkUrl(src)) {
+        if (Platform.isIOS && needsProviderRoute(src)) {
+          return const SizedBox.shrink();
+        }
         return Image.network(
           src,
           key: ValueKey(src),

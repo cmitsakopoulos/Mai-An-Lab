@@ -5,10 +5,12 @@ import 'package:mai_an_core/download_history.dart';
 import 'package:mai_an_core/download_jobs.dart' as remote;
 
 import '../library/browse_controller.dart' show LibraryView;
-import '../soulseek/soulseek_ui.dart' show SoulseekDownloadRow;
+import '../soulseek/soulseek_ui.dart'
+    show SoulseekDownloadRow, ResumeDirectDownloads;
 import '../ui/page_header.dart';
 import '../ui/tokens.dart';
-import 'download_dock.dart' show DownloadJobRow, RemoteDownloadJobRow;
+import 'download_dock.dart'
+    show DownloadJobRow, RemoteDownloadJobRow, DownloadSummary;
 import 'download_queue.dart';
 import 'quality_selector.dart';
 
@@ -276,6 +278,20 @@ class _DownloadsPageState extends State<DownloadsPage> {
                   padding: EdgeInsets.fromLTRB(hPad, top + 8, hPad, 32),
                   children: [
                     const _SectionTitle('Now'),
+                    if (context.isIPhone)
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          DownloadSummary.of(widget.queue).label,
+                          style: TextStyle(
+                            color: context.tones.dimOnTint,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    if (widget.queue.soulseek case final session?
+                        when session.isIPhone)
+                      ResumeDirectDownloads(session: session),
                     if (!hasNow)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 12),
