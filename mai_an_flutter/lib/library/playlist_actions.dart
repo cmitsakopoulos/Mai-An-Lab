@@ -175,7 +175,19 @@ class PlaylistActions {
     final picked = await showSmartPlaylistSheet(
       context,
       kind: kind,
-      seed: seed ?? _playingTrack(),
+      seed: seed,
+      suggested: _playingTrack(),
+      preview: (rule) async {
+        final repo = browse.library.repository;
+        if (repo == null) return const <Track>[];
+        final paths = await resolveSmartRule(
+          rule,
+          repo,
+          browse.library.stations,
+        );
+        final byPath = {for (final t in browse.library.allTracks) t.path: t};
+        return [for (final p in paths) ?byPath[p]];
+      },
       genres: () async {
         final repo = browse.library.repository;
         if (repo == null) return <String>[];

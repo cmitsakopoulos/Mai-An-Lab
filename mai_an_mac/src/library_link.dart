@@ -1343,7 +1343,24 @@ class LibraryLink {
         smartOf(target());
         if (body['size'] case final num n) op['size'] = n.toInt().clamp(1, 500);
       case 'extend':
-        if (smartOf(target())['kind'] != 'walk') {
+        // On from the walk's end, or (with `from`) a fresh walk from one of
+        // the playlist's songs: then any playlist the user edits will do.
+        final p = target();
+        final from = body['from'];
+        if (from is String && from.isNotEmpty) {
+          final s = p['smart'];
+          if (s is Map && s['kind'] != 'walk') {
+            throw const FormatException(
+              'This playlist updates itself, so songs can\'t be added to it',
+            );
+          }
+          if (_rows[from] == null) {
+            throw const FormatException(
+              'Choose a song that is on the phone to walk from',
+            );
+          }
+          op['from'] = from;
+        } else if (smartOf(p)['kind'] != 'walk') {
           throw const FormatException('Only a seed walk can be extended');
         }
         op['count'] = ((body['count'] as num?)?.toInt() ?? 10).clamp(1, 100);

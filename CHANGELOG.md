@@ -13,6 +13,17 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Added
 
+- **Playlists: Add more.** The end of a playlist's page is now the one
+  place to grow it: search the library, continue the walk (seed walks), or
+  walk from the last song: a fresh walk from whatever is last now, so you
+  can add a song by search and steer the walk from it. 5, 10 or 25 songs at
+  a time. Works on any playlist you edit, on the phone and the Companion.
+  Extend and Add songs left the header and menus, so nothing is offered
+  twice.
+- **Playlists: a step-by-step smart playlist builder.** Pick what fills it
+  from cards with a line each, then its song (the playing one is offered) or
+  genre, then size, name and colour, with a summary; on the phone, the first
+  songs are previewed before you create it.
 - Companion: while library changes move between the phone and the Mac, in
   either direction, the device pill beside the page title (and the phone's
   card on Devices) shows a fuel nozzle pumping into a filling database, with
@@ -103,6 +114,14 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   top instead of jumping to Authentication or AI Assistant.
 
 ### Fixed
+
+- Companion: a smart playlist's header showed its sparkle icon unsized, so
+  it filled half the page beside a tiny cover. The icon is small again, the
+  cover is larger, and walk actions (Rebuild, Size, Make plain) sit in one
+  Walk menu beside Play and Shuffle.
+- Phone: a playlist's cover tried only its first four albums for art, so it
+  often fell back to the icon; it now tries a dozen and takes the first four
+  with art. The fallback icon is smaller.
 
 - Search no longer crashes ("Too many elements") when a search finishes
   while it is putting the list back where you left it.

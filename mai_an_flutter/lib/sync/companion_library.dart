@@ -185,8 +185,15 @@ class RepoCompanionLibrary implements CompanionLibrary {
             );
           case 'extend':
             final pid = target();
-            final rule = ruleOf(pid);
-            if (rule.live) throw const _Refused('Only a walk can be extended');
+            // `from`: a fresh walk from one of its songs, on any playlist
+            // the user edits; without it, the walk carries on.
+            final from = o['from'] is String ? o['from'] as String : null;
+            final rule = from == null
+                ? ruleOf(pid)
+                : SmartRule.decode(playlists[pid]!.rule);
+            if (rule != null && rule.live) {
+              throw const _Refused('Only a walk can be extended');
+            }
             final have = [
               for (final t in await repo.tracksInPlaylist(pid)) t.path,
               ...await repo.missingPlaylistPaths(pid),
@@ -195,6 +202,7 @@ class RepoCompanionLibrary implements CompanionLibrary {
               rule,
               graphs,
               have: have,
+              from: from,
               count: ((o['count'] as num?)?.toInt() ?? 10).clamp(1, 100),
             );
             if (more.isEmpty) {

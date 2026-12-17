@@ -85,6 +85,26 @@ void main() {
     expect(lib.pending, isEmpty, reason: 'none of these waits for the phone');
   });
 
+  test('any playlist the user edits can walk on from one of its songs', () {
+    final plain = lib.enqueue({
+      'op': 'extend', 'playlist': 3, 'count': 5, 'from': '/m/b.flac',
+    });
+    expect(plain['from'], '/m/b.flac');
+    expect(plain['count'], 5);
+    expect(
+      () => lib.enqueue({'op': 'extend', 'playlist': 3}),
+      throwsA(isA<FormatException>()),
+    );
+    expect(
+      () => lib.enqueue({'op': 'extend', 'playlist': 1, 'from': '/m/b.flac'}),
+      throwsA(isA<FormatException>()),
+    );
+    expect(
+      () => lib.enqueue({'op': 'extend', 'playlist': 2, 'from': '/m/nope.flac'}),
+      throwsA(isA<FormatException>()),
+    );
+  });
+
   test('a refresh and an extended walk are asked of the phone', () {
     final refresh = lib.enqueue({'op': 'refresh', 'playlist': 1, 'size': 50});
     final extend = lib.enqueue({'op': 'extend', 'playlist': 2});

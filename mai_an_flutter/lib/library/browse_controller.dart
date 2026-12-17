@@ -668,11 +668,13 @@ class BrowseController extends ChangeNotifier {
     if (err != null) debugPrint('playlists: refresh of ${p.id} failed: $err');
   }
 
-  /// Continue a seed walk past the songs it holds. Returns how many came.
+  /// Continue a seed walk past the songs it holds, or with [from] walk on
+  /// from one of them (any playlist the user edits). Returns how many came.
   Future<(int, String?)> extendWalk(
     int id,
-    SmartRule rule, {
+    SmartRule? rule, {
     int count = 10,
+    String? from,
   }) async {
     final repo = library.repository;
     if (repo == null) return (0, 'The library is not open.');
@@ -686,6 +688,7 @@ class BrowseController extends ChangeNotifier {
         library.stations,
         have: have,
         count: count,
+        from: from,
       );
       if (more.isEmpty) return (0, 'The walk has nowhere further to go.');
       final err = await addToPlaylist(id, more);

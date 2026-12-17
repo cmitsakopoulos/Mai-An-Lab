@@ -64,6 +64,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
   bool _leaving = false;
 
   bool _selecting = false;
+  int _walkCount = 10; // songs per walk in Add more
   final Set<String> _selected = {};
 
   SmartRule? get _rule => SmartRule.decode(_p?.rule);
@@ -333,9 +334,6 @@ class _PlaylistPageState extends State<PlaylistPage> {
       canWrite: actions.canWrite,
       onPlay: _tracks.isEmpty ? null : () => _play(_tracks),
       onShuffle: _tracks.isEmpty ? null : () => _play(_tracks, shuffle: true),
-      onAddSongs: () => _addSongs(p),
-      onExtend: () => _extend(p),
-      onRebuild: () => _rebuild(p),
     );
     if (_tracks.isEmpty && _missing.isEmpty && _grey.isEmpty) {
       return ListView(
@@ -360,35 +358,45 @@ class _PlaylistPageState extends State<PlaylistPage> {
           return ReorderableListView.builder(
             padding: const EdgeInsets.only(bottom: 24),
             header: header,
-            footer: _missing.isEmpty && _grey.isEmpty
-                ? null
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (_grey.isNotEmpty)
-                        _GreySection(
-                          songs: _grey,
-                          onDownload: _downloadGrey,
-                          onSong: (t) => showGreySheet(
-                            context,
-                            t,
-                            download: () => _downloadGrey([t]),
-                            select: null,
-                            play: _streamAction(t),
-                            playNext: _streamAction(t, next: true),
-                          ),
-                        ),
-                      if (_missing.isNotEmpty)
-                        _MissingSection(
-                          paths: _missing,
-                          onRemove: actions.canWrite
-                              ? () => _write(
-                                  () => browse.removeMissing(widget.playlistId),
-                                ).then((_) => _load())
-                              : null,
-                        ),
-                    ],
+            footer: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_grey.isNotEmpty)
+                  _GreySection(
+                    songs: _grey,
+                    onDownload: _downloadGrey,
+                    onSong: (t) => showGreySheet(
+                      context,
+                      t,
+                      download: () => _downloadGrey([t]),
+                      select: null,
+                      play: _streamAction(t),
+                      playNext: _streamAction(t, next: true),
+                    ),
                   ),
+                if (_missing.isNotEmpty)
+                  _MissingSection(
+                    paths: _missing,
+                    onRemove: actions.canWrite
+                        ? () => _write(
+                            () => browse.removeMissing(widget.playlistId),
+                          ).then((_) => _load())
+                        : null,
+                  ),
+                if (_editable && _tracks.isNotEmpty)
+                  _AddMore(
+                    accent: accent,
+                    walk: _rule != null && !_rule!.live,
+                    seedLabel: _rule?.seedLabel,
+                    last: _tracks.last,
+                    count: _walkCount,
+                    onCount: (n) => setState(() => _walkCount = n),
+                    onSearch: () => _addSongs(p),
+                    onContinue: () => _walkOn(p),
+                    onFromLast: () => _walkOn(p, from: _tracks.last),
+                  ),
+              ],
+            ),
             buildDefaultDragHandles: false,
             itemCount: _tracks.length,
             onReorder: _reorder,
@@ -656,7 +664,6 @@ class _PlaylistPageState extends State<PlaylistPage> {
               children: [
                 item('edit', Icons.edit_outlined, 'Name and colour', on: w),
                 if (_editable) ...[
-                  item('add', Icons.add_rounded, 'Add songs'),
                   item(
                     'sort',
                     Icons.sort_rounded,
@@ -672,14 +679,21 @@ class _PlaylistPageState extends State<PlaylistPage> {
                     sub: '${rule.size} songs',
                   ),
                   if (rule.live)
-                    item('refresh', Icons.refresh_rounded, 'Refresh now'),
+                    item('refresh', Icons.refresh_rounded, 'Refresh now')
+                  else
+                    item(
+                      'rebuild',
+                      Icons.refresh_rounded,
+                      'Rebuild the walk',
+                      sub: 'Walks again from ${rule.seedLabel ?? 'the seed'}',
+                    ),
                   item(
                     'plain',
                     Icons.lock_open_rounded,
                     'Make it a plain playlist',
                     sub: rule.live
                         ? 'Keeps these songs and stops updating, so you can edit it'
-                        : 'Forgets the seed; Extend and Rebuild go away',
+                        : 'Forgets the seed; Continue the walk and Rebuild go away',
                   ),
                 ],
                 item(
@@ -729,8 +743,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
     switch (picked) {
       case 'edit':
         actions.edit(context, p);
-      case 'add':
-        await _addSongs(p);
+      case 'rebuild':
+        await _rebuild(p);
       case 'sort':
         await _sortMenu();
       case 'size':
@@ -877,17 +891,28 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (n > 0) await _load();
   }
 
-  Future<void> _extend(PlaylistRow p) async {
-    final rule = _rule;
-    if (rule == null) return;
+  /// Add more by walking: on from the walk's end, or with [from] a fresh
+  /// walk from that song (the last one now).
+  Future<void> _walkOn(PlaylistRow p, {Track? from}) async {
     final say = PlaylistActions.sayer(context);
     var added = 0;
     await _write(() async {
-      final (n, err) = await browse.extendWalk(p.id, rule);
+      final (n, err) = await browse.extendWalk(
+        p.id,
+        _rule,
+        count: _walkCount,
+        from: from?.path,
+      );
       added = n;
       return err;
     });
-    if (added > 0) say('Walked $added songs further.');
+    if (added > 0) {
+      say(
+        from == null
+            ? 'Walked $added songs further.'
+            : 'Walked $added songs on from “${from.title}”.',
+      );
+    }
     await _load();
   }
 
@@ -934,9 +959,6 @@ class _Header extends StatelessWidget {
     required this.canWrite,
     required this.onPlay,
     required this.onShuffle,
-    required this.onAddSongs,
-    required this.onExtend,
-    required this.onRebuild,
   });
 
   final PlaylistRow playlist;
@@ -947,9 +969,6 @@ class _Header extends StatelessWidget {
   final bool canWrite;
   final VoidCallback? onPlay;
   final VoidCallback? onShuffle;
-  final VoidCallback onAddSongs;
-  final VoidCallback onExtend;
-  final VoidCallback onRebuild;
 
   @override
   Widget build(BuildContext context) {
@@ -1045,40 +1064,9 @@ class _Header extends StatelessWidget {
               ),
             ],
           ),
-          if (canWrite &&
-              (editable || (r != null && !r.live)) &&
-              tracks.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (editable)
-                  TextButton.icon(
-                    style: TextButton.styleFrom(foregroundColor: accent),
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('Add songs'),
-                    onPressed: onAddSongs,
-                  ),
-                if (r != null && !r.live) ...[
-                  TextButton.icon(
-                    style: TextButton.styleFrom(foregroundColor: accent),
-                    icon: const Icon(Icons.east_rounded, size: 18),
-                    label: const Text('Extend'),
-                    onPressed: onExtend,
-                  ),
-                  TextButton.icon(
-                    style: TextButton.styleFrom(foregroundColor: accent),
-                    icon: const Icon(Icons.refresh_rounded, size: 18),
-                    label: const Text('Rebuild'),
-                    onPressed: onRebuild,
-                  ),
-                ],
-              ],
-            ),
-          ],
           if (editable && tracks.length > 1)
             const Padding(
-              padding: EdgeInsets.only(top: 2),
+              padding: EdgeInsets.only(top: 8),
               child: Text(
                 'Hold a song to move it · swipe left to remove',
                 style: TextStyle(color: Tokens.textTertiary, fontSize: 11),
@@ -1090,13 +1078,130 @@ class _Header extends StatelessWidget {
   }
 }
 
-/// Up to four tracks from different albums: the cover mosaic.
+/// One track per album, the first dozen albums: the cover mosaic takes the
+/// first four that have art, so albums without any don't leave it bare.
 List<Track> _coverTracks(List<Track> tracks) {
   final seen = <String>{};
   return [
     for (final t in tracks)
       if (seen.add('${t.artist}\u0000${t.album}')) t,
-  ].take(4).toList();
+  ].take(12).toList();
+}
+
+/// The one place to grow a playlist: search the library, carry a walk on,
+/// or walk on from the song that is last now (any playlist you edit).
+class _AddMore extends StatelessWidget {
+  const _AddMore({
+    required this.accent,
+    required this.walk,
+    required this.seedLabel,
+    required this.last,
+    required this.count,
+    required this.onCount,
+    required this.onSearch,
+    required this.onContinue,
+    required this.onFromLast,
+  });
+
+  final Color accent;
+  final bool walk;
+  final String? seedLabel;
+  final Track last;
+  final int count;
+  final ValueChanged<int> onCount;
+  final VoidCallback onSearch;
+  final VoidCallback onContinue;
+  final VoidCallback onFromLast;
+
+  @override
+  Widget build(BuildContext context) {
+    final pad = Tokens.pagePad(context);
+    Widget tile(IconData icon, String title, String sub, VoidCallback onTap) =>
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Material(
+            color: Tokens.surface2,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Tokens.radiusCard),
+              side: const BorderSide(color: Tokens.edge),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              leading: Icon(icon, color: accent),
+              title: Text(
+                title,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                sub,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Tokens.dim, fontSize: 12),
+              ),
+              onTap: onTap,
+            ),
+          ),
+        );
+    return Padding(
+      padding: EdgeInsets.fromLTRB(pad, 20, pad, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'ADD MORE',
+            style: TextStyle(
+              color: Tokens.dim,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.3,
+            ),
+          ),
+          const SizedBox(height: 10),
+          tile(
+            Icons.search_rounded,
+            'Search for songs',
+            'Pick songs from your library',
+            onSearch,
+          ),
+          if (walk)
+            tile(
+              Icons.east_rounded,
+              'Continue the walk',
+              'On from where the walk from ${seedLabel ?? 'its seed'} '
+                  'stopped, no repeats',
+              onContinue,
+            ),
+          tile(
+            Icons.auto_awesome_rounded,
+            'Walk from the last song',
+            'A fresh walk from “${last.title}”. Add a song by search '
+                'first to steer it',
+            onFromLast,
+          ),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Songs per walk',
+                  style: TextStyle(color: Tokens.dim, fontSize: 12),
+                ),
+              ),
+              SegmentedButton<int>(
+                segments: [
+                  for (final n in const [5, 10, 25])
+                    ButtonSegment(value: n, label: Text('$n')),
+                ],
+                selected: {count},
+                showSelectedIcon: false,
+                style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                onSelectionChanged: (s) => onCount(s.first),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _EmptyPlaylist extends StatelessWidget {

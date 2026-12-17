@@ -376,7 +376,9 @@ body.dragging:not([data-page=transfers]) .veil{display:grid}
 .pl-row .t small{font-size:11.5px;color:var(--mute)}
 .pl-row.deleting{opacity:.45;text-decoration:line-through}
 .pl-head{display:flex;gap:16px;align-items:center;margin-bottom:14px}
-.cover.pl-cover{width:76px;height:76px;border-radius:16px}
+.cover.pl-cover{width:112px;height:112px;border-radius:18px;flex:none}
+.pl-rule{margin-top:4px;display:flex;gap:6px;align-items:center}
+.pl-rule svg{width:14px;height:14px;flex:none;color:var(--accent)}
 .pl-color{position:absolute;right:5px;bottom:5px;width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.85);box-shadow:0 1px 3px rgba(0,0,0,.4);cursor:pointer;z-index:1}
 .pl-color input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
 .cover.pl-mini{border-radius:8px}
@@ -402,6 +404,17 @@ body.dragging:not([data-page=transfers]) .veil{display:grid}
 .handle{cursor:grab;color:var(--faint)}
 .fmt{font-size:10px;font-weight:700;padding:2px 6px;border-radius:5px;background:var(--card3);color:var(--mute);letter-spacing:.03em;text-transform:uppercase}
 .add{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.add-seg button{display:inline-flex;align-items:center;gap:6px}
+.add-seg svg{width:13px;height:13px}
+.wiz-kinds{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.wiz-kind{display:flex;gap:10px;align-items:flex-start;text-align:left;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card2);white-space:normal}
+.wiz-kind:hover{border-color:var(--line2)}
+.wiz-kind.on{border-color:var(--accent);background:var(--accent-soft)}
+.wiz-kind b{display:block;font-size:13px;font-weight:650;color:var(--ink)}
+.wiz-kind small{display:block;font-size:11.5px;color:var(--mute);margin-top:2px;line-height:1.35;font-weight:450}
+.wiz-ico{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);flex:none}
+.wiz-ico svg{width:16px;height:16px}
+.wiz-sum{padding:10px 12px;border-radius:10px;background:var(--card2);border:1px solid var(--line)}
 .results{max-height:300px;overflow:auto;margin-top:8px}
 .results .item{padding:7px 4px}
 

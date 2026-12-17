@@ -278,20 +278,31 @@ class _TrackPickerState extends State<_TrackPicker> {
 
 // ── the smart playlist builder ─────────────────────────────────────────────
 
-/// Build a smart playlist. [seed] starts a walk from it (the playing song,
-/// say); [pickSeed] chooses another. Resolves with the name and the rule.
+/// Build a smart playlist, a step at a time: what fills it, where it starts
+/// (a walk's song or a genre; the others skip this), then the details with
+/// a look at the first songs. [seed] (a song's menu) starts on the details
+/// of a walk from it; [suggested] (the playing song) is offered as a seed.
+/// Resolves with the name and the rule.
 Future<(String, SmartRule)?> showSmartPlaylistSheet(
   BuildContext context, {
   required Future<List<String>> Function() genres,
   required Future<Track?> Function(BuildContext) pickSeed,
+  Future<List<Track>> Function(SmartRule)? preview,
   SmartKind kind = SmartKind.walk,
   Track? seed,
+  Track? suggested,
 }) => showFrostedSheet<(String, SmartRule)>(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
-  builder: (_) =>
-      _SmartBuilder(genres: genres, pickSeed: pickSeed, kind: kind, seed: seed),
+  builder: (_) => _SmartBuilder(
+    genres: genres,
+    pickSeed: pickSeed,
+    preview: preview,
+    kind: kind,
+    seed: seed,
+    suggested: suggested,
+  ),
 );
 
 /// "Title · Artist", as a walk's rule shows its seed.
@@ -299,17 +310,30 @@ String seedLabel(Track t) => t.artist.isEmpty || t.artist == 'Unknown'
     ? t.title
     : '${t.title} · ${t.artist}';
 
+IconData smartIcon(SmartKind k) => switch (k) {
+  SmartKind.walk => Icons.auto_awesome_rounded,
+  SmartKind.mostPlayed => Icons.repeat_rounded,
+  SmartKind.recentlyAdded => Icons.new_releases_outlined,
+  SmartKind.recentlyPlayed => Icons.history_rounded,
+  SmartKind.neverPlayed => Icons.hearing_disabled_outlined,
+  SmartKind.genre => Icons.category_outlined,
+};
+
 class _SmartBuilder extends StatefulWidget {
   const _SmartBuilder({
     required this.genres,
     required this.pickSeed,
     required this.kind,
+    this.preview,
     this.seed,
+    this.suggested,
   });
   final Future<List<String>> Function() genres;
   final Future<Track?> Function(BuildContext) pickSeed;
+  final Future<List<Track>> Function(SmartRule)? preview;
   final SmartKind kind;
   final Track? seed;
+  final Track? suggested;
 
   @override
   State<_SmartBuilder> createState() => _SmartBuilderState();
@@ -318,12 +342,15 @@ class _SmartBuilder extends StatefulWidget {
 class _SmartBuilderState extends State<_SmartBuilder> {
   late SmartKind _kind = widget.kind;
   late Track? _seed = widget.seed;
+  late int _step = widget.seed != null ? 3 : 1;
   bool _focused = false;
   int _size = 25;
   String? _genre;
   late final Future<List<String>> _genres = widget.genres();
   final _name = TextEditingController();
   bool _named = false; // typed by hand: stop suggesting
+  Future<List<Track>>? _preview;
+  String _previewKey = '';
 
   @override
   void initState() {
@@ -348,45 +375,96 @@ class _SmartBuilderState extends State<_SmartBuilder> {
     genre: _kind == SmartKind.genre ? _genre : null,
   );
 
+  bool get _needsSource => _kind == SmartKind.walk || _kind == SmartKind.genre;
+
   bool get _ready => switch (_kind) {
     SmartKind.walk => _seed != null,
     SmartKind.genre => _genre != null,
     _ => true,
   };
 
+  int get _total => _needsSource ? 3 : 2;
+
   void _suggest() {
     if (!_named) _name.text = _rule.suggestedName;
   }
 
+  void _go(int step) => setState(() => _step = step);
+
+  /// The first songs of the rule as it stands, fetched again when it changes.
+  Future<List<Track>>? _previewNow() {
+    final f = widget.preview;
+    if (f == null || !_ready) return null;
+    final r = _rule;
+    final key = r.copyWith(size: 5).encode();
+    if (key != _previewKey) {
+      _previewKey = key;
+      _preview = f(r.copyWith(size: 5)).catchError((Object _) => <Track>[]);
+    }
+    return _preview;
+  }
+
+  static const _label = TextStyle(
+    color: Tokens.dim,
+    fontSize: 12,
+    fontWeight: FontWeight.w600,
+    letterSpacing: 0.3,
+  );
+
   @override
   Widget build(BuildContext context) {
     final accent = CategoryPalette.of(context).playlist;
-    final primary = Theme.of(context).colorScheme.primary;
-    TextStyle label = const TextStyle(
-      color: Tokens.dim,
-      fontSize: 12,
-      fontWeight: FontWeight.w600,
-      letterSpacing: 0.3,
-    );
+    final at = _step == 1 ? 1 : (_step == 2 ? 2 : _total);
+    final question = switch (_step) {
+      1 => 'What fills it?',
+      2 =>
+        _kind == SmartKind.genre
+            ? 'Which genre?'
+            : 'Which song does it start from?',
+      _ => 'The details',
+    };
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                Icon(Icons.auto_awesome_rounded, color: accent, size: 20),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'Smart playlist',
-                    style: TextStyle(
-                      color: Tokens.text,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
+                if (_step > 1)
+                  IconButton(
+                    icon: const Icon(Icons.arrow_back_rounded),
+                    tooltip: 'Back',
+                    color: Tokens.dim,
+                    onPressed: () => _go(_step == 3 && _needsSource ? 2 : 1),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Icon(
+                      Icons.auto_awesome_rounded,
+                      color: accent,
+                      size: 20,
                     ),
+                  ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Smart playlist',
+                        style: TextStyle(
+                          color: Tokens.text,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        'Step $at of $_total · $question',
+                        style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                      ),
+                    ],
                   ),
                 ),
                 IconButton(
@@ -397,163 +475,285 @@ class _SmartBuilderState extends State<_SmartBuilder> {
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            Text('FILL IT WITH', style: label),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final k in SmartKind.values)
-                  ChoiceChip(
-                    label: Text(k.label),
-                    selected: _kind == k,
-                    onSelected: (_) => setState(() {
-                      _kind = k;
-                      _suggest();
-                    }),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              _kind.blurb +
-                  (_rule.live
-                      ? '. Updates itself every time you open it.'
-                      : '. Made once; edit it freely afterwards.'),
-              style: const TextStyle(color: Tokens.dim, fontSize: 12),
-            ),
-            const SizedBox(height: 18),
-            if (_kind == SmartKind.walk) ...[
-              Text('SEED SONG', style: label),
-              const SizedBox(height: 6),
-              Container(
-                decoration: BoxDecoration(
-                  border: Border.all(color: Tokens.edge),
-                  borderRadius: BorderRadius.circular(Tokens.radiusCard),
-                ),
-                child: _seed == null
-                    ? ListTile(
-                        leading: Icon(Icons.search_rounded, color: primary),
-                        title: const Text('Choose a song to start from'),
-                        onTap: _chooseSeed,
-                      )
-                    : SizedBox(
-                        height: TrackRow.height,
-                        child: TrackRow(
-                          track: _seed!,
-                          onTap: _chooseSeed,
-                          trailing: TextButton(
-                            onPressed: _chooseSeed,
-                            child: const Text('Change'),
-                          ),
-                        ),
-                      ),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Stay in its genre'),
-                subtitle: const Text(
-                  'Off: the walk may drift into neighbouring sounds',
-                  style: TextStyle(color: Tokens.dim, fontSize: 12),
-                ),
-                value: _focused,
-                onChanged: (v) => setState(() => _focused = v),
-              ),
-              const SizedBox(height: 8),
-            ],
-            if (_kind == SmartKind.genre) ...[
-              Text('GENRE', style: label),
-              const SizedBox(height: 6),
-              FutureBuilder<List<String>>(
-                future: _genres,
-                builder: (context, snap) {
-                  final list = snap.data;
-                  if (list == null) {
-                    return const LinearProgressIndicator();
-                  }
-                  if (list.isEmpty) {
-                    return const Text(
-                      'No genres yet. Enrich artist tags in Settings.',
-                      style: TextStyle(color: Tokens.dim),
-                    );
-                  }
-                  return DropdownMenu<String>(
-                    initialSelection: _genre,
-                    expandedInsets: EdgeInsets.zero,
-                    hintText: 'Choose a genre',
-                    enableFilter: true,
-                    requestFocusOnTap: true,
-                    menuHeight: 320,
-                    dropdownMenuEntries: [
-                      for (final g in list)
-                        DropdownMenuEntry(value: g, label: g),
-                    ],
-                    onSelected: (g) => setState(() {
-                      _genre = g;
-                      _suggest();
-                    }),
-                  );
-                },
-              ),
-              const SizedBox(height: 18),
-            ],
-            Text('SONGS', style: label),
-            const SizedBox(height: 8),
-            SegmentedButton<int>(
-              segments: [
-                for (final n in SmartRule.sizes)
-                  ButtonSegment(value: n, label: Text('$n')),
-              ],
-              selected: {_size},
-              showSelectedIcon: false,
-              onSelectionChanged: (s) => setState(() {
-                _size = s.first;
-                _suggest();
-              }),
-            ),
-            const SizedBox(height: 18),
-            Text('NAME', style: label),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _name,
-              onChanged: (_) => setState(() => _named = true),
-              decoration: InputDecoration(
-                isDense: true,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(Tokens.radiusControl),
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: primary,
-                  foregroundColor: Tokens.onAccent(primary),
-                ),
-                icon: const Icon(Icons.auto_awesome_rounded),
-                label: const Text('Create'),
-                onPressed: !_ready || _name.text.trim().isEmpty
-                    ? null
-                    : () => Navigator.pop(context, (_name.text.trim(), _rule)),
-              ),
-            ),
+            const SizedBox(height: 14),
+            ...switch (_step) {
+              1 => _kindStep(accent),
+              2 => _kind == SmartKind.genre ? _genreStep() : _seedStep(),
+              _ => _detailsStep(),
+            },
           ],
         ),
       ),
     );
   }
 
-  Future<void> _chooseSeed() async {
-    final t = await widget.pickSeed(context);
-    if (t == null || !mounted) return;
-    setState(() {
-      _seed = t;
-      _suggest();
-    });
+  List<Widget> _kindStep(Color accent) => [
+    for (final k in SmartKind.values)
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Material(
+          color: _kind == k && _step > 1
+              ? accent.withValues(alpha: 0.12)
+              : Tokens.surface2,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(Tokens.radiusCard),
+            side: BorderSide(color: Tokens.edge),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: ListTile(
+            leading: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(smartIcon(k), color: accent, size: 20),
+            ),
+            title: Text(
+              k.label,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            subtitle: Text(
+              k == SmartKind.walk
+                  ? '${k.blurb}. Made once; yours to edit.'
+                  : '${k.blurb}. Updates itself.',
+              style: const TextStyle(color: Tokens.dim, fontSize: 12),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right_rounded,
+              color: Tokens.dim,
+            ),
+            onTap: () => setState(() {
+              _kind = k;
+              _suggest();
+              _step = _needsSource ? 2 : 3;
+            }),
+          ),
+        ),
+      ),
+  ];
+
+  List<Widget> _seedStep() {
+    final primary = Theme.of(context).colorScheme.primary;
+    final now = widget.suggested;
+    Widget song(Track t, String? tag) => Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        border: Border.all(
+          color: _seed?.path == t.path ? primary : Tokens.edge,
+        ),
+        borderRadius: BorderRadius.circular(Tokens.radiusCard),
+      ),
+      child: SizedBox(
+        height: TrackRow.height,
+        child: TrackRow(
+          track: t,
+          onTap: () => _pickedSeed(t),
+          trailing: tag == null
+              ? null
+              : Text(tag, style: TextStyle(color: primary, fontSize: 12)),
+        ),
+      ),
+    );
+    return [
+      const Text(
+        'The walk starts here and flows on, song by song, to what sounds '
+        'closest.',
+        style: TextStyle(color: Tokens.dim, fontSize: 12),
+      ),
+      const SizedBox(height: 12),
+      if (_seed != null && _seed!.path != now?.path) song(_seed!, 'Chosen'),
+      if (now != null) song(now, 'Playing now'),
+      Container(
+        decoration: BoxDecoration(
+          border: Border.all(color: Tokens.edge),
+          borderRadius: BorderRadius.circular(Tokens.radiusCard),
+        ),
+        child: ListTile(
+          leading: Icon(Icons.search_rounded, color: primary),
+          title: Text(
+            now == null && _seed == null
+                ? 'Choose a song to start from'
+                : 'Another song…',
+          ),
+          onTap: () async {
+            final t = await widget.pickSeed(context);
+            if (t != null && mounted) _pickedSeed(t);
+          },
+        ),
+      ),
+    ];
+  }
+
+  void _pickedSeed(Track t) => setState(() {
+    _seed = t;
+    _suggest();
+    _step = 3;
+  });
+
+  List<Widget> _genreStep() => [
+    const Text(
+      'The newest songs of the genre you pick.',
+      style: TextStyle(color: Tokens.dim, fontSize: 12),
+    ),
+    const SizedBox(height: 12),
+    FutureBuilder<List<String>>(
+      future: _genres,
+      builder: (context, snap) {
+        final list = snap.data;
+        if (list == null) return const LinearProgressIndicator();
+        if (list.isEmpty) {
+          return const Text(
+            'No genres yet. Enrich artist tags in Settings.',
+            style: TextStyle(color: Tokens.dim),
+          );
+        }
+        return DropdownMenu<String>(
+          initialSelection: _genre,
+          expandedInsets: EdgeInsets.zero,
+          hintText: 'Choose a genre',
+          enableFilter: true,
+          requestFocusOnTap: true,
+          menuHeight: 320,
+          dropdownMenuEntries: [
+            for (final g in list) DropdownMenuEntry(value: g, label: g),
+          ],
+          onSelected: (g) => setState(() {
+            _genre = g;
+            _suggest();
+            if (g != null) _step = 3;
+          }),
+        );
+      },
+    ),
+  ];
+
+  List<Widget> _detailsStep() {
+    final primary = Theme.of(context).colorScheme.primary;
+    final r = _rule;
+    final summary = switch (_kind) {
+      SmartKind.walk =>
+        '$_size songs flowing on from ${r.seedLabel ?? 'a song'}'
+            '${_focused ? ', staying in its genre' : ''}. Made once: edit '
+            'it freely, and add more from its page.',
+      SmartKind.genre => 'The newest $_size songs of $_genre. Updates itself.',
+      _ => '${_kind.label}: $_size songs. Updates itself.',
+    };
+    final preview = _previewNow();
+    return [
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Tokens.surface2,
+          border: Border.all(color: Tokens.edge),
+          borderRadius: BorderRadius.circular(Tokens.radiusCard),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              summary,
+              style: const TextStyle(color: Tokens.text, fontSize: 13),
+            ),
+            if (preview != null)
+              FutureBuilder<List<Track>>(
+                future: preview,
+                builder: (context, snap) {
+                  final list = snap.data;
+                  if (list == null) {
+                    return const Padding(
+                      padding: EdgeInsets.only(top: 10),
+                      child: LinearProgressIndicator(minHeight: 2),
+                    );
+                  }
+                  if (list.isEmpty) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('STARTS WITH', style: _label),
+                        const SizedBox(height: 4),
+                        for (final (i, t) in list.indexed)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Text(
+                              '${i + 1}. ${seedLabel(t)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Tokens.dim,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 18),
+      const Text('SONGS', style: _label),
+      const SizedBox(height: 8),
+      SegmentedButton<int>(
+        segments: [
+          for (final n in SmartRule.sizes)
+            ButtonSegment(value: n, label: Text('$n')),
+        ],
+        selected: {_size},
+        showSelectedIcon: false,
+        onSelectionChanged: (s) => setState(() {
+          _size = s.first;
+          _suggest();
+        }),
+      ),
+      if (_kind == SmartKind.walk)
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Stay in its genre'),
+          subtitle: const Text(
+            'Off: the walk may drift into neighbouring sounds',
+            style: TextStyle(color: Tokens.dim, fontSize: 12),
+          ),
+          value: _focused,
+          onChanged: (v) => setState(() => _focused = v),
+        )
+      else
+        const SizedBox(height: 18),
+      const Text('NAME', style: _label),
+      const SizedBox(height: 6),
+      TextField(
+        controller: _name,
+        onChanged: (_) => setState(() => _named = true),
+        decoration: InputDecoration(
+          isDense: true,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(Tokens.radiusControl),
+          ),
+        ),
+      ),
+      const SizedBox(height: 20),
+      SizedBox(
+        width: double.infinity,
+        height: 48,
+        child: FilledButton.icon(
+          style: FilledButton.styleFrom(
+            backgroundColor: primary,
+            foregroundColor: Tokens.onAccent(primary),
+          ),
+          icon: const Icon(Icons.auto_awesome_rounded),
+          label: const Text('Create'),
+          onPressed: !_ready || _name.text.trim().isEmpty
+              ? null
+              : () => Navigator.pop(context, (_name.text.trim(), _rule)),
+        ),
+      ),
+    ];
   }
 }
 
