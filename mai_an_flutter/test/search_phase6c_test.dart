@@ -24,6 +24,9 @@ import 'package:mai_an_lab/downloads/app_download_host.dart';
 import 'package:mai_an_lab/downloads/catalogue_journal.dart';
 import 'package:mai_an_lab/downloads/companion_download.dart'
     show DownloadProgress;
+import 'package:mai_an_core/download_history.dart' show DownloadRecord, DownloadOutcome;
+import 'package:mai_an_lab/downloads/household_downloads.dart';
+import 'package:mai_an_lab/sync/sync_manager.dart' show CompanionSyncManager;
 import 'package:mai_an_lab/downloads/download_history.dart';
 import 'package:mai_an_lab/downloads/download_queue.dart';
 import 'package:mai_an_lab/downloads/quality_selector.dart';
@@ -285,6 +288,17 @@ class _FakePlaybackBackend implements PlaybackBackend {
   Future<void> setEqGains(List<double> gains) async {}
   @override
   Future<void> setLoudnessBoost(double boostDb) async {}
+}
+
+class _NoSync extends Fake implements CompanionSyncManager {}
+
+class _History extends HouseholdDownloads {
+  _History() : super(_NoSync(), () => null, null);
+
+  @override
+  Future<void> recordHistory(DownloadRecord record) async {
+    history.add(record);
+  }
 }
 
 class _FakeDownloadHost implements DownloadHost {
@@ -614,24 +628,30 @@ void main() {
             }
           },
         );
+        final household = _History();
         final q = DownloadQueue(
           host,
           journal: store,
           retryDelay: (_) => Duration.zero,
         );
+        q.household = household;
         final first = q.enqueue({'id': '1', 'source': 'qobuz'});
         await q.worker;
         expect(first.status, 'Paused');
         expect(old.readAsStringSync(), 'previous');
         expect(await history.load(), isEmpty);
         store.close();
-        final resumed = DownloadQueue(host, journal: store)..restoreCatalogue();
+        expect(household.history, isEmpty);
+        final resumed = DownloadQueue(host, journal: store)..household = household
+          ..restoreCatalogue();
         final retry = resumed.retry(resumed.jobs.single.id)!;
         final second = resumed.enqueue({'id': '2', 'source': 'qobuz'});
         await resumed.worker;
         expect(retry.state, JobState.done);
         expect(second.state, JobState.done);
-        expect((await history.load()).length, 2);
+        expect(await history.load(), isEmpty);
+        expect(household.history.map((r) => r.request?['id']), ['1', '2']);
+        expect(household.history.every((r) => r.outcome == DownloadOutcome.done && r.trackCount == 1), isTrue);
         expect(store.interrupted, isEmpty);
         expect(completions, [false, true]);
         expect(authorizations, 3);
@@ -639,7 +659,7 @@ void main() {
       },
     );
 
-    test('downloads from Qobuz, tags file, and writes history.json', () async {
+    test('downloads from Qobuz, tags file, and leaves legacy history empty', () async {
       final dlDir = Directory.systemTemp.createTempSync('mai_an_dl_out');
       addTearDown(() => dlDir.deleteSync(recursive: true));
       final cfgStore = ConfigStore(dir.path);

@@ -668,11 +668,13 @@ class SearchResultRow extends StatelessWidget {
                       color: onRetry == null
                           ? context.tones.dim
                           : context.warning,
-                      visualDensity: VisualDensity.compact,
+                      visualDensity: context.isIPhone
+                          ? VisualDensity.standard
+                          : VisualDensity.compact,
                       padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                        minWidth: 36,
-                        minHeight: 36,
+                      constraints: BoxConstraints(
+                        minWidth: context.isIPhone ? 44 : 36,
+                        minHeight: context.isIPhone ? 44 : 36,
                       ),
                       tooltip: onRetry != null
                           ? 'Try someone else'

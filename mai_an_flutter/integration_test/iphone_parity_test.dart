@@ -10,7 +10,7 @@ import 'package:mai_an_lab/app_shell.dart';
 import 'package:mai_an_lab/core/config_file.dart';
 import 'package:mai_an_lab/core/haptics.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
-import 'package:mai_an_lab/downloads/download_dock.dart';
+import 'package:mai_an_lab/downloads/downloads_page.dart';
 import 'package:mai_an_lab/downloads/download_queue.dart';
 import 'package:mai_an_lab/library/browse_controller.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
@@ -30,7 +30,7 @@ import 'package:mai_an_lab/soulseek/iphone_soulseek_account.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
 import 'package:mai_an_lab/soulseek/soulseek_chat_ui.dart';
 import 'package:mai_an_lab/soulseek/soulseek_session.dart';
-import 'package:mai_an_lab/soulseek/soulseek_ui.dart';
+import 'package:mai_an_lab/ui/source_capsule.dart';
 import 'package:mai_an_lab/sources/streamrip_search.dart';
 import 'package:mai_an_lab/ui/media_row.dart';
 import 'package:mai_an_lab/ui/page_header.dart';
@@ -237,7 +237,7 @@ void main() {
         final position = Scrollable.of(context).position;
         position.jumpTo(0);
         await frames();
-        final status = find.byType(SoulseekDockPill);
+        final status = find.byType(SourceCapsule);
         final mini = find.byType(MiniPlayer);
         final dockTop = t.getTopLeft(status).dy;
         final header = HeaderInsets.topOf(t.element(rows.first));
@@ -317,11 +317,10 @@ void main() {
       ctrl.tracks.last['name'] as String,
       search: true,
     );
-    await tap(find.byTooltip('Sort'));
-    await capture('03-sort');
-    await tap(item('Size'));
-    expect(ctrl.refine.sort, SearchSort.size);
     await tap(find.byTooltip('Filter results'));
+    await capture('03-sort');
+    await tap(find.text('Size'));
+    expect(ctrl.refine.sort, SearchSort.size);
     await tap(find.text('Lossless only'));
     expect(ctrl.refine.losslessOnly, isTrue);
     await capture('04-filter');
@@ -340,7 +339,7 @@ void main() {
       search: true,
     );
     // Keep the worker held. Move simulated jobs through the real history,
-    // then use the sheet's Retry and Cancel buttons and inspect the queue.
+    // then use the page's Retry and Cancel buttons and inspect the queue.
     DownloadJob job(String title) => queue.enqueue({
       'source': 'companion',
       'id': title,
@@ -362,8 +361,8 @@ void main() {
     );
     await frames();
     expect(queue.isIdle, isTrue);
-    await tap(find.byIcon(Icons.download_rounded).first);
-    expect(find.byType(DownloadSheet), findsOneWidget);
+    await tap(find.bySemanticsLabel('Downloads'));
+    expect(find.byType(DownloadsPage), findsOneWidget);
     expect(find.text('1 failed · 1 finished'), findsOneWidget);
     await capture('07-retry');
     await tap(find.byTooltip('Retry'));
@@ -372,7 +371,7 @@ void main() {
     await capture('08-queued');
     await tap(find.byTooltip('Cancel'));
     expect(queue.pending, isEmpty);
-    await tap(find.byTooltip('Close downloads'));
+    await tap(find.byTooltip('Back'));
     await tap(find.text('Library').last);
     await checkTail('09-tracks', songs.first);
     final tracksScroll = Scrollable.of(t.element(rows.first)).position;
@@ -423,7 +422,7 @@ void main() {
       const TransferUpdate(TransferState.transferring, bytes: partial),
     );
     await frames();
-    await tap(find.byIcon(Icons.download_rounded).first);
+    await tap(find.bySemanticsLabel('Downloads'));
     expect(find.text('1 downloading · 1 finished · 1 stopped'), findsOneWidget);
     await capture('13-transferring');
     original.add(
@@ -446,7 +445,7 @@ void main() {
     expect(session.directQueue!.items.single.bytes, partial);
     expect(
       find.descendant(
-        of: find.byType(DownloadSheet),
+        of: find.byType(DownloadsPage),
         matching: find.text('Paused at 4.0 MB of 12.4 MB.'),
       ),
       findsOneWidget,
@@ -457,11 +456,11 @@ void main() {
     await frames();
     expect(find.text('Resume download').hitTestable(), findsOneWidget);
     await capture('15-restored-large');
-    await tap(find.byTooltip('Close downloads'));
+    await tap(find.byTooltip('Back'));
     await capture('16-local-results-large');
-    // A paused download adds a second pill above the player. Check that
-    // the last file remains reachable with both pills at double text size.
-    expect(find.text('1 unfinished download'), findsOneWidget);
+    // A paused download remains reachable in the same capsule at 200%.
+    expect(find.byType(SourceCapsule), findsOneWidget);
+    expect(find.textContaining('1 paused'), findsOneWidget);
     await checkTail(
       '17-paused',
       ctrl.tracks.last['name'] as String,

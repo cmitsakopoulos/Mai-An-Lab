@@ -212,9 +212,8 @@ class AppDownloadHost implements DownloadHost {
         }
       }
     }
-    if (history != null && saved.isNotEmpty && !isCompanionUrl(job.url)) {
-      await history!.add({...job.metadata, 'url': job.url});
-    }
+    // DownloadQueue records household history after publication. Writing
+    // legacy history.json here would reimport these jobs at the next launch.
     return saved;
   }
 

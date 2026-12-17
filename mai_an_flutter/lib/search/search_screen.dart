@@ -411,6 +411,35 @@ class _SearchScreenState extends State<SearchScreen> {
         final hiddenByFilters = counts != null && counts.shown > 0
             ? counts.total - counts.shown
             : 0;
+        // Keep the first result and its Retry/Get targets below live iPhone
+        // status. The floating banner can otherwise intercept their taps.
+        final phoneSession = ctrl.soulseek?.isIPhone == true;
+        final banners = <Widget>[
+          if (ctrl.searchBanner case final m?)
+            ProgressBanner(
+              value: null,
+              status: m.line,
+              overlay: !phoneSession,
+              action: ctrl.soulseekSearching && !ctrl.stoppingSoulseek
+                  ? TextButton(
+                      onPressed: ctrl.stopSoulseekSearch,
+                      child: const Text('Stop'),
+                    )
+                  : null,
+            ),
+          if (ctrl.previewCardVisible)
+            ProgressBanner(
+              value: null,
+              overlay: !phoneSession,
+              status: ctrl.previewDetail.trim().isEmpty
+                  ? ctrl.previewStatus
+                  : '${ctrl.previewStatus} · ${ctrl.previewDetail}',
+              action: TextButton(
+                onPressed: ctrl.cancelPreview,
+                child: const Text('Stop'),
+              ),
+            ),
+        ];
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -534,42 +563,18 @@ class _SearchScreenState extends State<SearchScreen> {
                             ),
                     ),
                   ),
+                  if (phoneSession) ...banners,
                 ],
                 child: Builder(
                   builder: (context) {
                     final topChromeHeight = HeaderInsets.topOf(context);
                     final noMotion = MediaQuery.disableAnimationsOf(context);
-                    final overlayBanners = <Widget>[
-                      if (ctrl.searchBanner case final m?)
-                        ProgressBanner(
-                          value: null,
-                          status: m.line,
-                          overlay: true,
-                          action:
-                              ctrl.soulseekSearching && !ctrl.stoppingSoulseek
-                              ? TextButton(
-                                  onPressed: ctrl.stopSoulseekSearch,
-                                  child: const Text('Stop'),
-                                )
-                              : null,
-                        ),
-                      if (ctrl.previewCardVisible)
-                        ProgressBanner(
-                          value: null,
-                          overlay: true,
-                          status: ctrl.previewDetail.trim().isEmpty
-                              ? ctrl.previewStatus
-                              : '${ctrl.previewStatus} · ${ctrl.previewDetail}',
-                          action: TextButton(
-                            onPressed: ctrl.cancelPreview,
-                            child: const Text('Stop'),
-                          ),
-                        ),
-                    ];
+                    final overlayBanners = phoneSession
+                        ? const <Widget>[]
+                        : banners;
                     // Clip the scrolling viewport below the measured header.
                     // Padding alone lets a scrolled retry sit under its hit box.
-                    final inset =
-                        ctrl.hasActiveQuery && ctrl.soulseek?.isIPhone == true
+                    final inset = ctrl.hasActiveQuery && phoneSession
                         ? topChromeHeight
                         : 0.0;
                     return Stack(

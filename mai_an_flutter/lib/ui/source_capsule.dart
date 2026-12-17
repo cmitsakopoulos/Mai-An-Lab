@@ -229,10 +229,10 @@ class _SourceCapsuleState extends State<SourceCapsule> {
             soulseekUp ||
             rightMode != _RightMode.hidden ||
             (widget.onSearchTab && (search?.remoteEnabled ?? false));
-        final noMotion = MediaQuery.disableAnimationsOf(context);
+        final noMotion = context.reduceMotion;
 
         Widget capsuleBody() {
-          final src = soulseekUp && !widget.onSearchTab
+          final src = soulseekUp && (summary != null || !widget.onSearchTab)
               ? 'soulseek'
               : (search?.selectedSource ?? 'soulseek');
           final isSlsk =
@@ -240,7 +240,10 @@ class _SourceCapsuleState extends State<SourceCapsule> {
           final ended = isSlsk && s != null && s.phase == SoulseekPhase.offline;
           final dotColor = ended ? context.tones.dim : context.source(src);
           final leftTitle = isSlsk ? 'Soulseek' : sourceDisplayName(src);
-          final leftStatus = context.isIPhone && ended && !s.endedUnseen
+          final leftStatus =
+              context.isIPhone && (src == 'qobuz' || src == 'deezer')
+              ? 'Needs computer'
+              : context.isIPhone && ended && !s.endedUnseen
               ? 'Offline'
               : isSlsk && s != null
               ? soulseekShortStatus(s)
@@ -302,12 +305,12 @@ class _SourceCapsuleState extends State<SourceCapsule> {
               IconData icon,
               Color color,
               String text,
-              VoidCallback tap,
+              VoidCallback? tap,
             ) => Expanded(
               child: Semantics(
                 label: label,
                 value: value,
-                button: true,
+                button: tap != null,
                 onTap: tap,
                 excludeSemantics: true,
                 child: InkWell(
@@ -360,7 +363,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
                             : Icons.circle,
                         dotColor,
                         source,
-                        tapLeft,
+                        isSlsk && s != null ? tapLeft : null,
                       ),
                       Container(
                         width: 1,
@@ -560,6 +563,9 @@ class _SourceCapsuleState extends State<SourceCapsule> {
           );
         }
 
+        if (noMotion) {
+          return showCapsule ? capsuleBody() : const SizedBox.shrink();
+        }
         return AnimatedSize(
           duration: noMotion ? Duration.zero : Tokens.motionBase,
           curve: Curves.easeOutCubic,
