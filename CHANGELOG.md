@@ -85,6 +85,23 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   friend can send presets when they may send you songs; that switch is now
   called "Send me songs and presets". Smart rules and seed walks already go
   as shared playlists.
+- **A feel per action (Android).** Settings → Haptic Feedback gives each
+  action its own vibration pattern (tick, click, double click, thud, rise,
+  fall, spin, heartbeat, success…) so you can tell them apart without
+  looking, plus one Strength slider. Each choice plays a sample. Selecting
+  rows, shuffle and Auto-Play, playlist changes and finished downloads now
+  have their own settings. The Companion can set them too.
+
+### Changed
+
+- **Settings regrouped (Android).** Listening, People & Devices, Library,
+  Accounts, App. The gear on Search and Jarvis now opens Settings at the
+  top instead of jumping to Authentication or AI Assistant.
+
+### Fixed
+
+- Search no longer crashes ("Too many elements") when a search finishes
+  while it is putting the list back where you left it.
 
 ### Security
 
