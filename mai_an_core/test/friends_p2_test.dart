@@ -12,10 +12,22 @@ import 'friends_harness.dart';
 import 'friends_runtime_test.dart' show LoopEndpoint, LoopNet2;
 import 'sync_harness.dart';
 
+class _CountingEndpoint extends LoopEndpoint {
+  _CountingEndpoint(super.net, super.id, super.relayOnly, super.g);
+  int dialCount = 0;
+
+  @override
+  Future<List<int>> request(String key, List<int> body, {String? relay}) {
+    dialCount++;
+    return super.request(key, body, relay: relay);
+  }
+}
+
 class _Dev {
   _Dev(this.dev, this.rt);
   final Dev dev;
   final FriendsRuntime rt;
+  _CountingEndpoint? lastEp;
   FriendStore get store => rt.store;
 }
 
@@ -40,6 +52,7 @@ class _House {
       now: () => DateTime.fromMillisecondsSinceEpoch(now),
       random: _r,
     );
+    late _Dev d;
     final rt = FriendsRuntime(
       store: store,
       deviceKey: key,
@@ -47,10 +60,17 @@ class _House {
       householdKey: () => role == DeviceRole.server ? null : hk,
       invitationsOnly: invitationsOnly,
       caps: invitationsOnly ? const [] : FriendCap.all,
-      start: ({required allow, required open, required relayOnly}) async =>
-          LoopEndpoint(net, key, relayOnly, {'allow': allow, 'open': open}),
+      start: ({required allow, required open, required relayOnly}) async {
+        if (net.failStart case final err?) throw err;
+        final ep = _CountingEndpoint(net, key, relayOnly, {
+          'allow': allow,
+          'open': open,
+        });
+        d.lastEp = ep;
+        return ep;
+      },
     );
-    final d = _Dev(dev, rt);
+    d = _Dev(dev, rt);
     devs.add(d);
     if (role != DeviceRole.server && store.householdName == null) {
       store.householdName = name;
@@ -420,6 +440,251 @@ void main() {
       );
       expect(rf.state, FriendState.friend);
       expect(rf.ask, isNull);
+    });
+
+    test('B1a: replacing an expired pendingOut while peer is offline stays alive and queued across ticks', () async {
+      final cp = await chris.add('chris-phone');
+      final rp = await raul.add('raul-phone');
+      final oldLink = await cp.rt.invite(label: 'Old');
+
+      // Peer offline -> queue -> expire after 31 days.
+      final chrisEp = net.up.remove(cp.rt.deviceKey)!;
+      await rp.rt.add(oldLink);
+      raul.now += const Duration(days: 31).inMilliseconds;
+      await rp.rt.tick();
+      expect(rp.store.friend(cp.store.identityPublic!)!.ask?.failed, 'expired');
+
+      // Peer creates a brand-new link, then goes offline again.
+      net.up[cp.rt.deviceKey] = chrisEp;
+      chris.now = raul.now;
+      final freshLink = await cp.rt.invite(label: 'Fresh');
+      net.up.remove(cp.rt.deviceKey);
+
+      // Replacing the expired pendingOut while peer is offline must start a fresh
+      // FriendAskState (fresh firstAt, no stale expiresAt/failed) and survive ticks.
+      final replaced = await rp.rt.add(freshLink);
+      expect(replaced.state, FriendState.pendingOut);
+      expect(replaced.ask?.failed, isNull);
+      expect(replaced.ask?.delivered, isFalse);
+      expect(replaced.ask?.firstAt, raul.now);
+      expect(replaced.ask?.tries, 1);
+
+      // Advance 15 seconds and tick: must NOT immediately re-expire!
+      raul.now += 15000;
+      await rp.rt.tick();
+      final afterTick = rp.store.friend(cp.store.identityPublic!)!;
+      expect(afterTick.ask?.failed, isNull);
+      expect(afterTick.ask?.delivered, isFalse);
+      expect(
+        rp.store
+            .messages(friend: afterTick.identity, outgoing: true)
+            .where((m) => m.type == FriendType.addRequest && m.waiting),
+        hasLength(1),
+      );
+
+      // When Chris comes back online, the queued replacement delivers cleanly.
+      net.up[cp.rt.deviceKey] = chrisEp;
+      await rp.rt.retryPending();
+      expect(rp.store.friend(cp.store.identityPublic!)!.ask?.delivered, isTrue);
+    });
+
+    test('B1b: failed replacement (revoked or FriendLinkDown) rolls back cleanly without wedging', () async {
+      final cp = await chris.add('chris-phone');
+      final rp = await raul.add('raul-phone', invitationsOnly: true);
+
+      // Create an expired pendingOut first.
+      final inv1 = await cp.rt.createInvite(label: 'First');
+      final chrisEp = net.up.remove(cp.rt.deviceKey)!;
+      await rp.rt.add(inv1.link);
+      raul.now += const Duration(days: 31).inMilliseconds;
+      await rp.rt.tick();
+      expect(rp.store.friend(cp.store.identityPublic!)!.ask?.failed, 'expired');
+
+      // Chris revokes a second invite while keeping the gate open.
+      net.up[cp.rt.deviceKey] = chrisEp;
+      final revoked = await cp.rt.createInvite(label: 'Revoked');
+      await cp.rt.revokeInvite(revoked.invite.id);
+      await cp.rt.createInvite(label: 'Keep open');
+
+      // Replacing the failed pendingOut with a revoked link throws and keeps
+      // failed state (never wedged waiting_peer with empty outbox).
+      await expectLater(
+        rp.rt.add(revoked.link),
+        throwsA(isA<FriendProtocolError>().having((e) => e.reason, 'reason', 'revoked')),
+      );
+      var f = rp.store.friend(cp.store.identityPublic!)!;
+      expect(f.ask?.failed, 'expired');
+      expect(
+        (rp.rt.toJson()['friends']! as List).single['pending_status'],
+        'failed',
+      );
+
+      // Replacing when local endpoint is down (FriendLinkDown) also rolls back
+      // cleanly instead of wedging.
+      final fresh = await cp.rt.invite(label: 'Good');
+      rp.lastEp!.dropUnderneath(observed: true);
+      net.failStart = StateError('link down');
+      await expectLater(rp.rt.add(fresh), throwsA(isA<FriendUnreachable>()));
+      net.failStart = null;
+      f = rp.store.friend(cp.store.identityPublic!)!;
+      expect(f.ask?.failed, 'expired');
+      expect(
+        (rp.rt.toJson()['friends']! as List).single['pending_status'],
+        'failed',
+      );
+
+      // Because it was never wedged, a subsequent valid replacement succeeds on invitationsOnly!
+      final ok = await rp.rt.add(fresh);
+      expect(ok.ask?.delivered, isTrue);
+      expect(ok.ask?.failed, isNull);
+
+      // Also verify replacing a healthy waiting_peer with a revoked link preserves
+      // its prior waiting add_request in the outbox (non-invitationsOnly).
+      final rp2 = await raul.add('raul-mac', role: DeviceRole.companion);
+      await rp2.rt.cancelRequest(cp.store.identityPublic!);
+      final goodLink = await cp.rt.invite(label: 'Good2');
+      final chrisEp2 = net.up.remove(cp.rt.deviceKey)!;
+      await rp2.rt.add(goodLink);
+      final waitingBefore = rp2.store
+          .messages(friend: cp.store.identityPublic!, outgoing: true)
+          .where((m) => m.type == FriendType.addRequest && m.waiting)
+          .single;
+      net.up[cp.rt.deviceKey] = chrisEp2;
+      await expectLater(
+        rp2.rt.add(revoked.link),
+        throwsA(isA<FriendProtocolError>().having((e) => e.reason, 'reason', 'revoked')),
+      );
+      final waitingAfter = rp2.store
+          .messages(friend: cp.store.identityPublic!, outgoing: true)
+          .where((m) => m.type == FriendType.addRequest && m.waiting)
+          .single;
+      expect(waitingAfter.id, waitingBefore.id);
+    });
+
+    test('B3: background add_request final refusal emits rt.changes', () async {
+      final cp = await chris.add('chris-phone');
+      final rp = await raul.add('raul-phone');
+      final created = await cp.rt.createInvite();
+
+      // Queue while Chris is offline.
+      final chrisEp = net.up.remove(cp.rt.deviceKey)!;
+      await rp.rt.add(created.link);
+
+      // Chris revokes the invite and comes back online.
+      await cp.rt.revokeInvite(created.invite.id);
+      await cp.rt.createInvite(label: 'Keep gate open');
+      net.up[cp.rt.deviceKey] = chrisEp;
+
+      var changeEvents = 0;
+      final sub = rp.rt.changes.listen((_) => changeEvents++);
+      addTearDown(sub.cancel);
+
+      // Background tick (NOT retryPending/interactive) retries and gets final `revoked`.
+      raul.now += 60000;
+      await rp.rt.tick();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(rp.store.friend(cp.store.identityPublic!)!.ask?.failed, 'revoked');
+      expect(
+        changeEvents,
+        greaterThan(0),
+        reason: 'rt.changes must fire on background final refusal so UI updates',
+      );
+    });
+
+    test('M1: offline accept() dials requester once (not twice) and closes invite gate', () async {
+      final cp = await chris.add('chris-phone');
+      final rp = await raul.add('raul-phone');
+      await rp.rt.add(await cp.rt.invite());
+      expect(cp.store.friends.single.state, FriendState.pendingIn);
+      expect(cp.lastEp!.open, isTrue);
+
+      // Raul goes offline before Chris taps Accept.
+      net.up.remove(rp.rt.deviceKey);
+      final dialsBefore = cp.lastEp!.dialCount;
+      await cp.rt.accept(rp.store.identityPublic!);
+      final dialsAfter = cp.lastEp!.dialCount;
+
+      expect(
+        dialsAfter - dialsBefore,
+        1,
+        reason: 'offline accept() must dial once, not twice back-to-back',
+      );
+      expect(cp.lastEp!.open, isFalse, reason: 'gate must close after markInviteDone');
+      final waitingAccept = cp.store
+          .messages(friend: rp.store.identityPublic!, outgoing: true)
+          .where((m) => m.type == FriendType.addAccept && m.waiting)
+          .single;
+      expect(waitingAccept.tries, 1);
+    });
+
+    test('single-device race demotes non-d not_open to retryable unknown_token', () async {
+      final cp = await chris.add('chris-phone');
+      final cm = await chris.add('chris-mac', role: DeviceRole.companion);
+      await chris.syncAll();
+      final rp = await raul.add('raul-phone');
+
+      // Companion makes a legacy link pinned to d=cm.key; phone has no legacy
+      // window and answers not_open.
+      final link = cm.rt.service
+          .openAddWindow(device: cm.rt.deviceKey)
+          .toUri();
+      await cp.rt.createInvite(label: 'Keep phone open');
+
+      // Remove Companion from Chris's roster so only 1 non-d device remains
+      // on the friend record when dialing.
+      final parsed = FriendInvite.parse(link)!;
+      final chrisId = (await cp.store.identity(chris.hk))!;
+      final singleDevRoster = await Roster.sign(
+        chrisId,
+        name: parsed.roster.name,
+        version: parsed.roster.version + 1,
+        devices: [
+          parsed.roster.devices.firstWhere((d) => d.key == cp.rt.deviceKey),
+        ],
+      );
+      final f = FriendRecord(
+        identity: parsed.roster.identity,
+        name: parsed.roster.name,
+        roster: singleDevRoster,
+        state: FriendState.pendingOut,
+        addedAt: raul.now,
+      );
+      rp.store.putFriend(f);
+      await rp.rt.tick();
+      final reply = await rp.rt.service.send(
+        f,
+        FriendMessage(
+          FriendType.addRequest,
+          body: {'token': parsed.token, 'roster': rp.store.roster!.toJson()},
+        ),
+        prefer: cm.rt.deviceKey,
+        race: true,
+      );
+      expect(reply.type, FriendType.error);
+      expect(reply.body['reason'], 'unknown_token');
+    });
+
+    test('FriendInvite.parse extracts embedded maian://friend URI from share text', () async {
+      final cp = await chris.add('chris-phone');
+      final link = await cp.rt.invite(label: 'Chat share');
+
+      final shared = 'Add me as a friend on Mai An (for 7 days): $link';
+      final parsed = FriendInvite.parse(shared);
+      expect(parsed, isNotNull);
+      expect(parsed!.roster.identity, cp.store.identityPublic);
+      expect(FriendInvite.extractUri(shared), link);
+
+      final wrapped = 'Hey! Tap ($link). Thanks!';
+      expect(FriendInvite.extractUri(wrapped), link);
+      expect(FriendInvite.parse(wrapped)?.roster.identity, cp.store.identityPublic);
+
+      expect(FriendInvite.extractUri('https://example.com/?next=$link'), isNull);
+      expect(FriendInvite.parse('https://example.com/?next=$link'), isNull);
+      expect(
+        FriendInvite.parse('Add me: maian://pair?v=1&id=${'b' * 64}&s=${'c' * 32}&n=Mac'),
+        isNull,
+      );
     });
   });
 }

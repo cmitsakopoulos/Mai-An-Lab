@@ -36,9 +36,34 @@ class FriendInvite {
     return '$scheme?v=1&t=$token$d&r=${r.replaceAll('=', '')}';
   }
 
+  static final _embeddedUriRe = RegExp(
+    r'''(?:^|[\s(<"'\[\u201c\u2018])(maian://friend\?[^\s<>"'()\[\]]+)''',
+  );
+
+  /// Extracts a `maian://friend?...` URI from [text], tolerating surrounding
+  /// share text such as `"Add me as a friend on Mai An (...): maian://friend?..."`.
+  static String? extractUri(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return null;
+    final match = _embeddedUriRe.firstMatch(trimmed);
+    if (match == null) return null;
+    var candidate = match.group(1)!;
+    while (candidate.isNotEmpty &&
+        const {'.', ',', ';', ':', '!', '?'}.contains(
+          candidate[candidate.length - 1],
+        )) {
+      candidate = candidate.substring(0, candidate.length - 1);
+    }
+    return candidate.isEmpty ? null : candidate;
+  }
+
   /// The shape only; [FriendService.addFromInvite] verifies the roster.
+  /// Accepts either a bare `maian://friend?...` URI or share text containing
+  /// an embedded invite URI.
   static FriendInvite? parse(String text) {
-    final uri = Uri.tryParse(text.trim());
+    final extracted = extractUri(text);
+    if (extracted == null) return null;
+    final uri = Uri.tryParse(extracted);
     if (uri == null ||
         uri.scheme != 'maian' ||
         uri.host != 'friend' ||
@@ -495,7 +520,7 @@ class FriendService {
     } else {
       order = f.roster.dialOrder;
     }
-    if (race && order.length > 1) {
+    if (race && order.isNotEmpty) {
       return _sendRace(f.identity, order, bytes, prefer: prefer);
     }
     Object? last;
@@ -665,10 +690,7 @@ class FriendService {
 
     final ask = FriendAskState(
       inviteDevice: invite.device,
-      firstAt: held?.ask?.firstAt ?? store.nowMs,
-      lastAt: held?.ask?.lastAt,
-      tries: held?.ask?.tries ?? 0,
-      expiresAt: held?.ask?.expiresAt,
+      firstAt: store.nowMs,
     );
     var f =
         held?.copyWith(
@@ -683,9 +705,14 @@ class FriendService {
           addedAt: store.nowMs,
           ask: ask,
         );
+    // Keep prior waiting add_request messages intact until the new link is
+    // accepted or transiently queued, so rollback on failure never leaves a
+    // wedged pendingOut with an empty outbox (B1).
+    final priorWaiting = [
+      for (final m in store.messages(friend: r.identity, outgoing: true))
+        if (m.waiting && m.type == FriendType.addRequest) m,
+    ];
     store.putFriend(f);
-    // Replace any older waiting add_request for this household with this link.
-    store.removePendingMessages(r.identity, type: FriendType.addRequest);
     final queued = store.queue(r.identity, FriendType.addRequest, {
       'token': invite.token,
       'roster': own.toJson(),
@@ -698,6 +725,7 @@ class FriendService {
         store.removeFriend(r.identity);
       } else {
         store.deleteMessage(queued);
+        store.putFriend(held);
       }
       throw FriendUnreachable(r.identity, down);
     }
@@ -706,8 +734,12 @@ class FriendService {
         store.removeFriend(r.identity);
       } else {
         store.markRefused(queued, reason);
+        store.putFriend(held);
       }
       throw FriendProtocolError(reason);
+    }
+    for (final old in priorWaiting) {
+      store.deleteMessage(old);
     }
     onChange?.call();
     return store.friend(r.identity)!;
@@ -829,6 +861,7 @@ class FriendService {
               ),
             ),
           );
+          onChange?.call();
         }
         _log('', 'refused: $reason', friend: f.identity);
         return (delivered: false, finalRefusal: reason, linkDown: null);
@@ -845,6 +878,7 @@ class FriendService {
           ),
         ),
       );
+      if (!interactive && ask.lastError != reason) onChange?.call();
       _log('', 'retryable: $reason', friend: f.identity);
       return (delivered: false, finalRefusal: null, linkDown: null);
     } on FriendUnreachable catch (e) {
@@ -864,6 +898,7 @@ class FriendService {
           ),
         ),
       );
+      if (!interactive && ask.lastError != 'offline') onChange?.call();
       return (delivered: false, finalRefusal: null, linkDown: null);
     }
   }

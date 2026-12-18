@@ -176,7 +176,6 @@ class FriendsRuntime {
   int _lastDeliver = 0;
   int _lastHandshakeDeliver = 0;
   Future<void> _queue = Future.value();
-  Timer? _windowEnd;
   Timer? _ticker;
   bool _closed = false;
 
@@ -774,7 +773,6 @@ class FriendsRuntime {
   /// household invites.
   Future<void> closeInvite() async {
     service.closeAddWindow();
-    _windowEnd?.cancel();
     for (final inv in store.activeInvites) {
       store.revokeInvite(inv.id);
     }
@@ -884,7 +882,8 @@ class FriendsRuntime {
       throw StateError('Not ready yet');
     }
     await service.accept(identity);
-    await tick(deliverNow: true);
+    _lastHandshakeDeliver = store.nowMs;
+    await tick();
     _changed();
   }
 
@@ -1065,7 +1064,6 @@ class FriendsRuntime {
   Future<void> close() async {
     _closed = true;
     _ticker?.cancel();
-    _windowEnd?.cancel();
     await _queue;
     final ep = _endpoint;
     _endpoint = null;

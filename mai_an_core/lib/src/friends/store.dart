@@ -69,8 +69,8 @@ abstract final class FriendEntity {
   ];
 }
 
-/// Default persistent invite lifetime (Raúl approved: 7 days, with 1 day /
-/// 7 days / until turned off options).
+/// Default persistent invite lifetime: 7 days (with 1 day / 7 days / until
+/// turned off options).
 const kFriendInviteDefaultTtl = Duration(days: 7);
 
 /// Default per-invite request cap (one person accepted per link, up to 3
