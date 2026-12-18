@@ -32,7 +32,7 @@ class _SpyPhoneFriends extends PhoneFriends {
     if (initialState != null) state = initialState;
   }
 
-  int networkChanges = 0;
+  final List<bool> networkOnline = [];
 
   @override
   Future<void> tick() async {}
@@ -47,8 +47,8 @@ class _SpyPhoneFriends extends PhoneFriends {
   }
 
   @override
-  Future<void> networkChanged() async {
-    networkChanges++;
+  Future<void> networkChanged({bool online = true}) async {
+    networkOnline.add(online);
   }
 }
 
@@ -260,7 +260,7 @@ void main() {
     },
   );
 
-  test('SyncPaths.networkChanged pokes running PhoneFriends only', () async {
+  test('SyncPaths.networkChanged notifies PhoneFriends with online state', () async {
     final dir = Directory.systemTemp.createTempSync('sync_paths_friends_test');
     addTearDown(() => dir.deleteSync(recursive: true));
     final repo = await LibraryRepository.open(
@@ -283,7 +283,7 @@ void main() {
       logins: logins,
       pref: (k) => prefs[k],
       savePref: (k, v) async => prefs[k] = v,
-      initialState: const {'available': true, 'running': false},
+      initialState: const {'available': true, 'running': true},
     );
     addTearDown(friends.dispose);
 
@@ -294,20 +294,19 @@ void main() {
     });
 
     sync.networkChanged({
-      'transport': 'wifi',
-      'iface': 'en0',
-      'validated': true,
+      'transport': 'none',
+      'iface': '',
+      'validated': false,
     });
     await Future<void>.delayed(const Duration(milliseconds: 700));
-    expect(friends.networkChanges, 0);
+    expect(friends.networkOnline, [false]);
 
-    friends.state = const {'available': true, 'running': true};
     sync.networkChanged({
       'transport': 'cell',
       'iface': 'pdp_ip0',
       'validated': true,
     });
     await Future<void>.delayed(const Duration(milliseconds: 700));
-    expect(friends.networkChanges, 1);
+    expect(friends.networkOnline, [false, true]);
   });
 }
