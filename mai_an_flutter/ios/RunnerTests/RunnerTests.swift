@@ -296,7 +296,7 @@ final class RunnerTests: XCTestCase {
 
   // MARK: Device health for the Mac (deviceHealth, as on Android)
 
-  func testModelNamesCoverRaulsPhoneAndFallBack() {
+  func testModelNamesCoverRecentIPhonesAndFallBack() {
     XCTAssertEqual(DeviceHealth.name(for: "iPhone17,2"), "iPhone 16 Pro Max")
     XCTAssertEqual(DeviceHealth.name(for: "iPhone18,3"), "iPhone 17")
     XCTAssertNil(DeviceHealth.name(for: "iPhone99,9"))

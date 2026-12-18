@@ -32,10 +32,7 @@ import 'package:mai_an_lab/ui/tokens.dart';
 
 import '../test/support/fake_soulseek_platform.dart';
 
-const _outDir = String.fromEnvironment(
-  'SMOKE_OUT',
-  defaultValue: '/Users/raulduran/orca/artifacts/private-iphone-53-catchup',
-);
+const _outDir = String.fromEnvironment('SMOKE_OUT');
 
 class _FakeHost implements SyncHost {
   final prefs = <String, Object?>{};
@@ -93,9 +90,12 @@ void main() {
     if (!Platform.isIOS) {
       throw StateError('Run on iOS Simulator');
     }
-    final out = Directory(_outDir)..createSync(recursive: true);
     final dir = Directory.systemTemp.createTempSync('maian_53_smoke_');
     addTearDown(() => dir.deleteSync(recursive: true));
+    final out = _outDir.isEmpty
+        ? Directory('${dir.path}/shots')
+        : Directory(_outDir);
+    out.createSync(recursive: true);
 
     Future<void> shot(String name) async {
       await t.pumpAndSettle();
