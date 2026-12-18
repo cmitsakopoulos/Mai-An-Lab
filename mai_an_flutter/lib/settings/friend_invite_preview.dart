@@ -89,18 +89,24 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
         await f.whenReady();
         if (f.state['starting'] == true) await f.tick();
         final s = f.state;
-        final listed = <String, String>{
+        final listed = <String, Map<Object?, Object?>>{
           for (final x in (s['friends'] as List?) ?? const [])
             if (x is Map && x['identity'] is String)
-              x['identity']! as String: '${x['state'] ?? ''}',
+              x['identity']! as String: x,
         };
-        final existingState = listed[inv.roster.identity];
+        final existing = listed[inv.roster.identity];
+        final existingState = existing == null ? null : '${existing['state'] ?? ''}';
+        final existingFailed =
+            existingState == 'pendingOut' &&
+            existing?['pending_status'] == 'failed';
         if (s['available'] == false) {
           problem =
               "Friends can't run on this phone: its link library is missing.";
         } else if (s['identity'] == inv.roster.identity) {
           problem = friendErrorText(const FriendProtocolError('self'));
-        } else if (existingState != null && existingState != 'pendingIn') {
+        } else if (existingState != null &&
+            existingState != 'pendingIn' &&
+            !existingFailed) {
           problem = friendErrorText(const FriendProtocolError('duplicate'));
         } else {
           invite = inv;

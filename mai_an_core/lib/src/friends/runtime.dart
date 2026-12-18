@@ -844,7 +844,13 @@ class FriendsRuntime {
     final existing = store.friend(inv.roster.identity);
     // Mutual-link rendezvous works on invitationsOnly too: if they already
     // asked us (`pendingIn`), let addFromInvite promote directly to friend.
-    if (existing != null && existing.state != FriendState.pendingIn) {
+    // Also allow replacing a failed outgoing request with a fresh invite link.
+    final canReplace =
+        existing == null ||
+        existing.state == FriendState.pendingIn ||
+        (existing.state == FriendState.pendingOut &&
+            existing.ask?.failed != null);
+    if (!canReplace) {
       throw const FriendProtocolError('duplicate');
     }
     final own = store.roster!;

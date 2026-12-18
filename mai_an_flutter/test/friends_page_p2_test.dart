@@ -170,6 +170,50 @@ void main() {
     expect(f.acts.single.$2, {'identity': roster.identity});
   });
 
+  testWidgets('preview allows fresh link when prior pendingOut failed', (
+    tester,
+  ) async {
+    final other = await FriendIdentity.generate();
+    final roster = await Roster.sign(
+      other,
+      name: 'Chris House',
+      version: 1,
+      devices: [RosterDevice(key: 'e' * 64, role: DeviceRole.companion)],
+    );
+    final link = FriendInvite(
+      roster: roster,
+      token: '7' * 32,
+      device: 'e' * 64,
+    ).toUri();
+
+    final f = _FakeFriends({
+      'available': true,
+      'identity': ownId,
+      'name': 'Raul House',
+      'friends': [
+        {
+          'identity': roster.identity,
+          'name': 'Chris House',
+          'state': 'pendingOut',
+          'pending_status': 'failed',
+        },
+      ],
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: FriendInvitePreview(friends: f, link: link)),
+      ),
+    );
+    for (var i = 0; i < 5; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+    }
+
+    expect(find.text('Send request'), findsOneWidget);
+    expect(find.text('Already listed in Friends.'), findsNothing);
+  });
+
   test('PhoneFriends.syncArrived never throws without a library', () async {
     final f = _FakeFriends({'starting': true});
     await f.syncArrived();

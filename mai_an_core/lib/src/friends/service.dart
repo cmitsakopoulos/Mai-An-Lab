@@ -361,17 +361,20 @@ class FriendService {
       store.putFriend(await _takeRoster(held, m.body['roster'], peer) ?? held);
     } else if (held?.state == FriendState.pendingOut) {
       mutual = true;
+      store.removePendingMessages(r.identity, type: FriendType.addRequest);
       store.putFriend(
         held!.copyWith(
           roster: (await Roster.accept(held.roster, r)) ?? r,
           state: FriendState.friend,
           via: latest.id,
+          clearAsk: true,
         ),
       );
       store.markInviteDone(latest.id);
       store.queue(r.identity, FriendType.addAccept, {
         if (store.roster case final o?) 'roster': o.toJson(),
       });
+      onPeerHeard?.call(r.identity);
     } else if (held?.state == FriendState.pendingIn && alreadyUsed) {
       // Idempotent retry: refresh roster if newer without duplicating state.
       store.putFriend(await _takeRoster(held!, m.body['roster'], peer) ?? held);
@@ -415,6 +418,9 @@ class FriendService {
       store.putFriend(await _takeRoster(held, m.body['roster'], peer) ?? held);
     } else {
       mutual = held?.state == FriendState.pendingOut;
+      if (mutual) {
+        store.removePendingMessages(r.identity, type: FriendType.addRequest);
+      }
       store.putFriend(
         FriendRecord(
           identity: r.identity,
@@ -429,6 +435,7 @@ class FriendService {
         store.queue(r.identity, FriendType.addAccept, {
           if (store.roster case final o?) 'roster': o.toJson(),
         });
+        onPeerHeard?.call(r.identity);
       }
     }
     _log(peer, 'add request', friend: r.identity);
@@ -541,10 +548,20 @@ class FriendService {
       _ => 1,
     };
 
-    void recordRefusal(FriendMessage reply) {
+    void recordRefusal(FriendMessage reply, String devKey) {
+      // PLAN_FRIENDS P2 §7.1: `not_open` is final ONLY when it came from `d`
+      // (`prefer`). A legacy 5.3 device on the roster that doesn't know a
+      // persistent invite token answers `not_open` — treat that as retryable
+      // `unknown_token` so we don't permanently abort while `d` is offline.
+      final effective =
+          reply.body['reason'] == 'not_open' &&
+              prefer != null &&
+              devKey != prefer
+          ? FriendMessage.error('unknown_token')
+          : reply;
       if (bestRefusal == null ||
-          refusalRank(reply) > refusalRank(bestRefusal!)) {
-        bestRefusal = reply;
+          refusalRank(effective) > refusalRank(bestRefusal!)) {
+        bestRefusal = effective;
       }
     }
 
@@ -581,7 +598,7 @@ class FriendService {
                 done.complete(reply);
                 return;
               }
-              recordRefusal(reply);
+              recordRefusal(reply, d.key);
             } catch (e) {
               lastError = e;
             }

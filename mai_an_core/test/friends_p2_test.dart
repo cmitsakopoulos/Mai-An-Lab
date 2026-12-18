@@ -333,5 +333,93 @@ void main() {
         isEmpty,
       );
     });
+
+    test('not_open from a non-d device stays retryable while d is offline', () async {
+      final cp = await chris.add('chris-phone');
+      final cm = await chris.add('chris-mac', role: DeviceRole.companion);
+      await chris.syncAll();
+      final rp = await raul.add('raul-phone');
+
+      // Companion creates a legacy 24-hex link pinned to d=cm.key; phone has
+      // no legacy window (answers not_open). Put Companion offline.
+      final link = cm.rt.service
+          .openAddWindow(device: cm.rt.deviceKey)
+          .toUri();
+      await cm.rt.tick();
+      await cp.rt.createInvite(label: 'Keep phone gate open');
+      final macEp = net.up.remove(cm.rt.deviceKey)!;
+
+      // Raul sends -> dials d (offline), races to phone (answers not_open from
+      // non-d) -> treated as retryable unknown_token, NOT final failure!
+      final res = await friendAction(rp.rt, 'add', {'link': link});
+      expect(res['delivered'], isFalse);
+      final pending = rp.store.friend(chris.devs.first.store.identityPublic!)!;
+      expect(pending.state, FriendState.pendingOut);
+      expect(pending.ask?.failed, isNull);
+      expect(pending.ask?.lastError, 'unknown_token');
+
+      // Companion comes back online -> retry succeeds cleanly!
+      net.up[cm.rt.deviceKey] = macEp;
+      await rp.rt.retryPending();
+      expect(
+        rp.store.friend(chris.devs.first.store.identityPublic!)!.ask?.delivered,
+        isTrue,
+      );
+      expect(
+        cm.store.friend(rp.store.identityPublic!)!.state,
+        FriendState.pendingIn,
+      );
+    });
+
+    test('mutual rendezvous clears ask state and pending add_request; invitationsOnly replaces failed pendingOut', () async {
+      final cp = await chris.add('chris-phone');
+      final rIphone = await raul.add('raul-iphone', invitationsOnly: true);
+      final created = await cp.rt.createInvite();
+
+      // Chris offline -> Raul's iPhone queues pendingOut, then Chris revokes.
+      final chrisEp = net.up.remove(cp.rt.deviceKey)!;
+      await rIphone.rt.add(created.link);
+      await cp.rt.revokeInvite(created.invite.id);
+      await cp.rt.createInvite(label: 'Keep gate open');
+      net.up[cp.rt.deviceKey] = chrisEp;
+      await rIphone.rt.retryPending();
+      expect(rIphone.store.friends.single.ask?.failed, 'revoked');
+
+      // Fresh invite from Chris replaces the failed pendingOut cleanly on invitationsOnly.
+      final fresh = await cp.rt.invite(label: 'Fresh');
+      final added = await rIphone.rt.add(fresh);
+      expect(added.state, FriendState.pendingOut);
+      expect(added.ask?.delivered, isTrue);
+      expect(added.ask?.failed, isNull);
+
+      // Simultaneous mutual rendezvous clears ask and pending add_request on both sides.
+      final rLink = await rIphone.rt.invite();
+      final chrisEp2 = net.up.remove(cp.rt.deviceKey)!;
+      await cp.rt.decline(rIphone.store.identityPublic!);
+      await rIphone.rt.cancelRequest(cp.store.identityPublic!);
+      net.up[cp.rt.deviceKey] = chrisEp2;
+
+      final cLink = await cp.rt.invite();
+      final rEp = net.up.remove(rIphone.rt.deviceKey)!;
+      final cEp = net.up.remove(cp.rt.deviceKey)!;
+      await rIphone.rt.add(cLink);
+      await cp.rt.add(rLink);
+      net.up[rIphone.rt.deviceKey] = rEp;
+      net.up[cp.rt.deviceKey] = cEp;
+
+      await rIphone.rt.retryPending();
+      final cf = cp.store.friend(rIphone.store.identityPublic!)!;
+      final rf = rIphone.store.friend(cp.store.identityPublic!)!;
+      expect(cf.state, FriendState.friend);
+      expect(cf.ask, isNull);
+      expect(
+        cp.store.messages(friend: cf.identity, outgoing: true).where(
+          (m) => m.type == FriendType.addRequest && m.waiting,
+        ),
+        isEmpty,
+      );
+      expect(rf.state, FriendState.friend);
+      expect(rf.ask, isNull);
+    });
   });
 }
