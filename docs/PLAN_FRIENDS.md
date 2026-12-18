@@ -226,6 +226,32 @@ link (kept backward-compatible with older 5.3 / iPhone b44 clients):
   household. Legacy 24-hex in-memory add windows remain accepted for one
   release for mixed-version households.
 
+#### Async pending handshakes & mutual rendezvous (P2)
+
+- **Async pending outbox:** Sending an invite link writes a `pendingOut`
+  friend record (with `FriendAskState` delivery metadata) and a durable
+  `add_request` cell in the household outbox before dialing. If the inviter
+  is offline or returns a retryable refusal (`unknown_token`, `busy`,
+  `rate_limited`), the request stays queued and any device in the requesting
+  household (phone on foreground backoff `15s → 30s → 1m → 2m → 5m`,
+  network change, or always-on Companion after household sync) retries
+  automatically until delivered or expired (invite expiry or 30-day default).
+  Final refusals (`revoked`, `expired`, `used`, `not_open` from `d`, `self`,
+  `bad_roster`) stop retries and surface an actionable failure state.
+- **Withdrawal (`add_cancel`):** Cancelling an outgoing pending request drops
+  the queued `add_request`, sends best-effort `add_cancel` so the inviter
+  clears their `pendingIn` tile when reachable, and deletes the local record.
+- **Mutual-link rendezvous:** If household B opens A's invite while A's
+  request is already `pendingIn` (or both households open each other's links
+  while offline and their `add_request`s cross on the wire), both sides
+  promote straight to `friend`, clear pending `ask` state and waiting
+  `add_request`s, and exchange `add_accept` without duplicate entries.
+- **Invitation-only devices (`invitationsOnly`):** Devices such as iPhone
+  builds scoped to invitations deliver handshake types only
+  (`FriendType.handshake`: `add_request`, `add_accept`, `add_cancel`) so
+  async pending adds and accepts finish reliably while feature traffic stays
+  held for full household devices.
+
 ### Discovery
 
 By key through iroh (n0 DNS, or the relay URL from the roster). No

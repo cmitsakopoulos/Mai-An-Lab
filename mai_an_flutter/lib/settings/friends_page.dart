@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mai_an_core/friends.dart'
-    show FriendActionRefused, FriendProtocolError, friendErrorText;
+    show FriendActionRefused, FriendInvite, FriendProtocolError, friendErrorText;
 
 import '../core/notify.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
@@ -521,22 +521,21 @@ class _FriendsGroupState extends State<FriendsGroup> {
     );
   }
 
-  Future<void> _remove(Map<String, Object?> x, {bool pending = false}) async {
+  Future<void> _remove(Map<String, Object?> x) async {
     final name = '${x['name']}';
     final ok = await confirmDelete(
       context,
-      title: pending ? 'Cancel the request to $name?' : 'Remove $name?',
-      message: pending
-          ? "They won't see it anymore."
-          : 'Everything you hold from them goes, on every device here. '
-                "They can't reach your household until you add each other "
-                'again.',
-      confirmLabel: pending ? 'Cancel request' : 'Remove',
-      cancelLabel: pending ? 'Keep' : 'Cancel',
+      title: 'Remove $name?',
+      message:
+          'Everything you hold from them goes, on every device here. '
+          "They can't reach your household until you add each other "
+          'again.',
+      confirmLabel: 'Remove',
+      cancelLabel: 'Cancel',
     );
     if (!ok) return;
     if (await _act('remove', {'identity': x['identity']}) != null) {
-      notify('Friends', pending ? 'Request cancelled' : '$name is removed');
+      notify('Friends', '$name is removed');
     }
   }
 
@@ -753,37 +752,58 @@ class _FriendsGroupState extends State<FriendsGroup> {
   Future<void> _paste() async {
     final clip = (await Clipboard.getData('text/plain'))?.text?.trim() ?? '';
     if (!mounted) return;
-    final ctl = TextEditingController(
-      text: clip.startsWith('maian://friend?') ? clip : '',
-    );
+    final initial = FriendInvite.extractUri(clip) ?? '';
     final link = await showDialog<String>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        backgroundColor: Tokens.surface,
-        title: const Text(
-          'Paste an invite link',
-          style: TextStyle(color: Tokens.text),
-        ),
-        content: TextField(
-          controller: ctl,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: 'maian://friend?…'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, ctl.text.trim()),
-            child: const Text('Add'),
-          ),
-        ],
-      ),
+      builder: (_) => _PasteInviteDialog(initial: initial),
     );
-    ctl.dispose();
     if (link != null && link.isNotEmpty) await _add(link);
   }
+}
+
+class _PasteInviteDialog extends StatefulWidget {
+  const _PasteInviteDialog({required this.initial});
+  final String initial;
+
+  @override
+  State<_PasteInviteDialog> createState() => _PasteInviteDialogState();
+}
+
+class _PasteInviteDialogState extends State<_PasteInviteDialog> {
+  late final _ctl = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    backgroundColor: Tokens.surface,
+    title: const Text(
+      'Paste an invite link',
+      style: TextStyle(color: Tokens.text),
+    ),
+    content: TextField(
+      controller: _ctl,
+      autofocus: true,
+      decoration: const InputDecoration(hintText: 'maian://friend?…'),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () {
+          final raw = _ctl.text.trim();
+          Navigator.pop(context, FriendInvite.extractUri(raw) ?? raw);
+        },
+        child: const Text('Add'),
+      ),
+    ],
+  );
 }
 
 class _CreateInviteDialog extends StatefulWidget {

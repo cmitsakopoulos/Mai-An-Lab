@@ -2,6 +2,7 @@
 // lifetime & label, Invitations list with Regenerate/Revoke, optional always-
 // visible safety code (preview, approval, friend detail), and Connection check.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart' show DeviceRole;
 import 'package:mai_an_core/friends.dart';
@@ -257,5 +258,55 @@ void main() {
     final expectedCode = friendSafetyCode(ownId, roster.identity);
     expect(find.byKey(const ValueKey('preview-safety-code')), findsOneWidget);
     expect(find.text(expectedCode), findsOneWidget);
+  });
+
+  testWidgets('Paste a link extracts embedded maian://friend URI from share text', (
+    tester,
+  ) async {
+    final rawLink = 'maian://friend?v=1&t=${'4' * 32}&d=${'a' * 64}&r=e30';
+    final shareText = 'Add me as a friend on Mai An (for 7 days): $rawLink';
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.getData') {
+          return <String, Object?>{'text': shareText};
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    final f = _FakeFriends({
+      'available': true,
+      'running': true,
+      'name': 'Raul House',
+      'identity': ownId,
+      'friends': const [],
+      'invites': const [],
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: FriendsGroup(friends: f)),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('Paste a link'));
+    await tester.pumpAndSettle();
+
+    // Clipboard share text pre-fills the extracted clean URI.
+    expect(find.text(rawLink), findsOneWidget);
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+
+    expect(f.acts, hasLength(1));
+    expect(f.acts.single.$1, 'add');
+    expect(f.acts.single.$2, {'link': rawLink});
   });
 }
