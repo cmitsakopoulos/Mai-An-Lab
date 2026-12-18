@@ -3,12 +3,13 @@ import 'dart:convert';
 
 import '../../household_logins.dart' show HouseholdKey;
 import '../roles.dart';
-import 'actions.dart' show FriendActionRefused;
 import 'cards.dart';
 import 'chats.dart';
+import 'identity.dart' show friendSafetyCodeOrNull;
 import 'presets.dart';
 import 'listen.dart';
 import 'protocol.dart';
+import 'roster.dart';
 import 'service.dart';
 import 'shares.dart';
 import 'store.dart';
@@ -31,6 +32,17 @@ abstract interface class FriendEndpointPort implements FriendTransport {
   /// dropped it underneath (its handle became unknown). The runtime then
   /// starts a new one instead of holding a dead handle.
   bool get stopped;
+
+  /// The OS says the network changed (another Wi-Fi, mobile data, a VPN,
+  /// the computer woke): the endpoint re-checks its paths now instead of
+  /// finding out at its next probe. A handle the library no longer knows
+  /// shows as [stopped] afterwards (the runtime then starts a new one).
+  Future<void> networkChanged();
+
+  /// Live endpoint diagnostics (`online`, `home_relay`, `last_dial`,
+  /// `dials`, `strangers`) from maian_p2p's `status()`. Empty when
+  /// unavailable or in loopback tests.
+  Map<String, Object?> status();
 
   Future<void> stop();
 }
@@ -72,10 +84,12 @@ class FriendsRuntime {
     this.deliverEvery = const Duration(minutes: 5),
     this.log,
     this.invitationsOnly = false,
-    this.directInvitations = false,
   }) {
     service = FriendService(store, transport: _Forward(this), caps: caps);
     service.onChange = _changed;
+    service.onPeerHeard = (_) {
+      if (!_closed) unawaited(tick(deliverNow: true));
+    };
     cards = FriendCards(store);
     service.on(FriendType.songCard, _takeCard);
     chats = FriendChats(store);
@@ -99,17 +113,11 @@ class FriendsRuntime {
 
   final FriendStore store;
 
-  /// Invitation-only hosts do not deliver a synced outbox or retry an
-  /// acceptance in the background. Other hosts retain full delivery.
+  /// A device that only answers invitations it was shown: it never
+  /// delivers a synced outbox or retries an acceptance in the background,
+  /// and pushes new rosters only to accepted friends. Off by default, so
+  /// the phone and the Companion keep the full runtime.
   final bool invitationsOnly;
-
-  /// When true (or when [invitationsOnly] is true), invitations are answered
-  /// directly without queueing silent background retries, duplicate adds are
-  /// refused after re-checking our own signed roster, and rosters are pushed
-  /// only to accepted friends.
-  final bool directInvitations;
-
-  bool get _strictInvitations => invitationsOnly || directInvitations;
 
   /// This device's friend key (public): what goes on the roster.
   final String deviceKey;
@@ -166,10 +174,28 @@ class FriendsRuntime {
   String? _error;
   bool _rosterToPush = false;
   int _lastDeliver = 0;
+  int _lastHandshakeDeliver = 0;
   Future<void> _queue = Future.value();
-  Timer? _windowEnd;
   Timer? _ticker;
   bool _closed = false;
+
+  /// Foreground retry backoff for pending handshakes (P2 §7.3):
+  /// 15 s, 30 s, 1 min, 2 min, then 5 min.
+  static const _handshakeBackoffMs = [15000, 30000, 60000, 120000, 300000];
+
+  bool _handshakeDue() {
+    final waiting = store
+        .messages(outgoing: true)
+        .where((m) => m.waiting && FriendType.handshake.contains(m.type))
+        .toList();
+    if (waiting.isEmpty) return false;
+    var minTries = waiting.first.tries;
+    for (final m in waiting) {
+      if (m.tries < minTries) minTries = m.tries;
+    }
+    final idx = minTries.clamp(0, _handshakeBackoffMs.length - 1);
+    return store.nowMs - _lastHandshakeDeliver >= _handshakeBackoffMs[idx];
+  }
 
   bool get available => start != null;
   bool get running => _endpoint?.stopped == false;
@@ -202,37 +228,87 @@ class FriendsRuntime {
 
   /// Brings everything up to date: this device on the roster, a new
   /// roster signed and pushed when it changed, the endpoint started,
-  /// stopped or re-gated, and the outbox tried when due (or [deliverNow]).
+  /// stopped or re-gated, expired pending adds cleaned up, and the outbox
+  /// tried when due (or [deliverNow], or on endpoint start).
   Future<void> tick({bool deliverNow = false}) => _serial(() async {
     if (_closed) return;
     try {
+      if (service.expirePendingAdds()) _changed();
       store.registerDevice(
         store.deviceUid,
         key: deviceKey,
         role: role,
         relay: relay?.call(),
+        caps: const [kFriendDeviceCapInvites2],
+        onlineAt: running ? store.nowMs : null,
       );
       await _sign();
+      final wasRunning = running;
       await _applyEndpoint();
       if (_endpoint == null) return;
+      final justStarted = !wasRunning && running;
+      // Record online_at once the endpoint has started on this tick too.
+      store.registerDevice(
+        store.deviceUid,
+        key: deviceKey,
+        role: role,
+        relay: relay?.call(),
+        caps: const [kFriendDeviceCapInvites2],
+        onlineAt: store.nowMs,
+      );
       listen.heartbeat();
       if (_rosterToPush && store.roster != null) {
         _rosterToPush = false;
-        await service.pushRoster(
-          store.roster!,
-          acceptedOnly: _strictInvitations,
-        );
+        await service.pushRoster(store.roster!, acceptedOnly: invitationsOnly);
       }
+      final immediate = deliverNow || justStarted;
       final due = store.nowMs - _lastDeliver >= deliverEvery.inMilliseconds;
-      if (!invitationsOnly && (deliverNow || due)) {
+      final handshakeDue = _handshakeDue();
+      if (invitationsOnly) {
+        // P2 §7.4: iPhone invitationsOnly delivers handshake types ONLY
+        // (add_request, add_accept, add_cancel) — never feature traffic.
+        if (immediate || handshakeDue) {
+          _lastHandshakeDeliver = store.nowMs;
+          if (await service.deliver(onlyTypes: FriendType.handshake) > 0) {
+            _changed();
+          }
+        }
+      } else if (immediate || due) {
         _lastDeliver = store.nowMs;
+        _lastHandshakeDeliver = store.nowMs;
         if (await service.deliver() > 0) _changed();
         await _pushShares();
+      } else if (handshakeDue) {
+        _lastHandshakeDeliver = store.nowMs;
+        if (await service.deliver(onlyTypes: FriendType.handshake) > 0) {
+          _changed();
+        }
       }
     } catch (e) {
       log?.call('friends: $e');
     }
   });
+
+  /// Household catalogue sync arrived from another device (P2 §7.3): pick up
+  /// new invites/pending requests and deliver waiting items at once.
+  Future<void> syncArrived() => tick(deliverNow: true);
+
+  /// The OS says the network changed: the friend endpoint re-checks its
+  /// paths now, a dead one is replaced, and while [online] the outbox is
+  /// tried at once (a request or an acceptance waiting for this moment
+  /// goes now, not at the next [deliverEvery]).
+  Future<void> networkChanged({bool online = true}) async {
+    if (_closed) return;
+    final ep = _endpoint;
+    if (ep != null && !ep.stopped) {
+      try {
+        await ep.networkChanged();
+      } catch (e) {
+        log?.call('friends: network change: $e');
+      }
+    }
+    await tick(deliverNow: online);
+  }
 
   Future<void> _sign() async {
     final hk = householdKey();
@@ -559,10 +635,13 @@ class FriendsRuntime {
   /// Adding friends and rotating happen on a phone or Companion: the
   /// devices people use, which hold the household key.
   void _mustSign() {
-    if (!canSign) {
+    if (role == DeviceRole.server) {
       throw StateError('Use a phone or Companion of this household');
     }
+    // Naming makes the household key on a device that never had one, so
+    // a missing name is asked for first.
     if (store.householdName == null) throw const FriendNameNeeded();
+    if (householdKey() == null) throw const FriendKeyNeeded();
   }
 
   /// Names this household for friends; a new roster goes to them.
@@ -573,40 +652,175 @@ class FriendsRuntime {
     _changed();
   }
 
-  /// Opens the add window on this device and returns the invite link
-  /// (shown as a QR code too). Fails on a device that can't sign yet.
-  Future<String> invite() async {
+  /// Picks the best `d` device key for a new 4-field `maian://friend` link:
+  /// prefers a capable server, then a capable Companion (preferring one that
+  /// reported online recently), then this device. Old clients (iPhone b44,
+  /// 5.3) dial only `d`, so preferring an always-on capable device helps them
+  /// automatically without an update (PLAN_FRIENDS P1 §7.1).
+  String _bestInviteDevice(Roster r) {
+    final entries = {for (final e in store.deviceEntries) e.device.key: e};
+    bool capable(RosterDevice d) {
+      if (d.key == deviceKey) return true;
+      return entries[d.key]?.supportsInvites2 ?? false;
+    }
+
+    int score(RosterDevice d) {
+      final roleScore = switch (d.role) {
+        DeviceRole.server => 300,
+        DeviceRole.companion => 200,
+        DeviceRole.phone => 100,
+      };
+      final onlineAt = d.key == deviceKey
+          ? (running ? store.nowMs : null)
+          : entries[d.key]?.onlineAt;
+      final recent =
+          onlineAt != null && (store.nowMs - onlineAt) < 24 * 60 * 60 * 1000;
+      return roleScore + (recent ? 50 : 0) + (d.key == deviceKey ? 10 : 0);
+    }
+
+    final candidates = [
+      for (final d in r.devices)
+        if (capable(d)) d,
+    ];
+    if (candidates.isEmpty) return deviceKey;
+    candidates.sort((a, b) => score(b).compareTo(score(a)));
+    return candidates.first.key;
+  }
+
+  /// Whether this household has an always-on capable device (server or
+  /// Companion) on the roster that can answer invites while phones sleep.
+  bool get hasAlwaysOnDevice {
+    final r = store.roster;
+    if (r == null) return false;
+    final entries = {for (final e in store.deviceEntries) e.device.key: e};
+    return r.devices.any((d) {
+      if (d.role != DeviceRole.companion && d.role != DeviceRole.server) {
+        return false;
+      }
+      return d.key == deviceKey || (entries[d.key]?.supportsInvites2 ?? false);
+    });
+  }
+
+  String _inviteUri(Roster r, String token) =>
+      FriendInvite(roster: r, token: token, device: _bestInviteDevice(r))
+          .toUri();
+
+  /// Creates a persistent, household-synced, revocable invite (default 7 days,
+  /// cap 3 requests, one accepted person per link) and returns its record and
+  /// 4-field `maian://friend` link. Pass [ttl] = `null` or `Duration.zero` for
+  /// "until turned off".
+  Future<({FriendInviteRecord invite, String link})> createInvite({
+    Duration? ttl = kFriendInviteDefaultTtl,
+    String? label,
+    int cap = kFriendInviteCap,
+  }) async {
     if (start == null) throw StateError('This build has no friend link');
     _mustSign();
     await tick();
-    if (store.roster == null || !store.roster!.hasDevice(deviceKey)) {
+    final r = store.roster;
+    if (r == null || !r.hasDevice(deviceKey)) {
       throw StateError('Not ready yet');
     }
-    final inv = service.openAddWindow(device: deviceKey);
-    _windowEnd?.cancel();
-    _windowEnd = Timer(
-      const Duration(minutes: 10, seconds: 1),
-      () => unawaited(tick()),
+    final hk = householdKey()!;
+    final created = store.createInvite(
+      key: hk,
+      ttl: ttl,
+      label: label,
+      cap: cap,
     );
     await tick();
     if (!running) {
-      // Never show an invite nobody can reach.
-      service.closeAddWindow();
-      _windowEnd?.cancel();
+      // Never hand out an invite when this device's friend link failed to start.
+      store.revokeInvite(created.record.id);
       await tick();
       _changed();
       throw StateError("Couldn't start the friend link. Try again.");
     }
     _changed();
-    return inv.toUri();
+    return (invite: created.record, link: _inviteUri(r, created.token));
   }
 
-  /// Takes the invite down before it runs out.
-  Future<void> closeInvite() async {
-    service.closeAddWindow();
-    _windowEnd?.cancel();
+  /// Creates a persistent invite and returns its link (shown as a QR code too).
+  Future<String> invite({
+    Duration? ttl = kFriendInviteDefaultTtl,
+    String? label,
+    int cap = kFriendInviteCap,
+  }) async =>
+      (await createInvite(ttl: ttl, label: label, cap: cap)).link;
+
+  /// Revokes a single persistent invite household-wide.
+  Future<void> revokeInvite(String id) async {
+    if (!store.revokeInvite(id)) return;
     await tick();
     _changed();
+  }
+
+  /// Revokes [id] and creates a fresh invite preserving its label, lifetime
+  /// choice, and cap.
+  Future<({FriendInviteRecord invite, String link})> regenerateInvite(
+    String id,
+  ) async {
+    final old = store.invite(id);
+    if (old == null) throw StateError('No such invitation');
+    final Duration? ttl = old.neverExpires
+        ? null
+        : Duration(milliseconds: (old.expiresAt - old.createdAt).clamp(60000, 365 * 86400000));
+    store.revokeInvite(id);
+    return createInvite(ttl: ttl, label: old.label, cap: old.cap);
+  }
+
+  /// Closes any legacy in-memory window and revokes all currently active
+  /// household invites.
+  Future<void> closeInvite() async {
+    service.closeAddWindow();
+    for (final inv in store.activeInvites) {
+      store.revokeInvite(inv.id);
+    }
+    await tick();
+    _changed();
+  }
+
+  /// View of household invitations for phone and Companion UIs, active first.
+  List<Map<String, Object?>> invitesView() {
+    final now = store.nowMs;
+    final hk = householdKey();
+    final r = store.roster;
+    final all = store.invites;
+    // Active first (newest first), then inactive (newest first).
+    all.sort((a, b) {
+      final aa = a.isActive(now) ? 0 : 1;
+      final ba = b.isActive(now) ? 0 : 1;
+      if (aa != ba) return aa.compareTo(ba);
+      return b.createdAt.compareTo(a.createdAt);
+    });
+    return [
+      for (final inv in all)
+        () {
+          final uses = store.inviteUses(inv.id);
+          final active = inv.isActive(now);
+          String? link;
+          if (active && r != null && hk != null) {
+            final tok = store.unsealInviteToken(inv, hk);
+            if (tok != null) link = _inviteUri(r, tok);
+          }
+          return {
+            'id': inv.id,
+            'label': inv.label,
+            'created_at': inv.createdAt,
+            'expires_at': inv.expiresAt,
+            'never_expires': inv.neverExpires,
+            'cap': inv.cap,
+            'state': inv.effectiveState(now),
+            'active': active,
+            'uses': uses.length,
+            'used_by': [
+              for (final u in uses)
+                {'name': u.name, 'at': u.at, 'requester': u.requester},
+            ],
+            'link': ?link,
+          };
+        }(),
+    ];
   }
 
   /// Adds the household behind an invite link someone showed. Returns the
@@ -617,57 +831,73 @@ class FriendsRuntime {
     _mustSign();
     await tick();
     if (store.roster == null) throw StateError('Not ready yet');
-    if (_strictInvitations) {
-      if (inv.device == null || store.friend(inv.roster.identity) != null) {
-        throw const FriendProtocolError('duplicate');
-      }
-      final own = store.roster!;
-      if (own.identity != store.identityPublic ||
-          !own.hasDevice(deviceKey) ||
-          await store.identity(householdKey()) == null ||
-          !await own.verify()) {
-        throw const FriendProtocolError('bad_roster');
-      }
+    if (!invitationsOnly) {
+      final f = await service.addFromInvite(inv);
+      _lastDeliver = store.nowMs;
+      _lastHandshakeDeliver = store.nowMs;
+      await tick();
+      _changed();
+      return f;
+    }
+    final existing = store.friend(inv.roster.identity);
+    // Mutual-link rendezvous works on invitationsOnly too: if they already
+    // asked us (`pendingIn`), let addFromInvite promote directly to friend.
+    // Also allow replacing a failed outgoing request with a fresh invite link.
+    final canReplace =
+        existing == null ||
+        existing.state == FriendState.pendingIn ||
+        (existing.state == FriendState.pendingOut &&
+            existing.ask?.failed != null);
+    if (!canReplace) {
+      throw const FriendProtocolError('duplicate');
+    }
+    final own = store.roster!;
+    if (own.identity != store.identityPublic ||
+        !own.hasDevice(deviceKey) ||
+        await store.identity(householdKey()) == null ||
+        !await own.verify()) {
+      throw const FriendProtocolError('bad_roster');
     }
     try {
-      return await service.addFromInvite(inv);
+      final f = await service.addFromInvite(inv);
+      _lastHandshakeDeliver = store.nowMs;
+      return f;
     } finally {
-      // A failed first request removed the provisional record. Close the
-      // endpoint immediately and restore its gate even on refusal.
       await tick();
       _changed();
     }
   }
 
+  /// Accepts a pending request (marking any source invite done, queueing
+  /// `add_accept`, and trying immediately — async on every platform including
+  /// `invitationsOnly` so offline requesters finish automatically, P2 §7.4).
   Future<void> accept(String identity) async {
     await tick();
-    if (_strictInvitations) {
-      final f = store.friend(identity);
-      if (f == null || f.state != FriendState.pendingIn) {
-        throw const FriendProtocolError('not_asked');
-      }
-      // A friend synced in before this household's roster: nothing to send.
-      final own = store.roster;
-      if (own == null) throw const FriendActionRefused('Not ready yet');
-      final reply = await service.send(
-        f,
-        FriendMessage(
-          FriendType.addAccept,
-          id: store.newId(),
-          body: {'roster': own.toJson()},
-        ),
-      );
-      if (reply.type != FriendType.ok) {
-        throw const FriendProtocolError('refused');
-      }
-      final latest = store.friend(identity);
-      if (latest?.state == FriendState.pendingIn) {
-        store.putFriend(latest!.copyWith(state: FriendState.friend));
-      }
-    } else {
-      await service.accept(identity);
-      await tick(deliverNow: true);
+    final f = store.friend(identity);
+    if (f == null || f.state != FriendState.pendingIn) {
+      if (invitationsOnly) throw const FriendProtocolError('not_asked');
+      return;
     }
+    if (invitationsOnly && store.roster == null) {
+      throw StateError('Not ready yet');
+    }
+    await service.accept(identity);
+    _lastHandshakeDeliver = store.nowMs;
+    await tick();
+    _changed();
+  }
+
+  /// Withdraws an outgoing pending request (drops queued `add_request`, sends
+  /// best-effort `add_cancel`, and deletes the pending record).
+  Future<void> cancelRequest(String identity) async {
+    await service.cancelRequest(identity);
+    await tick();
+    _changed();
+  }
+
+  /// Triggers an immediate retry of waiting handshake/outbox items.
+  Future<void> retryPending([String? identity]) async {
+    await tick(deliverNow: true);
     _changed();
   }
 
@@ -727,21 +957,35 @@ class FriendsRuntime {
   Map<String, Object?> toJson() {
     final r = store.roster;
     final shared = shares.incoming();
+    final epStatus = running ? (_endpoint?.status() ?? const {}) : const <String, Object?>{};
+    final epDials = epStatus['dials'] is Map
+        ? (epStatus['dials'] as Map).cast<String, Object?>()
+        : const <String, Object?>{};
+    final ownId = store.identityPublic;
+    final invites = invitesView();
     return {
       'available': available,
       'running': running,
       'error': _error,
       'can_sign': canSign,
       'name': store.householdName,
-      'identity': store.identityPublic,
+      'identity': ownId,
       'devices': r?.devices.length ?? 0,
+      'has_always_on': hasAlwaysOnDevice,
       'relay_only': store.relayOnly,
+      'endpoint': {
+        'online': epStatus['online'] == true,
+        'home_relay': epStatus['home_relay'],
+        'last_dial': epStatus['last_dial'],
+        'strangers': epStatus['strangers'] ?? 0,
+      },
       'notify': {
         'off': [...store.notices.off],
         'muted': [...store.notices.muted],
       },
       'rotate_suggested': store.rotateSuggested,
       'inviting': service.addWindowOpen,
+      'invites': invites,
       'unread': cards.unread,
       'chat_unread': chats.unread(),
       'presets_new': presets.unread,
@@ -760,32 +1004,56 @@ class FriendsRuntime {
       'listen': listen.toJson(),
       'friends': [
         for (final f in store.friends..sort(_byName))
-          {
-            'identity': f.identity,
-            'name': f.name,
-            'household': f.roster.name,
-            'state': f.state.name,
-            'grants': f.grants.toJson(),
-            'devices': f.roster.devices.length,
-            'added_at': f.addedAt,
-            'last_seen': f.lastSeen,
-            'caps': f.caps,
-            'cards':
-                f.isFriend &&
-                (f.caps.isEmpty || f.caps.contains(FriendCap.songCard)),
-            'playlists':
-                f.isFriend &&
-                (f.caps.isEmpty || f.caps.contains(FriendCap.sharedPlaylist)),
-            'presets':
-                f.isFriend &&
-                (f.caps.isEmpty || f.caps.contains(FriendCap.presets)),
-            // Only a build that listed it can take messages (5.3).
-            'messages': f.isFriend && f.caps.contains(FriendCap.message),
-            'waiting': store
-                .messages(outgoing: true)
-                .where((m) => m.friend == f.identity && m.waiting)
-                .length,
-          },
+          () {
+            final viaInv = f.via == null ? null : store.invite(f.via!);
+            final viaUses = f.via == null ? 0 : store.inviteUses(f.via!).length;
+            return {
+              'identity': f.identity,
+              'name': f.name,
+              'household': f.roster.name,
+              'state': f.state.name,
+              'grants': f.grants.toJson(),
+              'devices': f.roster.devices.length,
+              'roster_devices': [
+                for (final d in f.roster.devices)
+                  {
+                    'key': d.key,
+                    'role': d.role.name,
+                    if (epDials[d.key] != null) 'last_dial': epDials[d.key],
+                  },
+              ],
+              'added_at': f.addedAt,
+              'last_seen': f.lastSeen,
+              'safety_code': friendSafetyCodeOrNull(ownId, f.identity),
+              if (f.via != null) 'via': f.via,
+              if (viaInv != null && viaInv.label.isNotEmpty)
+                'via_label': viaInv.label,
+              if (viaUses > 0) 'via_uses': viaUses,
+              if (f.ask != null) 'ask': f.ask!.toJson(),
+              if (f.state == FriendState.pendingOut)
+                'pending_status': f.ask?.failed != null
+                    ? 'failed'
+                    : (f.ask?.delivered == true || f.ask == null
+                          ? 'waiting_accept'
+                          : 'waiting_peer'),
+              'caps': f.caps,
+              'cards':
+                  f.isFriend &&
+                  (f.caps.isEmpty || f.caps.contains(FriendCap.songCard)),
+              'playlists':
+                  f.isFriend &&
+                  (f.caps.isEmpty || f.caps.contains(FriendCap.sharedPlaylist)),
+              'presets':
+                  f.isFriend &&
+                  (f.caps.isEmpty || f.caps.contains(FriendCap.presets)),
+              // Only a build that listed it can take messages (5.3).
+              'messages': f.isFriend && f.caps.contains(FriendCap.message),
+              'waiting': store
+                  .messages(outgoing: true)
+                  .where((m) => m.friend == f.identity && m.waiting)
+                  .length,
+            };
+          }(),
       ],
     };
   }
@@ -796,7 +1064,6 @@ class FriendsRuntime {
   Future<void> close() async {
     _closed = true;
     _ticker?.cancel();
-    _windowEnd?.cancel();
     await _queue;
     final ep = _endpoint;
     _endpoint = null;
@@ -818,7 +1085,7 @@ class _Forward implements FriendTransport {
       if (before == null || before.stopped) await _rt._applyEndpoint();
       final ep = _rt._endpoint;
       if (ep == null || ep.stopped) {
-        throw FriendUnreachable(key, _rt._error ?? 'friend link not running');
+        throw FriendLinkDown(key, _rt._error ?? 'friend link not running');
       }
       try {
         return await ep.request(key, body, relay: relay);
@@ -826,10 +1093,18 @@ class _Forward implements FriendTransport {
         // The library dropped the endpoint before the request left (its
         // handle was unknown): start a new one and send once more.
         _rt._forget(ep);
-        if (attempt > 0) throw FriendUnreachable(key, e);
+        if (attempt > 0) throw FriendLinkDown(key, e);
       }
     }
   }
+}
+
+/// Adding friends needs the household key on this device: the identity
+/// that signs the roster is sealed under it.
+class FriendKeyNeeded implements Exception {
+  const FriendKeyNeeded();
+  @override
+  String toString() => "This device doesn't have the household key yet";
 }
 
 /// Adding friends needs a name for this household first.

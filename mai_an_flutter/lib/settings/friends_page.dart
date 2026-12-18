@@ -3,7 +3,8 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:mai_an_core/friends.dart' show FriendActionRefused;
+import 'package:mai_an_core/friends.dart'
+    show FriendActionRefused, FriendInvite, FriendProtocolError, friendErrorText;
 
 import '../core/notify.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
@@ -11,7 +12,6 @@ import '../sync/friends_phone.dart';
 import '../sync/qr_scan_page.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
-import 'friend_invitation.dart';
 import 'settings_kit.dart';
 import 'settings_page.dart' show Dim, GroupBody;
 
@@ -75,6 +75,71 @@ class _FriendsGroupState extends State<FriendsGroup> {
       if (x is Map) x.cast<String, Object?>(),
   ];
 
+  List<Map<String, Object?>> _invites(Map<String, Object?> s) => [
+    for (final x in (s['invites'] as List?) ?? const [])
+      if (x is Map) x.cast<String, Object?>(),
+  ];
+
+  static String _relayLabel(Object? raw) {
+    if (raw is! String || raw.isEmpty) return 'connecting…';
+    final host = Uri.tryParse(raw)?.host.toLowerCase() ?? raw;
+    if (host.startsWith('euc')) return 'Mai An relay (Europe)';
+    if (host.startsWith('use')) return 'Mai An relay (US East)';
+    if (host.startsWith('usw')) return 'Mai An relay (US West)';
+    if (host.startsWith('aps')) return 'Mai An relay (Asia)';
+    if (host.endsWith('.relay.n0.iroh.link')) return 'Mai An relay';
+    return host;
+  }
+
+  static String _linkFooter(Map<String, Object?> s) {
+    if (s['running'] != true) {
+      return 'Friend link: idle (starts automatically when you have friends or '
+          'an active invitation).';
+    }
+    final ep = (s['endpoint'] as Map?) ?? const {};
+    final online = ep['online'] == true;
+    final relay = _relayLabel(ep['home_relay']);
+    return online
+        ? 'Friend link: running · $relay'
+        : 'Friend link: starting · $relay';
+  }
+
+  static String _expiryText(Map<String, Object?> inv) {
+    if (inv['never_expires'] == true || (inv['expires_at'] as num? ?? 0) <= 0) {
+      return 'Until turned off';
+    }
+    final exp = (inv['expires_at'] as num).toInt();
+    final left = exp - DateTime.now().millisecondsSinceEpoch;
+    if (left <= 0) return 'Expired';
+    final hours = left ~/ 3600000;
+    if (hours < 24) return hours <= 1 ? 'Under 1 hour left' : '$hours hours left';
+    final days = (left / 86400000).ceil();
+    return days == 1 ? '1 day left' : '$days days left';
+  }
+
+  static String _usesText(Map<String, Object?> inv) {
+    final uses = (inv['uses'] as num?)?.toInt() ?? 0;
+    final cap = (inv['cap'] as num?)?.toInt() ?? 3;
+    if (uses == 0) return 'not used yet';
+    if (uses == 1) return '1 request (cap $cap)';
+    return '$uses requests (cap $cap)';
+  }
+
+  static String _untilPhrase(Map<String, Object?>? inv) {
+    if (inv == null) return 'for 7 days';
+    if (inv['never_expires'] == true || (inv['expires_at'] as num? ?? 0) <= 0) {
+      return 'until you turn it off';
+    }
+    final dt = DateTime.fromMillisecondsSinceEpoch(
+      (inv['expires_at'] as num).toInt(),
+    );
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    return 'until ${dt.day} ${months[dt.month - 1]}';
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: f,
@@ -126,6 +191,7 @@ class _FriendsGroupState extends State<FriendsGroup> {
     final asks = all.where((x) => x['state'] == 'pendingIn').toList();
     final waiting = all.where((x) => x['state'] == 'pendingOut').toList();
     final friends = all.where((x) => x['state'] == 'friend').toList();
+    final activeInvites = _invites(s).where((i) => i['active'] == true).toList();
     return GroupBody(
       children: [
         if (s['rotate_suggested'] == true) _rotateCard(),
@@ -140,14 +206,13 @@ class _FriendsGroupState extends State<FriendsGroup> {
               'household, and friends never learn your files, logins, '
               'downloads or where your devices are.'
               '${Platform.isIOS ? ' On iPhone, friend messages and live updates run while Mai An is open.' : ''}',
-          footer: 'Friends see you as “$name”.',
+          footer: 'Friends see you as “$name”. ${_linkFooter(s)}',
           children: [
             for (final x in [...asks, ...waiting, ...friends]) _friendTile(x),
             if (all.isEmpty)
               const SettingsCustomTile(
                 child: Dim(
-                  'No friends yet. Show your invite to a friend, or scan '
-                  'theirs.',
+                  'No friends yet. Invite someone, or scan their invite.',
                 ),
               ),
           ],
@@ -157,11 +222,12 @@ class _FriendsGroupState extends State<FriendsGroup> {
           children: [
             SettingsTile.nav(
               leading: const SettingsIcon(Icons.qr_code_2_rounded),
-              title: 'Show my invite',
-              subtitle: s['inviting'] == true
-                  ? 'Showing now, for up to 10 minutes'
-                  : 'A QR code and a link, for 10 minutes',
-              onTap: _busy ? null : _showInvite,
+              title: 'Invite someone',
+              subtitle: activeInvites.isNotEmpty
+                  ? '${activeInvites.length} active '
+                        '${activeInvites.length == 1 ? 'invitation' : 'invitations'}'
+                  : 'Create a QR code and link (1 day, 7 days, or until turned off)',
+              onTap: _busy ? null : _createInvite,
             ),
             SettingsTile.nav(
               leading: const SettingsIcon(Icons.qr_code_scanner_rounded),
@@ -173,14 +239,21 @@ class _FriendsGroupState extends State<FriendsGroup> {
               title: 'Paste a link',
               onTap: _busy ? null : _paste,
             ),
-            if (s['inviting'] == true)
-              SettingsTile.action(
-                leading: const SettingsIcon(Icons.close_rounded),
-                title: 'Stop inviting',
-                onTap: _busy ? null : () => _act('invite/close'),
-              ),
           ],
         ),
+        if (activeInvites.isNotEmpty)
+          SettingsSection(
+            header: 'Invitations',
+            footer: s['has_always_on'] == true
+                ? 'One person per link (up to 3 requests). Your computer answers '
+                      'while your phone sleeps, and turning a link off syncs to '
+                      'every device.'
+                : 'One person per link (up to 3 requests). Turning a link off '
+                      'syncs to every device in your household.',
+            children: [
+              for (final inv in activeInvites) _inviteTile(inv),
+            ],
+          ),
         _notices(s),
         SettingsSection(
           header: 'Privacy',
@@ -312,7 +385,22 @@ class _FriendsGroupState extends State<FriendsGroup> {
   static String _seen(Map<String, Object?> x) {
     switch (x['state']) {
       case 'pendingOut':
-        return 'Waiting for them to accept';
+        final status = x['pending_status'] as String?;
+        final ask = x['ask'] as Map?;
+        if (status == 'failed') {
+          final reason = '${ask?['failed'] ?? 'not_open'}';
+          return friendErrorText(FriendProtocolError(reason));
+        }
+        if (status == 'waiting_peer') {
+          final last = (ask?['last'] as num?)?.toInt();
+          final when = last == null ? '' : ' (tried ${_ago(last)})';
+          final err = ask?['last_error'];
+          final why = err == 'unknown_token'
+              ? 'Their devices are still catching up$when'
+              : 'Request not delivered yet$when · retrying automatically';
+          return why;
+        }
+        return 'Request delivered · waiting for them to accept';
       case 'pendingIn':
         return 'Wants to be friends';
     }
@@ -356,38 +444,97 @@ class _FriendsGroupState extends State<FriendsGroup> {
     final id = '${x['identity']}';
     switch (x['state']) {
       case 'pendingIn':
+        final viaLabel = x['via_label'] as String?;
+        final viaUses = (x['via_uses'] as num?)?.toInt() ?? 0;
+        final safetyCode = x['safety_code'] as String?;
+        final sub = viaLabel != null && viaLabel.isNotEmpty
+            ? 'Wants to be friends · via “$viaLabel”'
+            : 'Wants to be friends';
         return SettingsCustomTile(
           title: title,
-          subtitle: 'Wants to be friends',
-          child: Wrap(
+          subtitle: sub,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 8,
-            runSpacing: 8,
             children: [
-              FilledButton(
-                onPressed: _busy
-                    ? null
-                    : () async {
-                        if (await _act('accept', {'identity': id}) != null) {
-                          notify('Friends', 'You and $name are friends');
-                        }
-                      },
-                child: const Text('Accept'),
-              ),
-              TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => _act('decline', {'identity': id}),
-                child: const Text('Decline'),
+              if (viaUses > 1)
+                const Dim(
+                  'More than one household used this link — check who sent it.',
+                  size: 12,
+                  color: Tokens.amber,
+                ),
+              if (safetyCode != null)
+                Dim(
+                  'Safety code: $safetyCode (optional check)',
+                  size: 12,
+                ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton(
+                    onPressed: _busy
+                        ? null
+                        : () async {
+                            final r = await _act('accept', {'identity': id});
+                            if (r != null) {
+                              notify(
+                                'Friends',
+                                r['delivered'] == false
+                                    ? 'You’re friends. $name will see it next '
+                                          'time their Mai An is reachable.'
+                                    : 'You and $name are friends',
+                              );
+                            }
+                          },
+                    child: const Text('Accept'),
+                  ),
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => _act('decline', {'identity': id}),
+                    child: const Text('Decline'),
+                  ),
+                ],
               ),
             ],
           ),
         );
       case 'pendingOut':
-        return SettingsTile.nav(
-          leading: const SettingsIcon(Icons.hourglass_top_rounded),
+        final status = x['pending_status'] as String?;
+        final isFailed = status == 'failed';
+        final isWaitingPeer = status == 'waiting_peer';
+        return SettingsCustomTile(
           title: title,
           subtitle: _seen(x),
-          onTap: () => _remove(x, pending: true),
+          child: Row(
+            children: [
+              if (isWaitingPeer) ...[
+                FilledButton.tonal(
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          await _act('retry', {'identity': id});
+                        },
+                  child: const Text('Check now'),
+                ),
+                const SizedBox(width: 8),
+              ],
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () async {
+                        if (await _act('cancel', {'identity': id}) != null) {
+                          notify(
+                            'Friends',
+                            isFailed ? 'Removed' : 'Request cancelled',
+                          );
+                        }
+                      },
+                child: Text(isFailed ? 'Dismiss' : 'Cancel request'),
+              ),
+            ],
+          ),
         );
     }
     return SettingsTile.nav(
@@ -398,22 +545,21 @@ class _FriendsGroupState extends State<FriendsGroup> {
     );
   }
 
-  Future<void> _remove(Map<String, Object?> x, {bool pending = false}) async {
+  Future<void> _remove(Map<String, Object?> x) async {
     final name = '${x['name']}';
     final ok = await confirmDelete(
       context,
-      title: pending ? 'Cancel the request to $name?' : 'Remove $name?',
-      message: pending
-          ? "They won't see it anymore."
-          : 'Everything you hold from them goes, on every device here. '
-                "They can't reach your household until you add each other "
-                'again.',
-      confirmLabel: pending ? 'Cancel request' : 'Remove',
-      cancelLabel: pending ? 'Keep' : 'Cancel',
+      title: 'Remove $name?',
+      message:
+          'Everything you hold from them goes, on every device here. '
+          "They can't reach your household until you add each other "
+          'again.',
+      confirmLabel: 'Remove',
+      cancelLabel: 'Cancel',
     );
     if (!ok) return;
     if (await _act('remove', {'identity': x['identity']}) != null) {
-      notify('Friends', pending ? 'Request cancelled' : '$name is removed');
+      notify('Friends', '$name is removed');
     }
   }
 
@@ -432,11 +578,72 @@ class _FriendsGroupState extends State<FriendsGroup> {
     ),
   );
 
-  Future<void> _showInvite() async {
-    final r = await _act('invite');
+  Widget _inviteTile(Map<String, Object?> inv) {
+    final label = inv['label'] as String? ?? '';
+    final title = label.isNotEmpty ? label : 'Friend invitation';
+    return SettingsTile.nav(
+      leading: const SettingsIcon(Icons.mail_outline_rounded),
+      title: title,
+      subtitle: '${_expiryText(inv)} · ${_usesText(inv)}',
+      onTap: _busy ? null : () => _manageInvite(inv),
+    );
+  }
+
+  Future<void> _shareLink(String link, Map<String, Object?>? inv) async {
+    final until = _untilPhrase(inv);
+    final text = 'Add me as a friend on Mai An ($until): $link';
+    try {
+      const ch = MethodChannel('mai_an/app');
+      final ok = await ch.invokeMethod<bool>('shareText', text);
+      if (ok == true) return;
+    } catch (_) {}
+    await Clipboard.setData(ClipboardData(text: link));
+    notify('Friends', 'Invite link copied');
+  }
+
+  Future<void> _createInvite() async {
+    final choice = await showDialog<({int ttlDays, String label})>(
+      context: context,
+      builder: (_) => const _CreateInviteDialog(),
+    );
+    if (choice == null || !mounted) return;
+    final r = await _act('invite', {
+      'ttl_days': choice.ttlDays,
+      if (choice.label.isNotEmpty) 'label': choice.label,
+    });
     if (r == null || !mounted) return;
     final link = r['link'] as String?;
     if (link == null) return;
+    await _showInviteSheet(
+      link,
+      svg: r['svg'] as String?,
+      inv: (r['invite'] as Map?)?.cast<String, Object?>(),
+    );
+  }
+
+  Future<void> _manageInvite(Map<String, Object?> inv) async {
+    final id = '${inv['id']}';
+    final link = inv['link'] as String?;
+    String? svg;
+    if (link != null) {
+      try {
+        svg = f.lib?.qrSvg(link);
+      } catch (_) {}
+    }
+    await _showInviteSheet(link, svg: svg, inv: inv, inviteId: id);
+  }
+
+  Future<void> _showInviteSheet(
+    String? link, {
+    String? svg,
+    Map<String, Object?>? inv,
+    String? inviteId,
+  }) async {
+    final label = inv?['label'] as String? ?? '';
+    final until = _untilPhrase(inv);
+    final cap = (inv?['cap'] as num?)?.toInt() ?? 3;
+    final alwaysOn = f.state['has_always_on'] == true;
+    final effectiveId = inviteId ?? inv?['id'] as String?;
     await showFrostedSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -447,39 +654,91 @@ class _FriendsGroupState extends State<FriendsGroup> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
-                'Show this to a friend',
-                style: TextStyle(
+              Text(
+                label.isNotEmpty ? 'Invitation · $label' : 'Invitation ready',
+                style: const TextStyle(
                   color: Tokens.text,
                   fontSize: 18,
                   fontWeight: FontWeight.w600,
                 ),
               ),
               const SizedBox(height: 6),
-              const Dim(
-                'In Mai An: Settings → Friends → Scan their invite. It works '
-                'for 10 minutes, from anywhere, while Mai An is open here.',
+              Dim(
+                alwaysOn
+                    ? 'Works $until, for one person (up to $cap requests). You '
+                          'can close Mai An: your computer answers while your '
+                          'phone sleeps.'
+                    : 'Works $until, for one person (up to $cap requests). '
+                          'Their request arrives the next time both of your '
+                          'Mai Ans are open.',
                 size: 13,
               ),
-              const SizedBox(height: 16),
-              if (r['svg'] case final String svg)
+              if (svg != null) ...[
+                const SizedBox(height: 16),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 260),
                   child: QrSvg(svg),
                 ),
+              ],
               const SizedBox(height: 16),
               Wrap(
                 spacing: 8,
+                runSpacing: 8,
                 alignment: WrapAlignment.center,
                 children: [
-                  TextButton.icon(
-                    icon: const Icon(Icons.copy_rounded, size: 18),
-                    label: const Text('Copy link'),
-                    onPressed: () async {
-                      await Clipboard.setData(ClipboardData(text: link));
-                      notify('Friends', 'Invite link copied');
-                    },
-                  ),
+                  if (link != null) ...[
+                    FilledButton.icon(
+                      icon: const Icon(Icons.share_rounded, size: 18),
+                      label: const Text('Share…'),
+                      onPressed: () => _shareLink(link, inv),
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.copy_rounded, size: 18),
+                      label: const Text('Copy link'),
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: link));
+                        notify('Friends', 'Invite link copied');
+                      },
+                    ),
+                  ],
+                  if (effectiveId != null) ...[
+                    TextButton.icon(
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('New link'),
+                      onPressed: () async {
+                        Navigator.of(ctx).pop();
+                        final r = await _act('invite/regenerate', {
+                          'id': effectiveId,
+                        });
+                        if (r != null && mounted && r['link'] is String) {
+                          notify('Friends', 'Previous link turned off; new link ready');
+                          await _showInviteSheet(
+                            r['link']! as String,
+                            svg: r['svg'] as String?,
+                            inv: (r['invite'] as Map?)?.cast<String, Object?>(),
+                          );
+                        }
+                      },
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(
+                        Icons.block_rounded,
+                        size: 18,
+                        color: Tokens.amber,
+                      ),
+                      label: const Text(
+                        'Turn off',
+                        style: TextStyle(color: Tokens.amber),
+                      ),
+                      onPressed: () async {
+                        Navigator.of(ctx).pop();
+                        if (await _act('invite/revoke', {'id': effectiveId}) !=
+                            null) {
+                          notify('Friends', 'Invitation turned off');
+                        }
+                      },
+                    ),
+                  ],
                 ],
               ),
             ],
@@ -489,14 +748,162 @@ class _FriendsGroupState extends State<FriendsGroup> {
     );
   }
 
+  Future<void> _add(String link) async {
+    final r = await _act('add', {'link': link});
+    if (r != null) {
+      final who = r['added'] ?? 'them';
+      if (r['mutual'] == true) {
+        notify('Friends', 'You and $who are friends!');
+      } else if (r['delivered'] == false) {
+        notify(
+          'Friends',
+          'Request saved. $who’s Mai An isn’t reachable right now; we’ll '
+              'deliver it automatically.',
+        );
+      } else {
+        notify('Friends', 'Request delivered to $who. Waiting for them to accept.');
+      }
+    }
+  }
+
   Future<void> _scan() async {
     final lib = f.lib;
     if (lib == null) return;
     final link = await QrScanPage.friendInvite(context, lib);
-    if (link != null && mounted) await reviewFriend(context, f, link: link);
+    if (link != null) await _add(link);
   }
 
-  Future<void> _paste() => reviewFriend(context, f);
+  Future<void> _paste() async {
+    final clip = (await Clipboard.getData('text/plain'))?.text?.trim() ?? '';
+    if (!mounted) return;
+    final initial = FriendInvite.extractUri(clip) ?? '';
+    final link = await showDialog<String>(
+      context: context,
+      builder: (_) => _PasteInviteDialog(initial: initial),
+    );
+    if (link != null && link.isNotEmpty) await _add(link);
+  }
+}
+
+class _PasteInviteDialog extends StatefulWidget {
+  const _PasteInviteDialog({required this.initial});
+  final String initial;
+
+  @override
+  State<_PasteInviteDialog> createState() => _PasteInviteDialogState();
+}
+
+class _PasteInviteDialogState extends State<_PasteInviteDialog> {
+  late final _ctl = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    backgroundColor: Tokens.surface,
+    title: const Text(
+      'Paste an invite link',
+      style: TextStyle(color: Tokens.text),
+    ),
+    content: TextField(
+      controller: _ctl,
+      autofocus: true,
+      decoration: const InputDecoration(hintText: 'maian://friend?…'),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () {
+          final raw = _ctl.text.trim();
+          Navigator.pop(context, FriendInvite.extractUri(raw) ?? raw);
+        },
+        child: const Text('Add'),
+      ),
+    ],
+  );
+}
+
+class _CreateInviteDialog extends StatefulWidget {
+  const _CreateInviteDialog();
+
+  @override
+  State<_CreateInviteDialog> createState() => _CreateInviteDialogState();
+}
+
+class _CreateInviteDialogState extends State<_CreateInviteDialog> {
+  final _label = TextEditingController();
+  int _ttlDays = 7;
+
+  @override
+  void dispose() {
+    _label.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    backgroundColor: Tokens.surface,
+    title: const Text('Invite someone', style: TextStyle(color: Tokens.text)),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 14,
+        children: [
+          ModernTextField(
+            fieldKey: const ValueKey('invite-label'),
+            label: 'Who is it for? (optional)',
+            hint: 'For Chris',
+            controller: _label,
+          ),
+          const Dim('How long should this link work?', size: 13),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (days, text) in const [
+                (1, '1 day'),
+                (7, '7 days'),
+                (0, 'Until turned off'),
+              ])
+                ChoiceChip(
+                  key: ValueKey('invite-ttl-$days'),
+                  label: Text(text),
+                  selected: _ttlDays == days,
+                  onSelected: (_) => setState(() => _ttlDays = days),
+                ),
+            ],
+          ),
+          const Dim(
+            'Each link is for one person (up to 3 requests) and can be turned '
+            'off at any time from any device.',
+            size: 12,
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        key: const ValueKey('invite-create-confirm'),
+        onPressed: () => Navigator.pop(
+          context,
+          (ttlDays: _ttlDays, label: _label.text.trim()),
+        ),
+        child: const Text('Create invitation'),
+      ),
+    ],
+  );
 }
 
 /// One friend: their name here, what they can do, and remove.
@@ -622,6 +1029,30 @@ class _FriendSheetState extends State<_FriendSheet> {
                 ],
               ),
               const SizedBox(height: 20),
+              if (x['safety_code'] case final String code) ...[
+                SettingsSection(
+                  header: 'Safety code',
+                  footer:
+                      'Optional: if you want to be sure, check these six words '
+                      'match on ${x['name']}’s Mai An.',
+                  children: [
+                    SettingsCustomTile(
+                      child: SelectableText(
+                        code,
+                        key: const ValueKey('friend-safety-code'),
+                        style: const TextStyle(
+                          color: Tokens.text,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+              ],
+              _connectionSection(x),
+              const SizedBox(height: 20),
               SettingsSection(
                 children: [
                   SettingsTile.action(
@@ -637,6 +1068,59 @@ class _FriendSheetState extends State<_FriendSheet> {
       );
     },
   );
+
+  Widget _connectionSection(Map<String, Object?> x) {
+    final s = widget.friends.state;
+    final ep = (s['endpoint'] as Map?) ?? const {};
+    final online = ep['online'] == true;
+    final relay = _FriendsGroupState._relayLabel(ep['home_relay']);
+    final devs = [
+      for (final d in (x['roster_devices'] as List?) ?? const [])
+        if (d is Map) d.cast<String, Object?>(),
+    ];
+    String dialSummary(Map<String, Object?> d) {
+      final role = switch (d['role']) {
+        'companion' => 'Computer',
+        'server' => 'Server',
+        _ => 'Phone',
+      };
+      final dial = d['last_dial'] as Map?;
+      if (dial == null) return '$role · not tried yet';
+      final at = (dial['at'] as num?)?.toInt();
+      final when = at == null ? '' : '${_FriendsGroupState._ago(at)}: ';
+      final what = switch (dial['result']) {
+        'ok' => 'answered',
+        'timeout' => 'no answer (closed or asleep)',
+        'refused' => 'refused',
+        'no_address' => 'address not found yet',
+        _ => 'connection closed',
+      };
+      return '$role · $when$what';
+    }
+
+    return SettingsSection(
+      header: 'Connection',
+      children: [
+        SettingsCustomTile(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 6,
+            children: [
+              Dim(
+                s['running'] == true
+                    ? (online
+                          ? 'Friend link: running · $relay'
+                          : 'Friend link: starting · $relay')
+                    : 'Friend link: not running',
+                size: 13,
+              ),
+              for (final d in devs) Dim(dialSummary(d), size: 12),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// maian_p2p's QR code SVG (rows of `M x y h w v1 h-w z` runs on a white

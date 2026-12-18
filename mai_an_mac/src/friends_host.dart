@@ -285,6 +285,15 @@ class FriendsHost {
     );
   }
 
+  /// This computer's network changed or it woke (LinkWatch): the friend
+  /// endpoint re-checks its paths, and what waits for friends goes now.
+  Future<void> networkChanged({bool online = true}) async =>
+      _rt?.networkChanged(online: online);
+
+  /// Household catalogue sync arrived (PLAN_FRIENDS P2): pick up synced
+  /// invites or queued handshakes and deliver at once.
+  Future<void> syncArrived() async => _rt?.syncArrived();
+
   /// The household key changed for an older one: the identity follows.
   Future<void> reseal(HouseholdKey from, HouseholdKey to) async {
     final cat = catalogue();
@@ -341,13 +350,28 @@ class _Port implements FriendEndpointPort {
       _ep.serve(handler);
 
   @override
-  Future<List<int>> request(String key, List<int> body, {String? relay}) async {
+  Future<List<int>> request(
+    String key,
+    List<int> body, {
+    String? relay,
+  }) async {
     try {
-      return await _ep.request(key, body, relay: relay);
+      return await _ep.request(
+        key,
+        body,
+        relay: relay,
+        waitOnline: const Duration(seconds: 5),
+      );
     } on FriendHandleLost {
       throw const FriendEndpointGone();
     }
   }
+
+  @override
+  Future<void> networkChanged() => _ep.networkChanged();
+
+  @override
+  Map<String, Object?> status() => _ep.status();
 
   @override
   Future<void> stop() => _ep.stop();

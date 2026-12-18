@@ -509,7 +509,8 @@ pub unsafe extern "C" fn maian_friends_reply(handle: i64, id: i64, body: *const 
     })
 }
 
-/// `req`: `{"peer": id, "relay": url?, "body": string, "timeout_ms": n}`.
+/// `req`: `{"peer": id, "relay": url?, "body": string, "timeout_ms": n,
+/// "wait_online_ms": n?}`.
 /// Returns `{"body"}` or `{"error"}`. Blocks: call it from a helper thread.
 ///
 /// # Safety
@@ -523,8 +524,12 @@ pub unsafe extern "C" fn maian_friends_request(handle: i64, req: *const c_char) 
             let relay = parse_relay(&v)?;
             let body = v["body"].as_str().ok_or("missing body")?.as_bytes().to_vec();
             let t = std::time::Duration::from_millis(v["timeout_ms"].as_u64().unwrap_or(15_000).clamp(100, 60_000));
+            let wait_online = v["wait_online_ms"]
+                .as_u64()
+                .filter(|ms| *ms > 0)
+                .map(|ms| std::time::Duration::from_millis(ms.min(5_000)));
             let f = friend(handle).ok_or("unknown handle")?;
-            let reply = runtime().block_on(f.request(peer, relay, body, t))?;
+            let reply = runtime().block_on(f.request(peer, relay, body, t, wait_online))?;
             String::from_utf8(reply).map_err(|_| "reply is not UTF-8".to_string())
         })();
         match r {

@@ -141,6 +141,26 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES"/>
             </intent-filter>
         </activity>
+        <!-- Friend invitations (PLAN_FRIENDS P0): a tapped maian://friend
+             link. Host "friend" only: pairing (maian://pair) is scanned in
+             the app and never opens from a link. No UI: it hands the link
+             to Dart (FriendLinks.kt) and brings Mai An's own task forward,
+             so a link tapped in a messenger never starts a second
+             MainActivity in the messenger's task. -->
+        <activity
+            android:name=".FriendLinkActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="maian" android:host="friend"/>
+            </intent-filter>
+        </activity>
         <activity
             android:name=".ReachableStartActivity"
             android:exported="false"

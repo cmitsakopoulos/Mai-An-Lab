@@ -22,6 +22,8 @@ import 'package:mai_an_core/friends.dart' show friendErrorText;
 import 'package:maian_native/maian_native.dart';
 
 import 'core/progress_notify.dart';
+import 'settings/friend_invite_preview.dart' show showFriendInvitePreview;
+import 'sync/friend_link_inbox.dart';
 import 'sync/friends_phone.dart' show FriendNotice, PhoneFriends;
 import 'sync/party_phone.dart' show PartyPlayerNow;
 import 'library/library_screen.dart';
@@ -35,7 +37,6 @@ import 'search/search_controller.dart';
 import 'search/search_history.dart';
 import 'search/search_screen.dart';
 import 'settings/settings_page.dart';
-import 'settings/friend_invitation.dart';
 import 'soulseek/soulseek_ui.dart';
 import 'ui/activity_pill.dart';
 import 'ui/source_capsule.dart';
@@ -253,17 +254,27 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       widget.player.addListener(_watchPlayer);
       _watchPlayer();
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (widget.onboarding case final flow?) await _onboard(flow);
-      if (!mounted) return;
-      if (widget.settings?.sync?.friends case final friends?) {
-        _friendLinks = FriendLinks();
-        await _friendLinks!.start(context, friends);
-      }
-    });
+    final friends = widget.settings?.sync?.friends;
+    if (widget.onboarding != null || friends != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (widget.onboarding case final flow?) await _onboard(flow);
+        // A tapped maian://friend link (Android & iOS): its preview, once the
+        // first run is over and the library is open.
+        if (friends != null && mounted) {
+          final inbox = _friendLinks = FriendLinkInbox(
+            onLink: (link) {
+              if (mounted) {
+                unawaited(showFriendInvitePreview(context, friends, link));
+              }
+            },
+          );
+          await inbox.start(friends.whenReady());
+        }
+      });
+    }
   }
 
-  FriendLinks? _friendLinks;
+  FriendLinkInbox? _friendLinks;
   final _together = GlobalKey<TogetherScreenState>();
   StreamSubscription<NotificationAction>? _replies;
 

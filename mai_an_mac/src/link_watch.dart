@@ -35,6 +35,11 @@ class LinkWatch {
   /// The tunnel reports its own paths (5.1 N1): no need to look.
   bool _evented = false;
 
+  /// This computer's network changed, or it woke from sleep (not the first
+  /// look): [online] while it has an address besides loopback. The friend
+  /// endpoint re-checks its paths then (PLAN_FRIENDS P0).
+  void Function({required bool online})? onNetwork;
+
   void start() {
     journal.add('app.start', {'os': Platform.operatingSystem});
     _timer ??= Timer.periodic(every, (_) => unawaited(tick()));
@@ -52,15 +57,18 @@ class LinkWatch {
     final last = _lastTick;
     _lastTick = t;
     // A tick far later than asked: the computer slept (or was frozen).
+    var moved = false;
     if (last != null) {
       final gap = t.difference(last);
       if (gap > every * 5 && gap > const Duration(seconds: 10)) {
         journal.add('sleep', {'gap_ms': gap.inMilliseconds});
+        moved = true;
       }
     }
     if (!_evented) _path();
     // The network list costs a system call: every fifth look is enough.
-    if (_ticks++ % 5 == 0) await _net();
+    if (_ticks++ % 5 == 0 && await _net()) moved = true;
+    if (moved) onNetwork?.call(online: _netKey?.isNotEmpty ?? true);
   }
 
   void _path() {
@@ -86,12 +94,14 @@ class LinkWatch {
     });
   }
 
-  Future<void> _net() async {
+  /// Looks at the network list; true when it changed since an earlier
+  /// look.
+  Future<bool> _net() async {
     List<NetworkInterface> list;
     try {
       list = await _interfaces();
     } catch (_) {
-      return;
+      return false;
     }
     final ifs = <String>[
       for (final i in list)
@@ -100,10 +110,11 @@ class LinkWatch {
             '${i.name} ${a.address}',
     ]..sort();
     final key = ifs.join(', ');
-    if (key == _netKey) return;
+    if (key == _netKey) return false;
     final first = _netKey == null;
     _netKey = key;
     journal.add('net', {'ifaces': ifs, if (first) 'first': true});
+    return !first;
   }
 
   /// One of the remote tunnel's events (maian_p2p `paths.rs`): the path

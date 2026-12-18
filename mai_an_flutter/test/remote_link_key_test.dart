@@ -2,6 +2,7 @@
 // Keystore on the phone), migrated from the plain pref of earlier builds,
 // and replaced by a new identity when the sealed one no longer opens.
 // Needs the built library (maian_p2p/build.sh --mac); no network.
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/sync/p2p_link.dart';
@@ -97,6 +98,35 @@ void main() {
     await touch(link(requireSecureStorage: true));
     expect(prefs['companion_p2p_secret_sealed'], startsWith('sealed:'));
   }, skip: skip);
+
+  test('each kind of secret has its own native vault slot', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('mai_an/app');
+    final calls = <String>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return '${call.method}:${call.arguments}';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    // The default slot stays the pairing identity's (and Android's).
+    expect(await const MobileSecretVault().seal('p'), 'sealSecret:p');
+    expect(await const MobileSecretVault().open('h'), 'openSecret:h');
+    // iOS keeps the household key and the friend identity apart from it.
+    expect(
+      await const MobileSecretVault.household().seal('k'),
+      'sealHousehold:k',
+    );
+    expect(
+      await const MobileSecretVault.household().open('h'),
+      'openHousehold:h',
+    );
+    expect(await const MobileSecretVault.friend().seal('f'), 'sealFriend:f');
+    expect(await const MobileSecretVault.friend().open('h'), 'openFriend:h');
+    expect(calls, hasLength(6));
+  });
 
   group('relay (A6)', () {
     test('the ping names the relay; an old Mac means n0', () async {

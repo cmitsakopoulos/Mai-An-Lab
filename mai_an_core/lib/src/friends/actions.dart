@@ -1,6 +1,6 @@
 import 'listen.dart';
 import 'protocol.dart';
-import 'service.dart' show FriendUnreachable;
+import 'service.dart' show FriendLinkDown, FriendUnreachable;
 import 'runtime.dart';
 import 'store.dart';
 
@@ -48,12 +48,63 @@ Future<Map<String, Object?>> friendAction(
         await makeKey?.call();
         await rt.setName(n);
       case 'invite':
-        final link = await rt.invite();
+        Duration? ttl = kFriendInviteDefaultTtl;
+        if (body.containsKey('ttl_ms')) {
+          final ms = (body['ttl_ms'] as num?)?.toInt() ?? 0;
+          ttl = ms <= 0 ? null : Duration(milliseconds: ms);
+        } else if (body.containsKey('ttl_days')) {
+          final days = (body['ttl_days'] as num?)?.toInt() ?? 0;
+          ttl = days <= 0 ? null : Duration(days: days.clamp(1, 365));
+        }
+        final label = body['label'] is String ? body['label']! as String : null;
+        final cap = (body['cap'] as num?)?.toInt() ?? kFriendInviteCap;
+        final created = await rt.createInvite(ttl: ttl, label: label, cap: cap);
         String? svg;
         try {
-          svg = qrSvg?.call(link);
+          svg = qrSvg?.call(created.link);
         } catch (_) {}
-        return {'link': link, 'svg': ?svg};
+        return {
+          'link': created.link,
+          'svg': ?svg,
+          'invite': {
+            'id': created.invite.id,
+            'label': created.invite.label,
+            'created_at': created.invite.createdAt,
+            'expires_at': created.invite.expiresAt,
+            'never_expires': created.invite.neverExpires,
+            'cap': created.invite.cap,
+          },
+        };
+      case 'invite/list':
+        return {'invites': rt.invitesView()};
+      case 'invite/revoke':
+        final invId = body['id'];
+        if (invId is! String || invId.isEmpty) {
+          throw const FriendActionRefused('Which invitation?', 400);
+        }
+        await rt.revokeInvite(invId);
+      case 'invite/regenerate':
+        final invId = body['id'];
+        if (invId is! String || invId.isEmpty) {
+          throw const FriendActionRefused('Which invitation?', 400);
+        }
+        final created = await rt.regenerateInvite(invId);
+        String? svg;
+        try {
+          svg = qrSvg?.call(created.link);
+        } catch (_) {}
+        return {
+          'link': created.link,
+          'svg': ?svg,
+          'invite': {
+            'id': created.invite.id,
+            'label': created.invite.label,
+            'created_at': created.invite.createdAt,
+            'expires_at': created.invite.expiresAt,
+            'never_expires': created.invite.neverExpires,
+            'cap': created.invite.cap,
+          },
+        };
       case 'invite/close':
         await rt.closeInvite();
       case 'add':
@@ -62,9 +113,21 @@ Future<Map<String, Object?>> friendAction(
           throw const FriendActionRefused('Paste an invite link', 400);
         }
         final f = await rt.add(link.trim());
-        return {'added': f.name};
+        return {
+          'added': f.name,
+          'delivered': f.isFriend || f.ask?.delivered == true,
+          'mutual': f.isFriend,
+        };
       case 'accept':
         await rt.accept(id);
+        final delivered = !rt.store
+            .messages(friend: id, outgoing: true)
+            .any((m) => m.type == FriendType.addAccept && m.waiting);
+        return {'accepted': true, 'delivered': delivered};
+      case 'cancel':
+        await rt.cancelRequest(id);
+      case 'retry':
+        await rt.retryPending(id.isEmpty ? null : id);
       case 'decline':
         await rt.decline(id);
       case 'remove':
@@ -268,27 +331,72 @@ Future<Map<String, Object?>> friendAction(
   return const {};
 }
 
-/// [e] as the words the Friends pages show.
+/// [e] as the words the Friends pages show. Each cause has its own words
+/// (PLAN_FRIENDS P0): the other side unreachable, an invite that ran out
+/// or was closed, this device without the household key or with its own
+/// link down, a damaged link, this household's own invite, a household
+/// already listed. What to do next is in the sentence.
 String friendErrorText(Object e) => switch (e) {
   FriendActionRefused(:final message) => message,
   FriendNameNeeded() => 'Name your household first',
+  FriendKeyNeeded() =>
+    "This device doesn't have your household's key yet. Connect it once "
+        'to Mai An on your computer (or another device of your household), '
+        'then try again.',
   FriendProtocolError(reason: 'not_open') =>
-    'That invite has run out or was closed. Ask for a new one.',
-  FriendProtocolError(reason: 'self') => "That's this household's own invite",
+    'This invite has run out or was closed. Ask them for a new one.',
+  FriendProtocolError(reason: 'expired') =>
+    'This invitation has expired. Ask them for a new one.',
+  FriendProtocolError(reason: 'revoked') =>
+    'They turned this invitation off. Ask them for a new one.',
+  FriendProtocolError(reason: 'used') =>
+    'This invitation has already been used. Ask them for a new one.',
+  FriendProtocolError(reason: 'unknown_token') =>
+    'Their devices are still catching up with this invitation. Try again in a '
+        'moment.',
+  FriendProtocolError(reason: 'busy') =>
+    'Their Mai An is busy with too many requests right now. Wait a moment '
+        'and try again.',
+  FriendProtocolError(reason: 'self') =>
+    "That's your own household's invite. Send it to a friend instead.",
   FriendProtocolError(reason: 'not_an_invite') =>
-    "That isn't a Mai An friend invite",
+    "That isn't a Mai An friend invite. Ask them to send the link again, "
+        'or scan their QR code.',
   FriendProtocolError(reason: 'bad_roster') =>
-    "That invite couldn't be checked",
+    "This invite is damaged or incomplete, so it couldn't be checked. Ask "
+        'them to send it again, or scan their QR code.',
+  FriendProtocolError(reason: 'duplicate') => 'Already listed in Friends.',
+  FriendProtocolError(reason: 'rate_limited') =>
+    'They had too many requests just now. Wait a minute and try again.',
   FriendProtocolError(reason: 'not_shared') =>
     'That playlist is no longer shared with you',
   FriendProtocolError(reason: 'read_only') =>
     'Only the owner can change this playlist',
-  FriendProtocolError(reason: 'duplicate') => 'Already listed in Friends.',
-  FriendProtocolError() => 'The other device refused this request.',
-  FriendUnreachable() =>
-    "Couldn't reach them. The device that showed the invite must be online.",
+  FriendProtocolError(:final reason) => 'Refused: $reason',
+  FriendUnreachable() => _unreachableText(e),
   StateError(:final message) => message,
   ArgumentError(:final message) => '$message',
   FormatException(:final message) => message,
   _ => '$e',
 };
+
+/// Why [e] didn't arrive: this device's own link, a device that answered
+/// but no longer takes requests on that invite, or nobody answering.
+String _unreachableText(FriendUnreachable e) {
+  for (Object? c = e; c != null; c = c is FriendUnreachable ? c.cause : null) {
+    if (c is FriendLinkDown) {
+      return "Mai An's friend link isn't running on this device. Try again "
+          'in a moment.';
+    }
+    // maian_p2p closes a stranger's connection with these when the
+    // invite's window is shut.
+    final s = '$c';
+    if (s.contains('not a friend') || s.contains('add window over')) {
+      return 'Their Mai An answered, but this invite has run out or was '
+          'closed. Ask them for a new one.';
+    }
+  }
+  return "Couldn't reach them: their Mai An may be closed or asleep, and "
+      'an invite only works while Mai An is open there. Ask them to open '
+      'Mai An and keep it on screen, then try again.';
+}

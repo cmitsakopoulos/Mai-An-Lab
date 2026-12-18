@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:cryptography/cryptography.dart';
 import 'package:cryptography/dart.dart';
 
@@ -106,3 +107,55 @@ class FriendIdentity {
     }
   }
 }
+
+/// Optional, always-visible safety code derived symmetrically from two
+/// household identity keys (PLAN_FRIENDS P1, §7.6). Both households see the
+/// exact same six words and can compare them out-of-band if they wish.
+String friendSafetyCode(String idA, String idB) {
+  final first = idA.compareTo(idB) <= 0 ? idA : idB;
+  final second = idA.compareTo(idB) <= 0 ? idB : idA;
+  final digest = crypto.sha256
+      .convert(utf8.encode('maian.safety.v1|$first|$second'))
+      .bytes;
+  final w = [for (var i = 0; i < 6; i++) _safetyWords[digest[i]]];
+  return '${w[0]} ${w[1]} ${w[2]} · ${w[3]} ${w[4]} ${w[5]}';
+}
+
+/// [friendSafetyCode] when both keys are valid 64-hex identity keys, else null.
+String? friendSafetyCodeOrNull(String? idA, String? idB) =>
+    isKeyHex(idA) && isKeyHex(idB) ? friendSafetyCode(idA!, idB!) : null;
+
+const _safetyWords = <String>[
+  'acorn', 'alder', 'amber', 'anchor', 'apple', 'apron', 'arch', 'aspen',
+  'atlas', 'autumn', 'badge', 'baker', 'bamboo', 'banjo', 'barge', 'basil',
+  'basin', 'beacon', 'beech', 'berry', 'birch', 'bison', 'bloom', 'bluff',
+  'boulder', 'breeze', 'bridge', 'brook', 'brush', 'cabin', 'cairn', 'camel',
+  'canal', 'candle', 'canopy', 'canyon', 'caper', 'cedar', 'cello', 'chalk',
+  'chime', 'cider', 'cliff', 'cloud', 'clover', 'coach', 'coast', 'cobalt',
+  'cocoa', 'comet', 'compass', 'copper', 'coral', 'cotton', 'cove', 'crane',
+  'creek', 'crest', 'crocus', 'crown', 'crystal', 'cypress', 'daisy', 'dawn',
+  'delta', 'dew', 'diner', 'dolphin', 'dove', 'drift', 'drum', 'dune',
+  'eagle', 'earth', 'echo', 'elder', 'elm', 'ember', 'fable', 'falcon',
+  'fern', 'fiddle', 'field', 'fig', 'finch', 'fjord', 'flame', 'flint',
+  'flora', 'flute', 'fog', 'forest', 'forge', 'fossil', 'fox', 'frost',
+  'gable', 'garden', 'garnet', 'gecko', 'geyser', 'ginger', 'glade', 'glass',
+  'glen', 'globe', 'gold', 'granite', 'grape', 'grove', 'gull', 'harbor',
+  'harp', 'harvest', 'hawk', 'hazel', 'hearth', 'heather', 'heron', 'hill',
+  'hollow', 'honey', 'horizon', 'hound', 'ibis', 'icicle', 'indigo', 'inlet',
+  'iris', 'island', 'ivory', 'ivy', 'jade', 'jasper', 'jay', 'juniper',
+  'kayak', 'kelp', 'kestrel', 'kettle', 'key', 'kiln', 'kite', 'knoll',
+  'lagoon', 'lake', 'lamp', 'lantern', 'larch', 'lark', 'laurel', 'lava',
+  'leaf', 'lemon', 'lichen', 'lilac', 'lily', 'lime', 'linden', 'linen',
+  'lizard', 'lodge', 'lofty', 'lotus', 'lunar', 'lynx', 'magpie', 'mango',
+  'maple', 'marble', 'marina', 'marsh', 'meadow', 'melon', 'mesa', 'mille',
+  'mint', 'mirror', 'mist', 'moose', 'moss', 'moth', 'mural', 'myrtle',
+  'nectar', 'needle', 'nest', 'nettle', 'nickel', 'north', 'nutmeg', 'oak',
+  'oasis', 'oar', 'oat', 'ocean', 'ochre', 'olive', 'onyx', 'opal',
+  'orange', 'orchid', 'oriole', 'osprey', 'otter', 'owl', 'paddle', 'palm',
+  'panda', 'pansy', 'paper', 'park', 'parrot', 'path', 'peach', 'peak',
+  'pearl', 'pebble', 'pecan', 'pelican', 'penny', 'peony', 'pepper', 'perch',
+  'petal', 'pewter', 'piano', 'pine', 'piper', 'planet', 'plaza', 'plum',
+  'pocket', 'pond', 'poplar', 'poppy', 'porch', 'prism', 'puffin', 'pulse',
+  'quartz', 'quail', 'quill', 'quince', 'rabbit', 'rain', 'raven', 'reed',
+  'reef', 'ridge', 'ripple', 'river', 'robin', 'rock', 'rose', 'rowan',
+];

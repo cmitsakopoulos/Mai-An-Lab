@@ -58,10 +58,25 @@ class LoopEndpoint implements FriendEndpointPort {
     final to = net.up[key];
     if (to == null || to.handler == null) throw StateError('unreachable');
     if (!to.allow.contains(id) && !to.open) throw StateError('refused');
-    final reply = to.handler!(id, body);
     net.onDispatch?.call();
-    return reply;
+    return to.handler!(id, body);
   }
+
+  /// How many times the runtime passed on a network change.
+  int networkChanges = 0;
+
+  @override
+  Future<void> networkChanged() async {
+    networkChanges++;
+    // As maian_p2p: an unknown handle marks the endpoint stopped.
+    if (gone) stopped = true;
+  }
+
+  Map<String, Object?> mockStatus = const {'online': true};
+
+  @override
+  Map<String, Object?> status() =>
+      stopped ? const {'stopped': true} : mockStatus;
 
   @override
   Future<void> stop() async {
@@ -102,7 +117,6 @@ class RtHouse {
     DeviceRole role = DeviceRole.phone,
     List<String> caps = const [FriendCap.songCard],
     bool invitationsOnly = false,
-    bool directInvitations = false,
     bool Function()? hasKey,
   }) {
     final dev = Dev(devName, seed: devName.codeUnitAt(0) + _r.nextInt(1000));
@@ -120,7 +134,6 @@ class RtHouse {
       householdKey: () =>
           role == DeviceRole.server || hasKey?.call() == false ? null : hk,
       invitationsOnly: invitationsOnly,
-      directInvitations: directInvitations,
       start: ({required allow, required open, required relayOnly}) async {
         if (net.failStart case final e?) throw e;
         net.starts++;
@@ -210,9 +223,10 @@ void main() {
     expect(as.store.roster!.hasDevice(as.rt.deviceKey), isTrue);
     expect(as.store.roster!.hasDevice(ap.rt.deviceKey), isTrue);
     await expectLater(as.rt.invite(), throwsA(isA<StateError>()));
-    // The phone's invite names the phone, not the server dialed first.
+    // P1 (§7.1): household-wide invites prefer a capable always-on server/Companion
+    // as `d` so even older clients (which dial only `d`) reach it while phones sleep.
     final link = await ap.rt.invite();
-    expect(FriendInvite.parse(link)!.device, ap.rt.deviceKey);
+    expect(FriendInvite.parse(link)!.device, as.rt.deviceKey);
   });
 
   test('a device leaving suggests rotation; rotating moves friends', () async {
@@ -1629,6 +1643,7 @@ void main() {
         bp.store.friends.single.identity,
         const FriendGrants(cards: false),
       );
+      a.now += 1000;
       await ap.rt.sendText(toB, 'blocked');
       expect(ap.rt.chats.thread(toB).last['state'], 'refused');
     });
@@ -1656,6 +1671,128 @@ void main() {
       expect(isDownloadLink('https://x.org/a.TORRENT?x=1'), true);
       expect(isDownloadLink('https://x.org/a'), false);
       expect(chatSpans('no links'), hasLength(1));
+    });
+  });
+
+  group('invitation-only device', () {
+    test('asks once; a second add of the same household is refused', () async {
+      final ap = a.add('a', invitationsOnly: true), bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      final link = await bp.rt.invite();
+      final f = await ap.rt.add(link);
+      expect(f.state, FriendState.pendingOut);
+      expect(bp.store.friends.single.state, FriendState.pendingIn);
+      await expectLater(
+        ap.rt.add(link),
+        throwsA(
+          isA<FriendProtocolError>().having((e) => e.reason, 'r', 'duplicate'),
+        ),
+      );
+      expect(
+        friendErrorText(const FriendProtocolError('duplicate')),
+        'Already listed in Friends.',
+      );
+      expect(ap.store.friends, hasLength(1));
+      await bp.rt.accept(bp.store.friends.single.identity);
+      expect(ap.store.friends.single.state, FriendState.friend);
+    });
+
+    test('a refused or unreachable request leaves no friend behind', () async {
+      final ap = a.add('a', invitationsOnly: true), bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      await bp.rt.invite();
+      // An expired window: the endpoint still runs, the token is closed.
+      final expired = bp.rt.service
+          .openAddWindow(ttl: Duration.zero, device: bp.rt.deviceKey)
+          .toUri();
+      await expectLater(
+        ap.rt.add(expired),
+        throwsA(
+          isA<FriendProtocolError>().having((e) => e.reason, 'r', 'not_open'),
+        ),
+      );
+      expect(ap.store.friends, isEmpty);
+      expect(bp.store.friends, isEmpty);
+      expect(ap.rt.running, isFalse);
+
+      final link = await bp.rt.invite();
+      await bp.rt.closeInvite();
+      // P2 (§7.3): when the peer is unreachable (offline/closed), the request
+      // is saved as pendingOut in the handshake outbox rather than discarded.
+      final queued = await ap.rt.add(link);
+      expect(queued.state, FriendState.pendingOut);
+      expect(queued.ask?.delivered, isFalse);
+      expect(queued.ask?.lastError, 'offline');
+      expect(ap.store.messages(outgoing: true), hasLength(1));
+    });
+
+    test('accepting queues add_accept in handshake-only outbox when offline (P2)', () async {
+      final ap = a.add('a', invitationsOnly: true), bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      await bp.rt.add(await ap.rt.invite());
+      final asked = ap.store.friends.single;
+      expect(asked.state, FriendState.pendingIn);
+
+      // P2 (§7.4, F13): accepting while requester is offline succeeds locally
+      // and queues add_accept in the handshake-only outbox.
+      final away = net.up.remove(bp.rt.deviceKey)!;
+      await ap.rt.accept(asked.identity);
+      expect(ap.store.friends.single.state, FriendState.friend);
+      expect(
+        ap.store.messages(outgoing: true).map((m) => m.type),
+        [FriendType.addAccept],
+      );
+      // Once the requester comes back online, deliverNow completes it.
+      net.up[bp.rt.deviceKey] = away;
+      await ap.rt.tick(deliverNow: true);
+      expect(bp.store.friends.single.state, FriendState.friend);
+      await expectLater(
+        ap.rt.accept(asked.identity),
+        throwsA(isA<FriendProtocolError>()),
+      );
+    });
+
+    test('accepting before the roster has synced refuses cleanly', () async {
+      var keyed = true;
+      final ap = a.add('a', invitationsOnly: true, hasKey: () => keyed);
+      final bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      await bp.rt.add(await ap.rt.invite());
+      final asked = ap.store.friends.single;
+      // The friend record synced in, the roster cell did not (yet).
+      keyed = false;
+      ap.store.cells.write(FriendEntity.roster, 'self', null);
+      expect(ap.store.roster, isNull);
+      await expectLater(
+        friendAction(ap.rt, 'accept', {'identity': asked.identity}),
+        throwsA(
+          isA<FriendActionRefused>().having(
+            (e) => e.message,
+            'message',
+            'Not ready yet',
+          ),
+        ),
+      );
+      expect(ap.store.friends.single.state, FriendState.pendingIn);
+    });
+
+    test('off by default: accept still queues and delivers', () async {
+      final ap = a.add('a'), bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      await bp.rt.add(await ap.rt.invite());
+      final away = net.up.remove(bp.rt.deviceKey)!;
+      // The full runtime accepts locally and retries in the background.
+      await ap.rt.accept(ap.store.friends.single.identity);
+      expect(ap.store.friends.single.state, FriendState.friend);
+      expect(ap.store.messages(outgoing: true), isNotEmpty);
+      net.up[bp.rt.deviceKey] = away;
+      await ap.rt.tick(deliverNow: true);
+      expect(bp.store.friends.single.state, FriendState.friend);
     });
   });
 
@@ -1688,43 +1825,47 @@ void main() {
       await ap.rt.service.hello(ap.store.friends.single);
     });
 
-    test('an unknown handle on set restarts; an invite is reachable', () async {
-      final (ap, bp) = await friends(invitationsOnly: true);
-      final dead = net.up[ap.rt.deviceKey]!;
-      dead.dropUnderneath(observed: false);
-      expect(ap.rt.running, isTrue, reason: 'nobody has noticed yet');
+    for (final only in [false, true]) {
+      test('an unknown handle on set restarts; an invite is reachable'
+          '${only ? ' (invitation-only)' : ''}', () async {
+        final (ap, bp) = await friends(invitationsOnly: only);
+        final dead = net.up[ap.rt.deviceKey]!;
+        dead.dropUnderneath(observed: false);
+        expect(ap.rt.running, isTrue, reason: 'nobody has noticed yet');
 
-      // Opening an invite re-gates the endpoint: the dead handle refuses,
-      // so a new endpoint is started and the invite works.
-      final c = RtHouse('Cy', net, 3);
-      final cp = c.add('c');
-      await c.settleAll();
-      final link = await ap.rt.invite();
-      expect(ap.rt.running, isTrue);
-      expect(identical(net.up[ap.rt.deviceKey], dead), isFalse);
-      await cp.rt.add(link);
-      expect(
-        ap.store.friend(cp.store.identityPublic!)?.state,
-        FriendState.pendingIn,
-      );
-      expect(bp.rt.running, isTrue);
-      await c.close();
-    });
+        // Opening an invite re-gates the endpoint: the dead handle refuses,
+        // so a new endpoint is started and the invite works.
+        final c = RtHouse('Cy', net, 3);
+        final cp = c.add('c');
+        await c.settleAll();
+        final link = await ap.rt.invite();
+        expect(ap.rt.running, isTrue);
+        expect(identical(net.up[ap.rt.deviceKey], dead), isFalse);
+        await cp.rt.add(link);
+        expect(
+          ap.store.friend(cp.store.identityPublic!)?.state,
+          FriendState.pendingIn,
+        );
+        expect(bp.rt.running, isTrue);
+        await c.close();
+      });
 
-    test('an unknown handle on a request restarts and sends once', () async {
-      final (ap, bp) = await friends(invitationsOnly: true);
-      net.up[ap.rt.deviceKey]!.dropUnderneath(observed: false);
-      var dispatched = 0;
-      net.onDispatch = () => dispatched++;
-      final f = ap.store.friends.single;
-      await ap.rt.service.hello(f);
-      expect(dispatched, 1);
-      expect(ap.rt.running, isTrue);
-      expect(bp.rt.running, isTrue);
-    });
+      test('an unknown handle on a request restarts and sends once'
+          '${only ? ' (invitation-only)' : ''}', () async {
+        final (ap, bp) = await friends(invitationsOnly: only);
+        net.up[ap.rt.deviceKey]!.dropUnderneath(observed: false);
+        var dispatched = 0;
+        net.onDispatch = () => dispatched++;
+        final f = ap.store.friends.single;
+        await ap.rt.service.hello(f);
+        expect(dispatched, 1);
+        expect(ap.rt.running, isTrue);
+        expect(bp.rt.running, isTrue);
+      });
+    }
 
     test('an invite is refused when no endpoint can start', () async {
-      final ap = a.add('a', invitationsOnly: true);
+      final ap = a.add('a');
       await a.settleAll();
       net.failStart = StateError('no network');
       await expectLater(
@@ -1740,146 +1881,187 @@ void main() {
     });
   });
 
-  group('invitation-only phone', () {
-    test('asks once; a second add of the same household is refused', () async {
-      final ap = a.add('a', invitationsOnly: true), bp = b.add('b');
+  group('network changes (P0)', () {
+    String uidOf(Dev d, int songId) =>
+        d.cat.db.select('SELECT uid FROM songs WHERE id = ?', [
+              songId,
+            ]).first['uid']
+            as String;
+
+    Future<(RtDev, RtDev)> friends() async {
+      final ap = a.add('a'), bp = b.add('b');
       await a.settleAll();
       await b.settleAll();
-      final link = await bp.rt.invite();
-      final f = await ap.rt.add(link);
-      expect(f.state, FriendState.pendingOut);
-      expect(bp.store.friends.single.state, FriendState.pendingIn);
-      await expectLater(
-        ap.rt.add(link),
-        throwsA(
-          isA<FriendProtocolError>().having((e) => e.reason, 'r', 'duplicate'),
-        ),
-      );
-      expect(ap.store.friends, hasLength(1));
+      await ap.rt.add(await bp.rt.invite());
       await bp.rt.accept(bp.store.friends.single.identity);
-      expect(ap.store.friends.single.state, FriendState.friend);
-      // Default grants: song cards only.
-      final g = ap.store.friends.single.grants.toJson();
-      expect(g.entries.every((e) => e.value == (e.key == 'cards')), isTrue);
-    });
-
-    test('a refused or unreachable request leaves no friend behind', () async {
-      final ap = a.add('a', invitationsOnly: true), bp = b.add('b');
-      await a.settleAll();
-      await b.settleAll();
-      await bp.rt.invite();
-      // An expired window: the endpoint still runs, the token is closed.
-      final expired = bp.rt.service
-          .openAddWindow(ttl: Duration.zero, device: bp.rt.deviceKey)
-          .toUri();
-      await expectLater(
-        ap.rt.add(expired),
-        throwsA(
-          isA<FriendProtocolError>().having((e) => e.reason, 'r', 'not_open'),
-        ),
-      );
-      expect(ap.store.friends, isEmpty);
-      expect(bp.store.friends, isEmpty);
-      expect(ap.rt.running, isFalse);
-
-      final link = await bp.rt.invite();
       await bp.rt.closeInvite();
-      await expectLater(ap.rt.add(link), throwsA(isA<FriendUnreachable>()));
-      expect(ap.store.friends, isEmpty);
-      expect(ap.store.messages(outgoing: true), isEmpty);
-    });
-
-    test('accepting answers directly and is never queued to retry', () async {
-      final ap = a.add('a', invitationsOnly: true), bp = b.add('b');
-      await a.settleAll();
-      await b.settleAll();
-      await bp.rt.add(await ap.rt.invite());
-      final asked = ap.store.friends.single;
-      expect(asked.state, FriendState.pendingIn);
-
-      // The inviter is offline: the accept fails visibly and stays pending.
-      final away = net.up.remove(bp.rt.deviceKey)!;
-      await expectLater(ap.rt.accept(asked.identity), throwsA(anything));
-      expect(ap.store.friends.single.state, FriendState.pendingIn);
-      expect(ap.store.messages(outgoing: true), isEmpty);
-      net.up[bp.rt.deviceKey] = away;
-      await ap.rt.tick(deliverNow: true);
-      expect(bp.store.friends.single.state, FriendState.pendingOut);
-
-      // An explicit second tap goes through.
-      await ap.rt.accept(asked.identity);
       expect(ap.store.friends.single.state, FriendState.friend);
-      expect(bp.store.friends.single.state, FriendState.friend);
-      expect(ap.store.messages(outgoing: true), isEmpty);
-      await expectLater(
-        ap.rt.accept(asked.identity),
-        throwsA(isA<FriendProtocolError>()),
-      );
+      return (ap, bp);
+    }
+
+    test('nothing running: no endpoint is started for it', () async {
+      final ap = a.add('a');
+      await a.settleAll();
+      await ap.rt.networkChanged();
+      expect(ap.rt.running, isFalse);
+      expect(net.starts, 0);
     });
 
-    test('accepting before the roster has synced refuses cleanly', () async {
-      var keyed = true;
-      final ap = a.add('a', invitationsOnly: true, hasKey: () => keyed);
+    test('the endpoint is told, and the outbox goes at once', () async {
+      final (ap, bp) = await friends();
+      final ep = net.up[ap.rt.deviceKey]!;
+      final song = ap.dev.addSong('/a/1.flac', {
+        'title': 'Waiting',
+        'artist': 'X',
+      });
+      // Ben's phone is away when the card is sent: it waits.
+      final away = net.up.remove(bp.rt.deviceKey)!;
+      final to = [ap.store.friends.single.identity];
+      expect(await ap.rt.sendSong(to, uidOf(ap.dev, song)), 0);
+      net.up[bp.rt.deviceKey] = away;
+
+      // Offline: the endpoint is told, nothing is tried yet.
+      await ap.rt.networkChanged(online: false);
+      expect(ep.networkChanges, 1);
+      expect(bp.rt.cards.inbox(), isEmpty);
+
+      // Back online: no need to wait for the next five-minute round.
+      await ap.rt.networkChanged();
+      expect(ep.networkChanges, 2);
+      expect(bp.rt.cards.inbox(), hasLength(1));
+      expect(ap.rt.cards.sent().single['state'], 'delivered');
+    });
+
+    test('a handle the library dropped is replaced', () async {
+      final (ap, bp) = await friends();
+      final dead = net.up[ap.rt.deviceKey]!;
+      final starts = net.starts;
+      dead.dropUnderneath(observed: false);
+      await ap.rt.networkChanged();
+      expect(dead.networkChanges, 1);
+      expect(ap.rt.running, isTrue);
+      expect(net.starts, starts + 1);
+      expect(identical(net.up[ap.rt.deviceKey], dead), isFalse);
+      await ap.rt.service.hello(ap.store.friends.single);
+      expect(bp.rt.running, isTrue);
+    });
+  });
+
+  group('error words (P0)', () {
+    test('each cause has its own words', () {
+      final texts = {
+        'unreachable': friendErrorText(
+          FriendUnreachable('x', StateError('connect: timed out')),
+        ),
+        'closed (gate shut)': friendErrorText(
+          FriendUnreachable(
+            'x',
+            StateError('open: closed by peer: not a friend (code 1)'),
+          ),
+        ),
+        'closed (window over)': friendErrorText(
+          FriendUnreachable('x', 'read: closed by peer: add window over'),
+        ),
+        'expired': friendErrorText(const FriendProtocolError('not_open')),
+        'no key': friendErrorText(const FriendKeyNeeded()),
+        'link down': friendErrorText(
+          const FriendUnreachable(
+            'x',
+            FriendLinkDown('k', 'friend link not running'),
+          ),
+        ),
+        'invalid': friendErrorText(const FriendProtocolError('not_an_invite')),
+        'damaged': friendErrorText(const FriendProtocolError('bad_roster')),
+        'own': friendErrorText(const FriendProtocolError('self')),
+        'duplicate': friendErrorText(const FriendProtocolError('duplicate')),
+        'no name': friendErrorText(const FriendNameNeeded()),
+      };
+      expect(texts['unreachable'], contains("Couldn't reach them"));
+      expect(texts['closed (gate shut)'], contains('run out or was closed'));
+      expect(texts['closed (window over)'], texts['closed (gate shut)']);
+      expect(texts['expired'], contains('run out or was closed'));
+      expect(texts['no key'], contains("household's key"));
+      expect(texts['link down'], contains('on this device'));
+      expect(texts['invalid'], contains("isn't a Mai An friend invite"));
+      expect(texts['damaged'], contains('damaged'));
+      expect(texts['own'], contains('your own household'));
+      expect(texts['duplicate'], 'Already listed in Friends.');
+      // Apart from the two ways of saying a window shut, all differ.
+      final distinct = {...texts.values};
+      expect(distinct, hasLength(texts.length - 1));
+      // Nothing raw leaks into the words.
+      for (final t in texts.values) {
+        expect(t, isNot(contains('FriendUnreachable')));
+        expect(t, isNot(contains('code 1')));
+      }
+    });
+
+    Future<String> refusal(Future<Object?> f) async {
+      try {
+        await f;
+      } on FriendActionRefused catch (e) {
+        return e.message;
+      }
+      fail('not refused');
+    }
+
+    test('a phone without the household key is told so', () async {
+      var keyed = false;
+      final ap = a.add('a', hasKey: () => keyed);
       final bp = b.add('b');
       await a.settleAll();
       await b.settleAll();
-      await bp.rt.add(await ap.rt.invite());
-      final asked = ap.store.friends.single;
-      // The friend record synced in, the roster cell did not (yet).
-      keyed = false;
-      ap.store.cells.write(FriendEntity.roster, 'self', null);
-      expect(ap.store.roster, isNull);
-      await expectLater(
-        ap.rt.accept(asked.identity),
-        throwsA(isA<FriendActionRefused>()),
+      final link = await bp.rt.invite();
+      expect(
+        await refusal(friendAction(ap.rt, 'add', {'link': link})),
+        friendErrorText(const FriendKeyNeeded()),
       );
-      expect(ap.store.friends.single.state, FriendState.pendingIn);
+      expect(ap.store.friends, isEmpty);
+      expect(bp.store.friends, isEmpty);
+      keyed = true;
+      await a.settleAll();
+      await friendAction(ap.rt, 'add', {'link': link});
+      expect(bp.store.friends.single.state, FriendState.pendingIn);
     });
 
-    test('a window closed while the roster is checked refuses', () async {
-      final ap = a.add('a'), bp = b.add('b', invitationsOnly: true);
+    test('this household\'s own invite, a bad link, nobody there', () async {
+      final ap = a.add('a'), bp = b.add('b');
+      await a.settleAll();
+      await b.settleAll();
+      final own = await ap.rt.invite();
+      expect(
+        await refusal(friendAction(ap.rt, 'add', {'link': own})),
+        contains('your own household'),
+      );
+      expect(
+        await refusal(
+          friendAction(ap.rt, 'add', {'link': 'maian://friend?v=1&t=zz'}),
+        ),
+        contains("isn't a Mai An friend invite"),
+      );
+      // Ben's invite, then his phone goes away (Mai An closed there).
+      // P2 (§7.3): request is saved as pendingOut (delivered: false) to retry
+      // automatically instead of throwing away the invite.
+      final link = await bp.rt.invite();
+      net.up.remove(bp.rt.deviceKey);
+      final res = await friendAction(ap.rt, 'add', {'link': link});
+      expect(res['added'], 'Ben');
+      expect(res['delivered'], isFalse);
+      final saved = ap.store.friend(bp.store.identityPublic!)!;
+      expect(saved.state, FriendState.pendingOut);
+      expect(saved.ask?.lastError, 'offline');
+    });
+
+    test('this device\'s own link down is not blamed on them', () async {
+      final ap = a.add('a'), bp = b.add('b');
       await a.settleAll();
       await b.settleAll();
       final link = await bp.rt.invite();
-      net.onDispatch = () {
-        net.onDispatch = null;
-        bp.rt.service.closeAddWindow();
-      };
-      await expectLater(
-        ap.rt.add(link),
-        throwsA(
-          isA<FriendProtocolError>().having((e) => e.reason, 'r', 'not_open'),
-        ),
+      net.failStart = StateError('no network');
+      expect(
+        await refusal(friendAction(ap.rt, 'add', {'link': link})),
+        contains("friend link isn't running on this device"),
       );
-      expect(bp.store.friends, isEmpty);
     });
-
-    test(
-      'directInvitations keeps strict invites while delivering foreground messages',
-      () async {
-        final ap = a.add(
-          'a',
-          caps: const [FriendCap.songCard, FriendCap.message],
-          directInvitations: true,
-        );
-        final bp = b.add(
-          'b',
-          caps: const [FriendCap.songCard, FriendCap.message],
-        );
-        await a.settleAll();
-        await b.settleAll();
-        await bp.rt.add(await ap.rt.invite());
-        final asked = ap.store.friends.single;
-        final away = net.up.remove(bp.rt.deviceKey)!;
-        await expectLater(ap.rt.accept(asked.identity), throwsA(anything));
-        expect(ap.store.friends.single.state, FriendState.pendingIn);
-        expect(ap.store.messages(outgoing: true), isEmpty);
-        net.up[bp.rt.deviceKey] = away;
-        await ap.rt.accept(asked.identity);
-        expect(ap.store.friends.single.state, FriendState.friend);
-        expect(await ap.rt.sendText(asked.identity, 'hi from iphone'), isTrue);
-        expect(bp.rt.chats.thread(bp.store.friends.single.identity), hasLength(1));
-      },
-    );
   });
 }

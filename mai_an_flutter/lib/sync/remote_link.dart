@@ -38,6 +38,10 @@ abstract interface class SecretVault {
 }
 
 /// Native identity storage on Android (Keystore) and iOS (Keychain).
+///
+/// On iOS the default slot is the remote link's pairing identity; the
+/// household key and the friend identity use [MobileSecretVault.household]
+/// and [MobileSecretVault.friend] so sealing one never replaces another.
 class MobileSecretVault implements SecretVault {
   const MobileSecretVault({
     MethodChannel channel = const MethodChannel('mai_an/app'),
@@ -52,8 +56,9 @@ class MobileSecretVault implements SecretVault {
   const MobileSecretVault.providers()
     : _ch = const MethodChannel('mai_an/provider_vault'),
       _slot = 'Secret';
-  final String _slot;
+
   final MethodChannel _ch;
+  final String _slot;
   @override
   Future<String> seal(String plain) async =>
       (await _ch.invokeMethod<String>('seal$_slot', plain))!;

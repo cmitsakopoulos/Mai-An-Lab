@@ -67,7 +67,6 @@ class _CountingFriends extends PhoneFriends {
     required super.logins,
     required super.pref,
     required super.savePref,
-    super.directInvitations = true,
   });
 
   int mutatingActs = 0;
@@ -136,7 +135,6 @@ void main() {
       logins: logins,
       pref: host.pref,
       savePref: host.savePref,
-      directInvitations: true,
     );
     addTearDown(friends.dispose);
     final party = PhoneParty(

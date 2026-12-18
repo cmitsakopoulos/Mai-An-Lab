@@ -44,7 +44,10 @@ import Security
       name: "mai_an/provider_vault", binaryMessenger: engineBridge.applicationRegistrar.messenger()
     ).setMethodCallHandler { call, result in
       switch (call.method, call.arguments as? String) {
-      case ("sealSecret", .some(let plain)):
+      // The household and friend slots seal the same way here: each value
+      // is its own ciphertext under one device-only key.
+      case ("sealSecret", .some(let plain)), ("sealHousehold", .some(let plain)),
+           ("sealFriend", .some(let plain)):
         do {
           let key = try MobileVault.key(create: true)
           let box = try AES.GCM.seal(Data(plain.utf8), using: key)
@@ -52,7 +55,8 @@ import Security
         } catch {
           result(FlutterError(code: "keychain", message: "Could not seal secret", details: nil))
         }
-      case ("openSecret", .some(let sealed)):
+      case ("openSecret", .some(let sealed)), ("openHousehold", .some(let sealed)),
+           ("openFriend", .some(let sealed)):
         let clear = try? MobileVault.open(sealed)
         result(clear)
       default:

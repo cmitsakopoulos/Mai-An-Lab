@@ -126,7 +126,6 @@ async function partyReport() {
   clearTimeout(PQ.timer);
   PQ.timer = partyOn() ? setTimeout(partyReport, 2000) : null;
   if (PQ.again) { PQ.again = false; partyReport(); }
->>>>>>> origin/friends/5.3
 }
 
 // ── The phone's Plays on (5.0 D2.9) ──

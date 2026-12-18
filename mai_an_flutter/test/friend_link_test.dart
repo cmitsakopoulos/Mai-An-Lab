@@ -1,6 +1,6 @@
-// Build 44 review, blocker 1: the remote link's once-per-engine sweep
-// (maian_p2p_stop_all) must leave the friend endpoint running, and an
-// endpoint the library dropped anyway must say so instead of wedging.
+// The remote link's once-per-engine sweep (maian_p2p_stop_all) must leave
+// the friend endpoint running, and an endpoint the library dropped anyway
+// must say so instead of wedging.
 import 'dart:ffi';
 
 import 'package:flutter_test/flutter_test.dart';

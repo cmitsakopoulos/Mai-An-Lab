@@ -16,6 +16,8 @@ import 'package:mai_an_lab/network/wake_channel.dart';
 import 'package:mai_an_lab/network/wake_session.dart';
 import 'package:mai_an_lab/stream/streamer.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
+import 'package:mai_an_lab/sync/friends_phone.dart';
+import 'package:mai_an_lab/sync/household_login_bridge.dart';
 import 'package:mai_an_lab/sync/link_cost.dart';
 import 'package:mai_an_lab/sync/remote_link.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
@@ -749,6 +751,31 @@ void main() {
         m.networkChanged({'transport': 'wifi', 'iface': 'wlan0'});
         async.elapse(const Duration(seconds: 1));
         expect(m.isConnected, isTrue, reason: 'Wi-Fi back: looked at once');
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('P0: a network change reaches the friend endpoint, settled', () {
+      fakeAsync((async) {
+        pair();
+        final friends = _NetFriends();
+        final m = make(async)..friends = friends;
+        m.start();
+        async.flushMicrotasks();
+        // A burst (Wi-Fi lost, then mobile data) is told once, settled.
+        m.networkChanged({'transport': 'none'});
+        m.networkChanged({'transport': 'cell'});
+        async.elapse(const Duration(seconds: 1));
+        expect(friends.calls, [true]);
+        // The same network again: nothing new to tell.
+        m.networkChanged({'transport': 'cell'});
+        async.elapse(const Duration(seconds: 1));
+        expect(friends.calls, [true]);
+        // Offline: told, so nothing is tried while there is no network.
+        m.networkChanged({'transport': 'none'});
+        async.elapse(const Duration(seconds: 1));
+        expect(friends.calls, [true, false]);
         m.stop();
         async.flushTimers();
       });
@@ -1756,4 +1783,26 @@ void main() {
       }
     });
   });
+}
+
+/// Records what [SyncPaths.networkChanged] tells the friends runtime.
+class _NetFriends extends PhoneFriends {
+  _NetFriends()
+    : super(
+        repository: () => null,
+        logins: _NoLogins(),
+        pref: (_) => null,
+        savePref: (_, _) async {},
+        lib: () => null,
+      );
+
+  final calls = <bool>[];
+
+  @override
+  Future<void> networkChanged({bool online = true}) async => calls.add(online);
+}
+
+class _NoLogins implements HouseholdLoginBridge {
+  @override
+  Object? noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }

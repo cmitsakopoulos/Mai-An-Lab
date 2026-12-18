@@ -2133,6 +2133,8 @@ class CompanionServer {
         unawaited(friends.reseal(from, to));
     unawaited(friends.tick());
     remote.onEvent = linkWatch.tunnelEvent;
+    linkWatch.onNetwork = ({required online}) =>
+        unawaited(friends.networkChanged(online: online));
     linkWatch.start();
     return port;
   }
@@ -4454,6 +4456,8 @@ class CompanionServer {
     // The phone that sent them hears of the matches too.
     live.poke('library', except: m.merged + m.reviews > 0 ? null : from);
     _changed();
+    // Synced invites or queued friend handshakes take effect at once (P2).
+    unawaited(friends.syncArrived());
     // New songs may be ones this computer keeps (5.0 D.3).
     unawaited(layout.fill());
   }

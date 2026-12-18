@@ -1607,6 +1607,51 @@ void main() {
       expect((await fri('')).json['running'], isFalse);
     });
 
+    test('P1 persistent invites: create, list, regenerate, revoke, and diagnostics', () async {
+      await srv.friends.tick();
+      if (!dylib.existsSync()) return; // no link library built
+      var r = await fri('name', {'name': 'The Mitsas'});
+      expect(r.status, 200, reason: r.text);
+
+      // Create a labelled 7-day invite via /api/friends/invite.
+      r = await fri('invite', {'ttl_days': 7, 'label': 'For Chris'});
+      expect(r.status, 200, reason: r.text);
+      expect(r.json['link'], isA<String>());
+      expect(r.json['svg'], isA<String>());
+      final inv = r.json['invite'] as Map;
+      final id1 = inv['id'] as String;
+      expect(inv['label'], 'For Chris');
+      expect(inv['never_expires'], isFalse);
+      expect(r.json['running'], isTrue);
+      expect(r.json['endpoint'], isA<Map>());
+
+      // /api/friends/invite/list shows the active invite with reconstructed link.
+      r = await fri('invite/list', {});
+      expect(r.status, 200, reason: r.text);
+      final list = r.json['invites'] as List;
+      expect(list.where((e) => (e as Map)['active'] == true), hasLength(1));
+      expect((list.first as Map)['link'], isA<String>());
+
+      // Regenerate revokes id1 and creates id2 preserving label.
+      r = await fri('invite/regenerate', {'id': id1});
+      expect(r.status, 200, reason: r.text);
+      final id2 = (r.json['invite'] as Map)['id'] as String;
+      expect(id2, isNot(id1));
+      expect((r.json['invite'] as Map)['label'], 'For Chris');
+
+      // Revoking id2 closes the invite gate and stops the idle endpoint.
+      r = await fri('invite/revoke', {'id': id2});
+      expect(r.status, 200, reason: r.text);
+      expect((await fri('')).json['running'], isFalse);
+
+      // P2 retry & cancel endpoints respond cleanly even with no pending requests.
+      r = await fri('retry', {});
+      expect(r.status, 200, reason: r.text);
+      r = await fri('cancel', {'identity': 'a' * 64});
+      expect(r.status, 200, reason: r.text);
+      await srv.friends.syncArrived();
+    });
+
     test('unpairing a device takes it off the friend roster', () async {
       await srv.friends.tick();
       final rt = srv.friends.runtime;

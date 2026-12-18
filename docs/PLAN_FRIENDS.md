@@ -196,12 +196,61 @@ looser timing for listening along.
 
 ### Adding a friend
 
-Show a QR code or share a link: identity public key, household name, the
-current signed roster, and the relay URL if self-hosted. Scanning it sends
-a request (with the scanner's own roster) and the other side accepts.
-Either side can remove the other at any time, which deletes everything held
-for them. A removed household isn't told; its messages just stop being
-accepted.
+Create a household-synced, revocable invitation (`friend_invite` cell) and
+share it as a QR code or 4-field `maian://friend?v=1&t=<32 hex>&d=<key>&r=<roster>`
+link (kept backward-compatible with older 5.3 / iPhone b44 clients):
+
+- **Lifetime & scope:** 7 days by default (user-selectable 1 day, 7 days, or
+  until turned off), one accepted person per link with a hard cap of 3
+  distinct requesting households (idempotent retries by the same household
+  do not consume extra cap), optional label, and instant household-wide
+  revocation or regeneration from any device.
+- **Verification without secrets at rest:** `friend_invite` stores
+  `SHA-256(token)` so any device in the household (including a server without
+  the household key) verifies incoming `add_request`s, while the raw token is
+  sealed under the household key (AES-GCM) only so phones and Companions can
+  re-display the QR/link. Uses are recorded in grow-only `friend_invite_use`
+  cells so concurrent arrivals merge without lost counts.
+- **Whole-roster dialing & stranger budget:** `d` names the preferred device
+  (preferring an always-on capable server or Companion, then the inviting
+  device); the requester dials `d` first and staggered-races the rest of the
+  signed roster so an always-on Companion answers while phones sleep. In Rust
+  (`maian_p2p`), the open gate enforces a stranger budget (at most 8
+  concurrent non-admitted connections, 30 s stranger TTL, 20 stranger
+  requests/minute globally) so existing friends are never starved.
+- **Approval & safety code:** both sides display an optional, always-visible
+  six-word safety code derived symmetrically from `SHA-256(min(idA,idB),
+  max(idA,idB))`, and approval shows which invite label was used (warning if
+  more than one household used the link). Either side can remove the other at
+  any time, deleting everything held for them without telling the removed
+  household. Legacy 24-hex in-memory add windows remain accepted for one
+  release for mixed-version households.
+
+#### Async pending handshakes & mutual rendezvous (P2)
+
+- **Async pending outbox:** Sending an invite link writes a `pendingOut`
+  friend record (with `FriendAskState` delivery metadata) and a durable
+  `add_request` cell in the household outbox before dialing. If the inviter
+  is offline or returns a retryable refusal (`unknown_token`, `busy`,
+  `rate_limited`), the request stays queued and any device in the requesting
+  household (phone on foreground backoff `15s → 30s → 1m → 2m → 5m`,
+  network change, or always-on Companion after household sync) retries
+  automatically until delivered or expired (invite expiry or 30-day default).
+  Final refusals (`revoked`, `expired`, `used`, `not_open` from `d`, `self`,
+  `bad_roster`) stop retries and surface an actionable failure state.
+- **Withdrawal (`add_cancel`):** Cancelling an outgoing pending request drops
+  the queued `add_request`, sends best-effort `add_cancel` so the inviter
+  clears their `pendingIn` tile when reachable, and deletes the local record.
+- **Mutual-link rendezvous:** If household B opens A's invite while A's
+  request is already `pendingIn` (or both households open each other's links
+  while offline and their `add_request`s cross on the wire), both sides
+  promote straight to `friend`, clear pending `ask` state and waiting
+  `add_request`s, and exchange `add_accept` without duplicate entries.
+- **Invitation-only devices (`invitationsOnly`):** Devices such as iPhone
+  builds scoped to invitations deliver handshake types only
+  (`FriendType.handshake`: `add_request`, `add_accept`, `add_cancel`) so
+  async pending adds and accepts finish reliably while feature traffic stays
+  held for full household devices.
 
 ### Discovery
 
@@ -226,7 +275,8 @@ order of preference:
 - **Own tables**, not catalogue entities: `friend` (identity key, name,
   roster, grants), `friend_settings` (relay only), `friend_message` (inbox and outbox),
   `friend_share` (which playlist is shared with whom, read-only or
-  editable).
+  editable), `friend_invite` (token hash, sealed token, expiry, cap, label,
+  state) and `friend_invite_use` (grow-only per-requester use set).
 - These sync **inside the household** as household-only entity types, so
   every device knows the same friends. They are never sent over the friend
   link.
@@ -393,6 +443,12 @@ The app ships for Android and Mac only, but don't delete iOS code.
   offered on removal.
 - **A friend's clock or edits winning shared playlists.** Mitigation: the
   clamp, grant and scope checks in F3.
+- **Long-lived open invite gate and leaked links (P1).** Mitigation: Rust
+  stranger budget (8 concurrent non-admitted connections, 30 s TTL, 20/min
+  global cap — admitted friends are never starved), SHA-256 token verification
+  before writes, one accepted person per link with a 3-request cap, optional
+  label + multi-use warning, always-visible safety code, and household-wide
+  revoke/regenerate.
 - **Floods and malformed messages.** Mitigation: per-friend limits and
   fuzz tests of the friend message decoder in F0.
 - **Listening along drift** on relayed paths. Mitigation: the ping-based
@@ -430,6 +486,9 @@ is now the decision (D1–D12 = Q1–Q12). Consequences worth writing down:
 | Q10 | Relay only for friends: off by default, or on by default? | **On by default**, for the whole household (iroh can't do it per connection); switching it off allows direct paths for tighter listening along |
 | Q11 | Party guests from outside the room (remote)? | **No**, LAN only. Remote control by people who aren't present invites abuse and isn't a party |
 | Q12 | When a playlist stops being shared, does the friend keep a copy? | **Yes**, marked No longer shared, to keep or delete |
+| P1-D1 | Default persistent invite lifetime | **7 days**, with options **1 day / 7 days / until turned off** |
+| P1-D2 | Invite scope and request cap | **One accepted person per link**, hard cap of **3** distinct requesting households (idempotent retries don't consume cap) |
+| P1-D3 | Safety code at preview & approval | **Optional, always visible** (six-word symmetric code from both household identities) |
 
 ## 12. Testing with two households
 

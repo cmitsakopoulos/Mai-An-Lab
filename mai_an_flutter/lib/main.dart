@@ -643,6 +643,7 @@ Future<void> startApp({
     settings: settings,
     pref: syncHost.pref,
     savePref: syncHost.savePref,
+    // iOS: its own Keychain item, never the pairing identity's.
     vault: Platform.isIOS ? const MobileSecretVault.household() : mobileVault,
   );
   sync.householdLogins = householdLogins;
@@ -655,9 +656,8 @@ Future<void> startApp({
     savePref: syncHost.savePref,
     vault: Platform.isIOS ? const MobileSecretVault.friend() : mobileVault,
     relay: () => sync.remote?.relay,
-    // A cold-start maian://friend link waits for the database to open.
+    // A maian://friend link that started the app waits for the library.
     ready: loaded,
-    directInvitations: Platform.isIOS,
   );
   sync.friends = friends;
   // Party queue (PLAN_FRIENDS F5): guests in the room add songs here.
@@ -1492,6 +1492,7 @@ class _MaiAnAppState extends State<MaiAnApp> {
           widget.player.value?.setForeground(true);
           h.inBackground = false;
           h.manager.handleAppResume();
+          unawaited(h.manager.friends?.resumed());
         }
       },
       onShow: () {
@@ -1508,6 +1509,9 @@ class _MaiAnAppState extends State<MaiAnApp> {
         if (widget.syncHost case final h?) {
           h.inBackground = false;
           h.manager.handleAppResume();
+          // Friends: what waited for this moment (an acceptance, a
+          // request) goes now, not at the next five-minute round.
+          unawaited(h.manager.friends?.resumed());
         }
       },
     );

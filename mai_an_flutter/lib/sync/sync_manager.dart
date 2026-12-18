@@ -2214,7 +2214,8 @@ class CompanionSyncManager extends ChangeNotifier {
             )
             .then((_) => refreshHousehold())
             .then((_) => fillKeep())
-            .then((_) => _meetLogins(c)),
+            .then((_) => _meetLogins(c))
+            .then((_) => friends?.syncArrived()),
       );
     }
     final lib = companionLibrary;

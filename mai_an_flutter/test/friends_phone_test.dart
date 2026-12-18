@@ -103,24 +103,6 @@ void main() {
       await expectLater(failed.inspect(), throwsA(isA<FriendActionRefused>()));
     }, skip: p2pTestSkip());
 
-    test('adding before the household key arrives is a refusal', () async {
-      final f = make();
-      expect(await logins.key(), isNull);
-      // Refused on the database isolate: it crosses as the page's words,
-      // not as a DbWorkerException.
-      await expectLater(
-        f.act('add', {'link': 'maian://friend?nonsense'}),
-        throwsA(
-          isA<FriendActionRefused>().having(
-            (e) => e.message,
-            'message',
-            'Sync your household key first.',
-          ),
-        ),
-      );
-      await f.stop();
-    }, skip: p2pTestSkip());
-
     test('no link library: the page says so', () async {
       final f = make(lib: () => null);
       await f.tick();
@@ -216,6 +198,94 @@ void main() {
         final again = make();
         await again.tick();
         expect(prefs[PhoneFriends.secretPref], secret);
+        await f.stop();
+      },
+      skip: p2pTestSkip(),
+    );
+
+    test(
+      'a network change reaches the live endpoint on the database isolate',
+      () async {
+        final f = make();
+        await f.act('name', {'name': 'Ana'});
+        // Before anything runs: nothing to tell, nothing started.
+        await f.networkChanged();
+        expect(f.state['running'], isFalse);
+        await f.act('invite');
+        expect(f.state['running'], isTrue);
+        await f.networkChanged(online: false);
+        await f.networkChanged();
+        expect(f.state['running'], isTrue);
+        expect(f.state['inviting'], isTrue);
+        await f.stop();
+      },
+      skip: p2pTestSkip(),
+    );
+
+    test(
+      'coming on screen runs one upkeep; shows meanwhile share it',
+      () async {
+        final f = make();
+        final first = f.resumed();
+        expect(identical(f.resumed(), first), isTrue);
+        await first;
+        expect(f.state['available'], isNot(false));
+        expect(f.state.containsKey('starting'), isFalse);
+        // Done: the next show runs again.
+        expect(identical(f.resumed(), first), isFalse);
+        await f.stop();
+      },
+      skip: p2pTestSkip(),
+    );
+
+    test('coming on screen without a library never throws', () async {
+      await make(lib: () => null).resumed();
+    });
+
+    test(
+      'adding before this phone has the household key is a refusal',
+      () async {
+        // Another household shows a real invite.
+        final inviter = make();
+        await inviter.act('name', {'name': 'Ana'});
+        final link = (await inviter.act('invite'))['link'] as String;
+        await inviter.stop();
+
+        // A second phone, its own library, no household key yet.
+        final other = Directory.systemTemp.createTempSync('phone_friends_b');
+        final otherRepo = await LibraryRepository.open(
+          '${other.path}/library.db',
+          writable: true,
+        );
+        addTearDown(() async {
+          await otherRepo.close();
+          other.deleteSync(recursive: true);
+        });
+        final otherPrefs = <String, Object?>{};
+        final otherLogins = HouseholdLoginBridge(
+          repository: () => otherRepo,
+          settings: await ConfigController.load(
+            ConfigStore(other.path, template: () async => ''),
+          ),
+          pref: (k) => otherPrefs[k],
+          savePref: (k, v) async => otherPrefs[k] = v,
+        );
+        final f = PhoneFriends(
+          repository: () => otherRepo,
+          logins: otherLogins,
+          pref: (k) => otherPrefs[k],
+          savePref: (k, v) async => otherPrefs[k] = v,
+          lib: () => P2pLib.open([p2pTestLibrary]),
+        );
+        expect(await otherLogins.key(), isNull);
+        // Refused on the database isolate: it crosses as the page's words,
+        // not as a DbWorkerException, and no friend or key is made.
+        await expectLater(
+          f.act('add', {'link': link}),
+          throwsA(isA<FriendActionRefused>()),
+        );
+        expect(await otherLogins.key(), isNull);
+        expect(f.state['friends'] ?? const [], isEmpty);
         await f.stop();
       },
       skip: p2pTestSkip(),

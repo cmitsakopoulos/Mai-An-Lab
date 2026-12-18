@@ -33,8 +33,6 @@ class PhoneFriends extends ChangeNotifier {
     this.relay,
     P2pLib? Function()? lib,
     Future<void>? ready,
-    this.directInvitations = false,
-    this.invitationsOnly = false,
   }) : _pref = pref,
        _savePref = savePref,
        _libOf = lib ?? P2pLib.platform,
@@ -49,23 +47,16 @@ class PhoneFriends extends ChangeNotifier {
   /// The household's own relay, or null for n0's.
   final String? Function()? relay;
   final P2pLib? Function() _libOf;
-
-  /// Strict direct-answer invitations (no silent background accept retries,
-  /// duplicate/roster re-check, rosters pushed only to accepted friends).
-  final bool directInvitations;
-
-  /// Invitation-only mode (no outbox delivery). Defaults to false so full
-  /// foreground F2–F7 & Together work when the app is open.
-  final bool invitationsOnly;
-
-  /// Completes once the library has opened (main's `library.load()`). On a
-  /// cold launch a friend link can arrive first; it waits for this rather
-  /// than finding no repository.
   final Future<void> _ready;
 
-  /// [_ready], never throwing: a library that failed to open leaves no
-  /// repository, and [inspect] says Friends is unavailable.
+  /// Completes once the library has opened (or failed to): an invite link
+  /// that cold-started the app waits for it, so its request never meets a
+  /// database that isn't there yet. Never throws.
   Future<void> whenReady() => _ready.then((_) {}, onError: (_) {});
+
+  /// A friend invitation is on screen: a second link waits its turn
+  /// rather than replace it under the user's finger.
+  bool previewing = false;
 
   /// Plays song [uid] (a friend's song card), from [startMs] when given;
   /// set by the app shell, which has the player.
@@ -134,7 +125,6 @@ class PhoneFriends extends ChangeNotifier {
   Timer? _timer;
   String? _secret;
   bool _mutating = false;
-  bool previewing = false;
   static const _notReady = FriendActionRefused(
     'Friends is unavailable. Check the library and try again.',
   );
@@ -168,7 +158,9 @@ class PhoneFriends extends ChangeNotifier {
       if (_pref(idPref) == null && _pref(secretPref) == null) {
         final seen = await inspect();
         final friends = seen['friends'] as List?;
-        if (friends == null || friends.isEmpty) {
+        final invites = seen['invites'] as List?;
+        if ((friends == null || friends.isEmpty) &&
+            (invites == null || invites.isEmpty)) {
           _show(seen);
           return;
         }
@@ -185,7 +177,44 @@ class PhoneFriends extends ChangeNotifier {
     }
   }
 
-  static const _serializedActions = {'name', 'add', 'accept', 'invite'};
+  static const _serializedActions = {
+    'name',
+    'add',
+    'accept',
+    'invite',
+    'revoke',
+    'cancel',
+    'retry',
+  };
+
+  /// The OS says the network changed: the friend endpoint re-checks its
+  /// paths now, and while [online] what waits for friends goes at once.
+  Future<void> networkChanged({bool online = true}) =>
+      _quiet('network', {'online': online});
+
+  Future<void>? _resuming;
+
+  /// The app came on screen: the outbox goes now (an acceptance or a
+  /// request queued while the other side was away), instead of at the
+  /// next five-minute round, and a dropped endpoint is replaced. A show
+  /// while one is in flight shares it.
+  Future<void> resumed() => _resuming ??= _quiet(
+    'resumed',
+    const {},
+  ).whenComplete(() => _resuming = null);
+
+  /// Household catalogue sync arrived from another device (PLAN_FRIENDS P2):
+  /// pick up synced invites or queued handshakes and deliver at once.
+  Future<void> syncArrived() => _quiet('sync', const {});
+
+  /// Runs [action] for upkeep, never throwing (nothing to show).
+  Future<void> _quiet(String action, Map<String, Object?> body) async {
+    try {
+      await _call(action, body);
+    } catch (e) {
+      debugPrint('friends $action: ${e.runtimeType}');
+    }
+  }
 
   /// Runs a Friends page action ([friendAction]); throws
   /// [FriendActionRefused] in the words the page shows.
@@ -281,8 +310,6 @@ class PhoneFriends extends ChangeNotifier {
         lib!.path,
         action,
         jsonEncode(body),
-        directInvitations,
-        invitationsOnly,
       ),
     );
     final shown = Map<String, Object?>.of(r)
@@ -290,7 +317,11 @@ class PhoneFriends extends ChangeNotifier {
       ..remove('status')
       ..remove('link')
       ..remove('svg')
+      ..remove('invite')
       ..remove('added')
+      ..remove('delivered')
+      ..remove('mutual')
+      ..remove('accepted')
       ..remove('inbox')
       ..remove('sent')
       ..remove('held')
@@ -544,8 +575,6 @@ class PhoneFriends extends ChangeNotifier {
             'pos': now.posMs,
             'playing': now.playing,
           }),
-          directInvitations,
-          invitationsOnly,
         ),
       );
       every = (r['every_ms'] as num?)?.toInt();
@@ -576,16 +605,6 @@ class PhoneFriends extends ChangeNotifier {
     }
   }
 
-  /// Notifies the running friend endpoint that the network interface changed
-  /// (e.g. Wi-Fi ↔ cellular handover). No-op if the endpoint is not running.
-  Future<void> networkChanged() async {
-    final repo = repository();
-    if (repo == null || !repo.writable) return;
-    try {
-      await repo.friends(_networkChangedJob());
-    } catch (_) {}
-  }
-
   /// Stops the endpoint (the app is closing).
   Future<void> stop() async {
     _timer?.cancel();
@@ -614,6 +633,7 @@ class PhoneFriends extends ChangeNotifier {
 
 Future<Map<String, Object?>> _inspect(Database db) async {
   final store = FriendStore(catalogueOf(db));
+  final now = store.nowMs;
   return {
     'available': true,
     'can_sign': true,
@@ -630,6 +650,10 @@ Future<Map<String, Object?>> _inspect(Database db) async {
           'grants': f.grants.toJson(),
         },
     ],
+    'invites': [
+      for (final i in store.invites)
+        if (i.isActive(now)) {'id': i.id, 'label': i.label},
+    ],
   };
 }
 
@@ -641,28 +665,8 @@ Future<Map<String, Object?>> Function(Database) _job(
   String libPath,
   String? action,
   String body,
-  bool directInvitations,
-  bool invitationsOnly,
 ) =>
-    (db) => _run(
-      db,
-      id,
-      secret,
-      key,
-      relay,
-      libPath,
-      action,
-      body,
-      directInvitations,
-      invitationsOnly,
-    );
-
-Future<Map<String, Object?>> Function(Database) _networkChangedJob() =>
-    (db) async {
-      final w = _held[db];
-      await w?.port?.networkChanged();
-      return const {};
-    };
+    (db) => _run(db, id, secret, key, relay, libPath, action, body);
 
 Future<Map<String, Object?>> Function(Database) _stopJob() => (db) async {
   final w = _held[db];
@@ -678,7 +682,6 @@ class _WorkerFriends {
   final P2pLib lib;
   final String id;
   late final FriendsRuntime rt;
-  _Port? port;
   HouseholdKey? key;
   String? relay;
   String? secret;
@@ -693,8 +696,6 @@ Future<Map<String, Object?>> _run(
   String libPath,
   String? action,
   String body,
-  bool directInvitations,
-  bool invitationsOnly,
 ) async {
   var w = _held[db];
   if (w != null && w.id != id) {
@@ -712,8 +713,6 @@ Future<Map<String, Object?>> _run(
       store: FriendStore(catalogueOf(db)),
       deviceKey: id,
       role: DeviceRole.phone,
-      directInvitations: directInvitations,
-      invitationsOnly: invitationsOnly,
       caps: const [
         FriendCap.songCard,
         FriendCap.sharedPlaylist,
@@ -728,19 +727,16 @@ Future<Map<String, Object?>> _run(
       log: (m) => debugPrint('friends: $m'),
       start: friendLib == null
           ? null
-          : ({required allow, required open, required relayOnly}) async {
-              final port = _Port(
-                await friendLib.start(
-                  secret: made.secret!,
-                  allow: allow,
-                  open: open,
-                  relay: made.relay,
-                  relayOnly: relayOnly,
+          : ({required allow, required open, required relayOnly}) async =>
+                _Port(
+                  await friendLib.start(
+                    secret: made.secret!,
+                    allow: allow,
+                    open: open,
+                    relay: made.relay,
+                    relayOnly: relayOnly,
+                  ),
                 ),
-              );
-              made.port = port;
-              return port;
-            },
     );
     _held[db] = made;
   }
@@ -755,6 +751,15 @@ Future<Map<String, Object?>> _run(
   switch (action) {
     case null:
       await rt.tick();
+      return shown();
+    case 'resumed':
+      await rt.tick(deliverNow: true);
+      return shown();
+    case 'sync':
+      await rt.syncArrived();
+      return shown();
+    case 'network':
+      await rt.networkChanged(online: args['online'] != false);
       return shown();
     case 'reseal':
       final from = HouseholdKey.decode(args['from'] as String?);
@@ -810,11 +815,6 @@ Future<Map<String, Object?>> _run(
       ..remove('path');
   }
   try {
-    // A phone joining a named household must first receive its key via
-    // pairing. Refused here so it crosses the DbWorker as a refusal.
-    if (action == 'add' && w.key == null) {
-      throw const FriendActionRefused('Sync your household key first.');
-    }
     final extra = await friendAction(rt, action, args, qrSvg: w.lib.qrSvg);
     await rt.tick();
     return {...shown(), ...extra};
@@ -854,13 +854,22 @@ class _Port implements FriendEndpointPort {
     String? relay,
   }) async {
     try {
-      return await _ep.request(key, body, relay: relay);
+      return await _ep.request(
+        key,
+        body,
+        relay: relay,
+        waitOnline: const Duration(seconds: 5),
+      );
     } on FriendHandleLost {
       throw const FriendEndpointGone();
     }
   }
 
+  @override
   Future<void> networkChanged() => _ep.networkChanged();
+
+  @override
+  Map<String, Object?> status() => _ep.status();
 
   @override
   Future<void> stop() => _ep.stop();
