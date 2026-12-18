@@ -169,7 +169,13 @@ function addForm() {
   const go = btn('Add', async () => {
     if (!input.value.trim()) { fieldError([input], 'Paste the link they sent', row); return; }
     go.disabled = true;
-    await act('add', {link: input.value}, r => { adding = false; notify('Asked ' + (r.added || 'them') + '. They need to accept.'); });
+    await act('add', {link: input.value}, r => {
+      adding = false;
+      const who = r.added || 'them';
+      if (r.mutual) notify('You and ' + who + ' are friends!');
+      else if (r.delivered === false) notify('Request saved. ' + who + '\'s Mai An isn\'t reachable right now; we\'ll deliver it automatically.');
+      else notify('Request delivered to ' + who + '. Waiting for them to accept.');
+    });
     go.disabled = false;
   }, '', 'plus');
   input.addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
@@ -194,7 +200,13 @@ export async function openAddFriend(goFriends) {
   const add = btn('Add', async () => {
     if (!input.value.trim()) { fieldError([input], 'Paste the link they sent', row); return; }
     add.disabled = true;
-    await act('add', {link: input.value}, x => { notify('Asked ' + (x.added || 'them') + '. They need to accept.'); if (sh) sh.close(); });
+    await act('add', {link: input.value}, x => {
+      const who = x.added || 'them';
+      if (x.mutual) notify('You and ' + who + ' are friends!');
+      else if (x.delivered === false) notify('Request saved. ' + who + '\'s Mai An isn\'t reachable right now; we\'ll deliver it automatically.');
+      else notify('Request delivered to ' + who + '. Waiting for them to accept.');
+      if (sh) sh.close();
+    });
     add.disabled = false;
   }, '', 'plus');
   input.addEventListener('keydown', e => { if (e.key === 'Enter') add.click(); });
@@ -215,7 +227,23 @@ export async function openAddFriend(goFriends) {
 }
 
 function seen(f) {
-  if (f.state === 'pendingOut') return 'Waiting for them to accept';
+  if (f.state === 'pendingOut') {
+    const ask = f.ask || {};
+    if (f.pending_status === 'failed') {
+      const r = ask.failed || 'not_open';
+      if (r === 'expired') return 'This invitation expired. Ask them for a new one.';
+      if (r === 'revoked') return 'They turned this invitation off. Ask them for a new one.';
+      if (r === 'used') return 'This invitation has already been used. Ask them for a new one.';
+      return 'This invite has run out or was closed. Ask them for a new one.';
+    }
+    if (f.pending_status === 'waiting_peer') {
+      const when = ask.last ? ' (tried ' + agoMs(ask.last) + ')' : '';
+      return ask.last_error === 'unknown_token'
+        ? 'Their devices are still catching up' + when
+        : 'Request not delivered yet' + when + ' · retrying automatically';
+    }
+    return 'Request delivered · waiting for them to accept';
+  }
   if (f.state === 'pendingIn') return 'Wants to be friends';
   const bits = [];
   bits.push(f.last_seen ? 'in touch ' + agoMs(f.last_seen) : 'not in touch yet');
@@ -227,10 +255,18 @@ function friendRow(f) {
   const title = f.name + (f.household && f.household !== f.name ? ' (' + f.household + ')' : '');
   let actions;
   if (f.state === 'pendingIn') {
-    actions = [btn('Accept', () => act('accept', {identity: f.identity}, () => notify('You and ' + f.name + ' are friends'))),
+    actions = [btn('Accept', () => act('accept', {identity: f.identity}, r => notify(
+        r.delivered === false
+          ? 'You\'re friends. ' + f.name + ' will see it next time their Mai An is reachable.'
+          : 'You and ' + f.name + ' are friends'))),
       btn('Decline', () => act('decline', {identity: f.identity}), 'ghost')];
   } else if (f.state === 'pendingOut') {
-    actions = [btn('Cancel', () => remove(f, true), 'ghost')];
+    const isFailed = f.pending_status === 'failed';
+    const isWaitingPeer = f.pending_status === 'waiting_peer';
+    actions = [
+      isWaitingPeer ? btn('Check now', () => act('retry', {identity: f.identity}), 'ghost') : null,
+      btn(isFailed ? 'Dismiss' : 'Cancel request', () => act('cancel', {identity: f.identity}, () => notify(isFailed ? 'Removed' : 'Request cancelled')), 'ghost'),
+    ];
   } else {
     actions = [btn('Details', () => details(f), 'ghost')];
   }

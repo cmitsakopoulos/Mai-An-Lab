@@ -1641,6 +1641,13 @@ void main() {
       r = await fri('invite/revoke', {'id': id2});
       expect(r.status, 200, reason: r.text);
       expect((await fri('')).json['running'], isFalse);
+
+      // P2 retry & cancel endpoints respond cleanly even with no pending requests.
+      r = await fri('retry', {});
+      expect(r.status, 200, reason: r.text);
+      r = await fri('cancel', {'identity': 'a' * 64});
+      expect(r.status, 200, reason: r.text);
+      await srv.friends.syncArrived();
     });
 
     test('unpairing a device takes it off the friend roster', () async {

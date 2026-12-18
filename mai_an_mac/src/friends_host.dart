@@ -290,6 +290,10 @@ class FriendsHost {
   Future<void> networkChanged({bool online = true}) async =>
       _rt?.networkChanged(online: online);
 
+  /// Household catalogue sync arrived (PLAN_FRIENDS P2): pick up synced
+  /// invites or queued handshakes and deliver at once.
+  Future<void> syncArrived() async => _rt?.syncArrived();
+
   /// The household key changed for an older one: the identity follows.
   Future<void> reseal(HouseholdKey from, HouseholdKey to) async {
     final cat = catalogue();
