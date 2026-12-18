@@ -33,7 +33,10 @@ use iroh::{
     endpoint::{Connection, RecvStream, SendStream, presets},
 };
 use serde_json::{Value, json};
-use tokio::{sync::{Semaphore, oneshot}, task::JoinHandle};
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore, oneshot},
+    task::JoinHandle,
+};
 
 use crate::paths::Log;
 
@@ -106,12 +109,17 @@ impl LastDial {
     }
 }
 
+struct InboundConn {
+    conn: Connection,
+    stranger_permit: Option<Arc<Mutex<Option<OwnedSemaphorePermit>>>>,
+}
+
 struct Shared {
     gate: Mutex<FriendGate>,
     queue: Mutex<VecDeque<Waiting>>,
     ready: Condvar,
     taken: Mutex<HashMap<u64, oneshot::Sender<Vec<u8>>>>,
-    inbound: Mutex<HashMap<EndpointId, Connection>>,
+    inbound: Mutex<HashMap<EndpointId, InboundConn>>,
     outbound: tokio::sync::Mutex<HashMap<EndpointId, Connection>>,
     strangers: Arc<Semaphore>,
     stranger_ttl: Duration,
@@ -158,15 +166,18 @@ impl Shared {
     }
 
     fn pending(&self) -> usize {
-        self.queue.lock().unwrap().len() + self.taken.lock().unwrap().len()
+        let q = self.queue.lock().unwrap().len();
+        let t = self.taken.lock().unwrap().len();
+        q + t
     }
 
     fn take_stranger_rate(&self) -> bool {
         let now = Instant::now();
-        let cutoff = now.checked_sub(Duration::from_secs(60)).unwrap_or(now);
         let mut q = self.stranger_reqs.lock().unwrap();
-        while q.front().is_some_and(|t| *t < cutoff) {
-            q.pop_front();
+        if let Some(cutoff) = now.checked_sub(Duration::from_secs(60)) {
+            while q.front().is_some_and(|t| *t < cutoff) {
+                q.pop_front();
+            }
         }
         if q.len() >= STRANGER_RATE_PER_MIN {
             return false;
@@ -266,17 +277,29 @@ impl Friends {
         self.endpoint.network_change().await;
     }
 
-    /// Changes who gets in; a connection of a key no longer let in closes.
+    /// Changes who gets in; a connection of a key no longer let in closes,
+    /// and a stranger promoted to an admitted friend frees its stranger slot.
     pub fn set(&self, gate: FriendGate) {
+        // Update `gate` first and drop its lock before touching `inbound` so
+        // `set()` and `status()` can never invert lock order (B2).
+        let open = gate.open;
+        let allow = gate.allow.clone();
+        *self.shared.gate.lock().unwrap() = gate;
+
         let mut inbound = self.shared.inbound.lock().unwrap();
-        inbound.retain(|id, c| {
-            let keep = gate.admits(id) || gate.open;
+        inbound.retain(|id, entry| {
+            let admitted = allow.contains(id);
+            if admitted {
+                if let Some(slot) = &entry.stranger_permit {
+                    slot.lock().unwrap().take();
+                }
+            }
+            let keep = admitted || open;
             if !keep {
-                c.close(1u32.into(), b"not a friend");
+                entry.conn.close(1u32.into(), b"not a friend");
             }
             keep
         });
-        *self.shared.gate.lock().unwrap() = gate;
     }
 
     /// The next request from a friend, waiting up to `wait`: `{"id", "peer",
@@ -419,7 +442,10 @@ impl Friends {
     pub fn status(&self) -> Value {
         let s = &self.shared;
         let addr = self.endpoint.addr();
-        let g = s.gate.lock().unwrap();
+        let (open, allowed) = {
+            let g = s.gate.lock().unwrap();
+            (g.open, g.allow.len())
+        };
         let last_dial = s.last_dial.lock().unwrap().as_ref().map(LastDial::to_json);
         let dials: serde_json::Map<String, Value> = s
             .dials
@@ -428,21 +454,24 @@ impl Friends {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_json()))
             .collect();
+        let inbound = s.inbound.lock().unwrap().len();
+        let pending = s.pending();
+        let last_error = s.last_error.lock().unwrap().clone();
         json!({
             "id": self.endpoint.id().to_string(),
             "relay": self.relay.as_ref().map(|u| u.to_string()),
             "relay_only": self.relay_only,
             "online": self.is_online(),
             "home_relay": addr.relay_urls().next().map(|u| u.to_string()),
-            "open": g.open,
-            "allowed": g.allow.len(),
-            "inbound": s.inbound.lock().unwrap().len(),
+            "open": open,
+            "allowed": allowed,
+            "inbound": inbound,
             "strangers": MAX_STRANGERS.saturating_sub(s.strangers.available_permits()),
-            "pending": s.pending(),
+            "pending": pending,
             "requests_in": s.requests_in.load(Ordering::Relaxed),
             "requests_out": s.requests_out.load(Ordering::Relaxed),
             "refused": s.refused.load(Ordering::Relaxed),
-            "last_error": s.last_error.lock().unwrap().clone(),
+            "last_error": last_error,
             "last_dial": last_dial,
             "dials": dials,
         })
@@ -461,8 +490,11 @@ impl Friends {
         for t in &self.tasks {
             t.abort();
         }
-        for (_, c) in s.inbound.lock().unwrap().drain() {
-            c.close(0u32.into(), b"stopped");
+        for (_, entry) in s.inbound.lock().unwrap().drain() {
+            if let Some(slot) = &entry.stranger_permit {
+                slot.lock().unwrap().take();
+            }
+            entry.conn.close(0u32.into(), b"stopped");
         }
         for (_, c) in s.outbound.lock().await.drain() {
             c.close(0u32.into(), b"stopped");
@@ -507,27 +539,56 @@ async fn serve(endpoint: Endpoint, s: Arc<Shared>) {
                 conn.close(1u32.into(), b"not a friend");
                 return;
             }
-            let _stranger_permit = if !admitted {
+            let stranger_permit = if !admitted {
                 let Ok(permit) = s.strangers.clone().try_acquire_owned() else {
                     s.refused.fetch_add(1, Ordering::Relaxed);
                     s.log.push("friend.busy", json!({ "peer": peer.to_string() }));
                     conn.close(2u32.into(), b"busy");
                     return;
                 };
+                let slot = Arc::new(Mutex::new(Some(permit)));
                 let c = conn.clone();
                 let s2 = s.clone();
                 let ttl = s.stranger_ttl;
+                let slot_ttl = slot.clone();
                 tokio::spawn(async move {
                     tokio::time::sleep(ttl).await;
-                    if !s2.gate.lock().unwrap().admits(&c.remote_id()) {
+                    if s2.gate.lock().unwrap().admits(&c.remote_id()) {
+                        slot_ttl.lock().unwrap().take();
+                    } else {
                         c.close(1u32.into(), b"add window over");
                     }
                 });
-                Some(permit)
+                Some(slot)
             } else {
                 None
             };
-            s.inbound.lock().unwrap().insert(peer, conn.clone());
+            s.inbound.lock().unwrap().insert(
+                peer,
+                InboundConn { conn: conn.clone(), stranger_permit: stranger_permit.clone() },
+            );
+            // Re-check gate after registering in `inbound` in case `set()` promoted
+            // or evicted this peer concurrently between the initial gate check and insert.
+            let (admitted_now, open_now) = {
+                let g = s.gate.lock().unwrap();
+                (g.admits(&peer), g.open)
+            };
+            if admitted_now {
+                if let Some(slot) = &stranger_permit {
+                    slot.lock().unwrap().take();
+                }
+            } else if !open_now {
+                let mut inbound = s.inbound.lock().unwrap();
+                if inbound.get(&peer).map(|e| e.conn.stable_id()) == Some(conn.stable_id()) {
+                    inbound.remove(&peer);
+                }
+                drop(inbound);
+                if let Some(slot) = &stranger_permit {
+                    slot.lock().unwrap().take();
+                }
+                conn.close(1u32.into(), b"not a friend");
+                return;
+            }
             s.log.push("friend.up", json!({ "peer": peer.to_string(), "dir": "in" }));
             let slots = Arc::new(Semaphore::new(PER_CONN));
             loop {
@@ -543,8 +604,11 @@ async fn serve(endpoint: Endpoint, s: Arc<Shared>) {
                     Err(_) => break,
                 }
             }
+            if let Some(slot) = &stranger_permit {
+                slot.lock().unwrap().take();
+            }
             let mut inbound = s.inbound.lock().unwrap();
-            if inbound.get(&peer).map(|c| c.stable_id()) == Some(conn.stable_id()) {
+            if inbound.get(&peer).map(|e| e.conn.stable_id()) == Some(conn.stable_id()) {
                 inbound.remove(&peer);
             }
         });
@@ -813,5 +877,78 @@ mod tests {
         let after_err = a.status();
         assert_eq!(after_err["last_dial"]["peer"], addr.id.to_string());
         assert_ne!(after_err["last_dial"]["result"], "ok");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_set_and_status_do_not_deadlock() {
+        let (a, b, addr) = pair(true, true).await;
+        echo(b.clone());
+        ask(&a, &addr, "hi").await.unwrap();
+        let peer_id = a.id();
+
+        let mut threads = Vec::new();
+        for t in 0..2 {
+            let b = b.clone();
+            threads.push(std::thread::spawn(move || {
+                for i in 0..2000 {
+                    let open = (i + t) % 2 == 0;
+                    b.set(gate(&[peer_id], open));
+                }
+            }));
+        }
+        for _ in 0..2 {
+            let b = b.clone();
+            threads.push(std::thread::spawn(move || {
+                for _ in 0..2000 {
+                    let st = b.status();
+                    assert!(st["allowed"].as_u64().is_some());
+                }
+            }));
+        }
+
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            for h in threads {
+                h.join().unwrap();
+            }
+            let _ = done_tx.send(());
+        });
+        tokio::time::timeout(Duration::from_secs(10), done_rx)
+            .await
+            .expect("concurrent set() + status() deadlocked")
+            .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn promoted_stranger_releases_stranger_permit() {
+        let host = local_ep(
+            SecretKey::generate(),
+            gate(&[], true),
+            Duration::from_millis(200),
+        )
+        .await;
+        echo(host.clone());
+        let addr = host.endpoint.addr();
+
+        let stranger = local_ep(SecretKey::generate(), gate(&[], false), STRANGER_TTL).await;
+        let reply = ask(&stranger, &addr, "add_request").await.unwrap();
+        assert_eq!(String::from_utf8(reply).unwrap(), "echo:add_request");
+        assert_eq!(host.status()["strangers"], 1);
+
+        // Promoting the stranger to an admitted friend frees its stranger slot
+        // immediately while keeping the cached QUIC connection open.
+        host.set(gate(&[stranger.id()], true));
+        assert_eq!(host.status()["strangers"], 0);
+
+        // Even past the stranger TTL, the promoted connection stays alive and
+        // consumes zero stranger slots.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(host.status()["strangers"], 0);
+        let reply2 = stranger
+            .request(addr.id, None, b"hello".to_vec(), Duration::from_secs(5), None)
+            .await
+            .unwrap();
+        assert_eq!(String::from_utf8(reply2).unwrap(), "echo:hello");
+        assert_eq!(host.status()["strangers"], 0);
     }
 }
