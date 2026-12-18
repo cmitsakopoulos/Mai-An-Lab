@@ -3,7 +3,7 @@
   "identifier": "com.mitsakopoulos.maianlab.source",
   "subtitle": "Acoustic music player and synced library for iPhone",
   "description": "Official AltStore and SideStore source for Mai An on iOS: local lossless playback, on-device acoustic analysis and auto-play, 10-band EQ and Punch, Companion sync, Friends, Jarvis, and direct downloads.",
-  "sourceURL": "https://raw.githubusercontent.com/cmitsakopoulos/Mai-An-Lab/master/docs/altstore-source.json",
+  "sourceURL": "https://raw.githubusercontent.com/cmitsakopoulos/Mai-An-Lab/iphone/5.3/docs/altstore-source.json",
   "iconURL": "https://raw.githubusercontent.com/cmitsakopoulos/Mai-An-Lab/master/mai_an_flutter/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png",
   "website": "https://github.com/cmitsakopoulos/Mai-An-Lab",
   "tintColor": "#FFD60A",
@@ -21,7 +21,18 @@
       "tintColor": "#FFD60A",
       "category": "entertainment",
       "screenshotURLs": [],
-      "versions": [],
+      "versions": [
+        {
+          "version": "5.2.2",
+          "buildVersion": "41",
+          "date": "2026-12-18T18:59:21Z",
+          "localizedDescription": "iOS 5.3 preview (build 41): Friends pure-P2P redesign with 7-day revocable invites, safety codes, offline queued requests/accepts, and mutual-link matching; direct iPhone Soulseek with Sharing consent controls; mini-player and iOS haptics.",
+          "downloadURL": "https://github.com/cmitsakopoulos/Mai-An-Lab/releases/download/v5.2.2-ios.41/Mai-An-5.2.2-41-ios-arm64-unsigned.ipa",
+          "size": 19142897,
+          "sha256": "ef8f865481bcf47a81ee6fcdf87f2b56349cef391a7b8176a68d63e87324802c",
+          "minOSVersion": "17.0"
+        }
+      ],
       "appPermissions": {
         "entitlements": [],
         "privacy": {
