@@ -206,7 +206,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   );
   final config = settings.config;
   // Reopen the selected Files scopes before restoring the playback queue.
-  if (Platform.isIOS) await resolveFolders(dataDir, startup: true);
+  final iosFolders = Platform.isIOS
+      ? await resolveFolders(dataDir, startup: true)
+      : null;
   // Whether the Songs tab lists songs not on this phone, as it was left.
   final scopeFile = File('$dataDir${Platform.pathSeparator}library_scope');
   final library = LibraryController(
@@ -214,6 +216,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       dbPath,
       writable: writable,
       iosDocuments: iphoneDocuments?.path,
+      iosLibrary: iosFolders?.$1,
     ),
     sort: config.librarySort,
     scope: LibraryScope.parse(
