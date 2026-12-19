@@ -239,7 +239,15 @@ class FriendDeviceEntry {
 
 /// Held per friend: past these, new messages are refused (section 5).
 const kFriendOutboxCap = 500;
-const kFriendInboxCap = 1000;
+const kFriendInboxCap = 5000;
+
+/// The inbox from one friend is full of unread items: nothing can make
+/// room, so the sender is told (`too_many`) instead of losing it (C2).
+class FriendInboxFull implements Exception {
+  const FriendInboxFull();
+  @override
+  String toString() => 'too_many';
+}
 
 enum FriendState {
   /// They asked; we haven't accepted.
@@ -940,6 +948,9 @@ class FriendStore {
 
   // ── Messages ──
 
+  /// Most items kept from one friend ([kFriendInboxCap]; tests lower it).
+  int inboxCap = kFriendInboxCap;
+
   List<FriendMessageRecord> messages({String? friend, bool? outgoing}) {
     final out = <FriendMessageRecord>[];
     for (final e in cells.all(FriendEntity.message).entries) {
@@ -959,10 +970,8 @@ class FriendStore {
     String type,
     Map<String, Object?> body,
   ) {
-    final pending = messages(
-      friend: friend,
-      outgoing: true,
-    ).where((m) => m.waiting).length;
+    final thread = messages(friend: friend);
+    final pending = thread.where((m) => m.outgoing && m.waiting).length;
     if (pending >= kFriendOutboxCap) {
       throw StateError('Too many messages waiting for this friend');
     }
@@ -974,7 +983,7 @@ class FriendStore {
       type: type,
       id: id,
       body: body,
-      at: nowMs,
+      at: _after(thread),
     );
     cells.write(FriendEntity.message, rec.key, rec.toJson());
     return rec;
@@ -999,8 +1008,9 @@ class FriendStore {
     {...m.toJson(), 'tries': m.tries + 1},
   );
 
-  /// Keeps a message from [friend]. Returns false for a repeat (same id)
-  /// or past the inbox cap.
+  /// Keeps a message from [friend]. Returns false for a repeat (same id).
+  /// At the inbox cap the oldest read items from them make room; throws
+  /// [FriendInboxFull] when all of them are unread (C2).
   bool receive(
     String friend,
     String type,
@@ -1009,8 +1019,20 @@ class FriendStore {
   ) {
     final key = 'in:$friend:$id';
     if (cells.clockOf(FriendEntity.message, key) != null) return false;
-    if (messages(friend: friend, outgoing: false).length >= kFriendInboxCap) {
-      return false;
+    final thread = messages(friend: friend);
+    final inbox = [
+      for (final m in thread)
+        if (!m.outgoing) m,
+    ]; // newest first
+    if (inbox.length >= inboxCap) {
+      var over = inbox.length - inboxCap + 1;
+      for (final m in inbox.reversed) {
+        if (over == 0) break;
+        if (!m.read) continue;
+        deleteMessage(m);
+        over--;
+      }
+      if (over > 0) throw const FriendInboxFull();
     }
     cells.write(
       FriendEntity.message,
@@ -1022,10 +1044,20 @@ class FriendStore {
         type: type,
         id: id,
         body: body,
-        at: nowMs,
+        at: _after(thread),
       ).toJson(),
     );
     return true;
+  }
+
+  /// Now, or a millisecond after the newest item of [thread] (newest
+  /// first) when that is not earlier: two items never share a time, so a
+  /// thread always reads in the order things happened here.
+  int _after(List<FriendMessageRecord> thread) {
+    final now = nowMs;
+    return thread.isNotEmpty && thread.first.at >= now
+        ? thread.first.at + 1
+        : now;
   }
 
   void markRead(FriendMessageRecord m) =>

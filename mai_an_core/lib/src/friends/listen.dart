@@ -667,10 +667,14 @@ class FriendListen {
     final f = store.friend(fo.friend);
     if (f == null) return;
     final card = SongCard(song, note: kListenMissedNote);
-    if (store.receive(f.identity, FriendType.songCard, store.newId(), {
-      ...card.toJson(),
-    })) {
-      _say('${song.title} isn\'t in your library: it\'s in your inbox');
+    try {
+      if (store.receive(f.identity, FriendType.songCard, store.newId(), {
+        ...card.toJson(),
+      })) {
+        _say('${song.title} isn\'t in your library: it\'s in your inbox');
+      }
+    } on FriendInboxFull {
+      return;
     }
   }
 

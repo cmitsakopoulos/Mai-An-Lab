@@ -96,7 +96,11 @@ class TogetherScreenState extends State<TogetherScreen> {
           if (x is Map) x.cast<String, Object?>(),
       ];
       final sig = list
-          .map((x) => '${x['identity']}${x['at']}${x['unread']}${x['state']}')
+          .map(
+            (x) =>
+                '${x['identity']}${x['at']}${x['unread']}${x['state']}'
+                '${x['last_state']}',
+          )
           .join();
       if (mounted && sig != _sig) {
         setState(() {
@@ -476,6 +480,19 @@ class TogetherScreenState extends State<TogetherScreen> {
           ? friendSeen(c)
           : (c['last_out'] == true ? 'You: $last' : last),
       bold: unread > 0,
+      subIcon: pending || last == null || c['last_out'] != true
+          ? null
+          : switch (c['last_state']) {
+              'sending' => Icons.schedule_rounded,
+              'waiting' => Icons.check_rounded,
+              'delivered' => Icons.done_all_rounded,
+              'refused' || 'needs_update' => Icons.error_outline_rounded,
+              _ => null,
+            },
+      subIconColor:
+          c['last_state'] == 'refused' || c['last_state'] == 'needs_update'
+          ? Tokens.amber
+          : null,
       trailing: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -695,11 +712,17 @@ class _Row extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.bold = false,
+    this.subIcon,
+    this.subIconColor,
   });
 
   final Widget avatar;
   final String title;
   final String? subtitle;
+
+  /// A small mark before the subtitle: how your last message fared.
+  final IconData? subIcon;
+  final Color? subIconColor;
   final Widget? extra;
   final Widget? trailing;
   final VoidCallback? onTap;
@@ -731,8 +754,24 @@ class _Row extends StatelessWidget {
                     ),
                   ),
                   if (subtitle case final sub? when sub.isNotEmpty)
-                    Text(
-                      sub,
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          if (subIcon case final ic?)
+                            WidgetSpan(
+                              alignment: PlaceholderAlignment.middle,
+                              child: Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: Icon(
+                                  ic,
+                                  size: 15,
+                                  color: subIconColor ?? Tokens.dim,
+                                ),
+                              ),
+                            ),
+                          TextSpan(text: sub),
+                        ],
+                      ),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

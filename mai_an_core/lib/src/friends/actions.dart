@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'listen.dart';
 import 'protocol.dart';
 import 'service.dart' show FriendLinkDown, FriendUnreachable;
@@ -272,14 +274,21 @@ Future<Map<String, Object?>> friendAction(
         if (rt.store.friend(id) == null) {
           throw const FriendActionRefused('No such friend', 404);
         }
-        return {'thread': rt.chats.thread(id)};
+        final page = rt.chats.page(id, limit: _limit(body['limit']));
+        return {'thread': page.items, 'more': page.more};
       case 'chat/send':
         final text = body['text'];
         if (text is! String || text.trim().isEmpty) {
           throw const FriendActionRefused('Type a message', 400);
         }
-        final sent = await rt.sendText(id, text);
-        return {'sent': sent, 'thread': rt.chats.thread(id)};
+        // Pages pass wait: false: the bubble shows at once and its ticks
+        // follow (C4).
+        final sent = await rt.sendText(id, text, wait: body['wait'] != false);
+        final page = rt.chats.page(id, limit: _limit(body['limit']));
+        return {'sent': sent, 'thread': page.items, 'more': page.more};
+      case 'chat/retry':
+        // Tries what waits for this friend now (C4).
+        unawaited(rt.retryPending(id));
       case 'chat/read':
         rt.chats.markRead(id);
         rt.inboxChanged();
@@ -336,6 +345,9 @@ Future<Map<String, Object?>> friendAction(
 /// or was closed, this device without the household key or with its own
 /// link down, a damaged link, this household's own invite, a household
 /// already listed. What to do next is in the sentence.
+/// A thread page size from a page: 20 to 5,000, 300 when not given (C5).
+int _limit(Object? v) => v is int ? v.clamp(20, 5000) : 300;
+
 String friendErrorText(Object e) => switch (e) {
   FriendActionRefused(:final message) => message,
   FriendNameNeeded() => 'Name your household first',

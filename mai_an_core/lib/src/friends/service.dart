@@ -1073,6 +1073,7 @@ class FriendService {
   /// Refusals that won't change on a retry.
   static const _final = {
     'not_allowed',
+    'bad_message',
     'bad_card',
     'bad_preset',
     'malformed',

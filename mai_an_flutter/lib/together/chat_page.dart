@@ -7,6 +7,7 @@ import 'package:mai_an_core/friends.dart'
     show FriendActionRefused, PresetKind, chatSpans, friendErrorText;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/haptics.dart';
 import '../core/notify.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../settings/friend_playlists_ui.dart' show showSharedPlaylists;
@@ -15,9 +16,12 @@ import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'friend_sheets.dart';
 
-/// One friend's chat (Together plan T2): messages, song cards and presets
-/// both ways, oldest at the top. Plain text and song identities only:
-/// download links show as text (section 2).
+/// One friend's chat (Together plan T2, redone in 5.3 fixes C6/C7):
+/// messages, song cards and presets both ways, laid out like the chat apps
+/// people know: day chips, bubbles grouped by sender, time and delivery
+/// ticks inside each bubble, an unread divider and a jump-to-latest button.
+/// Plain text and song identities only: download links show as text
+/// (section 2).
 class ChatPage extends StatefulWidget {
   const ChatPage({
     super.key,
@@ -38,21 +42,75 @@ class ChatPage extends StatefulWidget {
   State<ChatPage> createState() => _ChatPageState();
 }
 
+/// One line of the thread as drawn: a day chip, the unread divider,
+/// "Earlier messages", or an item with its place in a group.
+sealed class _Line {
+  const _Line();
+}
+
+class _DayLine extends _Line {
+  const _DayLine(this.label);
+  final String label;
+}
+
+class _UnreadLine extends _Line {
+  const _UnreadLine(this.count);
+  final int count;
+}
+
+class _EarlierLine extends _Line {
+  const _EarlierLine();
+}
+
+class _ItemLine extends _Line {
+  const _ItemLine(this.item, {required this.first, required this.last});
+  final Map<String, Object?> item;
+
+  /// First and last of a run from the same side: the last gets the tail
+  /// and the larger gap after it.
+  final bool first, last;
+}
+
 class _ChatPageState extends State<ChatPage> {
   PhoneFriends get f => widget.friends;
   final _text = TextEditingController();
   final _scroll = ScrollController();
   List<Map<String, Object?>> _thread = const [];
+
+  /// Sent here, not yet back from the runtime: shown at once (C6).
+  final List<Map<String, Object?>> _pending = [];
+  int _pendingSeq = 0;
   List<Map<String, Object?>> _shared = const [];
   bool _loaded = false;
-  bool _sending = false;
+  bool _more = false;
+  int _limit = 200;
   String? _seen;
+
+  /// Keys seen on screen; new ones slide in once.
+  final Set<String> _known = {};
+  final Set<String> _fresh = {};
+
+  /// Where the unread divider sits (the first unread item when the chat
+  /// opened) and how many there were.
+  String? _unreadFrom;
+  int _unreadCount = 0;
+
+  /// Scrolled up away from the newest: the jump button shows, with how
+  /// many arrived meanwhile.
+  bool _away = false;
+  int _newBelow = 0;
+  bool _hasText = false;
 
   @override
   void initState() {
     super.initState();
     f.addListener(_changed);
     f.chatOnScreen = widget.identity;
+    _scroll.addListener(_onScroll);
+    _text.addListener(() {
+      final has = _text.text.trim().isNotEmpty;
+      if (has != _hasText) setState(() => _hasText = has);
+    });
     unawaited(_load());
   }
 
@@ -66,6 +124,24 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   void _changed() => unawaited(_load());
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final away = _scroll.offset > 320;
+    if (away != _away || (!away && _newBelow > 0)) {
+      setState(() {
+        _away = away;
+        if (!away) _newBelow = 0;
+      });
+    }
+  }
+
+  void _toLatest() {
+    if (!_scroll.hasClients) return;
+    unawaited(
+      _scroll.animateTo(0, duration: Tokens.motionSlow, curve: Tokens.curveIn),
+    );
+  }
 
   /// Whether this friend's notifications are muted (the household's
   /// setting, so the Companion keeps quiet too).
@@ -93,18 +169,63 @@ class _ChatPageState extends State<ChatPage> {
     return null;
   }
 
+  /// Takes a new thread from the runtime: marks what is new so it slides
+  /// in, counts arrivals while scrolled away, places the unread divider on
+  /// the first load.
+  void _take(List<Map<String, Object?>> t, bool more) {
+    final first = !_loaded && _known.isEmpty;
+    var arrived = 0;
+    for (final x in t) {
+      final k = '${x['key']}';
+      if (_known.add(k) && !first) {
+        // A bubble that was pending here is already on screen.
+        final wasPending =
+            x['out'] == true &&
+            _pending.any(
+              (p) => p['text'] == x['text'] && x['type'] == 'message',
+            );
+        if (!wasPending) _fresh.add(k);
+        if (x['out'] != true) arrived++;
+      }
+    }
+    if (first) {
+      final unread = [
+        for (final x in t)
+          if (x['out'] != true && x['read'] == false) x,
+      ];
+      if (unread.isNotEmpty) {
+        _unreadFrom = '${unread.first['key']}';
+        _unreadCount = unread.length;
+      }
+    }
+    // Drop pending bubbles the runtime now holds.
+    for (final x in t) {
+      if (x['out'] != true || x['type'] != 'message') continue;
+      final i = _pending.indexWhere((p) => p['text'] == x['text']);
+      if (i >= 0) _pending.removeAt(i);
+    }
+    _thread = t;
+    _more = more;
+    if (_away && arrived > 0) _newBelow += arrived;
+  }
+
   Future<void> _load() async {
     try {
-      final r = await f.act('chat', {'identity': widget.identity});
+      final r = await f.act('chat', {
+        'identity': widget.identity,
+        'limit': _limit,
+      });
       final t = [
         for (final x in (r['thread'] as List?) ?? const [])
           if (x is Map) x.cast<String, Object?>(),
       ];
       if (!mounted) return;
-      final sig = t.map((x) => '${x['key']}${x['state']}${x['read']}').join();
+      final sig = t
+          .map((x) => '${x['key']}${x['state']}${x['read']}${x['tries']}')
+          .join();
       if (sig != _seen) {
         setState(() {
-          _thread = t;
+          _take(t, r['more'] == true);
           _seen = sig;
         });
       }
@@ -142,24 +263,54 @@ class _ChatPageState extends State<ChatPage> {
     await _load();
   }
 
+  /// Sends what is typed: the bubble shows at once with a clock, and its
+  /// ticks follow as it goes (C4/C6). Nothing waits for the network.
   Future<void> _send() async {
     final text = _text.text.trim();
-    if (text.isEmpty || _sending) return;
-    setState(() => _sending = true);
+    if (text.isEmpty) return;
+    unawaited(Haptics.current?.trigger('select'));
+    final local = <String, Object?>{
+      'key': 'local:${_pendingSeq++}',
+      'type': 'message',
+      'out': true,
+      'at': DateTime.now().millisecondsSinceEpoch,
+      'state': 'sending',
+      'text': text,
+    };
+    setState(() {
+      _pending.add(local);
+      _fresh.add('${local['key']}');
+      _unreadFrom = null;
+      _text.clear();
+    });
+    _toLatest();
     try {
       final r = await f.act('chat/send', {
         'identity': widget.identity,
         'text': text,
+        'wait': false,
+        'limit': _limit,
       });
-      _text.clear();
-      if (r['sent'] != true) {
-        notify('Friends', "It goes when they're online.");
-      }
-      await _load();
+      final t = [
+        for (final x in (r['thread'] as List?) ?? const [])
+          if (x is Map) x.cast<String, Object?>(),
+      ];
+      if (mounted && t.isNotEmpty) setState(() => _take(t, r['more'] == true));
     } on FriendActionRefused catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _pending.remove(local);
+        // Give the words back, so nothing typed is lost.
+        if (_text.text.isEmpty) _text.text = text;
+      });
       notify('Friends', e.message, kind: NoticeKind.problem);
-    } finally {
-      if (mounted) setState(() => _sending = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _pending.remove(local);
+        if (_text.text.isEmpty) _text.text = text;
+      });
+      notify('Friends', friendErrorText(e), kind: NoticeKind.problem);
     }
   }
 
@@ -176,7 +327,9 @@ class _ChatPageState extends State<ChatPage> {
         if (note.isNotEmpty) 'note': note,
       });
       if (note.isNotEmpty) _text.clear();
+      _unreadFrom = null;
       await _load();
+      _toLatest();
     } on FriendActionRefused catch (e) {
       notify('Friends', e.message, kind: NoticeKind.problem);
     }
@@ -192,8 +345,14 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  bool _isLocal(Map<String, Object?> x) => '${x['key']}'.startsWith('local:');
+
+  /// Copy, delivery details and Delete (long press).
   Future<void> _itemMenu(Map<String, Object?> x) async {
+    if (_isLocal(x)) return;
+    unawaited(Haptics.current?.trigger('long_press'));
     final text = x['text'] as String?;
+    final out = x['out'] == true;
     final picked = await showFrostedSheet<String>(
       context: context,
       showDragHandle: true,
@@ -201,16 +360,28 @@ class _ChatPageState extends State<ChatPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            ListTile(
+              leading: Icon(_stateIcon(x) ?? Icons.schedule_rounded),
+              title: Text(_stateTitle(x)),
+              subtitle: Text(_details(x)),
+            ),
+            const Divider(height: 1),
             if (text != null)
               ListTile(
                 leading: const Icon(Icons.copy_rounded),
                 title: const Text('Copy'),
                 onTap: () => Navigator.pop(ctx, 'copy'),
               ),
+            if (out && _canRetry(x))
+              ListTile(
+                leading: const Icon(Icons.refresh_rounded),
+                title: const Text('Try again now'),
+                onTap: () => Navigator.pop(ctx, 'retry'),
+              ),
             ListTile(
               leading: const Icon(Icons.delete_outline_rounded),
               title: Text(
-                x['out'] == true && x['state'] == 'waiting'
+                out && x['state'] != 'delivered' && x['state'] != 'refused'
                     ? "Delete (it won't go)"
                     : 'Delete here',
               ),
@@ -223,16 +394,108 @@ class _ChatPageState extends State<ChatPage> {
     );
     if (picked == 'copy' && text != null) {
       await Clipboard.setData(ClipboardData(text: text));
+      notify('Friends', 'Copied');
+    } else if (picked == 'retry') {
+      await _retry();
     } else if (picked == 'delete') {
       await _do('chat/delete', {'key': x['key']});
     }
   }
 
+  Future<void> _retry() async {
+    await _do('chat/retry', {'identity': widget.identity});
+    notify('Friends', 'Trying ${widget.name} again…');
+  }
+
+  bool _canRetry(Map<String, Object?> x) =>
+      x['state'] == 'waiting' || x['state'] == 'sending';
+
+  /// A tap on a bubble that hasn't been delivered: what happened, in
+  /// words, and what can be done (C6).
+  void _tapItem(Map<String, Object?> x) {
+    if (x['out'] != true || _isLocal(x)) return;
+    if (x['state'] == 'delivered') return;
+    unawaited(_itemMenu(x));
+  }
+
+  String _stateTitle(Map<String, Object?> x) {
+    if (x['out'] != true) return 'Received ${_fullTime(_shownAt(x))}';
+    return switch (x['state']) {
+      'delivered' => 'Delivered',
+      'sending' => 'Sending…',
+      'waiting' => 'Not delivered yet',
+      'needs_update' => 'Waiting for ${widget.name} to update',
+      'refused' => 'Not delivered',
+      _ => '',
+    };
+  }
+
+  String _details(Map<String, Object?> x) {
+    final name = widget.name;
+    if (x['out'] != true) {
+      final sent = (x['sent_at'] as num?)?.toInt();
+      final at = (x['at'] as num?)?.toInt() ?? 0;
+      return sent != null && at - sent > 120000
+          ? 'Written ${_fullTime(sent)}, arrived ${_fullTime(at)}'
+          : 'From $name';
+    }
+    final sent = 'Sent ${_fullTime((x['at'] as num?)?.toInt() ?? 0)}';
+    final tries = (x['tries'] as num?)?.toInt() ?? 0;
+    return switch (x['state']) {
+      'delivered' =>
+        '$sent · reached $name ${_fullTime((x['delivered_at'] as num?)?.toInt() ?? 0)}',
+      'sending' => '$sent · going now',
+      'waiting' =>
+        "$sent · $name wasn't reachable${tries > 1 ? ' ($tries tries)' : ''}. "
+            'Your devices keep trying while any of them is on.',
+      'needs_update' =>
+        "$sent · $name's Mai An can't take messages yet. It goes on its own "
+            'once they update.',
+      'refused' => '$sent · ${x['reason'] ?? 'They turned it down.'}',
+      _ => sent,
+    };
+  }
+
+  int _shownAt(Map<String, Object?> x) =>
+      (x['sent_at'] as num?)?.toInt() ?? (x['at'] as num?)?.toInt() ?? 0;
+
+  /// The thread as lines, oldest first.
+  List<_Line> _lines() {
+    final items = [..._thread, ..._pending];
+    final out = <_Line>[if (_more) const _EarlierLine()];
+    String? day;
+    for (var i = 0; i < items.length; i++) {
+      final x = items[i];
+      final at = _shownAt(x);
+      final d = chatDay(at);
+      if (d != day) {
+        out.add(_DayLine(d));
+        day = d;
+      }
+      if (_unreadFrom != null && x['key'] == _unreadFrom) {
+        out.add(_UnreadLine(_unreadCount));
+      }
+      bool joins(Map<String, Object?>? a, Map<String, Object?>? b) =>
+          a != null &&
+          b != null &&
+          a['out'] == b['out'] &&
+          chatDay(_shownAt(a)) == chatDay(_shownAt(b)) &&
+          (_shownAt(b) - _shownAt(a)).abs() < 180000 &&
+          b['key'] != _unreadFrom;
+      final prev = i > 0 ? items[i - 1] : null;
+      final next = i + 1 < items.length ? items[i + 1] : null;
+      out.add(_ItemLine(x, first: !joins(prev, x), last: !joins(x, next)));
+    }
+    return out;
+  }
+
   @override
   Widget build(BuildContext context) {
     final friend = _friend;
-    final canMessage = friend?['messages'] == true;
+    // False only when their build is known to lack messages (C1).
+    final tooOld = friend?['messages'] == false;
     final accent = Theme.of(context).colorScheme.primary;
+    final lines = _loaded ? _lines() : const <_Line>[];
     return Scaffold(
       backgroundColor: Tokens.bg,
       appBar: AppBar(
@@ -313,11 +576,11 @@ class _ChatPageState extends State<ChatPage> {
       ),
       body: Column(
         children: [
-          if (friend != null && friend['state'] == 'friend' && !canMessage)
+          if (friend != null && friend['state'] == 'friend' && tooOld)
             Container(
               width: double.infinity,
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              color: Tokens.surface2,
+              color: Tokens.surface,
               child: Text(
                 "${widget.name}'s Mai An is older: messages wait until they "
                 'update. Songs still go.',
@@ -329,7 +592,7 @@ class _ChatPageState extends State<ChatPage> {
           Expanded(
             child: !_loaded
                 ? const Center(child: CircularProgressIndicator())
-                : _thread.isEmpty
+                : lines.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(32),
@@ -342,15 +605,24 @@ class _ChatPageState extends State<ChatPage> {
                       ),
                     ),
                   )
-                : ListView.builder(
-                    controller: _scroll,
-                    reverse: true,
-                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-                    itemCount: _thread.length,
-                    itemBuilder: (context, i) {
-                      final x = _thread[_thread.length - 1 - i];
-                      return _item(x, accent);
-                    },
+                : Stack(
+                    children: [
+                      ListView.builder(
+                        controller: _scroll,
+                        reverse: true,
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                        itemCount: lines.length,
+                        itemBuilder: (context, i) =>
+                            _line(lines[lines.length - 1 - i], accent),
+                      ),
+                      Positioned(
+                        right: 12,
+                        bottom: 10,
+                        child: _jumpButton(accent),
+                      ),
+                    ],
                   ),
           ),
           _composer(accent, enabled: friend?['state'] == 'friend'),
@@ -358,6 +630,107 @@ class _ChatPageState extends State<ChatPage> {
       ),
     );
   }
+
+  /// The round "to the newest" button, with how many arrived meanwhile.
+  Widget _jumpButton(Color accent) => AnimatedScale(
+    scale: _away ? 1 : 0,
+    duration: Tokens.motionBase,
+    curve: Tokens.curveIn,
+    child: Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Material(
+          color: Tokens.surfaceElevated,
+          shape: const CircleBorder(),
+          elevation: 3,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: _toLatest,
+            child: const Padding(
+              padding: EdgeInsets.all(8),
+              child: Icon(
+                Icons.keyboard_double_arrow_down_rounded,
+                color: Tokens.text,
+                size: 22,
+              ),
+            ),
+          ),
+        ),
+        if (_newBelow > 0)
+          Positioned(
+            top: -6,
+            right: -4,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: accent,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                '$_newBelow',
+                style: TextStyle(
+                  color: Tokens.onAccent(accent),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget _line(_Line l, Color accent) => switch (l) {
+    _DayLine(:final label) => _chip(label),
+    _UnreadLine(:final count) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        color: accent.withValues(alpha: 0.10),
+        alignment: Alignment.center,
+        child: Text(
+          count == 1 ? '1 unread message' : '$count unread messages',
+          style: TextStyle(
+            color: accent,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    ),
+    _EarlierLine() => Center(
+      child: TextButton.icon(
+        icon: const Icon(Icons.history_rounded, size: 18),
+        label: const Text('Earlier messages'),
+        onPressed: () {
+          _limit += 200;
+          unawaited(_load());
+        },
+      ),
+    ),
+    _ItemLine() => _item(l, accent),
+  };
+
+  Widget _chip(String label) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 10),
+    child: Center(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        decoration: BoxDecoration(
+          color: Tokens.surface,
+          borderRadius: BorderRadius.circular(Tokens.radiusChip),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(
+            color: Tokens.dim,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    ),
+  );
 
   /// "Alex is playing Song" with Listen along while it's live (T3).
   Widget? _live(Color accent) {
@@ -468,6 +841,8 @@ class _ChatPageState extends State<ChatPage> {
     ),
   );
 
+  /// One rounded field with the song button inside it; the send button
+  /// grows in once there is something to send (C7).
   Widget _composer(Color accent, {required bool enabled}) => SafeArea(
     top: false,
     child: Padding(
@@ -475,149 +850,244 @@ class _ChatPageState extends State<ChatPage> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          IconButton(
-            icon: const Icon(Icons.music_note_rounded),
-            tooltip: 'Send a song (with the text as its note)',
-            color: accent,
-            onPressed: enabled ? _sendSong : null,
-          ),
           Expanded(
-            child: TextField(
-              controller: _text,
-              enabled: enabled,
-              minLines: 1,
-              maxLines: 5,
-              maxLength: 2000,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(
-                hintText: enabled ? 'Message' : 'Not friends yet',
-                counterText: '',
-                filled: true,
-                fillColor: Tokens.surface2,
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(22),
-                  borderSide: BorderSide.none,
-                ),
+            child: Container(
+              decoration: BoxDecoration(
+                color: Tokens.surface,
+                borderRadius: BorderRadius.circular(24),
               ),
-              onSubmitted: (_) => _send(),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.music_note_rounded),
+                    tooltip: 'Send a song (with the text as its note)',
+                    color: accent,
+                    onPressed: enabled ? _sendSong : null,
+                  ),
+                  Expanded(
+                    child: TextField(
+                      controller: _text,
+                      enabled: enabled,
+                      minLines: 1,
+                      maxLines: 6,
+                      maxLength: 2000,
+                      textCapitalization: TextCapitalization.sentences,
+                      style: const TextStyle(fontSize: 16),
+                      decoration: InputDecoration(
+                        hintText: enabled ? 'Message' : 'Not friends yet',
+                        counterText: '',
+                        isDense: true,
+                        border: InputBorder.none,
+                        contentPadding: const EdgeInsets.fromLTRB(
+                          0,
+                          12,
+                          14,
+                          12,
+                        ),
+                      ),
+                      onSubmitted: (_) => _send(),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-          const SizedBox(width: 4),
-          IconButton.filled(
-            style: IconButton.styleFrom(
-              backgroundColor: accent,
-              foregroundColor: Tokens.onAccent(accent),
-            ),
-            icon: _sending
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+          AnimatedSize(
+            duration: Tokens.motionBase,
+            curve: Tokens.curveIn,
+            child: _hasText && enabled
+                ? Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 0.6, end: 1),
+                      duration: Tokens.motionBase,
+                      curve: Curves.easeOutBack,
+                      builder: (_, v, child) =>
+                          Transform.scale(scale: v, child: child),
+                      child: IconButton.filled(
+                        style: IconButton.styleFrom(
+                          backgroundColor: accent,
+                          foregroundColor: Tokens.onAccent(accent),
+                          minimumSize: const Size(48, 48),
+                        ),
+                        icon: const Icon(Icons.send_rounded, size: 22),
+                        tooltip: 'Send',
+                        onPressed: _send,
+                      ),
+                    ),
                   )
-                : const Icon(Icons.send_rounded, size: 20),
-            tooltip: 'Send',
-            onPressed: enabled && !_sending ? _send : null,
+                : const SizedBox.shrink(),
           ),
         ],
       ),
     ),
   );
 
-  Widget _item(Map<String, Object?> x, Color accent) {
+  Widget _item(_ItemLine l, Color accent) {
+    final x = l.item;
     final out = x['out'] == true;
+    final key = '${x['key']}';
     final child = switch (x['type']) {
-      'message' => _textBubble(x, out, accent),
-      'song_card' => _cardBubble(x, out, accent),
-      'preset' => _presetBubble(x, out, accent),
+      'message' => _textBubble(x, out, accent, tail: l.last),
+      'song_card' => _cardBubble(x, out, accent, tail: l.last),
+      'preset' => _presetBubble(x, out, accent, tail: l.last),
       _ => const SizedBox.shrink(),
     };
-    return Align(
+    Widget row = Align(
       alignment: out ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
         constraints: BoxConstraints(
           maxWidth: MediaQuery.sizeOf(context).width * 0.8,
         ),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3),
+          padding: EdgeInsets.only(top: l.first ? 6 : 1, bottom: 1),
           child: GestureDetector(
+            onTap: () => _tapItem(x),
             onLongPress: () => _itemMenu(x),
-            child: Column(
-              crossAxisAlignment: out
-                  ? CrossAxisAlignment.end
-                  : CrossAxisAlignment.start,
-              children: [
-                child,
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(6, 2, 6, 4),
-                  child: Text(
-                    [
-                      chatTime((x['at'] as num?)?.toInt() ?? 0),
-                      if (out)
-                        switch (x['state']) {
-                          'waiting' => 'waiting to go',
-                          'refused' => "they don't take these",
-                          _ => 'delivered',
-                        },
-                    ].join(' · '),
-                    style: const TextStyle(
-                      color: Tokens.textTertiary,
-                      fontSize: 10,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            child: child,
           ),
         ),
       ),
     );
+    if (_fresh.contains(key)) {
+      row = TweenAnimationBuilder<double>(
+        key: ValueKey('in:$key'),
+        tween: Tween(begin: 0, end: 1),
+        duration: Tokens.motionSlow,
+        curve: Tokens.curveIn,
+        onEnd: () => _fresh.remove(key),
+        builder: (_, v, child) => Opacity(
+          opacity: v,
+          child: Transform.translate(
+            offset: Offset(out ? 18 * (1 - v) : -18 * (1 - v), 14 * (1 - v)),
+            child: Transform.scale(
+              scale: 0.94 + 0.06 * v,
+              alignment: out ? Alignment.bottomRight : Alignment.bottomLeft,
+              child: child,
+            ),
+          ),
+        ),
+        child: row,
+      );
+    }
+    return KeyedSubtree(key: ValueKey(key), child: row);
   }
 
-  BoxDecoration _bubble(bool out, Color accent) => BoxDecoration(
-    color: out ? accent.withValues(alpha: 0.22) : Tokens.surface2,
-    borderRadius: BorderRadius.only(
-      topLeft: const Radius.circular(18),
-      topRight: const Radius.circular(18),
-      bottomLeft: Radius.circular(out ? 18 : 4),
-      bottomRight: Radius.circular(out ? 4 : 18),
-    ),
-    border: Border.all(color: out ? Tokens.tintEdge(accent) : Tokens.edge),
-  );
+  Color _fill(bool out, Color accent) => out
+      ? Color.alphaBlend(accent.withValues(alpha: 0.26), Tokens.surface)
+      : Tokens.surface;
 
-  Widget _textBubble(Map<String, Object?> x, bool out, Color accent) {
-    final spans = chatSpans('${x['text'] ?? ''}');
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-      decoration: _bubble(out, accent),
-      child: Text.rich(
-        TextSpan(
-          style: const TextStyle(color: Tokens.text, fontSize: 15),
-          children: [
-            for (final s in spans)
-              if (s.url case final url?)
-                TextSpan(
-                  text: s.text,
-                  style: TextStyle(
-                    color: accent,
-                    decoration: TextDecoration.underline,
-                  ),
-                  recognizer: TapGestureRecognizer()
-                    ..onTap = () => _openLink(url),
-                )
-              else
-                TextSpan(text: s.text),
-          ],
+  BoxDecoration _bubble(bool out, Color accent, {required bool tail}) =>
+      BoxDecoration(
+        color: _fill(out, accent),
+        borderRadius: BorderRadius.only(
+          topLeft: const Radius.circular(18),
+          topRight: const Radius.circular(18),
+          bottomLeft: Radius.circular(!out && tail ? 4 : 18),
+          bottomRight: Radius.circular(out && tail ? 4 : 18),
         ),
+      );
+
+  IconData? _stateIcon(Map<String, Object?> x) {
+    if (x['out'] != true) return null;
+    return switch (x['state']) {
+      'sending' => Icons.schedule_rounded,
+      'waiting' => Icons.check_rounded,
+      'delivered' => Icons.done_all_rounded,
+      _ => Icons.error_outline_rounded,
+    };
+  }
+
+  /// Time and, for yours, the delivery mark: 🕓 sending, ✓ not reached yet,
+  /// ✓✓ delivered, ⚠ won't go as it is.
+  Widget _meta(Map<String, Object?> x) {
+    final icon = _stateIcon(x);
+    final problem = x['state'] == 'refused' || x['state'] == 'needs_update';
+    return Padding(
+      padding: const EdgeInsets.only(left: 8, top: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            hourMinute(_shownAt(x)),
+            style: TextStyle(
+              color: Tokens.text.withValues(alpha: 0.55),
+              fontSize: 11,
+            ),
+          ),
+          if (icon != null) ...[
+            const SizedBox(width: 3),
+            AnimatedSwitcher(
+              duration: Tokens.motionBase,
+              transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
+              child: Icon(
+                icon,
+                key: ValueKey(icon),
+                size: 15,
+                color: problem
+                    ? Tokens.amber
+                    : x['state'] == 'delivered'
+                    ? Tokens.text.withValues(alpha: 0.9)
+                    : Tokens.text.withValues(alpha: 0.55),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
 
-  Widget _cardBubble(Map<String, Object?> x, bool out, Color accent) {
+  Widget _textBubble(
+    Map<String, Object?> x,
+    bool out,
+    Color accent, {
+    required bool tail,
+  }) {
+    final spans = chatSpans('${x['text'] ?? ''}');
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 7, 10, 6),
+      decoration: _bubble(out, accent, tail: tail),
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.end,
+        children: [
+          Text.rich(
+            TextSpan(
+              style: const TextStyle(
+                color: Tokens.text,
+                fontSize: 15.5,
+                height: 1.3,
+              ),
+              children: [
+                for (final s in spans)
+                  if (s.url case final url?)
+                    TextSpan(
+                      text: s.text,
+                      style: TextStyle(
+                        color: Tokens.legibleAccent(accent),
+                        decoration: TextDecoration.underline,
+                      ),
+                      recognizer: TapGestureRecognizer()
+                        ..onTap = () => _openLink(url),
+                    )
+                  else
+                    TextSpan(text: s.text),
+              ],
+            ),
+          ),
+          _meta(x),
+        ],
+      ),
+    );
+  }
+
+  Widget _cardBubble(
+    Map<String, Object?> x,
+    bool out,
+    Color accent, {
+    required bool tail,
+  }) {
     final song = (x['song'] as Map?)?.cast<String, Object?>() ?? const {};
     final m = (x['match'] as Map?)?.cast<String, Object?>() ?? const {};
     final uid = m['song'] as String?;
@@ -626,82 +1096,87 @@ class _ChatPageState extends State<ChatPage> {
     final title = '${song['title'] ?? ''}';
     final artist = song['artist'] as String?;
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-      decoration: _bubble(out, accent),
+      width: 280,
+      padding: const EdgeInsets.fromLTRB(8, 8, 10, 6),
+      decoration: _bubble(out, accent, tail: tail),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(Icons.music_note_rounded, color: accent),
-              ),
-              const SizedBox(width: 10),
-              Flexible(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Tokens.text,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    if (artist != null && artist.isNotEmpty)
-                      Text(
-                        artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Tokens.dim, fontSize: 12),
-                      ),
-                    const SizedBox(height: 4),
-                    if (out)
-                      Text(
-                        start == null
-                            ? 'You sent this'
-                            : 'You sent this · from ${clock(start)}',
-                        style: const TextStyle(color: Tokens.dim, fontSize: 11),
-                      )
-                    else
-                      Wrap(
-                        spacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          MatchPill(m),
-                          if (start != null)
-                            Text(
-                              'from ${clock(start)}',
-                              style: const TextStyle(
-                                color: Tokens.dim,
-                                fontSize: 11,
-                              ),
-                            ),
-                        ],
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          if (x['note'] case final String note when note.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                note,
-                style: const TextStyle(color: Tokens.text, fontSize: 14),
-              ),
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.22),
+              borderRadius: BorderRadius.circular(12),
             ),
+            child: Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(Icons.music_note_rounded, color: accent),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Tokens.text,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if (artist != null && artist.isNotEmpty)
+                        Text(
+                          artist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Tokens.dim,
+                            fontSize: 12,
+                          ),
+                        ),
+                      const SizedBox(height: 4),
+                      if (out)
+                        Text(
+                          start == null
+                              ? 'You sent this'
+                              : 'You sent this · from ${clock(start)}',
+                          style: const TextStyle(
+                            color: Tokens.dim,
+                            fontSize: 11,
+                          ),
+                        )
+                      else
+                        Wrap(
+                          spacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            MatchPill(m),
+                            if (start != null)
+                              Text(
+                                'from ${clock(start)}',
+                                style: const TextStyle(
+                                  color: Tokens.dim,
+                                  fontSize: 11,
+                                ),
+                              ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
           if (!out)
             Wrap(
               spacing: 2,
@@ -734,16 +1209,36 @@ class _ChatPageState extends State<ChatPage> {
                   ),
               ],
             ),
+          Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.end,
+            children: [
+              if (x['note'] case final String note when note.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 6, 0, 0),
+                  child: Text(
+                    note,
+                    style: const TextStyle(color: Tokens.text, fontSize: 15),
+                  ),
+                ),
+              _meta(x),
+            ],
+          ),
         ],
       ),
     );
   }
 
-  Widget _presetBubble(Map<String, Object?> x, bool out, Color accent) {
+  Widget _presetBubble(
+    Map<String, Object?> x,
+    bool out,
+    Color accent, {
+    required bool tail,
+  }) {
     final eq = x['kind'] == PresetKind.eq;
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-      decoration: _bubble(out, accent),
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 6),
+      decoration: _bubble(out, accent, tail: tail),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -769,11 +1264,20 @@ class _ChatPageState extends State<ChatPage> {
               padding: const EdgeInsets.only(top: 4),
               child: Text(note, style: const TextStyle(color: Tokens.text)),
             ),
-          if (!out)
-            TextButton(
-              onPressed: f.usePreset == null ? null : () => _usePreset(x, eq),
-              child: Text(eq ? 'Save to my presets' : 'Use these settings'),
-            ),
+          Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (!out)
+                TextButton(
+                  onPressed: f.usePreset == null
+                      ? null
+                      : () => _usePreset(x, eq),
+                  child: Text(eq ? 'Save to my presets' : 'Use these settings'),
+                ),
+              _meta(x),
+            ],
+          ),
         ],
       ),
     );
@@ -802,6 +1306,44 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 }
+
+String _two(int n) => n.toString().padLeft(2, '0');
+
+/// "14:05".
+String hourMinute(int ms) {
+  if (ms <= 0) return '';
+  final t = DateTime.fromMillisecondsSinceEpoch(ms);
+  return '${_two(t.hour)}:${_two(t.minute)}';
+}
+
+const _weekdays = [
+  'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', //
+  'Saturday', 'Sunday',
+];
+const _months = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+/// The day chip over a thread: "Today", "Yesterday", "Monday" this week,
+/// "15 Dec" this year, "15 Dec 2025" before.
+String chatDay(int ms) {
+  final t = DateTime.fromMillisecondsSinceEpoch(ms);
+  final now = DateTime.now();
+  final days = DateTime(
+    now.year,
+    now.month,
+    now.day,
+  ).difference(DateTime(t.year, t.month, t.day)).inDays;
+  if (days <= 0) return 'Today';
+  if (days == 1) return 'Yesterday';
+  if (days < 7) return _weekdays[t.weekday - 1];
+  final dm = '${t.day} ${_months[t.month - 1]}';
+  return t.year == now.year ? dm : '$dm ${t.year}';
+}
+
+/// "Today 14:05", "Yesterday 09:12", "15 Dec 14:05".
+String _fullTime(int ms) => ms <= 0 ? '' : '${chatDay(ms)} ${hourMinute(ms)}';
 
 /// A friend's round initial, coloured from their name.
 class FriendAvatar extends StatelessWidget {

@@ -1527,16 +1527,60 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
 .tg-av{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--card3);font-weight:600}
 .tg-av.jarvis{background:var(--accent);color:#000}
 .tg-pane{border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;min-height:60vh;max-height:calc(100vh - 190px)}
-.tg-top{display:flex;align-items:center;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tg-top{display:flex;align-items:center;gap:10px;padding-bottom:10px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .tg-name{font-size:17px;font-weight:600}
-.tg-thread{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:12px 2px}
-.tg-msg{max-width:72%;align-self:flex-start;display:flex;flex-direction:column;gap:3px}
-.tg-msg.out{align-self:flex-end;align-items:flex-end}
-.tg-text{background:var(--card2);border-radius:14px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
-.tg-msg.out .tg-text{background:color-mix(in srgb,var(--accent) 22%,var(--card2))}
+.tg-banner{margin-top:10px;padding:8px 12px;border-radius:10px;font-size:13px;background:color-mix(in srgb,var(--warn,#FF9F0A) 14%,var(--card));color:var(--ink)}
+.tg-wrap{position:relative;flex:1;min-height:0;display:flex}
+.tg-thread{flex:1;overflow:auto;display:flex;flex-direction:column;gap:2px;padding:10px 6px}
+.tg-day,.tg-unread{display:flex;justify-content:center;padding:10px 0 6px;position:sticky;top:0;z-index:1}
+.tg-unread{position:static}
+.tg-day span{font-size:11.5px;font-weight:600;color:var(--mute);background:var(--card2);padding:3px 10px;border-radius:8px;box-shadow:0 1px 2px rgba(0,0,0,.18)}
+.tg-unread span{font-size:11.5px;font-weight:600;color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--card));padding:3px 12px;border-radius:8px;width:100%;text-align:center}
+.tg-earlier{display:flex;justify-content:center;padding:4px 0 8px}
+.tg-msg{max-width:72%;align-self:flex-start;display:flex;align-items:center;gap:6px}
+.tg-msg.first{margin-top:6px}
+.tg-msg.out{align-self:flex-end;flex-direction:row-reverse}
+.tg-text{position:relative;background:var(--card2);border-radius:16px;padding:6px 10px 6px 12px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.38;box-shadow:0 1px 1px rgba(0,0,0,.14)}
+.tg-msg.out .tg-text{background:color-mix(in srgb,var(--accent) 26%,var(--card2))}
+.tg-msg.first:not(.out) .tg-text{border-top-left-radius:5px}
+.tg-msg.out.first .tg-text{border-top-right-radius:5px}
+.tg-msg.bad .tg-text{outline:1px solid color-mix(in srgb,var(--bad) 55%,transparent)}
 .tg-text a{color:var(--blue);text-decoration:underline}
-.tg-card{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--card)}
-.tg-compose{display:flex;gap:8px;align-items:flex-end;padding-top:10px;border-top:1px solid var(--line)}
-.tg-compose textarea{flex:1;resize:none;min-height:40px}
+.tg-meta{float:right;display:inline-flex;align-items:center;gap:3px;margin:6px 0 -3px 10px;font-size:11px;color:var(--mute);white-space:nowrap;user-select:none;font-variant-numeric:tabular-nums}
+.tg-tick{display:inline-flex;align-items:center}
+.tg-tick svg{width:13px;height:13px}
+.tg-checks{display:inline-flex}
+.tg-checks svg+svg{margin-left:-8px}
+.tg-tick.delivered{color:var(--blue)}
+.tg-tick.refused,.tg-tick.needs_update,.tg-tick.failed{color:var(--warn,#FF9F0A)}
+.tg-last .tg-tick{vertical-align:-2px;margin-right:3px}
+.tg-why{flex:none;background:none;border:0;padding:2px;color:var(--warn,#FF9F0A);cursor:pointer;display:grid;place-items:center}
+.tg-why svg{width:18px;height:18px}
+.tg-card{min-width:260px;white-space:normal}
+.tg-card-row{display:flex;align-items:center;gap:10px}
+.tg-card-ic{flex:none;width:36px;height:36px;border-radius:8px;display:grid;place-items:center;background:color-mix(in srgb,var(--ink) 8%,transparent)}
+.tg-card-ic svg{width:18px;height:18px}
+.tg-note{padding-top:6px;white-space:pre-wrap}
+.tg-msg.new{animation:tgIn .22s cubic-bezier(.2,.8,.2,1)}
+@keyframes tgIn{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
+.tg-msg.out.new{transform-origin:bottom right}
+.tg-jump{position:absolute;right:12px;bottom:10px;width:36px;height:36px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);display:grid;place-items:center;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);animation:tgPop .18s ease-out}
+.tg-jump[hidden]{display:none}
+.tg-jump svg{width:18px;height:18px}
+.tg-jump-n:empty{display:none}
+.tg-jump-n{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--accent-ink);font-size:11px;font-weight:700;display:grid;place-items:center}
+@keyframes tgPop{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}
+.tg-compose{display:flex;gap:8px;align-items:flex-end;padding-top:10px}
+.tg-field{flex:1;display:flex;align-items:flex-end;gap:4px;background:var(--card2);border:1px solid var(--line);border-radius:22px;padding:4px 6px 4px 4px}
+.tg-field:focus-within{border-color:color-mix(in srgb,var(--accent) 60%,var(--line))}
+.tg-field textarea{flex:1;resize:none;min-height:32px;max-height:160px;border:0;background:transparent;outline:none;padding:7px 6px;line-height:1.35;box-shadow:none}
+.tg-icbtn{flex:none;width:32px;height:32px;border-radius:50%;border:0;background:none;color:var(--mute);display:grid;place-items:center;cursor:pointer}
+.tg-icbtn:hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 8%,transparent)}
+.tg-icbtn[hidden]{display:none}
+.tg-icbtn svg{width:18px;height:18px}
+.tg-send{flex:none;width:42px;height:42px;border-radius:50%;border:0;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;cursor:pointer;transform:scale(0);opacity:0;transition:transform .16s cubic-bezier(.2,.8,.2,1),opacity .16s}
+.tg-send.on{transform:none;opacity:1}
+.tg-send svg{width:18px;height:18px}
+@media (prefers-reduced-motion:reduce){.tg-msg.new,.tg-jump{animation:none}.tg-send{transition:none}}
 .tg-empty{color:var(--mute);font-size:13px;padding:24px 4px;text-align:center}
 ''';

@@ -191,6 +191,18 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Messages between friends work better and look like a messenger**
+  (Android and Companion). Each message you send shows how far it got:
+  🕓 sending, ✓ waiting for them, ✓✓ delivered, ⚠ not delivered. Tap or
+  click a waiting or ⚠ message to see why and try again. Messages show the
+  time they were written, with day headers, an unread line, grouped
+  bubbles and a jump-to-latest button. "Earlier messages" loads older
+  ones. Sending no longer waits on the network. A full inbox now tells the
+  sender instead of dropping the message. On the Companion, song cards no
+  longer show up as presets, the chat no longer jumps while you read or
+  type, and you can write before your friend's device has said hello.
+  Log: docs/LOG_5.3_FIXES.md.
+
 - **Friends no longer claim the link library is missing at start-up**
   (Companion and Android): before the catalogue opened, Together and the
   Friends page said friends can't run here, and the Companion's page stayed

@@ -1652,8 +1652,87 @@ void main() {
       final (ap, bp) = await friends(bCaps: const [FriendCap.songCard]);
       final toB = ap.store.friends.single.identity;
       expect(await ap.rt.sendText(toB, 'later'), false);
-      expect(ap.rt.chats.thread(toB).single['state'], 'waiting');
+      // Their caps are known: it waits for their update, and says so (C1).
+      expect(ap.rt.chats.thread(toB).single['state'], 'needs_update');
       expect(bp.rt.chats.unread(), 0);
+      expect(
+        (ap.rt.toJson()['friends']! as List).single,
+        containsPair('messages', false),
+      );
+    });
+
+    test('5.3 fixes: states, writer time, paging, no-wait send', () async {
+      final (ap, bp) = await friends();
+      final toB = ap.store.friends.single.identity;
+      final toA = bp.store.friends.single.identity;
+      // Sent at a's time; b's clock is later: b shows a's time.
+      b.now += 60000;
+      await ap.rt.sendText(toB, 'one');
+      final got = bp.rt.chats.thread(toA).single;
+      expect(got['sent_at'], a.now);
+      expect(got['at'] as int, greaterThanOrEqualTo(got['sent_at'] as int));
+      // A writer clock ahead of ours is clamped to arrival.
+      a.now += 3600000;
+      b.now += 1000;
+      await ap.rt.sendText(toB, 'two');
+      final two = bp.rt.chats.thread(toA).last;
+      expect(two['sent_at'], two['at']);
+      // Paging.
+      final p1 = await friendAction(bp.rt, 'chat', {
+        'identity': toA,
+        'limit': 1,
+      });
+      expect(p1['more'], false); // below the floor of 20: all shown
+      expect((p1['thread']! as List).length, 2);
+      final page = bp.rt.chats.page(toA, limit: 1);
+      expect(page.more, true);
+      expect(page.items.single['text'], 'two');
+      // wait: false comes back at once, as sending, then goes.
+      b.now += 1000;
+      final r = await friendAction(ap.rt, 'chat/send', {
+        'identity': toB,
+        'text': 'three',
+        'wait': false,
+      });
+      expect(r['sent'], false);
+      // Shown at once; the in-memory link may already have carried it.
+      expect(((r['thread']! as List).last as Map)['text'], 'three');
+      expect(
+        ((r['thread']! as List).last as Map)['state'],
+        anyOf('sending', 'delivered'),
+      );
+      await ap.rt.tick(); // the background delivery is serialised before
+      expect(ap.rt.chats.thread(toB).last['state'], 'delivered');
+      expect(bp.rt.chats.thread(toA).last['text'], 'three');
+      // Refused for good: the reason in words.
+      bp.rt.setGrants(toA, const FriendGrants(cards: false));
+      a.now += 1000;
+      await ap.rt.sendText(toB, 'no');
+      final no = ap.rt.chats.thread(toB).last;
+      expect(no['state'], 'refused');
+      expect(no['reason'], contains("aren't taking"));
+      final rows =
+          (await friendAction(ap.rt, 'chats', const {}))['chats']! as List;
+      expect((rows.single as Map)['last_state'], 'refused');
+    });
+
+    test('a full inbox makes room from read items, else says too_many', () {
+      final store = b.add('x').store..inboxCap = 5;
+      const who = 'friend-id';
+      for (var i = 0; i < 5; i++) {
+        store.receive(who, FriendType.message, 'm$i', {'text': '$i'});
+      }
+      expect(
+        () => store.receive(who, FriendType.message, 'over', {'text': 'x'}),
+        throwsA(isA<FriendInboxFull>()),
+      );
+      final oldest = store.messages(friend: who).last;
+      store.markRead(oldest);
+      expect(store.receive(who, FriendType.message, 'over', {'text': 'x'}),
+          true);
+      expect(store.messages(friend: who).length, 5);
+      expect(store.messages(friend: who).any((m) => m.key == oldest.key),
+          false);
     });
 
     test('download links stay plain text; ordinary links can be tapped', () {

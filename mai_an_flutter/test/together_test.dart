@@ -25,6 +25,14 @@ void main() {
     final now = DateTime.now();
     final t = DateTime(now.year, now.month, now.day, 9, 5);
     expect(chatTime(t.millisecondsSinceEpoch), '09:05');
+    // Day chips and bubble times (5.3 fixes C6).
+    expect(chatDay(t.millisecondsSinceEpoch), 'Today');
+    final y = DateTime(now.year, now.month, now.day - 1, 23, 59);
+    expect(chatDay(y.millisecondsSinceEpoch), 'Yesterday');
+    final old = DateTime(now.year - 1, 12, 15, 8);
+    expect(chatDay(old.millisecondsSinceEpoch), '15 Dec ${now.year - 1}');
+    expect(hourMinute(t.millisecondsSinceEpoch), '09:05');
+    expect(hourMinute(0), '');
   });
 
   test('friend notices: kinds off and muted friends stay quiet', () {

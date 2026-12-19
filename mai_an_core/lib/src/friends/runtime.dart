@@ -432,7 +432,7 @@ class FriendsRuntime {
     if (m.id.isEmpty) throw const FriendProtocolError('malformed');
     final card = SongCard.fromJson(m.body);
     if (card == null) throw const FriendProtocolError('bad_card');
-    if (cards.receive(f, m.id, card)) {
+    if (_keep(() => cards.receive(f, m.id, card))) {
       _changed();
       try {
         onCard?.call(f.name, card);
@@ -453,7 +453,7 @@ class FriendsRuntime {
     if (m.id.isEmpty) throw const FriendProtocolError('malformed');
     final t = FriendText.fromJson(m.body);
     if (t == null) throw const FriendProtocolError('bad_message');
-    if (chats.receive(f, m.id, t)) {
+    if (_keep(() => chats.receive(f, m.id, t))) {
       _changed();
       try {
         onText?.call(f.identity, f.name, t);
@@ -462,10 +462,25 @@ class FriendsRuntime {
     return FriendMessage.ok();
   }
 
+  /// Keeps an incoming item; a full inbox is told to the sender (C2).
+  bool _keep(bool Function() take) {
+    try {
+      return take();
+    } on FriendInboxFull {
+      throw const FriendProtocolError('too_many');
+    }
+  }
+
   /// Sends [text] to [friend]. Returns whether it went now (otherwise it
-  /// waits in the outbox like a card).
-  Future<bool> sendText(String friend, String text) async {
+  /// waits in the outbox like a card). With [wait] false it only queues
+  /// it and returns false at once; delivery runs behind (C4).
+  Future<bool> sendText(String friend, String text, {bool wait = true}) async {
     final m = chats.queue(friend, text);
+    _changed();
+    if (!wait) {
+      unawaited(tick(deliverNow: true));
+      return false;
+    }
     await tick(deliverNow: true);
     _changed();
     return store
@@ -485,7 +500,7 @@ class FriendsRuntime {
     if (m.id.isEmpty) throw const FriendProtocolError('malformed');
     final p = SoundPreset.fromJson(m.body);
     if (p == null) throw const FriendProtocolError('bad_preset');
-    if (presets.receive(f, m.id, p)) {
+    if (_keep(() => presets.receive(f, m.id, p))) {
       _changed();
       try {
         onPreset?.call(f.name, p);
@@ -1046,8 +1061,14 @@ class FriendsRuntime {
               'presets':
                   f.isFriend &&
                   (f.caps.isEmpty || f.caps.contains(FriendCap.presets)),
-              // Only a build that listed it can take messages (5.3).
-              'messages': f.isFriend && f.caps.contains(FriendCap.message),
+              // Only a build that listed it can take messages (5.3); null
+              // while their caps aren't known yet: writing is fine, the
+              // first delivery asks (C1).
+              'messages': !f.isFriend
+                  ? false
+                  : f.caps.isEmpty
+                  ? null
+                  : f.caps.contains(FriendCap.message),
               'waiting': store
                   .messages(outgoing: true)
                   .where((m) => m.friend == f.identity && m.waiting)

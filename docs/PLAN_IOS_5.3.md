@@ -111,6 +111,9 @@ integration tests.
 
 ## 5. Change log
 
+Fixes made after this merge on Android and the Companion (round by round, from
+2026-12-19) are logged in `docs/LOG_5.3_FIXES.md`, with what iOS needs for each.
+
 Statuses: **open**, **decide** (needs your call; see section 6), **doing**, **merged** (resolved in the merge commit, analyzer and tests pass, not yet run on an iPhone), **built** (written here, Swift syntax-checked only; Raul compiles and tests on an iPhone), **done**, **dropped**.
 
 ### M: merge (`ios/5.3`)

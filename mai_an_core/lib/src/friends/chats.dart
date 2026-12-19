@@ -11,10 +11,14 @@ const kFriendTextMax = 2000;
 /// A typed message to a friend: plain text and nothing else. No
 /// attachments, no files, no sources (Together plan, section 2).
 class FriendText {
-  const FriendText(this.text);
+  const FriendText(this.text, {this.sentAt});
   final String text;
 
-  Map<String, Object?> toJson() => {'text': text};
+  /// When the writer sent it, by their clock, ms (5.3 fixes C3). Older
+  /// builds neither send nor keep it.
+  final int? sentAt;
+
+  Map<String, Object?> toJson() => {'text': text, 'sent_at': ?sentAt};
 
   /// Strict: unknown fields dropped, trimmed, capped. Null when empty.
   static FriendText? fromJson(Object? v) {
@@ -24,9 +28,39 @@ class FriendText {
     var s = t.trim();
     if (s.isEmpty) return null;
     if (s.length > kFriendTextMax) s = s.substring(0, kFriendTextMax);
-    return FriendText(s);
+    final at = v['sent_at'];
+    return FriendText(s, sentAt: at is int && at > 0 ? at : null);
   }
 }
+
+/// What became of an outgoing chat item, as the pages show it (C1):
+/// `sending` (not tried yet), `waiting` (tried, they weren't reached),
+/// `needs_update` (their Mai An can't take this kind yet), `refused`
+/// (they said no for good) or `delivered` (one of their devices has it).
+String chatState(FriendMessageRecord m, FriendRecord? to) {
+  if (m.delivered) return 'delivered';
+  if (m.refused != null) return 'refused';
+  final cap = FriendType.capFor(m.type);
+  if (to != null &&
+      cap != null &&
+      to.caps.isNotEmpty &&
+      !to.caps.contains(cap)) {
+    return 'needs_update';
+  }
+  return m.tries == 0 ? 'sending' : 'waiting';
+}
+
+/// A refusal reason in words, for the sheet behind a problem bubble.
+String chatRefusalText(String? reason) => switch (reason) {
+  'not_allowed' => "They aren't taking messages and songs from you.",
+  'too_many' => 'Their inbox is full.',
+  'not_friends' || 'unknown_peer' => "You aren't friends any more.",
+  'bad_card' || 'bad_preset' || 'bad_message' || 'malformed' =>
+    "Their Mai An couldn't read it.",
+  'too_large' => 'It was too long.',
+  null => '',
+  _ => 'They turned it down ($reason).',
+};
 
 /// The message types a chat shows, in one thread per friend.
 const kChatTypes = {FriendType.message, FriendType.songCard, FriendType.preset};
@@ -39,7 +73,8 @@ class FriendChats {
 
   Catalogue get _cat => store.cells.catalogue;
 
-  /// Keeps a text that came from [f]. Returns false for a repeat.
+  /// Keeps a text that came from [f]. Returns false for a repeat. Throws
+  /// [StateError] when the inbox is full of unread items (C2).
   bool receive(FriendRecord f, String id, FriendText t) =>
       store.receive(f.identity, FriendType.message, id, t.toJson());
 
@@ -50,7 +85,11 @@ class FriendChats {
     if (t == null) throw StateError('Type a message');
     final f = store.friend(friend);
     if (f == null || !f.isFriend) throw StateError('Not a friend');
-    return store.queue(f.identity, FriendType.message, t.toJson());
+    return store.queue(
+      f.identity,
+      FriendType.message,
+      FriendText(t.text, sentAt: store.nowMs).toJson(),
+    );
   }
 
   /// Unread incoming chat items, all friends or one.
@@ -61,28 +100,32 @@ class FriendChats {
 
   /// One item of a thread as the pages show it, or null when it isn't a
   /// chat item or doesn't parse.
-  Map<String, Object?>? item(FriendMessageRecord m) {
+  Map<String, Object?>? item(FriendMessageRecord m, [FriendRecord? to]) {
+    to ??= m.outgoing ? store.friend(m.friend) : null;
+    final state = m.outgoing ? chatState(m, to) : null;
     final base = <String, Object?>{
       'key': m.key,
       'type': m.type,
       'out': m.outgoing,
       'at': m.at,
       if (!m.outgoing) 'read': m.read,
-      if (m.outgoing)
-        'state': m.delivered
-            ? 'delivered'
-            : m.refused != null
-            ? 'refused'
-            : 'waiting',
+      'state': ?state,
+      if (m.deliveredAt != null) 'delivered_at': m.deliveredAt,
+      if (m.tries > 0) 'tries': m.tries,
+      if (m.refused != null) 'reason': chatRefusalText(m.refused),
     };
     switch (m.type) {
       case FriendType.message:
         final t = FriendText.fromJson(m.body);
         if (t == null) return null;
         final spans = chatSpans(t.text);
+        // The writer's time (C3), never later than it arrived here: their
+        // clock may be ahead.
+        final sent = t.sentAt;
         return {
           ...base,
           'text': t.text,
+          if (!m.outgoing && sent != null) 'sent_at': sent < m.at ? sent : m.at,
           // Only with a link in it: which parts may be opened, by the same
           // rule everywhere (download links stay plain text).
           if (spans.any((x) => x.url != null))
@@ -107,16 +150,29 @@ class FriendChats {
   }
 
   /// The thread with [friend], oldest first, the last [limit] items.
-  List<Map<String, Object?>> thread(String friend, {int limit = 300}) {
+  List<Map<String, Object?>> thread(String friend, {int limit = 300}) =>
+      page(friend, limit: limit).items;
+
+  /// The last [limit] items of the thread with [friend], oldest first, and
+  /// whether earlier ones exist (C5).
+  ({List<Map<String, Object?>> items, bool more}) page(
+    String friend, {
+    int limit = 300,
+  }) {
+    final to = store.friend(friend);
     final all = store.messages(friend: friend); // newest first
     final out = <Map<String, Object?>>[];
+    var more = false;
     for (final m in all) {
-      if (out.length >= limit) break;
       if (!kChatTypes.contains(m.type)) continue;
-      final i = item(m);
+      if (out.length >= limit) {
+        more = true;
+        break;
+      }
+      final i = item(m, to);
       if (i != null) out.add(i);
     }
-    return out.reversed.toList();
+    return (items: out.reversed.toList(), more: more);
   }
 
   /// One row per friend (pending ones too), newest activity first: the
@@ -139,6 +195,8 @@ class FriendChats {
         'at': last?.at ?? f.addedAt,
         'last': last == null ? null : preview(last),
         'last_out': last?.outgoing ?? false,
+        // How the last item fared when it was yours (C9).
+        if (last != null && last.outgoing) 'last_state': chatState(last, f),
         'last_type': last?.type,
         // A song card they sent that is surely in the library: the
         // notification can offer Play (T5).

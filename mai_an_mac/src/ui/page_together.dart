@@ -8,7 +8,7 @@
 /// core's chatSpans marks them (never download links), nothing is fetched
 /// to preview them, and a song not in this library only opens Search.
 const uiPageTogetherJs = r'''
-import {$, el, fill, badge, btn, post, get, notify, agoMs, hhmm, clock, go, icon} from '/js/core.js';
+import {$, el, fill, badge, btn, post, get, notify, agoMs, hhmm, clock, go, icon, copyText} from '/js/core.js';
 import {openSheet} from '/js/components.js';
 import {app} from '/js/state.js';
 import {openInbox, openShared, openTaste, openPresets, renderFriends, openAddFriend} from '/js/friends.js';
@@ -16,8 +16,7 @@ import {renderParty} from '/js/party.js';
 import {renderNetwork, NET_SUBS} from '/js/pages/devices.js';
 
 let rev = null, info = null, chats = [], loading = false, again = false;
-let open = '', thread = [], busy = false;
-let composer = null, sendBtn = null;
+let open = '', thread = [];
 
 /// Called with every state: fetches again when friends changed, or a
 /// different chat was opened (`#hub/<identity>`). `#hub/health`, `care`
@@ -41,7 +40,7 @@ export function renderTogether(s) {
   if (view === 'home') renderNetwork(s);
   const want = view === 'chats' && sub !== 'messages' ? sub : '';
   const r = (s.friends || {}).rev;
-  if (want !== open) { open = want; thread = []; load(r); return; }
+  if (want !== open) { open = want; thread = []; resetPane(); load(r); return; }
   if (r !== rev) load(r);
   else if (!info) draw();
 }
@@ -70,9 +69,12 @@ async function load(r) {
       const c = await post('/api/friends/chats', {});
       if (c._ok) chats = c.chats || [];
       if (open) {
-        const t = await post('/api/friends/chat', {identity: open});
-        thread = t._ok ? t.thread || [] : [];
+        const id = open;
+        const t = await post('/api/friends/chat', {identity: id, limit});
+        if (id === open && t._ok) { thread = t.thread || []; more = !!t.more; }
         const row = chats.find(x => x.identity === open);
+        // The unread line goes where the chat was left, once per opening.
+        if (row && known === null && !unreadFrom) unreadFrom = row.unread || 0;
         if (row && row.unread && document.body.dataset.page === 'hub' && !document.hidden) {
           post('/api/friends/chat/read', {identity: open});
           row.unread = 0;
@@ -172,7 +174,11 @@ function lastLine(c) {
   if (c.state === 'pendingOut') return 'Waiting for them to accept';
   if (c.state === 'pendingIn') return 'Wants to be friends';
   if (!c.last) return 'Say hello, or send a song';
-  return (c.last_out ? 'You: ' : '') + c.last;
+  if (!c.last_out) return c.last;
+  // Your last one shows how far it got, the same ticks as the bubbles (C9).
+  const t = TICK[c.last_state];
+  return [t ? el('span', {class: 'tg-tick ' + c.last_state, title: t[1]},
+    t[0] === 'checks' ? el('span', {class: 'tg-checks'}, icon('check'), icon('check')) : icon(t[0])) : null, c.last];
 }
 
 function chatRows() {
@@ -185,7 +191,7 @@ function chatRows() {
     el('div', {class: 'row', style: 'gap:6px'}, el('span', {class: 'grow ell', style: c.unread ? 'font-weight:600' : ''}, c.name),
       muted.has(c.identity) ? el('span', {class: 'tiny faint', title: 'Muted'}, 'muted') : null,
       el('span', {class: 'tiny faint'}, c.last ? hhmm(c.at) : '')),
-    el('div', {class: 'tiny mute ell'}, lastLine(c))),
+    el('div', {class: 'tiny mute ell tg-last'}, lastLine(c))),
   c.unread ? badge(String(c.unread), 'acc') : null));
 }
 
@@ -235,85 +241,252 @@ function drawTiles(s, view) {
 }
 
 // ── The open chat ──
+//
+// PLAN_5.3_FIXES C8: the pane is built once per open chat and its parts
+// are updated in place, so a new state never jumps the scroll or takes
+// the cursor out of the box. Bubbles carry their time and ticks inside,
+// in the way people know from phone messengers: a clock while it goes,
+// one tick when it waits for them, two when it reached them, and a
+// warning when it can't (click it for why, and to try again).
+
+let pane = null;          // {id, top, banner, list, jump, composer, sendBtn, songBtn}
+let limit = 300, more = false, earlier = false;
+let pending = [];         // optimistic bubbles: {key, text, at, failed}
+let localN = 0;
+let known = null;         // keys already shown, for the slide-in of new ones
+let unreadFrom = 0;       // how many unread when the chat was opened
+let threadSig = '';
+
+const GAP = 5 * 60e3;
+const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+const shown = m => m.out ? m.at : (m.sent_at || m.at);
+function chatDay(t) {
+  const d = new Date(t), now = new Date();
+  if (sameDay(t, now)) return 'Today';
+  if (sameDay(t, now.getTime() - 864e5)) return 'Yesterday';
+  if (now - d < 6 * 864e5) return d.toLocaleDateString([], {weekday: 'long'});
+  return d.toLocaleDateString([], d.getFullYear() === now.getFullYear() ? {day: 'numeric', month: 'short'} : {day: 'numeric', month: 'short', year: 'numeric'});
+}
+const hm = t => new Date(t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+const full = t => new Date(t).toLocaleString([], {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
+
+function resetPane() {
+  pane = null; limit = 300; more = false; earlier = false;
+  pending = []; known = null; unreadFrom = 0; threadSig = '';
+}
 
 function drawPane() {
   const f = open && friendOf(open);
   if (!f) {
+    pane = null;
     fill('tgPane', el('div', {class: 'tg-empty'}, open ? 'That friend isn\'t here anymore.' : 'Pick a chat. Messages are plain text, and songs go as their names: each of you plays your own copy.'));
     return;
   }
-  const muted = (((info.notify || {}).muted) || []).includes(f.identity);
+  if (!pane || pane.id !== f.identity || !pane.list.isConnected) buildPane(f);
+  drawTop(f);
   const canWrite = f.state === 'friend' && f.messages !== false;
-  const list = el('div', {class: 'tg-thread', id: 'tgThread'},
-    ...(thread.length ? thread.map(bubble) : [el('div', {class: 'tg-empty'}, 'No messages yet.')]));
-  if (!composer) {
-    composer = el('textarea', {rows: '2', maxlength: '2000', placeholder: 'Message', 'aria-label': 'Message'});
-    composer.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
-    sendBtn = btn('Send', () => send(), '', 'send');
-  }
-  composer.disabled = !canWrite;
-  composer.placeholder = canWrite ? 'Message ' + f.name : f.state === 'friend' ? f.name + '\'s Mai An can\'t take messages yet' : 'Once they accept, you can write';
-  fill('tgPane',
-    el('div', {class: 'tg-top'},
-      el('div', {class: 'grow'}, el('div', {class: 'tg-name'}, f.name),
-        el('div', {class: 'tiny mute'}, f.last_seen ? 'in touch ' + agoMs(f.last_seen) : 'not in touch yet')),
-      f.state === 'friend' && f.cards !== false ? btn('Send a song', () => pickSong(f), 'ghost', 'note') : null,
-      btn(muted ? 'Unmute' : 'Mute', () => act('notify/mute', {identity: f.identity, on: !muted}, () => notify(muted ? f.name + ' can notify you again' : 'No notifications from ' + f.name)), 'ghost'),
-      btn('What ' + f.name + ' can see', () => go('hub/friends'), 'ghost')),
-    list,
-    el('div', {class: 'tg-compose'}, composer, sendBtn),
-    el('div', {class: 'tiny faint', style: 'padding-top:4px'}, 'Plain text. Download links stay plain text and never open.'));
-  list.scrollTop = list.scrollHeight;
+  pane.banner.hidden = !(f.state === 'friend' && f.messages === false);
+  pane.banner.textContent = f.name + '\'s Mai An is older and can\'t take messages yet. They can update it from Settings.';
+  pane.composer.disabled = !canWrite;
+  pane.composer.placeholder = canWrite ? 'Message ' + f.name : f.state === 'friend' ? f.name + '\'s Mai An can\'t take messages yet' : 'Once they accept, you can write';
+  pane.songBtn.hidden = !(f.state === 'friend' && f.cards !== false);
+  syncSend();
+  drawThread();
 }
 
-function bubble(m) {
-  const at = el('div', {class: 'tiny faint'}, hhmm(m.at),
-    m.out && m.state === 'waiting' ? ' · goes when they\'re online' : '',
-    m.out && m.state === 'refused' ? ' · not accepted' : '');
+function buildPane(f) {
+  const composer = el('textarea', {rows: '1', maxlength: '2000', 'aria-label': 'Message'});
+  composer.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+  composer.addEventListener('input', () => { grow(composer); syncSend(); });
+  const sendBtn = el('button', {class: 'tg-send', type: 'button', title: 'Send (Enter)', 'aria-label': 'Send', onclick: () => send()}, icon('send'));
+  const songBtn = el('button', {class: 'tg-icbtn', type: 'button', title: 'Send a song', 'aria-label': 'Send a song', onclick: () => { const x = friendOf(open); if (x) pickSong(x); }}, icon('note'));
+  const list = el('div', {class: 'tg-thread', id: 'tgThread', role: 'log', 'aria-live': 'polite'});
+  const jump = el('button', {class: 'tg-jump', type: 'button', title: 'Latest messages', 'aria-label': 'Latest messages', hidden: true, onclick: () => toBottom(true)}, icon('down'), el('span', {class: 'tg-jump-n'}));
+  list.addEventListener('scroll', () => { if (nearBottom()) { jump.hidden = true; jump.lastChild.textContent = ''; } else jump.hidden = false; });
+  const top = el('div', {class: 'tg-top'});
+  const banner = el('div', {class: 'tg-banner', hidden: true});
+  pane = {id: f.identity, top, banner, list, jump, composer, sendBtn, songBtn};
+  fill('tgPane', top, banner,
+    el('div', {class: 'tg-wrap'}, list, jump),
+    el('div', {class: 'tg-compose'}, el('div', {class: 'tg-field'}, songBtn, composer), sendBtn),
+    el('div', {class: 'tiny faint', style: 'padding-top:4px'}, 'Plain text. Download links stay plain text and never open.'));
+  threadSig = '';
+  setTimeout(() => composer.focus(), 0);
+}
+
+function drawTop(f) {
+  const muted = (((info.notify || {}).muted) || []).includes(f.identity);
+  fill(pane.top,
+    el('span', {class: 'tg-av'}, (f.name || '?').slice(0, 1).toUpperCase()),
+    el('div', {class: 'grow'}, el('div', {class: 'tg-name'}, f.name),
+      el('div', {class: 'tiny mute'}, f.last_seen ? 'in touch ' + agoMs(f.last_seen) : 'not in touch yet')),
+    btn(muted ? 'Unmute' : 'Mute', () => act('notify/mute', {identity: f.identity, on: !muted}, () => notify(muted ? f.name + ' can notify you again' : 'No notifications from ' + f.name)), 'ghost'),
+    btn('What ' + f.name + ' can see', () => go('hub/friends'), 'ghost'));
+}
+
+function grow(t) { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 160) + 'px'; }
+function syncSend() { if (pane) pane.sendBtn.classList.toggle('on', !!pane.composer.value.trim() && !pane.composer.disabled); }
+function nearBottom() { const l = pane.list; return l.scrollHeight - l.scrollTop - l.clientHeight < 48; }
+function toBottom(smooth) {
+  const l = pane.list;
+  l.scrollTo({top: l.scrollHeight, behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto'});
+  pane.jump.hidden = true; pane.jump.lastChild.textContent = '';
+}
+
+/// The items, in order: day chips, the unread line, then each item with
+/// whether it starts or ends a run from the same side.
+function drawThread() {
+  const items = [...thread, ...pending.map(p => ({key: p.key, type: 'message', out: true, at: p.at, text: p.text, state: p.failed ? 'failed' : 'sending', local: true}))];
+  const sig = JSON.stringify(items) + more;
+  if (sig === threadSig) { earlier = false; return; }
+  threadSig = sig;
+  const l = pane.list;
+  const first = known === null;
+  const wasBottom = first || nearBottom();
+  const fromBottom = l.scrollHeight - l.scrollTop;
+  const prev = known || new Set();
+  known = new Set(items.map(m => m.key));
+  let fresh = 0;
+  const kids = [];
+  if (more) kids.push(el('div', {class: 'tg-earlier'}, btn('Earlier messages', () => { earlier = true; limit += 200; load((app.S && app.S.friends || {}).rev); }, 'ghost')));
+  if (!items.length) kids.push(el('div', {class: 'tg-empty'}, 'No messages yet. Say hello, or send a song.'));
+  const unreadAt = unreadFrom ? Math.max(0, thread.length - unreadFrom) : -1;
+  items.forEach((m, i) => {
+    const p = items[i - 1], n = items[i + 1];
+    if (!p || !sameDay(shown(p), shown(m))) kids.push(el('div', {class: 'tg-day'}, el('span', {}, chatDay(shown(m)))));
+    if (i === unreadAt && !m.out) kids.push(el('div', {class: 'tg-unread'}, el('span', {}, unreadFrom === 1 ? '1 unread message' : unreadFrom + ' unread messages')));
+    const run = (a, b) => a && b && a.out === b.out && sameDay(shown(a), shown(b)) && Math.abs(shown(b) - shown(a)) < GAP;
+    const isNew = !first && !prev.has(m.key) && !m.key.startsWith('local:');
+    if (isNew && !m.out) fresh++;
+    kids.push(bubble(m, !run(p, m), !run(m, n), isNew || (m.local && !prev.has(m.key))));
+  });
+  l.replaceChildren(...kids);
+  if (earlier) { earlier = false; l.scrollTop = l.scrollHeight - fromBottom; }
+  else if (wasBottom) toBottom(!first);
+  else if (fresh) {
+    pane.jump.hidden = false;
+    const c = pane.jump.lastChild;
+    c.textContent = String((+c.textContent || 0) + fresh);
+  }
+}
+
+const TICK = {sending: ['clock', 'Sending…'], waiting: ['check', 'Waiting for them to come online'], delivered: ['checks', 'Delivered'],
+  refused: ['alert', 'Not delivered'], needs_update: ['alert', 'Their Mai An needs an update'], failed: ['alert', 'Couldn\'t send']};
+const problem = s => s === 'refused' || s === 'needs_update' || s === 'failed';
+
+function meta(m) {
+  const t = TICK[m.state];
+  return el('span', {class: 'tg-meta', title: full(shown(m)) + (m.out && t ? ' · ' + t[1] : '')}, hm(shown(m)),
+    m.out && t ? el('span', {class: 'tg-tick ' + m.state}, t[0] === 'checks' ? el('span', {class: 'tg-checks'}, icon('check'), icon('check')) : icon(t[0])) : null);
+}
+
+function bubble(m, first, last, isNew) {
   let body;
   if (m.type === 'message') {
     body = el('div', {class: 'tg-text'}, ...(m.spans
       ? m.spans.map(x => x.url ? el('a', {href: x.url, target: '_blank', rel: 'noopener noreferrer nofollow'}, x.text) : x.text)
-      : [m.text]));
-  } else if (m.type === 'songCard') {
+      : [m.text]), meta(m));
+  } else if (m.type === 'song_card') {
     const s = m.song || {}, mt = m.match || {};
     const ref = mt.song ? 'song:' + mt.song : null;
     const tag = m.out ? null : !ref ? badge('Not in your library', 'dev') : mt.confidence === 'probable' ? badge('Probably', 'warn') : null;
     const q = [s.artist, s.title].filter(Boolean).join(' ');
-    body = el('div', {class: 'tg-card'},
-      el('div', {class: 'grow'}, el('div', {style: 'font-weight:600'}, s.title || 'A song', ' ', tag),
-        el('div', {class: 'tiny mute'}, [s.artist, s.album].filter(Boolean).join(' · ') + (m.start_ms ? ' · from ' + clock(m.start_ms) : '')),
-        m.note ? el('div', {class: 'small', style: 'padding-top:4px;white-space:pre-wrap'}, m.note) : null),
-      ref ? btn('Play', () => {
-        app.playPaths([ref], 0, '“' + (s.title || 'Song') + '”');
-        if (m.start_ms) setTimeout(() => post('/api/now/cmd', {op: 'seek', ms: m.start_ms}), 700);
-      }, m.out ? 'ghost' : '', 'play')
-        : m.out ? null : btn('Find this', () => app.searchOnline(q, 'qobuz'), 'ghost', 'search'));
+    body = el('div', {class: 'tg-text tg-card'},
+      el('div', {class: 'tg-card-row'},
+        el('span', {class: 'tg-card-ic'}, icon('note')),
+        el('div', {class: 'grow', style: 'min-width:0'}, el('div', {class: 'ell', style: 'font-weight:600'}, s.title || 'A song'),
+          el('div', {class: 'tiny mute ell'}, [s.artist, s.album].filter(Boolean).join(' · ') + (m.start_ms ? ' · from ' + clock(m.start_ms) : '')),
+          tag ? el('div', {style: 'padding-top:3px'}, tag) : null),
+        ref ? btn('Play', () => {
+          app.playPaths([ref], 0, '“' + (s.title || 'Song') + '”');
+          if (m.start_ms) setTimeout(() => post('/api/now/cmd', {op: 'seek', ms: m.start_ms}), 700);
+        }, m.out ? 'ghost' : '', 'play')
+          : m.out ? null : btn('Find this', () => app.searchOnline(q, 'qobuz'), 'ghost', 'search')),
+      m.note ? el('div', {class: 'tg-note'}, m.note) : null, meta(m));
   } else {
-    body = el('div', {class: 'tg-card'},
-      el('div', {class: 'grow'}, el('div', {style: 'font-weight:600'}, m.name || 'A preset', ' ', badge(m.kind === 'eq' ? 'EQ' : 'Punch', 'dev')),
-        m.note ? el('div', {class: 'small'}, m.note) : null),
-      m.out ? null : btn('Open', () => openPresets(), 'ghost'));
+    body = el('div', {class: 'tg-text tg-card'},
+      el('div', {class: 'tg-card-row'},
+        el('span', {class: 'tg-card-ic'}, icon('sliders')),
+        el('div', {class: 'grow'}, el('div', {style: 'font-weight:600'}, m.name || 'A preset', ' ', badge(m.kind === 'eq' ? 'EQ' : 'Punch', 'dev'))),
+        m.out ? null : btn('Open', () => openPresets(), 'ghost')),
+      m.note ? el('div', {class: 'tg-note'}, m.note) : null, meta(m));
   }
-  return el('div', {class: 'tg-msg' + (m.out ? ' out' : '')}, body, at);
+  const cls = 'tg-msg' + (m.out ? ' out' : '') + (first ? ' first' : '') + (last ? ' last' : '') + (isNew ? ' new' : '') + (m.out && problem(m.state) ? ' bad' : '');
+  const row = el('div', {class: cls}, body);
+  if (m.out && problem(m.state)) {
+    row.append(el('button', {class: 'tg-why', type: 'button', title: 'Why?', 'aria-label': 'Not delivered: why?', onclick: () => details(m)}, icon('alert')));
+  }
+  body.addEventListener('contextmenu', e => { e.preventDefault(); details(m); });
+  if (m.out && m.state !== 'delivered') body.addEventListener('click', e => { if (!e.target.closest('a,button')) details(m); });
+  return row;
+}
+
+/// What happened to one item, and what can be done: copy, try again, delete.
+function details(m) {
+  const f = friendOf(open) || {name: 'them'};
+  const lines = [];
+  if (m.out) {
+    const say = {
+      sending: 'Sending now.',
+      waiting: f.name + ' hasn\'t been reachable yet. Any device in your household keeps trying, and it goes as soon as they\'re online.' + (m.tries ? ' Tried ' + m.tries + (m.tries === 1 ? ' time.' : ' times.') : ''),
+      delivered: 'Delivered' + (m.delivered_at ? ' ' + full(m.delivered_at) : '') + '.',
+      refused: (m.reason || 'They turned it down.') + ' It won\'t be tried again.',
+      needs_update: f.name + '\'s Mai An is older and can\'t take this yet. It goes once they update.',
+      failed: 'It didn\'t leave this Mac. Your text is back in the box: try again.',
+    }[m.state] || '';
+    lines.push(el('p', {}, say));
+    lines.push(el('div', {class: 'tiny mute'}, 'Written ' + full(m.at)));
+  } else {
+    lines.push(el('div', {class: 'tiny mute'}, 'Sent ' + full(shown(m)) + (m.sent_at && m.sent_at !== m.at ? ' · arrived ' + full(m.at) : '')));
+  }
+  const t = TICK[m.state];
+  const sheet = openSheet({
+    title: m.out ? (t ? t[1] : 'Your message') : 'From ' + f.name,
+    body: el('div', {}, ...lines),
+    width: '440px',
+    actions: [
+      m.type === 'message' ? btn('Copy', () => { copyText(m.text || ''); sheet.close(); }, 'ghost', 'copy') : null,
+      m.out && (m.state === 'waiting' || m.state === 'needs_update') && !m.local ? btn('Try again now', async () => {
+        sheet.close();
+        const r = await post('/api/friends/chat/retry', {identity: open});
+        if (r._ok) notify('Trying ' + f.name + ' now');
+      }, '', 'refresh') : null,
+      m.local ? null : btn('Delete', async () => {
+        sheet.close();
+        const r = await post('/api/friends/chat/delete', {identity: open, key: m.key});
+        if (r._ok) { thread = thread.filter(x => x.key !== m.key); drawThread(); }
+      }, 'ghost danger', 'trash'),
+      btn('Close', () => sheet.close(), 'ghost'),
+    ],
+  });
 }
 
 async function send() {
-  const text = composer.value.trim();
-  if (!text || busy || !open) return;
-  busy = true;
-  sendBtn.disabled = true;
+  if (!pane || !open) return;
+  const text = pane.composer.value.trim();
+  if (!text || pane.composer.disabled) return;
+  const id = open;
+  const p = {key: 'local:' + (++localN), text, at: Date.now()};
+  unreadFrom = 0;
+  pending.push(p);
+  pane.composer.value = '';
+  grow(pane.composer);
+  syncSend();
+  drawThread();
+  pane.composer.focus();
   try {
-    const r = await post('/api/friends/chat/send', {identity: open, text});
-    if (r._ok) {
-      composer.value = '';
-      thread = r.thread || thread;
-      info = r;
-      if (!r.sent) notify('It goes when they\'re online');
-      draw();
-      composer.focus();
-    }
-  } finally { busy = false; sendBtn.disabled = false; }
+    const r = await post('/api/friends/chat/send', {identity: id, text, wait: false, limit});
+    pending = pending.filter(x => x !== p);
+    if (!r._ok) throw new Error();
+    if (open === id) { thread = r.thread || thread; more = !!r.more; }
+    info = r;
+    draw();
+  } catch (_) {
+    pending = pending.filter(x => x !== p);
+    if (open === id && pane && !pane.composer.value) { pane.composer.value = text; grow(pane.composer); syncSend(); }
+    if (open === id) drawThread();
+    notify('Couldn\'t send: your message is back in the box');
+  }
 }
 
 /// A song from this library, sent to [f] as a card (its name, never the file).
