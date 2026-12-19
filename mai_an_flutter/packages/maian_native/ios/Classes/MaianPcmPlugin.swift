@@ -10,6 +10,7 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
   private var watchingLink = false
   private var lastPath: [String: AnyHashable]?
   private var decodeChannel: FlutterMethodChannel?
+  private let haptics = HapticsPlayer()
   let bonjour = BonjourBrowser()
 
   public static func register(with registrar: FlutterPluginRegistrar) {
@@ -27,6 +28,8 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
     let link = FlutterMethodChannel(name: "mai_an/link_watch", binaryMessenger: registrar.messenger())
     plugin.linkChannel = link
     registrar.addMethodCallDelegate(plugin, channel: link)
+    let haptics = FlutterMethodChannel(name: "mai_an/haptics", binaryMessenger: registrar.messenger())
+    registrar.addMethodCallDelegate(plugin, channel: haptics)
     plugin.network.pathUpdateHandler = { [weak plugin] path in
       DispatchQueue.main.async { plugin?.publishPath(path) }
     }
@@ -232,6 +235,15 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
       } catch {
         result(FlutterError(code: "KEYCHAIN", message: "Saved pairing is unavailable", details: nil))
       }
+      return
+    case "play":
+      guard let args = call.arguments as? [String: Any],
+            let steps = args["steps"] as? [[Any]] else {
+        result(false)
+        return
+      }
+      let strength = (args["strength"] as? NSNumber)?.doubleValue ?? 1.0
+      result(haptics.play(rawSteps: steps, strength: strength))
       return
     case "activeNetworkMetered":
       let path = network.currentPath

@@ -161,6 +161,9 @@ research_mode = "hybrid"
       contains('Soulseek accounts stay on the device that connects.'),
     );
     expect(manifest, contains('general.default_quality'));
+    expect(manifest, contains('haptics.haptic_feedback_enabled'));
+    expect(manifest, contains('haptics.strength'));
+    expect(manifest, contains('haptics.swipe_queue_pattern'));
     for (final key in [
       'permissions.android',
       'soulseek.password',
@@ -183,6 +186,13 @@ research_mode = "hybrid"
     expect(manifest, isNot(contains('slsk_user')));
     expect(manifest, isNot(contains('soulseek-secret-password')));
     expect(manifest, isNot(contains('Android')));
+    final hapticSet = await iphone.applySet({
+      'key': 'haptics.swipe_queue_pattern',
+      'value': 'heartbeat',
+      'baseRev': iphone.rev,
+    });
+    expect(hapticSet['key'], 'haptics.swipe_queue_pattern');
+    expect(config.config.haptics.choiceFor('swipe_queue'), 'heartbeat');
     await expectLater(
       iphone.applySet({
         'key': 'soulseek.on_device',

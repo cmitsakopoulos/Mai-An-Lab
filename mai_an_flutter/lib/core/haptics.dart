@@ -3,9 +3,10 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// One feel: Android haptic primitives played in order. On phones without
-/// primitives the native side approximates it with a short waveform, and
-/// without that either it falls back to [legacy] (Flutter's stock taps).
+/// One feel: native haptic primitives played in order (Android
+/// `VibrationEffect.Composition` or iOS Core Haptics `CHHapticEngine`). On
+/// phones without primitives the native side approximates it, and without
+/// that either it falls back to [legacy] (Flutter's stock taps).
 class HapticPattern {
   const HapticPattern(this.id, this.label, this.blurb, this.steps, this.legacy);
 
@@ -167,7 +168,8 @@ class HapticsConfig {
 
 /// `app.trigger_haptic(action)`: the action's own pattern.
 class Haptics {
-  Haptics(this.config) {
+  Haptics(this.config, {@visibleForTesting bool? useNative})
+    : _useNative = useNative {
     current = this;
   }
 
@@ -178,8 +180,13 @@ class Haptics {
 
   static const _channel = MethodChannel('mai_an/haptics');
 
+  final bool? _useNative;
+
   /// Cleared after the native side says it can't play patterns.
   bool _native = true;
+
+  bool get _platformSupportsNative =>
+      _useNative ?? (!kIsWeb && (Platform.isAndroid || Platform.isIOS));
 
   Future<void> trigger(String action) async {
     final p = config.patternFor(action);
@@ -190,7 +197,7 @@ class Haptics {
   /// on/off switch: Settings samples call this.
   Future<void> play(HapticPattern p, {double? strength}) async {
     final s = strength ?? config.strength;
-    if (_native && !kIsWeb && Platform.isAndroid) {
+    if (_native && _platformSupportsNative) {
       try {
         final ok = await _channel.invokeMethod<bool>('play', {
           'steps': [

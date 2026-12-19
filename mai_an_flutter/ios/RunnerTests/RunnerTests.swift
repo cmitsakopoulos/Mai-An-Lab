@@ -1540,3 +1540,69 @@ final class DirectGrantTests: XCTestCase {
     print("DirectGrantTests replies \(replies.sorted { $0.key < $1.key }) executions=\(executions())")
   }
 }
+
+final class CoreHapticsTests: XCTestCase {
+  func testParseStepsClampsStrengthScaleDelayAndCount() {
+    let raw: [[Any]] = [
+      ["click", 1.5, -10],
+      ["thud", 0.5, 2500],
+      ["malformed"],
+    ]
+    let steps = HapticsPlayer.parseSteps(raw, strength: 0.01)
+    XCTAssertEqual(steps.count, 2)
+    XCTAssertEqual(steps[0].primitive, "click")
+    XCTAssertEqual(steps[0].scale, 0.075, accuracy: 0.001)
+    XCTAssertEqual(steps[0].delayMs, 0)
+    XCTAssertEqual(steps[1].primitive, "thud")
+    XCTAssertEqual(steps[1].scale, 0.025, accuracy: 0.001)
+    XCTAssertEqual(steps[1].delayMs, 1000)
+  }
+
+  func testBuildPatternComponentsMapsAllPrimitivesAndDelays() {
+    let success = HapticsPlayer.parseSteps([
+      ["slow_rise", 0.6, 0],
+      ["click", 1.0, 30],
+    ], strength: 1.0)
+    let (events, curves) = HapticsPlayer.buildPatternComponents(steps: success)
+    XCTAssertEqual(events.count, 2)
+    XCTAssertEqual(curves.count, 2, "slow_rise adds intensity and sharpness ramps")
+    XCTAssertEqual(events[0].relativeTime, 0, accuracy: 0.001)
+    XCTAssertEqual(events[1].relativeTime, 0.140, accuracy: 0.001, "click follows slow_rise + 30ms")
+
+    let allPrimitives = HapticsPlayer.parseSteps([
+      ["low_tick", 1.0, 0],
+      ["tick", 1.0, 10],
+      ["click", 1.0, 10],
+      ["thud", 1.0, 10],
+      ["quick_rise", 1.0, 10],
+      ["quick_fall", 1.0, 10],
+      ["spin", 1.0, 10],
+    ], strength: 0.8)
+    let (allEvents, allCurves) = HapticsPlayer.buildPatternComponents(steps: allPrimitives)
+    // 4 transients + 2 continuous + 3 spin transients = 9 events
+    XCTAssertEqual(allEvents.count, 9)
+    // quick_rise (2) + quick_fall (2) = 4 parameter curves
+    XCTAssertEqual(allCurves.count, 4)
+  }
+
+  func testPluginHandlesPlayMethodOnHapticsChannel() {
+    let plugin = MaianPcmPlugin()
+    let validReply = expectation(description: "valid play")
+    plugin.handle(FlutterMethodCall(methodName: "play", arguments: [
+      "steps": [["click", 0.7, 0], ["click", 1.0, 70]],
+      "strength": 0.9,
+    ])) { value in
+      XCTAssertEqual(value as? Bool, true)
+      validReply.fulfill()
+    }
+    let emptyReply = expectation(description: "empty play")
+    plugin.handle(FlutterMethodCall(methodName: "play", arguments: [
+      "steps": [],
+      "strength": 1.0,
+    ])) { value in
+      XCTAssertEqual(value as? Bool, false)
+      emptyReply.fulfill()
+    }
+    wait(for: [validReply, emptyReply], timeout: 2)
+  }
+}

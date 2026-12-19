@@ -490,47 +490,45 @@ class RemoteSettingsService {
           },
         ],
       },
-      // iPhone: no pattern player yet (PLAN_IOS_5.3 I1); the phone keeps its own switch.
-      if (!isIPhone)
-        {
-          'id': 'haptics',
-          'title': 'Haptic Feedback',
-          'subtitle': 'Tactile feedback on the phone',
-          'fields': [
-            {
-              'key': 'haptics.haptic_feedback_enabled',
-              'type': 'bool',
-              'label': 'Enable haptic feedback',
-              'help': 'Vibration for gestures and actions. Android only.',
-              'value': c.haptics.enabled,
+      {
+        'id': 'haptics',
+        'title': 'Haptic Feedback',
+        'subtitle': 'Tactile feedback on the phone',
+        'fields': [
+          {
+            'key': 'haptics.haptic_feedback_enabled',
+            'type': 'bool',
+            'label': 'Enable haptic feedback',
+            'help': 'Tactile feedback for gestures and actions.',
+            'value': c.haptics.enabled,
+          },
+          {
+            'key': 'haptics.strength',
+            'type': 'slider',
+            'label': 'Strength',
+            'help': 'Scales every pattern.',
+            'value': c.haptics.strength,
+            'constraints': {
+              'min': HapticsConfig.minStrength,
+              'max': 1.0,
+              'step': 0.1,
             },
+          },
+          for (final (k, label, about, def) in HapticsConfig.actions)
             {
-              'key': 'haptics.strength',
-              'type': 'slider',
-              'label': 'Strength',
-              'help': 'Scales every pattern.',
-              'value': c.haptics.strength,
-              'constraints': {
-                'min': HapticsConfig.minStrength,
-                'max': 1.0,
-                'step': 0.1,
-              },
+              'key': 'haptics.${k}_pattern',
+              'type': 'enum',
+              'label': label,
+              'help': '$about. None turns this one off.',
+              'default': def,
+              'value': c.haptics.choiceFor(k),
+              'options': [
+                for (final (v, t, _) in HapticsGroup.options)
+                  {'value': v, 'label': t},
+              ],
             },
-            for (final (k, label, about, def) in HapticsConfig.actions)
-              {
-                'key': 'haptics.${k}_pattern',
-                'type': 'enum',
-                'label': label,
-                'help': '$about. None turns this one off.',
-                'default': def,
-                'value': c.haptics.choiceFor(k),
-                'options': [
-                  for (final (v, t, _) in HapticsGroup.options)
-                    {'value': v, 'label': t},
-                ],
-              },
-          ],
-        },
+        ],
+      },
       {
         'id': 'accounts',
         'title': 'Accounts & Sources',
