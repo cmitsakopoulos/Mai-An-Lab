@@ -1098,7 +1098,9 @@ void main() {
             ),
           );
           Future<void> tap(Finder target) async {
-            await tester.ensureVisible(target);
+            final el = target.evaluate().first;
+            await Scrollable.ensureVisible(el, alignment: 0.5);
+            await tester.pumpAndSettle();
             await tester.tap(target);
             await tester.pumpAndSettle();
           }

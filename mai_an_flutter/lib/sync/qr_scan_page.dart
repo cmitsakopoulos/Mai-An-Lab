@@ -4,6 +4,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../ui/page_header.dart';
 import '../ui/tokens.dart';
 import 'p2p_link.dart';
 
@@ -182,30 +183,40 @@ class _QrScanPageState extends State<QrScanPage> {
           );
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: Text(widget.title),
-      ),
-      body: Column(
-        children: [
-          Expanded(child: Center(child: body)),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
-            child: Text(
-              _hint ??
-                  'On the computer, open Mai An Companion and choose "Pair with '
-                      'QR code". This works from anywhere: the phone and the '
-                      "computer don't need the same Wi-Fi.",
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: _hint != null ? Colors.amberAccent : Colors.white70,
-                fontSize: 13.5,
-                height: 1.35,
-              ),
+      body: PageHeader(
+        title: widget.title,
+        // The camera wants the room; nothing here scrolls.
+        largeTitle: false,
+        leading: HeaderBackButton(
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        child: Builder(
+          builder: (context) => Padding(
+            padding: EdgeInsets.only(top: HeaderInsets.topOf(context)),
+            child: Column(
+              children: [
+                Expanded(child: Center(child: body)),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
+                  child: Text(
+                    _hint ??
+                        'On the computer, open Mai An Companion and choose "Pair with '
+                            'QR code". This works from anywhere: the phone and the '
+                            "computer don't need the same Wi-Fi.",
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: _hint != null
+                          ? Colors.amberAccent
+                          : Colors.white70,
+                      fontSize: 13.5,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }

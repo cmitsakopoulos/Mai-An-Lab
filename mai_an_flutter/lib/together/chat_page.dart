@@ -13,6 +13,7 @@ import '../library/library_dialogs.dart' show confirmDelete;
 import '../settings/friend_playlists_ui.dart' show showSharedPlaylists;
 import '../sync/friends_phone.dart';
 import '../ui/frost.dart';
+import '../ui/page_header.dart';
 import '../ui/tokens.dart';
 import 'friend_sheets.dart';
 
@@ -498,41 +499,19 @@ class _ChatPageState extends State<ChatPage> {
     final lines = _loaded ? _lines() : const <_Line>[];
     return Scaffold(
       backgroundColor: Tokens.bg,
-      appBar: AppBar(
-        backgroundColor: Tokens.bg,
-        surfaceTintColor: Colors.transparent,
-        titleSpacing: 0,
-        title: Row(
-          children: [
-            FriendAvatar(name: widget.name, size: 34),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  Text(
-                    friendSeen(friend),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Tokens.dim, fontSize: 12),
-                  ),
-                ],
-              ),
-            ),
-          ],
+      body: PageHeader(
+        title: widget.name,
+        titleLeading: FriendAvatar(name: widget.name, size: 34),
+        caption: friendSeen(friend),
+        captionBelow: true,
+        // A conversation starts at the bottom: no large title.
+        largeTitle: false,
+        leading: HeaderBackButton(
+          onPressed: () => Navigator.of(context).maybePop(),
         ),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.insights_rounded),
+          HeaderAction(
+            icon: Icons.insights_rounded,
             tooltip: 'Songs you both have',
             onPressed: () => showFriendOverlap(
               context,
@@ -543,7 +522,12 @@ class _ChatPageState extends State<ChatPage> {
           ),
           PopupMenuButton<String>(
             tooltip: 'More',
-            icon: const Icon(Icons.more_vert_rounded),
+            style: HeaderAction.style,
+            icon: Icon(
+              Icons.more_vert_rounded,
+              size: HeaderAction.iconSize,
+              color: context.tones.dim,
+            ),
             onSelected: (v) {
               if (v == 'see') widget.onFriendSettings?.call();
               if (v == 'mute') unawaited(_mute(!_muted));
@@ -573,60 +557,65 @@ class _ChatPageState extends State<ChatPage> {
             ],
           ),
         ],
-      ),
-      body: Column(
-        children: [
-          if (friend != null && friend['state'] == 'friend' && tooOld)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              color: Tokens.surface,
-              child: Text(
-                "${widget.name}'s Mai An is older: messages wait until they "
-                'update. Songs still go.',
-                style: const TextStyle(color: Tokens.dim, fontSize: 12),
-              ),
-            ),
-          ?_live(accent),
-          if (_shared.isNotEmpty) _sharedStrip(accent),
-          Expanded(
-            child: !_loaded
-                ? const Center(child: CircularProgressIndicator())
-                : lines.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(32),
-                      child: Text(
-                        'Say hello, or send ${widget.name} a song.\n'
-                        'Only words and song names travel: never music '
-                        'or files.',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Tokens.dim),
-                      ),
+        child: Builder(
+          builder: (context) => Padding(
+            padding: EdgeInsets.only(top: HeaderInsets.topOf(context)),
+            child: Column(
+              children: [
+                if (friend != null && friend['state'] == 'friend' && tooOld)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    color: Tokens.surface,
+                    child: Text(
+                      "${widget.name}'s Mai An is older: messages wait until they "
+                      'update. Songs still go.',
+                      style: const TextStyle(color: Tokens.dim, fontSize: 12),
                     ),
-                  )
-                : Stack(
-                    children: [
-                      ListView.builder(
-                        controller: _scroll,
-                        reverse: true,
-                        keyboardDismissBehavior:
-                            ScrollViewKeyboardDismissBehavior.onDrag,
-                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-                        itemCount: lines.length,
-                        itemBuilder: (context, i) =>
-                            _line(lines[lines.length - 1 - i], accent),
-                      ),
-                      Positioned(
-                        right: 12,
-                        bottom: 10,
-                        child: _jumpButton(accent),
-                      ),
-                    ],
                   ),
+                ?_live(accent),
+                if (_shared.isNotEmpty) _sharedStrip(accent),
+                Expanded(
+                  child: !_loaded
+                      ? const Center(child: CircularProgressIndicator())
+                      : lines.isEmpty
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(32),
+                            child: Text(
+                              'Say hello, or send ${widget.name} a song.\n'
+                              'Only words and song names travel: never music '
+                              'or files.',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Tokens.dim),
+                            ),
+                          ),
+                        )
+                      : Stack(
+                          children: [
+                            ListView.builder(
+                              controller: _scroll,
+                              reverse: true,
+                              keyboardDismissBehavior:
+                                  ScrollViewKeyboardDismissBehavior.onDrag,
+                              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                              itemCount: lines.length,
+                              itemBuilder: (context, i) =>
+                                  _line(lines[lines.length - 1 - i], accent),
+                            ),
+                            Positioned(
+                              right: 12,
+                              bottom: 10,
+                              child: _jumpButton(accent),
+                            ),
+                          ],
+                        ),
+                ),
+                _composer(accent, enabled: friend?['state'] == 'friend'),
+              ],
+            ),
           ),
-          _composer(accent, enabled: friend?['state'] == 'friend'),
-        ],
+        ),
       ),
     );
   }

@@ -599,47 +599,57 @@ class _SearchScreenState extends State<SearchScreen> {
                           top: topChromeHeight + 4,
                           left: hPad,
                           right: hPad,
-                          child: IgnorePointer(
-                            ignoring: overlayBanners.isEmpty,
-                            child: SizeReporter(
-                              onSize: (s) {
-                                if (!mounted) return;
-                                _overlayHeight.value = overlayBanners.isEmpty
-                                    ? 0
-                                    : s.height + 4;
-                              },
-                              child: AnimatedSwitcher(
-                                duration: noMotion
-                                    ? Duration.zero
-                                    : Tokens.motionFast,
-                                switchInCurve: Curves.easeOutCubic,
-                                switchOutCurve: Curves.easeInCubic,
-                                transitionBuilder: (child, anim) =>
-                                    AnimatedBuilder(
-                                      animation: anim,
-                                      builder: (_, c) => Transform.translate(
-                                        offset: Offset(
-                                          0,
-                                          -6.0 * (1.0 - anim.value),
+                          // Follows the header up as its large title
+                          // collapses.
+                          child: ValueListenableBuilder<double>(
+                            valueListenable: HeaderInsets.collapseOf(context),
+                            builder: (context, up, child) =>
+                                Transform.translate(
+                                  offset: Offset(0, -up),
+                                  child: child,
+                                ),
+                            child: IgnorePointer(
+                              ignoring: overlayBanners.isEmpty,
+                              child: SizeReporter(
+                                onSize: (s) {
+                                  if (!mounted) return;
+                                  _overlayHeight.value = overlayBanners.isEmpty
+                                      ? 0
+                                      : s.height + 4;
+                                },
+                                child: AnimatedSwitcher(
+                                  duration: noMotion
+                                      ? Duration.zero
+                                      : Tokens.motionFast,
+                                  switchInCurve: Curves.easeOutCubic,
+                                  switchOutCurve: Curves.easeInCubic,
+                                  transitionBuilder: (child, anim) =>
+                                      AnimatedBuilder(
+                                        animation: anim,
+                                        builder: (_, c) => Transform.translate(
+                                          offset: Offset(
+                                            0,
+                                            -6.0 * (1.0 - anim.value),
+                                          ),
+                                          child: FadeTransition(
+                                            opacity: anim,
+                                            child: c,
+                                          ),
                                         ),
-                                        child: FadeTransition(
-                                          opacity: anim,
-                                          child: c,
-                                        ),
+                                        child: child,
                                       ),
-                                      child: child,
-                                    ),
-                                child: overlayBanners.isNotEmpty
-                                    ? Column(
-                                        key: ValueKey(
-                                          'overlay-${overlayBanners.length}',
+                                  child: overlayBanners.isNotEmpty
+                                      ? Column(
+                                          key: ValueKey(
+                                            'overlay-${overlayBanners.length}',
+                                          ),
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: overlayBanners,
+                                        )
+                                      : const SizedBox.shrink(
+                                          key: ValueKey('overlay-empty'),
                                         ),
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: overlayBanners,
-                                      )
-                                    : const SizedBox.shrink(
-                                        key: ValueKey('overlay-empty'),
-                                      ),
+                                ),
                               ),
                             ),
                           ),

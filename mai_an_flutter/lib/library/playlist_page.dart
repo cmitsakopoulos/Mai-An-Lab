@@ -10,6 +10,7 @@ import '../player/ui/mini_player.dart';
 import '../settings/friend_playlists_ui.dart' show canShare;
 import '../sync/friends_phone.dart';
 import '../ui/frost.dart';
+import '../ui/page_header.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart' show playlistColor;
@@ -248,25 +249,23 @@ class _PlaylistPageState extends State<PlaylistPage> {
       },
       child: Scaffold(
         backgroundColor: Tokens.bg,
-        appBar: AppBar(
-          backgroundColor: Tokens.bg,
-          surfaceTintColor: Colors.transparent,
+        // Loading takes a few milliseconds: nothing beats a flashing spinner.
+        body: PageHeader(
+          title: _selecting
+              ? '${_selected.length} selected'
+              : (p?.displayName ?? ''),
           leading: _selecting
-              ? IconButton(
-                  icon: const Icon(Icons.close_rounded),
+              ? HeaderAction(
+                  icon: Icons.close_rounded,
                   tooltip: 'Done',
                   onPressed: () => setState(() {
                     _selecting = false;
                     _selected.clear();
                   }),
                 )
-              : null,
-          title: Text(
-            _selecting
-                ? '${_selected.length} selected'
-                : (p?.displayName ?? ''),
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-          ),
+              : HeaderBackButton(
+                  onPressed: () => Navigator.of(context).maybePop(),
+                ),
           actions: [
             if (_selecting)
               TextButton(
@@ -283,23 +282,22 @@ class _PlaylistPageState extends State<PlaylistPage> {
               )
             else if (p != null) ...[
               if (_editable && _tracks.length > 1)
-                IconButton(
-                  icon: const Icon(Icons.checklist_rounded),
+                HeaderAction(
+                  icon: Icons.checklist_rounded,
                   tooltip: 'Select songs',
                   onPressed: () => setState(() => _selecting = true),
                 ),
-              IconButton(
-                icon: const Icon(Icons.more_horiz_rounded),
+              HeaderAction(
+                icon: Icons.more_horiz_rounded,
                 tooltip: 'Playlist actions',
                 onPressed: () => _menu(p),
               ),
             ],
           ],
+          child: !_loaded || p == null
+              ? const SizedBox.expand()
+              : Builder(builder: (context) => _body(context, p, accent)),
         ),
-        // Loading takes a few milliseconds: nothing beats a flashing spinner.
-        body: !_loaded || p == null
-            ? const SizedBox.expand()
-            : _body(p, accent),
         bottomNavigationBar: _selecting
             ? _SelectionBar(
                 count: _selected.length,
@@ -335,7 +333,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
     );
   }
 
-  Widget _body(PlaylistRow p, Color accent) {
+  Widget _body(BuildContext context, PlaylistRow p, Color accent) {
+    final top = HeaderInsets.topOf(context);
     final header = _Header(
       playlist: p,
       rule: _rule,
@@ -348,6 +347,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     );
     if (_tracks.isEmpty && _missing.isEmpty && _grey.isEmpty) {
       return ListView(
+        padding: EdgeInsets.only(top: top),
         children: [
           header,
           _EmptyPlaylist(
@@ -367,7 +367,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
               ? player?.nowPlaying?.path
               : null;
           return ReorderableListView.builder(
-            padding: const EdgeInsets.only(bottom: 24),
+            padding: EdgeInsets.only(top: top, bottom: 24),
             header: header,
             footer: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../library/library_controller.dart';
 import '../search/search_cards.dart';
+import '../ui/page_header.dart';
 import 'iphone_soulseek_transfer.dart';
 import 'soulseek_models.dart';
 import 'soulseek_results.dart';
@@ -91,79 +92,92 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Soulseek on this iPhone')),
-    body: SafeArea(
-      child: ListenableBuilder(
-        listenable: widget.session.listenable,
-        builder: (context, _) {
-          final online =
-              route != null && widget.session.connectedRoute == route;
-          final tracks = online
-              ? results.tracks
-              : const <Map<String, Object?>>[];
-          return ListView.builder(
-            padding: const EdgeInsets.all(16),
-            itemCount: tracks.length + 1,
-            itemBuilder: (context, index) {
-              if (index == 0) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (online) ...[
-                      TextField(
-                        controller: query,
-                        decoration: const InputDecoration(
-                          labelText: 'Search public Soulseek',
+    body: PageHeader(
+      title: 'Soulseek on this iPhone',
+      leading: HeaderBackButton(
+        onPressed: () => Navigator.of(context).maybePop(),
+      ),
+      child: Builder(
+        builder: (context) => SafeArea(
+          top: false,
+          child: ListenableBuilder(
+            listenable: widget.session.listenable,
+            builder: (context, _) {
+              final online =
+                  route != null && widget.session.connectedRoute == route;
+              final tracks = online
+                  ? results.tracks
+                  : const <Map<String, Object?>>[];
+              return ListView.builder(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  HeaderInsets.topOf(context) + 8,
+                  16,
+                  16,
+                ),
+                itemCount: tracks.length + 1,
+                itemBuilder: (context, index) {
+                  if (index == 0) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (online) ...[
+                          TextField(
+                            controller: query,
+                            decoration: const InputDecoration(
+                              labelText: 'Search public Soulseek',
+                            ),
+                            textInputAction: TextInputAction.search,
+                            onSubmitted: (_) => search(),
+                          ),
+                          TextButton.icon(
+                            onPressed: search,
+                            icon: const Icon(Icons.search),
+                            label: const Text('Search'),
+                          ),
+                          if (status.isNotEmpty) Text(status),
+                        ] else
+                          Text(
+                            widget.session.note ??
+                                'The session ended. Go back to start a session.',
+                          ),
+                        if (online && widget.session.communityAvailable)
+                          SoulseekChatSection(session: widget.session),
+                        IPhoneSoulseekTransfers(
+                          session: widget.session,
+                          library: widget.library,
+                          play: widget.play,
                         ),
-                        textInputAction: TextInputAction.search,
-                        onSubmitted: (_) => search(),
-                      ),
-                      TextButton.icon(
-                        onPressed: search,
-                        icon: const Icon(Icons.search),
-                        label: const Text('Search'),
-                      ),
-                      if (status.isNotEmpty) Text(status),
-                    ] else
-                      Text(
-                        widget.session.note ??
-                            'The session ended. Go back to start a session.',
-                      ),
-                    if (online && widget.session.communityAvailable)
-                      SoulseekChatSection(session: widget.session),
-                    IPhoneSoulseekTransfers(
-                      session: widget.session,
-                      library: widget.library,
-                      play: widget.play,
-                    ),
-                  ],
-                );
-              }
-              final item = tracks[index - 1];
-              return SearchResultRow(
-                item: item,
-                depth: 0,
-                selectionMode: false,
-                selected: false,
-                expanded: false,
-                loadingChildren: false,
-                loadingMore: false,
-                playing: false,
-                previewState: 'idle',
-                onTap: () => download(item),
-                onDownload: () => download(item),
-                onLongPress: () => widget.session.communityAvailable
-                    ? showSoulseekUserSheet(
-                        context,
-                        widget.session,
-                        item['username'] as String,
-                      )
-                    : null,
-                onLoadMore: () {},
+                      ],
+                    );
+                  }
+                  final item = tracks[index - 1];
+                  return SearchResultRow(
+                    item: item,
+                    depth: 0,
+                    selectionMode: false,
+                    selected: false,
+                    expanded: false,
+                    loadingChildren: false,
+                    loadingMore: false,
+                    playing: false,
+                    previewState: 'idle',
+                    onTap: () => download(item),
+                    onDownload: () => download(item),
+                    onLongPress: () => widget.session.communityAvailable
+                        ? showSoulseekUserSheet(
+                            context,
+                            widget.session,
+                            item['username'] as String,
+                          )
+                        : null,
+                    onLoadMore: () {},
+                  );
+                },
               );
             },
-          );
-        },
+          ),
+        ),
       ),
     ),
   );

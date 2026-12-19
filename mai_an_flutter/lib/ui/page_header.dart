@@ -1,53 +1,113 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+
+import '../core/haptics.dart';
 import 'size_reporter.dart';
 import 'tokens.dart';
 
 /// The top inset occupied by the enclosing [PageHeader] (status bar + title
-/// row + any `bottom` rows). Scrollables under a header pad their top by
+/// row + large title + any `bottom` rows), measured with the large title
+/// fully shown. Scrollables under a header pad their top by
 /// [HeaderInsets.topOf] so content starts below the chrome but can still
-/// scroll behind it.
+/// scroll behind it. While the large title collapses the header gets
+/// shorter by exactly the distance scrolled, so content and chrome move
+/// together; [HeaderInsets.collapseOf] tells how far it has collapsed, for
+/// overlays pinned under the header.
 class HeaderInsets extends InheritedWidget {
-  const HeaderInsets({super.key, required this.top, required super.child});
+  const HeaderInsets({
+    super.key,
+    required this.top,
+    this.collapse,
+    required super.child,
+  });
 
   final double top;
+
+  /// How many pixels the large title has collapsed by (0 when it is fully
+  /// shown or the header has none).
+  final ValueListenable<double>? collapse;
 
   static double topOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<HeaderInsets>()?.top ??
       MediaQuery.paddingOf(context).top;
 
+  static const ValueListenable<double> _none = _Zero();
+
+  static ValueListenable<double> collapseOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<HeaderInsets>()?.collapse ??
+      _none;
+
   @override
-  bool updateShouldNotify(HeaderInsets old) => old.top != top;
+  bool updateShouldNotify(HeaderInsets old) =>
+      old.top != top || old.collapse != collapse;
 }
 
-/// The one top bar used by every primary tab (Jarvis, Search, Library).
+class _Zero implements ValueListenable<double> {
+  const _Zero();
+  @override
+  double get value => 0;
+  @override
+  void addListener(VoidCallback listener) {}
+  @override
+  void removeListener(VoidCallback listener) {}
+}
+
+/// The one top bar used by every page (Hub, Search, Library, Settings and
+/// pushed pages).
 ///
-/// Always floats over [child] behind [Tokens.headerScrim]: a fixed-height
-/// title row (title, optional inline [caption], trailing [actions]) and
-/// optional stacked [bottom] rows (search bar, view pills, banners). The
-/// header measures itself and publishes its height through [HeaderInsets],
-/// so screens never hard-code chrome heights.
+/// Always floats over [child] behind [Tokens.headerScrim]. It has a
+/// fixed-height row (leading, title, trailing [actions]), then, on a tall
+/// enough screen, a large title on its own row (5.3 hub polish L1), then
+/// optional stacked [bottom] rows (search bar, view pills, banners). The large
+/// title collapses as the page scrolls, and the small title fades in in the
+/// top row. Tapping either title scrolls the page back to the top. The header
+/// measures itself and publishes its height through [HeaderInsets], so
+/// screens never hard-code chrome heights.
 class PageHeader extends StatefulWidget {
   const PageHeader({
     super.key,
     required this.title,
     this.leading,
+    this.titleLeading,
     this.caption,
     this.captionBelow = false,
     this.actions = const [],
     this.bottom = const [],
+    this.largeTitle = true,
+    this.onTitleTap,
     required this.child,
   });
 
-  /// Height of the title row (excluding status bar and [bottom]).
+  /// Height of the top row (excluding status bar, large title and [bottom]).
   static const titleRowHeight = 52.0;
+
+  /// Large title type size, and the screen height below which (a phone in
+  /// landscape, a short window) the large title is never shown.
+  static const largeTitleSize = 34.0;
+  static const largeTitleMinScreen = 600.0;
+
+  /// Text scale is capped here so the bar keeps its shape at large font
+  /// settings (the large title is big already).
+  static const maxTextScale = 1.3;
+
+  /// The large title's row, for tests.
+  @visibleForTesting
+  static const largeTitleKey = ValueKey('page-header-large-title');
 
   final String title;
 
-  /// Before the title; a [HeaderBackButton] on pushed pages.
+  /// Before the title in the top row; a [HeaderBackButton] on pushed pages.
   final Widget? leading;
 
-  /// Short secondary text shown on the title's baseline (e.g. a count).
+  /// Right before the title text (an avatar in a chat).
+  final Widget? titleLeading;
+
+  /// Short secondary text: on the title's baseline in the compact title, or
+  /// under the large title.
   final String? caption;
   final bool captionBelow;
 
@@ -59,6 +119,13 @@ class PageHeader extends StatefulWidget {
   /// glass surfaces share a single blur pass.
   final List<Widget> bottom;
 
+  /// Show the large, collapsing title. Pages whose list starts at the
+  /// bottom (chats) turn it off.
+  final bool largeTitle;
+
+  /// Replaces the default tap on the title (scroll the page to the top).
+  final VoidCallback? onTitleTap;
+
   /// The page content. Read [HeaderInsets.topOf] for its top padding.
   final Widget child;
 
@@ -66,80 +133,299 @@ class PageHeader extends StatefulWidget {
   State<PageHeader> createState() => _PageHeaderState();
 }
 
-class _PageHeaderState extends State<PageHeader> {
-  double? _measured;
+class _PageHeaderState extends State<PageHeader>
+    with SingleTickerProviderStateMixin {
+  /// Header height with the large title fully shown.
+  double? _expanded;
+
+  /// Pixels the large title is collapsed by in the last build, so a
+  /// measured height can be turned back into [_expanded].
+  double _builtCollapse = 0;
+
+  final _collapse = ValueNotifier<double>(0);
+
+  /// The vertical scroll position seen last, for tap-to-top.
+  ScrollPosition? _position;
+
+  /// Plays when the page comes back on screen (a tab switch, a route popped
+  /// back to): the title fades and slides in.
+  late final AnimationController _entrance = AnimationController(
+    vsync: this,
+    duration: Tokens.motionSlow,
+    value: 1,
+  );
+  bool? _tickerOn;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final on = TickerMode.valuesOf(context).enabled;
+    final was = _tickerOn;
+    _tickerOn = on;
+    if (was == false && on && !MediaQuery.disableAnimationsOf(context)) {
+      unawaited(_entrance.forward(from: 0));
+    }
+  }
+
+  @override
+  void dispose() {
+    _entrance.dispose();
+    _collapse.dispose();
+    super.dispose();
+  }
+
+  bool _showsLarge(BuildContext context) =>
+      widget.largeTitle &&
+      MediaQuery.sizeOf(context).height >= PageHeader.largeTitleMinScreen;
+
+  double _scale(BuildContext context) => MediaQuery.textScalerOf(context)
+      .clamp(maxScaleFactor: PageHeader.maxTextScale)
+      .scale(1)
+      .clamp(1.0, PageHeader.maxTextScale);
+
+  /// Height of the large title row at full size.
+  double _largeHeight(BuildContext context) {
+    if (!_showsLarge(context)) return 0;
+    final s = _scale(context);
+    return (46 + (widget.caption != null ? 18 : 0)) * s;
+  }
 
   void _onSize(Size size) {
-    if (size.height != _measured) setState(() => _measured = size.height);
+    final expanded = size.height + _builtCollapse;
+    if (_expanded == null || (expanded - _expanded!).abs() > 0.5) {
+      setState(() => _expanded = expanded);
+    }
+  }
+
+  bool _onScroll(ScrollNotification n) {
+    final m = n.metrics;
+    if (m.axis != Axis.vertical || m.axisDirection != AxisDirection.down) {
+      return false;
+    }
+    final ctx = n.context;
+    if (ctx != null) _position = Scrollable.maybeOf(ctx)?.position;
+    _setCollapse(m.pixels - m.minScrollExtent);
+    return false;
+  }
+
+  bool _onMetrics(ScrollMetricsNotification n) {
+    final m = n.metrics;
+    if (m.axis != Axis.vertical || m.axisDirection != AxisDirection.down) {
+      return false;
+    }
+    _position = Scrollable.maybeOf(n.context)?.position;
+    _setCollapse(m.pixels - m.minScrollExtent);
+    return false;
+  }
+
+  void _setCollapse(double scrolled) {
+    final large = _largeHeight(context);
+    final c = large == 0 ? 0.0 : scrolled.clamp(0.0, large);
+    if (c == _collapse.value) return;
+    // Sub-pixel steps mid-way aren't worth a frame; the ends always land.
+    if ((c - _collapse.value).abs() < 0.25 && c != 0 && c != large) return;
+    _collapse.value = c;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      // Reported during layout (a list correcting its offset).
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+    } else {
+      setState(() {});
+    }
+  }
+
+  void _titleTap() {
+    if (widget.onTitleTap case final tap?) {
+      tap();
+      return;
+    }
+    final p = _position;
+    if (p == null || !p.hasPixels || p.pixels <= p.minScrollExtent) return;
+    unawaited(Haptics.current?.trigger('select'));
+    final noMotion = MediaQuery.disableAnimationsOf(context);
+    if (noMotion) {
+      p.jumpTo(p.minScrollExtent);
+    } else {
+      // Far down a long list, jump most of the way first so the ride up
+      // stays short.
+      final far = p.viewportDimension * 3;
+      if (p.pixels - p.minScrollExtent > far) {
+        p.jumpTo(p.minScrollExtent + far);
+      }
+      unawaited(
+        p.animateTo(
+          p.minScrollExtent,
+          duration: Tokens.motionSlow,
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final hPad = Tokens.pagePad(context);
     final safeTop = MediaQuery.paddingOf(context).top;
+    final large = _largeHeight(context);
+    final collapse = math.min(_collapse.value, large);
+    final t = large == 0 ? 1.0 : collapse / large;
+    _builtCollapse = collapse;
     final top =
-        _measured ?? safeTop + PageHeader.titleRowHeight + kPageHeaderGap;
+        _expanded ??
+        safeTop + PageHeader.titleRowHeight + large + kPageHeaderGap;
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        HeaderInsets(top: top, child: widget.child),
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          child: SizeReporter(
-            onSize: _onSize,
-            child: DecoratedBox(
-              decoration: BoxDecoration(gradient: context.tones.headerScrim),
-              child: Padding(
-                padding: EdgeInsets.only(top: safeTop),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(
-                      height: PageHeader.titleRowHeight,
-                      child: Padding(
-                        // 44px targets with 22px icons: an 11px inner inset,
-                        // so the last icon's edge lines up with the gutter.
-                        padding: EdgeInsets.fromLTRB(
-                          widget.leading == null ? hPad : hPad - 11,
-                          0,
-                          hPad - 11,
-                          0,
-                        ),
-                        child: Row(
-                          children: [
-                            ?widget.leading,
-                            Expanded(
-                              child: _Title(
-                                title: widget.title,
-                                caption: widget.caption,
-                                below: widget.captionBelow,
-                              ),
-                            ),
-                            ...widget.actions,
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (widget.bottom.isNotEmpty)
-                      BackdropGroup(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: widget.bottom,
-                        ),
-                      ),
-                    const SizedBox(height: kPageHeaderGap),
-                  ],
+    // The small title: always shown without a large title, fading in over
+    // the last stretch of the collapse with one.
+    final smallOpacity = large == 0
+        ? 1.0
+        : Curves.easeOut.transform(((t - 0.6) / 0.4).clamp(0.0, 1.0));
+    final largeOpacity = (1 - t * 1.3).clamp(0.0, 1.0);
+
+    Widget entrance(Widget child) => AnimatedBuilder(
+      animation: _entrance,
+      builder: (context, c) {
+        final v = Tokens.curveIn.transform(_entrance.value);
+        return Opacity(
+          opacity: v,
+          child: Transform.translate(offset: Offset(12 * (1 - v), 0), child: c),
+        );
+      },
+      child: child,
+    );
+
+    final small = smallOpacity <= 0
+        ? const SizedBox.shrink()
+        : ExcludeSemantics(
+            excluding: smallOpacity < 0.5,
+            child: Opacity(
+              opacity: smallOpacity,
+              child: IgnorePointer(
+                ignoring: smallOpacity < 0.5,
+                child: _Tappable(
+                  onTap: _titleTap,
+                  child: _Title(
+                    title: widget.title,
+                    titleLeading: widget.titleLeading,
+                    caption: widget.caption,
+                    below: widget.captionBelow,
+                    compact: large > 0,
+                  ),
                 ),
               ),
             ),
-          ),
+          );
+
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: _onMetrics,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onScroll,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            HeaderInsets(
+              top: top,
+              collapse: large == 0 ? null : _collapse,
+              child: widget.child,
+            ),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: SizeReporter(
+                onSize: _onSize,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: context.tones.headerScrim,
+                  ),
+                  child: MediaQuery.withClampedTextScaling(
+                    maxScaleFactor: PageHeader.maxTextScale,
+                    child: Padding(
+                      padding: EdgeInsets.only(top: safeTop),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SizedBox(
+                            height: PageHeader.titleRowHeight,
+                            child: Padding(
+                              // 44px targets with 22px icons: an 11px inner
+                              // inset, so the last icon's edge lines up with
+                              // the gutter.
+                              padding: EdgeInsets.fromLTRB(
+                                widget.leading == null ? hPad : hPad - 11,
+                                0,
+                                hPad - 11,
+                                0,
+                              ),
+                              child: Row(
+                                children: [
+                                  ?widget.leading,
+                                  Expanded(child: entrance(small)),
+                                  ...widget.actions,
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (large > 0)
+                            ClipRect(
+                              key: PageHeader.largeTitleKey,
+                              child: SizedBox(
+                                height: large - collapse,
+                                child: largeOpacity <= 0
+                                    ? const SizedBox.shrink()
+                                    : OverflowBox(
+                                        alignment: Alignment.bottomLeft,
+                                        minHeight: large,
+                                        maxHeight: large,
+                                        child: ExcludeSemantics(
+                                          excluding: t >= 0.5,
+                                          child: Opacity(
+                                            opacity: largeOpacity,
+                                            child: Padding(
+                                              padding: EdgeInsets.fromLTRB(
+                                                hPad,
+                                                0,
+                                                hPad,
+                                                4,
+                                              ),
+                                              child: entrance(
+                                                _Tappable(
+                                                  onTap: _titleTap,
+                                                  child: _LargeTitle(
+                                                    title: widget.title,
+                                                    titleLeading:
+                                                        widget.titleLeading,
+                                                    caption: widget.caption,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                              ),
+                            ),
+                          if (widget.bottom.isNotEmpty)
+                            BackdropGroup(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: widget.bottom,
+                              ),
+                            ),
+                          const SizedBox(height: kPageHeaderGap),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
@@ -147,23 +433,135 @@ class _PageHeaderState extends State<PageHeader> {
 /// Space under the last header row before the scrim fades out.
 const kPageHeaderGap = 4.0;
 
-class _Title extends StatelessWidget {
-  const _Title({required this.title, this.caption, required this.below});
-  final bool below;
+/// A title that scrolls the page to the top when tapped.
+class _Tappable extends StatelessWidget {
+  const _Tappable({required this.onTap, required this.child});
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    header: true,
+    onTapHint: 'Scroll to top',
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: child,
+    ),
+  );
+}
+
+/// Swaps title text with a short cross-fade (a playlist's name becoming
+/// "3 selected", a sub-page's title).
+class _SwapText extends StatelessWidget {
+  const _SwapText(this.text, {required this.style, this.alignment});
+  final String text;
+  final TextStyle style;
+  final AlignmentGeometry? alignment;
+
+  @override
+  Widget build(BuildContext context) {
+    final noMotion = MediaQuery.disableAnimationsOf(context);
+    return AnimatedSwitcher(
+      duration: noMotion ? Duration.zero : Tokens.motionFast,
+      switchInCurve: Tokens.curveIn,
+      switchOutCurve: Tokens.curveOut,
+      layoutBuilder: (current, previous) => Stack(
+        alignment: alignment ?? AlignmentDirectional.centerStart,
+        children: [...previous, ?current],
+      ),
+      child: Text(
+        text,
+        key: ValueKey(text),
+        maxLines: 1,
+        softWrap: false,
+        style: style,
+      ),
+    );
+  }
+}
+
+/// The large title: as big as [PageHeader.largeTitleSize], shrinking to fit
+/// a long title on one line instead of cutting it off; the caption under it.
+class _LargeTitle extends StatelessWidget {
+  const _LargeTitle({required this.title, this.titleLeading, this.caption});
   final String title;
+  final Widget? titleLeading;
   final String? caption;
 
   @override
   Widget build(BuildContext context) {
-    final heading = Text(
-      title,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: context.tones.text,
-        fontSize: 24,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.4,
+    final heading = FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.bottomLeft,
+      child: _SwapText(
+        title,
+        alignment: AlignmentDirectional.bottomStart,
+        style: TextStyle(
+          color: context.tones.text,
+          fontSize: PageHeader.largeTitleSize,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.9,
+          height: 1.15,
+        ),
+      ),
+    );
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.end,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            if (titleLeading case final l?) ...[l, const SizedBox(width: 10)],
+            Expanded(child: heading),
+          ],
+        ),
+        if (caption case final c?)
+          Text(
+            c,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: context.tones.dim,
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _Title extends StatelessWidget {
+  const _Title({
+    required this.title,
+    this.titleLeading,
+    this.caption,
+    required this.below,
+    required this.compact,
+  });
+  final bool below;
+  final String title;
+  final Widget? titleLeading;
+  final String? caption;
+
+  /// The collapsed form of a large title: a little smaller.
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final heading = FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: _SwapText(
+        title,
+        style: TextStyle(
+          color: context.tones.text,
+          fontSize: compact ? 20 : 24,
+          fontWeight: compact ? FontWeight.w700 : FontWeight.w800,
+          letterSpacing: compact ? -0.2 : -0.4,
+        ),
       ),
     );
     final detail = caption == null
@@ -178,27 +576,39 @@ class _Title extends StatelessWidget {
               fontWeight: FontWeight.w500,
             ),
           );
+    final Widget text;
     if (below && detail != null) {
-      return FittedBox(
+      text = FittedBox(
         fit: BoxFit.scaleDown,
         alignment: Alignment.centerLeft,
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [heading, detail],
         ),
       );
-    }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.baseline,
-      textBaseline: TextBaseline.alphabetic,
-      children: [
-        Flexible(flex: 3, child: heading),
-        if (detail != null) ...[
-          const SizedBox(width: 8),
-          Flexible(flex: 2, child: detail),
+    } else {
+      text = Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Flexible(flex: 3, child: heading),
+          if (detail != null) ...[
+            const SizedBox(width: 8),
+            Flexible(flex: 2, child: detail),
+          ],
         ],
-      ],
-    );
+      );
+    }
+    if (titleLeading case final l?) {
+      return Row(
+        children: [
+          l,
+          const SizedBox(width: 10),
+          Expanded(child: text),
+        ],
+      );
+    }
+    return text;
   }
 }
 

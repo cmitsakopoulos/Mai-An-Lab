@@ -51,8 +51,11 @@ class SoulseekChatSection extends StatelessWidget {
                     icon: Icons.chat_bubble_outline_rounded,
                     label: 'Messages',
                     badge: unread,
-                    onTap: () =>
-                        _push(context, session, SoulseekMessagesPage(session: session)),
+                    onTap: () => _push(
+                      context,
+                      session,
+                      SoulseekMessagesPage(session: session),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -61,8 +64,11 @@ class SoulseekChatSection extends StatelessWidget {
                     icon: Icons.forum_outlined,
                     label: 'Rooms',
                     badge: chat.roomUnread,
-                    onTap: () =>
-                        _push(context, session, SoulseekRoomsPage(session: session)),
+                    onTap: () => _push(
+                      context,
+                      session,
+                      SoulseekRoomsPage(session: session),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -71,8 +77,11 @@ class SoulseekChatSection extends StatelessWidget {
                     icon: Icons.bookmark_border_rounded,
                     label: 'Wishlist',
                     badge: chat.newHitCount,
-                    onTap: () =>
-                        _push(context, session, SoulseekWishlistPage(session: session)),
+                    onTap: () => _push(
+                      context,
+                      session,
+                      SoulseekWishlistPage(session: session),
+                    ),
                   ),
                 ),
                 if (onOpenDownloads != null) ...[
@@ -218,7 +227,6 @@ class _SheetIconTile extends StatelessWidget {
   }
 }
 
-
 class _Badge extends StatelessWidget {
   const _Badge(this.count);
   final int count;
@@ -300,6 +308,8 @@ class _Page extends StatelessWidget {
               title: title,
               caption: caption,
               leading: HeaderBackButton(onPressed: () => nav.maybePop()),
+              // A conversation starts at the bottom: no large title.
+              largeTitle: composer == null,
               actions: actions,
               child: child,
             ),

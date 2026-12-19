@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../settings/settings_kit.dart';
+import '../ui/page_header.dart';
 import '../ui/tokens.dart';
 
 import '../search/search_cards.dart';
@@ -258,280 +259,301 @@ class _CompanionLabPageState extends State<CompanionLabPage> {
       ),
     );
     return Scaffold(
-      appBar: AppBar(title: const Text('Soulseek via Companion')),
-      body: SafeArea(
-        top: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: ListView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
-              children: [
-                SettingsSection(
-                  header: 'Mac connection',
+      body: PageHeader(
+        title: 'Soulseek via Companion',
+        leading: HeaderBackButton(
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        child: Builder(
+          builder: (context) => SafeArea(
+            top: false,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: ListView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: EdgeInsets.fromLTRB(
+                    18,
+                    HeaderInsets.topOf(context) + 12,
+                    18,
+                    24,
+                  ),
                   children: [
-                    SettingsCustomTile(
-                      child: Row(
-                        children: [
-                          ExcludeSemantics(
-                            child: Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: accent.withValues(alpha: 0.13),
-                                borderRadius: BorderRadius.circular(14),
+                    SettingsSection(
+                      header: 'Mac connection',
+                      children: [
+                        SettingsCustomTile(
+                          child: Row(
+                            children: [
+                              ExcludeSemantics(
+                                child: Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: accent.withValues(alpha: 0.13),
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Icon(
+                                    Icons.desktop_mac_rounded,
+                                    color: accent,
+                                    size: 28,
+                                  ),
+                                ),
                               ),
-                              child: Icon(
-                                Icons.desktop_mac_rounded,
-                                color: accent,
-                                size: 28,
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      const String.fromEnvironment(
+                                        'COMPANION_LAB_NAME',
+                                        defaultValue: 'Private Mac Companion',
+                                      ),
+                                      style: theme.textTheme.titleMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      companionLabHost,
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(color: Tokens.dim),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      online
+                                          ? (live
+                                                ? 'Online · Mac VPN'
+                                                : 'Online · WireGuard')
+                                          : paired
+                                          ? (session.macReconnectPending
+                                                ? session.statusLine
+                                                : 'Paired · Offline')
+                                          : restoring
+                                          ? 'Checking pairing…'
+                                          : 'Ready to pair',
+                                      style: theme.textTheme.labelLarge
+                                          ?.copyWith(
+                                            color: online
+                                                ? context.success
+                                                : accent,
+                                          ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
+                            ],
                           ),
-                          const SizedBox(width: 14),
-                          Expanded(
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    if (!restoring)
+                      SettingsSection(
+                        header: !paired
+                            ? 'Pair this iPhone'
+                            : online
+                            ? 'Search via Mac'
+                            : 'Session',
+                        children: [
+                          SettingsCustomTile(
                             child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Text(
-                                  const String.fromEnvironment(
-                                    'COMPANION_LAB_NAME',
-                                    defaultValue: 'Private Mac Companion',
+                                if (!paired) ...[
+                                  Text(
+                                    'On your Mac, open Soulseek Pairing Code in Spotlight. Enter the four digits shown for Mai An.',
+                                    style: theme.textTheme.bodyLarge,
                                   ),
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w700,
+                                  const SizedBox(height: 20),
+                                  TextField(
+                                    controller: pin,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Companion PIN',
+                                      floatingLabelBehavior:
+                                          FloatingLabelBehavior.always,
+                                      border: OutlineInputBorder(),
+                                    ),
+                                    keyboardType: TextInputType.number,
+                                    obscureText: true,
+                                    textInputAction: TextInputAction.done,
+                                    inputFormatters: [
+                                      FilteringTextInputFormatter.digitsOnly,
+                                      LengthLimitingTextInputFormatter(4),
+                                    ],
+                                    onSubmitted: (value) {
+                                      if (value.length == 4 && !busy) {
+                                        unawaited(run(pair));
+                                      }
+                                    },
                                   ),
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  companionLabHost,
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: Tokens.dim,
+                                  if (error case final message?)
+                                    notice(message),
+                                  const SizedBox(height: 18),
+                                  ValueListenableBuilder<TextEditingValue>(
+                                    valueListenable: pin,
+                                    builder: (_, value, _) => FilledButton.icon(
+                                      style: primary,
+                                      onPressed: busy || value.text.length != 4
+                                          ? null
+                                          : () => run(pair),
+                                      icon: const Icon(Icons.link_rounded),
+                                      label: const Text('Pair iPhone'),
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  online
-                                      ? (live
-                                            ? 'Online · Mac VPN'
-                                            : 'Online · WireGuard')
-                                      : paired
-                                      ? (session.macReconnectPending
-                                            ? session.statusLine
-                                            : 'Paired · Offline')
-                                      : restoring
-                                      ? 'Checking pairing…'
-                                      : 'Ready to pair',
-                                  style: theme.textTheme.labelLarge?.copyWith(
-                                    color: online ? context.success : accent,
+                                ] else ...[
+                                  if (!online)
+                                    Padding(
+                                      padding: const EdgeInsets.only(
+                                        bottom: 14,
+                                      ),
+                                      child: SegmentedButton<bool>(
+                                        segments: const [
+                                          ButtonSegment(
+                                            value: false,
+                                            label: Text('Private fixture'),
+                                          ),
+                                          ButtonSegment(
+                                            value: true,
+                                            label: Text('Public Soulseek'),
+                                          ),
+                                        ],
+                                        selected: {live},
+                                        onSelectionChanged: busy
+                                            ? null
+                                            : (value) => setState(() {
+                                                live = value.single;
+                                                error = null;
+                                                status = '';
+                                              }),
+                                      ),
+                                    ),
+                                  if (!online)
+                                    Text(
+                                      live
+                                          ? 'Open Soulseek Live on the Mac and enter your Soulseek account there. Outbound-only works with reachable peers. Peers see the Mac VPN address.'
+                                          : 'Your paired Mac handles searches and transfers through its VPN.',
+                                      style: theme.textTheme.bodyLarge,
+                                    ),
+                                  if (online)
+                                    TextField(
+                                      controller: query,
+                                      decoration: InputDecoration(
+                                        labelText: live
+                                            ? 'Search public Soulseek'
+                                            : 'Search the test share',
+                                        border: OutlineInputBorder(),
+                                      ),
+                                      textInputAction: TextInputAction.search,
+                                      onSubmitted: (_) => run(search),
+                                    ),
+                                  if (live)
+                                    SwitchListTile.adaptive(
+                                      contentPadding: EdgeInsets.zero,
+                                      title: const Text(
+                                        'Keep Mac session when locked',
+                                      ),
+                                      subtitle: const Text(
+                                        'Keep the session when you switch apps or lock your iPhone. If Wi-Fi drops, Mai An can reconnect when open.',
+                                      ),
+                                      value: session.keepMacSession,
+                                      onChanged: session.setKeepMacSession,
+                                    ),
+                                  const SizedBox(height: 14),
+                                  FilledButton.icon(
+                                    style: primary,
+                                    onPressed: busy
+                                        ? null
+                                        : () => run(online ? search : start),
+                                    icon: Icon(
+                                      online
+                                          ? Icons.search_rounded
+                                          : Icons.play_arrow_rounded,
+                                    ),
+                                    label: Text(
+                                      online
+                                          ? 'Search'
+                                          : live
+                                          ? 'Start public Mac session'
+                                          : 'Start Mac session',
+                                    ),
                                   ),
-                                ),
+                                  if (error case final message?)
+                                    notice(message),
+                                  if (online && status.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 12),
+                                      child: Semantics(
+                                        liveRegion: true,
+                                        child: Text(status),
+                                      ),
+                                    ),
+                                  for (final item in results.tracks)
+                                    SearchResultRow(
+                                      item: item,
+                                      depth: 0,
+                                      selectionMode: false,
+                                      selected: false,
+                                      expanded: false,
+                                      loadingChildren: false,
+                                      loadingMore: false,
+                                      playing: false,
+                                      previewState: 'idle',
+                                      onTap: () => run(() => download(item)),
+                                      onDownload: () =>
+                                          run(() => download(item)),
+                                      onLongPress: () {
+                                        if (session.communityAvailable) {
+                                          showSoulseekUserSheet(
+                                            context,
+                                            session,
+                                            item['username'] as String,
+                                          );
+                                        }
+                                      },
+                                      onLoadMore: () {},
+                                    ),
+                                  if (online && session.communityAvailable)
+                                    SoulseekChatSection(session: session),
+                                  if (online && !session.communityAvailable)
+                                    Text(
+                                      live
+                                          ? 'Update the Mac helper to use rooms, messages, browsing and wishlist.'
+                                          : 'The local test network supports search and transfers.',
+                                    ),
+                                  IPhoneSoulseekTransfers(
+                                    session: session,
+                                    library: widget.library,
+                                    play: widget.play,
+                                  ),
+                                  if (online || session.macReconnectPending)
+                                    TextButton(
+                                      onPressed: stop,
+                                      child: const Text('Go offline'),
+                                    ),
+                                ],
                               ],
                             ),
                           ),
                         ],
                       ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.info_outline, size: 18),
+                      onPressed: () => showLicensePage(
+                        context: context,
+                        applicationName: 'Mai An',
+                      ),
+                      label: const Text(
+                        'Soulseek.NET licenses and additional terms',
+                        semanticsLabel:
+                            'Soulseek.NET by JP Dillingham. Read the GPL version 3 license and additional terms.',
+                      ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 18),
-                if (!restoring)
-                  SettingsSection(
-                    header: !paired
-                        ? 'Pair this iPhone'
-                        : online
-                        ? 'Search via Mac'
-                        : 'Session',
-                    children: [
-                      SettingsCustomTile(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (!paired) ...[
-                              Text(
-                                'On your Mac, open Soulseek Pairing Code in Spotlight. Enter the four digits shown for Mai An.',
-                                style: theme.textTheme.bodyLarge,
-                              ),
-                              const SizedBox(height: 20),
-                              TextField(
-                                controller: pin,
-                                decoration: const InputDecoration(
-                                  labelText: 'Companion PIN',
-                                  floatingLabelBehavior:
-                                      FloatingLabelBehavior.always,
-                                  border: OutlineInputBorder(),
-                                ),
-                                keyboardType: TextInputType.number,
-                                obscureText: true,
-                                textInputAction: TextInputAction.done,
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.digitsOnly,
-                                  LengthLimitingTextInputFormatter(4),
-                                ],
-                                onSubmitted: (value) {
-                                  if (value.length == 4 && !busy) {
-                                    unawaited(run(pair));
-                                  }
-                                },
-                              ),
-                              if (error case final message?) notice(message),
-                              const SizedBox(height: 18),
-                              ValueListenableBuilder<TextEditingValue>(
-                                valueListenable: pin,
-                                builder: (_, value, _) => FilledButton.icon(
-                                  style: primary,
-                                  onPressed: busy || value.text.length != 4
-                                      ? null
-                                      : () => run(pair),
-                                  icon: const Icon(Icons.link_rounded),
-                                  label: const Text('Pair iPhone'),
-                                ),
-                              ),
-                            ] else ...[
-                              if (!online)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 14),
-                                  child: SegmentedButton<bool>(
-                                    segments: const [
-                                      ButtonSegment(
-                                        value: false,
-                                        label: Text('Private fixture'),
-                                      ),
-                                      ButtonSegment(
-                                        value: true,
-                                        label: Text('Public Soulseek'),
-                                      ),
-                                    ],
-                                    selected: {live},
-                                    onSelectionChanged: busy
-                                        ? null
-                                        : (value) => setState(() {
-                                            live = value.single;
-                                            error = null;
-                                            status = '';
-                                          }),
-                                  ),
-                                ),
-                              if (!online)
-                                Text(
-                                  live
-                                      ? 'Open Soulseek Live on the Mac and enter your Soulseek account there. Outbound-only works with reachable peers. Peers see the Mac VPN address.'
-                                      : 'Your paired Mac handles searches and transfers through its VPN.',
-                                  style: theme.textTheme.bodyLarge,
-                                ),
-                              if (online)
-                                TextField(
-                                  controller: query,
-                                  decoration: InputDecoration(
-                                    labelText: live
-                                        ? 'Search public Soulseek'
-                                        : 'Search the test share',
-                                    border: OutlineInputBorder(),
-                                  ),
-                                  textInputAction: TextInputAction.search,
-                                  onSubmitted: (_) => run(search),
-                                ),
-                              if (live)
-                                SwitchListTile.adaptive(
-                                  contentPadding: EdgeInsets.zero,
-                                  title: const Text(
-                                    'Keep Mac session when locked',
-                                  ),
-                                  subtitle: const Text(
-                                    'Keep the session when you switch apps or lock your iPhone. If Wi-Fi drops, Mai An can reconnect when open.',
-                                  ),
-                                  value: session.keepMacSession,
-                                  onChanged: session.setKeepMacSession,
-                                ),
-                              const SizedBox(height: 14),
-                              FilledButton.icon(
-                                style: primary,
-                                onPressed: busy
-                                    ? null
-                                    : () => run(online ? search : start),
-                                icon: Icon(
-                                  online
-                                      ? Icons.search_rounded
-                                      : Icons.play_arrow_rounded,
-                                ),
-                                label: Text(
-                                  online
-                                      ? 'Search'
-                                      : live
-                                      ? 'Start public Mac session'
-                                      : 'Start Mac session',
-                                ),
-                              ),
-                              if (error case final message?) notice(message),
-                              if (online && status.isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 12),
-                                  child: Semantics(
-                                    liveRegion: true,
-                                    child: Text(status),
-                                  ),
-                                ),
-                              for (final item in results.tracks)
-                                SearchResultRow(
-                                  item: item,
-                                  depth: 0,
-                                  selectionMode: false,
-                                  selected: false,
-                                  expanded: false,
-                                  loadingChildren: false,
-                                  loadingMore: false,
-                                  playing: false,
-                                  previewState: 'idle',
-                                  onTap: () => run(() => download(item)),
-                                  onDownload: () => run(() => download(item)),
-                                  onLongPress: () {
-                                    if (session.communityAvailable) {
-                                      showSoulseekUserSheet(
-                                        context,
-                                        session,
-                                        item['username'] as String,
-                                      );
-                                    }
-                                  },
-                                  onLoadMore: () {},
-                                ),
-                              if (online && session.communityAvailable)
-                                SoulseekChatSection(session: session),
-                              if (online && !session.communityAvailable)
-                                Text(
-                                  live
-                                      ? 'Update the Mac helper to use rooms, messages, browsing and wishlist.'
-                                      : 'The local test network supports search and transfers.',
-                                ),
-                              IPhoneSoulseekTransfers(
-                                session: session,
-                                library: widget.library,
-                                play: widget.play,
-                              ),
-                              if (online || session.macReconnectPending)
-                                TextButton(
-                                  onPressed: stop,
-                                  child: const Text('Go offline'),
-                                ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                TextButton.icon(
-                  icon: const Icon(Icons.info_outline, size: 18),
-                  onPressed: () => showLicensePage(
-                    context: context,
-                    applicationName: 'Mai An',
-                  ),
-                  label: const Text(
-                    'Soulseek.NET licenses and additional terms',
-                    semanticsLabel:
-                        'Soulseek.NET by JP Dillingham. Read the GPL version 3 license and additional terms.',
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
