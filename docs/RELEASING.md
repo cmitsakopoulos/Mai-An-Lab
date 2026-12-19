@@ -118,7 +118,16 @@ two places that mirror each other:
      on the commit being released (Actions → linux-bundle → the run →
      Artifacts, or `gh run download <run> -n Mai-An-Companion-linux-x64
      -n Mai-An-Companion-linux-arm64`); a run on another commit isn't
-     this release.
+     this release;
+   - iOS (since 5.3, sideloaded): built on a Mac with Xcode via
+     `./scripts/build_ios_unsigned_ipa.sh`. This builds the Release arm64
+     app without code signing (with `MaianP2P.xcframework` and
+     `MaianDirect.xcframework`), verifies the Mach-O slices, the 8
+     `maian_friends_*` exports, the `maian` URL scheme, zero `_CodeSignature`
+     remnants, and zero paid-only entitlements (no `CODE_SIGN_ENTITLEMENTS`,
+     push, multicast, or iCloud — so free Apple IDs in SideStore, AltStore,
+     or Sideloadly can re-sign it cleanly). See
+     [IOS_SIDELOADING.md](IOS_SIDELOADING.md).
 5. **Check it on the Pixel and the Mac:** install over the previous
    release, and check that pairing, sync, the USB cable and the update
    offer still work.
@@ -128,11 +137,17 @@ two places that mirror each other:
    for the Mac and Linux names):
    - `Mai-An-X.Y.Z-android-arm64.apk`
    - `Mai-An-Soulseek-Engine-X.Y.Z-android-arm64.apk`
+   - `Mai-An-X.Y.Z-<build>-ios-arm64-unsigned.ipa` and its `.sha256`
    - `Mai-An-Companion-X.Y.Z-macOS-arm64.zip` and its `.sha256`
    - `Mai-An-Companion-X.Y.Z-linux-x64.tar.gz` and
      `Mai-An-Companion-X.Y.Z-linux-arm64.tar.gz`, each with its `.sha256`
      (install.sh on Linux and the Linux self-update look for these)
    - `SHA256SUMS.txt` covering all of them
+
+   After uploading the `.ipa` to the GitHub release, update the
+   AltStore/SideStore source feed (`docs/altstore-source.json`) with
+   `./scripts/update_altstore_source.py --version X.Y.Z --build <build> --ipa <path-to-ipa> --download-url <release-asset-url> --notes-file <notes.txt>`
+   and verify it with `./scripts/update_altstore_source.py --validate-only --require-versions`.
 
    Use the changelog entry as the release notes: the phone and the Mac
    show them under "What's new".

@@ -1,0 +1,37 @@
+{
+  "name": "Mai An",
+  "identifier": "com.mitsakopoulos.maianlab.source",
+  "subtitle": "Acoustic music player and synced library for iPhone",
+  "description": "Official AltStore and SideStore source for Mai An on iOS: local lossless playback, on-device acoustic analysis and auto-play, 10-band EQ and Punch, Companion sync, Friends, Jarvis, and direct downloads.",
+  "sourceURL": "https://raw.githubusercontent.com/cmitsakopoulos/Mai-An-Lab/ios/5.3/docs/altstore-source.json",
+  "iconURL": "https://raw.githubusercontent.com/cmitsakopoulos/Mai-An-Lab/master/mai_an_flutter/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png",
+  "website": "https://github.com/cmitsakopoulos/Mai-An-Lab",
+  "tintColor": "#FFD60A",
+  "featuredApps": [
+    "com.mitsakopoulos.maianlab.soulseekpreview"
+  ],
+  "apps": [
+    {
+      "name": "Mai An",
+      "bundleIdentifier": "com.mitsakopoulos.maianlab.soulseekpreview",
+      "developerName": "Chris Mitsakopoulos & Contributors",
+      "subtitle": "Acoustic music player, synced library & Companion",
+      "localizedDescription": "Mai An is a music player and library system that learns how your collection sounds.\n\n• Local lossless playback (FLAC, M4A, MP3) with a 10-band EQ, loudness boost, and Punch transient shaper\n• On-device acoustic analysis (tempo, key, energy, timbre) with a PCA sound map, stations, and anchor-based auto-play\n• Synced household library with Mai An Companion (Mac/Linux), streaming across Wi-Fi and internet via P2P\n• Friends hub, Together listening, Party mode, and maian:// invite links\n• Unified search across your library, Qobuz, Deezer, and Soulseek (using your own subscriptions), plus Jarvis assistant\n\nRequires iOS 17.0 or later. Open-source under GPL-3.0.",
+      "iconURL": "https://raw.githubusercontent.com/cmitsakopoulos/Mai-An-Lab/master/mai_an_flutter/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png",
+      "tintColor": "#FFD60A",
+      "category": "entertainment",
+      "screenshotURLs": [],
+      "versions": [],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "Scan a friend invitation or the pairing code shown on your Mac Companion.",
+          "NSMicrophoneUsageDescription": "Use the microphone when you speak to Jarvis.",
+          "NSSpeechRecognitionUsageDescription": "Transcribe your spoken requests for Jarvis.",
+          "NSLocalNetworkUsageDescription": "Connect to your Mai An Companion for library sync or to the local Soulseek server and peers when you start a session."
+        }
+      }
+    }
+  ],
+  "news": []
+}
