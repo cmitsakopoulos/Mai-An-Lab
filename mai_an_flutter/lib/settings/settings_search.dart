@@ -34,7 +34,6 @@ enum SettingsPage {
   haptics('Haptic Feedback'),
   metadata('Metadata'),
   permissions('Permissions'),
-  database('Database Management'),
   advanced('Advanced'),
   updates('Updates'),
   about('About');
@@ -152,7 +151,8 @@ const kSettingEntries = [
       'eq', 'equalizer', 'bands', 'gain', 'dynamism', 'preset', 'acoustic', //
       'flat', 'bass', 'treble', 'dsp', 'loudness', 'boost', 'audio',
       'frequency', 'sound', 'volume', 'curve', 'enhancement', 'headroom',
-      'preamp', 'decibel', 'db',
+      'preamp', 'decibel', 'db', 'pca', 'dsp computation', 'compute',
+      'recompute', 'analyse', 'analysis', 'similarity',
     ],
   ),
   SettingEntry(
@@ -191,21 +191,9 @@ const kSettingEntries = [
     ],
   ),
   SettingEntry(
-    page: SettingsPage.database,
-    title: 'Database Management',
-    subtitle: 'Wipe database, compute DSP & PCA',
-    category: 'LIBRARY',
-    icon: Icons.dns_rounded,
-    keywords: [
-      'database', 'db', 'wipe', 'reset', 'pca', 'dsp computation', //
-      'cache', 'clear', 'sqlite', 'index', 'rebuild', 'features',
-      'tracks.db', 'downloads.db', 'purge',
-    ],
-  ),
-  SettingEntry(
     page: SettingsPage.advanced,
     title: 'Advanced',
-    subtitle: 'Edit TOML config and data maintenance',
+    subtitle: 'Backups, caches, config and resets',
     category: 'APP',
     icon: Icons.terminal_rounded,
     keywords: [
@@ -213,6 +201,8 @@ const kSettingEntries = [
       'configuration', 'config.toml', 'file', 'text editor', 'export',
       'backup', 'import', 'developer', 'lobotomize', 'fresh install',
       'reset', 'onboarding test', 'demo', 'sample results', 'mock search',
+      'database', 'wipe', 'purge', 'cache', 'clear', 'tracks.db', 'sqlite',
+      'index',
     ],
   ),
   SettingEntry(
@@ -317,12 +307,15 @@ const kSettingRows = [
     ['search', 'landing', 'most played', 'top artists', 'stats', 'history'],
   ),
   SettingRow(
-    SettingsPage.appearance,
-    'appearance.jarvis_tab',
+    SettingsPage.assistant,
+    'assistant.jarvis_tab',
     'Show Jarvis in the Hub',
-    ['jarvis', 'assistant', 'tab'],
+    ['jarvis', 'assistant', 'tab', 'hub'],
   ),
   SettingRow(SettingsPage.audio, 'audio.acoustic_index', 'Acoustic Index', [
+    'recompute',
+    'pca',
+    'compute',
     'acoustic',
     'analyse',
     'analyze',
@@ -389,34 +382,15 @@ const kSettingRows = [
     'Permission Access',
     ['permission', 'notification', 'microphone', 'storage', 'grant'],
   ),
-  SettingRow(
-    SettingsPage.database,
-    'database.library_index',
-    'Clear Library Index',
-    ['library index', 'clear', 'reset'],
-  ),
-  SettingRow(
-    SettingsPage.database,
-    'database.dsp_features',
-    'Clear DSP Features',
-    ['dsp', 'features', 'purge', 'clear'],
-  ),
-  SettingRow(SettingsPage.database, 'database.wipe', 'Wipe Database', [
+  SettingRow(SettingsPage.advanced, 'advanced.reset', 'Reset Database', [
     'wipe',
     'database',
     'db',
     'reset',
-  ]),
-  SettingRow(SettingsPage.database, 'database.compute', 'Compute Pipeline', [
-    'compute',
-    'dsp',
-    'recompute',
-    'pipeline',
-  ]),
-  SettingRow(SettingsPage.database, 'database.pca', 'Recompute PCA', [
-    'pca',
-    'similarity',
-    'graph',
+    'library index',
+    'clear',
+    'purge',
+    'dsp features',
   ]),
   SettingRow(SettingsPage.advanced, 'advanced.export', 'Export State', [
     'export',

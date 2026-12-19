@@ -165,7 +165,7 @@ rows that are really one choice into dropdowns.
   from home, Turn off after, battery, Ends after) open a dropdown anchored
   to the row instead of a bottom sheet.
 
-### Round 7: Settings mop-up (M1–M8), proposed 2026-12-19
+### Round 7: Settings mop-up (M1–M8), built 2026-12-19 except M7 (waits on the Qobuz/Deezer decision)
 
 A pass over the main Settings list: remove what is duplicated or never
 used, fold row groups into dropdowns (the S2 pattern).

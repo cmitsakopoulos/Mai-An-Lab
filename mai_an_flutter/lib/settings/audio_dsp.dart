@@ -9,6 +9,7 @@ import '../analysis/library_analysis.dart';
 import '../core/py_num.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../player/dsp.dart';
+import '../ui/anchored_menu.dart';
 import '../ui/tokens.dart';
 import 'settings_kit.dart';
 import 'punch_section.dart';
@@ -66,6 +67,9 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
 
   /// `_check_dynamism_availability`.
   bool _dynamismAvailable = true;
+
+  /// Recompute map (once Database → Recompute PCA) is running.
+  bool _mapBusy = false;
   String? _dynamismNote;
 
   final _presetName = TextEditingController();
@@ -170,6 +174,49 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
     );
     await d.library.refreshDspCoverage();
     if (mounted) await _checkDynamism();
+  }
+
+  /// M1: `build_acoustic_edges` alone, over the features already stored
+  /// (once Settings → Database Management → Recompute PCA).
+  Future<void> _recomputeMap() async {
+    setState(() => _mapBusy = true);
+    try {
+      await d.library.rebuildSimilarityGraph(metadata: false);
+      notifySettings('Similarity map rebuilt.');
+    } catch (e) {
+      notifySettings('Map rebuild failed: $e', problem: true);
+    } finally {
+      if (mounted) setState(() => _mapBusy = false);
+    }
+  }
+
+  Future<void> _more(BuildContext row) async {
+    final pick = await showAnchoredMenu<String>(
+      row,
+      alignRight: true,
+      width: 290,
+      items: const [
+        AnchoredMenuItem(
+          value: 'map',
+          label: 'Recompute the map',
+          subtitle: 'Redraw similarity from the features you have',
+          leading: Icon(Icons.scatter_plot_rounded, size: 20),
+        ),
+        AnchoredMenuItem(
+          value: 'all',
+          label: 'Rebuild all',
+          subtitle: 'Analyse every track from scratch',
+          leading: Icon(Icons.refresh_rounded, size: 20),
+        ),
+      ],
+    );
+    if (!mounted) return;
+    switch (pick) {
+      case 'map':
+        unawaited(_recomputeMap());
+      case 'all':
+        unawaited(_confirmRebuildAll());
+    }
   }
 
   Future<void> _confirmRebuildAll() async {
@@ -377,6 +424,10 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
                 id: 'audio.dynamism',
                 child: SettingsTile.toggle(
                   title: 'Enable Dynamism Enhancement',
+                  // M6: the boost read-out, once a row of its own.
+                  subtitle: _dynamism && boost > 0
+                      ? '+${boost.toStringAsFixed(1)} dB on this track'
+                      : null,
                   info:
                       'Automatically boosts output gain from track energy and '
                       'beat strength.',
@@ -384,24 +435,6 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
                   onChanged: _dynamismAvailable ? _onDynamism : null,
                 ),
               ),
-              if (boost > 0)
-                SettingsTile(
-                  leading: SettingsIcon(
-                    Icons.flash_on_rounded,
-                    color: context.warning,
-                  ),
-                  title: 'Active Track Boost',
-                  subtitle: 'Acoustic energy enhancement active',
-                  trailing: Text(
-                    '+${boost.toStringAsFixed(1)} dB',
-                    style: TextStyle(
-                      color: context.warning,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
             ],
           ),
         ),
@@ -689,24 +722,25 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
               destructive: true,
               onTap: analysis.cancel,
             )
-          else if (missing > 0) ...[
-            SettingsTile.action(
-              leading: const SettingsIcon(Icons.play_arrow_rounded),
-              title: 'Analyse $missing Track${missing == 1 ? '' : 's'}',
-              onTap: when(() => unawaited(_runAnalysis(DspEntry.settings))),
-            ),
-            if (analysed > 0)
+          else ...[
+            if (missing > 0)
               SettingsTile.action(
-                leading: const SettingsIcon(Icons.refresh_rounded),
-                title: 'Rebuild All',
-                onTap: when(() => unawaited(_confirmRebuildAll())),
+                leading: const SettingsIcon(Icons.play_arrow_rounded),
+                title: 'Analyse $missing Track${missing == 1 ? '' : 's'}',
+                onTap: when(() => unawaited(_runAnalysis(DspEntry.settings))),
               ),
-          ] else
-            SettingsTile.action(
-              leading: const SettingsIcon(Icons.refresh_rounded),
-              title: 'Rebuild Acoustic Index',
-              onTap: when(() => unawaited(_confirmRebuildAll())),
-            ),
+            if (analysed > 0)
+              Builder(
+                builder: (row) => SettingsTile.nav(
+                  leading: const SettingsIcon(Icons.more_horiz_rounded),
+                  title: 'More',
+                  subtitle: 'Recompute the map, rebuild all',
+                  onTap: _mapBusy ? null : when(() => _more(row)),
+                ),
+              ),
+            if (_mapBusy)
+              const SettingsCustomTile(child: LinearProgressIndicator()),
+          ],
           SettingsAnchor(
             id: 'audio.auto_analyse',
             child: SettingsTile.toggle(

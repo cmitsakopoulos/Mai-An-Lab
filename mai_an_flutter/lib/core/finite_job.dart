@@ -108,7 +108,7 @@ class FiniteJob {
               const <String>[]) {
         final text = switch (kind) {
           'analysis' =>
-            'Analysis was interrupted. Choose Commence/Continue DSP Compute in Database Management to use saved features and finish the map.',
+            'Analysis was interrupted. Choose Analyse in Settings › Audio & DSP › Acoustic Index to use saved features and finish the map.',
           'scan' =>
             'Library scan interrupted. Run Scan again to index remaining files.',
           'metadata' =>

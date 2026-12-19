@@ -8,6 +8,31 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Round 7: Settings mop-up (M1–M8, 2026-12-19)
+
+Fewer pages and rows in the main Settings list. All shared Dart; iOS gets it
+by merging `ios/5.3`. M7 is not built: it waits on whether Qobuz and Deezer
+stay in the app.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| M1 | **Acoustic analysis lives in Audio only.** Database › Compute Pipeline (Commence/Continue, Recompute All, Recompute PCA) is gone; Audio & DSP › Acoustic Index keeps Analyse N tracks, and a "More" dropdown holds "Recompute the map" (was Recompute PCA) and "Rebuild all". The "analysis was interrupted" message points to Audio. | `mai_an_flutter/lib/settings/audio_dsp.dart` (`_more`, `_recomputeMap`), `lib/core/finite_job.dart` | Android, iOS | none (shared Dart) |
+| M2 | **Database page removed.** Its three wipes are one red "Reset…" row in Advanced › Reset, with a dropdown: Library index / Acoustic features / Everything; each still shows the same confirm dialog (`kRemoteConfirms`). `SettingsPage.database` and `DatabaseGroup` are deleted; search finds the resets under Advanced. Main list: 11 entries. | `lib/settings/groups.dart` (`_AdvancedGroupState._reset`), `settings_page.dart`, `settings_search.dart` | Android, iOS | none |
+| M3 | **Advanced › Cache** is one "Clear cache" dropdown (Album artwork / Previews / Both). **Raw Configuration** is an "Edit config.toml" row that opens the editor on its own page. | `groups.dart` (`_clearCache`, `_openEditor`, `_editorSection`) | Android, iOS | none |
+| M4 | **Appearance › Views:** Library views (5 switches) and Search before you type (5 switches) are one row each, showing "All" / "4 of 5" / "None", with a ticked dropdown that stays open. | `groups.dart` (`tickRow` in `AppearanceGroup`) | Android, iOS | none |
+| M5 | **"Show Jarvis in the Hub" moved to AI Assistant**, under turning Jarvis on. Appearance no longer writes `appearance.show_jarvis`. | `lib/settings/assistant_settings.dart`, `groups.dart` | Android, iOS | none |
+| M6 | **Boost read-out folded in.** The "Active Track Boost" row is gone; the Dynamism switch's subtitle says "+2.1 dB on this track" while it boosts. | `audio_dsp.dart` | Android, iOS | none |
+| M7 | *Not built:* Qobuz Developer API Keys behind a row. Waits on the Qobuz/Deezer decision. | — | — | — |
+| M8 | **About › Core Features removed** (a feature list the README covers). | `groups.dart` (`AboutGroup`) | Android, iOS | none |
+
+Tests updated: `settings_test.dart` (hub list, Reset, editor page, Library
+views dropdown, Rebuild all under More), `assistant_ui_test.dart` (Jarvis
+switch on the Assistant page), `goldens/settings_search.json` (Database
+Management results now Advanced or Audio; "index"/"sqlite" find Advanced).
+
+Checks run: analyze clean (2 old infos); full `flutter test` passes (1,675).
+Not yet seen on a Pixel.
+
 ## Round 6: Hub destinations, fewer rows (S1–S6, 2026-12-19)
 
 Rows that were really one choice become one row with a dropdown (the

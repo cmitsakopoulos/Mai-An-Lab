@@ -472,44 +472,45 @@ void main() {
       },
     );
 
-    testWidgets('Appearance Enable Jarvis Tab writes appearance.show_jarvis', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(390 * 3, 1800 * 3);
-      tester.view.devicePixelRatio = 3;
-      addTearDown(tester.view.reset);
+    testWidgets(
+      'Assistant: Show Jarvis in the Hub writes appearance.show_jarvis',
+      (tester) async {
+        tester.view.physicalSize = const Size(390 * 3, 1800 * 3);
+        tester.view.devicePixelRatio = 3;
+        addTearDown(tester.view.reset);
 
-      await initDeps(tester);
-      final deps = SettingsDeps(
-        dataDir: dir.path,
-        config: config,
-        library: library,
-        player: ValueNotifier<PlayerController?>(null),
-        haptics: Haptics(const HapticsConfig()),
-      );
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: Tokens.theme(),
-          home: SettingsScreen(deps: deps, initial: SettingsPage.appearance),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Show Jarvis in the Hub'));
-      await tester.pumpAndSettle();
-      for (var i = 0; i < 40; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        await initDeps(tester);
+        final deps = SettingsDeps(
+          dataDir: dir.path,
+          config: config,
+          library: library,
+          player: ValueNotifier<PlayerController?>(null),
+          haptics: Haptics(const HapticsConfig()),
         );
-        await tester.pump(const Duration(milliseconds: 20));
-        if (!config.config.showJarvis) break;
-      }
 
-      final app = readToml()['appearance']! as Map<String, Object?>;
-      expect(app['show_jarvis'], isFalse);
-      expect(config.config.showJarvis, isFalse);
-    });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: Tokens.theme(),
+            home: SettingsScreen(deps: deps, initial: SettingsPage.assistant),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Show Jarvis in the Hub'));
+        await tester.pumpAndSettle();
+        for (var i = 0; i < 40; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump(const Duration(milliseconds: 20));
+          if (!config.config.showJarvis) break;
+        }
+
+        final app = readToml()['appearance']! as Map<String, Object?>;
+        expect(app['show_jarvis'], isFalse);
+        expect(config.config.showJarvis, isFalse);
+      },
+    );
   });
 }
 

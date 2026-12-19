@@ -9,7 +9,6 @@ import 'package:maian_native/maian_native.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../core/notification_health.dart';
-import '../analysis/library_analysis.dart';
 import '../core/app_config.dart';
 import '../core/app_version.dart';
 import '../core/haptics.dart';
@@ -24,6 +23,7 @@ import '../soulseek/soulseek_legal.dart';
 import '../data/state_export.dart' show defaultBundleDir;
 import '../sync/remote_confirms.dart';
 import '../sync/state_bundles.dart' show kSnapshotName;
+import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'accent_picker.dart';
@@ -354,7 +354,6 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
       'top_artists': landing('show_top_artists'),
       'top_genres': landing('show_top_genres'),
       'new_releases': landing('show_new_releases'),
-      'jarvis': tab('jarvis', true),
       'playlists': tab('playlists', true),
       'genres': tab('genres', true),
       'artists': tab('artists', true),
@@ -401,7 +400,6 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
           'accent_color': s['accent_color'],
           'pill_style': s['pill_style'] ?? CategoryStyle.harmonised.config,
           'glass_opacity': roundedOpacity,
-          'show_jarvis': s['jarvis'],
           'show_playlists': s['playlists'],
           'show_genres': s['genres'],
           'show_artists': s['artists'],
@@ -441,13 +439,43 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
     final current = '${_state['accent_color']}'.toLowerCase();
     final isPreset = kAccentChoices.any((c) => c.$2.toLowerCase() == current);
 
-    SettingsTile toggle(String key, String title, {Widget? leading}) =>
-        SettingsTile.toggle(
+    // M4: a group of switches as one row with a ticked dropdown (the
+    // Friends notifications pattern, S2).
+    Widget tickRow({
+      required String title,
+      required IconData icon,
+      required String info,
+      required List<(String, String, Widget?)> items,
+    }) {
+      final on = items.where((i) => _state[i.$1] == true).length;
+      return Builder(
+        builder: (row) => SettingsTile.nav(
+          leading: SettingsIcon(icon),
           title: title,
-          leading: leading,
-          value: _state[key] == true,
-          onChanged: (v) => _set(key, v),
-        );
+          info: info,
+          value: on == 0
+              ? 'None'
+              : on == items.length
+              ? 'All'
+              : '$on of ${items.length}',
+          onTap: () => showAnchoredMenu<String>(
+            row,
+            alignRight: true,
+            width: 280,
+            items: [
+              for (final (k, label, leading) in items)
+                AnchoredMenuItem(
+                  value: k,
+                  label: label,
+                  leading: leading,
+                  checked: _state[k] == true,
+                ),
+            ],
+            onToggle: (k, v) => _set(k, v),
+          ),
+        ),
+      );
+    }
 
     return GroupBody(
       spacing: 26,
@@ -557,50 +585,51 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
             ),
           ],
         ),
-        SettingsAnchor(
-          id: 'appearance.library_views',
-          child: SettingsSection(
-            header: 'Library Views',
-            info: 'Hidden views leave the Library view bar.',
-            children: [
-              for (final (key, view, label) in const [
-                ('tracks', LibraryView.tracks, 'Tracks'),
-                ('albums', LibraryView.albums, 'Albums'),
-                ('artists', LibraryView.artists, 'Artists'),
-                ('genres', LibraryView.genres, 'Genres'),
-                ('playlists', LibraryView.playlists, 'Playlists'),
-              ])
-                toggle(
-                  key,
-                  label,
-                  leading: SettingsIcon(
-                    ViewBar.icon(view),
-                    color: ViewBar.color(palette, view),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        SettingsAnchor(
-          id: 'appearance.search_landing',
-          child: SettingsSection(
-            header: 'Search Landing',
-            info: 'What the Search tab shows before you type.',
-            children: [
-              toggle('new_releases', 'New From Your Artists'),
-              toggle('most_listened', 'Most Listened Tracks'),
-              toggle('top_artists', 'Most Listened Artists'),
-              toggle('top_genres', 'Most Listened Genres'),
-              toggle('library_stats', 'Library Stats'),
-            ],
-          ),
-        ),
-        SettingsAnchor(
-          id: 'appearance.jarvis_tab',
-          child: SettingsSection(
-            header: 'Assistant',
-            children: [toggle('jarvis', 'Show Jarvis in the Hub')],
-          ),
+        SettingsSection(
+          header: 'Views',
+          children: [
+            SettingsAnchor(
+              id: 'appearance.library_views',
+              child: tickRow(
+                title: 'Library views',
+                icon: Icons.view_carousel_rounded,
+                info: 'Hidden views leave the Library view bar.',
+                items: [
+                  for (final (key, view, label) in const [
+                    ('tracks', LibraryView.tracks, 'Tracks'),
+                    ('albums', LibraryView.albums, 'Albums'),
+                    ('artists', LibraryView.artists, 'Artists'),
+                    ('genres', LibraryView.genres, 'Genres'),
+                    ('playlists', LibraryView.playlists, 'Playlists'),
+                  ])
+                    (
+                      key,
+                      label,
+                      Icon(
+                        ViewBar.icon(view),
+                        size: 20,
+                        color: ViewBar.color(palette, view),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            SettingsAnchor(
+              id: 'appearance.search_landing',
+              child: tickRow(
+                title: 'Search before you type',
+                icon: Icons.search_rounded,
+                info: 'What the Search tab shows before you type.',
+                items: const [
+                  ('new_releases', 'New From Your Artists', null),
+                  ('most_listened', 'Most Listened Tracks', null),
+                  ('top_artists', 'Most Listened Artists', null),
+                  ('top_genres', 'Most Listened Genres', null),
+                  ('library_stats', 'Library Stats', null),
+                ],
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -1305,199 +1334,6 @@ class _StatusPill extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Database Management
-
-/// settings.py `_build_database_management_group`: the maintenance
-/// buttons and the compute pipeline (on-phone DSP compute, a full
-/// recompute, and Recompute PCA over the features already stored).
-class DatabaseGroup extends StatefulWidget {
-  const DatabaseGroup({super.key, required this.deps});
-
-  final SettingsDeps deps;
-
-  @override
-  State<DatabaseGroup> createState() => _DatabaseGroupState();
-}
-
-class _DatabaseGroupState extends State<DatabaseGroup> {
-  SettingsDeps get d => widget.deps;
-
-  /// A maintenance job, or a PCA recompute, is running.
-  bool _busy = false, _pcaBusy = false;
-
-  late final MaintenanceJobs _jobs = MaintenanceJobs(
-    dataDir: d.dataDir,
-    library: d.library,
-    player: d.player,
-  );
-
-  /// main.py `open_maintenance_confirmation` / `open_wipe_confirmation`;
-  /// the texts are the ones the Mac shows ([kRemoteConfirms]).
-  Future<void> _confirmThen(String kind) async {
-    final spec = kRemoteConfirms['maintenance.$kind']!;
-    final ok = await confirmDelete(
-      context,
-      title: '${spec['title']}',
-      message: '${spec['message']}',
-      confirmLabel: '${spec['confirm']}',
-    );
-    if (!ok || !mounted) return;
-    setState(() => _busy = true);
-    final r = await _jobs.run(kind);
-    if (!mounted) return;
-    setState(() => _busy = false);
-    notifySettings(r.text);
-  }
-
-  /// `_do_recompute_pca`: `build_acoustic_edges` alone.
-  Future<void> _recomputePca() async {
-    setState(() => _pcaBusy = true);
-    try {
-      await d.library.rebuildSimilarityGraph(metadata: false);
-      notifySettings('PCA space rebuilt.');
-    } catch (e) {
-      notifySettings('PCA recompute failed: $e', problem: true);
-    } finally {
-      if (mounted) setState(() => _pcaBusy = false);
-    }
-  }
-
-  Future<void> _confirmRecomputeAllDsp() async {
-    final ok = await confirmDelete(
-      context,
-      title: 'Recompute All DSP Features?',
-      message:
-          'This will purge all existing DSP features and recompute every track '
-          'in your library from scratch. Depending on library size, this may '
-          'take a while.\n\nYour audio files and play counts will NOT be '
-          'touched.',
-      confirmLabel: 'Recompute All',
-    );
-    if (!ok || !mounted) return;
-    _computeDsp(DspEntry.recomputeAll);
-  }
-
-  /// settings.py `_do_compute_dsp` / `_do_recompute_all_dsp`.
-  void _computeDsp(DspEntry entry) {
-    d.library.analysis
-        .run(
-          entry,
-          notice: (n) =>
-              notifySettings(n.text, problem: n.kind == DspNoticeKind.error),
-        )
-        .ignore();
-  }
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: d.library.analysis,
-    builder: (context, _) => _build(context),
-  );
-
-  Widget _build(BuildContext context) {
-    final repo = d.library.repository;
-    final analysis = d.library.analysis;
-    final can =
-        !_busy && !_pcaBusy && !analysis.running && (repo?.writable ?? false);
-    VoidCallback? when(VoidCallback f) => can ? f : null;
-    return GroupBody(
-      spacing: 26,
-      children: [
-        SettingsSection(
-          header: 'Database Maintenance',
-          info:
-              'Wipe or reset specific tables and indexes in the local '
-              'application database. Your actual music files will NOT be '
-              'touched.',
-          children: [
-            SettingsAnchor(
-              id: 'database.library_index',
-              child: SettingsTile.action(
-                leading: const SettingsIcon(Icons.format_list_bulleted_rounded),
-                title: 'Library Index',
-                subtitle: 'Clear indexed music, playlists and metadata',
-                destructive: true,
-                onTap: when(() => _confirmThen('library_index')),
-              ),
-            ),
-            SettingsAnchor(
-              id: 'database.dsp_features',
-              child: SettingsTile.action(
-                leading: const SettingsIcon(Icons.graphic_eq_rounded),
-                title: 'DSP Features',
-                subtitle: 'Purge acoustic features and the PCA space',
-                destructive: true,
-                onTap: when(() => _confirmThen('dsp_features')),
-              ),
-            ),
-            SettingsAnchor(
-              id: 'database.wipe',
-              child: SettingsTile.action(
-                leading: SettingsIcon(
-                  Icons.delete_forever_rounded,
-                  color: context.danger,
-                ),
-                title: 'Wipe DB',
-                subtitle: 'Clear the search index and all metadata',
-                destructive: true,
-                onTap: when(() => _confirmThen('wipe_db')),
-              ),
-            ),
-            if (_busy)
-              const SettingsCustomTile(child: LinearProgressIndicator()),
-          ],
-        ),
-        SettingsAnchor(
-          id: 'database.compute',
-          child: SettingsSection(
-            header: 'Compute Pipeline',
-            info:
-                'Run the DSP / graph / PCA pipeline manually instead of going '
-                'through Jarvis.',
-            children: [
-              SettingsTile.action(
-                leading: const SettingsIcon(Icons.play_arrow_rounded),
-                title: 'Commence/Continue DSP Compute',
-                onTap: when(() => _computeDsp(DspEntry.settings)),
-              ),
-              SettingsTile.action(
-                leading: const SettingsIcon(Icons.replay_rounded),
-                title: 'Recompute All DSP Features',
-                onTap: when(_confirmRecomputeAllDsp),
-              ),
-              SettingsAnchor(
-                id: 'database.pca',
-                child: SettingsTile.action(
-                  leading: const SettingsIcon(Icons.scatter_plot_rounded),
-                  title: 'Recompute PCA',
-                  onTap: when(_recomputePca),
-                ),
-              ),
-              if (analysis.running) ...[
-                SettingsCustomTile(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      LinearProgressIndicator(value: analysis.progress),
-                      if (analysis.status.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Text(analysis.status, style: SettingsStyle.subtitle),
-                      ],
-                    ],
-                  ),
-                ),
-                SettingsTile.action(title: 'Cancel', onTap: analysis.cancel),
-              ] else if (_pcaBusy)
-                const SettingsCustomTile(child: LinearProgressIndicator()),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Advanced
 
 /// settings.py `_build_advanced_group`: state bundle export and import,
@@ -1515,6 +1351,113 @@ class AdvancedGroup extends StatefulWidget {
 class _AdvancedGroupState extends State<AdvancedGroup> {
   final _editor = TextEditingController();
   SettingsDeps get d => widget.deps;
+
+  /// A reset is running.
+  bool _busy = false;
+
+  /// The three wipes (M2, once Settings → Database Management), each
+  /// behind the dialog the Mac shows too ([kRemoteConfirms]).
+  Future<void> _reset(BuildContext row) async {
+    final kind = await showAnchoredMenu<String>(
+      row,
+      alignRight: true,
+      width: 290,
+      items: [
+        const AnchoredMenuItem(
+          value: 'library_index',
+          label: 'Library index',
+          subtitle: 'Forget the files and playlists; a scan finds them again',
+          leading: Icon(Icons.format_list_bulleted_rounded, size: 20),
+        ),
+        const AnchoredMenuItem(
+          value: 'dsp_features',
+          label: 'Acoustic features',
+          subtitle: 'Analyse every track again',
+          leading: Icon(Icons.graphic_eq_rounded, size: 20),
+        ),
+        AnchoredMenuItem(
+          value: 'wipe_db',
+          label: 'Everything',
+          subtitle: 'Songs, playlists and plays, on every linked device',
+          dividerBefore: true,
+          leading: Icon(
+            Icons.delete_forever_rounded,
+            size: 20,
+            color: row.danger,
+          ),
+        ),
+      ],
+    );
+    if (kind == null || !mounted) return;
+    final spec = kRemoteConfirms['maintenance.$kind']!;
+    final ok = await confirmDelete(
+      context,
+      title: '${spec['title']}',
+      message: '${spec['message']}',
+      confirmLabel: '${spec['confirm']}',
+    );
+    if (!ok || !mounted) return;
+    setState(() => _busy = true);
+    final r = await _jobs.run(kind);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    notifySettings(r.text);
+  }
+
+  /// M3: one row for both caches.
+  Future<void> _clearCache(BuildContext row) async {
+    final pick = await showAnchoredMenu<String>(
+      row,
+      alignRight: true,
+      items: [
+        AnchoredMenuItem(
+          value: 'art',
+          label: 'Album artwork',
+          leading: Icon(
+            Icons.image_rounded,
+            size: 20,
+            color: row.palette.album,
+          ),
+        ),
+        AnchoredMenuItem(
+          value: 'preview',
+          label: 'Previews',
+          leading: Icon(
+            Icons.music_note_rounded,
+            size: 20,
+            color: row.palette.track,
+          ),
+        ),
+        const AnchoredMenuItem(
+          value: 'both',
+          label: 'Both',
+          dividerBefore: true,
+          leading: Icon(Icons.cleaning_services_rounded, size: 20),
+        ),
+      ],
+    );
+    if (pick == null) return;
+    if (pick != 'preview') await _snackOf(_jobs.clearAlbumCache);
+    if (pick != 'art') await _snackOf(_jobs.clearPreviewCache);
+  }
+
+  /// M3: the raw editor on a page of its own.
+  void _openEditor() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (ctx) => Scaffold(
+          body: SafeArea(
+            top: false,
+            child: SubpageFrame(
+              title: 'config.toml',
+              onBack: () => Navigator.of(ctx).maybePop(),
+              child: GroupBody(children: [_editorSection(ctx)]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -1667,21 +1610,13 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
           child: SettingsSection(
             header: 'Cache',
             children: [
-              SettingsTile.action(
-                title: 'Clear Album Artwork Cache',
-                leading: SettingsIcon(
-                  Icons.image_rounded,
-                  color: context.palette.album,
+              Builder(
+                builder: (row) => SettingsTile.nav(
+                  title: 'Clear cache',
+                  subtitle: 'Album artwork, previews',
+                  leading: const SettingsIcon(Icons.cleaning_services_rounded),
+                  onTap: () => _clearCache(row),
                 ),
-                onTap: () => _snackOf(_jobs.clearAlbumCache),
-              ),
-              SettingsTile.action(
-                title: 'Clear Preview Cache',
-                leading: SettingsIcon(
-                  Icons.music_note_rounded,
-                  color: context.palette.track,
-                ),
-                onTap: () => _snackOf(_jobs.clearPreviewCache),
               ),
             ],
           ),
@@ -1690,47 +1625,86 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
           id: 'advanced.toml',
           child: SettingsSection(
             header: 'Raw Configuration',
-            info: 'Edits config.toml directly; saved exactly as typed.',
             children: [
-              SettingsCustomTile(
-                child: TextField(
-                  controller: _editor,
-                  minLines: 15,
-                  maxLines: 25,
-                  style: const TextStyle(
-                    color: Tokens.text,
-                    fontFamily: 'monospace',
-                    fontSize: 11,
-                    height: 1.4,
+              SettingsTile.nav(
+                title: 'Edit config.toml',
+                subtitle: 'Saved exactly as typed',
+                leading: const SettingsIcon(Icons.code_rounded),
+                onTap: _openEditor,
+              ),
+            ],
+          ),
+        ),
+        SettingsAnchor(
+          id: 'advanced.reset',
+          child: SettingsSection(
+            header: 'Reset',
+            info:
+                'Clears parts of the library database. Your music files '
+                'are never touched.',
+            children: [
+              Builder(
+                builder: (row) => SettingsTile.action(
+                  title: 'Reset…',
+                  subtitle: 'Library index, acoustic features or everything',
+                  destructive: true,
+                  leading: SettingsIcon(
+                    Icons.delete_forever_rounded,
+                    color: context.danger,
                   ),
-                  decoration: InputDecoration(
-                    filled: true,
-                    fillColor: Tokens.surface2,
-                    contentPadding: const EdgeInsets.all(12),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide.none,
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                    ),
-                  ),
+                  onTap: _busy || !(d.library.repository?.writable ?? false)
+                      ? null
+                      : () => _reset(row),
                 ),
               ),
-              SettingsTile.action(
-                title: 'Save Configuration',
-                leading: const SettingsIcon(Icons.save_rounded),
-                onTap: _saveConfig,
-              ),
+              if (_busy)
+                const SettingsCustomTile(child: LinearProgressIndicator()),
             ],
           ),
         ),
       ],
     );
   }
+
+  Widget _editorSection(BuildContext context) => SettingsSection(
+    header: 'Raw Configuration',
+    info: 'Edits config.toml directly; saved exactly as typed.',
+    children: [
+      SettingsCustomTile(
+        child: TextField(
+          controller: _editor,
+          minLines: 15,
+          maxLines: 25,
+          style: const TextStyle(
+            color: Tokens.text,
+            fontFamily: 'monospace',
+            fontSize: 11,
+            height: 1.4,
+          ),
+          decoration: InputDecoration(
+            filled: true,
+            fillColor: Tokens.surface2,
+            contentPadding: const EdgeInsets.all(12),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide.none,
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide(
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            ),
+          ),
+        ),
+      ),
+      SettingsTile.action(
+        title: 'Save Configuration',
+        leading: const SettingsIcon(Icons.save_rounded),
+        onTap: _saveConfig,
+      ),
+    ],
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1741,48 +1715,6 @@ class AboutGroup extends StatelessWidget {
   const AboutGroup({super.key});
 
   static const github = 'https://github.com/cmitsakopoulos/Mai-An-Lab';
-
-  static const _features = [
-    (
-      'High-Fidelity Audio & Streaming',
-      'Seamless Qobuz & Deezer integration supporting Hi-Res FLAC and MP3 '
-          'streaming, metadata fetching, and track downloading with your '
-          'personal accounts.',
-      Icons.high_quality_rounded,
-    ),
-    (
-      'DSP & Similarity Engine',
-      'Native audio analysis (spectral centroid, RMS energy, rhythm/tempo, '
-          'timbre vectors) powering intelligent Auto-Play queues and track '
-          'similarity matching.',
-      Icons.graphic_eq_rounded,
-    ),
-    (
-      'Jarvis AI Assistant',
-      'Natural language voice & text control powered by Google Gemini or '
-          'local LLM servers (Ollama, LM Studio) for queue, playback, and '
-          'discovery management.',
-      Icons.smart_toy_rounded,
-    ),
-    (
-      'Parametric Equalizer & DSP',
-      'Interactive 5-band equalizer with real-time curve rendering, custom '
-          'preset saving, and audio dynamism enhancement.',
-      Icons.tune_rounded,
-    ),
-    (
-      'Metadata Workbench',
-      'Advanced tag cleaning, canonical artist normalization, and '
-          'MusicBrainz metadata enrichment to optimize library intelligence.',
-      Icons.label_important_rounded,
-    ),
-    (
-      'Library & Playback Analytics',
-      'Track play history, listener statistics, most listened breakdown, '
-          'and local cache management.',
-      Icons.analytics_rounded,
-    ),
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -1814,17 +1746,6 @@ class AboutGroup extends StatelessWidget {
               ),
             ],
           ),
-        ),
-        SettingsSection(
-          header: 'Core Features',
-          children: [
-            for (final (title, desc, icon) in _features)
-              SettingsTile(
-                title: title,
-                subtitle: desc,
-                leading: SettingsIcon(icon),
-              ),
-          ],
         ),
         SettingsSection(
           header: 'Project',

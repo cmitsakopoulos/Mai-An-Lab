@@ -228,6 +228,13 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   computer's page, manual IP, unpair) are each one row with a dropdown;
   every picker in Settings opens a dropdown at the row instead of a sheet.
   Log: docs/LOG_5.3_FIXES.md (S1–S6).
+- **Tidier Settings.** The Database page is gone: acoustic analysis lives
+  only in Audio & DSP (with Recompute the map and Rebuild all under More),
+  and the wipes are one "Reset…" dropdown in Advanced. Cache clearing is one
+  row, the config.toml editor opens on its own page, Library views and
+  Search-before-you-type are one ticked row each, "Show Jarvis in the Hub"
+  moved to AI Assistant, the boost read-out sits under the Dynamism switch,
+  and About drops its feature list. Log: docs/LOG_5.3_FIXES.md (M1–M8).
 
 ### Fixed
 

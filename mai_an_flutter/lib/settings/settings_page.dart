@@ -202,9 +202,7 @@ Widget hubPageBody(SettingsDeps d, SettingsPage p) => switch (p) {
         manager: m,
         // iPhone: the private Mac Soulseek fixture, when configured.
         openSoulseekLab:
-            Platform.isIOS &&
-                companionLabConfigured &&
-                d.iphoneSoulseek != null
+            Platform.isIOS && companionLabConfigured && d.iphoneSoulseek != null
             ? () => showSoulseekSheet(context, d.iphoneSoulseek!)
             : null,
         bundles: d.bundles,
@@ -332,7 +330,6 @@ class SettingsScreenState extends State<SettingsScreen> {
         null => const Center(child: Dim('The library is read-only.')),
       },
       SettingsPage.permissions => const PermissionsGroup(),
-      SettingsPage.database => DatabaseGroup(deps: d),
       SettingsPage.advanced => AdvancedGroup(deps: d),
       SettingsPage.updates => switch (d.sync?.updateChecker) {
         final c? => UpdatesGroup(checker: c, config: d.config),
@@ -537,7 +534,6 @@ class _Hub extends StatelessWidget {
       SettingsPage.account => palette.warning,
       SettingsPage.assistant => Theme.of(context).colorScheme.primary,
       SettingsPage.permissions => palette.success,
-      SettingsPage.database => palette.danger,
       SettingsPage.advanced => const Color(0xFF8E8E93),
       SettingsPage.updates => palette.decor(const Color(0xFF30D158)),
       SettingsPage.about => const Color(0xFF636366),
@@ -615,7 +611,6 @@ class _Hub extends StatelessWidget {
         _group(context, 'Library', [
           _entry(SettingsPage.storage),
           if (hasWorkbench) _entry(SettingsPage.metadata),
-          _entry(SettingsPage.database),
         ]),
         _group(context, 'Accounts', [
           _entry(SettingsPage.account),

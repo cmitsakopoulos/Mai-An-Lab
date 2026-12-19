@@ -34,7 +34,7 @@
    "query": "wipe",
    "titles": [
     "Haptic Feedback",
-    "Database Management"
+    "Advanced"
    ]
   },
   {
@@ -42,7 +42,7 @@
    "titles": [
     "Audio & DSP",
     "Haptic Feedback",
-    "Database Management"
+    "Advanced"
    ]
   },
   {
@@ -66,8 +66,7 @@
   {
    "query": "download",
    "titles": [
-    "Storage & Paths",
-    "Database Management"
+    "Storage & Paths"
    ]
   },
   {
@@ -211,39 +210,38 @@
   {
    "query": "database",
    "titles": [
-    "Database Management"
+    "Advanced"
    ]
   },
   {
    "query": "databse",
    "titles": [
     "Appearance",
-    "Database Management"
+    "Advanced"
    ]
   },
   {
    "query": "clear",
    "titles": [
-    "Database Management"
+    "Advanced"
    ]
   },
   {
    "query": "cache",
    "titles": [
-    "Database Management"
+    "Advanced"
    ]
   },
   {
    "query": "clear cache",
    "titles": [
-    "Database Management"
+    "Advanced"
    ]
   },
   {
    "query": "reset",
    "titles": [
     "Audio & DSP",
-    "Database Management",
     "Advanced"
    ]
   },
@@ -307,8 +305,7 @@
    "query": "dsp",
    "titles": [
     "Devices & Sync",
-    "Audio & DSP",
-    "Database Management"
+    "Audio & DSP"
    ]
   },
   {
@@ -404,7 +401,6 @@
     "Haptic Feedback",
     "Metadata",
     "Permissions",
-    "Database Management",
     "Advanced",
     "Updates",
     "About"
@@ -446,8 +442,7 @@
    "query": "library",
    "titles": [
     "Storage & Paths",
-    "Metadata",
-    "Database Management"
+    "Metadata"
    ]
   },
   {
@@ -470,19 +465,19 @@
   {
    "query": "pca",
    "titles": [
-    "Database Management"
+    "Audio & DSP"
    ]
   },
   {
    "query": "index",
    "titles": [
-    "Database Management"
+    "Advanced"
    ]
   },
   {
    "query": "sqlite",
    "titles": [
-    "Database Management"
+    "Advanced"
    ]
   },
   {
@@ -514,7 +509,6 @@
    "query": "preset",
    "titles": [
     "Audio & DSP",
-    "Database Management",
     "Advanced"
    ]
   },

@@ -57,6 +57,9 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
   static const _personalityPresets = kPersonalityPresets;
 
   late bool _llmEnabled;
+
+  /// `appearance.show_jarvis` (M5: was Appearance → Assistant).
+  late bool _showJarvis;
   late String _provider;
   late String _model;
   late String _researchMode;
@@ -89,6 +92,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
   void _loadFromConfig() {
     final a = d.config.config.assistant;
     _llmEnabled = a.llmEnabled;
+    _showJarvis = d.config.config.showJarvis;
     _provider = a.llmProvider.isEmpty ? 'gemini' : a.llmProvider;
     _model = a.geminiModel.isEmpty ? defaultGeminiModel : a.geminiModel;
     _researchMode = a.researchMode.isEmpty ? 'hybrid' : a.researchMode;
@@ -138,6 +142,13 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
   Future<void> _onEnabled(bool v) async {
     setState(() => _llmEnabled = v);
     await _write({'llm_enabled': v});
+  }
+
+  Future<void> _onShowJarvis(bool v) async {
+    setState(() => _showJarvis = v);
+    await d.config.update({
+      'appearance': {'show_jarvis': v},
+    });
   }
 
   Future<void> _onProvider(String v) async {
@@ -306,6 +317,14 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
                     'analysis',
                 value: _llmEnabled,
                 onChanged: _onEnabled,
+              ),
+            ),
+            SettingsAnchor(
+              id: 'assistant.jarvis_tab',
+              child: SettingsTile.toggle(
+                title: 'Show Jarvis in the Hub',
+                value: _showJarvis,
+                onChanged: _onShowJarvis,
               ),
             ),
             SettingsAnchor(

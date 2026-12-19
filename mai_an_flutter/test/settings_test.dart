@@ -281,7 +281,6 @@ void main() {
         'Audio & DSP',
         'Haptic Feedback',
         'Permissions',
-        'Database Management',
         'Advanced',
         'About',
       ]) {
@@ -289,9 +288,10 @@ void main() {
       }
       await tester.enterText(find.byType(TextField), 'wipe');
       await tester.pump();
+      // The resets live in Advanced (M2).
       expect(find.text('SEARCH RESULTS (2)'), findsOneWidget);
       expect(
-        find.text('[LIBRARY] Wipe database, compute DSP & PCA'),
+        find.text('[APP] Backups, caches, config and resets'),
         findsOneWidget,
       );
       await tester.enterText(find.byType(TextField), 'xyzzy');
@@ -329,13 +329,20 @@ void main() {
         await tester.tap(find.text('Artist (A–Z)').last);
         await tester.pumpAndSettle();
 
-        // Toggle Albums chip in Library Views card.
+        // Tick Albums in the Library views dropdown (M4).
         await tester.dragUntilVisible(
-          find.text('Albums'),
+          find.text('Library views'),
           find.byType(ListView).first,
           const Offset(0, -100),
         );
+        expect(find.text('4 of 5'), findsOneWidget);
+        await tester.tap(find.text('Library views'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Albums'));
+        await tester.pumpAndSettle();
+        await tester.tapAt(const Offset(4, 4));
+        await tester.pumpAndSettle();
+        expect(find.text('4 of 5'), findsNothing);
         await settle(
           tester,
           () =>
@@ -348,7 +355,6 @@ void main() {
         final app = t['appearance']! as Map;
         expect(app['show_albums'], true);
         expect(app['accent_color'], '#30D158');
-        expect(app['show_jarvis'], true);
         expect(app['glass_opacity'], closeTo(Tokens.defaultGlassOpacity, 0.01));
         expect((t['landing']! as Map)['show_search_history'], true);
         expect(t['general'], {
@@ -508,11 +514,11 @@ void main() {
       tester,
     ) async {
       await pumpSettings(tester, initial: SettingsPage.audio, height: 1200);
-      await settle(
-        tester,
-        () => find.text('Rebuild All').evaluate().isNotEmpty,
-      );
-      await tester.tap(find.text('Rebuild All'));
+      await settle(tester, () => find.text('More').evaluate().isNotEmpty);
+      await tester.tap(find.text('More'));
+      await tester.pumpAndSettle();
+      expect(find.text('Recompute the map'), findsOneWidget);
+      await tester.tap(find.text('Rebuild all'));
       await tester.pumpAndSettle();
       expect(find.text('Rebuild Acoustic Index?'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
@@ -547,11 +553,19 @@ void main() {
       expect(screen.overlaps(tester.getRect(anchor)), isTrue);
     });
 
-    testWidgets('Database Management clears the index after asking', (
+    testWidgets('Advanced › Reset clears the index after asking', (
       tester,
     ) async {
-      await pumpSettings(tester, initial: SettingsPage.database);
-      await tester.tap(find.text('Library Index'));
+      await pumpSettings(tester, initial: SettingsPage.advanced);
+      await tester.dragUntilVisible(
+        find.text('Reset…'),
+        find.byType(ListView).first,
+        const Offset(0, -200),
+      );
+      await tester.tap(find.text('Reset…'));
+      await tester.pumpAndSettle();
+      expect(find.text('Everything'), findsOneWidget);
+      await tester.tap(find.text('Library index'));
       await tester.pumpAndSettle();
       expect(find.text('Clear Library Index?'), findsOneWidget);
       await tester.tap(find.text('Clear Index'));
@@ -571,6 +585,10 @@ void main() {
       tester,
     ) async {
       await pumpSettings(tester, initial: SettingsPage.advanced);
+      // The editor opens on a page of its own (M3).
+      expect(find.textContaining('[downloads]'), findsNothing);
+      await tester.tap(find.text('Edit config.toml'));
+      await tester.pumpAndSettle();
       await settle(
         tester,
         () => find.textContaining('[downloads]').evaluate().isNotEmpty,
