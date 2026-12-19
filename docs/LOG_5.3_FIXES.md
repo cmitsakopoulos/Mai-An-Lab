@@ -8,6 +8,38 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Round 4: Phone page titles (2026-12-19)
+
+The phone's top bar (`PageHeader`) gets a large title that collapses on
+scroll, like iOS large titles and Material's large top app bar. All of it is
+in shared Dart, so iOS gets it by merging `ios/5.3`, with no native work.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| P1 | **Large title that collapses on scroll.** On a screen at least 600 px tall, the title sits on its own row under the back/actions row: 34 px, w800, aligned with the content gutter. Row height is 46 px, or 64 px with a caption, times the capped text scale. As the page scrolls, that row shrinks by exactly the distance scrolled, so chrome and content move together, and it fades out. Over the last 40 % of the collapse the small title (20 px, w700) fades in, in the top row. `HeaderInsets.topOf` is the header's height with the title expanded and stays the same while scrolling, so lists don't re-pad. The new `HeaderInsets.collapseOf` (a `ValueListenable<double>`) lets pinned overlays follow the header up; Search's progress banners use it. Only vertical, top-down scrollables drive it: reversed chat lists and horizontal rails are ignored. `ScrollMetricsNotification` keeps it right when a list is swapped. | `mai_an_flutter/lib/ui/page_header.dart`, `lib/search/search_screen.dart` (overlay banners) | Android, iOS | none (shared Dart). On iOS this matches `prefersLargeTitles`; nothing native is used |
+| P2 | **Long titles shrink to fit** (`FittedBox` scale-down) in both the large and the compact title instead of ending in "…". Text scale in the header is capped at 1.3× (`MediaQuery.withClampedTextScaling`), so the bar keeps its shape at large font settings. | `page_header.dart` | Android, iOS | none |
+| P3 | **Caption under the large title.** The count (e.g. "1,234 tracks" in Library) shows under the large title, 13 px dim, and inline in the compact title once collapsed. | `page_header.dart` (`_LargeTitle`, `_Title`) | Android, iOS | none |
+| P4 | **Tap the title to scroll to the top.** Either title, with the `select` haptic. A list more than 3 screens down jumps most of the way first, then animates (320 ms, easeOutCubic). Instant with reduced motion. Pages can override it with `onTitleTap`. | `page_header.dart` (`_titleTap`) | Android, iOS | none. iOS still has its own status-bar tap; both work |
+| P5 | **Title motion.** When a page comes back on screen (a tab switch, or returning from a pushed page), detected by `TickerMode` turning on, the title fades in and slides 12 px from the right (320 ms). When a title's text changes ("Playlist" → "3 selected", a Settings sub-page), it cross-fades. Both are off with reduced motion. | `page_header.dart` (`_entrance`, `_SwapText`) | Android, iOS | none |
+| P6 | **Screen readers.** The visible title is a heading (`Semantics(header: true)`) with a "Scroll to top" tap hint. The hidden copy (small or large) is excluded, so a title is never read twice. | `page_header.dart` (`_Tappable`) | Android, iOS | none (VoiceOver reads it as a heading) |
+| P7 | **One top bar everywhere.** The pages still on Material `AppBar` now use `PageHeader`: a friend's chat (avatar via the new `titleLeading`, last seen as caption, no large title), a playlist (large title, ✕ and "n selected" while selecting), Pair with QR code (compact, on black), Soulseek via Companion and Soulseek on this iPhone (large). Soulseek pages with a composer (rooms, private chats) use `largeTitle: false`. No `AppBar(` is left in `lib/`. | `lib/together/chat_page.dart`, `lib/library/playlist_page.dart` (`_body` takes the header's context for its top padding), `lib/sync/qr_scan_page.dart`, `lib/soulseek/companion_lab_page.dart`, `lib/soulseek/iphone_direct_search.dart`, `lib/soulseek/soulseek_chat_ui.dart` | Android, iOS | none. `iphone_direct_search.dart` is iOS-only: check it on a device |
+| P8 | **Compact on short screens.** Below 600 px of height (a phone in landscape, split screen) there is no large title, and the bar looks as before (24 px w800 title in the 52 px row). | `page_header.dart` (`largeTitleMinScreen`) | Android, iOS | none |
+| P9 | Tests: collapse follows the scroll and the inset stays constant, tap-to-top, heading semantics, compact on a short screen, long titles fit. | `mai_an_flutter/test/page_header_test.dart` | — | — |
+
+API for whoever touches headers next: `PageHeader(largeTitle:, titleLeading:,
+onTitleTap:)` are new; `HeaderInsets.collapseOf(context)` is new;
+`PageHeader.titleRowHeight` is unchanged (52).
+
+Checks run: `mai_an_flutter` analyze clean on changed files (2 pre-existing
+`onReorder` deprecation infos repo-wide); `page_header_test.dart` passes (5);
+previously failing affected tests (`assistant_ui_test`, `settings_test`,
+`library_screen_test`, `download_dock_test`, `grey_library_test`,
+`sync_hub_test`, `soulseek_test`) pass after unmounting the hidden title at
+opacity 0 and updating `soulseek_test` to scroll the target to mid-viewport;
+6 golden images updated in `test/goldens/` (`library_look_test`,
+`search_look_test`). The single baseline failure in `free_up_test.dart` is
+unrelated and pre-existing.
+
 ## Round 1b: delivery speed and Hub layout (2026-12-19)
 
 Found in use: every message took 15–20 s to show ✓✓. The Companion's
@@ -24,6 +56,15 @@ reaching their phone. This was a bug, not by design.
 | H2 | Companion Messages fits the window: the page doesn't scroll, only the chat list and the thread do, so ‹ Hub stays in view while writing. | `mai_an_mac/src/ui_style.dart`, `page_together.dart` (`body.hub-chats`) | macOS | n/a |
 | H3 | Companion Messages: an animated ‹ Hub pill sits left of "Chats" (slides in, chevron nudges on hover), and the page bar is hidden there. The chats column and the thread now reach from just under the top bar to just above the mini player, or to the window's bottom when nothing plays (measured, kept in step on resize and when the mini player shows or hides). | `mai_an_mac/src/ui_page.dart`, `page_together.dart` (`fit`), `ui_style.dart` (`.tg-back`, `.tg-col`) | macOS | n/a |
 | H4 | Jarvis moved from Tools to the Companion's Messages. It is the first chat; opening it (`#hub/jarvis`) puts its pane where the thread goes, with a chat-like header (bot avatar, provider badge, Phone voice, Clear, AI settings). Its phone subscription stops when another chat or page opens. The Tools tab is gone; `#tools/jarvis`, `#jarvis`, ⌘5, `g j` and ⌘K lead to `#hub/jarvis`. A new `bot` icon replaces the "J" avatar and the empty-state ✦. Phone: the Jarvis row's avatar is a bot (`smart_toy`) and the pin is gone. Also, `#hub/chats` no longer says "That friend isn't here anymore". | `mai_an_mac/src/ui_page.dart` (`#tgJarvis`), `src/ui/page_together.dart` (`showJarvis`), `src/ui/app.dart`, `src/ui/omni.dart`, `src/ui/core.dart` (`bot`), `src/ui/page_assistant.dart`, `src/ui_style.dart` (`.tg-jarvis`); `mai_an_flutter/lib/together/together_screen.dart` (`_jarvisTile`) | macOS, Android, iOS | Phone change is shared Dart; on iOS SF Symbols could use `brain`/`face.smiling` if Material's `smart_toy` looks off |
+
+## Round 3: Companion Tools (2026-12-19)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| T4 | Tools consolidation. Tab row: Metadata, Transfers, Updates, Diagnostics; `#toolsSub` removed; `#toReview` ("To review · n", only on Metadata when `app.reviewN` > 0) opens review, `#reviewBack` (‹) returns; the review count sits on the Metadata tab. Transfers: `.tx-bar` = drop zone + quality pill + Analyse + receive pill (menu: path and how to send from the phone, Open folder, Change…); `#movingCard` hidden when idle; history pill "Sent · n / Received · n". Updates: two columns (`.upd-cols`); installed app/engine collapse to an "Up to date · v (code)" line (also when the phone's live version equals the offer); history shows 5 with Show all; Copy SHA-256 in ⋯. Diagnostics: `.diag-cols`; empty reports = one line; connections hide closed sessions under 10 s ("N brief reconnects not shown"). `pillMenu`/`setPill`/`pick` moved to core. `fitTools` sizes every Tools panel after it shows and resets a stale page scroll. | `src/ui/app.dart`, `core.dart`, `page_metadata.dart`, `page_transfers.dart`, `page_updates.dart`, `page_devices.dart`, `page_phone.dart`, `src/ui_page.dart`, `src/ui_style.dart` | macOS | n/a |
+| T3 | Dev builds stop asking for the Mac password. `make_app.sh` (not `--release`) signs with a stable local certificate (`tool/sign_identity.sh`, own keychain) and leaves a `dev-build` marker; with it, `DownloadCredentials.forHome` uses `KeychainToFiles`: logins and the household key live in `OwnerCredentialFiles` (as on Linux), each copied from the Keychain once (`<name>.from-keychain` marks it). Releases keep the Keychain. `maian serve` no longer exits on a socket error from a client that hung up before being accepted (`runZonedGuarded`). | `mai_an_mac/src/download_credentials.dart`, `tool/make_app.sh`, `tool/sign_identity.sh`, `cli/maian.dart` | macOS | n/a (dev tooling; iOS uses its own Keychain) |
+| T2 | Metadata header collapsed into themed dropdowns. `#metaViews` moved into the Tools page bar (hidden off Metadata; `#toolsSub` hidden on it). New `pillMenu`/`setPill`/`pick` helpers (Library's `button.pill` + `.chev` + `openMenu`). Tracks: one show-and-sort pill replaces the Albums/Tracks segment and the sort select; "Show: …" pill with counts replaces the All/No genre/No year/Stale files segment and the three count chips. Lyrics: "Sort: …" pill, "Show: …" pill (Missing/Plain/Synced/Instrumental with counts), one "synced · missing" chip (still live during a batch). Artists: "From …" provider pill, "Show: …" pill (All/Review/Gaps/Suggestions with counts). Refresh is an icon button. Menus gained `on` (selected) and `count` items. | `src/ui/page_metadata.dart`, `src/ui/core.dart` (`populateMenu`), `src/ui_page.dart`, `src/ui/app.dart`, `src/ui_style.dart` | macOS | n/a |
+| T1 | Tools › Metadata doesn't scroll as a page on a window at least 1041×620 (`body.tools-fit`, `fitTools`). `#libMeta` reaches from the top bar to the mini player. The list card scrolls with sticky column heads; the inspector scrolls in its own column; the Lyrics batch and Artists run cards keep their height (up to 32%) and scroll inside. Smaller windows scroll as before. | `mai_an_mac/src/ui/app.dart` (`wireFitTools`, `fitTools`), `src/ui_style.dart` | macOS | n/a |
 
 ## Round 2: Companion Hub home (2026-12-19)
 

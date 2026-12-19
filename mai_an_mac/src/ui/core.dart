@@ -411,7 +411,7 @@ function populateMenu(pop, items, isSub = false) {
       continue;
     }
     const b = el('button', {
-      class: 'mi' + (it.danger ? ' danger' : '') + (it.sub ? ' two' : ''),
+      class: 'mi' + (it.danger ? ' danger' : '') + (it.sub ? ' two' : '') + (it.on ? ' on' : ''),
       role: 'menuitem',
       type: 'button',
       disabled: !!it.disabled,
@@ -422,7 +422,8 @@ function populateMenu(pop, items, isSub = false) {
         clearTimeout(subTimer);
         if (subMenu) subTimer = setTimeout(() => closeSub(false), 95);
       },
-    }, it.icon ? icon(it.icon) : el('i'), it.sub ? el('span', {}, el('span', {}, it.label), el('small', {}, it.sub)) : el('span', {}, it.label));
+    }, it.icon ? icon(it.icon) : el('i'), it.sub ? el('span', {}, el('span', {}, it.label), el('small', {}, it.sub)) : el('span', {class: it.count != null ? 'grow ell' : null}, it.label),
+      it.count != null ? el('small', {class: 'cnt'}, String(it.count)) : null);
     pop.append(b);
   }
 }
@@ -498,6 +499,21 @@ export function popper(b, open) {
   b.addEventListener('click', e => { e.stopPropagation(); if (menuOpen && menuOpen.anchor === b) closeMenu(); else open(b); });
   return b;
 }
+
+// A themed dropdown (Library's pill and chevron). [items] is a function, so
+// the menu shows the state at the moment it opens (5.3 fixes T2; shared by
+// all of Tools since T4).
+export function pillMenu(label, items, {id, aria, disabled, cls} = {}) {
+  const b = el('button', {class: 'pill on meta-pill' + (cls ? ' ' + cls : ''), type: 'button', id: id || null, 'aria-haspopup': 'menu', 'aria-label': aria || null, disabled: !!disabled},
+    el('span', {class: 'ell'}, label), el('span', {class: 'chev'}));
+  return popper(b, a => openMenu(a, items));
+}
+export function setPill(b, label) {
+  const s = b && b.querySelector('.ell');
+  if (s && s.textContent !== label) s.textContent = label;
+}
+/// A menu choice with a check when [on], and a right-aligned [count].
+export const pick = (label, on, run, count) => ({label, on, icon: on ? 'check' : null, count: count == null ? null : compact(count), run});
 
 document.addEventListener('pointerdown', e => {
   if (!menuOpen) return;

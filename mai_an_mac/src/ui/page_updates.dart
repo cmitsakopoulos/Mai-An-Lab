@@ -12,6 +12,15 @@ const advKey = 'maian.updates.advanced';
 let advForced = false;
 let draftDirty = false, offerDirty = false;
 let buildLines = -1, buildFirst = '';
+let histAll = false;
+
+/// One line for a part that needs nothing (5.3 fixes T4): what the phone
+/// runs, and a quiet note. The steps and details show only while a build
+/// is on its way.
+function upLine(tone, title, sub) {
+  return el('div', {class: 'upd-line'}, el('span', {class: 'upd-dot ' + (tone || '')}, icon(tone === 'ok' ? 'check' : 'clock')),
+    el('div', {class: 'grow', style: 'min-width:0'}, el('b', {class: 'ell'}, title), sub ? el('small', {class: 'ell'}, sub) : null));
+}
 
 const offeredText = u => 'Offering ' + (u.target === 'engine' ? 'Soulseek engine ' : '') + u.version_name + ' (' + u.version_code + ') to the phone';
 const saveDraft = saveLater(async v => { await post('/api/update/draft-notes', {text: v}); draftDirty = false; }, 600);
@@ -99,29 +108,35 @@ export function renderUpdates(s) {
   const e = s.engine_update;
   $('engWatchText').textContent = e.watch_error ? 'Could not offer the last engine build: ' + e.watch_error : e.watch_dir ? (u.auto ? 'Watching ' : 'Paused · ') + e.watch_dir : 'Choose the engine project';
   const onPhone = live && live.app_version ? ver(live.app_version) : (s.health.latest && s.health.latest.app && s.health.latest.app.version ? ver(s.health.latest.app.version) : null);
-  const st = (u.phone && u.phone.state) || '';
+  // The phone reporting this exact build counts as installed, as for the engine.
+  const runsOffer = c && live && live.app_version === c.version_name + '+' + c.version_code;
+  const st = runsOffer ? 'installed' : (u.phone && u.phone.state) || '';
   if (!c) {
-    fill('updBody', pipeline(onPhone, null), el('div', {class: 'small mute'}, 'No build on offer. New builds in the watched folder are offered on their own; Advanced has the rest.'));
+    fill('updBody', upLine('', onPhone ? 'The phone runs ' + onPhone : 'Not seen on the phone yet', 'Nothing on offer. New builds in the watched folder are offered on their own.'));
     fill('updRight', buildButton(s), btn('Choose APK…', chooseApk, 'ghost'));
   } else {
     let note = linked(s) ? 'The phone is live: it sees it right away and asks before installing.' : 'The phone sees it on its next check (every 15 s while Mai An is open) and asks before installing.';
-    if (st === 'installed') note = (u.phone.device || 'The phone') + ' runs this build.';
+    if (st === 'installed') note = ((u.phone && u.phone.device) || 'The phone') + ' runs this build.';
     else if (st === 'declined') note = 'Declined on the phone. Send again to ask once more.';
     else if (st === 'failed') note = 'Install failed: ' + (u.phone.error || 'unknown error');
     else if (st === 'installing') note = 'Waiting for the install to be confirmed on the phone.';
-    if (live && live.app_package && live.app_package !== c.package) note = 'This APK is ' + c.package + ' but the phone runs ' + live.app_package + ': it won\'t be offered.';
-    fill('updBody', pipeline(onPhone, c.version_name + ' (' + c.version_code + ')', [c.debuggable ? 'debug' : 'release', size(c.size), agoMs(c.published_at)].join(' · ')),
+    const wrongPkg = live && live.app_package && live.app_package !== c.package;
+    if (wrongPkg) note = 'This APK is ' + c.package + ' but the phone runs ' + live.app_package + ': it won\'t be offered.';
+    if (st === 'installed' && !wrongPkg) fill('updBody', upLine('ok', 'Up to date · ' + c.version_name + ' (' + c.version_code + ')',
+      [note, c.debuggable ? 'debug' : 'release', size(c.size), 'built ' + agoMs(c.published_at)].join(' · ')));
+    else fill('updBody', pipeline(onPhone, c.version_name + ' (' + c.version_code + ')', [c.debuggable ? 'debug' : 'release', size(c.size), agoMs(c.published_at)].join(' · ')),
       stepsFor(st), servedBar(u.served),
       el('div', {class: 'small ' + (st === 'failed' ? '' : 'mute'), style: st === 'failed' ? 'color:var(--bad)' : ''}, note),
       el('dl', {class: 'kv', style: 'margin-top:12px'}, el('dt', {}, 'Package'), el('dd', {class: 'mono'}, c.package), el('dt', {}, 'From'), el('dd', {}, (c.file_name || 'APK') + ' · ' + c.source), el('dt', {}, 'SHA-256'), el('dd', {class: 'mono', title: c.sha256}, c.sha256.slice(0, 20) + '…')));
-    fill('updRight', buildButton(s), st !== 'installed' ? btn('Send again', () => post('/api/update/resend'), 'ghost', 'down') : null, more([revealItem(() => post('/api/update/reveal')), {label: 'Replace with another APK…', icon: 'box', run: chooseApk}, '-',
+    fill('updRight', buildButton(s), st !== 'installed' ? btn('Send again', () => post('/api/update/resend'), 'ghost', 'down') : null, more([revealItem(() => post('/api/update/reveal')), {label: 'Replace with another APK…', icon: 'box', run: chooseApk},
+      {label: 'Copy SHA-256', icon: 'check', run: () => copyText(c.sha256, 'SHA-256 copied')}, '-',
       {label: 'Withdraw the offer', icon: 'undo', danger: true, run: () => post('/api/update/withdraw')}], 'More for the app build'));
   }
   renderNotes(s);
   const ec = e.current, est = (e.phone && e.phone.state) || '';
   const eOn = live && live.engine_version ? ver(live.engine_version) : (s.health.latest && s.health.latest.app && s.health.latest.app.engine ? ver(s.health.latest.app.engine) : null);
   if (!ec) {
-    fill('engBody', pipeline(eOn, null), el('div', {class: 'small mute'}, 'No engine build on offer. It ships with the app: the phone installs both in one update.'));
+    fill('engBody', upLine('', eOn ? 'The phone runs ' + eOn : 'Not seen on the phone yet', 'Nothing on offer. It ships with the app: one update installs both.'));
     fill('engRight');
   } else {
     const keyOk = !e.app_signer || !ec.signer || e.app_signer === ec.signer;
@@ -130,7 +145,8 @@ export function renderUpdates(s) {
     if (installed) note = (e.phone && e.phone.device || 'The phone') + ' runs this engine.';
     else if (est === 'failed') note = 'Install failed: ' + (e.phone.error || 'unknown error');
     else if (est === 'declined') note = 'Declined on the phone.';
-    fill('engBody', pipeline(eOn, ec.version_name + ' (' + ec.version_code + ')', [size(ec.size), agoMs(ec.published_at)].join(' · ')),
+    if (installed && keyOk) fill('engBody', upLine('ok', 'Up to date · ' + ec.version_name + ' (' + ec.version_code + ')', [note, size(ec.size), 'built ' + agoMs(ec.published_at)].join(' · ')));
+    else fill('engBody', pipeline(eOn, ec.version_name + ' (' + ec.version_code + ')', [size(ec.size), agoMs(ec.published_at)].join(' · ')),
       stepsFor(installed ? 'installed' : est), servedBar(e.served),
       keyOk ? el('div', {class: 'small mute'}, note) : notice('bad', 'alert', 'Signed with a different key than the app: the phone will refuse it. Rebuild the engine with ~/.android/debug.keystore.'),
       el('dl', {class: 'kv', style: 'margin-top:12px'}, el('dt', {}, 'From'), el('dd', {}, (ec.file_name || 'APK') + ' · ' + ec.source), el('dt', {}, 'Signing key'), el('dd', {class: 'mono', title: ec.signer || ''}, ec.signer ? ec.signer.slice(0, 20) + '…' : 'unsigned')));
@@ -139,7 +155,8 @@ export function renderUpdates(s) {
   }
   renderBuild(s);
   const OUT = {installed: ['ok', 'check', 'Installed'], failed: ['bad', 'x', 'Failed'], declined: ['warn', 'x', 'Declined'], replaced: ['', 'undo', 'Replaced'], withdrawn: ['', 'undo', 'Withdrawn']};
-  const hist = s.update_history || [];
+  const all = s.update_history || [], hist = histAll ? all : all.slice(0, 5);
+  fill('updHistRight', all.length > 5 ? btn(histAll ? 'Show fewer' : 'Show all ' + all.length, () => { histAll = !histAll; renderUpdates(app.S); }, 'ghost') : null);
   fill('updHistory', hist.length ? hist.map(h => {
     const o = OUT[h.outcome] || ['', 'clock', 'On offer'];
     return item(o[0], h.target === 'engine' ? 'box' : 'phone', (h.target === 'engine' ? 'Soulseek engine ' : 'Mai An ') + h.version_name + ' (' + h.version_code + ')',
@@ -147,8 +164,8 @@ export function renderUpdates(s) {
       badge(o[2], o[0] === 'ok' ? 'ok' : o[0] === 'bad' ? 'bad' : o[0] === 'warn' ? 'warn' : h.outcome ? '' : 'acc'),
       more(() => [h.notes ? {label: 'Copy what\'s new', icon: 'list', run: () => copyText(h.notes, 'Notes copied')} : null,
         h.sha256 ? {label: 'Copy SHA-256', icon: 'check', run: () => copyText(h.sha256, 'SHA-256 copied')} : null,
-        !h.outcome && h === hist.find(x => !x.outcome && x.target === h.target) ? '-' : null,
-        !h.outcome && h === hist.find(x => !x.outcome && x.target === h.target) ? {label: 'Withdraw the offer', icon: 'undo', danger: true, run: async () => {
+        !h.outcome && h === all.find(x => !x.outcome && x.target === h.target) ? '-' : null,
+        !h.outcome && h === all.find(x => !x.outcome && x.target === h.target) ? {label: 'Withdraw the offer', icon: 'undo', danger: true, run: async () => {
           const ok = await confirmPrompt({
             title: 'Withdraw build offer?',
             message: 'Stop offering this build to the phone?',
@@ -165,7 +182,9 @@ function renderNotes(s) {
   const d = $('draftNotes');
   if (!draftDirty && document.activeElement !== d && d.value !== (s.update.draft_notes || '')) d.value = s.update.draft_notes || '';
   const c = s.update.current;
-  $('offerNotesBox').hidden = !c;
+  const live = app.live;
+  const st = c && live && live.app_version === c.version_name + '+' + c.version_code ? 'installed' : (s.update.phone && s.update.phone.state) || '';
+  $('offerNotesBox').hidden = !c || st === 'installed';
   const o = $('offerNotes');
   if (c && !offerDirty && document.activeElement !== o && o.value !== (c.notes || '')) o.value = c.notes || '';
 }

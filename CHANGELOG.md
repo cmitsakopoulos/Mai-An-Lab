@@ -163,6 +163,9 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **Companion Tools is tidier:** four tabs (To review is a button on
+  Metadata), compact Transfers, Updates and Diagnostics, and every tab
+  fits the window with only its lists scrolling.
 - **Companion Hub is calmer:** no explanation line on entry, Add friend
   only on Friends, and Messages fills the window from the top bar to the
   player, with ‹ Hub beside Chats.
@@ -170,6 +173,11 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 - **Jarvis is a chat in Messages** on the Companion, left out of Tools
   (old links, ⌘5 and g j open it there), with a bot icon on both apps
   instead of the J and the phone's pin.
+
+- **Companion Tools › Metadata fits the window:** only the list and the
+  inspector scroll, not the whole page. Its controls are tidier: the
+  view switcher sits in the Tools tab row, and filters, sorting and the
+  sync source are themed dropdowns with counts.
 
 - **Companion Hub home fits the window:** the network graph stays on the
   left and the device details scroll in their card on the right. The
@@ -201,8 +209,18 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   top instead of jumping to Authentication or AI Assistant.
 
 - Android playlists: each playlist in the list is a card with a big cover and Play/Shuffle beside the name; the "Seed walk"-style label is gone (a small sparkle badge marks smart ones). On a playlist's page the cover is bigger, with Play and Shuffle to its right. Add songs and Extend the walk are also in the playlist's ⋯ menu, next to Rebuild.
+- **Large page titles (Android).** Every page opens with a big title on
+  its own row, which shrinks into the top bar as you scroll. Long titles
+  shrink to fit instead of being cut off, and counts sit under the title.
+  Tap the title to jump back to the top. The title slides in when you
+  switch tabs and reads as a heading to screen readers. Chats, playlists,
+  QR pairing and the Soulseek pages now use the same top bar. Phones in
+  landscape keep the compact bar. Log: docs/LOG_5.3_FIXES.md (P1–P9).
 
 ### Fixed
+
+- **Companion no longer stops** when a connection drops while it is still
+  starting up.
 
 - **Messages between friends work better and look like a messenger**
   (Android and Companion). Each message you send shows how far it got:

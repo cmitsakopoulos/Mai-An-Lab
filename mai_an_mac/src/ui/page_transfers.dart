@@ -4,21 +4,54 @@ const uiPageTransfersJs = r'''
 import {app} from '/js/state.js';
 import {
   $, H, post, el, size, agoMs, qLabel, fill, badge, empty, item, btn, more,
-  copyText, movingItems, notify, linked, revealItem, remote,
+  copyText, movingItems, notify, linked, revealItem, remote, pillMenu, setPill, pick,
 } from '/js/core.js';
 import {choosePath} from '/js/components.js';
 
 const SENDABLE = ['flac', 'mp3', 'm4a', 'aac', 'wav', 'aif', 'aiff', 'ogg', 'opus', 'wv', 'ape'];  // as the server's sendableAudio, and AUDIO below
 
 let histTab = 'sent';
+const QUALITIES = [['original', 'Original'], ['aac_256k', 'AAC 256'], ['aac_vbr_max', 'AAC best']];
+const HIST = [['sent', 'Sent'], ['received', 'Received'], ['backups', 'Backups']];
+const nameOf = (list, v) => (list.find(x => x[0] === v) || list[list.length - 1])[1];
+const homeShort = p => (p || '').replace(/^\/Users\/[^/]+/, '~');
+let qPill = null, recvPill = null, histPill = null;
+
+/// The send bar's format pill, where tracks from the phone land, and the
+/// history's pill (5.3 fixes T4: they were a segment, a card and a segment).
+function paintControls(s) {
+  if (!qPill) {
+    qPill = pillMenu('', () => QUALITIES.map(([k, l]) => pick(l, app.S && app.S.quality === k, () => post('/api/quality', {quality: k}))), {aria: 'Format sent to the phone'});
+    qPill.title = 'The format tracks are sent in';
+    fill('txCtl', qPill);
+    recvPill = pillMenu('', () => [
+      {label: homeShort(app.S && app.S.receive_dir), sub: 'On the phone: long-press a track or album → Send to the computer', disabled: true},
+      '-',
+      !app.S || app.S.headless || remote ? null : {label: 'Open folder', icon: 'external', run: () => post('/api/open-folder')},
+      {label: 'Change…', icon: 'box', run: changeDir},
+    ].filter(Boolean), {aria: 'Where tracks from the phone land', cls: 'ghost-pill'});
+    recvPill.classList.remove('on');
+    fill('txRecv', recvPill);
+    histPill = pillMenu('', () => HIST.map(([k, l]) => pick(l, histTab === k, () => { histTab = k; if (app.S) renderTransfers(app.S); }, histCount(app.S, k))), {aria: 'Which history'});
+    fill('histRight', histPill);
+  }
+  setPill(qPill, nameOf(QUALITIES, s.quality));
+  setPill(recvPill, 'From the phone → ' + homeShort(s.receive_dir));
+  recvPill.title = 'Tracks the phone sends land in ' + s.receive_dir;
+  setPill(histPill, nameOf(HIST, histTab) + ' · ' + histCount(s, histTab));
+}
+const histCount = (s, k) => !s ? 0 : (k === 'sent' ? s.sent : k === 'received' ? s.received : s.backups).length;
+
+async function changeDir() {
+  const path = await choosePath({title: 'Save tracks from the phone in', start: app.S && app.S.receive_dir, memo: 'receive'});
+  if (path) await post('/api/choose-receive-dir', {path});
+}
 const AUDIO = /\.(flac|mp3|m4a|aac|alac|wav|aiff?|ogg|opus|wv|ape)$/i;
 const offeredText = u => 'Offering ' + (u.target === 'engine' ? 'Soulseek engine ' : '') + u.version_name + ' (' + u.version_code + ') to the phone';
 
 export function renderTransfers(s) {
   const live = app.live;
-  for (const b of $('quality').children) b.classList.toggle('on', b.dataset.q === s.quality);
-  $('recvDir').textContent = s.receive_dir;
-  $('openFolder').hidden = !!s.headless || remote;
+  paintControls(s);
   const rows = movingItems(s).filter(Boolean);
   for (const t of s.pending) {
     const p = s.streaming[t.id];
@@ -27,9 +60,10 @@ export function renderTransfers(s) {
       p && p.done ? badge('Downloaded, confirming', 'ok') : badge(linked(s) ? 'Offered on the phone' : live ? 'Next check' : s.wake && s.wake.waking ? 'Waking the phone' : 'Goes when the phone is back'),
       more([{label: 'Don\'t send', icon: 'x', danger: true, run: () => post('/api/remove', {id: t.id})}], 'More for ' + t.title)));
   }
-  fill('moving', rows.length ? el('div', {class: 'list'}, rows) : empty('send', 'Nothing in flight', 'Drop tracks above to send them; they wait here until the phone takes them.'));
+  // In progress shows only while something moves (5.3 fixes T4).
+  $('movingCard').hidden = !rows.length && !s.prep;
+  fill('moving', rows.length ? el('div', {class: 'list'}, rows) : el('div', {class: 'small mute'}, 'Preparing…'));
   fill('queueRight', s.pending.length ? el('span', {class: 'small mute'}, s.pending.length + ' waiting' + (live ? '' : ' for the phone')) : null, s.prep ? btn('Cancel', () => post('/api/cancel-send'), 'ghost danger') : null, s.pending.length ? btn('Clear all', () => post('/api/clear-queue'), 'ghost danger') : null);
-  for (const b of $('histTabs').children) b.classList.toggle('on', b.dataset.h === histTab);
   let list = [];
   if (histTab === 'sent') list = s.sent.map(r => item('ok', 'up', r.title || 'Track', [r.artist, qLabel(r.quality), size(r.size), 'to ' + r.to, agoMs(r.at)].filter(Boolean).join(' · ')));
   const fileMenu = (path, name) => more([revealItem(() => post('/api/reveal', {path})), {label: 'Copy path', icon: 'list', run: () => copyText(path, 'Path copied')}], 'More for ' + name);
@@ -64,13 +98,6 @@ export async function handleFiles(files) {
 }
 
 export function initTransfers() {
-  $('histTabs').addEventListener('click', e => { const h = e.target.dataset && e.target.dataset.h; if (h) { histTab = h; if (app.S) renderTransfers(app.S); } });
-  $('quality').addEventListener('click', e => { const q = e.target.dataset && e.target.dataset.q; if (q) { post('/api/quality', {quality: q}); for (const b of $('quality').children) b.classList.toggle('on', b === e.target); } });
-  $('openFolder').addEventListener('click', () => post('/api/open-folder'));
-  $('changeDir').addEventListener('click', async () => {
-    const path = await choosePath({title: 'Save tracks from the phone in', start: app.S && app.S.receive_dir, memo: 'receive'});
-    if (path) await post('/api/choose-receive-dir', {path});
-  });
   $('drop').addEventListener('click', async () => {
     const paths = await choosePath({title: 'Send to the phone', files: true, multiple: true, ext: SENDABLE, confirm: 'Send', memo: 'send'});
     if (!paths) return;

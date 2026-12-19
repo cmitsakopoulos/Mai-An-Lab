@@ -982,7 +982,8 @@ export function renderReports(s) {
   const sig = R.items.map(r => r.id).join() + '|' + repOpen + '|' + base + '|' + (repOpen && repText[repOpen] ? 1 : 0);
   if (sig === app.repSig) return;
   app.repSig = sig;
-  if (!R.items.length) { fill('reports', empty('check', 'No problem reports', 'Reports sent from the phone (Hub → Devices & Sync → Report a Problem) and errors it catches show here.')); return; }
+  // Nothing to read: one quiet line, not a big empty card (5.3 fixes T4).
+  if (!R.items.length) { fill('reports', el('div', {class: 'rep-none'}, icon('check'), el('span', {}, el('b', {}, 'No problem reports.'), ' The phone sends them from Hub → Devices & Sync → Report a Problem, and errors it catches land here too.'))); return; }
   fill('reports', R.items.map(r => {
     const isNew = r.at > base, open = repOpen === r.id;
     const row = el('div', {class: 'item', style: 'cursor:pointer', onclick: () => toggleReport(r.id)},

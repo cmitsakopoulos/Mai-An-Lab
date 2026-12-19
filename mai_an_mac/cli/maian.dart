@@ -90,7 +90,24 @@ Future<void> main(List<String> args) async {
       : args;
   switch (cmd) {
     case 'serve':
-      exit(await _serve(_Args(rest)));
+      // A client that hangs up while its connection waits to be accepted
+      // makes dart:io's HttpServer throw OSError (EINVAL) from setOption,
+      // outside any handler, which used to stop the whole Companion. Such
+      // socket errors are only logged; anything else still stops it.
+      await runZonedGuarded(() async => exit(await _serve(_Args(rest))), (
+        e,
+        st,
+      ) {
+        if (e is OSError || e is SocketException) {
+          stderr.writeln('Ignored a socket error: $e');
+          return;
+        }
+        stderr
+          ..writeln('Unhandled exception:')
+          ..writeln(e)
+          ..writeln(st);
+        exit(255);
+      });
     case 'send':
       exit(await _send(_Args(rest)));
     case 'status':

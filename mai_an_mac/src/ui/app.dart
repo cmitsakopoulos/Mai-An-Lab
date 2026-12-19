@@ -58,40 +58,81 @@ function renderTools(s) {
     if (['metadata', 'review'].includes(toolsSub) || SYS_TAB[toolsSub]) toolsView = toolsSub;
   }
   // `reports`, `received`… show their tab; the tabs light up by the tab.
-  const tab = SYS_TAB[toolsView] || toolsView;
+  // To review is part of Metadata since 5.3 fixes T4: its tab lights up.
+  const tab = toolsView === 'review' ? 'metadata' : SYS_TAB[toolsView] || toolsView;
   document.body.dataset.toolsView = toolsView;
   const tabs = $('toolsTabs');
   if (tabs) for (const b of tabs.children) b.classList.toggle('on', b.dataset.tv === tab);
-  const sub = $('toolsSub');
-  if (sub) {
-    sub.textContent = tab === 'transfers'
-        ? 'Music between this computer and the phone. Drop tracks anywhere on this page to send them.'
-      : tab === 'updates'
-        ? 'New builds of the phone app and the Soulseek engine, offered to the phone. It asks before installing.'
-      : tab === 'diagnostics'
-        ? 'Problem reports from the phone, connection history, and the live link log.'
-      : tab === 'review'
-        ? 'Uncertain matches and tag disagreements waiting for your decision.'
-        : 'Albums & tracks tagger, artwork injection, SQL timed lyrics, and artist research.';
-  }
   $('libMeta').hidden = toolsView !== 'metadata';
+  // Metadata's views sit in the tab row (5.3 fixes T2); the tabs need no
+  // description line (T4).
+  $('metaViews').hidden = toolsView !== 'metadata';
+  paintToReview();
   $('libReview').hidden = toolsView !== 'review';
+  // Every tab fits the window: only the lists inside scroll (T1, T4).
+  document.body.classList.add('tools-fit');
+  wireFitTools();
   renderSystem(s, toolsView);
+  // Sized once the open panel shows, and again after layout settles.
+  fitTools();
+  requestAnimationFrame(fitTools);
+  setTimeout(fitTools, 120);
   if (SYS_TAB[toolsView]) return;
   renderLibraryFiles(s, {phone: toolsView === 'review'});
   if (toolsView === 'metadata') renderMetadata(s);
+}
+/// "To review · n" beside the tabs on Metadata, when anything waits.
+function paintToReview() {
+  const b = $('toReview');
+  if (!b) return;
+  const n = app.reviewN || 0;
+  b.hidden = toolsView !== 'metadata' || !n;
+  const t = 'To review · ' + compact(n);
+  if (n && b.textContent !== t) b.textContent = t;
+}
+/// The open Tools tab reaches from under its bar to just above the mini
+/// player (or the window's bottom) on a window big enough (ui_style's
+/// tools-fit query); otherwise it scrolls as a page.
+const TOOLS_FIT = '(min-width:1041px) and (min-height:620px)';
+let fitToolsWired = false;
+function wireFitTools() {
+  if (fitToolsWired) return;
+  fitToolsWired = true;
+  addEventListener('resize', fitTools);
+  if ($('mini') && window.ResizeObserver) new ResizeObserver(fitTools).observe($('mini'));
+}
+function fitBoxes() {
+  return [$('libMeta'), $('libReview'), ...document.querySelectorAll('.page[data-page="tools"] .dev-panel')].filter(Boolean);
+}
+function fitTools() {
+  const boxes = fitBoxes();
+  const on = document.body.dataset.page === 'tools' && matchMedia(TOOLS_FIT).matches;
+  // The page itself doesn't scroll while it fits: drop a scroll left over
+  // from another page (overflow:hidden still keeps it).
+  if (on && scrollY) scrollTo(0, 0);
+  for (const box of boxes) {
+    if (!on || box.hidden) { box.style.height = ''; continue; }
+    const top = box.getBoundingClientRect().top + scrollY;
+    const mini = $('mini');
+    const bottom = mini && !mini.hidden && mini.offsetHeight ? mini.getBoundingClientRect().top - 12 : innerHeight - 12;
+    box.style.height = Math.max(420, Math.floor(bottom - top)) + 'px';
+  }
 }
 function initTools() {
   const tabs = $('toolsTabs');
   if (tabs) {
     tabs.addEventListener('click', e => {
       const b = e.target.closest('[data-tv]'), v = b && b.dataset.tv;
-      if (!v || v === (SYS_TAB[toolsView] || toolsView)) return;
+      if (!v || v === toolsView) return;
       toolsView = toolsSub = app.sub = v;
       history.replaceState(null, '', '#tools/' + v);
       if (app.S) renderTools(app.S);
     });
   }
+  const toolsGo = v => { toolsView = toolsSub = app.sub = v; history.replaceState(null, '', '#tools/' + v); if (app.S) renderTools(app.S); };
+  $('toReview')?.addEventListener('click', () => toolsGo('review'));
+  const back = $('reviewBack');
+  if (back) { back.append(icon('left')); back.addEventListener('click', () => toolsGo('metadata')); }
 }
 
 // Number keys and g-chords.
@@ -321,6 +362,7 @@ function paintToolsBadge(s = app.S) {
   if (e.textContent !== String(text)) e.textContent = text;
   const want = 'count' + (cls ? ' ' + cls : '');
   if (e.className !== want) e.className = want;
+  paintToReview();
 }
 
 function render(s) {

@@ -200,13 +200,19 @@ function renderSessions(s) {
   const ss = s.health.sessions;
   const week = s.health.connected_7d_ms ? dur(s.health.connected_7d_ms / 1000) + ' this week' : '';
   if ($('connWeek').textContent !== week) $('connWeek').textContent = week;
-  const sig = week + '|' + ss.slice(0, 8).map(x => `${x.device}:${x.start}:${x.end || ''}`).join(',');
+  // Links that closed within seconds (a reconnect, a network switch) are
+  // folded away: they were most of the list (5.3 fixes T4).
+  const lenOf = x => ((x.end || x.last || Date.now()) - x.start) / 1000;
+  const shown = ss.filter(x => x.end == null || lenOf(x) >= 10).slice(0, 30);
+  const blips = ss.filter(x => x.end != null && lenOf(x) < 10).length;
+  const sig = week + '|' + blips + '|' + shown.map(x => `${x.device}:${x.start}:${x.end || ''}`).join(',');
   if (sig === sessionsSig) return;
   sessionsSig = sig;
-  fill('sessions', ss.length ? el('div', {class: 'list'}, ss.slice(0, 8).map(x => {
-    const open = x.end == null, len = ((x.end || x.last || Date.now()) - x.start) / 1000;
-    return item(open ? 'ok' : '', 'phone', x.device, when(x.start) + (open ? ' · connected now' : ' · ' + dur(len)), open ? badge('Live', 'ok') : null);
-  })) : empty(null, 'No connections yet', 'Each time the phone connects it shows here.'));
+  fill('sessions', shown.length ? el('div', {class: 'list'}, shown.map(x => {
+    const open = x.end == null;
+    return item(open ? 'ok' : '', 'phone', x.device, when(x.start) + (open ? ' · connected now' : ' · ' + dur(lenOf(x))), open ? badge('Live', 'ok') : null);
+  }), blips ? el('div', {class: 'tiny mute', style: 'padding:8px 2px 0'}, blips + ' brief reconnect' + (blips === 1 ? '' : 's') + ' (under 10 s) not shown') : null)
+    : empty(null, 'No connections yet', 'Each time the phone connects it shows here.'));
 }
 
 // ── Backup, offload controls, database & cache (Pack 4) ──

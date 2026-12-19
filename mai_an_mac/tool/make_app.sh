@@ -29,6 +29,20 @@ for a in "$@"; do
   esac
 done
 
+# Signing. A developer build is signed with a stable local certificate
+# (tool/sign_identity.sh makes it once), so macOS keeps remembering the
+# Keychain and folder access it was given: an ad-hoc signature changes
+# every build, the prompts come back, and the server waits on them unseen.
+# A release stays ad hoc: the certificate never leaves this Mac.
+SIGN=(--sign -)
+if ((!release)); then
+  if id=$(bash tool/sign_identity.sh 2>/dev/null); then
+    SIGN=(--sign "$(sed -n 1p <<<"$id")" --keychain "$(sed -n 2p <<<"$id")")
+  else
+    echo "Note: no local signing identity (tool/sign_identity.sh): signing ad hoc, so macOS may ask again" >&2
+  fi
+fi
+
 cd "$(dirname "$0")/.."
 NAME="Mai An Companion"
 APP="build/$NAME.app"
@@ -92,6 +106,9 @@ iconutil -c icns "$ICONSET" -o build/AppIcon.icns
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp build/maian "$APP/Contents/Resources/maian"
+# A dev build keeps logins in private files, not the Keychain, which would
+# ask for the password after every rebuild (see isDevBuild).
+((release)) || : > "$APP/Contents/Resources/dev-build"
 # Ship the guarded download transport beside maian. End users need neither
 # Python nor the compiler used here.
 sh tool/stage_engine.sh bundle "$APP/Contents/Resources/soulseek" "osx-arm64"
@@ -102,7 +119,7 @@ if [[ ! -f "$APP/Contents/Resources/soulseek/osx-arm64/maian-soulseek-engine" ]]
   exit 1
 fi
 sh tool/vpn/build.sh "$APP/Contents/Resources/maian-vpn"
-codesign --force --sign - "$APP/Contents/Resources/maian-vpn"
+codesign --force "${SIGN[@]}" "$APP/Contents/Resources/maian-vpn"
 cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # libusb, for the phone over a USB cable (src/usb_host.dart looks next to
 # the binary first). It links only macOS's own frameworks, so the copy runs
@@ -116,7 +133,7 @@ if [[ -n "$LIBUSB" ]]; then
   chmod u+w "$APP/Contents/Resources/libusb-1.0.0.dylib"
   install_name_tool -id @loader_path/libusb-1.0.0.dylib \
     "$APP/Contents/Resources/libusb-1.0.0.dylib" 2>/dev/null || true
-  codesign --force --sign - "$APP/Contents/Resources/libusb-1.0.0.dylib" >/dev/null 2>&1 || true
+  codesign --force "${SIGN[@]}" "$APP/Contents/Resources/libusb-1.0.0.dylib" >/dev/null 2>&1 || true
   # LGPL-2.1: its licence ships with it.
   lic="$(cd "$(dirname "$(realpath "$LIBUSB")")/.." && pwd)/COPYING"
   [[ -f $lic ]] && cp "$lic" "$APP/Contents/Resources/libusb-COPYING.txt"
@@ -135,7 +152,7 @@ if [[ -f $P2P ]]; then
   chmod u+w "$APP/Contents/Resources/libmaian_p2p.dylib"
   install_name_tool -id @loader_path/libmaian_p2p.dylib \
     "$APP/Contents/Resources/libmaian_p2p.dylib" 2>/dev/null || true
-  codesign --force --sign - "$APP/Contents/Resources/libmaian_p2p.dylib" >/dev/null 2>&1 || true
+  codesign --force "${SIGN[@]}" "$APP/Contents/Resources/libmaian_p2p.dylib" >/dev/null 2>&1 || true
   [[ -f ../maian_p2p/THIRD_PARTY_LICENSES.txt ]] &&
     cp ../maian_p2p/THIRD_PARTY_LICENSES.txt "$APP/Contents/Resources/maian_p2p-LICENSES.txt"
 elif ((release)); then
@@ -150,7 +167,7 @@ fi
 if clang -fobjc-arc -O2 -mmacosx-version-min=11.0 -framework AppKit \
     -framework UserNotifications tool/notify/MaiAnNotify.m \
     -o "$APP/Contents/MacOS/MaiAnNotify" 2>/dev/null; then
-  codesign --force --sign - "$APP/Contents/MacOS/MaiAnNotify" >/dev/null 2>&1 || true
+  codesign --force "${SIGN[@]}" "$APP/Contents/MacOS/MaiAnNotify" >/dev/null 2>&1 || true
 elif ((release)); then
   echo "MaiAnNotify did not build (xcode-select --install): a release needs it" >&2
   exit 1
@@ -161,7 +178,7 @@ fi
 # logs out then (5.2 D21). Without it only idle and the window close it.
 if clang -fobjc-arc -O2 -mmacosx-version-min=11.0 -framework AppKit \
     tool/power/MaiAnPower.m -o "$APP/Contents/MacOS/MaiAnPower" 2>/dev/null; then
-  codesign --force --sign - "$APP/Contents/MacOS/MaiAnPower" >/dev/null 2>&1 || true
+  codesign --force "${SIGN[@]}" "$APP/Contents/MacOS/MaiAnPower" >/dev/null 2>&1 || true
 elif ((release)); then
   echo "MaiAnPower did not build (xcode-select --install): a release needs it" >&2
   exit 1
@@ -251,8 +268,8 @@ sed -i '' -e "s#@VERSION@#${VERSION%%+*}#" -e "s#@DEFAULTS@#$DEFAULTS#" \
   "$APP/Contents/MacOS/launch"
 
 chmod +x "$APP/Contents/MacOS/launch" "$APP/Contents/Resources/maian"
-codesign --force --sign - "$APP/Contents/Resources/maian" >/dev/null 2>&1 || true
-codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+codesign --force "${SIGN[@]}" "$APP/Contents/Resources/maian" >/dev/null 2>&1 || true
+codesign --force "${SIGN[@]}" "$APP" >/dev/null 2>&1 || true
 echo "Built $APP ($VERSION)"
 
 if ((release)); then

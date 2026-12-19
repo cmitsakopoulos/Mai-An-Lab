@@ -1401,6 +1401,11 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
 
 /* Metadata Studio split-pane workspace */
 .meta-kpis{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+/* 5.3 fixes T2: dropdown pills and the Tools tab row */
+.meta-pill{max-width:260px}
+.meta-pill:disabled{opacity:.5;cursor:default}
+.menu-pop .mi small.cnt{margin-left:auto;padding-left:12px}
+.page[data-page="tools"] .page-bar>#metaViews{flex:none}
 .meta-kpi{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:var(--card2);border:1px solid var(--line);font-size:12px;color:var(--mute)}
 .meta-kpi.btn{cursor:pointer;font-weight:600}
 .meta-kpi.btn:hover{border-color:var(--line2);color:var(--ink)}
@@ -1413,6 +1418,73 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
 .meta-list-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 4px 10px;border-bottom:1px solid var(--line);margin-bottom:6px}
 .meta-insp{position:sticky;top:calc(var(--top) + 60px);max-height:calc(100vh - var(--top) - 142px);overflow:auto;display:flex;flex-direction:column;gap:12px;padding:16px}
 @media (max-width:1040px){.meta-insp{position:static;max-height:none}}
+/* Metadata fits the window (5.3 fixes T1): the list and inspector scroll in place */
+@media (min-width:1041px) and (min-height:620px){
+  html:has(body.tools-fit[data-page="tools"]),body.tools-fit[data-page="tools"]{overflow:hidden}
+  body.tools-fit[data-page="tools"] #libMeta{display:flex;flex-direction:column;min-height:0}
+  body.tools-fit[data-page="tools"] #libMeta>.lib-bar{flex:none}
+  body.tools-fit[data-page="tools"] #metaBody{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px}
+  body.tools-fit[data-page="tools"] #metaBody>:not(.meta-split){flex:none;max-height:32%;overflow:auto}
+  body.tools-fit[data-page="tools"] #metaBody>.card:only-child{flex:1;overflow:auto}
+  body.tools-fit[data-page="tools"] .meta-split{flex:1;min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch}
+  body.tools-fit[data-page="tools"] .meta-list-card{min-height:0;overflow:auto;overscroll-behavior:contain;padding-top:0}
+  body.tools-fit[data-page="tools"] .meta-list-head{position:sticky;top:0;z-index:2;background:var(--card);padding-top:12px}
+  body.tools-fit[data-page="tools"] .meta-insp{position:static;max-height:none;min-height:0;overscroll-behavior:contain}
+}
+/* Tools tabs, tidied (5.3 fixes T4) */
+.tx-bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 14px}
+.tx-drop{flex:1 1 360px;display:flex;align-items:center;gap:14px;padding:12px 16px;text-align:left}
+.tx-drop svg{width:22px;height:22px;margin:0;flex:none}
+.tx-drop .tiny{margin-top:2px}
+.tx-dsp{gap:8px;cursor:pointer;white-space:nowrap}
+.tx-sep{width:1px;align-self:stretch;background:var(--line)}
+.tx-recv .pill{max-width:360px}
+.tx-moving,.tx-hist{margin-top:16px}
+.upd-cols,.diag-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.diag-cols{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr)}
+@media (max-width:1040px){.upd-cols,.diag-cols{grid-template-columns:1fr}}
+.upd-main,.diag-main{display:flex;flex-direction:column;gap:16px;min-width:0}
+.upd-main>details.adv{margin-top:0}
+.upd-line{display:flex;gap:12px;align-items:center;padding:2px 0}
+.upd-line b{display:block;font-size:14px;font-weight:600}
+.upd-line small{display:block;color:var(--mute);font-size:12px;margin-top:1px}
+.upd-dot{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--card2);color:var(--mute);flex:none}
+.upd-dot.ok{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.upd-dot svg{width:15px;height:15px}
+.rep-none{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--mute);line-height:1.45}
+.rep-none svg{width:16px;height:16px;color:var(--ok);flex:none;margin-top:2px}
+.rep-none b{color:var(--ink);font-weight:600}
+#reviewBack{margin-right:4px}
+@media (min-width:1041px) and (min-height:620px){
+  body.tools-fit[data-page="tools"] #libReview{display:flex;flex-direction:column;min-height:0}
+  body.tools-fit[data-page="tools"] #libReview>.card{max-height:100%;overflow:auto;overscroll-behavior:contain}
+  body.tools-fit[data-page="tools"] .dev-panel{display:flex;flex-direction:column;min-height:0}
+  body.tools-fit[data-page="tools"] .dev-panel>.sec{flex:1;min-height:0;display:flex;flex-direction:column;margin-top:0}
+  body.tools-fit[data-page="tools"] .dev-panel>.sec>*{flex:none}
+  body.tools-fit[data-page="tools"] .tx-moving{max-height:35%;overflow:auto}
+  body.tools-fit[data-page="tools"] .dev-panel>.sec>.tx-hist,
+  body.tools-fit[data-page="tools"] .dev-panel>.sec>.upd-cols,
+  body.tools-fit[data-page="tools"] .dev-panel>.sec>.diag-cols{flex:1;min-height:0}
+  body.tools-fit[data-page="tools"] .tx-hist,
+  body.tools-fit[data-page="tools"] .upd-hist,
+  body.tools-fit[data-page="tools"] #connCard,
+  body.tools-fit[data-page="tools"] #logCard{display:flex;flex-direction:column;min-height:0}
+  body.tools-fit[data-page="tools"] .tx-hist>.head,
+  body.tools-fit[data-page="tools"] .upd-hist>.head,
+  body.tools-fit[data-page="tools"] #connCard>.head,
+  body.tools-fit[data-page="tools"] #logCard>.head{flex:none}
+  body.tools-fit[data-page="tools"] .upd-cols,
+  body.tools-fit[data-page="tools"] .diag-cols{grid-template-rows:minmax(0,1fr);align-items:stretch}
+  body.tools-fit[data-page="tools"] .upd-main,
+  body.tools-fit[data-page="tools"] .diag-main{min-height:0}
+  body.tools-fit[data-page="tools"] .upd-main{overflow:auto;overscroll-behavior:contain}
+  body.tools-fit[data-page="tools"] #repCard{flex:none;max-height:45%;overflow:auto}
+  body.tools-fit[data-page="tools"] #connCard{flex:1}
+  body.tools-fit[data-page="tools"] .tx-scroll,
+  body.tools-fit[data-page="tools"] .upd-scroll,
+  body.tools-fit[data-page="tools"] .diag-scroll,
+  body.tools-fit[data-page="tools"] #log{flex:1;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain}
+}
 .meta-insp-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding-bottom:10px;border-bottom:1px solid var(--line)}
 .meta-insp-head h3{margin:0;font-size:16px;letter-spacing:-.01em;line-height:1.25}
 .meta-insp-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:10px;border-top:1px solid var(--line);flex-wrap:wrap}

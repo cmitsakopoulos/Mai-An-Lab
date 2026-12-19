@@ -43,11 +43,18 @@ class DownloadCredentials {
     Directory root, {
     required Catalogue? Function() catalogue,
   }) {
-    final vault = Platform.isMacOS
-        ? CredentialKeychain(
-            sha256.convert(utf8.encode(root.absolute.path)).toString(),
-          )
-        : OwnerCredentialFiles(Directory('${root.path}/provider-credentials'));
+    final files = OwnerCredentialFiles(
+      Directory('${root.path}/provider-credentials'),
+    );
+    final DownloadCredentialVault vault;
+    if (!Platform.isMacOS) {
+      vault = files;
+    } else {
+      final keychain = CredentialKeychain(
+        sha256.convert(utf8.encode(root.absolute.path)).toString(),
+      );
+      vault = isDevBuild() ? KeychainToFiles(keychain, files) : keychain;
+    }
     return DownloadCredentials(vault, catalogue: catalogue);
   }
 
@@ -269,6 +276,19 @@ class OwnerCredentialFiles implements DownloadCredentialVault {
     }
   }
 
+  /// Whether [KeychainToFiles] already looked in the Keychain for [source].
+  bool copied(String source) =>
+      File('${_dir.path}/$source.from-keychain').existsSync();
+
+  void markCopied(String source) {
+    if (!vaultNameAllowed(source)) return;
+    if (!_dir.existsSync()) {
+      _dir.createSync();
+      _chmod(_dir.path, '700');
+    }
+    _writePrivate('$source.from-keychain', const []);
+  }
+
   SecretKeyData _key({bool create = false}) {
     final key = File('${_dir.path}/vault.key');
     if (create &&
@@ -309,5 +329,46 @@ class OwnerCredentialFiles implements DownloadCredentialVault {
     } finally {
       tmp.deleteSync(recursive: true);
     }
+  }
+}
+
+/// True in a developer build of the Companion (tool/make_app.sh without
+/// --release leaves a `dev-build` marker beside the binary). Its signature
+/// is not Apple-issued, so the Keychain ties each item to one exact build
+/// and asks for the login password after every rebuild: a dev build keeps
+/// logins in [OwnerCredentialFiles] instead.
+bool isDevBuild() {
+  final dir = File(Platform.resolvedExecutable).parent.path;
+  return File('$dir/dev-build').existsSync();
+}
+
+/// [files], filled once from [keychain]: each name is copied over the first
+/// time it is read, then the Keychain is not touched for it again.
+class KeychainToFiles implements DownloadCredentialVault {
+  KeychainToFiles(this._keychain, this._files);
+
+  final DownloadCredentialVault _keychain;
+  final OwnerCredentialFiles _files;
+
+  @override
+  String? read(String source) {
+    final kept = _files.read(source);
+    if (kept != null || _files.copied(source)) return kept;
+    String? old;
+    try {
+      old = _keychain.read(source);
+    } catch (_) {}
+    if (old != null) _files.write(source, old);
+    _files.markCopied(source);
+    return old;
+  }
+
+  @override
+  void write(String source, String value) => _files.write(source, value);
+
+  @override
+  void delete(String source) {
+    _files.delete(source);
+    _files.markCopied(source);
   }
 }

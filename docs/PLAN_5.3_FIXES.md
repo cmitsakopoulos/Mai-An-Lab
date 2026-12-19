@@ -90,3 +90,32 @@ The Hub home scrolled as one long page: tiles, graph and inspector, then
   playlists, taste, presets) leave the Hub home and go to Party, as a
   "With friends" card under the guest party.
 - **H8.** Phone Hub: unchanged in this round.
+
+### Round 3: Companion Tools (T1), asked 2026-12-19
+
+- **T1.** Tools › Metadata doesn't scroll as a page. It reaches from the top
+  bar to the mini player (or the window's bottom). Only the parts inside it
+  scroll: the track/lyrics/artist list (its column heads stay put) and the
+  inspector on the right. The Lyrics batch and Artists run cards stay above
+  and scroll inside themselves if long. On a narrow or short window the page
+  scrolls as before.
+- **T2.** Less clutter in Metadata. The view switcher (Albums & Tracks,
+  Lyrics, Artists) moves up into the Tools tab row, where the description
+  line was. Native selects and button rows become themed pill dropdowns:
+  one "Albums · by artist" pill for show + sort, a "Show: …" pill in each
+  list with counts per choice (replacing the count chips and the filter
+  buttons), "Sort: …" in Lyrics, "From MusicBrainz/Qobuz" in Artists.
+  Refresh becomes an icon button. One summary chip stays per view.
+- **T3.** Developer builds of the Companion stop asking for the Mac
+  password after every rebuild (so agents can rebuild and test unattended).
+  A stable local signing certificate; logins and the household key kept in
+  private encrypted files in dev builds, copied from the Keychain once.
+  Releases unchanged. Also: the Companion no longer exits when a client
+  hangs up while it is starting.
+- **T4.** Tools consolidated. Four tabs (To review folds into Metadata as a
+  "To review · n" button, with ‹ back), no description line. Transfers: one
+  bar (drop zone, quality, Analyse, receive-folder pill), In progress only
+  while something moves, history behind a "Sent/Received" pill. Updates:
+  "Up to date" one-liners, history in its own column (5, Show all).
+  Diagnostics: reports and connections left (brief reconnects folded),
+  log right. Every tab fits the window; only the lists scroll.
