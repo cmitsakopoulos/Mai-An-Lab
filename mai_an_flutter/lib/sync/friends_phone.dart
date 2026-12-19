@@ -187,6 +187,10 @@ class PhoneFriends extends ChangeNotifier {
     if (r['refused'] case final String why) {
       throw FriendActionRefused(why, (r['status'] as num?)?.toInt() ?? 409);
     }
+    // A message goes in the background (C4): one more round, queued behind
+    // that delivery, brings its tick to the page at once instead of at the
+    // next 15-second upkeep (C12).
+    if (action == 'chat/send' || action == 'chat/retry') unawaited(tick());
     return r;
   }
 

@@ -193,7 +193,7 @@ const uiHtml = r'''<!doctype html>
 
   <!-- ── Hub (5.3): the household graph + inspector (the Network page's, folded in), friends' chats, playing now; Friends, Messages and Party are its own pages ── -->
   <section class="page" data-page="hub" hidden>
-    <div class="page-bar"><button class="ghost" id="hubBack" hidden>‹ Hub</button><p class="page-sub ell" id="hubSub">Chats with friends, what they're playing, and your household. Song names only: music never leaves your household.</p><div class="right" id="hubRight"></div></div>
+    <div class="page-bar" id="hubBar" hidden><button class="ghost" id="hubBack">‹ Hub</button><div class="right" id="hubRight"></div></div>
     <div class="hub-home" id="hubHome">
       <div class="hub-tiles" id="hubTiles" role="group" aria-label="Friends, Messages and Party"></div>
       <div class="net-workspace" id="netWorkspace">
@@ -240,7 +240,7 @@ const uiHtml = r'''<!doctype html>
       </div>
       <div class="card hub-side" id="hubSide"></div>
     </div>
-    <div class="tg" id="hubChats" hidden><div class="tg-side" id="tgSide"></div><div class="tg-pane" id="tgPane"></div></div>
+    <div class="tg" id="hubChats" hidden><div class="tg-col"><div class="tg-headrow"><button class="tg-back" id="tgBack" type="button" title="Back to the Hub"><span class="tg-back-ch" aria-hidden="true">‹</span>Hub</button><div class="tg-head">Chats</div></div><div class="tg-side" id="tgSide"></div></div><div class="tg-pane" id="tgPane"></div></div>
     <div class="hub-view" id="hubFriends" hidden>
       <div class="card">
         <div class="head"><div><h2>Friends</h2><div class="sub">Other households you share song names and playlists with. Music never leaves your household.</div></div><div class="right" id="friRight"></div></div><div id="friBody"></div>

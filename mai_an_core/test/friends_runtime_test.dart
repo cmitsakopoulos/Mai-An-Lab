@@ -55,6 +55,7 @@ class LoopEndpoint implements FriendEndpointPort {
   @override
   Future<List<int>> request(String key, List<int> body, {String? relay}) async {
     if (gone) throw const FriendEndpointGone();
+    net.dials[key] = (net.dials[key] ?? 0) + 1;
     final to = net.up[key];
     if (to == null || to.handler == null) throw StateError('unreachable');
     if (!to.allow.contains(id) && !to.open) throw StateError('refused');
@@ -88,6 +89,9 @@ class LoopEndpoint implements FriendEndpointPort {
 class LoopNet2 {
   final up = <String, LoopEndpoint>{};
   int starts = 0;
+
+  /// Dials per device key, answered or not.
+  final dials = <String, int>{};
 
   /// When set, starting an endpoint fails with it.
   Object? failStart;
@@ -1714,6 +1718,32 @@ void main() {
       final rows =
           (await friendAction(ap.rt, 'chats', const {}))['chats']! as List;
       expect((rows.single as Map)['last_state'], 'refused');
+    });
+
+    test('the friend device that answered goes first next time (C11)', () async {
+      const caps = [FriendCap.songCard, FriendCap.message];
+      final ap = a.add('a', caps: caps);
+      final bp = b.add('b', caps: caps);
+      final bm = b.add('m', role: DeviceRole.companion, caps: caps);
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      await b.settleAll();
+      final toB = ap.store.friends.single.identity;
+      final dialOrder = ap.store.friend(toB)!.roster.dialOrder;
+      expect(dialOrder.first.key, bm.rt.deviceKey);
+      // Their Companion is asleep: at most one message tries it first.
+      net.up.remove(bm.rt.deviceKey);
+      net.dials.clear();
+      for (final t in ['one', 'two', 'three']) {
+        a.now += 1000;
+        await ap.rt.sendText(toB, t);
+      }
+      expect(net.dials[bm.rt.deviceKey] ?? 0, lessThanOrEqualTo(1));
+      final got = bp.rt.chats.thread(bp.store.friends.single.identity);
+      expect(got.map((m) => m['text']), containsAll(['one', 'two', 'three']));
     });
 
     test('a full inbox makes room from read items, else says too_many', () {

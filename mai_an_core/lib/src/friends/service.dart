@@ -495,6 +495,9 @@ class FriendService {
 
   // ── Outgoing ──
 
+  /// Per friend, the device key that answered last (memory only).
+  final Map<String, String> _answered = {};
+
   /// Sends [m] to [f]'s devices, always-on first (or [prefer] first when
   /// given), and returns the first reply. With [race] true, dials [prefer]
   /// first and starts each next device if the current one fails or stays
@@ -508,6 +511,10 @@ class FriendService {
     bool race = false,
   }) async {
     final bytes = m.encode();
+    // The device that answered last goes first (5.3 fixes C11): their
+    // Companion may be asleep, and dialing it first cost every message a
+    // full timeout before their phone got it.
+    prefer ??= only == null ? _answered[f.identity] : null;
     final List<RosterDevice> order;
     if (only != null) {
       order = [?f.roster.device(only)];
@@ -527,9 +534,12 @@ class FriendService {
     for (final d in order) {
       try {
         final reply = await transport.request(d.key, bytes, relay: d.relay);
-        return FriendMessage.decode(reply);
+        final decoded = FriendMessage.decode(reply);
+        _answered[f.identity] = d.key;
+        return decoded;
       } catch (e) {
         last = e;
+        if (_answered[f.identity] == d.key) _answered.remove(f.identity);
       }
     }
     throw FriendUnreachable(f.identity, last);

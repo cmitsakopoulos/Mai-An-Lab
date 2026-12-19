@@ -163,6 +163,10 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **Companion Hub is calmer:** no explanation line on entry, Add friend
+  only on Friends, and Messages fills the window from the top bar to the
+  player, with ‹ Hub beside Chats.
+
 - **Together is now the Hub** (Android and Companion). Friends, Party and
   Devices & Sync (was Companion & Sync) are pages of the Hub and left
   Settings; Settings search still finds them and opens them in the Hub, and
@@ -202,6 +206,9 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   longer show up as presets, the chat no longer jumps while you read or
   type, and you can write before your friend's device has said hello.
   Log: docs/LOG_5.3_FIXES.md.
+- **Messages no longer take 15–20 seconds to arrive** when a friend's
+  Companion is asleep: the device that answered last is tried first. The
+  phone shows the delivered ticks right away.
 
 - **Friends no longer claim the link library is missing at start-up**
   (Companion and Android): before the catalogue opened, Together and the

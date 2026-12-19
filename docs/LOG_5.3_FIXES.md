@@ -8,6 +8,22 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Round 1b: delivery speed and Hub layout (2026-12-19)
+
+Found in use: every message took 15–20 s to show ✓✓. The Companion's
+friends log had each delivery at exactly the 15 s dial timeout (plus 5 s
+waiting for the relay). The friend's roster dials their always-on
+Companion first; it was asleep, so each message waited it out before
+reaching their phone. This was a bug, not by design.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| C11 | The friend device that answered last is dialed first next time (kept in memory; forgotten when it fails). Only the first message after a start pays the timeout. | `mai_an_core/lib/src/friends/service.dart` (`_answered`, `send`), test in `friends_runtime_test.dart` | all | none (shared Dart) |
+| C12 | Phone: after `chat/send` or `chat/retry`, one more upkeep round runs behind the delivery, so ✓/✓✓ shows at once instead of at the next 15 s round. | `mai_an_flutter/lib/sync/friends_phone.dart` (`act`) | Android, iOS | none (shared Dart) |
+| H1 | Companion Hub: the explanatory line under the title is gone. The bar (‹ Hub) shows only inside Friends, Messages and Party. Add friend moved to Friends only. | `mai_an_mac/src/ui_page.dart`, `src/ui/page_together.dart` | macOS | n/a. Phone Hub unchanged |
+| H2 | Companion Messages fits the window: the page doesn't scroll, only the chat list and the thread do, so ‹ Hub stays in view while writing. | `mai_an_mac/src/ui_style.dart`, `page_together.dart` (`body.hub-chats`) | macOS | n/a |
+| H3 | Companion Messages: an animated ‹ Hub pill sits left of "Chats" (slides in, chevron nudges on hover), and the page bar is hidden there. The chats column and the thread now reach from just under the top bar to just above the mini player, or to the window's bottom when nothing plays (measured, kept in step on resize and when the mini player shows or hides). | `mai_an_mac/src/ui_page.dart`, `page_together.dart` (`fit`), `ui_style.dart` (`.tg-back`, `.tg-col`) | macOS | n/a |
+
 ## Round 1: Messages (2026-12-19)
 
 Branch `ios/5.3`, commit "Friends messages: delivery states, WhatsApp-like threads (5.3 fixes round 1)".

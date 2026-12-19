@@ -1520,6 +1520,7 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
 .tg-side{display:flex;flex-direction:column;gap:2px}
 .tg-head{font-size:12px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;padding:14px 0 6px}
 .tg-side>.tg-head:first-child,.tg-side>div:first-child>.tg-head{padding-top:0}
+.tg-col{min-width:0}
 .tg-row{display:flex;align-items:center;gap:8px;padding:6px 0}
 .tg-chat{display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px;color:inherit;text-decoration:none}
 .tg-chat:hover{background:var(--card2)}
@@ -1527,6 +1528,23 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
 .tg-av{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--card3);font-weight:600}
 .tg-av.jarvis{background:var(--accent);color:#000}
 .tg-pane{border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;min-height:60vh;max-height:calc(100vh - 190px)}
+html:has(body.hub-chats[data-page="hub"]),body.hub-chats[data-page="hub"]{overflow:hidden}
+body.hub-chats[data-page="hub"] .content{padding-top:10px}
+body.hub-chats[data-page="hub"] .tg{align-items:stretch;min-height:320px}
+body.hub-chats[data-page="hub"] .tg-col{display:flex;flex-direction:column;min-height:0}
+body.hub-chats[data-page="hub"] .tg-side{flex:1;overflow:auto;min-height:0;padding-right:4px}
+.tg-headrow{display:flex;align-items:center;gap:10px;padding:2px 0 8px}
+.tg-headrow .tg-head{padding:0}
+.tg-back{display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 12px 0 8px;border-radius:999px;border:1px solid var(--line);background:var(--card2);color:var(--ink);font:inherit;font-size:13px;font-weight:600;cursor:pointer;
+  animation:tgBackIn .32s cubic-bezier(.2,.8,.2,1);transition:background .15s,border-color .15s,transform .15s}
+.tg-back-ch{font-size:18px;line-height:1;margin-top:-2px;transition:transform .18s cubic-bezier(.2,.8,.2,1)}
+.tg-back:hover{background:var(--card3);border-color:var(--line2)}
+.tg-back:hover .tg-back-ch{transform:translateX(-3px)}
+.tg-back:active{transform:scale(.96)}
+@keyframes tgBackIn{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.tg-back,.tg-back-ch{animation:none;transition:none}}
+body.hub-chats[data-page="hub"] .tg-pane{min-height:0;max-height:none;height:100%}
+@media (max-width:820px){body.hub-chats[data-page="hub"] .tg{grid-template-rows:auto 1fr}body.hub-chats[data-page="hub"] .tg-side{max-height:30vh}}
 .tg-top{display:flex;align-items:center;gap:10px;padding-bottom:10px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .tg-name{font-size:17px;font-weight:600}
 .tg-banner{margin-top:10px;padding:8px 12px;border-radius:10px;font-size:13px;background:color-mix(in srgb,var(--warn,#FF9F0A) 14%,var(--card));color:var(--ink)}

@@ -30,8 +30,13 @@ export function renderTogether(s) {
     $('hubChats').hidden = view !== 'chats';
     $('hubFriends').hidden = view !== 'friends';
     $('hubParty').hidden = view !== 'party';
-    $('hubBack').hidden = view === 'home';
-    $('hubSub').textContent = VIEW_SUB[view];
+    // Home has no bar at all (5.3 fixes H1): the tiles say where to go.
+    // Messages has its own ‹ Hub beside "Chats" (H3).
+    $('hubBar').hidden = view === 'home' || view === 'chats';
+    // Messages fits the window: only the chat list and thread scroll, so
+    // ‹ Hub never scrolls out of sight while writing (H2).
+    document.body.classList.toggle('hub-chats', view === 'chats');
+    if (view === 'chats') requestAnimationFrame(fit);
     if ($('pageTitle')) $('pageTitle').textContent = VIEW_TITLE[view];
   }
   drawTiles(s, view);
@@ -46,18 +51,26 @@ export function renderTogether(s) {
 }
 
 const VIEW_TITLE = {home: 'Hub', chats: 'Messages', friends: 'Friends', party: 'Party'};
-const VIEW_SUB = {
-  home: 'Your household\'s devices and links (click one for its details), what friends are playing, and the ways into Friends, Messages and Party. Song names only: music never leaves your household.',
-  chats: 'Chats with friends and Jarvis. Plain text and songs as their names: each of you plays your own copy.',
-  friends: 'Your household\'s name, invites, requests, and what each friend may see.',
-  party: 'Guests in the room add songs to what plays here, from their phones.',
-};
 
 let backWired = false;
 function wireBack() {
   if (backWired || !$('hubBack')) return;
   backWired = true;
   $('hubBack').addEventListener('click', () => go('hub'));
+  if ($('tgBack')) $('tgBack').addEventListener('click', () => go('hub'));
+  addEventListener('resize', fit);
+  if ($('mini') && window.ResizeObserver) new ResizeObserver(fit).observe($('mini'));
+}
+
+/// Messages reaches from just under the top bar to just above the mini
+/// player, or the bottom of the window when nothing plays (H3).
+function fit() {
+  const tg = $('hubChats');
+  if (!tg || tg.hidden || document.body.dataset.page !== 'hub') return;
+  const top = tg.getBoundingClientRect().top;
+  const mini = $('mini');
+  const bottom = mini && !mini.hidden && mini.offsetHeight ? mini.getBoundingClientRect().top - 12 : innerHeight - 12;
+  tg.style.height = Math.max(320, Math.floor(bottom - top)) + 'px';
 }
 
 async function load(r) {
@@ -112,13 +125,13 @@ function draw() {
   }
   if (!info.name) {
     fill('hubSide', note('Name your household for friends first.'), btn('Set up friends', () => go('hub/friends'), '', 'plus'));
-    fill('tgSide', head('Chats'), jarvisRow());
+    fill('tgSide', jarvisRow());
     fill('tgPane', el('div', {class: 'tg-empty'}, 'Once you have friends, your chats with them show here.'));
     return;
   }
   fill('hubSide', requests(), playing(), withFriends());
   const rows = chatRows();
-  fill('tgSide', head('Chats'), jarvisRow(), ...rows,
+  fill('tgSide', jarvisRow(), ...rows,
     rows.length ? null : el('div', {class: 'small mute', style: 'padding:10px 0'}, 'No chats yet. ', btn('Add a friend', () => openAddFriend(() => go('hub/friends')), 'ghost', 'plus')));
   drawPane();
 }
@@ -217,7 +230,8 @@ function drawTiles(s, view) {
   const fr = s.friends || {};
   const right = $('hubRight');
   if (right) {
-    const want = view === 'home' || view === 'friends' || view === 'chats';
+    // Add friend lives on Friends only (H1).
+    const want = view === 'friends';
     if (want && !right.firstChild) right.append(btn('Add friend', () => openAddFriend(() => go('hub/friends')), '', 'plus'));
     if (!want && right.firstChild) right.replaceChildren();
   }
