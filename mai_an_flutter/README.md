@@ -82,22 +82,20 @@ analysis. To exercise the playback effects on a Mac with FFmpeg installed,
 run `tool/apple_audio/test.sh`.
 
 The remote Companion link uses the same Rust engine as Android and macOS.
-To include it, install current stable Rust and run these commands from
-`mai_an_flutter` before building the app. CocoaPods embeds the resulting
-framework when explicitly enabled. The default build supports local IP pairing,
-even if a previously generated framework is present.
+Every iOS build includes it (Friends, Together and Party need it, as on
+Android). Install current stable Rust and build the framework from
+`mai_an_flutter` before `pod install`; without it `pod install` stops and says
+so.
 
 ```sh
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
 ../maian_p2p/build.sh --ios
-export MAIAN_IOS_P2P=1
 (cd ios && pod install)
 flutter build ios --simulator --debug
 ```
 
-The checked-in CocoaPods lockfile describes the default build. The optional
-install adds the local MaianP2P pod to that lockfile. To switch back, run
-`unset MAIAN_IOS_P2P`, then `(cd ios && pod install)` and rebuild.
+`MAIAN_IOS_P2P=0` before `pod install` makes a local-IP-only development build
+without Friends; don't ship one.
 
 The remote pairing identity lives in the iOS Keychain. For wired IP pairing,
 connect the iPhone to the Mac and turn on USB Personal Hotspot. Use Manual

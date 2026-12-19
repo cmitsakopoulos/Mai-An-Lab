@@ -58,6 +58,17 @@
 	<string>Use the microphone when you speak to Jarvis.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Transcribe your spoken requests for Jarvis.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>lab.maian.friend</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>maian</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_maian._tcp</string>

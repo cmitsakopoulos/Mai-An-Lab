@@ -232,7 +232,7 @@ class AppShellState extends State<AppShell> {
     if (widget.onboarding != null || friends != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (widget.onboarding case final flow?) await _onboard(flow);
-        // A tapped maian://friend link (Android): its preview, once the
+        // A tapped maian://friend link (Android, iPhone): its preview, once the
         // first run is over and the library is open.
         if (friends != null && mounted) {
           final inbox = _friendLinks = FriendLinkInbox(

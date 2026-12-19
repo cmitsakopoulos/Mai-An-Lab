@@ -23,6 +23,24 @@ enum FileShare {
     top.present(sheet, animated: true)
   }
 
+  /// The share sheet for plain text (a friend invite, a link). Like
+  /// Android's chooser, answers true as soon as the sheet is up, so the
+  /// caller doesn't also copy the text; false when it could not open.
+  @MainActor
+  static func share(text: String, _ done: @escaping (Bool) -> Void) {
+    guard !text.isEmpty, let top = topController() else {
+      done(false)
+      return
+    }
+    let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+    if let pop = sheet.popoverPresentationController {
+      pop.sourceView = top.view
+      pop.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+      pop.permittedArrowDirections = []
+    }
+    top.present(sheet, animated: true) { done(true) }
+  }
+
   /// The name Files gives the app's folder.
   static func appName() -> String {
     let info = Bundle.main.infoDictionary ?? [:]

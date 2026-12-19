@@ -139,6 +139,10 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
       let path = call.arguments as? String ?? ""
       Task { @MainActor in FileShare.share(path: path) { result($0) } }
       return
+    case "shareText":
+      let text = call.arguments as? String ?? ""
+      Task { @MainActor in FileShare.share(text: text) { result($0) } }
+      return
     case "appName":
       result(FileShare.appName())
       return

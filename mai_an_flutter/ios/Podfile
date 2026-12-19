@@ -31,11 +31,14 @@ flutter_ios_podfile_setup
 target 'Runner' do
   use_frameworks!
 
-  # Opt in explicitly so artifacts left from a previous build cannot select a mode.
-  if ENV['MAIAN_IOS_P2P'] == '1'
+  # Friends, Together, Party and remote pairing need MaianP2P (5.3: on in
+  # every build, as on Android). MAIAN_IOS_P2P=0 is a local-IP-only dev
+  # build without them; never ship one.
+  unless ENV['MAIAN_IOS_P2P'] == '0'
     p2p = '../../maian_p2p/ios'
     unless File.directory?(File.expand_path("#{p2p}/MaianP2P.xcframework", __dir__))
-      raise 'MAIAN_IOS_P2P=1 requires maian_p2p/build.sh --ios first'
+      raise 'MaianP2P.xcframework is missing: run ../maian_p2p/build.sh --ios first ' \
+            '(or MAIAN_IOS_P2P=0 for a build without Friends)'
     end
     pod 'MaianP2P', :path => p2p
   end

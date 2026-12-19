@@ -20,6 +20,10 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
   static let navigateKey = "maian.navigate"
   static let actionTargetKey = "maian.actionTarget"
   static let navigateAction = "maian.navigate"
+  static let replyKey = "maian.replyTo"
+  static let replyAction = "maian.reply"
+  /// Replies typed while Dart wasn't listening, as Android keeps them.
+  static let pendingRepliesKey = "maian.pendingReplies"
 
   /// Set once the plugin registers; taps go through it once Dart listens.
   weak var channel: FlutterMethodChannel?
@@ -53,7 +57,12 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
         actionLabel: args["actionLabel"] as? String ?? "",
         actionTarget: args["actionTarget"] as? String ?? "",
         sound: args["urgent"] as? Bool == true,
-        timeoutMs: args["timeoutMs"] as? Int ?? 0, result: result)
+        timeoutMs: args["timeoutMs"] as? Int ?? 0,
+        replyTo: args["replyTo"] as? String ?? "", result: result)
+    case "takePendingReplies":
+      let replies = UserDefaults.standard.stringArray(forKey: Self.pendingRepliesKey) ?? []
+      UserDefaults.standard.removeObject(forKey: Self.pendingRepliesKey)
+      result(replies)
     case "showProgressNotification":
       let id = Self.progressId(args["job"] as? String ?? "")
       let body = args["content"] as? String ?? ""
@@ -139,36 +148,47 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
   // MARK: Posting
 
   /// The request for one card: [navigate] on a tap, plus one button that
-  /// opens [actionTarget] when [actionLabel] is set (Android's Retry).
+  /// opens [actionTarget] when [actionLabel] is set (Android's Retry), and
+  /// a Reply field when [replyTo] (a friend's identity) is set.
   static func request(
     id: String, title: String, body: String, navigate: String,
-    actionLabel: String, actionTarget: String, sound: Bool
+    actionLabel: String, actionTarget: String, sound: Bool, replyTo: String = ""
   ) -> (UNNotificationRequest, UNNotificationCategory?) {
     let content = UNMutableNotificationContent()
     content.title = title
     content.body = body
     if sound { content.sound = .default }
     content.threadIdentifier = id
-    content.userInfo = [navigateKey: navigate, actionTargetKey: actionTarget]
-    var category: UNNotificationCategory?
+    content.userInfo = [navigateKey: navigate, actionTargetKey: actionTarget, replyKey: replyTo]
+    var actions: [UNNotificationAction] = []
+    var cid = "maian.action"
     if !actionLabel.isEmpty && !actionTarget.isEmpty {
-      let cid = "maian.action.\(actionLabel)"
+      cid += ".\(actionLabel)"
+      actions.append(UNNotificationAction(identifier: navigateAction, title: actionLabel, options: [.foreground]))
+    }
+    if !replyTo.isEmpty {
+      // Sent in the background, as Android's RemoteInput reply is.
+      cid += ".reply"
+      actions.append(UNTextInputNotificationAction(
+        identifier: replyAction, title: "Reply", options: [],
+        textInputButtonTitle: "Send", textInputPlaceholder: "Message"))
+    }
+    var category: UNNotificationCategory?
+    if !actions.isEmpty {
       content.categoryIdentifier = cid
-      category = UNNotificationCategory(
-        identifier: cid,
-        actions: [UNNotificationAction(identifier: navigateAction, title: actionLabel, options: [.foreground])],
-        intentIdentifiers: [])
+      category = UNNotificationCategory(identifier: cid, actions: actions, intentIdentifiers: [])
     }
     return (UNNotificationRequest(identifier: id, content: content, trigger: nil), category)
   }
 
   private func post(
     id: String, title: String, body: String, navigate: String,
-    actionLabel: String, actionTarget: String, sound: Bool, timeoutMs: Int = 0, result: @escaping FlutterResult
+    actionLabel: String, actionTarget: String, sound: Bool, timeoutMs: Int = 0, replyTo: String = "",
+    result: @escaping FlutterResult
   ) {
     let (req, category) = Self.request(
       id: id, title: title, body: body, navigate: navigate,
-      actionLabel: actionLabel, actionTarget: actionTarget, sound: sound)
+      actionLabel: actionLabel, actionTarget: actionTarget, sound: sound, replyTo: replyTo)
     withCategories {
       let center = UNUserNotificationCenter.current()
       if let c = category, self.categories[c.identifier] == nil {
@@ -270,9 +290,35 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
     }
   }
 
+  /// A Reply typed on a friend's card (T5): straight to Dart when it
+  /// listens, otherwise kept until Dart asks (`takePendingReplies`), so a
+  /// reply is never lost to a cold start. The card goes once answered.
+  func reply(_ response: UNTextInputNotificationResponse) {
+    let n = response.notification
+    let identity = n.request.content.userInfo[Self.replyKey] as? String ?? ""
+    let text = response.userText.trimmingCharacters(in: .whitespacesAndNewlines)
+    centerQueue.async { self.remove(n.request.identifier) }
+    guard !identity.isEmpty, !text.isEmpty else { return }
+    let payload = "\(identity)\n\(text)"
+    if dartListening, let channel {
+      channel.invokeMethod("notificationAction", arguments: ["job": "friend_reply", "action": payload])
+    } else {
+      let defaults = UserDefaults.standard
+      defaults.set((defaults.stringArray(forKey: Self.pendingRepliesKey) ?? []) + [payload],
+                   forKey: Self.pendingRepliesKey)
+    }
+  }
+
   /// A scene connection and the notification delegate can receive the same tap.
   public func receive(_ response: UNNotificationResponse, launching: Bool = false) {
     let n = response.notification
+    if response.actionIdentifier == Self.replyAction, let typed = response as? UNTextInputNotificationResponse {
+      let key = "\(n.request.identifier)|\(n.date.timeIntervalSince1970)|reply"
+      guard !recentResponses.contains(key) else { return }
+      recentResponses.append(key)
+      reply(typed)
+      return
+    }
     guard let target = Self.target(action: response.actionIdentifier, info: n.request.content.userInfo,
                                    launching: launching || !dartListening) else { return }
     let key = "\(n.request.identifier)|\(n.date.timeIntervalSince1970)|\(response.actionIdentifier)"
@@ -288,7 +334,13 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
   ) {
     DispatchQueue.main.async {
       self.receive(response)
+      guard response.actionIdentifier == Self.replyAction else { completionHandler(); return }
+      // A background reply: give Dart a few seconds to send it before iOS
+      // suspends the app again.
+      let grace = ReplyGrace()
+      grace.task = UIApplication.shared.beginBackgroundTask(withName: "Send friend reply") { grace.end() }
       completionHandler()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 15) { grace.end() }
     }
   }
 
@@ -298,5 +350,15 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
     completionHandler([.banner, .list, .sound])
+  }
+}
+
+/// One background-time assertion for a reply, ended once (main thread only).
+private final class ReplyGrace: @unchecked Sendable {
+  var task = UIBackgroundTaskIdentifier.invalid
+  func end() {
+    guard task != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(task)
+    task = .invalid
   }
 }

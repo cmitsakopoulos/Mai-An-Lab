@@ -18,6 +18,7 @@ import Security
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     TranscodeBridge.install(on: engineBridge.applicationRegistrar.messenger())
     DirectDownloads.shared.install(on: engineBridge.applicationRegistrar.messenger())
+    FriendLinks.attach(engineBridge.applicationRegistrar.messenger())
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     // Flutter reports Increase Contrast and Reduce Motion but not Reduce
     // Transparency; the dock's material (DockMaterial) turns opaque with it.

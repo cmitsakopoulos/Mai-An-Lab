@@ -305,6 +305,44 @@ final class CompanionDownloadExecution {
   }
 }
 
+/// Friend invitation links (`maian://friend?…`, PLAN_FRIENDS P0) handed to
+/// Dart on `mai_an/friend_links`, the same protocol as Android's
+/// FriendLinks.kt. The link holds a one-time token: memory only, at most
+/// one (the newest wins), never logged, and it crosses to Dart only on
+/// `take`, which empties the slot. `maian://pair` and anything else is
+/// ignored here.
+enum FriendLinks {
+  /// Longer is not a link Mai An made: handed over empty (damaged).
+  static let maxLength = 32768
+  private static var pending: String?
+  private static var channel: FlutterMethodChannel?
+
+  static func attach(_ messenger: FlutterBinaryMessenger) {
+    let ch = FlutterMethodChannel(name: "mai_an/friend_links", binaryMessenger: messenger)
+    ch.setMethodCallHandler { call, result in
+      if call.method == "take" {
+        let link = pending
+        pending = nil
+        result(link)
+      } else {
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    channel = ch
+    if pending != nil { ch.invokeMethod("pending", arguments: nil) }
+  }
+
+  /// Keeps [url] if it is a friend link; true if it was.
+  @discardableResult
+  static func receive(_ url: URL) -> Bool {
+    guard url.scheme?.lowercased() == "maian", url.host?.lowercased() == "friend" else { return false }
+    let link = url.absoluteString
+    pending = link.count <= maxLength ? link : ""
+    channel?.invokeMethod("pending", arguments: nil)
+    return true
+  }
+}
+
 class SceneDelegate: FlutterSceneDelegate {
   private let companionDownloads = CompanionDownloadExecution(application: UIApplication.shared)
   private var companionChannel: FlutterMethodChannel?
@@ -320,6 +358,14 @@ class SceneDelegate: FlutterSceneDelegate {
       companionChannel = channel
     }
     if let response = connectionOptions.notificationResponse { MaianNotifications.shared.receive(response, launching: true) }
+    // A friend link that cold-started the app waits until Dart takes it.
+    for context in connectionOptions.urlContexts { FriendLinks.receive(context.url) }
+  }
+
+  override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+    var rest = Set<UIOpenURLContext>()
+    for context in URLContexts where !FriendLinks.receive(context.url) { rest.insert(context) }
+    if !rest.isEmpty { super.scene(scene, openURLContexts: rest) }
   }
 
   override func sceneDidBecomeActive(_ scene: UIScene) {
