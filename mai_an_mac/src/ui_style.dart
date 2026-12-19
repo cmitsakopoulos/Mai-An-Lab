@@ -1514,6 +1514,7 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
 @media (max-width:760px){.hub-tiles{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){.hub-live::after{animation:none}.hub-tile,.hub-tile-go{transition:none}}
 .hub-home .hub-side{display:flex;flex-direction:column;gap:2px;margin-top:16px}
+.hub-home .hub-side:empty{display:none}
 .hub-home .hub-side>.tg-head:first-child,.hub-home .hub-side>div:first-child>.tg-head{padding-top:0}
 @media (max-width:820px){.tg{grid-template-columns:1fr}}
 .tg-side{display:flex;flex-direction:column;gap:2px}

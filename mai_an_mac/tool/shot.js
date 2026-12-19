@@ -8,7 +8,12 @@ function run(argv) {
   const rect = $.NSMakeRect(0, 0, w, h);
   const win = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(rect, 0, 2, false);
   win.appearance = ap;
-  const web = $.WKWebView.alloc.initWithFrameConfiguration(rect, $.WKWebViewConfiguration.alloc.init);
+  // The window is never on screen, so WebKit calls the page hidden: pages
+  // that skip work while hidden (the Hub graph) would show their fallback.
+  const cfg = $.WKWebViewConfiguration.alloc.init;
+  cfg.userContentController.addUserScript($.WKUserScript.alloc.initWithSourceInjectionTimeForMainFrameOnly(
+    "Object.defineProperty(document,'hidden',{get:()=>false});Object.defineProperty(document,'visibilityState',{get:()=>'visible'});", 0, true));
+  const web = $.WKWebView.alloc.initWithFrameConfiguration(rect, cfg);
   web.appearance = ap;
   win.contentView = web;
   web.loadRequest($.NSURLRequest.requestWithURL($.NSURL.URLWithString(url)));
@@ -16,6 +21,9 @@ function run(argv) {
   until(4);
   // Optional: a script to run first (open a drawer, select rows), with
   // transitions off so the shot shows the end state.
+  // Offscreen, Web Animations never tick: end them, so entering nodes show.
+  web.evaluateJavaScriptCompletionHandler("document.getAnimations().forEach(a=>{try{a.finish()}catch(e){a.cancel()}})", (r, e) => {});
+  until(0.3);
   if (argv[5]) {
     web.evaluateJavaScriptCompletionHandler("(()=>{const st=document.createElement('style');st.textContent='*{animation:none!important;transition:none!important}';document.head.append(st);" + argv[5] + "})()", (r, e) => {});
     until(2);
