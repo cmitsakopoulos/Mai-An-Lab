@@ -4,11 +4,13 @@ PODS:
     - Flutter
   - maian_native (0.1.0):
     - Flutter
+  - MaianP2P (0.1.0)
 
 DEPENDENCIES:
   - Flutter (from `Flutter`)
   - flutter_tts (from `.symlinks/plugins/flutter_tts/ios`)
   - maian_native (from `.symlinks/plugins/maian_native/ios`)
+  - MaianP2P (from `../../maian_p2p/ios`)
 
 EXTERNAL SOURCES:
   Flutter:
@@ -17,12 +19,15 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/flutter_tts/ios"
   maian_native:
     :path: ".symlinks/plugins/maian_native/ios"
+  MaianP2P:
+    :path: "../../maian_p2p/ios"
 
 SPEC CHECKSUMS:
   Flutter: cabc95a1d2626b1b06e7179b784ebcf0c0cde467
   flutter_tts: 059f83b62a60e1daed149844d72edbf4b81835ae
-  maian_native: a02ec68bc50172cc1c50baac4bd772b7bcea73fd
+  maian_native: 66fe127f8a0d35c5be89b01adc475d60f7f89fbb
+  MaianP2P: 771f95a9232014373ae34c925104380dfe23168f
 
-PODFILE CHECKSUM: 8aa12ab9e916c87ce2665a8f24baa334dda27a3f
+PODFILE CHECKSUM: 89488817607bad41396606c7405bcd5dbc50bae1
 
 COCOAPODS: 1.17.0

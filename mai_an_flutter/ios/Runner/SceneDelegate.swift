@@ -341,6 +341,13 @@ enum FriendLinks {
     channel?.invokeMethod("pending", arguments: nil)
     return true
   }
+
+  /// Clears test state between isolated XCTest runs.
+  static func reset() {
+    channel?.setMethodCallHandler(nil)
+    channel = nil
+    pending = nil
+  }
 }
 
 class SceneDelegate: FlutterSceneDelegate {

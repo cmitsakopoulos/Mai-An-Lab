@@ -139,6 +139,13 @@ final class RunnerTests: XCTestCase {
     let identity = try JSONDecoder().decode([String: String].self, from: Data(String(cString: json).utf8))
     XCTAssertEqual(identity["id"]?.count, 64)
     XCTAssertEqual(identity["secret"]?.count, 64)
+    for sym in [
+      "maian_friends_start", "maian_friends_set", "maian_friends_status",
+      "maian_friends_next", "maian_friends_reply", "maian_friends_request",
+      "maian_friends_network_change", "maian_friends_stop",
+    ] {
+      XCTAssertNotNil(dlsym(library, sym), "MaianP2P.framework must export \(sym)")
+    }
   }
 
   func testDecodeReturnsMonoInt16AtAnalysisRate() throws {
@@ -1604,5 +1611,194 @@ final class CoreHapticsTests: XCTestCase {
       emptyReply.fulfill()
     }
     wait(for: [validReply, emptyReply], timeout: 2)
+  }
+}
+
+final class FriendLinksTests: XCTestCase {
+  private final class RecordingMessenger: NSObject, FlutterBinaryMessenger {
+    var handlers: [String: FlutterBinaryMessageHandler] = [:]
+    var sent: [(String, Data?)] = []
+    func send(onChannel channel: String, message: Data?) {
+      sent.append((channel, message))
+    }
+    func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply? = nil) {
+      sent.append((channel, message))
+      callback?(nil)
+    }
+    func setMessageHandlerOnChannel(_ channel: String, binaryMessageHandler handler: FlutterBinaryMessageHandler? = nil) -> FlutterBinaryMessengerConnection {
+      handlers[channel] = handler
+      return 1
+    }
+    func cleanUpConnection(_ connection: FlutterBinaryMessengerConnection) {}
+  }
+
+  override func setUp() {
+    super.setUp()
+    FriendLinks.reset()
+  }
+
+  override func tearDown() {
+    FriendLinks.reset()
+    super.tearDown()
+  }
+
+  private func invokeTake(
+    handler: FlutterBinaryMessageHandler,
+    codec: FlutterStandardMethodCodec
+  ) -> String? {
+    var out: String?
+    let exp = expectation(description: "take")
+    handler(codec.encode(FlutterMethodCall(methodName: "take", arguments: nil))) { data in
+      out = data.flatMap { codec.decodeEnvelope($0) as? String }
+      exp.fulfill()
+    }
+    wait(for: [exp], timeout: 1)
+    return out
+  }
+
+  func testColdLaunchBeforeAttachNotifiesAndDrainsOnce() throws {
+    let messenger = RecordingMessenger()
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+
+    XCTAssertTrue(FriendLinks.receive(URL(string: "maian://friend?i=first")!))
+    XCTAssertTrue(FriendLinks.receive(URL(string: "MAIAN://FRIEND?i=second")!))
+
+    FriendLinks.attach(messenger)
+    let handler = try XCTUnwrap(messenger.handlers["mai_an/friend_links"])
+
+    XCTAssertEqual(messenger.sent.count, 1)
+    XCTAssertEqual(messenger.sent[0].0, "mai_an/friend_links")
+    let pendingCall = codec.decodeMethodCall(try XCTUnwrap(messenger.sent[0].1))
+    XCTAssertEqual(pendingCall.method, "pending")
+    XCTAssertNil(pendingCall.arguments)
+
+    XCTAssertEqual(invokeTake(handler: handler, codec: codec), "MAIAN://FRIEND?i=second")
+    XCTAssertNil(invokeTake(handler: handler, codec: codec), "cold-start link is taken once")
+  }
+
+  func testWarmLaunchFilteringLengthCapAndUnknownMethod() throws {
+    let messenger = RecordingMessenger()
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    FriendLinks.attach(messenger)
+    let handler = try XCTUnwrap(messenger.handlers["mai_an/friend_links"])
+    XCTAssertTrue(messenger.sent.isEmpty)
+
+    // Non-friend URLs (including maian://pair) are ignored and never notify.
+    XCTAssertFalse(FriendLinks.receive(URL(string: "maian://pair?host=127.0.0.1")!))
+    XCTAssertFalse(FriendLinks.receive(URL(string: "https://example.com/friend")!))
+    XCTAssertFalse(FriendLinks.receive(URL(string: "maian://other?x=1")!))
+    XCTAssertTrue(messenger.sent.isEmpty)
+    XCTAssertNil(invokeTake(handler: handler, codec: codec))
+
+    // Warm link notifies `pending` without embedding the token, and `take` drains it.
+    XCTAssertTrue(FriendLinks.receive(URL(string: "maian://friend?i=warm")!))
+    XCTAssertEqual(messenger.sent.count, 1)
+    let warmCall = codec.decodeMethodCall(try XCTUnwrap(messenger.sent[0].1))
+    XCTAssertEqual(warmCall.method, "pending")
+    XCTAssertNil(warmCall.arguments)
+    XCTAssertEqual(invokeTake(handler: handler, codec: codec), "maian://friend?i=warm")
+    XCTAssertNil(invokeTake(handler: handler, codec: codec))
+
+    // Exact maxLength (32768) is preserved; 32769 is delivered as empty damaged marker.
+    let prefix = "maian://friend?i="
+    let exact = prefix + String(repeating: "a", count: FriendLinks.maxLength - prefix.count)
+    XCTAssertEqual(exact.count, FriendLinks.maxLength)
+    XCTAssertTrue(FriendLinks.receive(URL(string: exact)!))
+    XCTAssertEqual(invokeTake(handler: handler, codec: codec), exact)
+
+    let huge = exact + "a"
+    XCTAssertEqual(huge.count, FriendLinks.maxLength + 1)
+    XCTAssertTrue(FriendLinks.receive(URL(string: huge)!))
+    XCTAssertEqual(invokeTake(handler: handler, codec: codec), "")
+
+    // Unknown method returns FlutterMethodNotImplemented.
+    let unknownExp = expectation(description: "unknown method")
+    handler(codec.encode(FlutterMethodCall(methodName: "bogus", arguments: nil))) { data in
+      XCTAssertNil(data, "FlutterMethodNotImplemented encodes as nil envelope")
+      unknownExp.fulfill()
+    }
+    wait(for: [unknownExp], timeout: 1)
+  }
+}
+
+final class FriendNotificationsAndShareTests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    UserDefaults.standard.removeObject(forKey: MaianNotifications.pendingRepliesKey)
+  }
+
+  override func tearDown() {
+    UserDefaults.standard.removeObject(forKey: MaianNotifications.pendingRepliesKey)
+    super.tearDown()
+  }
+
+  func testReplyNotificationRequestBuildsTextInputAction() throws {
+    let (msgReq, msgCat) = MaianNotifications.request(
+      id: "alert.friend:msg", title: "Chris", body: "Check this out",
+      navigate: "together", actionLabel: "", actionTarget: "", sound: true,
+      replyTo: "friend-id-1")
+    XCTAssertEqual(msgReq.content.userInfo[MaianNotifications.replyKey] as? String, "friend-id-1")
+    XCTAssertEqual(msgReq.content.categoryIdentifier, "maian.action.reply")
+    let msgCategory = try XCTUnwrap(msgCat)
+    XCTAssertEqual(msgCategory.identifier, "maian.action.reply")
+    XCTAssertEqual(msgCategory.actions.count, 1)
+    let replyAction = try XCTUnwrap(msgCategory.actions.first as? UNTextInputNotificationAction)
+    XCTAssertEqual(replyAction.identifier, MaianNotifications.replyAction)
+    XCTAssertEqual(replyAction.title, "Reply")
+    XCTAssertEqual(replyAction.options, [])
+    XCTAssertEqual(replyAction.textInputButtonTitle, "Send")
+    XCTAssertEqual(replyAction.textInputPlaceholder, "Message")
+
+    // Song card with both an action button (Play) and Reply text input.
+    let (songReq, songCat) = MaianNotifications.request(
+      id: "alert.friend:song", title: "Chris shared a song", body: "Track",
+      navigate: "together", actionLabel: "Play", actionTarget: "together:play:1",
+      sound: false, replyTo: "friend-id-1")
+    XCTAssertEqual(songReq.content.categoryIdentifier, "maian.action.Play.reply")
+    let songCategory = try XCTUnwrap(songCat)
+    XCTAssertEqual(songCategory.actions.count, 2)
+    XCTAssertEqual(songCategory.actions[0].identifier, MaianNotifications.navigateAction)
+    XCTAssertEqual(songCategory.actions[0].options, [.foreground])
+    XCTAssertTrue(songCategory.actions[1] is UNTextInputNotificationAction)
+
+    // Plain card without action or replyTo has no category.
+    let (plainReq, plainCat) = MaianNotifications.request(
+      id: "alert.plain", title: "Note", body: "Hello",
+      navigate: "home", actionLabel: "", actionTarget: "", sound: false)
+    XCTAssertEqual(plainReq.content.categoryIdentifier, "")
+    XCTAssertNil(plainCat)
+  }
+
+  func testTakePendingRepliesDrainsUserDefaultsOnce() {
+    UserDefaults.standard.set(["id1\nHello", "id2\nNice track"], forKey: MaianNotifications.pendingRepliesKey)
+
+    let first = expectation(description: "first takePendingReplies")
+    let handled1 = MaianNotifications.shared.handle(
+      FlutterMethodCall(methodName: "takePendingReplies", arguments: nil)
+    ) { value in
+      XCTAssertEqual(value as? [String], ["id1\nHello", "id2\nNice track"])
+      first.fulfill()
+    }
+    XCTAssertTrue(handled1)
+
+    let second = expectation(description: "second takePendingReplies")
+    let handled2 = MaianNotifications.shared.handle(
+      FlutterMethodCall(methodName: "takePendingReplies", arguments: nil)
+    ) { value in
+      XCTAssertEqual(value as? [String], [])
+      second.fulfill()
+    }
+    XCTAssertTrue(handled2)
+    wait(for: [first, second], timeout: 2)
+  }
+
+  @MainActor
+  func testShareTextRejectsEmptyString() {
+    let exp = expectation(description: "share empty text")
+    FileShare.share(text: "") { ok in
+      XCTAssertFalse(ok)
+      exp.fulfill()
+    }
+    wait(for: [exp], timeout: 2)
   }
 }

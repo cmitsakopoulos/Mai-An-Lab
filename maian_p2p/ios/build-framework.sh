@@ -20,6 +20,18 @@ framework() {
   mkdir -p "$dir"
   xcrun lipo -create "$@" -output "$dir/MaianP2P"
   xcrun install_name_tool -id @rpath/MaianP2P.framework/MaianP2P "$dir/MaianP2P"
+  local exports
+  exports=$(nm -gU "$dir/MaianP2P")
+  for sym in \
+    maian_p2p_keygen maian_p2p_free \
+    maian_friends_start maian_friends_set maian_friends_status \
+    maian_friends_next maian_friends_reply maian_friends_request \
+    maian_friends_network_change maian_friends_stop; do
+    if ! grep -Eq "(^|[[:space:]])_?${sym}$" <<<"$exports"; then
+      echo "ERROR: MaianP2P ($platform) missing required export: $sym" >&2
+      exit 1
+    fi
+  done
   cat > "$dir/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

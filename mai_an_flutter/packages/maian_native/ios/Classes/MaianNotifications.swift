@@ -316,6 +316,7 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
       let key = "\(n.request.identifier)|\(n.date.timeIntervalSince1970)|reply"
       guard !recentResponses.contains(key) else { return }
       recentResponses.append(key)
+      if recentResponses.count > 32 { recentResponses.removeFirst() }
       reply(typed)
       return
     }
