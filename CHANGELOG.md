@@ -209,13 +209,25 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   top instead of jumping to Authentication or AI Assistant.
 
 - Android playlists: each playlist in the list is a card with a big cover and Play/Shuffle beside the name; the "Seed walk"-style label is gone (a small sparkle badge marks smart ones). On a playlist's page the cover is bigger, with Play and Shuffle to its right. Add songs and Extend the walk are also in the playlist's ⋯ menu, next to Rebuild.
-- **Large page titles (Android).** Every page opens with a big title on
-  its own row, which shrinks into the top bar as you scroll. Long titles
+- **Large page titles (Android).** Every page opens with a big title in
+  the same row as the icons, which shrinks into the top bar as you scroll. Long titles
   shrink to fit instead of being cut off, and counts sit under the title.
   Tap the title to jump back to the top. The title slides in when you
   switch tabs and reads as a heading to screen readers. Chats, playlists,
   QR pairing and the Soulseek pages now use the same top bar. Phones in
-  landscape keep the compact bar. Log: docs/LOG_5.3_FIXES.md (P1–P9).
+  landscape keep the compact bar. Log: docs/LOG_5.3_FIXES.md (P1–P10).
+- **Phone Hub redesigned.** Friend activity is one compact card on top
+  that rolls through requests, listening along and what friends play (it
+  hides when there's nothing). The network sits under it, then four tiles
+  with just an icon and a name: Messages, Friends, Linked and Party. A
+  small floppy disk, green with a check or red with a slash, shows whether a friend's song is in your
+  library. Shared playlists, songs in common and presets moved to the
+  Friends page. Log: docs/LOG_5.3_FIXES.md (R1–R6).
+- **Fewer settings rows, more dropdowns.** Adding a friend, friend
+  notifications, invite length and the Linked page's extra actions (QR,
+  computer's page, manual IP, unpair) are each one row with a dropdown;
+  every picker in Settings opens a dropdown at the row instead of a sheet.
+  Log: docs/LOG_5.3_FIXES.md (S1–S6).
 
 ### Fixed
 

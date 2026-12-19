@@ -90,6 +90,8 @@ void main() {
     // Live connection footer appears cleanly with region label (no raw IP).
     expect(find.textContaining('Mai An relay (Europe)'), findsOneWidget);
 
+    await tester.tap(find.text('Add a friend'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Invite someone'));
     await tester.pumpAndSettle();
 
@@ -97,8 +99,10 @@ void main() {
       find.byKey(const ValueKey('invite-label')),
       'For Chris',
     );
-    await tester.tap(find.byKey(const ValueKey('invite-ttl-0')));
-    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('invite-ttl')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Until turned off'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('invite-create-confirm')));
     await tester.pumpAndSettle();
 
@@ -297,6 +301,8 @@ void main() {
     );
     await tester.pump();
 
+    await tester.tap(find.text('Add a friend'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Paste a link'));
     await tester.pumpAndSettle();
 

@@ -381,7 +381,6 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
                   child: SettingsPickerTile<String>(
                     title: 'Research Paradigm',
                     subtitle: 'How Jarvis researches artists & genres',
-                    sheetTitle: 'Artist Research Paradigm',
                     value: _researchMode,
                     options: _researchOptions,
                     onChanged: _onResearchMode,

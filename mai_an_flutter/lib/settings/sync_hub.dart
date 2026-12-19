@@ -27,6 +27,7 @@ import '../sync/sync_manager.dart';
 import '../library/free_up.dart';
 import '../library/grey_actions.dart' show sizeLabel;
 import '../library/library_dialogs.dart' show confirmDelete;
+import '../ui/anchored_menu.dart';
 import '../ui/tokens.dart';
 import 'settings_kit.dart';
 import 'settings_page.dart';
@@ -302,6 +303,59 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   bool get _found => m.isConnected || m.pinPromptOpen;
 
   /// `_do_find`.
+  /// The Connection section's More dropdown (5.3 fixes S5).
+  Future<void> _more(BuildContext row, bool linked) async {
+    final lib = widget.manager.remote?.lib;
+    final pick = await showAnchoredMenu<String>(
+      row,
+      alignRight: true,
+      width: 280,
+      items: [
+        if (lib != null)
+          const AnchoredMenuItem(
+            value: 'qr',
+            label: 'Scan QR code',
+            subtitle: "The code on your computer's page, from anywhere",
+            leading: Icon(Icons.qr_code_scanner_rounded, size: 20),
+          ),
+        if (linked)
+          const AnchoredMenuItem(
+            value: 'page',
+            label: "Open the computer's page",
+            subtitle: "In this phone's browser, signed in",
+            leading: Icon(Icons.open_in_browser_rounded, size: 20),
+          ),
+        const AnchoredMenuItem(
+          value: 'ip',
+          label: 'Manual IP connection…',
+          leading: Icon(Icons.router_rounded, size: 20),
+        ),
+        if (linked)
+          AnchoredMenuItem(
+            value: 'unpair',
+            label: 'Unpair Device',
+            dividerBefore: true,
+            leading: Icon(
+              Icons.link_off_rounded,
+              size: 20,
+              color: context.danger,
+            ),
+          ),
+      ],
+    );
+    if (!mounted) return;
+    switch (pick) {
+      case 'qr' when lib != null && !_finding:
+        await _scanQr(lib);
+      case 'page' when !_openingPage:
+        await _openPage();
+      case 'ip':
+        setState(() => _manual = true);
+      case 'unpair':
+        await _confirmUnpair();
+    }
+  }
+
   Future<void> _find() async {
     if (_finding) return;
     setState(() => _finding = true);
@@ -485,52 +539,27 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           trailing: _finding ? spinner : null,
           onTap: _finding ? null : _find,
         ),
-        if (m.remote?.lib case final lib?)
-          SettingsTile(
-            leading: const SettingsIcon(Icons.qr_code_scanner_rounded),
-            title: 'Scan QR code',
-            subtitle:
-                "Pair with the code on your computer's page, from anywhere",
-            titleColor: accent,
-            onTap: _finding ? null : () => _scanQr(lib),
-          ),
-        if (linked)
-          SettingsTile(
-            leading: const SettingsIcon(Icons.open_in_browser_rounded),
-            title: "Open the computer's page",
-            subtitle: 'In this phone\'s browser, signed in',
-            titleColor: accent,
-            trailing: _openingPage ? spinner : null,
-            onTap: _openingPage ? null : _openPage,
-          ),
-        if (linked)
-          SettingsTile.action(
-            leading: SettingsIcon(
-              Icons.link_off_rounded,
-              color: context.danger,
-            ),
-            title: 'Unpair Device',
-            destructive: true,
-            onTap: _confirmUnpair,
-          ),
+        // The rarer ways in, in one dropdown (5.3 fixes S5).
         SettingsAnchor(
           id: 'companion.manual_ip',
-          child: SettingsTile(
-            leading: const SettingsIcon(Icons.router_rounded),
-            title: _manual ? 'Hide Manual IP' : 'Manual IP Connection…',
-            titleColor: accent,
-            trailing: AnimatedRotation(
-              turns: _manual ? 0.25 : 0,
-              duration: Tokens.motionFast,
-              child: Icon(
-                Icons.chevron_right_rounded,
-                color: Tokens.dim.withValues(alpha: 0.6),
-                size: 20,
-              ),
+          child: Builder(
+            builder: (row) => SettingsTile.nav(
+              leading: const SettingsIcon(Icons.more_horiz_rounded),
+              title: 'More',
+              subtitle: linked
+                  ? "QR pairing, the computer's page, manual IP, unpair"
+                  : 'QR pairing, manual IP',
+              onTap: () => _more(row, linked),
             ),
-            onTap: () => setState(() => _manual = !_manual),
           ),
         ),
+        if (_manual)
+          SettingsTile(
+            leading: const SettingsIcon(Icons.router_rounded),
+            title: 'Hide Manual IP',
+            titleColor: accent,
+            onTap: () => setState(() => _manual = false),
+          ),
         if (_manual) ...[
           SettingsCustomTile(
             child: ModernTextField(
@@ -1106,7 +1135,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             SettingsPickerTile<int>(
               leading: const SettingsIcon(Icons.battery_alert_rounded),
               title: 'Turn off when the battery is',
-              sheetTitle: 'Turn off when the battery falls',
               value: r.batteryFloor,
               options: [
                 for (final f in Reachability.floorChoices)

@@ -67,20 +67,16 @@ class _PartyGroupState extends State<PartyGroup> {
             value: _skip,
             onChanged: (v) => setState(() => _skip = v),
           ),
-          SettingsTile(
+          // The themed dropdown, like every other picker (5.3 fixes S4).
+          SettingsPickerTile<int>(
+            leading: const SettingsIcon(Icons.timer_outlined),
             title: 'Ends after',
-            trailing: DropdownButton<int>(
-              value: _hours,
-              underline: const SizedBox.shrink(),
-              items: [
-                for (final h in const [1, 2, 3, 4, 6, 8, 12])
-                  DropdownMenuItem(
-                    value: h,
-                    child: Text(h == 1 ? '1 hour' : '$h hours'),
-                  ),
-              ],
-              onChanged: (v) => setState(() => _hours = v ?? _hours),
-            ),
+            value: _hours,
+            options: [
+              for (final h in const [1, 2, 3, 4, 6, 8, 12])
+                SettingsOption(h, h == 1 ? '1 hour' : '$h hours'),
+            ],
+            onChanged: (v) => setState(() => _hours = v),
           ),
           SettingsTile.action(
             leading: const SettingsIcon(Icons.celebration_rounded),

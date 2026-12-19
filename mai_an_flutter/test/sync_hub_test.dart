@@ -281,7 +281,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Test Connection'), findsOneWidget);
-    expect(find.text('Unpair Device'), findsOneWidget);
+    expect(find.text('Unpair Device'), findsNothing);
     expect(
       find.text('2 tracks ready to download from the computer.'),
       findsOneWidget,
@@ -299,6 +299,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Transfers from Test Mac'), findsNothing);
     expect(m.transferPromptOpen, isFalse);
+    // Unpair sits in the Connection section's More dropdown (S5).
+    await tester.ensureVisible(find.text('More'));
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    expect(find.text('Unpair Device'), findsOneWidget);
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Download (2) from the computer'));
     await tester.pumpAndSettle();

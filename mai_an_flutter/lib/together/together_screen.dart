@@ -8,16 +8,16 @@ import '../assistant/assistant_controller.dart';
 import '../assistant/assistant_screen.dart';
 import '../core/notify.dart';
 import '../network/hub_network.dart';
-import '../settings/friend_playlists_ui.dart' show showSharedPlaylists;
-import '../settings/friend_presets_ui.dart' show showFriendPresets;
-import '../settings/friend_taste_ui.dart' show showFriendTaste;
+import '../settings/friends_page.dart' show FriendsGroup, friendAddItems;
 import '../settings/settings_search.dart' show SettingsPage;
 import '../sync/friends_phone.dart';
 import '../sync/sync_manager.dart';
 import '../ui/page_header.dart';
+import '../ui/anchored_menu.dart';
 import '../ui/frost.dart' show ShellInsets;
 import '../ui/tokens.dart';
 import 'chat_page.dart';
+import 'hub_activity.dart';
 
 /// The Hub tab (plan 5.3; was Together): friends' chats, Jarvis pinned on
 /// top, what friends play, and the ways into Friends, Party and the link
@@ -136,6 +136,22 @@ class TogetherScreenState extends State<TogetherScreen> {
 
   void _page(SettingsPage page) => widget.onOpenPage?.call(page);
 
+  final _addKey = GlobalKey();
+
+  /// The + : the same three ways as the Friends page's "Add a friend", in
+  /// a dropdown; the pick runs on the Friends page (5.3 fixes S1).
+  Future<void> _addFriend() async {
+    final at = _addKey.currentContext;
+    if (at == null) return _page(SettingsPage.friends);
+    final how = await showAnchoredMenu<String>(
+      at,
+      items: friendAddItems(canScan: f?.lib != null),
+    );
+    if (how == null || !mounted) return;
+    FriendsGroup.pendingAdd = how;
+    _page(SettingsPage.friends);
+  }
+
   /// Opens friend [identity]'s chat (a notification's target).
   void openChat(String identity) {
     for (final x in (f?.state['friends'] as List?) ?? const []) {
@@ -195,9 +211,10 @@ class TogetherScreenState extends State<TogetherScreen> {
       actions: [
         if (widget.onOpenPage != null && f != null)
           HeaderAction(
+            key: _addKey,
             icon: Icons.person_add_alt_1_rounded,
             tooltip: 'Add a friend',
-            onPressed: () => _page(SettingsPage.friends),
+            onPressed: _addFriend,
           ),
         if (widget.onOpenSettings != null)
           HeaderAction(
@@ -233,7 +250,6 @@ class TogetherScreenState extends State<TogetherScreen> {
         if (x is Map) x.cast<String, Object?>(),
     ];
     final asks = friends.where((x) => x['state'] == 'pendingIn').toList();
-    final anyFriend = friends.any((x) => x['state'] == 'friend');
     return [
       if (starting)
         const _Note('Friends are starting…')
@@ -253,6 +269,12 @@ class TogetherScreenState extends State<TogetherScreen> {
         ),
       if (s['error'] case final String e)
         _Note("The friend link isn't running: $e", color: Tokens.amber),
+      HubActivityCard(
+        items: [..._asks(asks), ..._listening(s)],
+        onTap: widget.onOpenPage == null
+            ? null
+            : () => _page(SettingsPage.friends),
+      ),
       if (widget.sync case final sync?)
         HubNetwork(
           manager: sync,
@@ -260,40 +282,6 @@ class TogetherScreenState extends State<TogetherScreen> {
               ? null
               : () => _page(SettingsPage.companion),
         ),
-      ?_listening(s),
-      if (asks.isNotEmpty) ...[
-        const _Header('Asking to be friends'),
-        for (final x in asks) _askTile(x),
-      ],
-      if (anyFriend) ...[
-        const _Header('With friends'),
-        _navTile(
-          Icons.queue_music_rounded,
-          'Shared playlists',
-          switch ((s['shared_new'] as num?)?.toInt() ?? 0) {
-            0 => 'Playlists friends shared, and yours',
-            1 => '1 new or changed',
-            final n => '$n new or changed',
-          },
-          () => showSharedPlaylists(context, f!),
-        ),
-        _navTile(
-          Icons.insights_rounded,
-          'Songs you both have',
-          'Taste in common, one friend at a time',
-          () => showFriendTaste(context, f!),
-        ),
-        _navTile(
-          Icons.equalizer_rounded,
-          'Presets',
-          switch ((s['presets_new'] as num?)?.toInt() ?? 0) {
-            0 => 'EQ and Punch settings friends sent',
-            1 => '1 new preset',
-            final n => '$n new presets',
-          },
-          () => showFriendPresets(context, f!),
-        ),
-      ],
       ..._household(),
     ];
   }
@@ -391,6 +379,7 @@ class TogetherScreenState extends State<TogetherScreen> {
     return hubMessagesLine(unread: unread, jarvis: widget.assistant != null);
   }
 
+  /// The Hub's four tiles, two by two (5.3 fixes round 5).
   List<Widget> _household() {
     final sync = widget.sync;
     final server = sync?.discoveredServer?['name'] as String?;
@@ -402,45 +391,54 @@ class TogetherScreenState extends State<TogetherScreen> {
     ];
     final n = all.where((x) => x['state'] == 'friend').length;
     final asks = all.where((x) => x['state'] == 'pendingIn').length;
-    return [
-      const _Header('Your hub'),
+    final unread = _chats.fold<int>(
+      0,
+      (n, c) => n + ((c['unread'] as num?)?.toInt() ?? 0),
+    );
+    var i = 0;
+    final tiles = <Widget>[
+      if (f != null || widget.assistant != null)
+        HubTile(
+          index: i++,
+          icon: Icons.forum_rounded,
+          title: 'Messages',
+          detail: _messagesLine(),
+          count: unread,
+          onTap: _openMessages,
+        ),
       if (f != null)
-        _navTile(
-          Icons.people_alt_rounded,
-          'Friends',
-          hubFriendsLine(friends: n, requests: asks),
-          () => _page(SettingsPage.friends),
+        HubTile(
+          index: i++,
+          icon: Icons.people_alt_rounded,
+          title: 'Friends',
+          detail: hubFriendsLine(friends: n, requests: asks),
+          count: asks,
+          onTap: () => _page(SettingsPage.friends),
         ),
       if (sync != null)
-        _navTile(
-          sync.isConnected
+        HubTile(
+          index: i++,
+          icon: sync.isConnected
               ? Icons.devices_rounded
               : Icons.devices_other_rounded,
-          sync.isConnected
-              ? 'Linked${server == null ? '' : ' to $server'}'
-              : 'Not linked',
-          sync.isConnected
-              ? 'Devices, the network and what syncs'
-              : 'Link this phone to your Mac or server',
-          () => _page(SettingsPage.companion),
+          title: sync.isConnected ? 'Linked' : 'Not linked',
+          detail: sync.isConnected
+              ? (server == null ? 'Devices and sync' : 'To $server')
+              : 'Link to your Mac or server',
           dot: sync.isConnected ? Tokens.accentGreen : Tokens.textTertiary,
-        ),
-      if (f != null || widget.assistant != null)
-        _navTile(
-          Icons.forum_rounded,
-          'Messages',
-          _messagesLine(),
-          _openMessages,
+          onTap: () => _page(SettingsPage.companion),
         ),
       if (party != null)
-        _navTile(
-          Icons.celebration_rounded,
-          hubPartyTitle(on: party.on),
-          hubPartyLine(on: party.on),
-          () => _page(SettingsPage.party),
+        HubTile(
+          index: i++,
+          icon: Icons.celebration_rounded,
+          title: 'Party',
+          detail: hubPartyLine(on: party.on),
           dot: party.on ? Tokens.accentGreen : null,
+          onTap: () => _page(SettingsPage.party),
         ),
     ];
+    return [if (tiles.isNotEmpty) HubTileGrid(tiles: tiles)];
   }
 
   Widget _jarvisTile() {
@@ -531,36 +529,38 @@ class TogetherScreenState extends State<TogetherScreen> {
     );
   }
 
-  Widget _askTile(Map<String, Object?> x) {
-    final name = '${x['name']}';
-    final id = '${x['identity']}';
-    return _Row(
-      avatar: FriendAvatar(name: name, size: 48),
-      title: name,
-      subtitle: x['household'] is String && x['household'] != name
-          ? 'From ${x['household']}'
-          : 'Wants to be friends',
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextButton(
-            onPressed: _busy ? null : () => _act('decline', {'identity': id}),
-            child: const Text('Decline'),
+  /// Friend requests, for the activity card: answer without leaving.
+  List<HubActivity> _asks(List<Map<String, Object?>> asks) => [
+    for (final x in asks)
+      HubActivity(
+        id: 'ask:${x['identity']}',
+        avatar: FriendAvatar(name: '${x['name']}', size: 40),
+        title: '${x['name']}',
+        subtitle: x['household'] is String && x['household'] != x['name']
+            ? 'From ${x['household']} · wants to be friends'
+            : 'Wants to be friends',
+        actions: [
+          HubActivityButton(
+            'Decline',
+            onPressed: _busy
+                ? null
+                : () => _act('decline', {'identity': x['identity']}),
           ),
-          FilledButton(
+          HubActivityButton(
+            'Accept',
+            filled: true,
             onPressed: _busy
                 ? null
                 : () async {
-                    if (await _act('accept', {'identity': id}) != null) {
-                      notify('Friends', 'You and $name are friends');
+                    if (await _act('accept', {'identity': x['identity']}) !=
+                        null) {
+                      notify('Friends', 'You and ${x['name']} are friends');
                     }
                   },
-            child: const Text('Accept'),
           ),
         ],
       ),
-    );
-  }
+  ];
 
   String _song(Object? song) {
     if (song is! Map) return '';
@@ -570,8 +570,9 @@ class TogetherScreenState extends State<TogetherScreen> {
         : '${song['title']}';
   }
 
-  /// What friends play, and listening along: each plays its own copy.
-  Widget? _listening(Map<String, Object?> s) {
+  /// What friends play, and listening along (each plays its own copy),
+  /// for the activity card.
+  List<HubActivity> _listening(Map<String, Object?> s) {
     final l = (s['listen'] as Map?) ?? const {};
     final following = l['following'] as Map?;
     final leading = [
@@ -582,125 +583,90 @@ class TogetherScreenState extends State<TogetherScreen> {
       for (final x in (s['now'] as List?) ?? const [])
         if (x is Map && x['friend'] != following?['friend']) x,
     ];
-    if (following == null && leading.isEmpty && now.isEmpty) return null;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const _Header('Playing now'),
-        if (following != null)
-          _Row(
-            avatar: FriendAvatar(
-              name: '${following['name']}',
-              size: 48,
-              icon: Icons.headphones_rounded,
-            ),
-            title: 'Listening along with ${following['name']}',
-            subtitle:
-                _song(following['song']) +
-                (following['playing'] == true ? '' : ' · paused'),
-            trailing: TextButton(
+    return [
+      if (following != null)
+        HubActivity(
+          id: 'following',
+          avatar: FriendAvatar(
+            name: '${following['name']}',
+            size: 40,
+            icon: Icons.headphones_rounded,
+          ),
+          title: 'Listening along with ${following['name']}',
+          subtitle:
+              _song(following['song']) +
+              (following['playing'] == true ? '' : ' · paused'),
+          actions: [
+            HubActivityButton(
+              'Leave',
               onPressed: _busy ? null : () => _act('listen/leave'),
-              child: const Text('Leave'),
             ),
+          ],
+        ),
+      if (leading.isNotEmpty)
+        HubActivity(
+          id: 'leading',
+          avatar: const FriendAvatar(
+            name: '+',
+            size: 40,
+            icon: Icons.group_rounded,
           ),
-        if (leading.isNotEmpty)
-          _Row(
-            avatar: const FriendAvatar(
-              name: '+',
-              size: 48,
-              icon: Icons.group_rounded,
-            ),
-            title: leading.length == 1
-                ? '${leading.single['name']} is listening along'
-                : '${leading.length} friends are listening along',
-            subtitle: 'They hear their own copy of what you play',
-            trailing: TextButton(
+          title: leading.length == 1
+              ? '${leading.single['name']} is listening along'
+              : '${leading.length} friends are listening along',
+          subtitle: 'Each hears their own copy',
+          actions: [
+            HubActivityButton(
+              'Stop',
               onPressed: _busy ? null : () => _act('listen/stop'),
-              child: const Text('Stop'),
             ),
-          ),
-        for (final x in leading)
-          if (x['can_hand_over'] == true)
-            _Row(
-              avatar: const SizedBox(width: 48),
-              title: 'Let ${x['name']} choose the songs',
-              trailing: TextButton(
+          ],
+        ),
+      for (final x in leading)
+        if (x['can_hand_over'] == true)
+          HubActivity(
+            id: 'handover:${x['device']}',
+            avatar: FriendAvatar(name: '${x['name']}', size: 40),
+            title: 'Let ${x['name']} choose',
+            subtitle: 'They pick the songs, you keep listening',
+            actions: [
+              HubActivityButton(
+                'Hand over',
                 onPressed: _busy
                     ? null
                     : () => _act('listen/handover', {'device': x['device']}),
-                child: const Text('Hand over'),
               ),
-            ),
-        for (final x in now) _nowTile(x),
+            ],
+          ),
+      for (final x in now) _nowItem(x),
+    ];
+  }
+
+  HubActivity _nowItem(Map<Object?, Object?> x) {
+    final where = (x['match'] as Map?)?['where'];
+    return HubActivity(
+      id: 'now:${x['friend']}',
+      avatar: FriendAvatar(name: '${x['name']}', size: 40),
+      title: '${x['name']} ${x['playing'] == true ? 'is playing' : 'paused'}',
+      subtitle: _song(x['song']),
+      // A floppy, not "You have this" (5.3 fixes round 5).
+      mark: LibraryDisk(have: where != null && where != 'none'),
+      actions: [
+        if (x['can_listen'] == true)
+          HubActivityButton(
+            'Listen along',
+            onPressed: _busy
+                ? null
+                : () async {
+                    if (await _act('listen/join', {'friend': x['friend']}) !=
+                        null) {
+                      unawaited(f!.report());
+                    }
+                  },
+          ),
       ],
     );
   }
-
-  Widget _nowTile(Map<Object?, Object?> x) {
-    final where = (x['match'] as Map?)?['where'];
-    final has = where != null && where != 'none';
-    return _Row(
-      avatar: FriendAvatar(name: '${x['name']}', size: 48),
-      title: '${x['name']} ${x['playing'] == true ? 'is playing' : 'paused'}',
-      subtitle: _song(x['song']),
-      extra: Text(
-        has ? 'You have this' : 'Not in your library',
-        style: TextStyle(
-          color: has ? Tokens.accentGreen : Tokens.textTertiary,
-          fontSize: 11,
-        ),
-      ),
-      trailing: x['can_listen'] == true
-          ? TextButton(
-              onPressed: _busy
-                  ? null
-                  : () async {
-                      if (await _act('listen/join', {'friend': x['friend']}) !=
-                          null) {
-                        unawaited(f!.report());
-                      }
-                    },
-              child: const Text('Listen along'),
-            )
-          : null,
-    );
-  }
-
-  Widget _navTile(
-    IconData icon,
-    String title,
-    String subtitle,
-    VoidCallback onTap, {
-    Color? dot,
-  }) => _Row(
-    avatar: Container(
-      width: 48,
-      height: 48,
-      decoration: BoxDecoration(
-        color: Tokens.surface2,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Stack(
-        children: [
-          Center(child: Icon(icon, color: Tokens.text, size: 22)),
-          if (dot != null)
-            Positioned(
-              right: 6,
-              top: 6,
-              child: Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-              ),
-            ),
-        ],
-      ),
-    ),
-    title: title,
-    subtitle: subtitle,
-    trailing: const Icon(Icons.chevron_right_rounded, color: Tokens.dim),
-    onTap: onTap,
-  );
 }
 
 class _Row extends StatelessWidget {
@@ -708,7 +674,6 @@ class _Row extends StatelessWidget {
     required this.avatar,
     required this.title,
     this.subtitle,
-    this.extra,
     this.trailing,
     this.onTap,
     this.bold = false,
@@ -723,7 +688,6 @@ class _Row extends StatelessWidget {
   /// A small mark before the subtitle: how your last message fared.
   final IconData? subIcon;
   final Color? subIconColor;
-  final Widget? extra;
   final Widget? trailing;
   final VoidCallback? onTap;
   final bool bold;
@@ -780,34 +744,11 @@ class _Row extends StatelessWidget {
                         fontSize: 13,
                       ),
                     ),
-                  ?extra,
                 ],
               ),
             ),
             if (trailing case final t?) ...[const SizedBox(width: 8), t],
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _Header extends StatelessWidget {
-  const _Header(this.text);
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final hPad = Tokens.pagePad(context);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(hPad, 18, hPad, 4),
-      child: Text(
-        text.toUpperCase(),
-        style: const TextStyle(
-          color: Tokens.dim,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.6,
         ),
       ),
     );

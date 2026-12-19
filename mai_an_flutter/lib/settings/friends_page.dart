@@ -3,12 +3,20 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mai_an_core/friends.dart'
-    show FriendActionRefused, FriendInvite, FriendProtocolError, friendErrorText;
+    show
+        FriendActionRefused,
+        FriendInvite,
+        FriendProtocolError,
+        friendErrorText;
 
 import '../core/notify.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../sync/friends_phone.dart';
+import 'friend_playlists_ui.dart' show showSharedPlaylists;
+import 'friend_presets_ui.dart' show showFriendPresets;
+import 'friend_taste_ui.dart' show showFriendTaste;
 import '../sync/qr_scan_page.dart';
+import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'settings_kit.dart';
@@ -21,6 +29,10 @@ import 'settings_page.dart' show Dim, GroupBody;
 class FriendsGroup extends StatefulWidget {
   const FriendsGroup({super.key, required this.friends});
   final PhoneFriends friends;
+
+  /// A way to add a friend picked elsewhere (the Hub's +): 'invite', 'scan'
+  /// or 'paste'. The page runs it once when it opens.
+  static String? pendingAdd;
 
   @override
   State<FriendsGroup> createState() => _FriendsGroupState();
@@ -37,7 +49,19 @@ class _FriendsGroupState extends State<FriendsGroup> {
   void initState() {
     super.initState();
     unawaited(f.tick());
+    if (FriendsGroup.pendingAdd case final a?) {
+      FriendsGroup.pendingAdd = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_addBy(a));
+      });
+    }
   }
+
+  Future<void> _addBy(String how) => switch (how) {
+    'invite' => _createInvite(),
+    'scan' => _scan(),
+    _ => _paste(),
+  };
 
   @override
   void dispose() {
@@ -107,7 +131,9 @@ class _FriendsGroupState extends State<FriendsGroup> {
     final left = exp - DateTime.now().millisecondsSinceEpoch;
     if (left <= 0) return 'Expired';
     final hours = left ~/ 3600000;
-    if (hours < 24) return hours <= 1 ? 'Under 1 hour left' : '$hours hours left';
+    if (hours < 24) {
+      return hours <= 1 ? 'Under 1 hour left' : '$hours hours left';
+    }
     final days = (left / 86400000).ceil();
     return days == 1 ? '1 day left' : '$days days left';
   }
@@ -129,8 +155,18 @@ class _FriendsGroupState extends State<FriendsGroup> {
       (inv['expires_at'] as num).toInt(),
     );
     const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
     return 'until ${dt.day} ${months[dt.month - 1]}';
   }
@@ -169,7 +205,9 @@ class _FriendsGroupState extends State<FriendsGroup> {
     final asks = all.where((x) => x['state'] == 'pendingIn').toList();
     final waiting = all.where((x) => x['state'] == 'pendingOut').toList();
     final friends = all.where((x) => x['state'] == 'friend').toList();
-    final activeInvites = _invites(s).where((i) => i['active'] == true).toList();
+    final activeInvites = _invites(
+      s,
+    ).where((i) => i['active'] == true).toList();
     return GroupBody(
       children: [
         if (s['rotate_suggested'] == true) _rotateCard(),
@@ -192,32 +230,59 @@ class _FriendsGroupState extends State<FriendsGroup> {
                   'No friends yet. Invite someone, or scan their invite.',
                 ),
               ),
-          ],
-        ),
-        SettingsSection(
-          header: 'Add a friend',
-          children: [
-            SettingsTile.nav(
-              leading: const SettingsIcon(Icons.qr_code_2_rounded),
-              title: 'Invite someone',
-              subtitle: activeInvites.isNotEmpty
-                  ? '${activeInvites.length} active '
-                        '${activeInvites.length == 1 ? 'invitation' : 'invitations'}'
-                  : 'Create a QR code and link (1 day, 7 days, or until turned off)',
-              onTap: _busy ? null : _createInvite,
-            ),
-            SettingsTile.nav(
-              leading: const SettingsIcon(Icons.qr_code_scanner_rounded),
-              title: 'Scan their invite',
-              onTap: _busy || f.lib == null ? null : _scan,
-            ),
-            SettingsTile.nav(
-              leading: const SettingsIcon(Icons.link_rounded),
-              title: 'Paste a link',
-              onTap: _busy ? null : _paste,
+            // One row, three ways in a dropdown (5.3 fixes S1).
+            Builder(
+              builder: (row) => SettingsTile.nav(
+                leading: const SettingsIcon(Icons.person_add_alt_1_rounded),
+                title: 'Add a friend',
+                subtitle: 'Invite, scan their invite, or paste a link',
+                onTap: _busy
+                    ? null
+                    : () async {
+                        final how = await showAnchoredMenu<String>(
+                          row,
+                          alignRight: true,
+                          items: friendAddItems(canScan: f.lib != null),
+                        );
+                        if (how != null && mounted) await _addBy(how);
+                      },
+              ),
             ),
           ],
         ),
+        // Moved here from the Hub (5.3 fixes round 5).
+        if (friends.isNotEmpty)
+          SettingsSection(
+            header: 'With friends',
+            children: [
+              SettingsTile.nav(
+                leading: const SettingsIcon(Icons.queue_music_rounded),
+                title: 'Shared playlists',
+                subtitle: switch ((s['shared_new'] as num?)?.toInt() ?? 0) {
+                  0 => 'Playlists friends shared, and yours',
+                  1 => '1 new or changed',
+                  final n => '$n new or changed',
+                },
+                onTap: () => showSharedPlaylists(context, f),
+              ),
+              SettingsTile.nav(
+                leading: const SettingsIcon(Icons.insights_rounded),
+                title: 'Songs you both have',
+                subtitle: 'Taste in common, one friend at a time',
+                onTap: () => showFriendTaste(context, f),
+              ),
+              SettingsTile.nav(
+                leading: const SettingsIcon(Icons.equalizer_rounded),
+                title: 'Presets',
+                subtitle: switch ((s['presets_new'] as num?)?.toInt() ?? 0) {
+                  0 => 'EQ and Punch settings friends sent',
+                  1 => '1 new preset',
+                  final n => '$n new presets',
+                },
+                onTap: () => showFriendPresets(context, f),
+              ),
+            ],
+          ),
         if (activeInvites.isNotEmpty)
           SettingsSection(
             header: 'Invitations',
@@ -227,9 +292,7 @@ class _FriendsGroupState extends State<FriendsGroup> {
                       'every device.'
                 : 'One person per link (up to 3 requests). Turning a link off '
                       'syncs to every device in your household.',
-            children: [
-              for (final inv in activeInvites) _inviteTile(inv),
-            ],
+            children: [for (final inv in activeInvites) _inviteTile(inv)],
           ),
         _notices(s),
         SettingsSection(
@@ -261,6 +324,14 @@ class _FriendsGroupState extends State<FriendsGroup> {
 
   /// Which friend notices this household gets (Together, T5); shared
   /// with the Companion. Muting one friend is in their chat's ⋯ menu.
+  static const _noticeKinds = [
+    ('message', Icons.chat_bubble_outline_rounded, 'Messages'),
+    ('song', Icons.music_note_rounded, 'Songs sent to you'),
+    ('listen', Icons.headphones_rounded, 'Friends starting to play'),
+    ('playlist', Icons.queue_music_rounded, 'Shared playlists'),
+    ('request', Icons.person_add_alt_rounded, 'Friend requests'),
+  ];
+
   Widget _notices(Map<String, Object?> s) {
     final n = (s['notify'] as Map?) ?? const <Object?, Object?>{};
     final off = (n['off'] as List?) ?? const [];
@@ -276,21 +347,44 @@ class _FriendsGroupState extends State<FriendsGroup> {
         },
       ].join(' '),
       children: [
-        for (final (kind, icon, title) in const [
-          ('message', Icons.chat_bubble_outline_rounded, 'Messages'),
-          ('song', Icons.music_note_rounded, 'Songs sent to you'),
-          ('listen', Icons.headphones_rounded, 'Friends starting to play'),
-          ('playlist', Icons.queue_music_rounded, 'Shared playlists'),
-          ('request', Icons.person_add_alt_rounded, 'Friend requests'),
-        ])
-          SettingsTile.toggle(
-            leading: SettingsIcon(icon),
-            title: title,
-            value: !off.contains(kind),
-            onChanged: _busy
-                ? null
-                : (on) => _act('notify/kind', {'kind': kind, 'on': on}),
-          ),
+        // One row with a ticked list, not five switches (5.3 fixes S2).
+        Builder(
+          builder: (row) {
+            final on = _noticeKinds.where((k) => !off.contains(k.$1)).length;
+            return SettingsTile.nav(
+              leading: const SettingsIcon(Icons.notifications_outlined),
+              title: 'Notify me about',
+              value: switch (on) {
+                0 => 'Nothing',
+                _ when on == _noticeKinds.length => 'Everything',
+                _ => '$on of ${_noticeKinds.length}',
+              },
+              onTap: () => showAnchoredMenu<String>(
+                row,
+                alignRight: true,
+                items: [
+                  for (final (kind, icon, title) in _noticeKinds)
+                    AnchoredMenuItem(
+                      value: kind,
+                      label: title,
+                      leading: Icon(icon, size: 20),
+                      checked: !off.contains(kind),
+                    ),
+                ],
+                // Straight to the runtime: quick taps mustn't be dropped
+                // while another is still going (_act skips when busy).
+                onToggle: (kind, on) => unawaited(
+                  f.act('notify/kind', {'kind': kind, 'on': on}).catchError((
+                    Object e,
+                  ) {
+                    notify('Friends', '$e', kind: NoticeKind.problem);
+                    return const <String, Object?>{};
+                  }),
+                ),
+              ),
+            );
+          },
+        ),
       ],
     );
   }
@@ -441,10 +535,7 @@ class _FriendsGroupState extends State<FriendsGroup> {
                   color: Tokens.amber,
                 ),
               if (safetyCode != null)
-                Dim(
-                  'Safety code: $safetyCode (optional check)',
-                  size: 12,
-                ),
+                Dim('Safety code: $safetyCode (optional check)', size: 12),
               Row(
                 children: [
                   FilledButton(
@@ -687,7 +778,10 @@ class _FriendsGroupState extends State<FriendsGroup> {
                           'id': effectiveId,
                         });
                         if (r != null && mounted && r['link'] is String) {
-                          notify('Friends', 'Previous link turned off; new link ready');
+                          notify(
+                            'Friends',
+                            'Previous link turned off; new link ready',
+                          );
                           await _showInviteSheet(
                             r['link']! as String,
                             svg: r['svg'] as String?,
@@ -737,7 +831,10 @@ class _FriendsGroupState extends State<FriendsGroup> {
               'deliver it automatically.',
         );
       } else {
-        notify('Friends', 'Request delivered to $who. Waiting for them to accept.');
+        notify(
+          'Friends',
+          'Request delivered to $who. Waiting for them to accept.',
+        );
       }
     }
   }
@@ -817,6 +914,12 @@ class _CreateInviteDialogState extends State<_CreateInviteDialog> {
   final _label = TextEditingController();
   int _ttlDays = 7;
 
+  static String _ttlText(int days) => switch (days) {
+    0 => 'Until turned off',
+    1 => '1 day',
+    _ => '$days days',
+  };
+
   @override
   void dispose() {
     _label.dispose();
@@ -839,22 +942,22 @@ class _CreateInviteDialogState extends State<_CreateInviteDialog> {
             hint: 'For Chris',
             controller: _label,
           ),
-          const Dim('How long should this link work?', size: 13),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+          // A dropdown, not three chips (5.3 fixes S3).
+          Row(
             children: [
-              for (final (days, text) in const [
-                (1, '1 day'),
-                (7, '7 days'),
-                (0, 'Until turned off'),
-              ])
-                ChoiceChip(
-                  key: ValueKey('invite-ttl-$days'),
-                  label: Text(text),
-                  selected: _ttlDays == days,
-                  onSelected: (_) => setState(() => _ttlDays = days),
-                ),
+              const Expanded(
+                child: Dim('How long should this link work?', size: 13),
+              ),
+              DropdownPill<int>(
+                key: const ValueKey('invite-ttl'),
+                label: _ttlText(_ttlDays),
+                value: _ttlDays,
+                items: [
+                  for (final d in const [1, 7, 0])
+                    AnchoredMenuItem(value: d, label: _ttlText(d)),
+                ],
+                onChanged: (d) => setState(() => _ttlDays = d),
+              ),
             ],
           ),
           const Dim(
@@ -872,10 +975,10 @@ class _CreateInviteDialogState extends State<_CreateInviteDialog> {
       ),
       FilledButton(
         key: const ValueKey('invite-create-confirm'),
-        onPressed: () => Navigator.pop(
-          context,
-          (ttlDays: _ttlDays, label: _label.text.trim()),
-        ),
+        onPressed: () => Navigator.pop(context, (
+          ttlDays: _ttlDays,
+          label: _label.text.trim(),
+        )),
         child: const Text('Create invitation'),
       ),
     ],
@@ -1149,3 +1252,25 @@ class _QrPainter extends CustomPainter {
   @override
   bool shouldRepaint(_QrPainter old) => old.runs != runs;
 }
+
+/// The ways to add a friend, for a dropdown: the Friends page's "Add a
+/// friend" row and the Hub's + (5.3 fixes S1).
+List<AnchoredMenuItem<String>> friendAddItems({required bool canScan}) => [
+  const AnchoredMenuItem(
+    value: 'invite',
+    label: 'Invite someone',
+    subtitle: 'A QR code and a link',
+    leading: Icon(Icons.qr_code_2_rounded, size: 20),
+  ),
+  AnchoredMenuItem(
+    value: 'scan',
+    label: 'Scan their invite',
+    dimmed: !canScan,
+    leading: const Icon(Icons.qr_code_scanner_rounded, size: 20),
+  ),
+  const AnchoredMenuItem(
+    value: 'paste',
+    label: 'Paste a link',
+    leading: Icon(Icons.link_rounded, size: 20),
+  ),
+];

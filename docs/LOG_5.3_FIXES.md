@@ -8,6 +8,47 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Round 6: Hub destinations, fewer rows (S1–S6, 2026-12-19)
+
+Rows that were really one choice become one row with a dropdown (the
+frosted `showAnchoredMenu` that grows from the row). All shared Dart; iOS
+gets it by merging `ios/5.3`.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| S1 | **Add a friend is one row.** The "Add a friend" section (Invite someone, Scan their invite, Paste a link) is gone; an "Add a friend" row ends the Friends section and opens a dropdown with the three. The Hub's + button opens the same dropdown, then goes to Friends and runs the choice (`FriendsGroup.pendingAdd`). Scan is dimmed when this device can't scan. | `mai_an_flutter/lib/settings/friends_page.dart` (`friendAddItems`, `_addBy`, `FriendsGroup.pendingAdd`), `lib/together/together_screen.dart` (`_addFriend`) | Android, iOS | none (shared Dart) |
+| S2 | **Notifications is one row.** Five toggles become "Notify me about" (Nothing / Everything / "3 of 5"); its dropdown has a tick per kind and stays open while you tick. | `friends_page.dart` (`_noticeKinds`) | Android, iOS | none |
+| S3 | **Invite length is a dropdown.** The 1 day / 7 days / Until turned off chips in the invite dialog become a small pill (`DropdownPill`). | `friends_page.dart`, `lib/ui/anchored_menu.dart` (`DropdownPill`) | Android, iOS | none |
+| S4 | **Party "Ends after"** uses the themed picker row instead of the plain Material dropdown. | `lib/settings/party_page.dart` | Android, iOS | none |
+| S5 | **Linked › Connection: one "More" row.** Scan QR code, Open the computer's page, Manual IP and Unpair Device fold into a "More" dropdown (Unpair last, red, after a divider; only the ones that apply show). Choosing Manual IP shows the field with a "Hide Manual IP" row. | `lib/settings/sync_hub.dart` (`_more`) | Android, iOS | none |
+| S6 | **Picker rows open a dropdown, not a bottom sheet,** app-wide (`SettingsPickerTile`): anchored to the row's right, opens upward near the bottom of the screen, scrolls when long. `showAnchoredMenu` gained `onToggle` (multi-select, stays open), `alignRight` and `width`. `sheetTitle` removed. | `lib/settings/settings_kit.dart`, `lib/ui/anchored_menu.dart`, callers in `audio_dsp.dart`, `sync_hub.dart`, `groups.dart`, `assistant_settings.dart` | Android, iOS | none |
+
+Tests updated: `friends_page_p1_test.dart` (Add a friend row, TTL pill),
+`sync_hub_test.dart` (Unpair inside More).
+
+Checks run: analyze clean (2 old infos); full `flutter test` passes (1,675).
+Not yet seen on a Pixel.
+
+## Round 5: Phone Hub (R1–R6, 2026-12-19)
+
+The phone Hub becomes three blocks: friend activity on top, the network
+graph, and four tiles. All shared Dart; iOS gets it by merging `ios/5.3`.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| R1 | **Activity card.** One full-width card (64 px tall, 40 px avatar) on top of the Hub shows one line at a time and rolls to the next every 5 s, sliding up; a swipe moves either way, tapping opens Friends. Dots on the right show where you are (up to 5). It keeps its place when the list changes, and is hidden when there's nothing to show. Lines: friend requests (Decline / Accept), listening along with a friend (Leave), friends listening along with you (Stop), hand over (Hand over), and each friend playing or paused (Listen along). It replaces the "Playing now" and "Asking to be friends" sections. Reduced motion: no slide. | `mai_an_flutter/lib/together/hub_activity.dart` (`HubActivityCard`, `HubActivity`, `HubActivityButton`), `lib/together/together_screen.dart` (`_asks`, `_listening`, `_nowItem`) | Android, iOS | none (shared Dart) |
+| R2 | **Floppy instead of "You have this".** Before the song on a friend's line: a filled green floppy with a check (in your library) or a red outline floppy with a slash (not in your library). Shape differs as well as colour, for colour-blind users. Tooltip and screen-reader label "In your library" / "Not in your library". Drawn with a `CustomPainter`, no asset. | `hub_activity.dart` (`LibraryDisk`) | Android, iOS | none |
+| R3 | **Four tiles, two by two.** Messages (unread badge, last line), Friends ("4 friends · 1 request", requests as a badge), Linked / Not linked (green or grey dot, "To <server>"), Party (green dot when on). Icon beside the text, about 78 px tall. They come in one after another (50 ms apart), the badge pops, and they press in slightly. They replace the "Your hub" rows. | `hub_activity.dart` (`HubTile`, `HubTileGrid`), `together_screen.dart` (`_household`) | Android, iOS | none |
+| R4 | **"With friends" moves to the Friends page.** Shared playlists, Songs you both have and Presets (with their new counts) are a "With friends" section under Friends, shown when you have at least one friend. Gone from the Hub. | `lib/settings/friends_page.dart` | Android, iOS | none |
+| R6 | **Tiles show only an icon and a title.** The second line squashed in a half-width tile, so it's gone from the screen; the tile is a 44 px gradient icon tile, a 16 px title, and the badge or dot. The line ("Ana: hi", "4 friends · 1 request", "To Studio Mac", "Off") is still read to screen readers as the tile's hint. The Party tile says "Party" (the dot shows it's on). | `hub_activity.dart` (`HubTile.detail`), `together_screen.dart` | Android, iOS | none |
+| R5 | Tests: the card hides when empty, rolls, swipes and keeps its place; floppy labels; tiles two to a row with a badge, titles only (R6). | `mai_an_flutter/test/hub_activity_test.dart` | — | — |
+
+Hub order now: notes and prompts, activity card, network graph, tiles.
+
+Checks run: `mai_an_flutter` analyze clean (2 old infos); full `flutter
+test` passes except `browse_controller_test` once under load (passes 3/3
+alone, unrelated). Not yet seen on a Pixel.
+
 ## Round 4: Phone page titles (2026-12-19)
 
 The phone's top bar (`PageHeader`) gets a large title that collapses on
@@ -24,7 +65,8 @@ in shared Dart, so iOS gets it by merging `ios/5.3`, with no native work.
 | P6 | **Screen readers.** The visible title is a heading (`Semantics(header: true)`) with a "Scroll to top" tap hint. The hidden copy (small or large) is excluded, so a title is never read twice. | `page_header.dart` (`_Tappable`) | Android, iOS | none (VoiceOver reads it as a heading) |
 | P7 | **One top bar everywhere.** The pages still on Material `AppBar` now use `PageHeader`: a friend's chat (avatar via the new `titleLeading`, last seen as caption, no large title), a playlist (large title, ✕ and "n selected" while selecting), Pair with QR code (compact, on black), Soulseek via Companion and Soulseek on this iPhone (large). Soulseek pages with a composer (rooms, private chats) use `largeTitle: false`. No `AppBar(` is left in `lib/`. | `lib/together/chat_page.dart`, `lib/library/playlist_page.dart` (`_body` takes the header's context for its top padding), `lib/sync/qr_scan_page.dart`, `lib/soulseek/companion_lab_page.dart`, `lib/soulseek/iphone_direct_search.dart`, `lib/soulseek/soulseek_chat_ui.dart` | Android, iOS | none. `iphone_direct_search.dart` is iOS-only: check it on a device |
 | P8 | **Compact on short screens.** Below 600 px of height (a phone in landscape, split screen) there is no large title, and the bar looks as before (24 px w800 title in the 52 px row). | `page_header.dart` (`largeTitleMinScreen`) | Android, iOS | none |
-| P9 | Tests: collapse follows the scroll and the inset stays constant, tap-to-top, heading semantics, compact on a short screen, long titles fit. | `mai_an_flutter/test/page_header_test.dart` | — | — |
+| P10 | **The large title sits in the row of the icons.** Unscrolled, the big title is centred vertically on the back button and actions in one taller top row (58 px, or 72 px with a caption, times the text scale), instead of a row of its own underneath, so no space is lost. Scrolling 48 px shrinks the row to 52 px and scales the title down in place (34 → 20 px) while the compact title fades in. `HeaderInsets.topOf` stays constant and `collapseOf` reports the shrink, as before. | `page_header.dart` (`_extra`, `_travel`, `build`) | Android, iOS | none |
+| P9 | Tests: collapse follows the scroll and the inset stays constant, tap-to-top, heading semantics, compact on a short screen, long titles fit; P10: the title is centred on the icons and shrinks in place. Goldens updated again for P10 (`library_look_test`, `search_look_test`, 6 images). | `mai_an_flutter/test/page_header_test.dart` | — | — |
 
 API for whoever touches headers next: `PageHeader(largeTitle:, titleLeading:,
 onTitleTap:)` are new; `HeaderInsets.collapseOf(context)` is new;

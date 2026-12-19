@@ -249,7 +249,6 @@ class _StorageGroupState extends State<StorageGroup> {
                       leading: const SettingsIcon(Icons.devices_rounded),
                       title:
                           '${source[0].toUpperCase()}${source.substring(1)} downloads',
-                      sheetTitle: 'Download on',
                       value: household.targetFor(source),
                       options: [
                         for (final d in household.devices)
@@ -272,7 +271,6 @@ class _StorageGroupState extends State<StorageGroup> {
               child: SettingsPickerTile<String>(
                 leading: const SettingsIcon(Icons.high_quality_rounded),
                 title: 'Default Download Quality',
-                sheetTitle: 'Default Quality',
                 value: _quality,
                 options: kDefaultQualityOptions,
                 onChanged: _setQuality,
@@ -965,7 +963,6 @@ class _HapticsGroupState extends State<HapticsGroup> {
                 SettingsPickerTile<String>(
                   title: label,
                   subtitle: about,
-                  sheetTitle: label,
                   value: _choice[k] ?? '',
                   options: [
                     for (final (v, t, blurb) in HapticsGroup.options)

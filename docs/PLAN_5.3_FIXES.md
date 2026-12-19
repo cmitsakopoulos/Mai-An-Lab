@@ -119,3 +119,82 @@ The Hub home scrolled as one long page: tiles, graph and inspector, then
   "Up to date" one-liners, history in its own column (5, Show all).
   Diagnostics: reports and connections left (brief reconnects folded),
   log right. Every tab fits the window; only the lists scroll.
+
+### Round 4: Phone page titles (P1–P10), asked 2026-12-19
+
+- **P1–P9.** Large titles that collapse on scroll, one top bar everywhere
+  (built with another agent; see the log).
+- **P10.** Unscrolled, the large title and the icons on the right share
+  one row, centred on each other, so no height is lost to a title row of
+  its own. Scrolling shrinks the row and the title in place.
+
+### Round 5: Phone Hub (R1–R5), asked 2026-12-19
+
+- **R1.** A compact, full-width friend activity card on top: one line at a
+  time, rolling every few seconds, swipe to move on, tap for Friends.
+  Hidden when empty. It also carries requests (Accept/Decline) and
+  listening along (Leave, Stop, Hand over).
+- **R2.** A floppy-disk mark instead of "You have this": green and filled
+  with a check when the song is yours, red outline with a slash when not.
+- **R3.** The network graph stays below the card; under it, four tiles two
+  by two: Messages, Friends, Linked, Party, with badges and dots, a
+  staggered entrance and a press effect.
+- **R4.** Shared playlists, Songs you both have and Presets move from the
+  Hub to the Friends page.
+- **R6.** The tiles show only an icon and a title; the detail line is read
+  to screen readers only.
+
+### Round 6: Hub destinations, fewer rows (S1–S6), built 2026-12-19
+
+Clean up the pages the Hub opens (Friends, Linked/Devices, Party): fold
+rows that are really one choice into dropdowns.
+
+- **S1.** Friends › Add a friend: Invite someone, Scan their invite and
+  Paste a link become one "Add a friend" row with a dropdown. The Hub's +
+  button opens the same dropdown.
+- **S2.** Friends › Notifications: five toggles become one "Notify me
+  about" row ("Everything" / "3 of 5") with a ticked list.
+- **S3.** Invite dialog: the 1 day / 7 days / Until turned off chips become
+  a dropdown.
+- **S4.** Party: the plain Material "Ends after" dropdown becomes the
+  themed one.
+- **S5.** Linked › Connection: Scan QR code, Open the computer's page,
+  Manual IP and Unpair fold into one "More" dropdown; Companion Sync and
+  Soulseek stay as rows.
+- **S6.** Picker rows (Keep files here as, Keep at most, Heavy jobs away
+  from home, Turn off after, battery, Ends after) open a dropdown anchored
+  to the row instead of a bottom sheet.
+
+### Round 7: Settings mop-up (M1–M8), proposed 2026-12-19
+
+A pass over the main Settings list: remove what is duplicated or never
+used, fold row groups into dropdowns (the S2 pattern).
+
+- **M1.** Database › Compute Pipeline (Commence/Continue, Recompute All,
+  Recompute PCA, Cancel) repeats Audio › Acoustic Index (Analyse N, Rebuild
+  All, Cancel, Auto-analyse). Keep it in Audio only; Recompute PCA moves
+  there into a "More" dropdown. The "interrupted" message points to Audio.
+- **M2.** Database › Library Index and Wipe DB say nearly the same thing.
+  The three wipes become one red "Reset…" row with a dropdown (Library
+  index / Acoustic features / Everything); each still asks first. With M1,
+  that is the whole page, so it moves into Advanced as a "Reset" section
+  and the Database entry leaves the list (12 entries → 11).
+- **M3.** Advanced › Cache: the two clear rows become one "Clear cache"
+  dropdown (Artwork / Previews / Both). Raw Configuration (a 15-line
+  editor always open) goes behind an "Edit config.toml" row that opens it
+  full-screen.
+- **M4.** Appearance › Library Views (5 toggles) and Search Landing (5
+  toggles) each become one row ("4 of 5") with a ticked dropdown.
+- **M5.** Appearance › Assistant ("Show Jarvis in the Hub", alone in its
+  section) moves to the Assistant page, next to turning Jarvis on.
+- **M6.** Audio › "Active Track Boost" (a read-out row) becomes the
+  subtitle of the Dynamism row: "+2.1 dB on this track".
+- **M7.** Accounts › Qobuz Developer API Keys (rarely touched) goes behind
+  a "Developer keys" row inside the Qobuz section.
+- **M8.** About › Core Features (a feature list, which the README has)
+  goes. Project, Soulseek engine licence and Credits stay.
+
+Open question: the per-section Save buttons (Save Qobuz, Save Deezer, Save
+Soulseek, Save API Key, Save Server, Save Directive) could save when you
+leave the field instead. That changes when logins are checked, so not in
+this round unless wanted.

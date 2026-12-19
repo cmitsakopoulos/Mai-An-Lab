@@ -449,7 +449,6 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
               id: 'audio.preset',
               child: SettingsPickerTile<String>(
                 title: 'Preset',
-                sheetTitle: custom ? 'Custom Presets' : 'System Presets',
                 value: _preset,
                 options: [for (final n in _options) SettingsOption(n, n)],
                 onChanged: _onPreset,

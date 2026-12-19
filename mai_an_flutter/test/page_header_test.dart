@@ -20,6 +20,13 @@ void main() {
           title: title,
           caption: caption,
           largeTitle: largeTitle,
+          actions: [
+            HeaderAction(
+              icon: Icons.settings_outlined,
+              tooltip: 'Settings',
+              onPressed: () {},
+            ),
+          ],
           child: Builder(
             builder: (context) {
               onTop?.call(HeaderInsets.topOf(context));
@@ -37,10 +44,24 @@ void main() {
     ),
   );
 
-  double largeHeight(WidgetTester tester) =>
-      tester.getSize(find.byKey(PageHeader.largeTitleKey)).height;
+  Finder big() => find.byKey(PageHeader.largeTitleKey);
 
-  testWidgets('shows a large title that collapses as the page scrolls', (
+  testWidgets('the large title sits in the row of the actions, centred on '
+      'them (P10)', (tester) async {
+    tester.view.physicalSize = const Size(400, 860);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+    final title = tester.getCenter(find.text('Library').last).dy;
+    final icon = tester.getCenter(find.byIcon(Icons.settings_outlined)).dy;
+    expect(title, closeTo(icon, 2));
+    // No empty row above it: the row is barely taller than the compact one.
+    final rowBottom = tester.getBottomLeft(find.byType(Row).first).dy;
+    expect(rowBottom, lessThan(PageHeader.titleRowHeight + 16));
+  });
+
+  testWidgets('the large title shrinks in place as the page scrolls', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(400, 860);
@@ -49,19 +70,22 @@ void main() {
     final tops = <double>[];
     await tester.pumpWidget(page(onTop: tops.add));
     await tester.pumpAndSettle();
-
-    final full = largeHeight(tester);
-    expect(full, greaterThan(40));
+    expect(big(), findsOneWidget);
     final top = tops.last;
 
-    await tester.drag(find.byType(ListView), const Offset(0, -20));
+    await tester.drag(find.byType(ListView), const Offset(0, -40));
     await tester.pump();
-    expect(largeHeight(tester), closeTo(full - 20, 1));
+    final scale = tester.widget<Transform>(
+      find.descendant(of: big(), matching: find.byType(Transform)).first,
+    );
+    expect(scale.transform.entry(0, 0), lessThan(1));
 
     await tester.drag(find.byType(ListView), const Offset(0, -300));
     await tester.pumpAndSettle();
-    expect(largeHeight(tester), 0);
-    // The content's inset stays put: content and chrome move together.
+    expect(big(), findsNothing);
+    final icon = tester.getCenter(find.byIcon(Icons.settings_outlined)).dy;
+    expect(tester.getCenter(find.text('Library')).dy, closeTo(icon, 2));
+    // The content's inset stays put while the header shrinks.
     expect(tops.last, top);
   });
 
@@ -80,7 +104,7 @@ void main() {
     await tester.tap(find.text('Library').first, warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(scroll.position.pixels, 0);
-    expect(largeHeight(tester), greaterThan(40));
+    expect(big(), findsOneWidget);
   });
 
   testWidgets('is a heading for screen readers', (tester) async {

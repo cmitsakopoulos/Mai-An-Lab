@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../ui/anchored_menu.dart';
 import '../ui/app_switch.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
@@ -359,7 +360,8 @@ class SettingsOption<T> {
   final IconData? icon;
 }
 
-/// A row showing the current choice; tapping opens a sheet of the options.
+/// A row showing the current choice; tapping opens a dropdown of the
+/// options by the row's right edge.
 /// For more than three options, or labels too long for a segmented control.
 class SettingsPickerTile<T> extends StatelessWidget {
   const SettingsPickerTile({
@@ -370,7 +372,6 @@ class SettingsPickerTile<T> extends StatelessWidget {
     required this.onChanged,
     this.subtitle,
     this.leading,
-    this.sheetTitle,
     this.info,
   });
 
@@ -380,9 +381,6 @@ class SettingsPickerTile<T> extends StatelessWidget {
   final T value;
   final List<SettingsOption<T>> options;
   final ValueChanged<T>? onChanged;
-
-  /// Null: [title].
-  final String? sheetTitle;
 
   /// See [SettingsTile.info].
   final String? info;
@@ -399,13 +397,26 @@ class SettingsPickerTile<T> extends StatelessWidget {
       onTap: onChanged == null
           ? null
           : () async {
-              final picked = await showSettingsPicker<T>(
+              // A dropdown by the row's value, not a sheet (5.3 fixes S6).
+              // Indexes, so a nullable T can be picked.
+              final i = await showAnchoredMenu<int>(
                 context,
-                title: sheetTitle ?? title,
-                value: value,
-                options: options,
+                alignRight: true,
+                width: 280,
+                selected: options.indexWhere((o) => o.value == value),
+                items: [
+                  for (final (i, o) in options.indexed)
+                    AnchoredMenuItem(
+                      value: i,
+                      label: o.label,
+                      subtitle: o.subtitle,
+                      leading: o.icon == null
+                          ? null
+                          : Icon(o.icon, size: 18, color: Tokens.dim),
+                    ),
+                ],
               );
-              if (picked != null) onChanged!(picked.value);
+              if (i != null) onChanged!(options[i].value);
             },
     );
   }
