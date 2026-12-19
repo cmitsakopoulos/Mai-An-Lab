@@ -1041,9 +1041,7 @@ void main() {
           (w) => w is SearchResultRow && w.item['media_type'] == 'album',
         );
         await tester.ensureVisible(folder);
-        // 5.3: the live-search banner floats over the first rows while
-        // results stream in (PLAN_IOS_5.3 M4), so call the row's tap.
-        tester.widget<SearchResultRow>(folder).onTap!();
+        await tester.tap(folder);
         await tester.pump(const Duration(milliseconds: 400));
         final download = find.byType(FilledButton).last;
         await tester.ensureVisible(download);

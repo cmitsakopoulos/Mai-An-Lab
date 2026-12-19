@@ -130,7 +130,7 @@ Statuses: **open**, **decide** (needs your call; see section 6), **doing**, **me
 | M11 | `RemoteIdentityStore.swift`: one Keychain store with the pairing, household and friend accounts; existing items keep their account names | merged |
 | M12 | `playlist_actions.dart`: the 5.3 `share` (friends) keeps its name; Raul's file share field became `shareFile` | merged |
 | M13 | Companion: `mac_player.dart` keeps friends, party and Raul's kept-ahead fetch (`/api/play/keep`); `ui_server.dart` uses Raul's non-blocking snapshot push with the 5.3 duplicate-snapshot skip; `page_transfers.dart` the 5.3 page (the old phone downloads card moved to Search in 5.3). **Still open:** the iPhone route label ("via Mac Companion") on the Companion's Downloads view | doing |
-| M14 | Tests: `soulseek_test.dart` uses the 5.3 `DownloadsPage`; `iphone_dock_test.dart` removed with the dock; Raul's folder test calls the row's tap, because the 5.3 live-search banner covers the first rows while Soulseek results stream in (see I17); his finite-job test expects no history.json (5.3 B4), and the history.json write his refactor brought back into `app_download_host.dart` is removed again. `flutter analyze` clean; Flutter 1,578, core 601 and Companion 385 tests pass | merged |
+| M14 | Tests: `soulseek_test.dart` uses the 5.3 `DownloadsPage`; `iphone_dock_test.dart` removed with the dock; Raul's folder test found the banner overlap fixed in I17; his finite-job test expects no history.json (5.3 B4), and the history.json write his refactor brought back into `app_download_host.dart` is removed again. `flutter analyze` clean; Flutter 1,578, core 601 and Companion 385 tests pass | merged |
 
 ### I: iOS gaps in 5.3 code
 
@@ -154,7 +154,7 @@ These remain even after a clean merge.
 | I14 | **Back button behaviour:** `app_shell.dart:772` and `library_screen.dart:216` call `moveTaskToBack` and ignore the result. Harmless on iOS. Leave it and note why | done (no change) |
 | I15 | **Frosted surfaces:** `ui/frost.dart` (5 blurs) plus the H8 frosted sheet. Blur costs more on older iPhones. Check frame times on the oldest iPhone in use, and add a cheaper fallback if it drops frames | open |
 | I16 | **Safe areas:** the 5.3 tab bar, source capsule and sheets were laid out on the Pixel. Check them against the iPhone notch, the Dynamic Island and the home indicator | open |
-| I17 | **Banner over results (all platforms):** while a Soulseek search streams in, the 5.3 progress banner covers the first result rows, so they can't be tapped until it goes. Found by Raul's folder test during the merge. Reserve the banner's height at the top of the list, or let taps through | open |
+| I17 | **Banner over results (all platforms):** while a Soulseek search streams in, the 5.3 progress banner covered the first result rows, so they couldn't be tapped. Found by Raul's folder test during the merge. Fixed: `search_screen.dart` measures the banners (`SizeReporter`) and starts the results below them, easing the gap open and closed; the test taps the row for real again | done |
 
 ### R: release and distribution (GitHub only, sideloaded)
 

@@ -17,6 +17,7 @@ import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
 import '../ui/choice_menu.dart';
 import '../ui/progress_banner.dart';
+import '../ui/size_reporter.dart';
 import '../ui/tokens.dart';
 import 'landing_controller.dart';
 import 'local_search.dart';
@@ -122,6 +123,10 @@ class _SearchScreenState extends State<SearchScreen> {
   String _placeKey = '';
   final _showTop = ValueNotifier(false);
 
+  /// The floating progress banners' height: the results start below them,
+  /// so a banner never covers rows that can't then be tapped.
+  final _overlayHeight = ValueNotifier(0.0);
+
   String _keyOf(SearchTabController c) =>
       '${c.activeQuery}\u0000${c.selectedSource}\u0000${c.viewMode.name}';
 
@@ -206,6 +211,7 @@ class _SearchScreenState extends State<SearchScreen> {
     _queryController.dispose();
     _resultsScroll.dispose();
     _showTop.dispose();
+    _overlayHeight.dispose();
     super.dispose();
   }
 
@@ -556,10 +562,24 @@ class _SearchScreenState extends State<SearchScreen> {
                                   duration: noMotion
                                       ? Duration.zero
                                       : const Duration(milliseconds: 150),
-                                  child: _buildSearchResults(
-                                    context,
-                                    ctrl,
-                                    topPadding: topChromeHeight,
+                                  child: ValueListenableBuilder<double>(
+                                    key: const ValueKey('search-results-pad'),
+                                    valueListenable: _overlayHeight,
+                                    builder: (context, reserve, _) =>
+                                        TweenAnimationBuilder<double>(
+                                          tween: Tween(end: reserve),
+                                          duration: noMotion
+                                              ? Duration.zero
+                                              : Tokens.motionFast,
+                                          curve: Curves.easeOutCubic,
+                                          builder: (context, pad, _) =>
+                                              _buildSearchResults(
+                                                context,
+                                                ctrl,
+                                                topPadding:
+                                                    topChromeHeight + pad,
+                                              ),
+                                        ),
                                   ),
                                 )
                               : ListenableBuilder(
@@ -581,38 +601,46 @@ class _SearchScreenState extends State<SearchScreen> {
                           right: hPad,
                           child: IgnorePointer(
                             ignoring: overlayBanners.isEmpty,
-                            child: AnimatedSwitcher(
-                              duration: noMotion
-                                  ? Duration.zero
-                                  : Tokens.motionFast,
-                              switchInCurve: Curves.easeOutCubic,
-                              switchOutCurve: Curves.easeInCubic,
-                              transitionBuilder: (child, anim) =>
-                                  AnimatedBuilder(
-                                    animation: anim,
-                                    builder: (_, c) => Transform.translate(
-                                      offset: Offset(
-                                        0,
-                                        -6.0 * (1.0 - anim.value),
+                            child: SizeReporter(
+                              onSize: (s) {
+                                if (!mounted) return;
+                                _overlayHeight.value = overlayBanners.isEmpty
+                                    ? 0
+                                    : s.height + 4;
+                              },
+                              child: AnimatedSwitcher(
+                                duration: noMotion
+                                    ? Duration.zero
+                                    : Tokens.motionFast,
+                                switchInCurve: Curves.easeOutCubic,
+                                switchOutCurve: Curves.easeInCubic,
+                                transitionBuilder: (child, anim) =>
+                                    AnimatedBuilder(
+                                      animation: anim,
+                                      builder: (_, c) => Transform.translate(
+                                        offset: Offset(
+                                          0,
+                                          -6.0 * (1.0 - anim.value),
+                                        ),
+                                        child: FadeTransition(
+                                          opacity: anim,
+                                          child: c,
+                                        ),
                                       ),
-                                      child: FadeTransition(
-                                        opacity: anim,
-                                        child: c,
-                                      ),
+                                      child: child,
                                     ),
-                                    child: child,
-                                  ),
-                              child: overlayBanners.isNotEmpty
-                                  ? Column(
-                                      key: ValueKey(
-                                        'overlay-${overlayBanners.length}',
+                                child: overlayBanners.isNotEmpty
+                                    ? Column(
+                                        key: ValueKey(
+                                          'overlay-${overlayBanners.length}',
+                                        ),
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: overlayBanners,
+                                      )
+                                    : const SizedBox.shrink(
+                                        key: ValueKey('overlay-empty'),
                                       ),
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: overlayBanners,
-                                    )
-                                  : const SizedBox.shrink(
-                                      key: ValueKey('overlay-empty'),
-                                    ),
+                              ),
                             ),
                           ),
                         ),
