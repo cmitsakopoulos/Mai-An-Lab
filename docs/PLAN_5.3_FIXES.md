@@ -71,3 +71,22 @@ about delivery.
 ## 3. Later rounds
 
 Planned here as the user names them.
+
+### Round 2: Companion Hub home (H5–H8), asked 2026-12-19
+
+The Hub home scrolled as one long page: tiles, graph and inspector, then
+"Playing now" and "With friends" below, partly under the mini player.
+
+- **H5.** The Hub home doesn't scroll as a page. It reaches from the top bar
+  to the mini player (or the window's bottom), like Messages (H3). The graph
+  stays on the left, and the device inspector on the right scrolls inside its
+  card. "Worth a look" moves into the right column, above the inspector. On a
+  narrow or short window the page scrolls as before.
+- **H6.** The Friends tile shows friend activity as short lines that roll
+  through every few seconds with a slide: who is playing what, listening
+  along, friend requests, new songs, playlists and presets from friends.
+  With nothing going on it keeps its usual line.
+- **H7.** "Playing now" (listen along) and "With friends" (songs, shared
+  playlists, taste, presets) leave the Hub home and go to Party, as a
+  "With friends" card under the guest party.
+- **H8.** Phone Hub: unchanged in this round.

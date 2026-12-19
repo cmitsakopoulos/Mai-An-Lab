@@ -38,13 +38,18 @@ export function renderTogether(s) {
     // Messages fits the window: only the chat list and thread scroll, so
     // ‹ Hub never scrolls out of sight while writing (H2).
     document.body.classList.toggle('hub-chats', view === 'chats');
-    if (view === 'chats') requestAnimationFrame(fit);
+    // So does the home: the graph stays put, the inspector scrolls in its
+    // card (H5).
+    document.body.classList.toggle('hub-fit', view === 'home');
+    if (view === 'chats' || view === 'home') requestAnimationFrame(fit);
     if ($('pageTitle')) $('pageTitle').textContent = VIEW_TITLE[view];
   }
   drawTiles(s, view);
   if (view !== 'chats') showJarvis(s, false);
   if (view === 'friends') return renderFriends(s);
-  if (view === 'party') return renderParty(s);
+  // Party carries the friends' listen-along and shared things (H7), so it
+  // loads friends too.
+  if (view === 'party') renderParty(s);
   if (view === 'home') renderNetwork(s);
   const want = view === 'chats' && sub !== 'messages' && sub !== 'chats' ? sub : '';
   const r = (s.friends || {}).rev;
@@ -66,15 +71,21 @@ function wireBack() {
   if ($('mini') && window.ResizeObserver) new ResizeObserver(fit).observe($('mini'));
 }
 
-/// Messages reaches from just under the top bar to just above the mini
-/// player, or the bottom of the window when nothing plays (H3).
+/// Messages (H3) and the home (H5) reach from just under the top bar to
+/// just above the mini player, or the bottom of the window when nothing
+/// plays. The home fits only on a window wide and tall enough for the
+/// graph beside the inspector (ui_style's FIT query); otherwise it scrolls.
+const FIT = '(min-width:1021px) and (min-height:620px)';
 function fit() {
-  const tg = $('hubChats');
-  if (!tg || tg.hidden || document.body.dataset.page !== 'hub') return;
-  const top = tg.getBoundingClientRect().top;
+  if (document.body.dataset.page !== 'hub') return;
+  const chats = $('hubChats'), home = $('hubHome');
+  const tg = chats && !chats.hidden ? chats : home && !home.hidden ? home : null;
+  if (!tg) return;
+  if (tg === home && !matchMedia(FIT).matches) { home.style.height = ''; return; }
+  const top = tg.getBoundingClientRect().top + scrollY;
   const mini = $('mini');
   const bottom = mini && !mini.hidden && mini.offsetHeight ? mini.getBoundingClientRect().top - 12 : innerHeight - 12;
-  tg.style.height = Math.max(320, Math.floor(bottom - top)) + 'px';
+  tg.style.height = Math.max(tg === home ? 460 : 320, Math.floor(bottom - top)) + 'px';
 }
 
 async function load(r) {
@@ -119,21 +130,24 @@ const head = t => el('div', {class: 'tg-head'}, t);
 function draw() {
   if (!$('tgSide')) return;
   const note = t => el('div', {class: 'small mute', style: 'padding-bottom:8px'}, t);
-  if (!info) { fill('hubSide', note('Loading…')); fill('tgSide', note('Loading…')); fill('tgPane'); return; }
+  if (!info) { fill('tgSide', note('Loading…')); fill('tgPane'); ticker([]); return; }
   if (info.available === false || info.starting) {
     const t = info.starting ? 'Friends are starting…' : 'Friends can\'t run on this computer: its link library is missing.';
-    fill('hubSide', note(t));
+    withCard();
+    ticker([]);
     fill('tgSide', note(t), jarvisRow());
     fill('tgPane');
     return;
   }
   if (!info.name) {
-    fill('hubSide', note('Name your household for friends first.'), btn('Set up friends', () => go('hub/friends'), '', 'plus'));
+    withCard();
+    ticker([]);
     fill('tgSide', jarvisRow());
     fill('tgPane', el('div', {class: 'tg-empty'}, 'Once you have friends, your chats with them show here.'));
     return;
   }
-  fill('hubSide', requests(), playing(), withFriends());
+  withCard(playing(), withFriends());
+  ticker(activity());
   const rows = chatRows();
   fill('tgSide', jarvisRow(), ...rows,
     rows.length ? null : el('div', {class: 'small mute', style: 'padding:10px 0'}, 'No chats yet. ', btn('Add a friend', () => openAddFriend(() => go('hub/friends')), 'ghost', 'plus')));
@@ -142,13 +156,59 @@ function draw() {
 
 // ── Left side ──
 
-function requests() {
-  const asks = (info.friends || []).filter(f => f.state === 'pendingIn');
-  if (!asks.length) return null;
-  return el('div', {}, head('Friend requests'), ...asks.map(f => el('div', {class: 'tg-row'},
-    el('div', {class: 'grow'}, el('div', {}, f.name), el('div', {class: 'tiny mute'}, 'Wants to be friends')),
-    btn('Accept', () => act('accept', {identity: f.identity}, () => notify('You and ' + f.name + ' are friends'))),
-    btn('Decline', () => act('decline', {identity: f.identity}), 'ghost'))));
+/// Party's "With friends" card (H7): listen along and what friends share.
+function withCard(...parts) {
+  const kids = parts.filter(Boolean);
+  if ($('partyWithCard')) $('partyWithCard').hidden = !kids.length;
+  fill('partyWith', ...kids);
+}
+
+/// Friend activity for the Friends tile, one short line each (H6).
+function activity() {
+  const out = [], L = info.listen || {};
+  for (const f of (info.friends || []).filter(f => f.state === 'pendingIn')) out.push({ic: 'people', t: f.name + ' wants to be friends'});
+  if (L.following) out.push({ic: 'play', t: 'Listening along with ' + L.following.name});
+  const lead = L.leading || [];
+  if (lead.length) out.push({ic: 'people', t: lead.map(x => x.name).join(', ') + (lead.length === 1 ? ' is' : ' are') + ' listening along with you'});
+  for (const n of info.now || []) {
+    if (L.following && L.following.friend === n.friend) continue;
+    const song = n.song || {};
+    out.push({ic: n.playing ? 'play' : 'note', t: n.name + (n.playing ? ' is playing ' : ' paused ') + (song.title || 'something') + (song.artist ? ' · ' + song.artist : '')});
+  }
+  const count = (k, one, many) => { const v = info[k] || 0; if (v) out.push({ic: 'note', t: v === 1 ? one : v + ' ' + many}); };
+  count('unread', 'A new song from a friend', 'new songs from friends');
+  count('shared_new', 'A new shared playlist', 'new shared playlists');
+  count('presets_new', 'A new sound preset from a friend', 'new sound presets from friends');
+  return out;
+}
+
+/// The Friends tile's rolling line (H6): each item slides up in turn every
+/// few seconds; with nothing going on, the tile keeps its usual line.
+const TICK_MS = 4200;
+const tk = {items: [], i: 0, sig: '', timer: null};
+function ticker(items) {
+  const sig = JSON.stringify(items);
+  if (sig !== tk.sig) { tk.sig = sig; tk.items = items; if (tk.i >= items.length) tk.i = 0; tickShow(false); }
+  clearInterval(tk.timer); tk.timer = null;
+  if (tk.items.length > 1) tk.timer = setInterval(() => {
+    if (document.hidden || document.body.dataset.page !== 'hub' || $('hubHome').hidden) return;
+    tk.i = (tk.i + 1) % tk.items.length; tickShow(true);
+  }, TICK_MS);
+}
+function tickShow(roll) {
+  const tile = document.querySelector('#hubTiles .t-friends');
+  if (!tile) return;
+  const line = tile.querySelector('.hub-tile-s');
+  let box = tile.querySelector('.hub-tick');
+  if (!tk.items.length) { if (box) box.remove(); if (line) line.hidden = false; return; }
+  if (line) line.hidden = true;
+  if (!box) { box = el('span', {class: 'hub-tick', 'aria-live': 'polite'}); tile.querySelector('.hub-tile-txt').append(box); }
+  const it = tk.items[tk.i];
+  const next = el('span', {class: 'hub-tick-l' + (roll ? ' in' : '')}, icon(it.ic), el('span', {class: 'ell'}, it.t));
+  const old = [...box.children];
+  if (roll) for (const o of old) { o.classList.add('out'); setTimeout(() => o.remove(), 450); }
+  else for (const o of old) o.remove();
+  box.append(next);
 }
 
 function playing() {
@@ -229,7 +289,7 @@ function withFriends() {
   if (!(info.friends || []).some(f => f.state === 'friend')) return null;
   const n = k => info[k] ? el('span', {class: 'hub-new'}, String(info[k])) : null;
   const link = (t, run, ic, k) => el('button', {class: 'hub-link', type: 'button', onclick: run}, icon(ic), t, k ? n(k) : null);
-  return el('div', {}, head('With friends'), el('div', {class: 'hub-links'},
+  return el('div', {}, head('Shared with you'), el('div', {class: 'hub-links'},
     link('Songs', () => openInbox(), 'note', 'unread'),
     link('Shared playlists', () => openShared(), 'list', 'shared_new'),
     link('Taste', () => openTaste(), 'spark'),
@@ -268,6 +328,7 @@ function drawTiles(s, view) {
     tile('friends', 'people', h.friends || {title: 'Friends'}, 'hub/friends'),
     tile('messages', 'chat', h.messages || {title: 'Messages'}, 'hub/messages'),
     tile('party', 'party', h.party || {title: 'Party'}, 'hub/party'));
+  tickShow(false);
 }
 
 // ── The open chat ──

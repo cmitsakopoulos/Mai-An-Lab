@@ -1512,9 +1512,34 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
 .hub-new{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--accent-ink);font-size:11px;font-weight:700;display:inline-grid;place-items:center}
 @media (max-width:760px){.hub-tiles{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){.hub-live::after{animation:none}.hub-tile,.hub-tile-go{transition:none}}
-.hub-home .hub-side{display:flex;flex-direction:column;gap:2px;margin-top:16px}
-.hub-home .hub-side:empty{display:none}
-.hub-home .hub-side>.tg-head:first-child,.hub-home .hub-side>div:first-child>.tg-head{padding-top:0}
+.hub-side{display:flex;flex-direction:column;gap:2px}
+#partyWithCard{margin-top:16px}
+.hub-side>div:first-child>.tg-head{padding-top:0}
+/* Friends tile: rolling friend activity (5.3 fixes H6) */
+.hub-tick{position:relative;display:block;height:17px;overflow:hidden;font-size:12px;color:var(--ink)}
+.hub-tick-l{position:absolute;inset:0;display:flex;align-items:center;gap:6px;min-width:0}
+.hub-tick-l svg{flex:none;width:12px;height:12px;color:var(--blue)}
+.hub-tick-l.in{animation:hubTickIn .45s cubic-bezier(.22,1,.36,1)}
+.hub-tick-l.out{animation:hubTickOut .45s cubic-bezier(.22,1,.36,1) forwards}
+@keyframes hubTickIn{from{opacity:0;transform:translateY(100%)}to{opacity:1;transform:none}}
+@keyframes hubTickOut{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-100%)}}
+@media (prefers-reduced-motion:reduce){.hub-tick-l.in,.hub-tick-l.out{animation:none}.hub-tick-l.out{display:none}}
+/* Hub home fits the window (H5): graph left, inspector scrolls in its card */
+.net-side{display:flex;flex-direction:column;gap:14px;min-width:0;min-height:0}
+.net-side>#sec-attention{margin:0}
+@media (min-width:1021px) and (min-height:620px){
+  html:has(body.hub-fit[data-page="hub"]),body.hub-fit[data-page="hub"]{overflow:hidden}
+  body.hub-fit[data-page="hub"] .content{padding-top:14px}
+  body.hub-fit[data-page="hub"] .hub-home{display:flex;flex-direction:column;min-height:0}
+  body.hub-fit[data-page="hub"] .hub-tiles{flex:none}
+  body.hub-fit[data-page="hub"] .net-workspace{flex:1;min-height:0;margin-bottom:0}
+  body.hub-fit[data-page="hub"] .net-workspace>.net{min-height:0;overflow:hidden;position:static;align-self:stretch}
+  body.hub-fit[data-page="hub"] .net-workspace{grid-template-rows:minmax(0,1fr)}
+  body.hub-fit[data-page="hub"] .ng-stage{min-height:0;overflow:hidden}
+  body.hub-fit[data-page="hub"] svg.ng{height:100%;max-height:none}
+  body.hub-fit[data-page="hub"] .net-side>#sec-attention{flex:none;max-height:38%;overflow:auto}
+  body.hub-fit[data-page="hub"] .net-ins{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+}
 @media (max-width:820px){.tg{grid-template-columns:1fr}}
 .tg-side{display:flex;flex-direction:column;gap:2px}
 .tg-head{font-size:12px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;padding:14px 0 6px}

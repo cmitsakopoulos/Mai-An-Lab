@@ -171,6 +171,11 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   (old links, ⌘5 and g j open it there), with a bot icon on both apps
   instead of the J and the phone's pin.
 
+- **Companion Hub home fits the window:** the network graph stays on the
+  left and the device details scroll in their card on the right. The
+  Friends tile rolls through what friends are up to. Listen along and
+  what friends share moved to Party.
+
 - **Together is now the Hub** (Android and Companion). Friends, Party and
   Devices & Sync (was Companion & Sync) are pages of the Hub and left
   Settings; Settings search still finds them and opens them in the Hub, and

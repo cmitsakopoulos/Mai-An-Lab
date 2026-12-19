@@ -198,11 +198,13 @@ const uiHtml = r'''<!doctype html>
       <div class="hub-tiles" id="hubTiles" role="group" aria-label="Friends, Messages and Party"></div>
       <div class="net-workspace" id="netWorkspace">
         <div class="card net" id="netMap" aria-label="The household"></div>
-        <aside class="card net-ins" id="nodeInspector" aria-label="Selected device or link"></aside>
-      </div>
-      <div class="sec" id="sec-attention" hidden>
+        <div class="net-side">
+          <div class="sec" id="sec-attention" hidden>
         <div class="sec-head"><div><h2>Worth a look</h2><p>Warnings from the phone and this computer.</p></div><div class="right"></div></div>
         <div class="card"><div class="list" id="attention"></div></div>
+      </div>
+          <aside class="card net-ins" id="nodeInspector" aria-label="Selected device or link"></aside>
+        </div>
       </div>
       <div id="netDock" hidden>
         <div id="phoneHealthHost" class="stack">
@@ -238,7 +240,6 @@ const uiHtml = r'''<!doctype html>
           <div id="offBody"></div>
         </div>
       </div>
-      <div class="card hub-side" id="hubSide"></div>
     </div>
     <div class="tg" id="hubChats" hidden><div class="tg-col"><div class="tg-headrow"><button class="tg-back" id="tgBack" type="button" title="Back to the Hub"><span class="tg-back-ch" aria-hidden="true">‹</span>Hub</button><div class="tg-head">Chats</div></div><div class="tg-side" id="tgSide"></div></div><div class="tg-pane" id="tgPane"></div>
     <div class="tg-pane tg-jarvis" id="tgJarvis" hidden>
@@ -272,6 +273,9 @@ const uiHtml = r'''<!doctype html>
     <div class="hub-view" id="hubParty" hidden>
       <div class="card">
         <div class="head"><div><h2>Party</h2><div class="sub">Guests in the room add songs to the queue here from their phones. No app needed, and no music leaves this computer.</div></div><div class="right" id="partyRight"></div></div><div id="partyBody"></div>
+      </div>
+      <div class="card" id="partyWithCard" hidden>
+        <div class="head"><div><h2>With friends</h2><div class="sub">Listen along with what friends play, and what they share with you. Song names only: each of you plays your own copy.</div></div></div><div class="hub-side" id="partyWith"></div>
       </div>
     </div>
   </section>
