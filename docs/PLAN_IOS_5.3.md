@@ -138,16 +138,16 @@ These remain even after a clean merge.
 
 | ID | Change | Status |
 |---|---|---|
-| I1 | **Haptic patterns:** `core/haptics.dart:193` plays patterns natively on Android only, so iOS falls back to 4 plain taps. Add the `mai_an/haptics` `play` method in Swift with Core Haptics (`CHHapticEngine`), mapping the same primitives and strength, so the picker per action means something on iPhone. Update the Haptics info text (`groups.dart`, `settings_rpc.dart`): "Android only" is wrong once this lands | open |
+| I1 | **Haptic patterns:** `core/haptics.dart:193` plays patterns natively on Android only, so iOS falls back to 4 plain taps. Add the `mai_an/haptics` `play` method in Swift with Core Haptics (`CHHapticEngine`), mapping the same primitives and strength, so the picker per action means something on iPhone. Update the Haptics info text (`groups.dart`, `settings_rpc.dart`): "Android only" is wrong once this lands (`HapticsPlayer.swift`, `CoreHaptics` in `maian_native.podspec`, `settings_rpc.dart`, Dart `haptics_test.dart` & Swift `CoreHapticsTests` verified on Xcode Simulator; real iPhone check pending) | merged |
 | I2 | **Page transitions:** `ui/tokens.dart:215` gives iOS `CupertinoPageTransitionsBuilder`, a sideways slide, where Android has predictive back. Page motion looks different on iPhone (D1) | open (D1: keep the slide and swipe-back) |
 | I3 | **Scroll feel:** Flutter bounces at the ends of lists on iOS and stops on Android. Graph, sheet and list motion tuned on the Pixel will feel different. Either accept it or set one `ScrollBehavior` in the theme (D1) | open (D1: one ScrollBehavior, no bounce) |
-| I4 | **Friend notifications (Together T5):** Android has Reply, Play and Listen along actions, mute, and per-kind switches. iOS needs notification categories with a text-input action for Reply (`UNTextInputNotificationAction`), wired to `takePendingReplies` Built: Reply is a `UNTextInputNotificationAction` on message and song cards (`replyTo`), sent in the background as `friend_reply`, kept in UserDefaults for `takePendingReplies` when Dart isn't listening. Play and Listen along already used the card's action button. Raul: compile + test | built |
-| I5 | **Friend invite links (`maian://friend`):** Android handles them in `FriendLinks.kt` (`mai_an/friend_links`). iOS has no handler. Add the URL scheme to `Info.plist` and a `mai_an/friend_links` handler in `SceneDelegate`, so links open the invitation preview Built: `CFBundleURLTypes` `maian`; `FriendLinks` in `SceneDelegate.swift` (cold start via `urlContexts`, warm via `openURLContexts`), attached in `AppDelegate`; same `take`/`pending` protocol and 32,768 cap; other URLs go to Flutter. `maian://pair` is QR-only, untouched. Raul: compile + test | built |
-| I6 | **Friends runtime on iOS:** `FriendLib` loads from `MaianP2P.framework`, which is optional in the iOS build (`MAIAN_IOS_P2P`). Without it the iPhone silently has no Friends, Together or Party. Make the framework part of every iOS build, built with the friend symbols (`maian_p2p/build.sh --ios`) Built: the Podfile adds MaianP2P to every build and stops `pod install` with a clear message if the framework is missing; `MAIAN_IOS_P2P=0` opts out for dev builds. No Cargo.toml/build.sh change. Raul: run `build.sh --ios`, `pod install`, commit the new Podfile.lock | built |
+| I4 | **Friend notifications (Together T5):** Android has Reply, Play and Listen along actions, mute, and per-kind switches. iOS needs notification categories with a text-input action for Reply (`UNTextInputNotificationAction`), wired to `takePendingReplies` Built: Reply is a `UNTextInputNotificationAction` on message and song cards (`replyTo`), sent in the background as `friend_reply`, kept in UserDefaults for `takePendingReplies` when Dart isn't listening. Play and Listen along already used the card's action button. Compiled & tested on Xcode Simulator (`FriendNotificationsAndShareTests`, `recentResponses` capped at 32); real iPhone check pending | merged |
+| I5 | **Friend invite links (`maian://friend`):** Android handles them in `FriendLinks.kt` (`mai_an/friend_links`). iOS has no handler. Add the URL scheme to `Info.plist` and a `mai_an/friend_links` handler in `SceneDelegate`, so links open the invitation preview Built: `CFBundleURLTypes` `maian`; `FriendLinks` in `SceneDelegate.swift` (cold start via `urlContexts`, warm via `openURLContexts`), attached in `AppDelegate`; same `take`/`pending` protocol and 32,768 cap; other URLs go to Flutter. `maian://pair` is QR-only, untouched. Compiled & tested on Xcode Simulator (`FriendLinksTests`, `FlutterDeepLinkingEnabled=false` in `Info.plist`); real iPhone check pending | merged |
+| I6 | **Friends runtime on iOS:** `FriendLib` loads from `MaianP2P.framework`, which is optional in the iOS build (`MAIAN_IOS_P2P`). Without it the iPhone silently has no Friends, Together or Party. Make the framework part of every iOS build, built with the friend symbols (`maian_p2p/build.sh --ios`) Built: the Podfile adds MaianP2P to every build and stops `pod install` with a clear message if the framework is missing; `MAIAN_IOS_P2P=0` opts out for dev builds. Verified on Xcode: `Podfile.lock` updated, `build-framework.sh` + `RunnerTests` + Release arm64 IPA verify all 8 `maian_friends_*` exports; real iPhone check pending | merged |
 | I7 | **Friends policy on iPhone:** iOS has no background service, so default iPhones to `invitationsOnly`, which the plan already describes. The Friends page and Hub should say why, the same way waiting states do | open |
 | I8 | **Stay reachable:** Android only (`Reachable.kt`, Quick Settings tile). On iPhone, hide it everywhere it shows in 5.3: Hub → Devices & Sync, Settings search, the Companion's view of phone settings. Say "reachable while open or playing" instead | open |
 | I9 | **Wake (push):** Android only (`Wake.kt`). Free sideloaded builds can't use push. Hide the wake option on iPhone. The Companion already waits for the phone to come back | open |
-| I10 | **Sharing text** (invites, playlists): `friends_page.dart:573` calls `shareText` on `mai_an/app`, which iOS doesn't answer. The error is swallowed, so nothing happens. Add `shareText` to the iOS plugin. Raul's branch has `shareFile`, so reuse its share sheet Built: `shareText` on `mai_an/app` opens the share sheet (`FileShare.share(text:)`), true once it is up, like Android's chooser. Raul: compile + test | built |
+| I10 | **Sharing text** (invites, playlists): `friends_page.dart:573` calls `shareText` on `mai_an/app`, which iOS doesn't answer. The error is swallowed, so nothing happens. Add `shareText` to the iOS plugin. Raul's branch has `shareFile`, so reuse its share sheet Built: `shareText` on `mai_an/app` opens the share sheet (`FileShare.share(text:)`), true once it is up, like Android's chooser. Compiled & tested on Xcode Simulator (`FriendNotificationsAndShareTests`); real iPhone check pending | merged |
 | I11 | **Device discovery:** Android uses a multicast lock and `defaultRouteIpv4` (`discovery.dart`). Raul's branch has `bonjourStart`/`bonjourStop`. Confirm 5.3 discovery and the Hub graph use Bonjour on iPhone and list the service types in `Info.plist` (`NSBonjourServices`) | open |
 | I12 | **App updates:** `sync/app_update.dart` installs APKs on Android only. On iPhone, Settings → App → Updates should point to the GitHub release, or to an AltStore/SideStore source (see R2), and never show "Install" | open |
 | I13 | **USB cable link:** Android only. On iPhone the wired route is USB Personal Hotspot plus manual IP. The Hub's cable edge look should show Personal Hotspot as wired, not as Wi-Fi | open |
@@ -160,9 +160,9 @@ These remain even after a clean merge.
 
 | ID | Change | Status |
 |---|---|---|
-| R1 | Unsigned IPA as a GitHub release asset, alongside the APK and the Companion. Add a step to `docs/RELEASING.md` | open |
-| R2 | Optional: an AltStore/SideStore source JSON for each release, so sideloaded iPhones get updates in-app | open |
-| R3 | Check which entitlements survive free-account signing (no push, no multicast). Confirm nothing in 5.3 depends on them on iPhone | open |
+| R1 | Unsigned IPA as a GitHub release asset, alongside the APK and the Companion. Add a step to `docs/RELEASING.md` (`scripts/build_ios_unsigned_ipa.sh`, `docs/IOS_SIDELOADING.md`, `docs/RELEASING.md`; Release arm64 `.ipa` built & audited on Xcode 27.2) | done |
+| R2 | Optional: an AltStore/SideStore source JSON for each release, so sideloaded iPhones get updates in-app (`docs/altstore-source.json`, `scripts/update_altstore_source.py`; schema validated) | done |
+| R3 | Check which entitlements survive free-account signing (no push, no multicast). Confirm nothing in 5.3 depends on them on iPhone (zero `CODE_SIGN_ENTITLEMENTS` / paid entitlements enforced in `build_ios_unsigned_ipa.sh` and documented in `docs/IOS_SIDELOADING.md` & `docs/RELEASING.md`) | done |
 
 ## 6. Decisions (all accepted 2026-12-19, as recommended)
 
@@ -196,3 +196,26 @@ These remain even after a clean merge.
   its usual check, so Android doesn't regress.
 - Keep the iPhone test scripts from Raul's branch: `tool/apple_audio/test.sh`,
   `soulseek_ios/tests/*`, the simulator queue trials.
+- **Stage 1 review & Xcode verification (2026-12-19):**
+  - Plumbing review of `60c69194` found zero regressions across Swift, Keychain,
+    notifications, Files folders, DownloadQueue, Soulseek hooks, and Companion;
+    ported post-build-32 iOS container FLAC path recovery (`a0015fb7`,
+    `cb94bd2d`, `e6a19067`) and removed the personal test name in
+    `RunnerTests.swift` (`81339cca`).
+  - Verified `f4c17218` (I4/I5/I6/I10) + I1 Core Haptics + R1–R3 on Xcode 27.2
+    (iPhoneOS 27.2 SDK) + Flutter 3.44.8 + CocoaPods 1.17.0:
+    - Chris's `f4c17218` Swift compiled with 0 errors and 0 warnings; added
+      `FlutterDeepLinkingEnabled=false` in `Info.plist`, bounded
+      `recentResponses` in `MaianNotifications` reply handling, `build-framework.sh`
+      export verification, updated `Podfile.lock`, and `RunnerTests` coverage.
+    - iOS Simulator XCTests passed (10/10 targeted: `CoreHapticsTests`,
+      `FriendLinksTests`, `FriendNotificationsAndShareTests`, `MaianP2P`
+      identity + 8 `maian_friends_*` exports, `DeviceHealth`).
+    - `flutter analyze` clean (0 errors, 0 warnings); 198/198 affected
+      Friends/haptics/iOS/Soulseek/Together tests passed (1,580 passed across
+      full suite, 33 skipped; only pre-existing macOS golden/local-zip diffs).
+    - Release arm64 unsigned `.ipa` built cleanly (`18,819,223` bytes) with
+      device `arm64` IOS Mach-O slices (`Runner`, `App`, `Flutter`, `sqlite3`,
+      `MaianDirect`, `MaianP2P` with all 8 `maian_friends_*` exports,
+      `maian_native`), `maian` URL scheme, `FlutterDeepLinkingEnabled=false`,
+      zero `_CodeSignature`, and zero `CODE_SIGN_ENTITLEMENTS`.
