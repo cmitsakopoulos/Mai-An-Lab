@@ -1,0 +1,574 @@
+// <copyright file="RouteGuard.cs" company="Mai-An contributors">
+//     Copyright (c) 2026 Mai-An contributors.
+//
+//     This program is free software: you can redistribute it and/or modify
+//     it under the terms of the GNU General Public License as published by
+//     the Free Software Foundation, version 3.
+//
+//     This program is distributed in the hope that it will be useful,
+//     but WITHOUT ANY WARRANTY; without even the implied warranty of
+//     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//     GNU General Public License for more details.
+//
+//     You should have received a copy of the GNU General Public License
+//     along with this program.  If not, see https://www.gnu.org/licenses/.
+//
+//     SPDX-FileCopyrightText: Mai-An contributors
+//     SPDX-License-Identifier: GPL-3.0-only
+// </copyright>
+
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace MaiAn.SoulseekEngine;
+
+/// <summary>One interface as getifaddrs reports it.</summary>
+sealed record NetInterface(string Name, uint Index, uint Flags, IReadOnlyList<IPAddress> Addresses)
+{
+    public const uint Up = 0x1, Loopback = 0x8, PointToPoint = 0x10, Running = 0x40;
+    public bool Owns(IPAddress a) => Addresses.Any(x => x.Equals(a));
+}
+
+/// <summary>What the kernel says. A seam, so the policy below runs in tests.</summary>
+interface INetView
+{
+    IReadOnlyList<NetInterface> Interfaces();
+
+    /// <summary>
+    /// The source address the kernel selects for <paramref name="destination"/>
+    /// (UDP connect: a route lookup, no packet is sent). With a non-zero
+    /// <paramref name="index"/> the probe is bound to that interface first.
+    /// Null when the kernel has no route.
+    /// </summary>
+    IPAddress? Source(IPAddress destination, uint index);
+
+    /// <summary>The system resolvers, in order.</summary>
+    IReadOnlyList<IPEndPoint> Resolvers();
+
+    /// <summary>A bound socket for this interface, or a throw when the kernel refuses the binding.</summary>
+    Socket BoundUdp(AddressFamily family, uint index);
+
+    /// <summary>True only for the simulator fixture, whose tunnel is loopback.</summary>
+    bool LoopbackTunnel => false;
+
+    /// <summary>Route probes for the simulator fixture; null uses the public probes.</summary>
+    IPAddress[]? FixtureProbes => null;
+}
+
+/// <summary>
+/// Evidence that the session's traffic can only use one tunnel. Public iOS
+/// APIs cannot say which VPN app or server owns that tunnel, or whether it
+/// encrypts; this proves interface, route and DNS binding.
+/// </summary>
+sealed record RouteEvidence(string Interface, uint Index, IPAddress Local, IPEndPoint Dns,
+    IReadOnlyList<IPAddress> Server, DateTimeOffset VerifiedAt)
+{
+    public JsonObject Json() => new()
+    {
+        ["interface"] = Interface, ["index"] = Index, ["local"] = Local.ToString(),
+        ["dns"] = Dns.ToString(), ["server"] = new JsonArray(Server.Select(a => (JsonNode?)a.ToString()).ToArray()),
+        ["verifiedAt"] = VerifiedAt.ToString("O"),
+    };
+}
+
+/// <summary>
+/// Fail-closed VPN guard for the iPhone engine (verified-VPN mode only).
+/// <list type="number">
+/// <item>Tunnel: the kernel's actual route to several public addresses must
+/// select one up, running, point-to-point, non-loopback interface with a
+/// routable address. The interface name is never evidence.</item>
+/// <item>DNS: queries go to the system resolvers from a UDP socket bound to
+/// that interface, so they can only leave through it. No answer refuses.</item>
+/// <item>Sockets: every Soulseek socket is bound with IP_BOUND_IF or
+/// IPV6_BOUND_IF and the binding is read back before connecting. A bound
+/// socket without a route fails (ENETUNREACH); it never falls back.</item>
+/// <item>Changes: <see cref="Recheck"/> runs before every file, every two
+/// seconds while working and on every system path change. A different
+/// interface, index or address, or a route leaving the tunnel, fires
+/// <c>lost</c> once. Nothing re-binds by itself.</item>
+/// </list>
+/// </summary>
+sealed class RouteGuard : IDisposable
+{
+    // Spread over both halves of IPv4 so a /1 split route is caught too.
+    // These are route lookups only; nothing is sent to them.
+    public static readonly IPAddress[] Probes =
+        [IPAddress.Parse("1.1.1.1"), IPAddress.Parse("9.9.9.9"), IPAddress.Parse("151.101.1.1"), IPAddress.Parse("208.67.222.222")];
+
+    readonly INetView view;
+    readonly IPAddress[] probes;
+    readonly Action<string, string> lost;
+    Timer? timer;
+    int fired;
+
+    RouteGuard(INetView view, IPAddress[] probes, RouteEvidence evidence, Action<string, string> lost)
+    {
+        this.view = view;
+        this.probes = probes;
+        Evidence = evidence;
+        this.lost = lost;
+    }
+
+    public RouteEvidence Evidence { get; private set; }
+    public string? LostWhy { get; private set; }
+
+    /// <summary>Picks the tunnel from the live route table. Null and a reason when unverified.</summary>
+    public static NetInterface? Tunnel(INetView view, IEnumerable<IPAddress> destinations, out IPAddress? local, out string? why)
+    {
+        local = null;
+        why = null;
+        var all = view.Interfaces();
+        NetInterface? chosen = null;
+        foreach (var destination in destinations)
+        {
+            var source = view.Source(destination, 0);
+            var owner = source == null ? null : all.FirstOrDefault(i => i.Owns(source));
+            if (owner == null)
+            {
+                why = "This iPhone has no route to the internet right now.";
+                return null;
+            }
+            if (chosen != null && chosen.Index != owner.Index)
+            {
+                why = "Only part of this iPhone’s traffic goes through the VPN (split tunnel). Mai-An needs a VPN that carries all traffic.";
+                return null;
+            }
+            chosen = owner;
+            local = source;
+        }
+        if (chosen == null) { why = "No route to check."; return null; }
+        const uint needed = NetInterface.Up | NetInterface.Running | NetInterface.PointToPoint;
+        if ((chosen.Flags & needed) != needed || (chosen.Flags & NetInterface.Loopback) != 0)
+        {
+            why = "This iPhone’s traffic does not go through a VPN tunnel. Turn on your VPN to use Soulseek on this iPhone.";
+            return null;
+        }
+        if (!Routable(local!) && !(view.LoopbackTunnel && IPAddress.IsLoopback(local!)))
+        {
+            why = "The VPN tunnel has no routable address.";
+            return null;
+        }
+        // The bound route must lead to the same address as the default one.
+        foreach (var destination in destinations)
+            if (!Equals(view.Source(destination, chosen.Index), local))
+            {
+                why = "The VPN tunnel refused a bound connection.";
+                return null;
+            }
+        return chosen;
+    }
+
+    static bool Routable(IPAddress a) => a.AddressFamily switch
+    {
+        AddressFamily.InterNetwork => !IPAddress.IsLoopback(a) && !(a.GetAddressBytes() is [169, 254, ..]) &&
+            !a.Equals(IPAddress.Any),
+        AddressFamily.InterNetworkV6 => !a.IsIPv6LinkLocal && !IPAddress.IsLoopback(a) && !a.Equals(IPAddress.IPv6Any),
+        _ => false,
+    };
+
+    /// <summary>
+    /// Verify, resolve <paramref name="host"/> through the tunnel, check the
+    /// server's route, then start watching. Null and a reason when anything
+    /// is unverified: the caller must not connect.
+    /// </summary>
+    public static async Task<(RouteGuard? Guard, string? Why)> OpenAsync(INetView view, string host,
+        Action<string, string> lost, CancellationToken ct, IPAddress[]? probes = null, TimeSpan? every = null)
+    {
+        probes ??= Probes;
+        var tunnel = Tunnel(view, probes, out var local, out var why);
+        if (tunnel == null) return (null, why);
+        IPAddress[] server;
+        IPEndPoint dns;
+        if (IPAddress.TryParse(host, out var literal))
+        {
+            server = [literal];
+            dns = new IPEndPoint(IPAddress.None, 0);
+        }
+        else
+        {
+            var resolved = await ResolveAsync(view, tunnel.Index, host, ct);
+            if (resolved.Addresses.Length == 0) return (null, resolved.Why);
+            server = resolved.Addresses;
+            dns = resolved.Server!;
+        }
+        // The server itself must route through the same tunnel.
+        var check = Tunnel(view, [.. probes, .. server], out var again, out why);
+        if (check == null) return (null, why);
+        if (check.Index != tunnel.Index || !Equals(again, local))
+            return (null, "The VPN changed while connecting. Try again.");
+        var guard = new RouteGuard(view, [.. probes, .. server],
+            new RouteEvidence(tunnel.Name, tunnel.Index, local!, dns, server, DateTimeOffset.UtcNow), lost);
+        var period = every ?? TimeSpan.FromSeconds(2);
+        guard.timer = new Timer(_ => guard.Poke(), null, period, period);
+        return (guard, null);
+    }
+
+    /// <summary>Null while the route is still the verified one.</summary>
+    public string? Recheck()
+    {
+        if (LostWhy != null) return LostWhy;
+        string? why;
+        var code = AlbumQueue.Reasons.VpnChanged;
+        try
+        {
+            var now = view.Interfaces().FirstOrDefault(i => i.Index == Evidence.Index);
+            if (now == null || now.Name != Evidence.Interface || !now.Owns(Evidence.Local))
+            {
+                code = AlbumQueue.Reasons.VpnLost;
+                why = "The VPN dropped, so Mai-An stopped the album at once.";
+            }
+            else
+            {
+                var tunnel = Tunnel(view, probes, out var local, out why);
+                if (tunnel != null && (tunnel.Index != Evidence.Index || !Equals(local, Evidence.Local)))
+                    why = "Your traffic stopped going through the verified VPN, so Mai-An stopped the album.";
+                else if (tunnel == null)
+                {
+                    code = AlbumQueue.Reasons.VpnUnverified;
+                    why = $"The VPN route could not be verified any more. {why}";
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            code = AlbumQueue.Reasons.VpnUnverified;
+            why = $"The VPN route could not be checked: {e.Message}";
+        }
+        if (why != null) Fire(code, why);
+        return why;
+    }
+
+    /// <summary>Called by the timer and by the app's NWPathMonitor.</summary>
+    public void Poke()
+    {
+        if (Volatile.Read(ref fired) == 0) Recheck();
+    }
+
+    public string LostCode { get; private set; } = AlbumQueue.Reasons.VpnLost;
+
+    void Fire(string code, string why)
+    {
+        if (Interlocked.Exchange(ref fired, 1) != 0) return;
+        LostCode = code;
+        LostWhy = why;
+        timer?.Dispose();
+        lost(code, why);
+    }
+
+    // Darwin netinet/in.h and netinet6/in6.h.
+    const int IpBoundIf = 25, Ipv6BoundIf = 125;
+
+    /// <summary>For Soulseek.NET's configureSocket. Throws so the connection is never attempted unbound.</summary>
+    public void Bind(Socket socket)
+    {
+        if (LostWhy != null) throw new SocketException((int)SocketError.NetworkUnreachable);
+        if (socket.Connected) throw new SocketException((int)SocketError.NetworkUnreachable);
+        BindTo(socket, Evidence.Index);
+    }
+
+    internal static void BindTo(Socket socket, uint index)
+    {
+        Span<byte> value = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(value, index);
+        Span<byte> read = stackalloc byte[4];
+        if (socket.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            socket.SetRawSocketOption((int)SocketOptionLevel.IPv6, Ipv6BoundIf, value);
+            if (socket.GetRawSocketOption((int)SocketOptionLevel.IPv6, Ipv6BoundIf, read) != 4 ||
+                BinaryPrimitives.ReadUInt32LittleEndian(read) != index)
+                throw new SocketException((int)SocketError.NetworkUnreachable);
+            // A dual-mode socket also carries IPv4: bind that side too where the kernel allows it.
+            if (socket.DualMode)
+                try { socket.SetRawSocketOption((int)SocketOptionLevel.IP, IpBoundIf, value); }
+                catch (SocketException) { }
+        }
+        else
+        {
+            socket.SetRawSocketOption((int)SocketOptionLevel.IP, IpBoundIf, value);
+            if (socket.GetRawSocketOption((int)SocketOptionLevel.IP, IpBoundIf, read) != 4 ||
+                BinaryPrimitives.ReadUInt32LittleEndian(read) != index)
+                throw new SocketException((int)SocketError.NetworkUnreachable);
+        }
+    }
+
+    internal static uint BoundIndex(Socket socket)
+    {
+        Span<byte> read = stackalloc byte[4];
+        var v6 = socket.AddressFamily == AddressFamily.InterNetworkV6;
+        socket.GetRawSocketOption(v6 ? (int)SocketOptionLevel.IPv6 : (int)SocketOptionLevel.IP,
+            v6 ? Ipv6BoundIf : IpBoundIf, read);
+        return BinaryPrimitives.ReadUInt32LittleEndian(read);
+    }
+
+    /// <summary>A bound A-record query to each system resolver in turn.</summary>
+    internal static async Task<(IPAddress[] Addresses, IPEndPoint? Server, string? Why)> ResolveAsync(
+        INetView view, uint index, string host, CancellationToken ct)
+    {
+        var servers = view.Resolvers();
+        if (servers.Count == 0) return ([], null, "This iPhone has no DNS servers.");
+        foreach (var server in servers)
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    using var socket = view.BoundUdp(server.AddressFamily, index);
+                    var id = (ushort)RandomNumberGenerator.GetInt32(1, 65536);
+                    var query = Dns.Query(id, host);
+                    await socket.ConnectAsync(server, ct);
+                    await socket.SendAsync(query, ct);
+                    var buffer = new byte[1500];
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(3));
+                    while (true)
+                    {
+                        var n = await socket.ReceiveAsync(buffer, timeout.Token);
+                        if (Dns.Answer(buffer.AsSpan(0, n), id, host) is { } answer)
+                        {
+                            if (answer.Length > 0) return (answer, server, null);
+                            break;
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                catch (SocketException) { }
+            }
+        return ([], null, $"The VPN did not answer DNS for {host}. Mai-An only looks up names through the verified tunnel.");
+    }
+
+    public void Dispose()
+    {
+        Interlocked.Exchange(ref fired, 1);
+        timer?.Dispose();
+    }
+
+    /// <summary>A minimal RFC 1035 A query and answer parser.</summary>
+    internal static class Dns
+    {
+        public static byte[] Query(ushort id, string host)
+        {
+            var name = new List<byte>();
+            foreach (var label in host.TrimEnd('.').Split('.'))
+            {
+                var bytes = Encoding.ASCII.GetBytes(label);
+                if (bytes.Length is 0 or > 63) throw new ArgumentException("Invalid host name.");
+                name.Add((byte)bytes.Length);
+                name.AddRange(bytes);
+            }
+            name.Add(0);
+            var q = new byte[12 + name.Count + 4];
+            BinaryPrimitives.WriteUInt16BigEndian(q, id);
+            q[2] = 0x01; // RD
+            q[5] = 1; // QDCOUNT
+            name.CopyTo(q, 12);
+            q[^3] = 1; // QTYPE A
+            q[^1] = 1; // QCLASS IN
+            return q;
+        }
+
+        /// <summary>Null for a reply that is not ours; empty for a negative answer.</summary>
+        public static IPAddress[]? Answer(ReadOnlySpan<byte> m, ushort id, string host)
+        {
+            if (m.Length < 12 || BinaryPrimitives.ReadUInt16BigEndian(m) != id || (m[2] & 0x80) == 0) return null;
+            if ((m[3] & 0x0f) != 0) return [];
+            int qd = BinaryPrimitives.ReadUInt16BigEndian(m[4..]), an = BinaryPrimitives.ReadUInt16BigEndian(m[6..]);
+            if (qd != 1) return null;
+            var at = 12;
+            if (!string.Equals(Name(m, ref at), host.TrimEnd('.'), StringComparison.OrdinalIgnoreCase)) return null;
+            at += 4;
+            var found = new List<IPAddress>();
+            for (var i = 0; i < an && at < m.Length; i++)
+            {
+                Name(m, ref at);
+                if (at + 10 > m.Length) return null;
+                int type = BinaryPrimitives.ReadUInt16BigEndian(m[at..]), length = BinaryPrimitives.ReadUInt16BigEndian(m[(at + 8)..]);
+                at += 10;
+                if (at + length > m.Length) return null;
+                if (type == 1 && length == 4) found.Add(new IPAddress(m.Slice(at, 4)));
+                at += length;
+            }
+            return found.ToArray();
+        }
+
+        static string Name(ReadOnlySpan<byte> m, ref int at)
+        {
+            var labels = new List<string>();
+            var position = at;
+            var jumped = false;
+            for (var guard = 0; guard < 128; guard++)
+            {
+                if (position >= m.Length) throw new InvalidDataException("Truncated DNS name.");
+                int length = m[position];
+                if (length == 0) { position++; break; }
+                if ((length & 0xc0) == 0xc0)
+                {
+                    if (position + 1 >= m.Length) throw new InvalidDataException("Truncated DNS pointer.");
+                    if (!jumped) at = position + 2;
+                    jumped = true;
+                    position = ((length & 0x3f) << 8) | m[position + 1];
+                    continue;
+                }
+                if (position + 1 + length > m.Length) throw new InvalidDataException("Truncated DNS label.");
+                labels.Add(Encoding.ASCII.GetString(m.Slice(position + 1, length)));
+                position += 1 + length;
+            }
+            if (!jumped) at = position;
+            return string.Join('.', labels);
+        }
+    }
+}
+
+/// <summary>The live Darwin kernel view: getifaddrs, UDP route probes and libresolv.</summary>
+sealed class SystemNetView : INetView
+{
+    [DllImport("/usr/lib/libSystem.B.dylib")] static extern int getifaddrs(out IntPtr list);
+    [DllImport("/usr/lib/libSystem.B.dylib")] static extern void freeifaddrs(IntPtr list);
+    [DllImport("/usr/lib/libSystem.B.dylib")] static extern uint if_nametoindex(string name);
+    [DllImport("/usr/lib/libresolv.9.dylib")] static extern int res_9_ninit(IntPtr state);
+    [DllImport("/usr/lib/libresolv.9.dylib")] static extern int res_9_getservers(IntPtr state, IntPtr servers, int count);
+    [DllImport("/usr/lib/libresolv.9.dylib")] static extern void res_9_ndestroy(IntPtr state);
+
+    const int AfInet = 2, AfInet6 = 30;
+
+    public IReadOnlyList<NetInterface> Interfaces()
+    {
+        if (getifaddrs(out var list) != 0) throw new IOException("getifaddrs failed.");
+        var found = new Dictionary<string, (uint Flags, List<IPAddress> Addresses)>();
+        try
+        {
+            // struct ifaddrs: next, name, flags (+pad), addr, netmask, dstaddr, data.
+            for (var p = list; p != IntPtr.Zero; p = Marshal.ReadIntPtr(p))
+            {
+                var name = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(p, IntPtr.Size))!;
+                var flags = (uint)Marshal.ReadInt32(p, 2 * IntPtr.Size);
+                var address = Address(Marshal.ReadIntPtr(p, 3 * IntPtr.Size));
+                if (!found.TryGetValue(name, out var entry)) found[name] = entry = (flags, []);
+                if (address != null) entry.Addresses.Add(address);
+            }
+        }
+        finally { freeifaddrs(list); }
+        return found.Select(kv => new NetInterface(kv.Key, if_nametoindex(kv.Key), kv.Value.Flags, kv.Value.Addresses)).ToList();
+    }
+
+    static IPAddress? Address(IntPtr sa)
+    {
+        if (sa == IntPtr.Zero) return null;
+        var family = Marshal.ReadByte(sa, 1);
+        if (family == AfInet)
+        {
+            var bytes = new byte[4];
+            Marshal.Copy(sa + 4, bytes, 0, 4);
+            return new IPAddress(bytes);
+        }
+        if (family == AfInet6)
+        {
+            var bytes = new byte[16];
+            Marshal.Copy(sa + 8, bytes, 0, 16);
+            return new IPAddress(bytes, (uint)Marshal.ReadInt32(sa, 24));
+        }
+        return null;
+    }
+
+    public IPAddress? Source(IPAddress destination, uint index)
+    {
+        try
+        {
+            using var socket = new Socket(destination.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+            if (index != 0) RouteGuard.BindTo(socket, index);
+            socket.Connect(destination, 9);
+            var local = ((IPEndPoint)socket.LocalEndPoint!).Address;
+            return local.Equals(IPAddress.Any) || local.Equals(IPAddress.IPv6Any) ? null : local;
+        }
+        catch (SocketException) { return null; }
+    }
+
+    public IReadOnlyList<IPEndPoint> Resolvers()
+    {
+        var state = Marshal.AllocHGlobal(4096);
+        var servers = Marshal.AllocHGlobal(128 * 8);
+        try
+        {
+            unsafe { new Span<byte>((void*)state, 4096).Clear(); }
+            if (res_9_ninit(state) != 0) return [];
+            try
+            {
+                var n = res_9_getservers(state, servers, 8);
+                var result = new List<IPEndPoint>();
+                for (var i = 0; i < n; i++)
+                {
+                    var sa = servers + 128 * i;
+                    var address = Address(sa);
+                    var port = (ushort)((Marshal.ReadByte(sa, 2) << 8) | Marshal.ReadByte(sa, 3));
+                    if (address != null) result.Add(new IPEndPoint(address, port == 0 ? 53 : port));
+                }
+                return result;
+            }
+            finally { res_9_ndestroy(state); }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(servers);
+            Marshal.FreeHGlobal(state);
+        }
+    }
+
+    public Socket BoundUdp(AddressFamily family, uint index)
+    {
+        var socket = new Socket(family, SocketType.Dgram, ProtocolType.Udp);
+        try { RouteGuard.BindTo(socket, index); }
+        catch { socket.Dispose(); throw; }
+        return socket;
+    }
+}
+
+#if DIRECT_SIMULATOR || ROUTE_TESTS
+/// <summary>
+/// Simulator fixture only. Loopback stands in for the tunnel so the real
+/// kernel binding, bound DNS and route checks run against a local Soulseek
+/// fixture. A control file in the queue root simulates what cannot be done
+/// without root on the test Mac: "lost" removes the tunnel, "wifi" moves the
+/// default route to the host's physical interface.
+/// </summary>
+sealed class FixtureNetView(IPEndPoint dns, string controlRoot) : INetView
+{
+    readonly SystemNetView system = new();
+    string Control
+    {
+        get
+        {
+            var path = Path.Combine(controlRoot, "fixture-route");
+            try { return File.Exists(path) ? File.ReadAllText(path).Trim() : ""; }
+            catch (IOException) { return ""; }
+        }
+    }
+
+    public IReadOnlyList<NetInterface> Interfaces()
+    {
+        var control = Control;
+        return system.Interfaces()
+            .Where(i => !(control == "lost" && i.Name == "lo0"))
+            .Select(i => i.Name == "lo0" ? i with { Flags = (i.Flags | NetInterface.PointToPoint) & ~NetInterface.Loopback } : i)
+            .ToList();
+    }
+
+    public IPAddress? Source(IPAddress destination, uint index)
+    {
+        var control = Control;
+        if (control == "lost" && index != 0) return null;
+        if (control == "wifi" && index == 0)
+            return system.Interfaces().FirstOrDefault(i => i.Name == "en0")?.Addresses
+                .FirstOrDefault(a => a.AddressFamily == destination.AddressFamily);
+        return system.Source(destination, index);
+    }
+
+    public IReadOnlyList<IPEndPoint> Resolvers() => [dns];
+    public bool LoopbackTunnel => true;
+    public IPAddress[]? FixtureProbes => [IPAddress.Loopback];
+    public Socket BoundUdp(AddressFamily family, uint index) => system.BoundUdp(family, index);
+}
+#endif

@@ -29,7 +29,24 @@ typedef BlobUpload = Future<String> Function(List<int> bytes);
 ///   confirm, cancel}` as `play.send` did (5.0 D2.6): the computer asks
 ///   and calls again; the later parts of a song agreed to aren't asked.
 class FileRangeService {
-  FileRangeService({required this.find, required this.upload, this.cost});
+  FileRangeService({
+    required this.find,
+    required this.upload,
+    this.cost,
+    this.onKeep,
+  });
+
+  /// A part sent for the computer's queue (`keep: {i, n}`: song i of the n
+  /// it copies whole, so they play on while this phone is locked): [path]
+  /// and the bytes `[start, start + length)` of [total].
+  final void Function(
+    Map<String, Object?> keep,
+    String path,
+    int start,
+    int length,
+    int total,
+  )?
+  onKeep;
 
   final OwnFileFinder find;
 
@@ -110,6 +127,15 @@ class FileRangeService {
       ].reduce((a, b) => a < b ? a : b);
       final bytes = await raf.read(n);
       final handle = await up(bytes);
+      if (p['keep'] case final Map<Object?, Object?> keep) {
+        onKeep?.call(
+          keep.cast<String, Object?>(),
+          at,
+          start,
+          bytes.length,
+          total,
+        );
+      }
       final known = f!['sha'];
       return {
         'handle': handle,

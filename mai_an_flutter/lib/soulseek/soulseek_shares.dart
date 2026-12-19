@@ -16,6 +16,87 @@ String soulseekShareFolder(SoulseekConfig cfg) => cfg.shareFolder.isNotEmpty
     ? cfg.shareFolder
     : defaultShareFolder(StoragePlatform.androidMusicDirs.first);
 
+/// Build 27 used a dedicated Files folder. A new choice is stored relative
+/// to Documents on this phone, independently of imported or paired settings.
+class IPhoneShareFolder {
+  IPhoneShareFolder(this.documents, String dataDir)
+    : _marker = File('$dataDir/iphone-soulseek-share');
+  final Directory documents;
+  final File _marker;
+  String _relative = 'Soulseek Share';
+
+  String get path => _safe(_relative) ? '${documents.path}/$_relative' : '';
+  Future<void> load() async {
+    try {
+      _relative = await _marker.readAsString();
+    } on PathNotFoundException {
+      _relative = 'Soulseek Share';
+    } on FileSystemException {
+      _relative = '';
+    } on FormatException {
+      _relative = '';
+    }
+  }
+
+  bool _safe(String relative) =>
+      relative.isNotEmpty &&
+      relative
+          .split('/')
+          .every(
+            (p) =>
+                p.isNotEmpty &&
+                p != '.' &&
+                p != '..' &&
+                !p.startsWith('.') &&
+                !p.contains(r'\'),
+          );
+
+  bool _accessible(String relative) {
+    if (!_safe(relative)) return false;
+    try {
+      final canonical = documents.resolveSymbolicLinksSync();
+      return Directory(
+            '${documents.path}/$relative',
+          ).resolveSymbolicLinksSync() ==
+          '$canonical/$relative';
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  Future<void> select(String selected) async {
+    final prefix = '${documents.path}/';
+    final relative = selected.startsWith(prefix)
+        ? selected.substring(prefix.length)
+        : '';
+    if (!_accessible(relative)) {
+      throw const FileSystemException(
+        'Choose a folder inside Mai An in Files.',
+      );
+    }
+    await _save(relative);
+  }
+
+  Future<void> clear() => _save('');
+  Future<void> _save(String relative) async {
+    final tmp = File('${_marker.path}.tmp');
+    await tmp.writeAsString(relative, flush: true);
+    await tmp.rename(_marker.path);
+    _relative = relative;
+  }
+
+  Future<List<ShareEntry>> scan(String selected) async {
+    if (selected != path || !_safe(_relative)) return [];
+    if (_relative == 'Soulseek Share' &&
+        !await _marker.exists() &&
+        await FileSystemEntity.type(path, followLinks: false) ==
+            FileSystemEntityType.notFound) {
+      await Directory(path).create();
+    }
+    return _accessible(_relative) ? scanShareFolder(selected) : [];
+  }
+}
+
 /// The share folder's audio files, with their tags. Symlinks are left out:
 /// a link inside the folder could point anywhere. Runs on an isolate.
 Future<List<ShareEntry>> scanShareFolder(String root) =>
@@ -68,7 +149,13 @@ List<ShareEntry> _scan(String root) {
 /// The share folder's last scan, kept for the session (sent before each
 /// login) and for Settings (the file count).
 class ShareLibrary extends ChangeNotifier {
-  ShareLibrary({required this.folder, this.scan = scanShareFolder});
+  ShareLibrary({
+    required this.folder,
+    this.scan = scanShareFolder,
+    this.iphoneFolder,
+  });
+
+  final IPhoneShareFolder? iphoneFolder;
 
   /// The share folder now (from config).
   String Function() folder;
@@ -78,6 +165,7 @@ class ShareLibrary extends ChangeNotifier {
   String? _scannedFolder;
   DateTime? _scannedAt;
   Future<List<ShareEntry>>? _running;
+  String? _runningFolder;
 
   List<ShareEntry>? get entries => _entries;
   int get fileCount => _entries?.length ?? 0;
@@ -90,22 +178,31 @@ class ShareLibrary extends ChangeNotifier {
     return rescan();
   }
 
-  /// Reads the folder again. Calls while one runs share it.
+  /// Coalesce reads only when they belong to the same selected folder.
   Future<List<ShareEntry>> rescan() {
-    final running = _running;
-    if (running != null) return running;
     final root = folder();
-    final f = scan(root).then((list) {
-      _entries = list;
-      _scannedFolder = root;
-      _scannedAt = DateTime.now();
-      return list;
-    });
-    _running = f;
+    final running = _running;
+    if (running != null && _runningFolder == root) return running;
+    late final Future<List<ShareEntry>> next;
+    next = scan(root)
+        .then((list) {
+          if (!identical(_running, next) || folder() != root) {
+            return <ShareEntry>[];
+          }
+          _entries = list;
+          _scannedFolder = root;
+          _scannedAt = DateTime.now();
+          return list;
+        })
+        .whenComplete(() {
+          if (identical(_running, next)) {
+            _running = null;
+            notifyListeners();
+          }
+        });
+    _running = next;
+    _runningFolder = root;
     notifyListeners();
-    return f.whenComplete(() {
-      _running = null;
-      notifyListeners();
-    });
+    return next;
   }
 }

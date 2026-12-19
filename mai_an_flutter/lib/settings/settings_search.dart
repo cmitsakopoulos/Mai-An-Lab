@@ -484,6 +484,12 @@ const kSettingRows = [
     'cookie',
     'login',
   ]),
+  SettingRow(
+    SettingsPage.account,
+    'account.soulseek_download_confirmation',
+    'Ask before downloading',
+    ['soulseek', 'confirmation', 'permission', 'prompt', 'don’t ask again'],
+  ),
   SettingRow(SettingsPage.account, 'account.soulseek', 'Soulseek', [
     'soulseek',
     'slsk',

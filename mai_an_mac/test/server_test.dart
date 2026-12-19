@@ -82,6 +82,7 @@ class Resp {
 // A cold cache whose directory listing fails, including on CI running as root.
 class _CacheDirectory implements Directory {
   bool readable = false;
+  final listing = Completer<void>();
   final resume = Completer<void>();
 
   @override
@@ -98,6 +99,7 @@ class _CacheDirectory implements Directory {
     if (!readable) {
       throw const FileSystemException('Cache offline');
     }
+    if (!listing.isCompleted) listing.complete();
     await resume.future;
   }
 }
@@ -2206,6 +2208,51 @@ void main() {
       expect((jsonDecode(it.current.substring(6)) as Map)['pin'], srv.pin);
       await it.cancel();
       c.close(force: true);
+    });
+
+    test('player commands pass a pending state refresh in order', () async {
+      final dir = _CacheDirectory();
+      final playback = srv.playback;
+      IOOverrides.runZoned(
+        () => playback.streamCache,
+        createDirectory: (_) => dir,
+      );
+      final c = HttpClient();
+      final req = await c.getUrl(Uri.parse('${ubase()}/api/events'));
+      final resp = await req.close();
+      final it = StreamIterator(
+        resp.transform(utf8.decoder).transform(const LineSplitter()),
+      );
+      try {
+        // First state has an unavailable cache. The next cache lookup stalls.
+        expect(await it.moveNext(), true);
+        expect(it.current, startsWith('data: {'));
+        dir.readable = true;
+        srv.changed();
+        await dir.listing.future.timeout(const Duration(seconds: 3));
+        srv.pagePlayer.send({'op': 'next'});
+        srv.pagePlayer.send({'op': 'previous'});
+        for (final op in ['next', 'previous']) {
+          do {
+            expect(
+              await it.moveNext().timeout(const Duration(seconds: 2)),
+              true,
+            );
+          } while (it.current.isEmpty);
+          expect(it.current, 'event: player');
+          expect(await it.moveNext(), true);
+          expect(jsonDecode(it.current.substring(6)), {'op': op});
+        }
+        dir.resume.complete();
+        do {
+          expect(await it.moveNext().timeout(const Duration(seconds: 2)), true);
+        } while (it.current.isEmpty);
+        expect(it.current, startsWith('data: {'));
+      } finally {
+        if (!dir.resume.isCompleted) dir.resume.complete();
+        c.close(force: true);
+        await it.cancel();
+      }
     });
 
     test('the phone plays here through the open page (D2.9)', () async {

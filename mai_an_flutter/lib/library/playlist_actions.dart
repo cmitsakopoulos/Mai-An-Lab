@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:maian_native/maian_native.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../core/haptics.dart';
 import '../core/notify.dart';
@@ -31,7 +34,21 @@ class PlaylistActions {
     required this.player,
     this.haptics,
     this.sync,
-  });
+    Future<String?> Function()? documentsDir,
+    Future<bool> Function(String path)? shareFile,
+  }) : documentsDir = documentsDir ?? (Platform.isIOS ? _documents : null),
+       shareFile =
+           shareFile ?? (Platform.isIOS ? MaianNative.shareFile : null);
+
+  /// iPhone: the app's Documents (Files → On My iPhone → Mai An), where
+  /// exported playlists go in a Playlists folder. Null on Android.
+  final Future<String?> Function()? documentsDir;
+
+  /// iPhone: the share sheet for an exported playlist.
+  final Future<bool> Function(String path)? shareFile;
+
+  static Future<String?> _documents() async =>
+      (await getApplicationDocumentsDirectory()).path;
 
   final BrowseController browse;
   final ValueListenable<PlayerController?> player;
@@ -232,12 +249,17 @@ class PlaylistActions {
     if (!_writable(context)) return;
     final say = _sayer(context);
     final folder = await browse.library.libraryFolderPath();
-    final files = await findM3uFiles(libraryFolder: folder);
+    final docs = await documentsDir?.call();
+    final files = await findM3uFiles(libraryFolder: folder, documentsDir: docs);
     if (!context.mounted) return;
     if (files.isEmpty) {
       say(
-        'No .m3u or .m3u8 files found. Put one in your Downloads folder '
-        'and try again.',
+        docs != null
+            ? 'No .m3u or .m3u8 files found. Put one in Files → On My '
+                  'iPhone → ${await MaianNative.appName() ?? 'Mai An'} → '
+                  '$kIosPlaylistsFolder and try again.'
+            : 'No .m3u or .m3u8 files found. Put one in your Downloads '
+                  'folder and try again.',
       );
       return;
     }
@@ -467,15 +489,35 @@ class PlaylistActions {
 
   Future<void> export(BuildContext context, PlaylistRow p) async {
     final say = _sayer(context);
+    final docs = await documentsDir?.call();
     final dir = await m3uExportFolder(
       libraryFolder: await browse.library.libraryFolderPath(),
+      documentsDir: docs,
     );
     if (dir == null) {
       say('No Downloads folder to save it in.');
       return;
     }
     final (path, err) = await browse.exportM3u(p, dir);
-    say(err == null ? 'Saved to $path' : 'Could not export: $err');
+    if (err != null || path == null) {
+      say('Could not export: $err');
+      return;
+    }
+    if (docs == null) {
+      say('Saved to $path');
+      return;
+    }
+    // iPhone: where to find it in Files, then the share sheet (AirDrop,
+    // Messages, Save to Files…).
+    final name = path.split(Platform.pathSeparator).last;
+    final app = await MaianNative.appName() ?? 'Mai An';
+    say(
+      dir.endsWith('${Platform.pathSeparator}$kIosPlaylistsFolder')
+          ? 'Saved “$name” in Files → On My iPhone → $app → '
+                '$kIosPlaylistsFolder.'
+          : 'Saved to $path',
+    );
+    await shareFile?.call(path);
   }
 
   /// Returns whether it was deleted.

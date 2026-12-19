@@ -11,6 +11,7 @@ class SoulseekFile {
   const SoulseekFile({
     required this.filename,
     required this.size,
+    this.latin1Filename = false,
     this.bitRate,
     this.bitDepth,
     this.sampleRate,
@@ -21,6 +22,9 @@ class SoulseekFile {
   /// The peer's full virtual path, backslash-separated as on the wire
   /// (`@@music\Artist\Album\01 - Title.flac`).
   final String filename;
+
+  /// The peer advertised this path using ISO-8859-1.
+  final bool latin1Filename;
   final int size;
   final int? bitRate;
   final int? bitDepth;
@@ -181,6 +185,14 @@ class SoulseekTransfer {
   /// When bytes last moved (or the transfer started moving): a minute
   /// without any is "Stalled" (5.2 M1).
   DateTime? lastBytesAt;
+
+  /// iPhone album queue only: the engine's receipt key and the item's
+  /// queue state (pending, active, completed, refused, failed, cancelled).
+  String? queueKey;
+  String? queueState;
+
+  /// The peer declined this file. Never retried by Resume album.
+  bool get refused => queueState == 'refused';
 
   String get id => '$username|${file.filename}';
 

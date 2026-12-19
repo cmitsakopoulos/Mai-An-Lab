@@ -161,8 +161,18 @@ sealed partial class Session
 
     string Privileges(JsonElement _)
     {
-        var days = Await((c, ct) => c.GetPrivilegesAsync(ct), "Couldn't ask the server about privileges.");
-        return Calls.Write(w => w.WriteNumber("days", days));
+        var seconds = Await((c, ct) => c.GetPrivilegesAsync(ct), "Couldn't ask the server about privileges.");
+        return PrivilegesJson(seconds);
+    }
+
+    static string PrivilegesJson(int seconds)
+    {
+#if ANDROID
+        // Preserve the public Android service's existing wire contract.
+        return Calls.Write(w => w.WriteNumber("days", seconds));
+#else
+        return Calls.Write(w => w.WriteNumber("days", Chat.PrivilegeDays(seconds)));
+#endif
     }
 
     /// <summary>
@@ -452,7 +462,7 @@ sealed partial class Session
     // ── The session's life ───────────────────────────────────────────────
 
     /// <summary>After login: privileges for Mai-An, and the wishlist's turns.</summary>
-    void StartChat(SoulseekClient client)
+    void StartChat(SoulseekClient client, Func<bool>? allowWishlist = null)
     {
         var cts = new CancellationTokenSource();
         CancellationTokenSource? old;
@@ -467,16 +477,16 @@ sealed partial class Session
         {
             try
             {
-                var days = await client.GetPrivilegesAsync(cts.Token);
+                var seconds = await client.GetPrivilegesAsync(cts.Token);
                 if (!cts.IsCancellationRequested)
-                    EmitEvent("privileges", Calls.Write(w => w.WriteNumber("days", days)));
+                    EmitEvent("privileges", PrivilegesJson(seconds));
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
                 Log.Warn($"privileges: {e.Message}");
             }
         });
-        _ = Task.Run(() => WishlistLoop(client, cts.Token));
+        _ = Task.Run(() => WishlistLoop(client, cts.Token, allowWishlist));
     }
 
     /// <summary>
@@ -484,13 +494,27 @@ sealed partial class Session
     /// first waits a full interval too: a session that reconnects can't
     /// search faster than the server allows.
     /// </summary>
-    async Task WishlistLoop(SoulseekClient client, CancellationToken ct)
+    async Task WishlistLoop(SoulseekClient client, CancellationToken ct, Func<bool>? allowWishlist)
     {
         try
         {
             while (!ct.IsCancellationRequested)
             {
+#if ANDROID
                 await Task.Delay(Wishlist.Interval(client.ServerInfo?.WishlistInterval), ct);
+#else
+                // Login can complete before the server advertises its interval.
+                // Re-read it while waiting, including if account privileges change.
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                var tick = TimeSpan.FromSeconds(Wishlist.MinIntervalSeconds);
+                while (true)
+                {
+                    var remaining = Wishlist.Interval(client.ServerInfo?.WishlistInterval) - elapsed.Elapsed;
+                    if (remaining <= TimeSpan.Zero) break;
+                    await Task.Delay(remaining < tick ? remaining : tick, ct);
+                }
+#endif
+                if (allowWishlist?.Invoke() == false) continue;
                 if (_wishlist.Next() is not string term) continue;
                 var options = new SearchOptions(
                     responseFilter: r => r.Username.Length is > 0 and <= MaxUsernameLength,

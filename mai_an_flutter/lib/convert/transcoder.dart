@@ -3,8 +3,14 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:mai_an_core/formats.dart' show FormatProfile;
 
 import '../core/progress_notify.dart';
+
+/// Whether on-device phone AAC transcoding is supported on this OS
+/// (Android MediaCodec or iOS AudioToolbox).
+bool get isLocalPhoneTranscoderSupported =>
+    !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
 /// MethodChannel shared with `TranscodeBridge.kt` (registered in
 /// `AppChannels.attach` so both activity and screenless foreground-service
@@ -190,8 +196,193 @@ class TranscodeOutcome {
             'inputDurationMs: $inputDurationMs)';
 }
 
+/// Truthful on-device audio format conversion capabilities for the current
+/// platform (Android MediaCodec or iOS AudioToolbox).
+class TranscodeCapabilities {
+  const TranscodeCapabilities({
+    required this.platform,
+    required this.supportsAacLc,
+    required this.aacBitratesKbps,
+    required this.supportsFlacDecode,
+    required this.supportsFlacEncode,
+    this.supportsAacVbr = false,
+    this.supportsAlacEncode = false,
+    this.maxAacSampleRate = 48_000,
+    this.flacEncodeConstraint,
+  });
+
+  final String platform;
+  final bool supportsAacLc;
+  final Set<int> aacBitratesKbps;
+  final bool supportsAacVbr;
+  final bool supportsFlacDecode;
+  final bool supportsFlacEncode;
+  final bool supportsAlacEncode;
+  final int maxAacSampleRate;
+  final String? flacEncodeConstraint;
+
+  /// Synchronous baseline capabilities for the current platform (or explicit
+  /// overrides in tests).
+  factory TranscodeCapabilities.forPlatform({
+    bool? isAndroid,
+    bool? isIOS,
+  }) {
+    final ios = isIOS ?? (!kIsWeb && Platform.isIOS);
+    final android = isAndroid ?? (!kIsWeb && Platform.isAndroid);
+    if (ios) {
+      return const TranscodeCapabilities(
+        platform: 'ios',
+        supportsAacLc: true,
+        aacBitratesKbps: kTranscodeAllowedKbps,
+        supportsAacVbr: false,
+        supportsFlacDecode: true,
+        supportsFlacEncode: false,
+        supportsAlacEncode: true,
+        maxAacSampleRate: 48_000,
+        flacEncodeConstraint:
+            'Local 16-bit FLAC encoding is not enabled on mai_an/transcode; Companion converts CD 16-bit FLAC and iPhone keeps hi-res lossless as-is.',
+      );
+    }
+    if (android) {
+      return const TranscodeCapabilities(
+        platform: 'android',
+        supportsAacLc: true,
+        aacBitratesKbps: kTranscodeAllowedKbps,
+        supportsAacVbr: false,
+        supportsFlacDecode: true,
+        supportsFlacEncode: false,
+        supportsAlacEncode: false,
+        maxAacSampleRate: 48_000,
+        flacEncodeConstraint:
+            'Android MediaCodec has no built-in 16-bit FLAC encoder/resampler.',
+      );
+    }
+    return const TranscodeCapabilities(
+      platform: 'other',
+      supportsAacLc: false,
+      aacBitratesKbps: <int>{},
+      supportsAacVbr: false,
+      supportsFlacDecode: false,
+      supportsFlacEncode: false,
+      supportsAlacEncode: false,
+      maxAacSampleRate: 48_000,
+      flacEncodeConstraint: 'On-device mobile transcoding requires Android or iOS.',
+    );
+  }
+
+  factory TranscodeCapabilities.fromMap(Map<Object?, Object?> map) {
+    final rawBitrates = map['aacBitratesKbps'];
+    final bitrates = <int>{};
+    if (rawBitrates is List) {
+      for (final item in rawBitrates) {
+        if (item is num) bitrates.add(item.toInt());
+      }
+    }
+    final constraint = map['flacEncodeConstraint']?.toString();
+    return TranscodeCapabilities(
+      platform: map['platform']?.toString() ?? 'other',
+      supportsAacLc: map['supportsAacLc'] == true,
+      aacBitratesKbps: Set<int>.unmodifiable(bitrates),
+      supportsAacVbr: map['supportsAacVbr'] == true,
+      supportsFlacDecode: map['supportsFlacDecode'] == true,
+      supportsFlacEncode: map['supportsFlacEncode'] == true,
+      supportsAlacEncode: map['supportsAlacEncode'] == true,
+      maxAacSampleRate: (map['maxAacSampleRate'] as num?)?.toInt() ?? 48_000,
+      flacEncodeConstraint:
+          (constraint != null && constraint.isNotEmpty) ? constraint : null,
+    );
+  }
+
+  /// Whether this device can transcode audio locally into [profile].
+  ///
+  /// Non-transcoding profiles ([FormatProfile.original], [FormatProfile.hiRes])
+  /// return `false` because they pass through untouched.
+  bool canEncodeLocally(FormatProfile profile) {
+    if (!profile.transcodes) return false;
+    if (profile == FormatProfile.cd) return supportsFlacEncode;
+    if (profile == FormatProfile.aacVbr) return supportsAacVbr;
+    final kbps = profile.bitrateKbps;
+    return supportsAacLc && kbps != null && aacBitratesKbps.contains(kbps);
+  }
+
+  /// Whether [profile] is selectable as a per-device "Keep files here as"
+  /// rule (including lossless choices that pass through or convert on Companion).
+  bool supportsDeviceFormat(FormatProfile profile) =>
+      FormatProfile.deviceFormats.contains(profile);
+
+  /// Truthful constraint label when [profile] cannot be encoded locally on
+  /// this device, or `null` when fully supported locally (or pass-through).
+  String? localConstraintLabel(FormatProfile profile) {
+    if (!profile.transcodes) return null;
+    if (canEncodeLocally(profile)) return null;
+    if (profile == FormatProfile.cd) {
+      return platform == 'ios'
+          ? 'Converted by Companion; iPhone keeps hi-res lossless as-is'
+          : 'Converted by Companion; phone keeps hi-res lossless as-is';
+    }
+    return 'Available on a computer';
+  }
+
+  /// Truthful disabled/why reason for library "Convert copies" menus.
+  String? libraryConversionWhy(
+    FormatProfile profile, {
+    required bool hasHost,
+  }) {
+    if (hasHost) return null;
+    if (canEncodeLocally(profile)) return null;
+    if (profile == FormatProfile.cd) {
+      return platform == 'ios'
+          ? 'Available on a computer (CD 16-bit FLAC converts on Companion)'
+          : 'Available on a computer';
+    }
+    return 'Available on a computer';
+  }
+
+  /// Truthful subtitle for the per-device "Keep files here as" picker.
+  String deviceOptionSubtitle(FormatProfile profile) {
+    if (!profile.transcodes) return profile.subtitle;
+    if (canEncodeLocally(profile)) return profile.subtitle;
+    if (profile == FormatProfile.cd) {
+      return platform == 'ios'
+          ? '16-bit FLAC (Companion converts hi-res; iPhone keeps lossless as-is)'
+          : '16-bit FLAC (Companion converts hi-res; phone keeps lossless as-is)';
+    }
+    return '${profile.subtitle} (available on a computer)';
+  }
+
+  /// Truthful subtitle for download quality sheets.
+  String localConversionSubtitle(
+    FormatProfile profile, {
+    Iterable<String> sources = const [],
+  }) {
+    final base = profile.subtitleForSources(sources);
+    if (profile == FormatProfile.cd &&
+        !supportsFlacEncode &&
+        sources.any((s) => s.trim().toLowerCase() == 'soulseek')) {
+      return platform == 'ios'
+          ? '16-bit FLAC (hi-res kept lossless on iPhone)'
+          : '16-bit FLAC (hi-res kept lossless on phone)';
+    }
+    return base;
+  }
+
+  /// Plain-language note surfaced when a lossless file could not be converted
+  /// to [FormatProfile.cd] locally on this device.
+  String? localSkipNote(FormatProfile profile) {
+    if (profile == FormatProfile.cd && !supportsFlacEncode) {
+      return platform == 'ios'
+          ? 'Kept lossless as-is: CD 16-bit FLAC conversion runs on Companion'
+          : 'Kept lossless as-is: this phone has no FLAC resampler';
+    }
+    if (profile.transcodes && !canEncodeLocally(profile)) {
+      return 'Kept as-is: ${profile.shortLabel} conversion is only available on a computer';
+    }
+    return null;
+  }
+}
+
 /// Platform contract behind [Transcoder] (`MethodChannelTranscodeBackend` on
-/// Android, `FakeTranscodeBackend` in tests).
+/// Android/iOS, `FakeTranscodeBackend` in tests).
 abstract interface class TranscodeBackend {
   Future<TranscodeOutcome> toAac({
     required String jobId,
@@ -211,6 +402,8 @@ abstract interface class TranscodeBackend {
   Future<TranscodeBatteryStatus?> batteryStatus({
     int lowBatteryFloor = kTranscodeDefaultLowBatteryFloor,
   });
+
+  Future<TranscodeCapabilities> capabilities();
 }
 
 class _ActiveCallbacks {
@@ -220,8 +413,8 @@ class _ActiveCallbacks {
   final void Function(bool paused, String? reason)? onPauseChanged;
 }
 
-/// Android `MethodChannel('mai_an/transcode')` implementation targeting
-/// `TranscodeBridge.kt`.
+/// Android/iOS `MethodChannel('mai_an/transcode')` implementation targeting
+/// `TranscodeBridge.kt` (Android) and `TranscodeBridge.swift` (iOS).
 class MethodChannelTranscodeBackend implements TranscodeBackend {
   MethodChannelTranscodeBackend({
     MethodChannel? channel,
@@ -235,7 +428,7 @@ class MethodChannelTranscodeBackend implements TranscodeBackend {
   bool _handlerInstalled = false;
 
   bool get _isSupported =>
-      _isSupportedOverride ?? (!kIsWeb && Platform.isAndroid);
+      _isSupportedOverride ?? isLocalPhoneTranscoderSupported;
 
   void _ensureHandler() {
     if (_handlerInstalled) return;
@@ -281,7 +474,7 @@ class MethodChannelTranscodeBackend implements TranscodeBackend {
     if (!_isSupported) {
       return const TranscodeOutcome.failure(
         code: TranscodeErrorCode.unsupportedPlatform,
-        reason: 'On-device MediaCodec AAC transcoding requires Android.',
+        reason: 'On-device AAC transcoding requires Android or iOS.',
       );
     }
     _ensureHandler();
@@ -354,6 +547,28 @@ class MethodChannelTranscodeBackend implements TranscodeBackend {
     } catch (_) {
       return null;
     }
+  }
+
+  @override
+  Future<TranscodeCapabilities> capabilities() async {
+    if (!_isSupported) {
+      return TranscodeCapabilities.forPlatform(
+        isAndroid: false,
+        isIOS: false,
+      );
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<Object?, Object?>(
+        'capabilities',
+      );
+      if (raw != null) {
+        return TranscodeCapabilities.fromMap(raw);
+      }
+    } catch (_) {
+      // Older native bridge (e.g. Android without `capabilities` method):
+      // fall back to truthful static platform baseline.
+    }
+    return TranscodeCapabilities.forPlatform();
   }
 
   static TranscodeOutcome _parseOutcome(Map<Object?, Object?> map) {
@@ -437,6 +652,10 @@ class Transcoder {
       _backend.batteryStatus(
         lowBatteryFloor: lowBatteryFloor ?? defaultLowBatteryFloor,
       );
+
+  /// Queries truthful on-device format conversion capabilities from the
+  /// native bridge (falling back to platform baseline if unavailable).
+  Future<TranscodeCapabilities> capabilities() => _backend.capabilities();
 
   /// Transcodes [inputPath] to AAC-LC (.m4a) at [outputPath].
   ///

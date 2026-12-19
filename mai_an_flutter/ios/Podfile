@@ -40,6 +40,10 @@ target 'Runner' do
     pod 'MaianP2P', :path => p2p
   end
 
+  if ENV['MAIAN_IOS_DIRECT'] == '1'
+    pod 'MaianDirect', :path => '../../soulseek_ios'
+  end
+
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
   target 'RunnerTests' do
     inherit! :search_paths

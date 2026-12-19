@@ -803,6 +803,9 @@
         [playerItem.audioSource onStatusChanged:status];
         switch (status) {
             case AVPlayerItemStatusReadyToPlay: {
+#if TARGET_OS_IOS
+                [MaianEqualizer attachToReadyStreamItem:playerItem];
+#endif
                 if (playerItem != _player.currentItem) return;
                 // Detect buffering in different ways depending on whether we're playing
                 if (_playing) {
@@ -1017,7 +1020,9 @@
         _processingState = psIdle;
     }
     [self broadcastPlaybackEvent];
-    if (_loadResult && playerItem == _player.currentItem) {
+    // An explicit abort has no failed item. Complete the pending load before
+    // a replacement overwrites its Flutter result or disposal drops it.
+    if (_loadResult && (!playerItem || playerItem == _player.currentItem)) {
         _loadResult(flutterError);
         _loadResult = nil;
     }
@@ -1352,6 +1357,7 @@
 
 - (void)dispose:(BOOL)calledFromDealloc {
     if (!_player) return;
+    if (_loadResult && !calledFromDealloc) [self abortExistingConnection:NO];
     if (_processingState != psIdle) {
         [_player pause];
 

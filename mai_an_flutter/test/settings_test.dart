@@ -5,6 +5,7 @@
 import 'dart:io';
 
 import 'notice_log.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,10 +16,17 @@ import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/library/track_query.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
+import 'package:mai_an_lab/player/queue_store.dart' show Prefs;
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/settings/settings_kit.dart';
 import 'package:mai_an_lab/settings/settings_page.dart';
+import 'package:mai_an_lab/soulseek/iphone_soulseek_preference.dart';
+import 'package:mai_an_lab/soulseek/iphone_soulseek_transfer.dart';
+import 'package:mai_an_lab/soulseek/soulseek_models.dart';
+import 'package:mai_an_lab/soulseek/soulseek_session.dart';
+import 'package:mai_an_lab/sources/source_config.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
+import 'support/fake_soulseek_platform.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:toml/toml.dart';
 
@@ -149,6 +157,7 @@ void main() {
     Future<void> pumpSettings(
       WidgetTester tester, {
       SettingsPage? initial,
+      SoulseekSession? iphoneSoulseek,
       double height = 844,
     }) async {
       tester.view.physicalSize = Size(390 * 3, height * 3);
@@ -170,6 +179,7 @@ void main() {
             initial: initial,
             deps: SettingsDeps(
               dataDir: dir.path,
+              iphoneSoulseek: iphoneSoulseek,
               config: config,
               library: library,
               player: ValueNotifier<PlayerController?>(null),
@@ -194,6 +204,71 @@ void main() {
         if (done == null && i >= 25) break;
       }
     }
+
+    testWidgets('Soulseek settings restore confirmations after a relaunch', (
+      tester,
+    ) async {
+      // Existing mode and a prior opt-out on this device.
+      final pref = IPhoneSoulseekPreference(dir.path);
+      await tester.runAsync(() => pref.save(IPhoneSoulseekMode.direct));
+      expect(pref.askBeforeDownloading, isTrue);
+      pref.saveAskBeforeDownloading(false);
+      final restored = IPhoneSoulseekPreference(dir.path);
+      final phone = SoulseekSession(
+        platform: FakePlatform(),
+        config: () => const SoulseekConfig(),
+        engineFor: (_) => null,
+        iphoneCompanion: IPhoneCompanionRoute(
+          open: () async {},
+          close: () async {},
+        ),
+        initialAskBeforeDownloading: restored.askBeforeDownloading,
+        saveAskBeforeDownloading: restored.saveAskBeforeDownloading,
+      );
+      addTearDown(phone.dispose);
+      await pumpSettings(tester, iphoneSoulseek: phone);
+      await tester.enterText(find.byType(TextField), 'soulseek confirmation');
+      await tester.pump();
+      final label = find.text('Ask before downloading');
+      await tester.tap(label);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        label,
+        350,
+        scrollable: find.byType(Scrollable).first,
+      );
+      final tile = find.widgetWithText(SettingsTile, 'Ask before downloading');
+      final toggle = find.descendant(
+        of: tile,
+        matching: find.byType(AppSwitch),
+      );
+      expect(tester.widget<AppSwitch>(toggle).value, isFalse);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.widget<AppSwitch>(toggle).value, isTrue);
+      final nextLaunch = IPhoneSoulseekPreference(dir.path);
+      expect(nextLaunch.askBeforeDownloading, isTrue);
+      expect(await tester.runAsync(nextLaunch.read), IPhoneSoulseekMode.direct);
+      expect(phone.transfers, isEmpty);
+      final confirmation = confirmSoulseekDownload(
+        tester.element(tile),
+        phone,
+        [const SoulseekFile(filename: 'example.flac', size: 1000)],
+        'peer',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.widgetWithText(CheckboxListTile, 'Don’t ask again'),
+            )
+            .value,
+        isFalse,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await confirmation, isFalse);
+    });
 
     testWidgets('the hub, its search, a group and back', (tester) async {
       await pumpSettings(tester, height: 1400);
@@ -599,6 +674,79 @@ void main() {
         expect(q['secrets'], ['e79f8b9be485692b0e5f9dd895826368']);
         expect(notices, noticed('Qobuz credentials updated.'));
         expect((fileToml()['deezer']! as Map)['arl'], 'arl_secret_cookie_123');
+      },
+    );
+
+    testWidgets(
+      'iPhone Storage picks both Files folders and preserves them on cancel or denial',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const provider = MethodChannel('plugins.flutter.io/path_provider');
+        const folders = MethodChannel('mai_an/files_folders');
+        final docs = Directory('${dir.path}/Documents')..createSync();
+        final external = Directory('${dir.path}/External')..createSync();
+        messenger.setMockMethodCallHandler(
+          provider,
+          (call) async => call.method == 'getApplicationDocumentsDirectory'
+              ? docs.path
+              : dir.path,
+        );
+        Object? choice;
+        final picks = <bool>[];
+        final roots = {
+          'ios-files:music': external.path,
+          'ios-files:download': '${external.path}/Saved',
+        };
+        messenger.setMockMethodCallHandler(folders, (call) async {
+          if (call.method == 'pick') {
+            picks.add(call.arguments as bool);
+            if (choice is PlatformException) throw choice;
+            return choice;
+          }
+          final ids = (call.arguments as Map)['ids'] as List;
+          return {
+            for (final id in ids)
+              if (roots.containsKey(id)) id: roots[id],
+          };
+        });
+        try {
+          await pumpSettings(
+            tester,
+            initial: SettingsPage.storage,
+            height: 1200,
+          );
+          await settle(tester);
+          choice = 'ios-files:music';
+          await tester.tap(find.text('Local Music Library'));
+          await settle(
+            tester,
+            () => find.text(external.path).evaluate().isNotEmpty,
+          );
+          choice = 'ios-files:download';
+          await tester.tap(find.text('Downloads Directory'));
+          await settle(tester, () => config.config.downloadsFolder == choice);
+          choice = null;
+          await tester.tap(find.text('Local Music Library'));
+          await settle(tester);
+          choice = PlatformException(
+            code: 'denied',
+            message: 'private-provider-details',
+          );
+          await tester.tap(find.text('Downloads Directory'));
+          await settle(tester);
+          final prefs = Prefs(dir.path);
+          await tester.runAsync(prefs.load);
+          expect(prefs['library_path'], 'ios-files:music');
+          expect(config.config.downloadsFolder, 'ios-files:download');
+          expect(picks, [false, true, false, true]);
+          expect(find.textContaining('private-provider-details'), findsNothing);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+          messenger.setMockMethodCallHandler(folders, null);
+          messenger.setMockMethodCallHandler(provider, null);
+        }
       },
     );
 

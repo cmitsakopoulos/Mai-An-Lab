@@ -145,6 +145,54 @@ research_mode = "hybrid"
     )..registerRpc(rpc);
   });
 
+  test('paired iPhone settings constrain both visibility and writes', () async {
+    final iphone = RemoteSettingsService(
+      config: config,
+      sync: sync,
+      isIPhone: true,
+      hasIPhoneSoulseek: true,
+    );
+    addTearDown(iphone.dispose);
+    final manifest = jsonEncode(iphone.manifest());
+    expect(manifest, contains('permissions.ios'));
+    expect(manifest, contains('soulseek.on_device'));
+    expect(
+      manifest,
+      contains('Soulseek accounts stay on the device that connects.'),
+    );
+    expect(manifest, contains('general.default_quality'));
+    for (final key in [
+      'permissions.android',
+      'soulseek.password',
+      'soulseek.username',
+      'soulseek.listen_port',
+      'soulseek.share_folder',
+      'general.check_updates',
+      'companion.stay_reachable',
+    ]) {
+      expect(manifest, isNot(contains(key)));
+      await expectLater(
+        iphone.applySet({
+          'key': key,
+          'value': 'changed',
+          'baseRev': iphone.rev,
+        }),
+        throwsA(isA<RpcException>()),
+      );
+    }
+    expect(manifest, isNot(contains('slsk_user')));
+    expect(manifest, isNot(contains('soulseek-secret-password')));
+    expect(manifest, isNot(contains('Android')));
+    await expectLater(
+      iphone.applySet({
+        'key': 'soulseek.on_device',
+        'value': true,
+        'baseRev': iphone.rev,
+      }),
+      throwsA(isA<RpcException>()),
+    );
+  });
+
   tearDown(() async {
     service.dispose();
     await sync.stop();
@@ -409,6 +457,8 @@ research_mode = "hybrid"
       final keys = {for (final f in fields) f['key']};
       final stray = kSettingMeta.keys.where((k) => !keys.contains(k)).toSet();
       expect(stray, {
+        'permissions.ios',
+        'soulseek.on_device',
         'companion.reachable_timer',
         'companion.reachable_battery',
       });

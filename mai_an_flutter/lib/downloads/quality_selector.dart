@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import '../convert/transcoder.dart';
 import 'package:mai_an_core/formats.dart';
 import 'package:flutter/material.dart';
 
@@ -94,16 +97,20 @@ Future<String?> showQualitySelector(
 Future<String?> showQualitySelectorBatch(
   BuildContext context, {
   required List<Map<String, Object?>> records,
-  required DownloadQueue queue,
+  required DownloadQueue? queue,
   required void Function(String message, {IconData? icon}) onSnack,
   String? defaultQuality,
   VoidCallback? onDone,
   Future<void> Function(String tier)? submit,
   List<SearchResult>? delegatedFiles,
 }) async {
-  if (records.isEmpty) return null;
+  if (records.isEmpty || (queue == null && submit == null)) return null;
   final source = '${records.first['source'] ?? 'qobuz'}';
-  final household = queue.household;
+  // Private Direct and pinned Companion sessions never hand their account
+  // to an addressed household job. Both routes use the selected session.
+  final household = Platform.isIOS && source == 'soulseek'
+      ? null
+      : queue?.household;
   final choices =
       household?.devices.where((d) => d.sources.contains(source)).toList() ??
       [];
@@ -146,11 +153,17 @@ Future<String?> showQualitySelectorBatch(
         if (local != true) return;
       }
     }
+    if (Platform.isIOS && (source == 'qobuz' || source == 'deezer')) {
+      onSnack(
+        'This iPhone cannot verify the provider VPN and DNS. Choose a protected computer instead.',
+      );
+      return;
+    }
     if (submit != null) {
       await submit(tier);
       onDone?.call();
     } else {
-      _submitRecords(records, tier, queue, onSnack, onDone);
+      _submitRecords(records, tier, queue!, onSnack, onDone);
     }
   }
 
@@ -301,9 +314,15 @@ Future<String?> showQualitySelectorBatch(
                     ),
                     subtitle: Text(
                       records.first['source'] == 'soulseek'
-                          ? FormatProfile.tryParseTier(
-                              opt.tier,
-                            )!.subtitleForSources(['soulseek'])
+                          ? Platform.isIOS
+                                ? TranscodeCapabilities.forPlatform()
+                                      .localConversionSubtitle(
+                                        FormatProfile.tryParseTier(opt.tier)!,
+                                        sources: const ['soulseek'],
+                                      )
+                                : FormatProfile.tryParseTier(
+                                    opt.tier,
+                                  )!.subtitleForSources(['soulseek'])
                           : opt.tier == 'hires'
                           ? hiResSub
                           : opt.subtitle,

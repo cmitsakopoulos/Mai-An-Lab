@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+
+import '../convert/transcoder.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -41,8 +43,10 @@ class SyncHubGroup extends StatefulWidget {
     this.library,
     this.freeUp,
     this.releasePath,
+    this.openSoulseekLab,
   });
   final CompanionSyncManager manager;
+  final VoidCallback? openSoulseekLab;
 
   /// The offload card's library; null leaves the card out (tests).
   final OffloadLibrary? library;
@@ -468,6 +472,12 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           ),
         ),
         ?_awayTile(),
+        if (widget.openSoulseekLab != null)
+          SettingsTile(
+            leading: const SettingsIcon(Icons.library_music),
+            title: 'Soulseek via Companion',
+            onTap: widget.openSoulseekLab,
+          ),
         SettingsTile(
           leading: const SettingsIcon(Icons.radar_rounded),
           title: findLabel,
@@ -797,11 +807,20 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         SettingsPickerTile<FormatProfile>(
           leading: const SettingsIcon(Icons.high_quality_rounded),
           title: 'Keep files here as',
-          subtitle: '${format.shortLabel} · ${format.subtitle}',
+          subtitle:
+              '${format.shortLabel} · ${Platform.isIOS ? TranscodeCapabilities.forPlatform().deviceOptionSubtitle(format) : format.subtitle}',
           value: format,
           options: [
             for (final f in FormatProfile.deviceFormats)
-              SettingsOption(f, f.shortLabel, subtitle: f.subtitle),
+              SettingsOption(
+                f,
+                f.shortLabel,
+                subtitle: Platform.isIOS
+                    ? TranscodeCapabilities.forPlatform().deviceOptionSubtitle(
+                        f,
+                      )
+                    : f.subtitle,
+              ),
           ],
           onChanged: (f) async {
             await m.setKeepFormat(f);

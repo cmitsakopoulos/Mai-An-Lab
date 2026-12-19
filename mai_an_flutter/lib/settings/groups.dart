@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/services.dart';
+import 'package:maian_native/maian_native.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../core/notification_health.dart';
@@ -18,6 +19,7 @@ import '../library/library_dialogs.dart';
 import '../library/track_query.dart';
 import '../player/queue_store.dart' show Prefs;
 import '../scan/library_folder.dart';
+import '../scan/ios_folders.dart';
 import '../soulseek/soulseek_legal.dart';
 import '../data/state_export.dart' show defaultBundleDir;
 import '../sync/remote_confirms.dart';
@@ -72,8 +74,10 @@ class _StorageGroupState extends State<StorageGroup> {
     final (library, download, _) = await resolveFolders(d.dataDir);
     if (!mounted) return;
     setState(() {
-      _dl = download;
-      _lib = library;
+      _dl = IosFolders.isReference(download)
+          ? IosFolders.unavailable
+          : download;
+      _lib = IosFolders.isReference(library) ? IosFolders.unavailable : library;
       _quality = _storedQuality;
     });
   }
@@ -81,7 +85,7 @@ class _StorageGroupState extends State<StorageGroup> {
   Future<String?> _privateError(String path) async {
     final sp = await storagePathsFor(d.dataDir);
     if (sp.platform.documentsDir != null && !sp.usable(path)) {
-      return 'Choose a folder inside Mai An in Files.';
+      return 'Choose an available folder in Files.';
     }
     return sp.isAppPrivate(path)
         ? "That folder is inside the app's private storage, which no files "
@@ -104,8 +108,10 @@ class _StorageGroupState extends State<StorageGroup> {
       notifySettings('Paths cannot be empty.');
       return;
     }
-    if (path == (download ? _dl : _lib)) return;
-    final bad = await _privateError(path);
+    if (!IosFolders.enabled && path == (download ? _dl : _lib)) return;
+    final bad = IosFolders.enabled && IosFolders.isReference(path)
+        ? null
+        : await _privateError(path);
     if (!mounted) return;
     if (bad != null) {
       notifySettings(bad);
@@ -114,17 +120,30 @@ class _StorageGroupState extends State<StorageGroup> {
     final prefs = Prefs(d.dataDir);
     await prefs.load();
     if (download) {
-      await d.config.update({
+      final saved = await d.config.update({
         'downloads': {'folder': path},
       });
+      if (!saved) {
+        if (mounted) notifySettings('Could not save the download folder.');
+        return;
+      }
       await prefs.set('folder_path', path);
     } else {
       await prefs.set('library_path', path);
     }
     await prefs.flush();
+    if (!download) {
+      await prefs.load();
+      if (prefs['library_path'] != path) {
+        if (mounted) notifySettings('Could not save the library folder.');
+        return;
+      }
+    }
     await _refresh();
     if (!mounted) return;
-    notifySettings('${download ? 'Download' : 'Library'} folder set: $path');
+    notifySettings(
+      '${download ? 'Download' : 'Library'} folder set: ${download ? _dl : _lib}',
+    );
     if (!download) unawaited(d.library.scan());
   }
 
@@ -133,7 +152,14 @@ class _StorageGroupState extends State<StorageGroup> {
   Future<void> _browse({required bool download}) async {
     final label = download ? 'Download Folder' : 'Library Folder';
     final String? path;
-    if (Platform.isAndroid || Platform.isIOS) {
+    if (IosFolders.enabled) {
+      try {
+        path = await IosFolders.pick(download: download);
+      } on FolderAccessException catch (error) {
+        if (mounted) notifySettings(error.message);
+        return;
+      }
+    } else if (Platform.isAndroid) {
       final sp = await storagePathsFor(d.dataDir);
       if (!mounted) return;
       path = await showFolderBrowser(
@@ -182,9 +208,12 @@ class _StorageGroupState extends State<StorageGroup> {
       children: [
         SettingsSection(
           header: 'Folders',
-          info:
-              'Downloads land in the download folder. The library folder is '
-              'scanned to index your local audio files, tags and artwork.',
+          info: IosFolders.enabled
+              ? 'Source and paired Companion downloads use this download folder. '
+                    'Soulseek audio stays in its original on-device music folder. '
+                    'The library folder is scanned for local audio.'
+              : 'Downloads land in the download folder. The library folder is '
+                    'scanned to index your local audio files, tags and artwork.',
           children: [
             SettingsAnchor(
               id: 'storage.download_folder',
@@ -893,9 +922,11 @@ class _HapticsGroupState extends State<HapticsGroup> {
               id: 'haptics.enable',
               child: SettingsTile.toggle(
                 title: 'Enable Haptic Feedback',
-                info:
-                    'Vibration for gestures and actions. Android only. '
-                    "The phone's own Touch feedback switch also applies.",
+                info: defaultTargetPlatform == TargetPlatform.iOS
+                    ? 'Haptic feedback for gestures and actions on this '
+                          "iPhone. iOS's own System Haptics switch also applies."
+                    : 'Vibration for gestures and actions. '
+                          "The phone's own Touch feedback switch also applies.",
                 leading: SettingsIcon(
                   Icons.vibration_rounded,
                   color: context.palette.genre,
@@ -956,7 +987,27 @@ class _HapticsGroupState extends State<HapticsGroup> {
 /// settings.py `_PERMISSION_SPECS` and `_build_permissions_group`: each
 /// permission's status, re-read whenever the app comes back to the front.
 class PermissionsGroup extends StatefulWidget {
-  const PermissionsGroup({super.key});
+  const PermissionsGroup({super.key, this.apple});
+
+  /// iOS's statuses (PermissionStatus.swift); tests pass a fake. Null on
+  /// a real iPhone means [ApplePermissions.native].
+  final ApplePermissions? apple;
+
+  /// iOS: what each permission is for, in the order shown.
+  static const appleSpecs = [
+    (
+      'notifications',
+      'Notifications',
+      'Confirmations, problems and job results',
+    ),
+    ('microphone', 'Microphone', 'Required for Jarvis voice commands'),
+    ('camera', 'Camera', 'Scan the pairing code shown on your Mac Companion'),
+    (
+      'localNetwork',
+      'Local Network',
+      'Find and connect to your Mac Companion on Wi-Fi',
+    ),
+  ];
 
   static final specs = [
     (
@@ -988,16 +1039,132 @@ class PermissionsGroup extends StatefulWidget {
 
 class _PermissionsGroupState extends State<PermissionsGroup> {
   Map<Permission, PermissionStatus>? _status;
+  Map<String, String>? _apple;
   AppLifecycleListener? _lifecycle;
+
+  ApplePermissions? get _applePermissions =>
+      widget.apple ?? (Platform.isIOS ? ApplePermissions.native : null);
 
   @override
   void initState() {
     super.initState();
-    if (Platform.isAndroid) {
+    if (_applePermissions != null) {
+      _refreshApple();
+      _lifecycle = AppLifecycleListener(onResume: _refreshApple);
+    } else if (Platform.isAndroid) {
       _refresh();
       _lifecycle = AppLifecycleListener(onResume: _refresh);
     }
   }
+
+  Future<void> _refreshApple() async {
+    try {
+      final out = await _applePermissions!.read();
+      if (mounted && out != null) setState(() => _apple = out);
+      await AppNotifications.instance.check();
+    } catch (e) {
+      debugPrint('query iOS permissions failed: $e');
+    }
+  }
+
+  /// Never asked: ask now. Otherwise only Settings can change it.
+  Future<void> _tapApple(String name) async {
+    final p = _applePermissions!;
+    if (_apple?[name] == 'notDetermined') {
+      final s = await p.request(name);
+      if (mounted && s != null) setState(() => _apple = {...?_apple, name: s});
+      if (name == 'notifications') await AppNotifications.instance.check();
+      return;
+    }
+    await p.openSettings();
+  }
+
+  /// The page's one search anchor, around whichever list is shown.
+  static Widget _access(Widget section) =>
+      SettingsAnchor(id: 'permissions.access', child: section);
+
+  static String _appleLabel(String s) => switch (s) {
+    'granted' => 'Allowed',
+    'denied' => 'Not Allowed',
+    'restricted' => 'Restricted',
+    'provisional' => 'Provisional',
+    _ => 'Not Asked',
+  };
+
+  Widget _messages() => SettingsAnchor(
+    id: 'permissions.messages',
+    child: ListenableBuilder(
+      listenable: AppNotifications.instance,
+      builder: (context, _) {
+        final h = AppNotifications.instance;
+        return SettingsSection(
+          header: 'Messages',
+          info:
+              'Mai An says everything through notifications: what a '
+              'tap did (with Undo), problems, and how downloads and '
+              'other jobs went. Nothing is shown inside the app '
+              'instead, so with these off you miss them.',
+          children: [
+            SettingsTile(
+              title: 'App messages',
+              subtitle: h.blocked
+                  ? '${h.summary}. Tap to turn them on.'
+                  : 'Confirmations, Problems and Task Results are on',
+              onTap: h.blocked ? () => unawaited(h.turnOn()) : null,
+              trailing: _StatusPill(
+                label: h.blocked ? 'Off' : 'On',
+                ok: !h.blocked,
+                pending: false,
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+
+  Widget _buildApple(BuildContext context) => GroupBody(
+    spacing: 26,
+    children: [
+      _access(
+        SettingsSection(
+          header: 'Access',
+          info:
+              'Tap one that was never asked to ask now. Otherwise it opens '
+              'this app in the Settings app, where you can change it.',
+          children: [
+            for (final (name, label, desc) in PermissionsGroup.appleSpecs)
+              SettingsTile(
+                title: label,
+                subtitle: desc,
+                onTap: () => _tapApple(name),
+                trailing: _StatusPill(
+                  label: switch (_apple?[name]) {
+                    null => 'Checking…',
+                    final s => _appleLabel(s),
+                  },
+                  ok: const {'granted', 'provisional'}.contains(_apple?[name]),
+                  pending: _apple?[name] == null,
+                ),
+              ),
+          ],
+        ),
+      ),
+      _messages(),
+      SettingsSection(
+        children: [
+          SettingsTile.action(
+            title: 'Open Settings',
+            leading: SettingsIcon(
+              Icons.open_in_new_rounded,
+              color: context.success,
+            ),
+            onTap: () => _applePermissions!.openSettings(),
+          ),
+        ],
+      ),
+    ],
+  );
 
   @override
   void dispose() {
@@ -1028,6 +1195,7 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
 
   @override
   Widget build(BuildContext context) {
+    if (_applePermissions != null) return _buildApple(context);
     if (!Platform.isAndroid) {
       return const GroupBody(
         children: [
@@ -1047,9 +1215,8 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
     return GroupBody(
       spacing: 26,
       children: [
-        SettingsAnchor(
-          id: 'permissions.access',
-          child: SettingsSection(
+        _access(
+          SettingsSection(
             header: 'Access',
             info:
                 'Tap a permission to open Android’s App Info, then '
@@ -1072,37 +1239,7 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
             ],
           ),
         ),
-        SettingsAnchor(
-          id: 'permissions.messages',
-          child: ListenableBuilder(
-            listenable: AppNotifications.instance,
-            builder: (context, _) {
-              final h = AppNotifications.instance;
-              return SettingsSection(
-                header: 'Messages',
-                info:
-                    'Mai An says everything through notifications: what a '
-                    'tap did (with Undo), problems, and how downloads and '
-                    'other jobs went. Nothing is shown inside the app '
-                    'instead, so with these off you miss them.',
-                children: [
-                  SettingsTile(
-                    title: 'App messages',
-                    subtitle: h.blocked
-                        ? '${h.summary}. Tap to turn them on.'
-                        : 'Confirmations, Problems and Task Results are on',
-                    onTap: h.blocked ? () => unawaited(h.turnOn()) : null,
-                    trailing: _StatusPill(
-                      label: h.blocked ? 'Off' : 'On',
-                      ok: !h.blocked,
-                      pending: false,
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
+        _messages(),
         SettingsSection(
           children: [
             SettingsTile.action(
@@ -1118,6 +1255,25 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
       ],
     );
   }
+}
+
+/// iOS permission statuses and requests (MaianNative on a real iPhone).
+class ApplePermissions {
+  const ApplePermissions({
+    required this.read,
+    required this.request,
+    required this.openSettings,
+  });
+
+  final Future<Map<String, String>?> Function() read;
+  final Future<String?> Function(String name) request;
+  final Future<Object?> Function() openSettings;
+
+  static const native = ApplePermissions(
+    read: MaianNative.permissionStatuses,
+    request: MaianNative.requestPermission,
+    openSettings: openAppSettings,
+  );
 }
 
 class _StatusPill extends StatelessWidget {

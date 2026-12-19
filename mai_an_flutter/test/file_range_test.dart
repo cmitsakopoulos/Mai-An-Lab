@@ -70,7 +70,10 @@ void main() {
 
     final staged = <String, List<int>>{};
     var connected = true;
+    final kept = <(Map<String, Object?>, String, int, int, int)>[];
     final svc = FileRangeService(
+      onKeep: (k, p, start, length, total) =>
+          kept.add((k, p, start, length, total)),
       find: repo.ownFile,
       upload: () => connected
           ? (bytes) async {
@@ -99,6 +102,17 @@ void main() {
     });
     expect((b['length'], b['total']), (3, 10));
     expect(String.fromCharCodes(staged['h1']!), '789');
+    expect(kept, isEmpty, reason: 'a part played as it streams');
+    // A part the computer copies whole for its queue says so.
+    await svc.range({
+      'sha': sha,
+      'start': 4,
+      'length': 2,
+      'keep': {'i': 1, 'n': 3},
+    });
+    expect(kept.single.$1, {'i': 1, 'n': 3});
+    expect(kept.single.$2, song.path);
+    expect((kept.single.$3, kept.single.$4, kept.single.$5), (4, 2, 10));
 
     Future<String?> code(Map<String, Object?> p) async {
       try {

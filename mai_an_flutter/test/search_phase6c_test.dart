@@ -7,15 +7,21 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
+import 'package:flutter/services.dart'
+    show MethodCall, MethodChannel, StandardMethodCodec;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/app_shell.dart';
 import 'package:mai_an_lab/assistant/online_search.dart';
 import 'package:mai_an_lab/assistant/runner.dart' hide Row;
 import 'package:mai_an_lab/assistant/tool_executor.dart';
 import 'package:mai_an_lab/core/config_file.dart';
+import 'package:mai_an_lab/core/finite_job.dart';
 import 'package:mai_an_lab/core/haptics.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/downloads/app_download_host.dart';
+import 'package:mai_an_lab/downloads/catalogue_journal.dart';
 import 'package:mai_an_lab/downloads/companion_download.dart'
     show DownloadProgress;
 import 'package:mai_an_lab/downloads/download_history.dart';
@@ -39,6 +45,10 @@ import 'package:mai_an_lab/sources/source_client.dart';
 import 'package:mai_an_lab/sources/source_config.dart';
 import 'package:mai_an_lab/sources/streamrip_search.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
+import 'package:mai_an_lab/soulseek/soulseek_session.dart';
+
+import 'support/fake_soulseek_platform.dart';
+import 'support/simulated_soulseek_engine.dart';
 
 const _setup = [
   "INSERT INTO artists (id, name) VALUES (1, 'Burial'), (2, 'Boards of Canada')",
@@ -535,6 +545,101 @@ void main() {
     setUp(() => dir = Directory.systemTemp.createTempSync('mai_an_dlhost'));
     tearDown(() => dir.deleteSync(recursive: true));
 
+    test(
+      'native expiry during tagging reaches the Downloads dock; relaunched Retry publishes once',
+      () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const provider = MethodChannel('plugins.flutter.io/path_provider');
+        messenger.setMockMethodCallHandler(provider, (_) async => dir.path);
+        addTearDown(() => messenger.setMockMethodCallHandler(provider, null));
+        var token = '', authorizations = 0;
+        final completions = <bool>[];
+        messenger.setMockMethodCallHandler(FiniteJob.channel, (call) async {
+          if (call.method == 'begin') token = call.arguments['id'] as String;
+          if (call.method == 'end') {
+            completions.add(call.arguments['success'] as bool);
+          }
+          return null;
+        });
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(FiniteJob.channel, null);
+          debugDefaultTargetPlatformOverride = null;
+        });
+        final target = Directory('${dir.path}/Music')..createSync();
+        final old = File('${target.path}/01. Song 1.mp3')
+          ..writeAsStringSync('previous');
+        final lib = LibraryController(
+          () =>
+              LibraryRepository.open('${dir.path}/library.db', writable: true),
+        );
+        final history = DownloadHistoryStore(dir.path);
+        final store = CatalogueJournal(dir.path);
+        addTearDown(store.close);
+        final host = AppDownloadHost(
+          dataDir: dir.path,
+          library: lib,
+          history: history,
+          config: await ConfigController.load(ConfigStore(dir.path)),
+          haptics: Haptics(const HapticsConfig(enabled: false)),
+          onSnack: (_, {icon, color}) {},
+          isAppPrivateOverride: (_) => false,
+          downloadDirOverride: () async => target.path,
+          clientFactory: (s, _) {
+            authorizations++;
+            return _FakeSourceClient(
+              source: s,
+              metadataHandler: (id, _, _, _) async => {
+                'id': id,
+                'title': 'Song $id',
+                'track_number': 1,
+                'album': <String, Object?>{},
+              },
+            );
+          },
+          tagWriter: (path, _, _) async {
+            if (authorizations == 1) {
+              await messenger.handlePlatformMessage(
+                FiniteJob.channel.name,
+                const StandardMethodCodec().encodeMethodCall(
+                  MethodCall('paused', {
+                    'id': token,
+                    'reason': 'Background time ended.',
+                  }),
+                ),
+                null,
+              );
+            }
+          },
+        );
+        final q = DownloadQueue(
+          host,
+          journal: store,
+          retryDelay: (_) => Duration.zero,
+        );
+        final first = q.enqueue({'id': '1', 'source': 'qobuz'});
+        await q.worker;
+        expect(first.status, 'Paused');
+        expect(old.readAsStringSync(), 'previous');
+        expect(await history.load(), isEmpty);
+        store.close();
+        final resumed = DownloadQueue(host, journal: store)..restoreCatalogue();
+        final retry = resumed.retry(resumed.jobs.single.id)!;
+        final second = resumed.enqueue({'id': '2', 'source': 'qobuz'});
+        await resumed.worker;
+        expect(retry.state, JobState.done);
+        expect(second.state, JobState.done);
+        // B4: the legacy history.json stays unwritten.
+        expect(await history.load(), isEmpty);
+        expect(store.interrupted, isEmpty);
+        expect(completions, [false, true]);
+        expect(authorizations, 3);
+        lib.dispose();
+      },
+    );
+
     test('downloads from Qobuz, tags file, and writes history.json', () async {
       final dlDir = Directory.systemTemp.createTempSync('mai_an_dl_out');
       addTearDown(() => dlDir.deleteSync(recursive: true));
@@ -625,6 +730,71 @@ void main() {
     });
 
     tearDown(() => dir.deleteSync(recursive: true));
+
+    test(
+      'one submission returns the library, active catalog and connected iPhone peer',
+      () async {
+        final repo = await LibraryRepository.open(dbPath, writable: true);
+        addTearDown(repo.close);
+        final cfg = await ConfigController.load(ConfigStore(dir.path));
+        await cfg.update({
+          'qobuz': {'email_or_userid': 'uid', 'password_or_token': 'tok'},
+        });
+        final queries = <String>{};
+        final catalog = _FakeSourceClient(
+          source: 'qobuz',
+          searchHandler: (type, query) async {
+            queries.add(query);
+            return type == 'track'
+                ? [
+                    {
+                      'tracks': {
+                        'items': [_qobuzTrack('q1', 'Archangel', 'Burial')],
+                      },
+                    },
+                  ]
+                : [];
+          },
+        );
+        final remote = StreamripSearcher(
+          readConfig: () async => cfg.config.sources,
+          clientFactory: (_, _) => catalog,
+        );
+        addTearDown(remote.closeAll);
+        final session = SoulseekSession(
+          platform: FakePlatform(),
+          config: () => cfg.config.sources.soulseek,
+          engineFor: (_) => null,
+          initialIPhoneMode: IPhoneSoulseekMode.companion,
+          iphoneCompanion: IPhoneCompanionRoute(
+            open: () async {},
+            close: () async {},
+          ),
+        );
+        addTearDown(session.dispose);
+        await session.startCompanion(
+          SimulatedSoulseekEngine(speed: .01),
+          publicNetwork: true,
+        );
+        final ctrl = SearchTabController(
+          repository: () => repo,
+          config: cfg,
+          searcher: remote,
+          soulseek: session,
+        );
+        addTearDown(ctrl.dispose);
+        await ctrl.editQuery('Bur');
+        expect(ctrl.localMatches.tracks, isNotEmpty);
+        expect(queries, isEmpty);
+        await ctrl.search('Burial');
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        expect(queries, {'Burial'});
+        expect(ctrl.tracks.single['source'], 'qobuz');
+        expect(ctrl.localMatches.tracks, isNotEmpty);
+        expect(ctrl.iphoneMatches, isNotEmpty);
+        expect(ctrl.iphoneMatches.first['source'], 'soulseek');
+      },
+    );
 
     testWidgets(
       'full Search UI: creds banner, unified hero/shelves, source cache, pagination, expansion, multi-select, preview & cancel',

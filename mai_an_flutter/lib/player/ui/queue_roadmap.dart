@@ -11,6 +11,7 @@ import '../../library/network_layout.dart';
 import '../../ui/tokens.dart';
 import '../player_controller.dart';
 import '../queue_entry.dart';
+import 'player_transport.dart';
 
 /// Live Queue Roadmap: plots Now Playing at the center, the real upcoming queue
 /// as a numbered path, immediate neighbours as individual nodes, and — as the
@@ -101,6 +102,7 @@ class _QueueRoadmapState extends State<QueueRoadmap>
       if (_resetAnim case final a?) _transform.value = a.value;
     });
     widget.player.addListener(_onPlayerChanged);
+    widget.player.computer?.addListener(_onPlayerChanged);
     _syncPulse();
     unawaited(_loadData());
   }
@@ -108,6 +110,7 @@ class _QueueRoadmapState extends State<QueueRoadmap>
   @override
   void dispose() {
     widget.player.removeListener(_onPlayerChanged);
+    widget.player.computer?.removeListener(_onPlayerChanged);
     _resetAnimCtrl.dispose();
     _pulseCtrl.dispose();
     _transform.dispose();
@@ -118,12 +121,12 @@ class _QueueRoadmapState extends State<QueueRoadmap>
   /// and a repeating controller would keep the GPU awake for as long as the
   /// sheet is open.
   void _pulse() {
-    if (!widget.player.playing) return;
+    if (!PlayerTransport(widget.player).playing) return;
     unawaited(_pulseCtrl.repeat(reverse: true, count: _pulseBeats * 2));
   }
 
   void _syncPulse() {
-    final playing = widget.player.playing;
+    final playing = PlayerTransport(widget.player).playing;
     if (playing && !_wasPlaying) {
       _pulse();
     } else if (!playing && _wasPlaying) {
@@ -137,7 +140,7 @@ class _QueueRoadmapState extends State<QueueRoadmap>
   void _onPlayerChanged() {
     if (!mounted) return;
     _syncPulse();
-    final cur = widget.player.currentPath;
+    final cur = PlayerTransport(widget.player).path ?? '';
     if (cur != _loadedForPath) {
       _pulse();
       _selectedPath = null;
@@ -183,7 +186,7 @@ class _QueueRoadmapState extends State<QueueRoadmap>
       )) {
         return;
       }
-      final cur = widget.player.currentPath;
+      final cur = PlayerTransport(widget.player).path ?? '';
       _sortByDistance(cur);
       if (!await _stage(token, 'Finding nearby tracks…', 0.8)) return;
       await _loadNeighbors(cur, token: token);
@@ -348,7 +351,7 @@ class _QueueRoadmapState extends State<QueueRoadmap>
 
   void _playQueuedNow(QueueEntry entry) {
     final idx = widget.player.queue.indexOfRow(entry);
-    if (idx != null) widget.player.playTrackAt(idx);
+    if (idx != null) widget.player.selectQueueRow(idx);
     setState(() {
       _selectedPath = null;
       _selectedCluster = null;
@@ -409,7 +412,7 @@ class _QueueRoadmapState extends State<QueueRoadmap>
       );
     }
 
-    final currentPath = widget.player.currentPath;
+    final currentPath = PlayerTransport(widget.player).path ?? '';
     if (currentPath.isEmpty || !_pcaByPath.containsKey(currentPath)) {
       return const _RoadmapStatusCard(
         icon: Icons.hub_rounded,
@@ -419,13 +422,9 @@ class _QueueRoadmapState extends State<QueueRoadmap>
       );
     }
 
-    final upcomingEntries = widget.player.queue.isEmpty
-        ? const <(int, QueueEntry)>[]
-        : widget.player.queue
-              .upcoming(widget.player.shuffleIndices)
-              .skip(1)
-              .take(_maxQueueSteps)
-              .toList();
+    final upcomingEntries = PlayerTransport(
+      widget.player,
+    ).upcoming.skip(1).take(_maxQueueSteps).toList();
 
     return Column(
       children: [

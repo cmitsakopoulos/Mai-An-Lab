@@ -9,6 +9,7 @@ import '../playback_backend.dart';
 import '../player_controller.dart';
 import '../queue_entry.dart';
 import 'queue_roadmap.dart';
+import 'player_transport.dart';
 
 enum _QueueViewMode { list, roadmap }
 
@@ -50,18 +51,17 @@ class _QueueSheetState extends State<QueueSheet> {
     return SizedBox(
       height: MediaQuery.sizeOf(context).height,
       child: ListenableBuilder(
-        listenable: Listenable.merge([player, ?player.autoplay]),
+        listenable: Listenable.merge([
+          player,
+          ?player.computer,
+          ?player.autoplay,
+        ]),
         builder: (context, _) {
           final q = player.queue;
-          final remaining = q.isEmpty ? 0 : q.length - q.currentIndex - 1;
-          // After a stop the queue is kept (from row 0), and Flet still
-          // lists it.
-          final rows = q.isEmpty
-              ? const <(int, QueueEntry)>[]
-              : q
-                    .upcoming(player.shuffleIndices)
-                    .take(QueueSheet.visibleRows)
-                    .toList();
+          final transport = PlayerTransport(player);
+          final current = transport.currentIndex;
+          final remaining = q.isEmpty ? 0 : q.length - (current ?? -1) - 1;
+          final rows = transport.upcoming.take(QueueSheet.visibleRows).toList();
           final notice = _notice(player);
           // Auto-play, Apple Music style: above the first recommendation, or
           // at the end while the next block is on its way.
@@ -264,7 +264,7 @@ class _QueueSheetState extends State<QueueSheet> {
                               row: row,
                               position: pos,
                               dragIndex: c,
-                              active: i == q.currentIndex,
+                              active: i == current,
                             );
                           },
                         ),
@@ -342,7 +342,7 @@ class _QueueRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
-    final curArtist = player.nowPlaying?.artist ?? '';
+    final curArtist = PlayerTransport(player).artist ?? '';
     final sameArtist =
         !active && curArtist.isNotEmpty && row.artist == curArtist;
     final sameArtistAccent = CategoryPalette.of(context).track;
@@ -385,35 +385,43 @@ class _QueueRow extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      row.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: active ? accent : Tokens.text,
-                        fontSize: 13,
-                        fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                child: InkWell(
+                  onTap: () {
+                    final index = player.queue.indexOfRow(row);
+                    if (index != null) player.selectQueueRow(index);
+                  },
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        row.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: active ? accent : Tokens.text,
+                          fontSize: 13,
+                          fontWeight: active
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      showArtist ? row.artist : '',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: active
-                            ? accent
-                            : sameArtist
-                            ? sameArtistAccent
-                            : Tokens.dim,
-                        fontSize: 11,
+                      const SizedBox(height: 2),
+                      Text(
+                        showArtist ? row.artist : '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: active
+                              ? accent
+                              : sameArtist
+                              ? sameArtistAccent
+                              : Tokens.dim,
+                          fontSize: 11,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               if (!active && !player.shuffle)

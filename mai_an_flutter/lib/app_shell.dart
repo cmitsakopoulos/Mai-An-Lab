@@ -139,6 +139,13 @@ class AppShellState extends State<AppShell> {
     // main.py "library": library.py's "n tracks not analysed yet" card opens
     // the Library; its Analyse button ("library:analyse") also starts the
     // on-phone analysis.
+    // iOS notifications tap through to 'home' (MaianNotifications.defaultTarget).
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      widget.router?.register(
+        'home',
+        (_) => switchTab(_effectiveTab(widget.startTab)),
+      );
+    }
     widget.router?.register('library', (action) {
       switchTab(AppTab.library);
       if (action == 'analyse') widget.library.analyseLibrary().ignore();
@@ -601,6 +608,7 @@ class AppShellState extends State<AppShell> {
     _friendLinks?.dispose();
     _dockHeight.dispose();
     widget.router?.unregister('library');
+    widget.router?.unregister('home');
     widget.router?.unregister('soulseek');
     if (widget.settings?.sync?.friends case final f?) {
       widget.router

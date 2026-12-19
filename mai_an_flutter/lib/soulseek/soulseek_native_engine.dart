@@ -75,6 +75,13 @@ class NativeSoulseekEngine implements SoulseekEngine {
   @override
   Stream<EngineEvent> get events => _events.stream;
 
+  /// Attach the shared v2 event decoder before opening a transport.
+  @protected
+  void attachWire() {
+    _sub ??= wire.events.listen(_onEvent);
+    _inSession = true;
+  }
+
   @override
   Future<void> connect({
     required String username,
@@ -83,8 +90,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
     required String networkId,
     EngineSetup setup = const EngineSetup(),
   }) async {
-    _sub ??= wire.events.listen(_onEvent);
-    _inSession = true;
+    attachWire();
     final info = await wire.call('soulseekEngineBind');
     final v = info is Map ? info['apiVersion'] : null;
     if (v != apiVersion) {
@@ -192,6 +198,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
             'id': id,
             'username': username,
             'filename': file.filename,
+            if (file.latin1Filename) 'latin1Filename': true,
             'size': file.size,
           })
           .then<void>(
@@ -215,16 +222,33 @@ class NativeSoulseekEngine implements SoulseekEngine {
     String method, [
     Map<String, Object?> args = const {},
   ]) async {
-    final json = jsonEncode(args);
-    if (utf8.encode(json).length > maxCallArgsBytes) {
-      throw SoulseekEngineException(
-        'Too much to send to the Soulseek engine at once.',
-      );
+    final Object? reply;
+    if (method == 'stageDirectDownloads') {
+      // The private iPhone queue uses in-process FFI. A confirmed folder can
+      // be larger than the Android binder payload limit.
+      reply = await wire.call('soulseekEngineStageDownloads', args);
+    } else if (method == 'queueAdd') {
+      reply = await wire.call('soulseekEngineQueueAdd', args);
+    } else if (method == 'verifyRoute') {
+      reply = await wire.call('soulseekEngineVerifyRoute', args);
+    } else if (method == 'inspectQueue') {
+      reply = await wire.call('soulseekEngineInspectQueue', args);
+    } else if (method == 'queueExecution') {
+      reply = {
+        'granted': await wire.call('soulseekEngineQueueExecution', args),
+      };
+    } else {
+      final json = jsonEncode(args);
+      if (utf8.encode(json).length > maxCallArgsBytes) {
+        throw SoulseekEngineException(
+          'Too much to send to the Soulseek engine at once.',
+        );
+      }
+      reply = await wire.call('soulseekEngineCall', {
+        'method': method,
+        'args': json,
+      });
     }
-    final reply = await wire.call('soulseekEngineCall', {
-      'method': method,
-      'args': json,
-    });
     final m = _object(reply);
     if (m == null) {
       throw SoulseekEngineException(
@@ -259,7 +283,9 @@ class NativeSoulseekEngine implements SoulseekEngine {
         final u = c == null ? null : parseTransfer(e['json']);
         if (u == null) return;
         c!.add(u);
-        if (u.state.isFinished) _finish(_downloads, id);
+        if (u.state.isFinished || u.state == TransferState.paused) {
+          _finish(_downloads, id);
+        }
       case 'ended':
         if (!_inSession) return;
         _inSession = false;

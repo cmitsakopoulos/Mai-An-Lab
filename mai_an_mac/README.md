@@ -65,7 +65,9 @@ PIN once. After that the phone finds the Mac by itself, in this order:
 
 - **Wi-Fi.** The Mac broadcasts a beacon every 2 s on UDP 54545. On a phone
   hotspot it sends the beacon straight to the phone, because Android may drop
-  broadcasts.
+  broadcasts. It also advertises itself over Bonjour as `_maian._tcp`
+  (`dns-sd` on a Mac, Avahi on Linux when installed), which is how an iPhone
+  finds it: iOS doesn't deliver broadcasts to apps.
 - **USB cable.** For networks that keep devices apart, such as public or
   managed Wi-Fi. The companion puts the phone into **Android Open Accessory**
   mode, the protocol wired Android Auto uses, so **USB debugging isn't
@@ -189,7 +191,7 @@ also uses `ip` from iproute2 to read the host’s route tables.
 | `cli/maian.dart` | The commands and options. |
 | `src/server.dart` | The phone-facing HTTP server (port 8945) and the Companion protocol. |
 | `src/ui_server.dart`, `src/ui_page.dart`, `src/ui_style.dart`, `src/ui_script.dart` | The page (port 8946). |
-| `src/beacon.dart`, `src/net.dart` | Discovery. |
+| `src/beacon.dart`, `src/bonjour.dart`, `src/net.dart` | Discovery. |
 | `src/usb_host.dart`, `src/usb_link.dart`, `src/aoa_mux.dart` | The USB cable link. It does the AOA handshake and bulk pipe on libusb, and carries the phone's TCP connections to this server on 127.0.0.1. The phone's half is `mai_an_flutter/android/…/UsbLink.kt`. |
 | `src/live_link.dart` | Now playing and remote control. |
 | `src/library_link.dart`, `src/transfers.dart` | The phone's library and playlists, and file transfers. |

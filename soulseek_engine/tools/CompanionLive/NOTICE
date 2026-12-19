@@ -1,0 +1,7 @@
+Mai An for Mac uses Soulseek.NET 10.0.2 by JP Dillingham.
+This is a modified version of Soulseek.NET.  It is not maintained by,
+endorsed by, or affiliated with the Soulseek.NET project or its author(s).
+
+The Mac build reports protocol listen port zero when its listener is disabled.
+The upstream source revision and corresponding patch are in build.sh and protocol/passive.patch.
+See LICENSE for the GNU GPL version 3 and its additional terms.

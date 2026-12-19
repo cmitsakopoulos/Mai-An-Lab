@@ -19,6 +19,14 @@ const kAutoImportName = 'mai_an_lab_state_import.zip';
 /// Where main.py looks for the boot import, in order.
 const kAutoImportDirs = ['/sdcard/Download', '/storage/emulated/0/Download'];
 
+/// Where the boot import is looked for: Android's Downloads, or on iPhone
+/// the app's Documents ([documentsDir]), which Files shows as On My iPhone
+/// → Mai An. As on Android, only a bundle renamed to [kAutoImportName]
+/// replaces the library: the automatic snapshot ([kSnapshotName]) and
+/// dated exports never do.
+List<String> bootImportDirs({String? documentsDir}) =>
+    documentsDir == null ? kAutoImportDirs : [documentsDir];
+
 /// The app's state bundles (state_export.py's callers): Settings →
 /// Advanced's export and import, the boot snapshot and import, and the
 /// Companion hub's backup upload. File work runs on a background isolate.

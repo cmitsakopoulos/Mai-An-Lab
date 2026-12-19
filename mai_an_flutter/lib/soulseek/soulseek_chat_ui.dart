@@ -8,6 +8,7 @@ import '../ui/frost.dart';
 import '../ui/page_header.dart';
 import '../ui/tokens.dart';
 import 'soulseek_chat.dart';
+import 'iphone_soulseek_transfer.dart';
 import 'soulseek_engine.dart';
 import 'soulseek_models.dart';
 import 'soulseek_session.dart';
@@ -51,7 +52,7 @@ class SoulseekChatSection extends StatelessWidget {
                     label: 'Messages',
                     badge: unread,
                     onTap: () =>
-                        _push(context, SoulseekMessagesPage(session: session)),
+                        _push(context, session, SoulseekMessagesPage(session: session)),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -61,7 +62,7 @@ class SoulseekChatSection extends StatelessWidget {
                     label: 'Rooms',
                     badge: chat.roomUnread,
                     onTap: () =>
-                        _push(context, SoulseekRoomsPage(session: session)),
+                        _push(context, session, SoulseekRoomsPage(session: session)),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -71,7 +72,7 @@ class SoulseekChatSection extends StatelessWidget {
                     label: 'Wishlist',
                     badge: chat.newHitCount,
                     onTap: () =>
-                        _push(context, SoulseekWishlistPage(session: session)),
+                        _push(context, session, SoulseekWishlistPage(session: session)),
                   ),
                 ),
                 if (onOpenDownloads != null) ...[
@@ -90,6 +91,33 @@ class SoulseekChatSection extends StatelessWidget {
                 ],
               ],
             ),
+            if (session.isIPhone && session.communityAvailable)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                leading: Icon(Icons.folder_open, color: context.tones.dim),
+                title: Text(
+                  'Browse a user',
+                  style: TextStyle(color: context.tones.text, fontSize: 14),
+                ),
+                subtitle: Text(
+                  'Find shared files by Soulseek username',
+                  style: TextStyle(color: context.tones.dim, fontSize: 12),
+                ),
+                onTap: () async {
+                  final route = session.connectedRoute;
+                  final name = await _askName(
+                    context,
+                    'Browse a user',
+                    'Soulseek username',
+                  );
+                  if (name != null &&
+                      context.mounted &&
+                      session.connectedRoute == route) {
+                    await showSoulseekUserSheet(context, session, name);
+                  }
+                },
+              ),
             if (session.isConnected && chat.privilegeDays != null)
               _PrivilegesRow(days: chat.privilegeDays!),
           ],
@@ -98,6 +126,41 @@ class SoulseekChatSection extends StatelessWidget {
     );
   }
 }
+
+Widget _communityView(SoulseekSession session, Widget page) {
+  if (!session.isIPhone) return page;
+  final owner = session.chat;
+  return ListenableBuilder(
+    listenable: session.listenable,
+    builder: (_, _) {
+      if (identical(owner, session.chat) && session.communityAvailable) {
+        return page;
+      }
+      return Material(
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const BackButton(),
+              const Text('This Soulseek session ended. Go back to continue.'),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+Route<void> _communityRoute(SoulseekSession session, Widget page) {
+  final guarded = _communityView(session, page);
+  return MaterialPageRoute<void>(builder: (_) => guarded);
+}
+
+Future<void> _push(
+  BuildContext context,
+  SoulseekSession session,
+  Widget page,
+) => Navigator.of(context).push(_communityRoute(session, page));
 
 class _SheetIconTile extends StatelessWidget {
   const _SheetIconTile({
@@ -155,8 +218,6 @@ class _SheetIconTile extends StatelessWidget {
   }
 }
 
-Future<void> _push(BuildContext context, Widget page) =>
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 
 class _Badge extends StatelessWidget {
   const _Badge(this.count);
@@ -438,6 +499,7 @@ class SoulseekMessagesPage extends StatelessWidget {
                   ),
                   onTap: () => _push(
                     context,
+                    session,
                     SoulseekThreadPage(session: session, username: c.username),
                   ),
                   onLongPress: () => unawaited(_delete(context, c.username)),
@@ -452,10 +514,15 @@ class SoulseekMessagesPage extends StatelessWidget {
   Future<void> _newMessage(BuildContext context) async {
     final user = await _askName(context, 'New message', 'Soulseek username');
     if (user == null || !context.mounted) return;
-    await _push(context, SoulseekThreadPage(session: session, username: user));
+    await _push(
+      context,
+      session,
+      SoulseekThreadPage(session: session, username: user),
+    );
   }
 
   Future<void> _delete(BuildContext context, String user) async {
+    final store = session.chat.store;
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
@@ -473,7 +540,9 @@ class SoulseekMessagesPage extends StatelessWidget {
         ],
       ),
     );
-    if (ok == true) await session.chat.store.deleteConversation(user);
+    if (ok == true && identical(store, session.chat.store)) {
+      await store.deleteConversation(user);
+    }
   }
 }
 
@@ -678,7 +747,11 @@ class _RoomsPageState extends State<SoulseekRoomsPage> {
     try {
       if (_chat.joinedRoom != room) await _chat.joinRoom(room);
       if (mounted) {
-        await _push(context, SoulseekRoomPage(session: widget.session));
+        await _push(
+          context,
+          widget.session,
+          SoulseekRoomPage(session: widget.session),
+        );
       }
     } catch (e) {
       if (mounted) _snack(context, e);
@@ -1005,6 +1078,7 @@ class _WishlistPageState extends State<SoulseekWishlistPage> {
                     unawaited(
                       _push(
                         context,
+                        widget.session,
                         SoulseekFilesPage(
                           session: widget.session,
                           title: t,
@@ -1071,6 +1145,7 @@ class _FilesPageState extends State<SoulseekFilesPage> {
   @override
   void initState() {
     super.initState();
+    _sourceRoute = widget.session.connectedRoute;
     widget.responses.forEach(_add);
     if (widget.stream case final s?) {
       _loading = true;
@@ -1102,11 +1177,21 @@ class _FilesPageState extends State<SoulseekFilesPage> {
     }
   }
 
+  late final Object? _sourceRoute;
   Future<void> _download(String user, List<SoulseekFile> files) async {
+    final s = widget.session;
+    if (s.isIPhone &&
+        (_sourceRoute == null ||
+            s.connectedRoute != _sourceRoute ||
+            !await confirmSoulseekDownload(context, s, files, user) ||
+            !mounted)) {
+      return;
+    }
     var queued = 0;
     try {
       for (final f in files) {
-        if (await widget.session.download(user, f)) queued++;
+        if (s.isIPhone && s.connectedRoute != _sourceRoute) return;
+        if (await s.download(user, f)) queued++;
       }
     } catch (e) {
       if (mounted) _snack(context, e);
@@ -1226,12 +1311,18 @@ Future<void> showSoulseekUserSheet(
   BuildContext context,
   SoulseekSession session,
   String username,
-) => showFrostedSheet<void>(
-  context: context,
-  isScrollControlled: true,
-  showDragHandle: true,
-  builder: (_) => _UserSheet(session: session, username: username),
-);
+) {
+  final guarded = _communityView(
+    session,
+    _UserSheet(session: session, username: username),
+  );
+  return showFrostedSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (_) => guarded,
+  );
+}
 
 class _UserSheet extends StatefulWidget {
   const _UserSheet({required this.session, required this.username});
@@ -1386,8 +1477,9 @@ class _UserSheetState extends State<_UserSheet> {
                     final nav = Navigator.of(context)..pop();
                     unawaited(
                       nav.push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => SoulseekThreadPage(
+                        _communityRoute(
+                          s,
+                          SoulseekThreadPage(
                             session: s,
                             username: widget.username,
                           ),
@@ -1407,8 +1499,9 @@ class _UserSheetState extends State<_UserSheet> {
                           final nav = Navigator.of(context)..pop();
                           unawaited(
                             nav.push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => SoulseekFilesPage(
+                              _communityRoute(
+                                s,
+                                SoulseekFilesPage(
                                   session: s,
                                   title: widget.username,
                                   stream: s.chat.browse(widget.username),

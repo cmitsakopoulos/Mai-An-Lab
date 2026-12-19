@@ -24,6 +24,8 @@ import 'package:mai_an_core/catalogue.dart'
         streamKey;
 
 import '../downloads/file_names.dart' show cleanFilename;
+import '../scan/ios_folders.dart';
+import '../scan/library_folder.dart' show iosGrantForOperation;
 
 /// The Stream setting (5.0 D2.5): whether a song this phone hasn't got
 /// plays from the device that has it.
@@ -152,18 +154,23 @@ class SongStreamer extends ChangeNotifier {
     final out = <String>{};
     if (dirOf == null || joinIt == null) return out;
     String? root;
+    String? grant;
     for (final uid in uids) {
       try {
         final hit = await cachedCopy(cache, await copies(uid));
         if (hit == null) continue;
-        root ??= await dirOf();
+        if (root == null) {
+          root = await dirOf();
+          grant = await iosGrantForOperation(root);
+        }
         final f = await folders?.call(uid);
         final dir = f == null || f.artist.isEmpty || f.album.isEmpty
             ? root
             : '$root/${cleanFilename(f.artist)}/${cleanFilename(f.album)}';
-        await Directory(dir).create(recursive: true);
         final key = streamKey(hit.copy);
         final sha = (await cache.find(key))?.sha;
+        final folderId = grant;
+        if (folderId == null) await Directory(dir).create(recursive: true);
         final dest = freeNameFor(dir, hit.copy);
         final plan = planTransferConversion(
           source: AudioQuality(
@@ -177,16 +184,32 @@ class SongStreamer extends ChangeNotifier {
           senderHasFfmpeg: false,
           receiverIsPhone: convertKept != null,
         );
-        if (plan.convertOnReceiver && convertKept != null) {
+        if (plan.convertOnReceiver && folderId != null) {
+          onKeepNote?.call(
+            'Keeping original audio in the selected Files folder.',
+          );
+        } else if (plan.convertOnReceiver && convertKept != null) {
           await convertKept!(hit.file, uid, dest, plan.target);
           out.add(uid);
           continue;
         }
         if (plan.reason != null) onKeepNote?.call(plan.reason!);
-        final moved = await cache.take(key, dest);
+        final moved = await cache.take(
+          key,
+          dest,
+          publish: folderId == null
+              ? null
+              : (source) async => File(
+                  await IosFolders.publish(
+                    folderId,
+                    source.path,
+                    dest.substring(root!.length + 1).split('/'),
+                  ),
+                ),
+        );
         if (moved == null) continue;
-        await joinIt(dest, uid, hit.copy, await moved.length(), sha);
-        await scan?.call(dest);
+        await joinIt(moved.path, uid, hit.copy, await moved.length(), sha);
+        await scan?.call(moved.path);
         out.add(uid);
       } catch (e) {
         debugPrint('Keep from the cache: $e');

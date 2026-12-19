@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../soulseek/soulseek_ui.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/app_switch.dart';
 import '../ui/frost.dart';
@@ -45,6 +46,14 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
     );
     if (!mounted) return;
     setState(() => _open = false);
+    final session = ctrl.soulseek;
+    if (mounted &&
+        picked == 'soulseek' &&
+        session != null &&
+        session.isIPhone) {
+      await showSoulseekSheet(context, session);
+      if (!mounted || session.iphoneMode == null) return;
+    }
     if (picked != null) await ctrl.setSource(picked);
   }
 

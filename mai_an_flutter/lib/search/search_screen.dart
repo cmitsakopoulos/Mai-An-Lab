@@ -29,8 +29,10 @@ import 'search_result_menu.dart';
 import 'search_history.dart';
 import 'search_toolbar.dart';
 import '../soulseek/soulseek_chat_ui.dart';
-import '../soulseek/soulseek_session.dart';
+import '../soulseek/iphone_soulseek_transfer.dart';
+import '../soulseek/iphone_file_destination.dart';
 import '../soulseek/soulseek_models.dart';
+import '../soulseek/soulseek_session.dart';
 
 /// Search the library and connected sources, preview and get results.
 class SearchScreen extends StatefulWidget {
@@ -182,9 +184,14 @@ class _SearchScreenState extends State<SearchScreen> {
     }
   }
 
+  String? _lastControllerQuery;
   void _syncQueryText() {
     final active = _ctrl.activeQuery;
-    if (active.isNotEmpty && _queryController.text != active) {
+    if (_lastControllerQuery == active) return;
+    _lastControllerQuery = active;
+    if (!_ctrl.editingQuery &&
+        active.isNotEmpty &&
+        _queryController.text != active) {
       _queryController.text = active;
       _queryController.selection = TextSelection.collapsed(
         offset: active.length,
@@ -257,6 +264,12 @@ class _SearchScreenState extends State<SearchScreen> {
     if (records.isEmpty) return;
     final peer = records.first['source'] == 'soulseek';
     final queue = widget.downloads;
+    if (peer &&
+        _ctrl.soulseek?.isIPhone == true &&
+        _ctrl.soulseekThrough == null) {
+      unawaited(_downloadSoulseek(records, selection: selection));
+      return;
+    }
     if (queue == null) {
       if (peer) {
         unawaited(_ctrl.downloadSoulseek(records));
@@ -280,6 +293,81 @@ class _SearchScreenState extends State<SearchScreen> {
         onDone: selection ? _ctrl.exitSelection : null,
       ),
     );
+  }
+
+  Future<void> _downloadSoulseek(
+    List<Map<String, Object?>> records, {
+    bool selection = false,
+  }) async {
+    final session = _ctrl.soulseek;
+    if (session?.isIPhone == true) {
+      final route = session!.connectedRoute;
+      final query = _ctrl.activeQuery;
+      if (route == null) return;
+      final tracks = [
+        for (final r in records)
+          if (r['media_type'] == 'album')
+            ..._ctrl.soulseekFolderFiles(r)
+          else
+            r,
+      ];
+      bool current(Map<String, Object?> item) => _ctrl.iphoneMatches.any(
+        (row) =>
+            row['username'] == item['username'] &&
+            identical(row['slsk_file'], item['slsk_file']),
+      );
+      if (tracks.isEmpty || tracks.any((r) => !current(r))) {
+        return;
+      }
+      final files = tracks.map((r) => r['slsk_file'] as SoulseekFile).toList();
+      final peers = tracks.map((r) => r['username']).toSet();
+      final permitted = await confirmSoulseekDownload(
+        context,
+        session,
+        files,
+        peers.length == 1 ? '${peers.first}' : '${peers.length} peers',
+      );
+      if (!permitted ||
+          !mounted ||
+          session.connectedRoute != route ||
+          _ctrl.activeQuery != query ||
+          !tracks.every(current)) {
+        return;
+      }
+      // Folder results can expand while the permission dialog is visible.
+      // Queue exactly the rows shown in that confirmation.
+      Future<void> submit([String? tier]) async {
+        if (!mounted ||
+            session.connectedRoute != route ||
+            _ctrl.activeQuery != query ||
+            !tracks.every(current)) {
+          return;
+        }
+        await _ctrl.downloadSoulseek(
+          tracks,
+          tier: tier,
+          confirmedFolder: records.any((r) => r['media_type'] == 'album'),
+        );
+        if (selection && mounted) _ctrl.exitSelection();
+      }
+
+      final queue = widget.downloads;
+      if (queue == null || !files.any(indexesSoulseekFile)) {
+        await submit();
+      } else {
+        await showQualitySelectorBatch(
+          context,
+          records: tracks,
+          queue: queue,
+          defaultQuality: _ctrl.sourceConfig.defaultQuality,
+          onSnack: _snack,
+          delegatedFiles: _ctrl.delegatedSoulseekFiles(tracks),
+          submit: submit,
+        );
+      }
+      return;
+    }
+    await _ctrl.downloadSoulseek(records);
   }
 
   /// The Soulseek search, saved: the engine runs it while online (M4).
@@ -346,6 +434,9 @@ class _SearchScreenState extends State<SearchScreen> {
                     textInputAction: TextInputAction.search,
                     grouped: true,
                     margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
+                    onChanged: ctrl.soulseek?.isIPhone == true
+                        ? ctrl.editQuery
+                        : null,
                     onSubmitted: _submitSearch,
                     onClear: _clearSearch,
                   ),
@@ -590,6 +681,10 @@ class _SearchScreenState extends State<SearchScreen> {
       SearchViewMode.artists => ctrl.localMatches.artists.isNotEmpty,
     };
 
+    final session = ctrl.soulseek;
+    final iphone = session?.isIPhone == true;
+    final showSoulseek =
+        iphone && !ctrl.editingQuery && session!.connectedRoute != null;
     // Pending remote search: spacer for overlay card, local hits if ready,
     // then skeleton rows.
     if (ctrl.remotePending) {
@@ -620,7 +715,9 @@ class _SearchScreenState extends State<SearchScreen> {
 
     // Remote failed and there are no local matches at all: the problem
     // fills the list (one empty-state component for every cause, M3).
-    if (ctrl.remoteError != null && !ctrl.localMatches.isNotEmpty) {
+    if (!showSoulseek &&
+        ctrl.remoteError != null &&
+        !ctrl.localMatches.isNotEmpty) {
       return ListView(
         controller: _resultsScroll,
         padding: EdgeInsets.fromLTRB(
@@ -720,7 +817,9 @@ class _SearchScreenState extends State<SearchScreen> {
         transfer.id: transfer,
     };
     final job = widget.downloads?.currentJob;
-    if (rows.isEmpty) _appendEmpty(ctrl, children, hasLocal: hasLocalForMode);
+    if (!ctrl.editingQuery && rows.isEmpty) {
+      _appendEmpty(ctrl, children, hasLocal: hasLocalForMode);
+    }
 
     final hPad = Tokens.pagePad(context);
     final noMotion = MediaQuery.disableAnimationsOf(context);
@@ -1018,7 +1117,10 @@ class _SearchScreenState extends State<SearchScreen> {
         ctrl.ownsTrack(item)) {
       item = {...item, 'is_in_library': true};
     }
-    final previewable = mType == 'track' && item['previewable'] != false;
+    final previewable =
+        item['source'] != 'soulseek' &&
+        mType == 'track' &&
+        item['previewable'] != false;
     if (mType == 'get_album') {
       final album = item['album_result']! as Map<String, Object?>;
       return Padding(
@@ -1068,7 +1170,10 @@ class _SearchScreenState extends State<SearchScreen> {
       playing: mType == 'track' && ctrl.isRowPlaying(item),
       previewState: ctrl.previewStateFor(item),
       downloadProgress: progress,
-      online: !soulseek || ctrl.soulseek?.isConnected != false,
+      online:
+          !soulseek ||
+          ctrl.soulseek?.isConnected != false ||
+          ctrl.soulseekThrough != null,
       onRetry: failed && _hasAlternates(item)
           ? () => unawaited(_chooseSource(ctrl, item, retry: true))
           : null,
@@ -1080,8 +1185,11 @@ class _SearchScreenState extends State<SearchScreen> {
         } else if (mType == 'artist' || mType == 'album') {
           unawaited(ctrl.toggleNode(item));
         } else {
-          // Nothing to play (a Soulseek file): show what it is.
-          _openResultMenu(ctrl, index, item);
+          if (ctrl.soulseek?.isIPhone == true && item['source'] == 'soulseek') {
+            _downloadOne(item);
+          } else {
+            _openResultMenu(ctrl, index, item);
+          }
         }
       },
       onLongPress: () => ctrl.selectionMode
@@ -1095,8 +1203,10 @@ class _SearchScreenState extends State<SearchScreen> {
   String _getLabel(Map<String, Object?> item) {
     final household = widget.downloads?.household;
     final destination =
-        household?.name(household.targetFor('${item['source']}')) ??
-        'This phone';
+        item['source'] == 'soulseek' && _ctrl.soulseekThrough != null
+        ? _ctrl.soulseekThrough!
+        : household?.name(household.targetFor('${item['source']}')) ??
+              'This phone';
     if (item['source'] == 'soulseek' &&
         normalizedDefaultTier(_ctrl.sourceConfig.defaultQuality) == null) {
       final quality = readResult(item).quality;
@@ -1172,7 +1282,10 @@ class _SearchScreenState extends State<SearchScreen> {
     Map<String, Object?> item,
   ) {
     final mType = '${item['media_type'] ?? 'track'}';
-    final previewable = mType == 'track' && item['previewable'] != false;
+    final previewable =
+        item['source'] != 'soulseek' &&
+        mType == 'track' &&
+        item['previewable'] != false;
     final user = item['username'];
     unawaited(
       showSearchResultMenu(context, item, (
@@ -1204,7 +1317,8 @@ class _SearchScreenState extends State<SearchScreen> {
             ? () => ctrl.enterSelection(item)
             : null,
         user: switch ((ctrl.soulseek, item['source'], user)) {
-          (final SoulseekSession s, 'soulseek', final String name) =>
+          (final SoulseekSession s, 'soulseek', final String name)
+              when s.communityAvailable =>
             () => unawaited(showSoulseekUserSheet(context, s, name)),
           _ => null,
         },

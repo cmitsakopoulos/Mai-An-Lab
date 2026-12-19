@@ -40,13 +40,24 @@ enum RemoteIdentityStore {
 
   static func open(_ handle: String, account: String = pairingAccount) throws -> String? {
     guard handle.hasPrefix("keychain-v1:") else { return nil }
+    guard let data = try read(account), reference(data) == handle else { return nil }
+    return String(data: data, encoding: .utf8)
+  }
+
+  static func read(_ account: String) throws -> Data? {
     var query = item(account)
     query[kSecReturnData as String] = true
     var value: CFTypeRef?
     let status = SecItemCopyMatching(query as CFDictionary, &value)
     if status == errSecItemNotFound { return nil }
     guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
-    guard let data = value as? Data, reference(data) == handle else { return nil }
-    return String(data: data, encoding: .utf8)
+    return value as? Data
+  }
+
+  static func forget(_ account: String) throws {
+    let status = SecItemDelete(item(account) as CFDictionary)
+    guard status == errSecSuccess || status == errSecItemNotFound else {
+      throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+    }
   }
 }

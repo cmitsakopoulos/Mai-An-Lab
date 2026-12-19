@@ -43,11 +43,23 @@ abstract interface class SecretVault {
 /// household key and the friend identity use [MobileSecretVault.household]
 /// and [MobileSecretVault.friend] so sealing one never replaces another.
 class MobileSecretVault implements SecretVault {
-  const MobileSecretVault() : _slot = 'Secret';
-  const MobileSecretVault.household() : _slot = 'Household';
-  const MobileSecretVault.friend() : _slot = 'Friend';
+  const MobileSecretVault({
+    MethodChannel channel = const MethodChannel('mai_an/app'),
+  }) : _ch = channel,
+       _slot = 'Secret';
+  const MobileSecretVault.household()
+    : _ch = const MethodChannel('mai_an/app'),
+      _slot = 'Household';
+  const MobileSecretVault.friend()
+    : _ch = const MethodChannel('mai_an/app'),
+      _slot = 'Friend';
 
-  static const _ch = MethodChannel('mai_an/app');
+  /// iOS: provider logins, in their own Keychain item (AppDelegate).
+  const MobileSecretVault.providers()
+    : _ch = const MethodChannel('mai_an/provider_vault'),
+      _slot = 'Secret';
+
+  final MethodChannel _ch;
   final String _slot;
 
   @override

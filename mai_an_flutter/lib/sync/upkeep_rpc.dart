@@ -214,7 +214,7 @@ class RemoteUpkeepService {
 
     library.addListener(onProgress);
     try {
-      await library.scan();
+      await library.scan(userInitiated: false);
       return await status();
     } finally {
       library.removeListener(onProgress);
@@ -424,7 +424,11 @@ class RemoteUpkeepService {
     unawaited(ctx.onCancel.then((_) => analysis.cancel()));
     String? noticeText;
     try {
-      await analysis.run(entry, notice: (n) => noticeText = n.text);
+      await analysis.run(
+        entry,
+        userInitiated: false,
+        notice: (n) => noticeText = n.text,
+      );
       await library.refreshDspCoverage();
       return {'notice': noticeText, 'status': await status()};
     } finally {

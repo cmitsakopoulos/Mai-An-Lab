@@ -57,6 +57,17 @@ void main() {
     p.send({'op': 'toggle'});
     expect(a.last, {'op': 'toggle'});
     expect(b, isEmpty);
+    p.send({
+      'op': 'play_paths',
+      'paths': ['song:replacement'],
+      'replaceHandover': true,
+    });
+    expect(a.last, {
+      'op': 'play_paths',
+      'paths': ['song:replacement'],
+      'replaceHandover': true,
+    });
+    expect(b, isEmpty);
     // A new handover goes to the newest tab, which then holds it.
     p.send({
       'op': 'play_paths',
@@ -64,7 +75,7 @@ void main() {
     });
     p.send({'op': 'next'});
     expect(b.map((e) => e['op']), ['play_paths', 'next']);
-    expect(a.length, 2);
+    expect(a.length, 3);
     // The holder closes: commands go to the newest tab again.
     p.attach(c.add);
     p.send({

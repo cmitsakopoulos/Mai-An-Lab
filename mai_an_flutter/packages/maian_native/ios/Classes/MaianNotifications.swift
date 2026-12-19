@@ -1,0 +1,302 @@
+import Flutter
+import Foundation
+import UIKit
+import UserNotifications
+
+/// The iPhone side of the Kotlin's alert and progress cards
+/// (`showAlertNotification`, `showProgressNotification`,
+/// `cancelAlertNotification`, `takePendingNavigate`).
+///
+/// iOS has no ongoing progress cards, so a job's card is posted only when it
+/// ends with a summary, as Android's finished card does. A tap reaches Dart
+/// as `notificationAction(job: navigate, action: <target>)`; a tap that
+/// launched the app waits in [pending] until Dart asks for it.
+///
+/// AppDelegate makes [shared] the notification centre's delegate before
+/// launch finishes, which iOS needs to hand over the tap that opened the app.
+public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegate {
+  public static let shared = MaianNotifications()
+
+  static let navigateKey = "maian.navigate"
+  static let actionTargetKey = "maian.actionTarget"
+  static let navigateAction = "maian.navigate"
+
+  /// Set once the plugin registers; taps go through it once Dart listens.
+  weak var channel: FlutterMethodChannel?
+  private var dartListening = false
+  private var pending: [String] = []
+  private var recentResponses: [String] = []
+  private let centerQueue = DispatchQueue(label: "lab.maian.notifications")
+  private var expiryTimers: [String: DispatchWorkItem] = [:]
+  private var categories: [String: UNNotificationCategory] = [:]
+  private var categoriesLoaded = false
+  private var waitingForCategories: [() -> Void] = []
+
+  /// Installs [shared] as the delegate unless the app chose another one.
+  public static func install() {
+    let center = UNUserNotificationCenter.current()
+    if center.delegate == nil || center.delegate === shared { center.delegate = shared }
+  }
+
+  // MARK: Method channel
+
+  /// Handles the notification methods; false for any other call.
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) -> Bool {
+    let args = call.arguments as? [String: Any] ?? [:]
+    switch call.method {
+    case "showAlertNotification":
+      post(
+        id: Self.alertId(args["key"] as? String ?? ""),
+        title: args["title"] as? String ?? "",
+        body: args["content"] as? String ?? "",
+        navigate: args["navigateTo"] as? String ?? "",
+        actionLabel: args["actionLabel"] as? String ?? "",
+        actionTarget: args["actionTarget"] as? String ?? "",
+        sound: args["urgent"] as? Bool == true,
+        timeoutMs: args["timeoutMs"] as? Int ?? 0, result: result)
+    case "showProgressNotification":
+      let id = Self.progressId(args["job"] as? String ?? "")
+      let body = args["content"] as? String ?? ""
+      if args["done"] as? Bool == true {
+        if body.isEmpty {
+          withCategories { self.remove(id) }
+          result(nil)
+        } else {
+          // A tap opens the job's screen; the button its own target.
+          post(
+            id: id, title: args["title"] as? String ?? "", body: body,
+            navigate: Self.defaultTarget(job: args["job"] as? String ?? ""),
+            actionLabel: args["actionLabel"] as? String ?? "",
+            actionTarget: args["actionTarget"] as? String ?? "", sound: false, result: result)
+        }
+      } else { result(nil) }
+    case "cancelAlertNotification":
+      let id = Self.alertId(args["key"] as? String ?? "")
+      withCategories { self.remove(id) }
+      result(nil)
+    case "takeNotificationRoutes":
+      dartListening = true
+      let targets = pending
+      pending.removeAll()
+      result(targets)
+    case "takePendingNavigate":
+      result(pending.isEmpty ? nil : pending.removeFirst())
+    case "notificationBlocks":
+      UNUserNotificationCenter.current().getNotificationSettings { settings in
+        let authorized = [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)
+        let visible = settings.alertSetting == .enabled || settings.notificationCenterSetting == .enabled ||
+          settings.lockScreenSetting == .enabled
+        DispatchQueue.main.async { result(["enabled": authorized && visible, "off": []]) }
+      }
+    case "openNotificationSettings":
+      UIApplication.shared.open(URL(string: UIApplication.openNotificationSettingsURLString)!) { opened in
+        if opened { result(nil) }
+        else { result(FlutterError(code: "SETTINGS", message: "Could not open notification settings.", details: nil)) }
+      }
+    case "notificationPermission":
+      Self.status { result($0) }
+    case "requestNotificationPermission":
+      UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, error in
+        if let error {
+          DispatchQueue.main.async { result(FlutterError(code: "PERMISSION", message: error.localizedDescription, details: nil)) }
+        } else { Self.status { result($0) } }
+      }
+    default:
+      return false
+    }
+    return true
+  }
+
+  static func alertId(_ key: String) -> String { "alert.\(key)" }
+  static func progressId(_ job: String) -> String { "progress.\(job)" }
+
+  /// The screen a job's card opens: ProgressNotifications.kt `navigateTargetFor`.
+  static func defaultTarget(job: String) -> String {
+    switch job {
+    case "download": return "downloads"
+    case "sync": return "sync"
+    case "dsp": return "audio"
+    case "metadata": return "workbench"
+    default: return "home"
+    }
+  }
+
+  /// `granted`, `denied`, `notDetermined` or `provisional`.
+  static func status(_ done: @escaping (String) -> Void) {
+    UNUserNotificationCenter.current().getNotificationSettings { s in
+      let out: String
+      switch s.authorizationStatus {
+      case .authorized, .ephemeral: out = "granted"
+      case .denied: out = "denied"
+      case .provisional: out = "provisional"
+      case .notDetermined: out = "notDetermined"
+      @unknown default: out = "notDetermined"
+      }
+      DispatchQueue.main.async { done(out) }
+    }
+  }
+
+  // MARK: Posting
+
+  /// The request for one card: [navigate] on a tap, plus one button that
+  /// opens [actionTarget] when [actionLabel] is set (Android's Retry).
+  static func request(
+    id: String, title: String, body: String, navigate: String,
+    actionLabel: String, actionTarget: String, sound: Bool
+  ) -> (UNNotificationRequest, UNNotificationCategory?) {
+    let content = UNMutableNotificationContent()
+    content.title = title
+    content.body = body
+    if sound { content.sound = .default }
+    content.threadIdentifier = id
+    content.userInfo = [navigateKey: navigate, actionTargetKey: actionTarget]
+    var category: UNNotificationCategory?
+    if !actionLabel.isEmpty && !actionTarget.isEmpty {
+      let cid = "maian.action.\(actionLabel)"
+      content.categoryIdentifier = cid
+      category = UNNotificationCategory(
+        identifier: cid,
+        actions: [UNNotificationAction(identifier: navigateAction, title: actionLabel, options: [.foreground])],
+        intentIdentifiers: [])
+    }
+    return (UNNotificationRequest(identifier: id, content: content, trigger: nil), category)
+  }
+
+  private func post(
+    id: String, title: String, body: String, navigate: String,
+    actionLabel: String, actionTarget: String, sound: Bool, timeoutMs: Int = 0, result: @escaping FlutterResult
+  ) {
+    let (req, category) = Self.request(
+      id: id, title: title, body: body, navigate: navigate,
+      actionLabel: actionLabel, actionTarget: actionTarget, sound: sound)
+    withCategories {
+      let center = UNUserNotificationCenter.current()
+      if let c = category, self.categories[c.identifier] == nil {
+        self.categories[c.identifier] = c
+        center.setNotificationCategories(Set(self.categories.values))
+      }
+      self.expiryTimers.removeValue(forKey: id)?.cancel()
+      let expires = Date().addingTimeInterval(Double(timeoutMs) / 1000)
+      var request = req
+      if timeoutMs > 0, let content = req.content.mutableCopy() as? UNMutableNotificationContent {
+        content.userInfo["maian.expires"] = expires.timeIntervalSince1970
+        request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        let work = DispatchWorkItem { [weak self = self] in self?.remove(id) }
+        self.expiryTimers[id] = work
+        self.centerQueue.asyncAfter(deadline: .now() + Double(timeoutMs) / 1000, execute: work)
+      }
+      // A newer card with the same key replaces the older one, as on Android.
+      center.add(request) { error in
+        DispatchQueue.main.async {
+          if let error {
+            result(FlutterError(code: "NOTIFICATION", message: error.localizedDescription, details: nil))
+          } else { result(nil) }
+        }
+      }
+    }
+  }
+
+  // setNotificationCategories replaces the entire set, including the actions
+  // on result cards delivered by a previous process.
+  private func withCategories(_ post: @escaping () -> Void) {
+    centerQueue.async {
+      if self.categoriesLoaded { post(); return }
+      self.waitingForCategories.append(post)
+      guard self.waitingForCategories.count == 1 else { return }
+      UNUserNotificationCenter.current().getNotificationCategories { existing in
+        self.centerQueue.async {
+          for category in existing { self.categories[category.identifier] = category }
+          self.categoriesLoaded = true
+          let posts = self.waitingForCategories
+          self.waitingForCategories.removeAll()
+          for submit in posts { submit() }
+        }
+      }
+    }
+  }
+
+  public func discardExpired() {
+    let center = UNUserNotificationCenter.current()
+    center.getDeliveredNotifications { notifications in
+      self.centerQueue.async {
+        let ids = notifications.compactMap { n -> String? in
+          let id = n.request.identifier
+          guard self.expiryTimers[id] == nil,
+                let expires = n.request.content.userInfo["maian.expires"] as? Double,
+                expires <= Date().timeIntervalSince1970 else { return nil }
+          return id
+        }
+        if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+      }
+    }
+  }
+
+  private func remove(_ id: String) {
+    expiryTimers.removeValue(forKey: id)?.cancel()
+    let center = UNUserNotificationCenter.current()
+    center.removePendingNotificationRequests(withIdentifiers: [id])
+    center.removeDeliveredNotifications(withIdentifiers: [id])
+  }
+
+  // MARK: Taps
+
+  /// The route a tap asks for: the button's target, else the card's own.
+  static func target(action: String, info: [AnyHashable: Any], launching: Bool = false) -> String? {
+    let t: String?
+    if action == navigateAction {
+      t = info[actionTargetKey] as? String
+    } else if action == UNNotificationDefaultActionIdentifier {
+      t = info[navigateKey] as? String
+    } else {
+      t = nil
+    }
+    guard let t, !t.isEmpty else { return nil }
+    if let expires = info["maian.expires"] as? Double {
+      // UIKit delivers the selected action after starting the app. It gives
+      // no tap timestamp. Match PlaylistUndo's bounded cold-start allowance;
+      // its one-use receipt still validates the playlist and song ordering.
+      let restoring = launching && action == navigateAction && t.hasPrefix("playlist-undo:")
+      let deadline = restoring ? expires + 30 : expires
+      if deadline <= Date().timeIntervalSince1970 { return nil }
+    }
+    return t
+  }
+
+  func deliver(_ target: String) {
+    if dartListening, let channel {
+      channel.invokeMethod("notificationAction", arguments: ["job": "navigate", "action": target])
+    } else {
+      pending.append(target)
+    }
+  }
+
+  /// A scene connection and the notification delegate can receive the same tap.
+  public func receive(_ response: UNNotificationResponse, launching: Bool = false) {
+    let n = response.notification
+    guard let target = Self.target(action: response.actionIdentifier, info: n.request.content.userInfo,
+                                   launching: launching || !dartListening) else { return }
+    let key = "\(n.request.identifier)|\(n.date.timeIntervalSince1970)|\(response.actionIdentifier)"
+    guard !recentResponses.contains(key) else { return }
+    recentResponses.append(key)
+    if recentResponses.count > 32 { recentResponses.removeFirst() }
+    deliver(target)
+  }
+
+  public func userNotificationCenter(
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    DispatchQueue.main.async {
+      self.receive(response)
+      completionHandler()
+    }
+  }
+
+  /// In the app too, as Android's heads-up cards are.
+  public func userNotificationCenter(
+    _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    completionHandler([.banner, .list, .sound])
+  }
+}

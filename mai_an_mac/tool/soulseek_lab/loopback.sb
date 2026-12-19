@@ -1,0 +1,7 @@
+(version 1)
+; Lab infrastructure only. The engine has the stricter embedded engine.sb.
+(allow default)
+(deny network*)
+(allow network-bind (local ip "*:*"))
+(allow network-inbound (local udp "localhost:47370") (local udp "localhost:47371") (local tcp "localhost:47367") (local tcp "localhost:47368") (local tcp "localhost:47361") (local tcp "localhost:47362") (local tcp "localhost:47363"))
+(allow network-outbound (remote udp "localhost:47370") (remote udp "localhost:47371") (remote tcp "localhost:47368") (remote tcp "localhost:47361") (remote tcp "localhost:47362") (remote tcp "localhost:47363"))

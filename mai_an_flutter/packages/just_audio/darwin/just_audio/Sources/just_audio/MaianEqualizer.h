@@ -6,4 +6,5 @@
 + (BOOL)setGains:(NSArray<NSNumber *> *)gains;
 + (void)setBoostDb:(double)db;
 + (void)attachToLocalItem:(AVPlayerItem *)item;
++ (void)attachToReadyStreamItem:(AVPlayerItem *)item;
 @end

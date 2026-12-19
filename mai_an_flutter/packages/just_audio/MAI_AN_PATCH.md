@@ -10,7 +10,14 @@ keep the player’s Media3 version aligned with the native plugin’s
 `compileOnly` dependency.
 
 On iOS, `AudioPlayer.m` attaches a MediaToolbox processing tap when it queues
-a local file. `MaianEqualizer` and `MaianPunch` process the decoded audio.
-`JustAudioPlugin.m` handles the Flutter effects channel. Preserve the tap,
-the channel, the DSP sources and the MediaToolbox linkage when upgrading.
-Run `tool/apple_audio/test.sh` from the Flutter app to check the rendered audio.
+a local file. A Companion `song:` entry uses `SongAudioSource` and just_audio's
+`http://127.0.0.1:<port>/id/<source-id>` progressive range proxy. For these
+items, the ready notification supplies the prepared audio track for the same
+tap. Preserve this proxy route and ready callback when updating the plugin.
+`MaianEqualizer` and `MaianPunch` process decoded audio on the queue player.
+`JustAudioPlugin.m` handles the Flutter effects channel.
+
+Run `tool/apple_audio/test.sh` from the Flutter app for local rendering.
+With `FLUTTER_ROOT` set, run `tool/apple_audio/test_stream.sh <booted-simulator-uuid>`
+for live playback. The fixture withholds the middle third of the song while
+the test measures processed PCM and seeks into the final third.

@@ -2084,6 +2084,27 @@ class UiServer {
             ),
           ),
         );
+      case '/api/play/keep':
+        // The page's queue from the song playing on: songs only the phone
+        // holds are fetched whole while it answers (MacPlayback.keepAhead).
+        final b = await _body(req);
+        server.playback.keepAhead(
+          [
+            for (final r in (b['refs'] as List?) ?? const [])
+              if (r is String && r.isNotEmpty) r,
+          ],
+          can: {
+            for (final c in (b['can'] as List?) ?? const [])
+              if (c is String) c,
+          },
+          confirmed: b['confirmed'] == true,
+        );
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode(server.playback.keepStatus),
+        );
       case '/api/play/now':
         // What the page's player plays, for the phone (D2.9).
         final b = await _body(req);
@@ -2546,12 +2567,42 @@ class UiServer {
             end();
           }
         });
-    Future<void> push() => send(() async {
+    // Unchanged snapshots aren't sent again.
+    Future<String?> snapshot() async {
       final snap = jsonEncode(await server.snapshot());
       if (snap == lastSnap) return null;
       lastSnap = snap;
       return 'data: $snap\n\n';
-    });
+    }
+
+    var preparing = false, refreshAgain = false;
+    Future<void> push({bool first = false}) async {
+      if (preparing) {
+        refreshAgain = true;
+        return;
+      }
+      preparing = true;
+      try {
+        do {
+          refreshAgain = false;
+          if (first) {
+            // The first frame initializes the page before any commands.
+            await send(snapshot);
+            first = false;
+          } else {
+            // Disk or network probes may take time. Keep the socket free
+            // for player and RPC frames while this snapshot is prepared.
+            final frame = await snapshot();
+            if (!closed && frame != null) await send(() async => frame);
+          }
+        } while (refreshAgain && !closed);
+      } catch (e) {
+        log?.call('Event stream ended: $e');
+        end();
+      } finally {
+        preparing = false;
+      }
+    }
 
     final sub = server.changes.stream.listen((_) {
       // Coalesce bursts (an offload fires several changes a second).
@@ -2577,7 +2628,7 @@ class UiServer {
               send(() async => 'event: player\ndata: ${jsonEncode(cmd)}\n\n'),
             ),
           );
-    unawaited(push());
+    unawaited(push(first: true));
     await gone.future;
     leave?.call();
     server.pageClosed();

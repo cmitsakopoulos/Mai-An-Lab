@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/download_jobs.dart' as remote;
 
+import '../player/ui/artwork.dart';
 import '../search/search_messages.dart';
 import '../ui/tokens.dart';
 import 'download_queue.dart';
@@ -48,7 +51,11 @@ class DownloadJobRow extends StatelessWidget {
         border: Border.all(color: tones.edge),
       ),
       clipBehavior: Clip.antiAlias,
-      child: job.image.startsWith('http')
+      // Mac transfers carry no artwork URL; remote art comes with the
+      // sources (phase 6).
+      child:
+          job.image.startsWith('http') &&
+              !(Platform.isIOS && Artwork.needsProviderRoute(job.image))
           ? Image.network(
               job.image,
               fit: BoxFit.cover,

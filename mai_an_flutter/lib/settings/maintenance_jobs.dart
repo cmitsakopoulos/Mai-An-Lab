@@ -135,7 +135,7 @@ class MaintenanceJobs {
           }
         }
       }
-      if (Platform.isAndroid) {
+      if (Platform.isAndroid || Platform.isIOS) {
         final art = Directory('${await _tempDir()}/np_art');
         if (await art.exists()) await art.delete(recursive: true);
       }

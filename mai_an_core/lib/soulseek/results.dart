@@ -38,6 +38,8 @@ class SoulseekResultSet {
         artist.isNotEmpty && _owned.contains((title, artist));
   }
 
+  SoulseekResultSet({this.includeAllFiles = false});
+  final bool includeAllFiles;
   final _tracks = <String, Map<String, Object?>>{};
   final _folders = <String, Map<String, Object?>>{};
   final _folderFiles = <String, List<Map<String, Object?>>>{};
@@ -69,7 +71,12 @@ class SoulseekResultSet {
       if (_tracks.length >= maxFiles) break;
       // Peers choose these strings: skip names no real library has, so a
       // hostile response can't stretch the layout or the sort.
-      if (!_isAudio(f) || f.filename.length > maxFilenameLength) continue;
+      if ((!includeAllFiles && !_isAudio(f)) ||
+          f.filename.isEmpty ||
+          f.size < 0 ||
+          f.filename.length > maxFilenameLength) {
+        continue;
+      }
       // A file seen already (a repeat inside one answer, or the same peer
       // answering twice) would be counted, listed and downloaded twice, and
       // repeats never reach maxFiles, so they could grow a folder forever.
@@ -168,7 +175,7 @@ class SoulseekResultSet {
       'source': 'soulseek',
       'media_type': 'track',
       'id': '${r.username}|${f.filename}',
-      'ui_title': titleFromFilename(f.basename),
+      'ui_title': _isAudio(f) ? titleFromFilename(f.basename) : f.basename,
       'ui_subtitle': [artist, album].where((s) => s.isNotEmpty).join(' — '),
       'ui_detail':
           '${qualityLabel(f)} · ${formatSize(f.size)} · '

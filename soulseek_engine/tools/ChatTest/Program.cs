@@ -38,6 +38,12 @@ var many = Enumerable.Range(0, 1000).Select(i => ($"room{i}", i));
 Check("at most 300 rooms", Chat.TopRooms(many).Count, 300);
 Check("biggest first", Chat.TopRooms(many)[0].Name, "room999");
 
+Check("expired privileges", Chat.PrivilegeDays(0), 0);
+Check("one second still privileged", Chat.PrivilegeDays(1), 1);
+Check("one day of privileges", Chat.PrivilegeDays(86400), 1);
+Check("a partial second day", Chat.PrivilegeDays(86401), 2);
+Check("unsigned privilege balance", Chat.PrivilegeDays(-1), 49711);
+
 // ── Wishlist ───────────────────────────────────────────────────────────
 var w = new Wishlist();
 Check("empty: no next", w.Next() ?? "null", "null");

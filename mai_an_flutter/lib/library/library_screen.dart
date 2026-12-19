@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -19,6 +18,7 @@ import '../ui/progress_banner.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart';
+import '../convert/transcoder.dart';
 import 'convert_copies.dart';
 import 'grey_actions.dart';
 import 'library_controller.dart';
@@ -98,7 +98,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   bool get _canConvert =>
       controller.canWrite &&
-      (Platform.isAndroid || widget.sync?.isConnected == true);
+      (isLocalPhoneTranscoderSupported || widget.sync?.isConnected == true);
 
   void _convert(List<Track> tracks) {
     final sync = widget.sync;
@@ -240,10 +240,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
               _sortMenu(),
               if (controller.canScan)
                 HeaderAction(
-                  icon: Icons.refresh_rounded,
-                  tooltip: 'Scan library',
+                  icon: controller.cancelScan == null
+                      ? Icons.refresh_rounded
+                      : Icons.stop_rounded,
+                  tooltip: controller.cancelScan == null
+                      ? 'Scan library'
+                      : 'Cancel library scan',
                   accent: true,
-                  onPressed: controller.scanning ? null : controller.scan,
+                  onPressed: controller.scanning
+                      ? controller.cancelScan
+                      : controller.scan,
                 ),
               if (widget.onOpenSettings case final open?)
                 HeaderAction(
@@ -656,6 +662,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           : null,
       kept: widget.sync?.keepHere.isKept(t.songUid) ?? false,
       keep: _keepAction(t),
+      playsOn: widget.player.value?.computer?.on,
       play: _streamAction(t),
       playNext: _streamAction(t, next: true),
       convert: _canConvert && widget.sync?.isConnected == true
@@ -666,7 +673,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   /// Play or Play next on a grey song: it streams (5.0 D2.5).
   VoidCallback? _streamAction(Track t, {bool next = false}) {
-    if (widget.sync?.streamer == null || t.songUid == null) return null;
+    if (t.songUid == null) return null;
+    final onMac = widget.player.value?.computer?.active == true;
+    if ((next || !onMac) && widget.sync?.streamer == null) return null;
     return () => streamGrey(
       widget.sync,
       widget.player.value,

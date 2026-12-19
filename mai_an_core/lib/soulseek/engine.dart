@@ -76,6 +76,12 @@ abstract class SoulseekEngine {
   Stream<EngineEvent> get events;
 }
 
+/// Account scope supplied only after an authenticated Companion advertises
+/// its community protocol. Older and fixture-only helpers leave this null.
+abstract interface class CompanionCommunity {
+  String? get communityScope;
+}
+
 /// What the engine gets before each login (M3, M4). The share list is in
 /// `setShares` parts (soulseek_shares.dart `shareParts`); an empty list
 /// shares nothing.
@@ -170,6 +176,7 @@ SoulseekResponse? parseSoulseekResponse(Object? json) {
         if (f is Map && f['filename'] is String && f['size'] is num)
           SoulseekFile(
             filename: f['filename'] as String,
+            latin1Filename: f['latin1Filename'] == true,
             size: (f['size'] as num).toInt(),
             bitRate: _jsonInt(f['bitRate']),
             bitDepth: _jsonInt(f['bitDepth']),
@@ -185,7 +192,8 @@ SoulseekResponse? parseSoulseekResponse(Object? json) {
 }
 
 /// One download update, or null when it isn't one. `paused` is
-/// Mai-An's own state and never comes from the engine.
+/// Mai-An's own state; the iPhone's Direct engine reports a recoverable
+/// interruption (`interrupted`) that resumes from the saved partial.
 TransferUpdate? parseSoulseekTransfer(Object? json) {
   final m = _jsonObject(json);
   if (m == null) return null;
@@ -194,6 +202,7 @@ TransferUpdate? parseSoulseekTransfer(Object? json) {
     'queuedRemotely' => TransferState.queuedRemotely,
     'transferring' => TransferState.transferring,
     'completed' => TransferState.completed,
+    'interrupted' => TransferState.paused,
     'failed' => TransferState.failed,
     'cancelled' => TransferState.cancelled,
     _ => null,

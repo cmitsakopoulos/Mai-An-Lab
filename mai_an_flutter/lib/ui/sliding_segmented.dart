@@ -40,6 +40,8 @@ class SlidingSegmented<T> extends StatelessWidget {
     this.iconOnly = false,
     this.frosted = true,
     this.grouped = false,
+    this.edgeColor,
+    this.inactiveInk,
   });
 
   final List<Segment<T>> segments;
@@ -50,6 +52,13 @@ class SlidingSegmented<T> extends StatelessWidget {
   final bool iconOnly;
   final bool frosted;
   final bool grouped;
+
+  /// The capsule's outer edge (null: the glass edge), e.g. with Increase
+  /// Contrast.
+  final Color? edgeColor;
+
+  /// The unselected labels and icons (null: the theme's dim).
+  final Color? inactiveInk;
 
   @override
   Widget build(BuildContext context) {
@@ -107,6 +116,7 @@ class SlidingSegmented<T> extends StatelessWidget {
                     iconSize: iconSize,
                     hPad: hPad,
                     iconOnly: iconOnly,
+                    inactive: inactiveInk,
                     onTap: () => onSelect(s.value),
                   ),
                 ),
@@ -121,6 +131,7 @@ class SlidingSegmented<T> extends StatelessWidget {
         radius: Tokens.radiusPill,
         padding: const EdgeInsets.all(3),
         grouped: grouped,
+        borderColor: edgeColor,
         child: content,
       );
     }
@@ -148,6 +159,7 @@ class _Cell extends StatelessWidget {
     required this.hPad,
     required this.iconOnly,
     required this.onTap,
+    this.inactive,
   });
 
   final String label;
@@ -158,9 +170,11 @@ class _Cell extends StatelessWidget {
   final double fontSize, iconSize, hPad;
   final bool iconOnly;
   final VoidCallback onTap;
+  final Color? inactive;
 
   @override
   Widget build(BuildContext context) {
+    final dim = inactive ?? context.tones.dim;
     // A label without an icon normally takes the category colour. On dark
     // glass a saturated blue can disappear into its own selected fill.
     final useText =
@@ -174,7 +188,7 @@ class _Cell extends StatelessWidget {
         child: Center(
           child: iconOnly && icon != null
               ? TweenAnimationBuilder<Color?>(
-                  tween: ColorTween(end: active ? color : context.tones.dim),
+                  tween: ColorTween(end: active ? color : dim),
                   duration: Tokens.motionBase,
                   builder: (_, c, _) => Icon(icon, size: iconSize, color: c),
                 )
@@ -183,9 +197,7 @@ class _Cell extends StatelessWidget {
                   children: [
                     if (icon != null) ...[
                       TweenAnimationBuilder<Color?>(
-                        tween: ColorTween(
-                          end: active ? color : context.tones.dim,
-                        ),
+                        tween: ColorTween(end: active ? color : dim),
                         duration: Tokens.motionBase,
                         builder: (_, c, _) => Badge(
                           isLabelVisible: badge > 0,
@@ -205,7 +217,7 @@ class _Cell extends StatelessWidget {
                               : FontWeight.w500,
                           color: active
                               ? (useText ? context.tones.text : color)
-                              : context.tones.dim,
+                              : dim,
                         ),
                         child: Text(
                           label,
@@ -221,7 +233,14 @@ class _Cell extends StatelessWidget {
       ),
     );
 
-    if (!iconOnly) return child;
+    if (!iconOnly) {
+      return Semantics(
+        selected: active,
+        button: true,
+        inMutuallyExclusiveGroup: true,
+        child: child,
+      );
+    }
     return Semantics(
       label: label,
       selected: active,

@@ -79,6 +79,7 @@ class FakeTranscodeBackend implements TranscodeBackend {
       powerSave: false,
       isLow: false,
     ),
+    this.capabilitiesOverride,
     this.onJobStarted,
     this.stageGate,
   });
@@ -95,6 +96,7 @@ class FakeTranscodeBackend implements TranscodeBackend {
   bool defaultDecodable;
   List<double> progressSteps;
   TranscodeBatteryStatus battery;
+  TranscodeCapabilities? capabilitiesOverride;
 
   /// Fires once a job begins executing inside the fake backend.
   void Function(FakeTranscodeCall call)? onJobStarted;
@@ -123,6 +125,11 @@ class FakeTranscodeBackend implements TranscodeBackend {
   Future<TranscodeBatteryStatus?> batteryStatus({
     int lowBatteryFloor = kTranscodeDefaultLowBatteryFloor,
   }) async => battery;
+
+  @override
+  Future<TranscodeCapabilities> capabilities() async =>
+      capabilitiesOverride ??
+      TranscodeCapabilities.forPlatform(isAndroid: false, isIOS: true);
 
   @override
   Future<bool> cancel(String jobId) async {

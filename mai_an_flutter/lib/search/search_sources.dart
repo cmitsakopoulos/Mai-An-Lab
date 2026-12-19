@@ -72,8 +72,9 @@ class SearchSources extends ChangeNotifier {
       config?.config.sources ?? const SourceConfig();
 
   /// Soulseek is turned on in Settings and the app has a session for it.
-  bool get soulseekAvailable =>
-      soulseek != null && sourceConfig.soulseek.usable;
+  bool get soulseekAvailable => soulseek?.isIPhone == true
+      ? soulseek!.iphoneMode != null
+      : soulseek != null && sourceConfig.soulseek.usable;
 
   List<String> get configured => [
     ...configuredSourcesFor(sourceConfig),
@@ -85,7 +86,7 @@ class SearchSources extends ChangeNotifier {
   List<String> get switchable => [
     'qobuz',
     'deezer',
-    if (soulseekAvailable) 'soulseek',
+    if (soulseekAvailable || soulseek?.isIPhone == true) 'soulseek',
   ];
 
   /// One line on whether [source] can search right now (the source menu).
@@ -93,6 +94,9 @@ class SearchSources extends ChangeNotifier {
     if (source == 'soulseek') {
       final s = soulseek;
       if (s == null) return (text: 'Unavailable', ready: false);
+      if (s.isIPhone && s.phase == SoulseekPhase.offline) {
+        return (text: 'Start session', ready: false);
+      }
       return switch (s.phase) {
         SoulseekPhase.online => (text: 'Online', ready: true),
         SoulseekPhase.connecting => (text: 'Connecting…', ready: true),

@@ -58,4 +58,49 @@ file:///music/Radiohead/OKC/01%20Airbag.flac
     expect(matchM3u(back, library).$1, [for (final t in library) t.path]);
     expect(back.entries[1].title, 'Airbag');
   });
+
+  group('iPhone Playlists folder', () {
+    late Directory docs;
+    setUp(() => docs = Directory.systemTemp.createTempSync('m3u_docs'));
+    tearDown(() => docs.deleteSync(recursive: true));
+
+    test('export makes Files → Mai An → Playlists and writes there', () async {
+      final dir = await m3uExportFolder(
+        libraryFolder: '${docs.path}/Music',
+        documentsDir: docs.path,
+      );
+      expect(dir, '${docs.path}/$kIosPlaylistsFolder');
+      expect(Directory(dir!).existsSync(), isTrue);
+      final path = await writeM3u(dir, 'Road: trip', const []);
+      expect(path, '${docs.path}/Playlists/Road_ trip.m3u8');
+    });
+
+    test('import looks in Playlists, then the music folder', () async {
+      final music = Directory('${docs.path}/Music')..createSync();
+      final lists = Directory('${docs.path}/Playlists')..createSync();
+      File('${music.path}/old.m3u').writeAsStringSync('#EXTM3U\n');
+      File('${lists.path}/new.m3u8').writeAsStringSync('#EXTM3U\n');
+      File('${docs.path}/root.m3u8').writeAsStringSync('#EXTM3U\n');
+      expect(m3uFolders(libraryFolder: music.path, documentsDir: docs.path), [
+        lists.path,
+        music.path,
+      ]);
+      final found = await findM3uFiles(
+        libraryFolder: music.path,
+        documentsDir: docs.path,
+      );
+      expect(found.map((f) => f.path.split('/').last).toSet(), {
+        'old.m3u',
+        'new.m3u8',
+      });
+    });
+
+    test('without Documents (Android, desktop) nothing changes', () {
+      expect(m3uFolders(libraryFolder: '/x').last, '/x');
+      expect(
+        m3uFolders(libraryFolder: '/x').any((d) => d.contains('Playlists')),
+        isFalse,
+      );
+    });
+  });
 }

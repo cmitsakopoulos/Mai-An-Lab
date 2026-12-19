@@ -702,4 +702,8 @@ class _MisbehavingBackend implements TranscodeBackend {
   Future<TranscodeBatteryStatus?> batteryStatus({
     int lowBatteryFloor = kTranscodeDefaultLowBatteryFloor,
   }) async => null;
+
+  @override
+  Future<TranscodeCapabilities> capabilities() async =>
+      TranscodeCapabilities.forPlatform(isAndroid: false, isIOS: true);
 }
