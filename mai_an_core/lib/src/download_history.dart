@@ -139,6 +139,17 @@ class DownloadHistory {
   static const entity = 'download_record';
   static const maxRecords = 50;
 
+  // Older mobile builds copied private history.json into legacy_<ms>_<index>
+  // cells. Keep existing data in place, but never relay it to another device.
+  static bool isLegacy(String id) =>
+      RegExp(r'^legacy_-?[0-9]+_[0-9]+$').hasMatch(id);
+  static bool isPrivate(String id) =>
+      id.startsWith('local-history/') || isLegacy(id);
+
+  static const privateCellSql =
+      "entity = 'download_record' AND (key GLOB 'legacy_[0-9]*_[0-9]*' "
+      "OR key GLOB 'legacy_-[0-9]*_[0-9]*' OR key GLOB 'local-history/*')";
+
   final Catalogue _catalogue;
   Database get _db => _catalogue.db;
   String get _device => _catalogue.sync!.deviceUid;
@@ -182,6 +193,7 @@ class DownloadHistory {
 
   /// Inserts or updates [record] and prunes anything beyond [maxRecords].
   void record(DownloadRecord record) {
+    if (isPrivate(record.id)) return;
     _db.execute('SAVEPOINT download_history_record');
     try {
       _writeCell(record.id, jsonEncode(record.toJson()));
@@ -196,6 +208,7 @@ class DownloadHistory {
 
   /// Removes a single record for the entire household.
   void remove(String id) {
+    if (id.startsWith('local-history/')) return;
     _db.execute('SAVEPOINT download_history_remove');
     try {
       _writeCell(id, null);
@@ -225,7 +238,7 @@ class DownloadHistory {
   }
 
   void _pruneOverCap() {
-    final live = list();
+    final live = list().where((r) => !isLegacy(r.id)).toList();
     if (live.length <= maxRecords) return;
     for (final extra in live.sublist(maxRecords)) {
       _writeCell(extra.id, null);

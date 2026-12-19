@@ -905,7 +905,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       unawaited(householdLogins.reconcile());
     },
   );
-  unawaited(householdDownloads.refresh());
+  // Startup can reach both history reads before the catalogue has opened.
+  // Retry when it is ready even on a phone that never pairs or syncs.
+  unawaited(loaded.then((_) => householdDownloads.refresh()));
   unawaited(householdLogins.reconcile());
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,

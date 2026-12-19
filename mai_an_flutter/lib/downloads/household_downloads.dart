@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/download_history.dart';
@@ -28,6 +27,7 @@ class HouseholdDownloads extends ChangeNotifier {
   Map<String, String> defaults = {};
   List<DownloadJob> jobs = [];
   List<DownloadRecord> history = [];
+  DownloadHistoryStore? _legacy;
   bool _submitting = false;
   int _revision = 0;
   String? self;
@@ -291,11 +291,16 @@ class HouseholdDownloads extends ChangeNotifier {
     final me = await sync.librarySync?.deviceUid();
     final prefs = await repo.downloadDefaults();
     final latest = await repo.addressedDownloads();
-    final records = await repo.downloadHistory();
+    final records = DownloadHistoryStore.merge(
+      await repo.downloadHistory(),
+      await _legacy?.localRecords() ?? const [],
+    );
+    // Preserve file order for ties (the old timestamps had minute precision).
+    mergeSort(records, compare: (a, b) => b.sortTime.compareTo(a.sortTime));
     if (revision != _revision || repository() != repo) return;
     self = me;
     defaults = prefs;
-    history = records;
+    history = records.take(DownloadHistory.maxRecords).toList();
     jobs = [
       ...latest.where((j) => !j.phase.terminal),
       ...latest.where((j) => j.phase.terminal).take(30),
@@ -321,14 +326,18 @@ class HouseholdDownloads extends ChangeNotifier {
   /// Writes one household download history record and syncs it.
   Future<void> recordHistory(DownloadRecord record) async {
     final repo = repository();
-    if (repo == null) return;
+    if (repo == null || DownloadHistory.isPrivate(record.id)) return;
     await repo.recordDownloadHistory(record);
     await refresh();
     unawaited(_sync());
   }
 
-  /// Removes a single history record for the entire household.
+  /// Local records never generate sync cells, even deletion tombstones.
   Future<void> removeHistory(String id) async {
+    if (DownloadHistoryStore.isLocal(id)) {
+      await _legacy?.removeLocal(id: id);
+      return refresh();
+    }
     final repo = repository();
     if (repo == null) return;
     await repo.removeDownloadHistory(id);
@@ -340,55 +349,17 @@ class HouseholdDownloads extends ChangeNotifier {
   Future<void> clearHistory() async {
     final repo = repository();
     if (repo == null) return;
+    await _legacy?.removeLocal();
     await repo.clearDownloadHistory();
     await refresh();
     unawaited(_sync());
   }
 
-  /// One-time migration of legacy `<dataDir>/history.json` into household
-  /// history (B4): imports up to [DownloadHistory.maxRecords] newest entries,
-  /// then deletes the old file so it is never re-imported.
+  /// Attach the original store before the first await. Startup also refreshes
+  /// independently, and the repository may only become available later.
+  /// Reading the legacy file in place keeps it usable by older versions.
   Future<void> importLegacyHistory(String dataDir) async {
-    final store = DownloadHistoryStore(dataDir);
-    final f = store.file;
-    if (!await f.exists()) return;
-    final repo = repository();
-    if (repo == null) return;
-    final entries = await store.load();
-    final me = self ?? await sync.librarySync?.deviceUid() ?? '';
-    final slice = entries.take(DownloadHistory.maxRecords).toList();
-    // Write oldest-first so cap pruning keeps the newest entries.
-    for (var i = slice.length - 1; i >= 0; i--) {
-      final e = slice[i];
-      final url = '${e['url'] ?? ''}';
-      final rawDate = '${e['date'] ?? ''}';
-      final parsed = DateTime.tryParse(rawDate.replaceFirst(' ', 'T'));
-      final ts =
-          parsed?.millisecondsSinceEpoch ??
-          (DateTime.now().millisecondsSinceEpoch - (i + 1) * 1000);
-      final rec = DownloadRecord(
-        id: 'legacy_${ts}_$i',
-        title: '${e['name'] ?? 'Unknown'}',
-        artist: '${e['artist'] ?? ''}',
-        kind: '${e['media_type'] ?? 'track'}',
-        coverUrl: '${e['image'] ?? ''}'.isEmpty ? null : '${e['image']}',
-        source: '${e['source'] ?? 'qobuz'}',
-        deviceUid: me,
-        deviceName: 'This phone',
-        startedAt: ts,
-        finishedAt: ts,
-        outcome: DownloadOutcome.done,
-        trackCount: 1,
-        request: url.isEmpty ? null : {'url': url},
-      );
-      await repo.recordDownloadHistory(rec);
-    }
-    try {
-      await f.delete();
-    } on FileSystemException {
-      // Best-effort cleanup.
-    }
+    if (_legacy?.dataDir != dataDir) _legacy = DownloadHistoryStore(dataDir);
     await refresh();
-    unawaited(_sync());
   }
 }

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'catalogue.dart';
+import 'download_history.dart';
 import 'download_jobs.dart';
 import 'entities.dart';
 import 'lyrics.dart';
@@ -302,7 +303,8 @@ class SyncEngine implements SyncHooks {
       for (final r in db.select(
         'WITH v AS (SELECT key AS origin, value AS seq FROM json_each(?)) '
         'SELECT l.* FROM sync_log l LEFT JOIN v ON v.origin = l.origin '
-        'WHERE l.seq > COALESCE(v.seq, 0) ORDER BY l.id LIMIT ?',
+        'WHERE l.seq > COALESCE(v.seq, 0) '
+        'AND NOT (${DownloadHistory.privateCellSql}) ORDER BY l.id LIMIT ?',
         [jsonEncode(theirs), limit],
       ))
         SyncRow(
@@ -335,6 +337,11 @@ class SyncEngine implements SyncHooks {
           [r.origin, r.seq],
         );
         _see(r.clock);
+        // Count the sequence even when an old peer offers a private import.
+        if (r.entity == DownloadHistory.entity &&
+            DownloadHistory.isPrivate(r.key)) {
+          continue;
+        }
         if (r.entity == 'download_job' &&
             ((r.field == 'cancel' && r.value != 'true') ||
                 (r.field.startsWith('progress:') &&

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:mai_an_core/catalogue.dart' show renewSyncDevice;
+import 'package:mai_an_core/download_history.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/zip_archive.dart';
@@ -57,31 +58,40 @@ String bundleTimestamp(DateTime t) {
       '_${two(t.hour)}${two(t.minute)}${two(t.second)}';
 }
 
-/// `_snapshot_sqlite`: SQLite's online backup of [src] into a fresh [dst],
-/// so a live connection (WAL or mid-transaction) needs no closing; a raw
-/// copy when the source won't open as a database. Nothing for a missing or
-/// empty source.
+/// Build the backup privately. A raw fallback after a failed read could
+/// include private requests written by older mobile builds.
 Future<void> snapshotSqlite(String src, String dst) async {
   final f = File(src);
   if (!f.existsSync() || f.lengthSync() == 0) return;
+  final temp = await Directory.systemTemp.createTemp('maian-snapshot-');
   try {
-    // Read-only, so the source side never grows a WAL file.
+    final copy = File('${temp.path}/library.db');
     final from = sqlite3.open(src, mode: OpenMode.readOnly);
     try {
-      final to = sqlite3.open(dst);
+      final to = sqlite3.open(copy.path);
       try {
-        // Python's backup(): every page in one step, copied as they are
-        // (VACUUM INTO would compact the file).
         await from.backup(to, nPage: -1).drain<void>();
+        if (to
+            .select(
+              "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_log'",
+            )
+            .isNotEmpty) {
+          to.execute('PRAGMA secure_delete = ON');
+          to.execute(
+            'DELETE FROM sync_log WHERE ${DownloadHistory.privateCellSql}',
+          );
+          // Remove discarded payloads from free pages in the copy too.
+          if (to.updatedRows > 0) to.execute('VACUUM');
+        }
       } finally {
         to.close();
       }
     } finally {
       from.close();
     }
-  } on SqliteException catch (e) {
-    stderr.writeln('sqlite backup failed ($e); falling back to copy');
-    f.copySync(dst);
+    await copy.copy(dst);
+  } finally {
+    await temp.delete(recursive: true);
   }
 }
 
@@ -166,8 +176,8 @@ Future<String> exportState({
   final ts = bundleTimestamp(now ?? DateTime.now());
   final out = '$dir/$kBundlePrefix$ts.zip';
   final tmpDb = '$out.db.tmp';
-  await snapshotSqlite(dbPath, tmpDb);
   try {
+    await snapshotSqlite(dbPath, tmpDb);
     _writeBundle(
       out: out,
       tmpDb: tmpDb,
