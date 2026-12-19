@@ -67,18 +67,13 @@ class ConfigStore {
       // Legacy defaults are empty and must not replace a saved phone login
       // when an old-format config is restored.
       for (final MapEntry(:key, :value) in split.credentials.entries) {
-        final login =
-            value[switch (key) {
-              'qobuz' => 'password_or_token',
-              'soulseek' => 'password',
-              _ => 'arl',
-            }];
+        final login = value['password'];
         final hasLogin = login is String && login.isNotEmpty;
         if (hasLogin || !saved.containsKey(key)) saved[key] = value;
       }
       if (saved.isNotEmpty) await vault.write(saved);
-      await _write(split.config);
     }
+    if (split.config != text) await _write(split.config);
     return saved.isEmpty ? split.config : updateConfigText(split.config, saved);
   }
 

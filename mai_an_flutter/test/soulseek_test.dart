@@ -14,7 +14,6 @@ import 'package:mai_an_lab/ui/source_capsule.dart';
 import 'package:mai_an_lab/search/landing_controller.dart';
 import 'package:mai_an_lab/search/local_search.dart';
 import 'package:mai_an_lab/search/search_screen.dart';
-import 'package:mai_an_lab/sources/streamrip_search.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 import 'package:mai_an_lab/ui/choice_menu.dart';
 import 'package:mai_an_lab/ui/expandable_tile.dart';
@@ -1870,18 +1869,20 @@ void main() {
     });
 
     test('Soulseek joins the switch only once turned on', () async {
-      expect(ctrl.switchSources, ['qobuz', 'deezer']);
+      expect(ctrl.switchSources, isEmpty);
       await config.update({
         'soulseek': {'enabled': true},
       });
-      expect(ctrl.switchSources, ['qobuz', 'deezer', 'soulseek']);
+      expect(ctrl.switchSources, ['soulseek']);
       await ctrl.setSource('soulseek');
       expect(ctrl.isSoulseek, isTrue);
       expect(ctrl.sourceLabel, 'Soulseek');
       await config.update({
         'soulseek': {'enabled': false},
       });
-      expect(ctrl.isSoulseek, isFalse);
+      // Soulseek is the only online source left (5.3): turned off, the
+      // switch is empty and Search keeps to the library.
+      expect(ctrl.switchSources, isEmpty);
     });
 
     test('no account yet: Soulseek stays in the switch and says why', () async {
@@ -2252,10 +2253,6 @@ void main() {
       repository: () => null,
       config: config,
       soulseek: session,
-      searcher: StreamripSearcher(
-        readConfig: () async => const SourceConfig(),
-        clientFactory: (_, _) => throw UnimplementedError(),
-      ),
     );
     addTearDown(ctrl.dispose);
     final lib = LibraryController(() async => throw UnimplementedError());

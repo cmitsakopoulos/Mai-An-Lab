@@ -50,7 +50,7 @@ const kDefaultQualityOptions = [
   SettingsOption('', 'Ask every time'),
   SettingsOption('mp3', 'High', subtitle: 'MP3 / AAC 320kbps'),
   SettingsOption('cd', 'CD Quality', subtitle: '16-bit FLAC'),
-  SettingsOption('hires', 'Hi-Res', subtitle: '24-bit FLAC (Deezer: 16-bit)'),
+  SettingsOption('hires', 'Hi-Res', subtitle: '24-bit FLAC'),
 ];
 
 class _StorageGroupState extends State<StorageGroup> {
@@ -241,7 +241,7 @@ class _StorageGroupState extends State<StorageGroup> {
             builder: (ctx, _) => SettingsSection(
               header: 'Search',
               children: [
-                for (final source in const ['qobuz', 'deezer', 'soulseek'])
+                for (final source in const ['soulseek'])
                   if (household.devices.any(
                     (d) => d.uid.isNotEmpty && d.sources.contains(source),
                   ))
@@ -1832,7 +1832,6 @@ class AboutGroup extends StatelessWidget {
           header: 'Credits',
           footer: '2026 Mai An Lab',
           children: [
-            SettingsTile(title: 'Streamrip', subtitle: 'nathom and community'),
             SettingsTile(
               title: 'Flutter',
               subtitle: 'Flutter and its community',

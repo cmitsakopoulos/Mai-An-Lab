@@ -4,7 +4,7 @@ import 'package:mai_an_core/search_result.dart';
 import '../sync/rpc.dart';
 import 'quality_selector.dart';
 
-const downloadSources = {'qobuz', 'deezer', 'soulseek'};
+const downloadSources = {'soulseek'};
 
 class DownloadDestination {
   const DownloadDestination({

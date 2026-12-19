@@ -25,7 +25,7 @@ import {confirmPrompt, renderManifestForm, openSheet} from '/js/components.js';
 const GROUPS = [
   ['playback', 'Playback & Sound', 'How the phone plays music.'],
   ['library', 'Library & Files', 'Where the music lives and how the library opens.'],
-  ['downloads', 'Downloads & Sources', 'Quality, folders, and the Qobuz, Deezer and Soulseek accounts.'],
+  ['downloads', 'Downloads & Sources', 'Quality, folders, and the Soulseek account.'],
   ['discovery', 'Discovery & Metadata', 'What Search shows first and how artist details are filled in.'],
   ['jarvis', 'Jarvis', 'The assistant: provider, model and personality.'],
   ['look', 'Look & feel', 'The phone app\'s glass, accent and category colours.'],
@@ -47,7 +47,7 @@ const FAMILIES = [
   [/^(storage\.library_folder|general\.startup_page|general\.library_sort)$/, 'Library'],
   [/^appearance\.show_(playlists|genres|artists|albums|tracks)$/, 'Library tabs'],
   [/^appearance\.(glass_opacity|pill_style|accent_color)$/, 'Colours and glass'],
-  [/^qobuz\./, 'Qobuz'], [/^deezer\./, 'Deezer'], [/^soulseek\./, 'Soulseek'],
+  [/^soulseek\./, 'Soulseek'],
   [/^landing\./, 'Search landing'], [/^general\.auto_enrich/, 'Metadata'],
   [/^assistant\.(gemini_|load_models)/, 'Gemini'], [/^assistant\.ollama_/, 'Ollama'],
   [/^(appearance\.show_jarvis|assistant\.)/, 'Assistant'],
@@ -65,18 +65,11 @@ const groupOf = (f, sec) => f.group || (f.key === 'storage.library_folder' ? 'li
 
 // The phone's rows that are the household's logins, shown in the Logins card.
 const LOGIN_KEYS = new Set([
-  'qobuz.use_auth_token', 'qobuz.email_or_userid', 'qobuz.password_or_token',
-  'qobuz.app_id', 'qobuz.app_secret', 'deezer.arl', 'soulseek.username', 'soulseek.password',
+  'soulseek.username', 'soulseek.password',
 ]);
 
 // ── Logins (5.2 F11): one per service for the household ──
 const LOGIN_FORMS = {
-  qobuz: {title: 'Qobuz', fields: [
-    ['email_or_userid', 'Email or user id', 'text'],
-    ['password_or_token', 'Password or token', 'password'],
-    ['use_auth_token', 'It\'s a token, not a password', 'checkbox'],
-  ]},
-  deezer: {title: 'Deezer', fields: [['arl', 'ARL cookie', 'password']]},
   soulseek: {title: 'Soulseek', fields: [
     ['username', 'Username', 'text'],
     ['password', 'Password', 'password'],
@@ -89,7 +82,7 @@ function loginLine(st) {
   const who = st.by ? ' by ' + st.by : '';
   const when = st.at ? ' · ' + agoMs(st.at) : '';
   if (st.locked) return 'Set' + who + when + ' · opens here once this computer meets a phone or computer that has the household key';
-  const name = st.account || st.username;
+  const name = st.username;
   return 'Set' + (name ? ' as ' + name : '') + who + when;
 }
 

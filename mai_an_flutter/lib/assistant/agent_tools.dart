@@ -201,23 +201,6 @@ List<Map<String, Object?>> agentTools() => [
     },
   },
   {
-    "name": "search_online",
-    "description":
-        "Search Qobuz ONLINE for tracks/albums the user may not own locally. Returns results. Set download=true to fetch the top result — this ALWAYS asks the user to confirm first.",
-    "parameters": {
-      "type": "object",
-      "properties": {
-        "query": {"type": "string", "description": "Online search query."},
-        "download": {
-          "type": "boolean",
-          "description":
-              "If true, offer to download the top match (requires user confirmation).",
-        },
-      },
-      "required": ["query"],
-    },
-  },
-  {
     "name": "web_search",
     "description":
         "Look anything up on the web that the library can't answer: an artist's story, what a song is about, release dates, who produced or sampled what, band members, new or upcoming releases, tours, what genre or scene something belongs to, translations of titles. Returns a written answer (Google) or search snippets, each with its source. Answer from what it returns, briefly naming the source; never guess facts you could look up.",
@@ -257,7 +240,7 @@ List<Map<String, Object?>> agentTools() => [
   {
     "name": "find_related_artists",
     "description":
-        "Artists the web calls similar to an artist (default: the one playing), split into those already in the user's library (playable now with play_music / enqueue_music) and the sources naming others (findable with search_online). Use for 'who else sounds like this', 'artists like X', 'build me a mix around X'.",
+        "Artists the web calls similar to an artist (default: the one playing), split into those already in the user's library (playable now with play_music / enqueue_music) and the sources naming others. Use for 'who else sounds like this', 'artists like X', 'build me a mix around X'.",
     "parameters": {
       "type": "object",
       "properties": {

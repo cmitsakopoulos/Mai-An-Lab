@@ -27,9 +27,12 @@ const files = [
 ];
 
 const album = SearchResult(
-  source: 'qobuz',
-  kind: SearchKind.album,
-  id: 'catalogue-album-42',
+  source: 'soulseek',
+  kind: SearchKind.track,
+  id: r'bob|Music\03 – Last.flac',
+  filename: r'Music\03 – Last.flac',
+  peer: PeerOffer(username: 'bob'),
+  size: 700,
 );
 
 DownloadJob enqueue(Dev from, Dev host, {String? uid}) =>
@@ -52,11 +55,10 @@ void main() {
     final phone = device('a'), host = device('b');
     final here = DownloadJobs(phone.cat), there = DownloadJobs(host.cat);
     here.setDefault('soulseek', host.uid);
-    there.setDefault('qobuz', host.uid);
     final request = enqueue(phone, host);
     here.handover(request.uid, pause: true);
     settle([phone, host], page: 1);
-    expect(there.defaults, {'soulseek': host.uid, 'qobuz': host.uid});
+    expect(there.defaults, {'soulseek': host.uid});
     expect(there.pauseRequested(request), isTrue);
     here.setDefault('soulseek', '');
     here.handover(request.uid, pause: false);
@@ -234,7 +236,7 @@ void main() {
 
     final finished = DownloadJobs(phone.cat).enqueue(
       targetDevice: host.uid,
-      source: 'qobuz',
+      source: 'soulseek',
       tier: 'cd',
       items: [album],
     );
@@ -348,7 +350,7 @@ void main() {
         filename: r'Folder\file.flac',
         peer: PeerOffer(username: 'ann'),
       ),
-      album,
+      SearchResult(source: 'library', kind: SearchKind.track, id: 'x'),
     ]) {
       expect(
         () => jobs.enqueue(

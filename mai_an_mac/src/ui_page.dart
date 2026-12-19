@@ -47,14 +47,6 @@ const uiHtml = r'''<!doctype html>
         <div class="omni-drop omni-list" id="omniList" role="listbox" hidden></div>
         <div class="omni-drop omni-list sug-drop" id="searchSug" role="listbox" hidden></div>
       </div>
-      <select class="dsp-select" id="searchLandingType" hidden aria-label="Result type">
-        <option value="all">All types</option><option value="track">Tracks</option><option value="album">Albums</option><option value="artist">Artists</option>
-      </select>
-      <select class="dsp-select" id="searchQuality" hidden aria-label="Download quality">
-        <option value="mp3">MP3 320</option>
-        <option value="cd" selected>FLAC CD</option>
-        <option value="hires">Hi-Res</option>
-      </select>
       <button class="primary" id="searchGo" hidden>Search</button>
       <button class="ghost slsk-status" id="slskStatusBtn" type="button" hidden title="Soulseek status and controls"><span class="dot" id="slskStatusDot"></span><span id="slskStatusText">Soulseek</span></button>
       <button class="ghost dl-row-btn" id="homeDownloadsBtn" type="button" hidden title="Downloads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span id="homeDlLabel">Downloads</span><span class="count" id="homeDlBadge"></span></button>
@@ -64,7 +56,7 @@ const uiHtml = r'''<!doctype html>
       </div>
     </div>
     <div id="searchViewBar" class="lib-bar" hidden>
-      <div class="seg" id="searchMediaType" aria-label="Result type"><button data-v="all">All</button><button data-v="track">Tracks</button><button data-v="album">Albums</button><button data-v="artist">Artists</button></div>
+
       <div class="seg" id="slskView" hidden aria-label="Soulseek view"><button data-v="folders">Folders</button><button data-v="files">Tracks</button></div>
       <button class="ghost small" id="searchSelect" hidden>Select</button>
     </div>
@@ -425,8 +417,8 @@ const uiHtml = r'''<!doctype html>
       <div class="card danger-zone" data-block="unpair" data-group="sync" data-device="both" data-keywords="unpair forget reset danger">
         <div class="head"><h2>Unpair</h2></div><div id="dangerCard"></div>
       </div>
-      <div class="card" data-block="logins" data-group="downloads" data-device="both" data-keywords="qobuz deezer soulseek login logins account accounts password arl token username email sign in credentials household">
-        <div class="head"><div><h2>Logins</h2><div class="sub">One Qobuz, Deezer and Soulseek login for the whole household: set it here or on any phone or computer, and every one uses it. The server only passes it on, sealed.</div></div><div class="right" id="loginsRight"></div></div>
+      <div class="card" data-block="logins" data-group="downloads" data-device="both" data-keywords="soulseek login logins account accounts password username sign in credentials household">
+        <div class="head"><div><h2>Logins</h2><div class="sub">One Soulseek login for the whole household: set it here or on any phone or computer, and every one uses it. The server only passes it on, sealed.</div></div><div class="right" id="loginsRight"></div></div>
         <div id="loginsCard"></div>
       </div>
       <div class="card" data-block="artistpics" data-group="discovery" data-device="mac" data-keywords="artist artists picture pictures photo photos image images deezer avatar">

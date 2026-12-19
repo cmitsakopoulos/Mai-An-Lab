@@ -309,7 +309,7 @@ const kSearchInfo = <String, (String, String)>{
     'Download quality',
     'High, CD Quality and Hi-Res are what you end up with, whatever the '
         'source.\n\n'
-        'Qobuz and Deezer send that quality directly. On Soulseek, the best '
+        'On Soulseek, the best '
         'copy that matches is picked; if only lossless is found for High, it '
         'is downloaded and converted to AAC 320, and the converted file is '
         'the download.',

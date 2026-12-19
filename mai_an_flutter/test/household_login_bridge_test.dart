@@ -59,66 +59,52 @@ void main() {
     return c is Map ? c.cast<String, Object?>() : null;
   }
 
+  Map<String, Object?> sk(String password) => {
+    'username': 'peer',
+    'password': password,
+    'listen_port': 50300,
+    'upload_slots_wifi': 3,
+    'upload_slots_cellular': 1,
+  };
+
+  Future<Object?> password(String source) async =>
+      ((await cell(source))!['login'] as Map)['password'];
+
   test('a login here goes out; one from elsewhere comes in', () async {
     await bridge.reconcile();
     expect(await bridge.key(), isNull, reason: 'nothing to share yet');
 
-    await settings.update({
-      'deezer': {'arl': 'one'},
-    });
+    await settings.update({'soulseek': sk('one')});
     await bridge.reconcile();
     final key = (await bridge.key())!;
-    expect((await cell('deezer'))!['login'], {'arl': 'one'});
+    expect(await password('soulseek'), 'one');
     expect(prefs[HouseholdLoginBridge.keyPref], isNot(contains('one')));
 
     // Changed on another device: it replaces the one here.
-    await repo.householdLoginWrite('deezer', const {'arl': 'two'}, key.encode());
+    await repo.householdLoginWrite('soulseek', sk('two'), key.encode());
     await bridge.reconcile();
-    expect(settings.config.sources.deezer.arl, 'two');
+    expect(settings.config.sources.soulseek.password, 'two');
     await bridge.reconcile();
-    expect((await cell('deezer'))!['login'], {'arl': 'two'});
+    expect(await password('soulseek'), 'two');
 
     // Removed elsewhere: cleared here.
-    await repo.householdLoginWrite('deezer', null, key.encode());
+    await repo.householdLoginWrite('soulseek', null, key.encode());
     await bridge.reconcile();
-    expect(settings.config.sources.deezer.arl, '');
+    expect(settings.config.sources.soulseek.password, '');
 
     // Cleared here: removed everywhere.
+    await settings.update({'soulseek': sk('three')});
+    await bridge.reconcile();
+    expect(await password('soulseek'), 'three');
     await settings.update({
-      'deezer': {'arl': 'three'},
+      'soulseek': {'password': ''},
     });
     await bridge.reconcile();
-    expect((await cell('deezer'))!['login'], {'arl': 'three'});
-    await settings.update({
-      'deezer': {'arl': ''},
-    });
-    await bridge.reconcile();
-    expect((await cell('deezer'))!['removed'], isTrue);
-  });
-
-  test('a Qobuz login without app id gets the defaults here', () async {
-    final key = HouseholdKey.generate();
-    await bridge.meet(_Mac(key));
-    await repo.householdLoginWrite('qobuz', const {
-      'use_auth_token': true,
-      'email_or_userid': 'user',
-      'password_or_token': 'token',
-    }, key.encode());
-    await bridge.reconcile();
-    final q = settings.config.sources.qobuz;
-    expect([q.emailOrUserid, q.passwordOrToken], ['user', 'token']);
-    expect(q.appId, isNotEmpty);
-    // Settles: the next rounds change nothing.
-    await bridge.reconcile();
-    final marks = Map.of(prefs[HouseholdLoginBridge.markPref]! as Map);
-    await bridge.reconcile();
-    expect(prefs[HouseholdLoginBridge.markPref], marks);
+    expect((await cell('soulseek'))!['removed'], isTrue);
   });
 
   test('keys meet: the older is kept and logins are sealed again', () async {
-    await settings.update({
-      'deezer': {'arl': 'mine'},
-    });
+    await settings.update({'soulseek': sk('mine')});
     await bridge.reconcile();
     final mine = (await bridge.key())!;
 
@@ -138,6 +124,6 @@ void main() {
     );
     await bridge.meet(_Mac(older));
     expect((await bridge.key())!.id, older.id);
-    expect((await cell('deezer'))!['login'], {'arl': 'mine'});
+    expect(await password('soulseek'), 'mine');
   });
 }

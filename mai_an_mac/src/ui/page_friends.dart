@@ -422,7 +422,7 @@ function cardRow(c, sheet) {
   const find = () => {
     post('/api/friends/inbox/read', {key: c.key});
     sheet.close();
-    app.searchOnline([song.artist, song.title].filter(Boolean).join(' '), 'qobuz');
+    app.searchOnline([song.artist, song.title].filter(Boolean).join(' '), 'soulseek');
   };
   const tag = where === 'none' ? badge('Not in your library', 'dev')
     : m.confidence === 'probable' ? badge('Probably', 'warn') : null;
@@ -617,7 +617,7 @@ function tasteFriend(f, sheet) {
       return el('div', {class: 'row', style: line + (ref ? '' : ';opacity:.75')},
         el('div', {class: 'grow'}, t.title, t.artist ? ' · ' + t.artist : '', ' ', ref ? null : badge('Not in your library', 'dev')),
         ref ? btn('Play', () => app.playPaths([ref], 0, '“' + t.title + '”'), 'ghost', 'play')
-          : btn('Find this', () => { sheet.close(); app.searchOnline([t.artist, t.title].filter(Boolean).join(' '), 'qobuz'); }, 'ghost', 'search'));
+          : btn('Find this', () => { sheet.close(); app.searchOnline([t.artist, t.title].filter(Boolean).join(' '), 'soulseek'); }, 'ghost', 'search'));
     }));
   }
   return out;
@@ -766,7 +766,7 @@ async function openCopy(key, changed) {
       return el('div', {class: 'row', style: line + (ref ? '' : ';opacity:.75')},
         el('div', {class: 'grow'}, el('div', {}, x.title, x.artist ? ' · ' + x.artist : '', ' ', tag), x.album ? el('div', {class: 'tiny mute'}, x.album) : null),
         ref ? btn('Play', () => { app.playPaths(refs, refs.indexOf(ref), '“' + p.title + '”'); }, '', 'play')
-          : btn('Find this', () => { sheet.close(); app.searchOnline([x.artist, x.title].filter(Boolean).join(' '), 'qobuz'); }, 'ghost', 'search'),
+          : btn('Find this', () => { sheet.close(); app.searchOnline([x.artist, x.title].filter(Boolean).join(' '), 'soulseek'); }, 'ghost', 'search'),
         ed && i > 0 ? btn('', () => edit({op: 'move', id: x.id, to: i - 1}), 'icon', 'up') : null,
         ed && i < rows.length - 1 ? btn('', () => edit({op: 'move', id: x.id, to: i + 1}), 'icon', 'down') : null,
         ed ? btn('', () => edit({op: 'remove', id: x.id}), 'icon', 'x') : null);

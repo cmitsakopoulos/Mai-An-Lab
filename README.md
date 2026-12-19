@@ -2,7 +2,7 @@
 
 A music player for Android that learns how your library *sounds*. It
 analyses every track on the phone and builds playlists and stations from
-acoustic similarity. It downloads from Qobuz, Deezer and Soulseek, and has
+acoustic similarity. It can download from Soulseek, and has
 an AI assistant, Jarvis, that knows your music. A companion app for the Mac
 pairs with it over Wi-Fi or a USB cable.
 
@@ -37,10 +37,9 @@ for speed. The analysis measures tempo, key, energy and timbre. Your library
 becomes a map of how it sounds. **Auto-play** and **stations** keep playing
 similar music from your own collection once your queue runs out.
 
-**Search and downloads.** Each search covers your library and the source you
-pick: Qobuz, Deezer or Soulseek. You choose the quality for each download, and downloads arrive
-tagged, with artwork. Qobuz and Deezer need **your own subscription**, and
-Mai An signs in with your account.
+**Search and downloads.** Each search covers your library and, when you pick
+it, Soulseek. You choose the quality for each download, and downloads arrive
+tagged, with artwork.
 
 **Soulseek.** This is optional, and it is careful by design:
 - **VPN only.** Mai An won't connect without a VPN that carries all your
@@ -60,7 +59,7 @@ online, and research and fix artist metadata. It uses your own
 Google Gemini key, or a local model through Ollama or LM Studio.
 
 **Metadata workbench.** Find and fix missing or wrong tags using
-MusicBrainz, Qobuz and AI lookups.
+MusicBrainz and AI lookups.
 
 **Audio.**
 - **The 10-band equaliser** needs Android 9 or later; older phones get the
@@ -151,6 +150,21 @@ decisions, and the plans they came from. Start at
 | Mai An Companion for the Mac (Dart) | [`mai_an_mac/`](mai_an_mac/) |
 | The Soulseek engine (C#, .NET for Android) | [`soulseek_engine/`](soulseek_engine/) |
 
+## Qobuz and Deezer: removed
+
+Versions up to 5.2.2 could search and download from Qobuz and Deezer with your
+own subscription. **That feature is deprecated and has been removed from
+every app** (Android, Mac Companion, server), starting with the release after
+5.2.2. It used private APIs those services don't offer to other apps, and
+their terms don't allow that, even for subscribers. The code is gone, not
+hidden. On first start after the update, Qobuz and Deezer logins are deleted
+from the device and from the household's shared logins.
+
+Releases before that are still on GitHub as history, but they are no longer
+supported, and we ask you not to use their Qobuz or Deezer features. New
+releases and artist pictures still come from Deezer's free public API, which
+needs no account.
+
 ## History
 
 Before 3.0, Mai-An Lab was a Python app built with
@@ -163,5 +177,5 @@ GPL-3.0; see [LICENSE](LICENSE). The Soulseek engine is GPL-3.0 with
 Soulseek.NET's Additional Terms ([soulseek_engine/LICENSE](soulseek_engine/LICENSE)).
 Third-party notices are in [THIRD_PARTY.md](mai_an_flutter/docs/THIRD_PARTY.md).
 
-Mai An isn't affiliated with Qobuz, Deezer, Soulseek or Soulseek.NET. Use it
-within your subscriptions' terms and the law where you live.
+Mai An isn't affiliated with Deezer, Soulseek or Soulseek.NET. Use it
+within the terms of the services it talks to and the law where you live.

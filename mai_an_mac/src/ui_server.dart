@@ -1576,7 +1576,7 @@ class UiServer {
           return _bad(req, CompanionServer.serverNoDownload, 403);
         }
         if (source is! String ||
-            !const ['qobuz', 'deezer', 'soulseek'].contains(source)) {
+            source != 'soulseek') {
           return _bad(req, 'Unknown service');
         }
         final login = b['login'];
@@ -2641,20 +2641,11 @@ class UiServer {
   }
 
   /// A login from the page, completed with what the page doesn't ask for:
-  /// Qobuz's app id and secrets are found when it signs in; Soulseek keeps
-  /// the port and upload slots it had (else the usual ones).
+  /// Soulseek keeps the port and upload slots it had (else the usual ones).
   Map<String, Object?> _completeLogin(String source, Object? login) {
     if (login is! Map) throw const FormatException('Invalid login');
     final had = server.downloadCredentials.read(source) ?? const {};
     final out = switch (source) {
-      'qobuz' => <String, Object?>{
-        'use_auth_token': login['use_auth_token'] == true,
-        'email_or_userid': '${login['email_or_userid'] ?? ''}'.trim(),
-        'password_or_token': '${login['password_or_token'] ?? ''}',
-        'app_id': had['app_id'] ?? '',
-        'secrets': had['secrets'] ?? const <String>[],
-      },
-      'deezer' => <String, Object?>{'arl': '${login['arl'] ?? ''}'.trim()},
       _ => <String, Object?>{
         'username': '${login['username'] ?? ''}'.trim(),
         'password': '${login['password'] ?? ''}',

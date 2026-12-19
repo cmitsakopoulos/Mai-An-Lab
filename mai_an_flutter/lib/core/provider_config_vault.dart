@@ -21,10 +21,14 @@ class ProviderConfigVault {
     // Normal settings are still readable and the user may enter a new login.
     if (clear == null) return {};
     final raw = jsonDecode(clear) as Map<String, Object?>;
-    return {
+    final values = {
       for (final MapEntry(:key, :value) in raw.entries)
-        key: Map<String, Object?>.from(value as Map),
+        if (!removedProviderSections.contains(key))
+          key: Map<String, Object?>.from(value as Map),
     };
+    // Qobuz and Deezer logins saved before 5.3 are wiped on first read.
+    if (values.length != raw.length) await write(values);
+    return values;
   }
 
   Future<void> write(Map<String, Map<String, Object?>> values) async {
@@ -40,11 +44,19 @@ class ProviderConfigVault {
   }
 }
 
+/// Sections of logins for services removed in 5.3 (Qobuz, Deezer). Their
+/// tables are dropped from the config file and the vault on first start.
+const removedProviderSections = {'qobuz', 'deezer'};
+
 /// Splits credential fields out of TOML at the parsed-key level, including
 /// inline tables, quotes and dotted keys. Non-provider settings stay portable.
 ({String config, Map<String, Map<String, Object?>> credentials})
 splitProviderConfig(String text) {
   final parsed = TomlDocument.parse(text).toMap();
+  var removed = false;
+  for (final section in removedProviderSections) {
+    removed |= parsed.remove(section) != null;
+  }
   final credentials = <String, Map<String, Object?>>{};
   for (final MapEntry(key: source, value: keys)
       in providerCredentialKeys.entries) {
@@ -58,7 +70,7 @@ splitProviderConfig(String text) {
     if (values.isNotEmpty) credentials[source] = values;
   }
   return (
-    config: credentials.isEmpty
+    config: credentials.isEmpty && !removed
         ? text
         : TomlDocument.fromMap(parsed).toString(),
     credentials: credentials,

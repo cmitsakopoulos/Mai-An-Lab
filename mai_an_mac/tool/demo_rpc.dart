@@ -67,16 +67,13 @@ class DemoRpc {
     'meta.apply': 1,
     'meta.cover_options': 1,
     'search.image': 1,
-    'search.online': 1,
     'search.rows': 1,
-    'search.album_tracks': 1,
     'downloads.targets': 1,
     'downloads.state': 1,
     'soulseek.state': 1,
     'soulseek.connect': 1,
     'soulseek.disconnect': 1,
     'soulseek.search': 1,
-    'search.preview_audio': 1,
     'player.autoplay': 1,
     'player.start_radio': 1,
     'assistant.state': 1,
@@ -129,9 +126,6 @@ class DemoRpc {
     'haptics.haptic_feedback_enabled': true,
     'haptics.eq_drag_intensity': 'light',
     'haptics.swipe_queue_intensity': 'medium',
-    'qobuz.use_auth_token': false,
-    'qobuz.email_or_userid': 'listener@example.com',
-    'qobuz.app_id': '',
     'soulseek.enabled': true,
     'soulseek.username': 'demo_listener',
     'soulseek.listen_port': 50300,
@@ -148,7 +142,6 @@ class DemoRpc {
     'assistant.personality_prompt': '',
   };
   final Set<String> _secrets = {
-    'qobuz.password_or_token',
     'assistant.gemini_api_key',
   };
 
@@ -245,7 +238,7 @@ class DemoRpc {
             'enum',
             'Default download quality',
             'downloads',
-            help: 'Preferred audio tier when downloading from Qobuz or Deezer.',
+            help: 'Preferred audio tier when downloading from Soulseek.',
             def: '',
             keywords: ['flac', 'mp3', 'hi-res'],
             options: [
@@ -422,39 +415,6 @@ class DemoRpc {
         'id': 'accounts',
         'title': 'Accounts & Sources',
         'fields': [
-          _f(
-            'qobuz.use_auth_token',
-            'bool',
-            'Qobuz: Use session token authentication',
-            'downloads',
-            def: false,
-            advanced: true,
-            keywords: ['qobuz', 'token'],
-          ),
-          _f(
-            'qobuz.email_or_userid',
-            'string',
-            'Qobuz user ID or email',
-            'downloads',
-            hasDef: false,
-            keywords: ['qobuz', 'account'],
-          ),
-          _f(
-            'qobuz.password_or_token',
-            'secret',
-            'Qobuz password or session token',
-            'downloads',
-            keywords: ['qobuz', 'password'],
-          ),
-          _f(
-            'qobuz.app_id',
-            'string',
-            'Qobuz App ID',
-            'downloads',
-            hasDef: false,
-            advanced: true,
-            keywords: ['qobuz', 'api'],
-          ),
           _f(
             'soulseek.enabled',
             'bool',
@@ -861,45 +821,6 @@ class DemoRpc {
         final b = key == null ? null : artBytes?.call(key.group(1)!);
         if (b == null) return err('not_found', 'No cover');
         return ok({'type': 'image/jpeg', 'data': base64Encode(b)});
-      case 'search.online' || 'search.preview_audio':
-        if (!vpnUp) {
-          return err(
-            'denied',
-            'Turn on the VPN on the phone to search Qobuz or Deezer from the Mac.',
-          );
-        }
-        if (f['m'] == 'search.preview_audio') {
-          return err('not_found', 'No preview in the demo');
-        }
-        final q = '${p['query'] ?? ''}';
-        final src = '${p['source'] ?? 'qobuz'}';
-        final id = '${p['appendTo'] ?? f['id']}';
-        final items = <Map<String, Object?>>[
-          if (p['appendTo'] == null)
-            for (var i = 1; i <= 6; i++)
-              {
-                'id': '$src$i',
-                'source': src,
-                'media_type': i <= 2 ? 'album' : 'track',
-                'ui_title': '$q ${i <= 2 ? 'Album' : 'Track'} $i',
-                'ui_subtitle': 'Demo Artist',
-                'name': '$q $i',
-                'artist': 'Demo Artist',
-                'num_tracks': i <= 2 ? 10 : null,
-                'image':
-                    'https://e-cdns-images.dzcdn.net/images/cover/a1b0c0de0000000000${i % 3}0/250x250-000000-80-0-0.jpg',
-                'duration': 200 + i * 7,
-                'quality': i.isEven ? 'Hi-Res 24/96' : 'CD 16/44.1',
-              },
-        ];
-        if (p['appendTo'] == null) _searches.putOnline(id, src, items);
-        return ok({
-          'source': src,
-          'query': q,
-          'searchId': id,
-          'items': items,
-          'added': items.length,
-        });
       case 'search.rows':
         final source = '${p['source'] ?? ''}';
         final rows = _searches.rows(
@@ -908,22 +829,6 @@ class DemoRpc {
           view: '${p['view'] ?? 'all'}',
         );
         return rows == null ? err('not_found', 'Search again') : ok(rows);
-      case 'search.album_tracks':
-        final source = '${p['source']}';
-        return ok({
-          'source': source,
-          'items': [
-            for (var i = 1; i <= 3; i++)
-              {
-                'id': '${p['albumId']}-$i',
-                'source': source,
-                'media_type': 'track',
-                'ui_title': 'Demo track $i',
-                'artist': 'Demo Artist',
-                'quality': 'CD 16/44.1',
-              },
-          ],
-        });
       case 'downloads.targets':
         return ok({
           'defaultTier': 'cd',
@@ -937,7 +842,7 @@ class DemoRpc {
                 'name': name,
                 'kind': kind,
                 'reachable': true,
-                'can': ['qobuz', 'deezer', 'soulseek'],
+                'can': ['soulseek'],
                 'vpn': vpnUp,
               },
           ],

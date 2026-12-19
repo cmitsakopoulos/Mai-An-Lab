@@ -540,18 +540,6 @@ class _SearchScreenState extends State<SearchScreen> {
                                 )
                               : null,
                         ),
-                      if (ctrl.previewCardVisible)
-                        ProgressBanner(
-                          value: null,
-                          overlay: true,
-                          status: ctrl.previewDetail.trim().isEmpty
-                              ? ctrl.previewStatus
-                              : '${ctrl.previewStatus} · ${ctrl.previewDetail}',
-                          action: TextButton(
-                            onPressed: ctrl.cancelPreview,
-                            child: const Text('Stop'),
-                          ),
-                        ),
                     ];
                     return Stack(
                       fit: StackFit.expand,
@@ -885,19 +873,9 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
           sliver: SliverList.builder(
             key: ValueKey(_placeKey),
-            itemCount: groups.length + 1,
+            itemCount: groups.length,
             itemBuilder: (context, gi) {
-              if (gi == groups.length) return _moreFooter(ctrl);
               final g = groups[gi];
-              // Near the end: ask Qobuz/Deezer for the next page (P2).
-              if (gi >= groups.length - 10 &&
-                  ctrl.canLoadMore &&
-                  !ctrl.loadingMoreResults &&
-                  ctrl.loadMoreError == null) {
-                WidgetsBinding.instance.addPostFrameCallback(
-                  (_) => unawaited(ctrl.loadMoreResults()),
-                );
-              }
               final rk = ctrl.resultKey(g.root.item);
               final isFresh =
                   _seenRowKeys.add(rk) && hadSeenBefore && animateStreamed;
@@ -926,33 +904,15 @@ class _SearchScreenState extends State<SearchScreen> {
               }
               final open = g.children.isNotEmpty;
               final childWidgets = [
-                for (final (idx, child) in g.children) ...[
-                  if (child.item['media_type'] == 'load_more_artist')
-                    Builder(
-                      builder: (context) {
-                        WidgetsBinding.instance.addPostFrameCallback(
-                          (_) => ctrl.autoLoadArtistAlbums(child.item),
-                        );
-                        return _buildResultRow(
-                          ctrl,
-                          idx,
-                          child.item,
-                          depth: child.depth,
-                          transfers: transfers,
-                          job: job,
-                        );
-                      },
-                    )
-                  else
-                    _buildResultRow(
-                      ctrl,
-                      idx,
-                      child.item,
-                      depth: child.depth,
-                      transfers: transfers,
-                      job: job,
-                    ),
-                ],
+                for (final (idx, child) in g.children)
+                  _buildResultRow(
+                    ctrl,
+                    idx,
+                    child.item,
+                    depth: child.depth,
+                    transfers: transfers,
+                    job: job,
+                  ),
               ];
               return AnimatedContainer(
                 duration: noMotion
@@ -1009,44 +969,6 @@ class _SearchScreenState extends State<SearchScreen> {
         ),
       ],
     );
-  }
-
-  /// Under the last row: loading more, or why more couldn't load.
-  Widget _moreFooter(SearchTabController ctrl) {
-    if (ctrl.loadingMoreResults) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 16),
-        child: Center(
-          child: SizedBox(
-            width: 18,
-            height: 18,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        ),
-      );
-    }
-    if (ctrl.loadMoreError case final why?) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                "Couldn't load more: $why",
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: context.tones.dim, fontSize: 12),
-              ),
-            ),
-            TextButton(
-              onPressed: ctrl.retryLoadMore,
-              child: const Text('Try again'),
-            ),
-          ],
-        ),
-      );
-    }
-    return const SizedBox.shrink();
   }
 
   /// Nothing to list: every result filtered out, or nothing found.
@@ -1155,10 +1077,6 @@ class _SearchScreenState extends State<SearchScreen> {
         ctrl.ownsTrack(item)) {
       item = {...item, 'is_in_library': true};
     }
-    final previewable =
-        item['source'] != 'soulseek' &&
-        mType == 'track' &&
-        item['previewable'] != false;
     if (mType == 'get_album') {
       final album = item['album_result']! as Map<String, Object?>;
       return Padding(
@@ -1204,9 +1122,6 @@ class _SearchScreenState extends State<SearchScreen> {
       selected: ctrl.isSelected(item),
       expanded: ctrl.isNodeExpanded(item),
       loadingChildren: ctrl.isNodeLoading(item),
-      loadingMore: ctrl.isLoadingMore(item),
-      playing: mType == 'track' && ctrl.isRowPlaying(item),
-      previewState: ctrl.previewStateFor(item),
       downloadProgress: progress,
       online:
           !soulseek ||
@@ -1218,8 +1133,6 @@ class _SearchScreenState extends State<SearchScreen> {
       onTap: () {
         if (ctrl.selectionMode && SearchTabController.isSelectable(item)) {
           ctrl.toggleSelection(item);
-        } else if (previewable) {
-          unawaited(ctrl.togglePreview(index, item));
         } else if (mType == 'artist' || mType == 'album') {
           unawaited(ctrl.toggleNode(item));
         } else {
@@ -1234,7 +1147,6 @@ class _SearchScreenState extends State<SearchScreen> {
           ? ctrl.toggleSelection(item)
           : _openResultMenu(ctrl, index, item),
       onDownload: () => _downloadOne(item),
-      onLoadMore: () => unawaited(ctrl.loadMoreArtistAlbums(item)),
     );
   }
 
@@ -1320,16 +1232,9 @@ class _SearchScreenState extends State<SearchScreen> {
     Map<String, Object?> item,
   ) {
     final mType = '${item['media_type'] ?? 'track'}';
-    final previewable =
-        item['source'] != 'soulseek' &&
-        mType == 'track' &&
-        item['previewable'] != false;
     final user = item['username'];
     unawaited(
       showSearchResultMenu(context, item, (
-        preview: previewable
-            ? () => unawaited(ctrl.togglePreview(index, item))
-            : null,
         download: mType == 'track' || mType == 'album'
             ? () => _downloadOne(item)
             : null,

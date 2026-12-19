@@ -11,11 +11,9 @@ import '../data/library_repository.dart';
 import '../data/metadata_queries.dart' show genreName, kGapNone;
 import '../player/queue_store.dart' show Prefs;
 import '../search/new_releases.dart' show kMusicBrainzDefaultContact;
-import '../sources/source_client.dart';
 import '../stations/genre_taxonomy.dart';
 import 'metadata_ai.dart';
 import 'metadata_enrich.dart';
-import 'metadata_qobuz.dart';
 import 'metadata_service.dart';
 import 'musicbrainz.dart';
 
@@ -35,7 +33,6 @@ class WorkbenchController extends ChangeNotifier {
     required this.service,
     required this.researcher,
     required this.prefs,
-    this.qobuzClient,
     MusicBrainzClient Function()? musicBrainz,
     ProgressNotifier Function(String title, void Function() onCancel)? notifier,
   }) : _musicBrainz =
@@ -50,7 +47,6 @@ class WorkbenchController extends ChangeNotifier {
   final MetadataService service;
   final MetadataResearcher Function(LibraryRepository repo) researcher;
   final Prefs prefs;
-  final Future<SourceClient> Function()? qobuzClient;
   final MusicBrainzClient Function() _musicBrainz;
   final ProgressNotifier Function(String title, void Function() onCancel)
   _notifier;
@@ -97,16 +93,8 @@ class WorkbenchController extends ChangeNotifier {
   String rName = '';
   bool rSearching = false;
 
-  String get syncProvider {
-    final p = prefs.getString('sync_provider', 'musicbrainz');
-    return p == 'qobuz' ? 'qobuz' : 'musicbrainz';
-  }
-
-  set syncProvider(String p) {
-    if (p == syncProvider) return;
-    prefs.set('sync_provider', p).ignore();
-    notifyListeners();
-  }
+  /// MusicBrainz is the only sync source since Qobuz was removed (5.3).
+  String get syncProvider => 'musicbrainz';
 
   LibraryRepository? get _repo {
     final r = repository();
@@ -916,14 +904,6 @@ class WorkbenchController extends ChangeNotifier {
       got.isNotEmpty ? WbTone.success : WbTone.warn,
     );
     _scheduleWalkRefresh();
-  }
-
-  /// `_fetch_qobuz_action`'s lookup: Qobuz's genres for one artist (the
-  /// editor adds them). Throws when Qobuz can't be used.
-  Future<Map<String, Object?>> fetchQobuz(String name) {
-    final f = qobuzClient;
-    if (f == null) throw StateError('Qobuz is not configured');
-    return fetchQobuzArtistMetadata(f, name);
   }
 
   // ── genre vocabulary helpers ──────────────────────────────────────────────

@@ -8,6 +8,32 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Round 8: Qobuz and Deezer removed (X1–X10, 2026-12-19)
+
+Plan: `docs/PLAN_REMOVE_STREAMING.md`. Why: those integrations used private
+APIs against the services' terms, and Deezer's streams were decrypted. Search
+is the library plus Soulseek on every platform. Nothing is hidden behind a
+flag; the code is deleted (old code is in git history before this commit).
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| X1 | Core: Qobuz/Deezer clients, Deezer decryption, Streamrip search/API, downloadable streams, source exceptions/metadata and their tests deleted. `providerCredentialKeys` is Soulseek only; download jobs accept `soulseek` or `library`; formats lose the provider quality tiers. `RankedSearches` keeps Soulseek searches only (`putOnline`/`appendOnline` gone). | `mai_an_core/lib/sources/*`, `sources.dart`, `provider_credentials.dart`, `src/download_jobs.dart`, `src/formats.dart`, `soulseek/ranked.dart` | all | none (shared Dart) |
+| X2 | Phone Search and downloads: sources are `['soulseek']` (the source chip stays); previews, quality tiers for providers, provider downloads and receipts removed. `FormatCompletionAdapter.completeProviderTrack` removed. | `mai_an_flutter/lib/search/*`, `downloads/*`, `sync/search_rpc.dart` | Android, iOS | **Check:** `main.dart` still builds a `CatalogueJournal` on iOS; it now gets no new receipts (they were for Qobuz/Deezer only) and only restores old ones. Remove it on the iOS line when convenient. |
+| X3 | Settings and onboarding: Account is the Soulseek login only; onboarding has no Qobuz/Deezer steps and the "Streamrip Downloader" card is now "Soulseek Downloader". | `settings/*`, `onboarding/*`, `core/app_config.dart` | Android, iOS | none |
+| X4 | Metadata: Qobuz lookups and cover search gone; MusicBrainz (+ AI) only, on phone and Companion. | `metadata/*`, `sync/metadata_rpc.dart`, `mai_an_mac/src/ui/page_metadata.dart` | all | none |
+| X5 | Deferred: new releases and artist pictures still use Deezer's free public API (no login, no audio). `Artwork.needsProviderRoute` (iOS artwork guard for those hosts) is kept. | `search/new_releases.dart`, `player/ui/artwork.dart` | all | keep the guard |
+| X6 | Jarvis: `online_search.dart` and its tools removed. | `assistant/*` | Android, iOS | none |
+| X7 | Companion: its own Qobuz/Deezer search (`mac_online_search_rpc`), provider downloads (`provider_download_runner`; `HostDownloadCompletion` moved to `host_download_completion.dart`), previews, the Qobuz/Deezer login forms and Search options removed. New-release covers come from `release_covers.dart` (Deezer CDN / Cover Art Archive), then the phone. Search, Downloads, Library, Friends and Hub "search again" all go to Soulseek. | `mai_an_mac/src/*`, `src/ui/*`, `tool/demo_rpc.dart` | macOS | n/a |
+| X8 | Stored data: on first start the phone's vault and `config.toml` drop the `[qobuz]`/`[deezer]` logins (`removedProviderSections`); the Companion deletes its `qobuz`/`deezer` vault entries. `HouseholdLogins.dropRemoved()` writes a tombstone for those shared logins so every device in the household loses them; the phone runs it in `householdLoginCellsJob`, the Companion in `DownloadCredentials._migrate`. Old download history keeps its rows (old `qobuz`/`deezer` labels and colours stay for them). | `mai_an_core/lib/household_logins.dart`, `mai_an_flutter/lib/core/provider_config_vault.dart`, `config_file.dart`, `data/library_sync_jobs.dart`, `mai_an_mac/src/download_credentials.dart` | all | iOS gets it via shared Dart; make sure the iOS start-up path also runs `householdLoginCellsJob` (it does if it shares `library_sync_jobs.dart`) |
+| X9 | Android native: `DownloadVpn.kt` (the VPN service for provider downloads) deleted; `AppChannels.kt` loses its channel. | `android/app/src/main/kotlin/.../DownloadVpn.kt`, `AppChannels.kt` | Android | Check for any Swift counterpart of the download-VPN channel and remove it |
+| X10 | Docs: README "Qobuz and Deezer: removed" notice (deprecated, removed, older releases unsupported); CHANGELOG "Removed"; READMEs updated. The 5.3.0 release notes must repeat the notice. | `README.md`, `CHANGELOG.md`, `mai_an_flutter/README.md`, `docs/images/search-5.1/README.md` | — | — |
+
+Checks run: `mai_an_core` analyze clean, `dart test` 586 pass;
+`mai_an_flutter` analyze clean (2 old infos), `flutter test` 1637 pass (9
+skipped); `mai_an_mac` analyze clean, `dart test` 383 pass (3 skipped,
+including the Chrome-gated search page test, updated but not run). Not yet
+seen on a Pixel or the Companion.
+
 ## Round 7: Settings mop-up (M1–M8, 2026-12-19)
 
 Fewer pages and rows in the main Settings list. All shared Dart; iOS gets it

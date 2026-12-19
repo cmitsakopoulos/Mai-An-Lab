@@ -59,11 +59,11 @@ import 'features.dart';
 import 'ffmpeg.dart';
 import 'copy_format.dart';
 import 'addressed_download_runner.dart';
-import 'provider_download_runner.dart';
+import 'host_download_completion.dart';
 import 'host_engine_package.dart';
 import 'library_conversion.dart';
 import 'mac_soulseek.dart';
-import 'mac_online_search_rpc.dart';
+import 'release_covers.dart';
 import 'mac_soulseek_rpc.dart';
 import 'soulseek_download_runner.dart';
 import 'playback.dart';
@@ -506,18 +506,6 @@ class CompanionServer {
         _soulseekRpc.owns('${params['searchId'] ?? ''}')) {
       return _soulseekRpc.call(method, params);
     }
-    // 5.2 F11: this Mac's own Qobuz and Deezer, with the household logins.
-    if (device == hereDevice && MacOnlineSearchRpc.methods.contains(method)) {
-      return onlineRpc.call(method, params, id: id);
-    }
-    if (method == 'search.rows' &&
-        _onlineRpcMade &&
-        onlineRpc.owns('${params['searchId'] ?? ''}')) {
-      return onlineRpc.call(method, params);
-    }
-    if (device == hereDevice && method == 'downloads.enqueue') {
-      return _enqueueHere(params);
-    }
     var target = _activeDevice(device);
     if (target == null && wakesPhone(method)) {
       target = await phoneBack(method);
@@ -528,8 +516,8 @@ class CompanionServer {
     return live.call(target, method, params, timeout, id);
   }
 
-  /// New-release covers, fetched by the phone so the page never loads them
-  /// from Deezer, Qobuz or Cover Art Archive itself. Kept in memory (newest
+  /// New-release covers, fetched here or by the phone so the page never
+  /// loads them from Deezer's CDN or Cover Art Archive itself. Kept in memory (newest
   /// 300 small ones; a full-size cover picked for a tag edit isn't kept).
   final _releaseCovers = <String, ({String type, List<int> bytes})>{};
 
@@ -537,12 +525,10 @@ class CompanionServer {
     if (url.isEmpty || url.length > 2048) return null;
     final hit = _releaseCovers.remove(url);
     if (hit != null) return _releaseCovers[url] = hit;
-    // This Mac fetches it itself when it can (5.2 F11), else the phone.
-    var r = providersAllowed
-        ? await onlineRpc.call('search.image', {'url': url})
-        : const RpcResult.err('offline', '');
-    if (!r.ok) r = await rpcCall('search.image', {'url': url});
-    ({String type, List<int> bytes})? got;
+    // This Mac fetches it itself (public CDNs, no login), else the phone.
+    var got = await fetchReleaseCover(url);
+    if (got != null) return _keepCover(url, got);
+    final r = await rpcCall('search.image', {'url': url});
     final d = r.data;
     if (r.ok && d is Map && d['data'] is String) {
       final type = '${d['type'] ?? ''}';
@@ -556,6 +542,13 @@ class CompanionServer {
     }
     got ??= await lookups.fetchCoverImage(url);
     if (got == null) return null;
+    return _keepCover(url, got);
+  }
+
+  ({String type, List<int> bytes}) _keepCover(
+    String url,
+    ({String type, List<int> bytes}) got,
+  ) {
     if (got.bytes.length > 600000) return got;
     while (_releaseCovers.length >= 300) {
       _releaseCovers.remove(_releaseCovers.keys.first);
@@ -566,7 +559,6 @@ class CompanionServer {
   /// Cancel an in-flight RPC call or subscription on the live phone.
   bool rpcCancel(String id, {String? device}) {
     if (_soulseekRpcMade && _soulseekRpc.cancel(id)) return true;
-    if (_onlineRpcMade && onlineRpc.cancel(id)) return true;
     final target = _activeDevice(device);
     if (target == null) return false;
     return live.cancel(target, id);
@@ -1014,7 +1006,7 @@ class CompanionServer {
         : DeviceRole.companion;
   }
 
-  /// 5.2 D18, the one gate: Qobuz, Deezer and Soulseek logins and downloads
+  /// 5.2 D18, the one gate: Soulseek logins and downloads
   /// run only on a Companion whose platform has a VPN check.
   bool get providersAllowed => role == DeviceRole.companion && vpnCheck;
 
@@ -1260,20 +1252,6 @@ class CompanionServer {
   }();
   bool _soulseekRpcMade = false;
 
-  /// The page's Qobuz and Deezer calls answered here (5.2 F11, D20).
-  late final MacOnlineSearchRpc onlineRpc = () {
-    _onlineRpcMade = true;
-    return MacOnlineSearchRpc(
-      login: (source) => downloadCredentials.read(source),
-      blocked: () => providersAllowed ? null : serverNoDownload,
-      vpnUp: hostVpnUp,
-      emit: (sub, data) =>
-          _localRpcEvents.add({'device': hereDevice, 'sub': sub, 'data': data}),
-      defaultTier: () => 'cd',
-    );
-  }();
-  bool _onlineRpcMade = false;
-
   /// Whether this computer's VPN covers it now (the same check downloads
   /// make). Tests replace it.
   Future<bool> Function() hostVpnUp = () async {
@@ -1323,60 +1301,6 @@ class CompanionServer {
     return job.uid;
   }
 
-  /// Qobuz or Deezer results found on this Mac, queued from its page (5.2
-  /// F11): a job for this Mac, or for the device named by `on`. The phone
-  /// is not needed.
-  RpcResult _enqueueHere(Map<String, Object?> params) {
-    if (!home.catalogueOpen) {
-      return const RpcResult.err('unavailable', 'The library is not open yet.');
-    }
-    final raw = params['items'];
-    if (raw is! List || raw.isEmpty) {
-      return const RpcResult.err('bad_args', 'Missing items list');
-    }
-    if (raw.length > 200) {
-      return const RpcResult.err(
-        'bad_args',
-        'At most 200 items can be queued at once',
-      );
-    }
-    final items = <SearchResult>[];
-    for (final m in raw) {
-      if (m is! Map) {
-        return const RpcResult.err('bad_args', 'Each item must be an object');
-      }
-      items.add(SearchResult.fromJson(m.cast<String, Object?>()));
-    }
-    final source = items.first.source;
-    if (source != 'qobuz' && source != 'deezer') {
-      return RpcResult.err('bad_args', 'Unsupported download source "$source"');
-    }
-    if (items.any((it) => it.source != source)) {
-      return const RpcResult.err('bad_args', 'Choose one source for each job.');
-    }
-    final self = home.sync.deviceUid;
-    final on = '${params['on'] ?? ''}'.trim();
-    final target = on.isEmpty || on == 'this' ? self : on;
-    if (target == self && !providersAllowed) {
-      return const RpcResult.err('forbidden', serverNoDownload);
-    }
-    final tier = '${params['qualityTier'] ?? ''}'.trim();
-    final job = DownloadJobs(home.catalogue).enqueue(
-      targetDevice: target,
-      source: source,
-      tier: tier.isEmpty ? 'cd' : tier,
-      items: items,
-    );
-    _tickDownloads();
-    peers.changed();
-    _changed();
-    return RpcResult.ok({
-      'queued': items.length,
-      'qualityTier': job.tier,
-      'jobId': job.uid,
-    });
-  }
-
   /// This Mac's Soulseek for the page: its state, or why it can't be used.
   Map<String, Object?> get soulseekHere =>
       role == DeviceRole.companion && ffmpeg?.probe != null
@@ -1387,7 +1311,7 @@ class CompanionServer {
     return _soulseek;
   }
 
-  static const _providerSources = {'qobuz', 'deezer', 'soulseek'};
+  static const _providerSources = {'soulseek'};
 
   /// Jobs holding the Mac awake right now (tests).
   int get awakeHolders => _sleepHolders;
@@ -1407,8 +1331,6 @@ class CompanionServer {
 
   Set<String> get _downloadCapabilities => {
     if (ffmpeg?.probe != null && providersAllowed) ...{
-      'download:qobuz',
-      'download:deezer',
       if (_engineReady) 'download:soulseek',
     },
   };
@@ -1424,11 +1346,6 @@ class CompanionServer {
         locations.fileLanded(path);
       },
     );
-    final provider = ProviderDownloadRunner(
-      credentials: downloadCredentials.read,
-      completion: completion,
-      deviceName: deviceName,
-    );
     final peer = SoulseekDownloadRunner(
       credentials: downloadCredentials,
       completion: completion,
@@ -1440,8 +1357,6 @@ class CompanionServer {
       jobs: DownloadJobs(home.catalogue),
       device: home.sync.deviceUid,
       workers: {
-        'qobuz': _gated(provider.run),
-        'deezer': _gated(provider.run),
         'soulseek': _gated(peer.run),
         'library': _conversions.run,
       },
@@ -2221,7 +2136,6 @@ class CompanionServer {
     _tick?.cancel();
     _fillingEnd?.cancel();
     await _downloadRunner?.close();
-    if (_onlineRpcMade) await onlineRpc.close();
     _windowGone?.cancel();
     await _powerSub?.cancel();
     await _power?.close();
@@ -5106,9 +5020,6 @@ class CompanionServer {
       'filling': fillingNow(),
       'soulseek_unavailable': soulseekUnavailable,
       'soulseek_here': soulseekHere,
-      'online_here': providersAllowed && home.catalogueOpen
-          ? onlineRpc.state()
-          : null,
       'self_uid': home.catalogueOpen ? home.sync.deviceUid : null,
       'container': Platform.environment.containsKey('MAIAN_CONTAINER'),
       'file_manager': HostOs.current.fileManager,

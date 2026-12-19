@@ -57,7 +57,7 @@ void main() {
         name: 'Studio Mac',
         kind: 'computer',
         role: DeviceRole.companion,
-        can: {'download:qobuz', 'download:deezer'},
+        can: {'download:soulseek'},
       ),
       // A server never downloads (D13): it says so by having no download:.
       DeviceRecord(
@@ -71,7 +71,7 @@ void main() {
         name: 'Other Pixel',
         kind: 'phone',
         role: DeviceRole.phone,
-        can: {'download:qobuz'},
+        can: {'download:soulseek'},
       ),
     ];
     h = HouseholdDownloads(sync, () => null, null);
@@ -80,22 +80,30 @@ void main() {
 
   test('"On:" lists this phone and the Companions that can download', () {
     expect([for (final d in h.devices) d.name], ['This phone', 'Studio Mac']);
-    expect(h.devices.last.sources, {'qobuz', 'deezer'});
+    expect(h.devices.last.sources, {'soulseek'});
   });
 
   test('the default goes to its device while it can download the source', () {
-    h.defaults = {'qobuz': 'mac', 'soulseek': 'mac'};
-    expect(h.targetFor('qobuz'), 'mac');
-    expect(h.name(h.targetFor('qobuz')), 'Studio Mac');
-    // The Mac has no Soulseek engine: the phone downloads, and says so.
+    h.defaults = {'soulseek': 'mac'};
+    expect(h.targetFor('soulseek'), 'mac');
+    expect(h.name(h.targetFor('soulseek')), 'Studio Mac');
+    // A Mac without a Soulseek engine: the phone downloads, and says so.
+    sync.household = const [
+      DeviceRecord(
+        uid: 'mac',
+        name: 'Studio Mac',
+        kind: 'computer',
+        role: DeviceRole.companion,
+      ),
+    ];
     expect(h.targetFor('soulseek'), '');
     expect(h.name(h.targetFor('soulseek')), 'This phone');
   });
 
   test('a default naming the server falls back to this phone', () {
-    h.defaults = {'deezer': 'nas'};
-    expect(h.targetFor('deezer'), '');
-    expect(h.name(h.targetFor('deezer')), 'This phone');
+    h.defaults = {'soulseek': 'nas'};
+    expect(h.targetFor('soulseek'), '');
+    expect(h.name(h.targetFor('soulseek')), 'This phone');
   });
 
   test('jobs on a device that can no longer download keep its name', () {
@@ -113,8 +121,15 @@ void main() {
     );
     addTearDown(repo.close);
     h = HouseholdDownloads(sync, () => repo, null);
-    final uid = await repo.delegateDownload('mac', 'qobuz', const [
-      SearchResult(source: 'qobuz', kind: SearchKind.album, id: 'a-42'),
+    final uid = await repo.delegateDownload('mac', 'soulseek', const [
+      SearchResult(
+        source: 'soulseek',
+        kind: SearchKind.track,
+        id: r'ann|Music\01 Song.flac',
+        filename: r'Music\01 Song.flac',
+        peer: PeerOffer(username: 'ann'),
+        size: 500,
+      ),
     ], 'cd');
     await h.refresh();
     final job = h.jobs.single;

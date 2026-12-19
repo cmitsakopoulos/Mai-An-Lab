@@ -159,9 +159,6 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
                     selected: false,
                     expanded: false,
                     loadingChildren: false,
-                    loadingMore: false,
-                    playing: false,
-                    previewState: 'idle',
                     onTap: () => download(item),
                     onDownload: () => download(item),
                     onLongPress: () => widget.session.communityAvailable
@@ -171,7 +168,6 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
                             item['username'] as String,
                           )
                         : null,
-                    onLoadMore: () {},
                   );
                 },
               );

@@ -1,5 +1,8 @@
 # Search 5.1.1 before the 5.2 changes
 
+> Historical record. Qobuz and Deezer, shown below, were removed from every
+> app in 5.3 (see the README's "Qobuz and Deezer: removed").
+
 On 2026-12-14 the Search baseline ran on the Mac from `search/5.2` at `e0fdde71efb9e5f8b1616a47a5def8c8ae231cba`. Its only change from upstream `master` at `b600b68ef13e566061878f13125bd549ce32c8c7` was the 5.2 plan. The Flutter app at both refs is 5.1.1+23.
 
 **The Pixel baseline is open; nothing here is hardware evidence.** The physical Pixel is with Chris and Raúl cannot provide it, so S0.1–S0.3 on the device stay outstanding until Chris runs them. The images under `fixture/` are Mac renders with synthetic data, labelled as such ([fixture/README.md](fixture/README.md)); device captures go under `pixel/`. ADB listed zero devices, USB discovery found no Pixel, and ADB mDNS found no wireless service. Orca had no paired runtime. After the Mac Companion 5.1.1 update, its local API reported zero live devices. There was no installed Android emulator or AVD in the discovered SDK. Flutter 3.44.8, Dart 3.12.2, Android platform-tools 37.0.3 and the Android SDK platforms were available.

@@ -190,8 +190,6 @@ class RemoteSettingsService {
   Map<String, Object?> manifest() {
     final c = config.config;
     final raw = config.raw;
-    final q = c.sources.qobuz;
-    final dz = c.sources.deezer;
     final sk = c.sources.soulseek;
     final asst = c.assistant;
     final reach = reachability;
@@ -302,8 +300,7 @@ class RemoteSettingsService {
             'key': 'general.default_quality',
             'type': 'enum',
             'label': 'Default download quality',
-            'help':
-                'Preferred audio tier when downloading from Qobuz or Deezer.',
+            'help': 'Preferred audio tier for downloads.',
             'value': _validQuality.contains(rawQuality) ? rawQuality : '',
             'options': const [
               {'value': '', 'label': 'Ask every time'},
@@ -533,60 +530,9 @@ class RemoteSettingsService {
         'id': 'accounts',
         'title': 'Accounts & Sources',
         'subtitle': isIPhone
-            ? 'Manage Qobuz and Deezer here. Soulseek accounts stay on the device that connects.'
-            : 'Qobuz, Deezer and Soulseek credentials. Secrets are write-only and never read back.',
+            ? 'Soulseek accounts stay on the device that connects.'
+            : 'Soulseek credentials. Secrets are write-only and never read back.',
         'fields': [
-          {
-            'key': 'qobuz.use_auth_token',
-            'type': 'bool',
-            'label': 'Qobuz: Use session token authentication',
-            'help':
-                'Authenticate with a Qobuz user ID and auth token instead of email/password.',
-            'value': q.useAuthToken,
-          },
-          {
-            'key': 'qobuz.email_or_userid',
-            'type': 'secret',
-            'label': 'Qobuz user ID or email',
-            'isSet': q.emailOrUserid.isNotEmpty,
-            'phoneOnly': true,
-            'phoneOnlyReason': 'Enter provider credentials on the phone.',
-            'constraints': {'maxLength': 200},
-          },
-          {
-            'key': 'qobuz.password_or_token',
-            'type': 'secret',
-            'label': 'Qobuz password or session token',
-            'help': 'Pre-hashed MD5 password string or session token.',
-            'isSet': q.passwordOrToken.isNotEmpty,
-            'phoneOnly': true,
-            'phoneOnlyReason': 'Enter provider credentials on the phone.',
-          },
-          {
-            'key': 'qobuz.app_id',
-            'type': 'string',
-            'label': 'Qobuz App ID',
-            'value': q.appId,
-            'constraints': {'maxLength': 64},
-          },
-          {
-            'key': 'qobuz.app_secret',
-            'type': 'secret',
-            'label': 'Qobuz App Secret',
-            'help': 'Application Secret key paired with your App ID.',
-            'isSet': q.secrets.any((s) => s.trim().isNotEmpty),
-            'phoneOnly': true,
-            'phoneOnlyReason': 'Enter provider credentials on the phone.',
-          },
-          {
-            'key': 'deezer.arl',
-            'type': 'secret',
-            'label': 'Deezer ARL cookie',
-            'help': 'Cookies → deezer.com → copy the \'arl\' value.',
-            'isSet': dz.arl.isNotEmpty,
-            'phoneOnly': true,
-            'phoneOnlyReason': 'Enter provider credentials on the phone.',
-          },
           if (isIPhone && hasIPhoneSoulseek)
             {
               'key': 'soulseek.on_device',
@@ -1037,23 +983,6 @@ class RemoteSettingsService {
     }
     if (key == 'companion.reachable_battery') {
       await reachability!.configure(batteryFloor: (value! as num).toInt());
-      return;
-    }
-
-    // Special TOML shapes
-    if (key == 'qobuz.app_secret') {
-      final s = value as String? ?? '';
-      final ok = await config.update({
-        'qobuz': {
-          'secrets': s.isEmpty ? <String>[] : <String>[s],
-        },
-      });
-      if (!ok) {
-        throw const RpcException(
-          RpcException.internal,
-          'Could not write config.toml',
-        );
-      }
       return;
     }
 

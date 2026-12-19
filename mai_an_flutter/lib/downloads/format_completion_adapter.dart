@@ -8,7 +8,6 @@ import '../convert/convert.dart';
 import '../data/scan_writes.dart' show ScannedTrack;
 import '../scan/library_scanner.dart' show kScanExtensions;
 import '../sources/metadata_objects.dart';
-import '../sources/streamrip_api.dart' show TrackTagWriter;
 import '../sources/tagger.dart';
 import 'companion_download.dart' show DownloadProgress, JobCancelled;
 import 'completion_pipeline.dart';
@@ -26,7 +25,7 @@ class ConfirmedSourceIdentity {
     this.providerId,
   });
 
-  /// Origin of the download (`'soulseek'`, `'qobuz'`, `'deezer'`, `'companion'`,
+  /// Origin of the download (`'soulseek'`, `'companion'`, old `'qobuz'`/`'deezer'`,
   /// `'library'`).
   final String source;
 
@@ -163,7 +162,6 @@ typedef PlayabilityCheck = Future<bool> Function(String path);
 /// conversion across:
 /// - Both iPhone Soulseek search paths (direct and Companion-backed) plus
 ///   Search 5.2 inline Search
-/// - Qobuz / Deezer provider downloads
 /// - Companion transfers (respecting `senderFormat` when Companion converted)
 /// - Stream-cache "Keep on this phone" (`keepCachedCopy`)
 /// - Library "Convert copies" with C7 last-lossless-copy protection
@@ -366,45 +364,6 @@ class FormatCompletionAdapter {
       identity: identity,
       inputBytes: inputBytes,
       senderNote: senderNote,
-    );
-  }
-
-  /// Completes a Qobuz/Deezer track download using the same unified pipeline.
-  Future<FormatCompletionOutcome> completeProviderTrack({
-    required String sourcePath,
-    required String targetDir,
-    required ConfirmedSourceIdentity identity,
-    required TrackMetadata metadata,
-    String? coverPath,
-    Uint8List? coverBytes,
-    FormatProfile? requestedTier,
-    FormatProfile? deviceFormat,
-    DownloadProgress? onProgress,
-    void Function(bool paused, String? reason)? onPauseChanged,
-    TranscodeCancel? cancel,
-    bool Function()? isCancelled,
-  }) async {
-    final srcFile = File(sourcePath);
-    final inputBytes = srcFile.existsSync() ? srcFile.lengthSync() : 0;
-
-    return _completeAudio(
-      request: DownloadCompletionRequest(
-        sourcePath: sourcePath,
-        source: identity.source,
-        targetDir: targetDir,
-        requestedTier: requestedTier,
-        deviceFormat: deviceFormat ?? _deviceFormat(),
-        metadata: metadata,
-        coverPath: coverPath,
-        coverBytes: coverBytes,
-        songUid: identity.songUid,
-        onProgress: onProgress,
-        onPauseChanged: onPauseChanged,
-        cancel: cancel,
-        isCancelled: isCancelled,
-      ),
-      identity: identity,
-      inputBytes: inputBytes,
     );
   }
 

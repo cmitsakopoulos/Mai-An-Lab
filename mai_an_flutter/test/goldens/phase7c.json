@@ -80,10 +80,7 @@
     "name": "violet_search_creds",
     "accent": "#BF5AF2",
     "startup": "Search",
-    "folder": "/storage/emulated/0/Music/Mine",
-    "qobuz_user": " someone@example.com ",
-    "qobuz_token": " tok123 ",
-    "deezer_arl": "  arlvalue "
+    "folder": "/storage/emulated/0/Music/Mine"
    },
    "update": {
     "appearance": {
@@ -100,18 +97,6 @@
     },
     "downloads": {
      "folder": "/storage/emulated/0/Music/Mine"
-    },
-    "qobuz": {
-     "use_auth_token": true,
-     "email_or_userid": "someone@example.com",
-     "password_or_token": "tok123",
-     "app_id": "312369995",
-     "secrets": [
-      "e79f8b9be485692b0e5f9dd895826368"
-     ]
-    },
-    "deezer": {
-     "arl": "arlvalue"
     }
    },
    "prefs": [
@@ -136,9 +121,7 @@
     "name": "jarvis_half_qobuz",
     "accent": "#30D158",
     "startup": "Jarvis",
-    "folder": "/storage/emulated/0/Music",
-    "qobuz_user": "12345",
-    "qobuz_token": ""
+    "folder": "/storage/emulated/0/Music"
    },
    "update": {
     "appearance": {
@@ -179,8 +162,7 @@
     "name": "rose_library_deezer",
     "accent": "#FF375F",
     "startup": "Library",
-    "folder": "/sdcard/Music/Rips",
-    "deezer_arl": "abc"
+    "folder": "/sdcard/Music/Rips"
    },
    "update": {
     "appearance": {
@@ -197,9 +179,6 @@
     },
     "downloads": {
      "folder": "/sdcard/Music/Rips"
-    },
-    "deezer": {
-     "arl": "abc"
     }
    },
    "prefs": [

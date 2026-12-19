@@ -26,11 +26,12 @@ Catalogue syncedCatalogue(String uid) {
   return cat;
 }
 
-const qobuz = {
-  'use_auth_token': true,
-  'email_or_userid': 'fixture-account',
-  'password_or_token': 'fixture-token',
-  'secrets': ['fixture-app-secret'],
+const soulseek = {
+  'username': 'fixture-account',
+  'password': 'fixture-token',
+  'listen_port': 50300,
+  'upload_slots_wifi': 3,
+  'upload_slots_cellular': 1,
 };
 
 void main() {
@@ -60,13 +61,13 @@ void main() {
     final cat = syncedCatalogue('mac-1');
     final vault = MemoryVault();
     final creds = DownloadCredentials(vault, catalogue: () => cat);
-    expect(creds.read('qobuz'), isNull);
+    expect(creds.read('soulseek'), isNull);
     expect(creds.key, isNull);
 
-    creds.save('qobuz', qobuz);
+    creds.save('soulseek', soulseek);
     expect(creds.key, isNotNull);
     expect(vault.stored.keys, [householdKeyName]);
-    expect(creds.read('qobuz'), qobuz);
+    expect(creds.read('soulseek'), soulseek);
     // The catalogue holds only sealed text.
     final rows = cat.db.select(
       "SELECT value FROM sync_log WHERE entity = 'household_login'",
@@ -76,41 +77,55 @@ void main() {
 
     final status = creds.status();
     expect(status['key'], isTrue);
-    expect((status['qobuz'] as Map)['set'], isTrue);
-    expect((status['qobuz'] as Map)['account'], 'fixture-account');
-    expect((status['deezer'] as Map)['set'], isFalse);
+    expect((status['soulseek'] as Map)['set'], isTrue);
+    expect((status['soulseek'] as Map)['username'], 'fixture-account');
+    expect(status.containsKey('qobuz'), isFalse, reason: 'removed in 5.3');
     expect(jsonEncode(status), isNot(contains('fixture-token')));
 
-    expect(() => creds.save('deezer', const {}), throwsFormatException);
-    creds.save('qobuz', null);
-    expect(creds.read('qobuz'), isNull);
-    expect((creds.status()['qobuz'] as Map)['set'], isFalse);
+    expect(() => creds.save('soulseek', const {}), throwsFormatException);
+    creds.save('soulseek', null);
+    expect(creds.read('soulseek'), isNull);
+    expect((creds.status()['soulseek'] as Map)['set'], isFalse);
 
     // Closed catalogue: nothing to read, and saving says so.
     final closed = DownloadCredentials(MemoryVault(), catalogue: () => null);
-    expect(closed.read('qobuz'), isNull);
-    expect(() => closed.save('qobuz', qobuz), throwsStateError);
+    expect(closed.read('soulseek'), isNull);
+    expect(() => closed.save('soulseek', soulseek), throwsStateError);
   });
 
   test('a login sent here before F11 moves into the catalogue', () {
+    final cat = syncedCatalogue('mac-1');
+    final vault = MemoryVault()
+      ..stored['soulseek'] = jsonEncode({
+        'owner': 'phone-1',
+        'credentials': soulseek,
+      });
+    final creds = DownloadCredentials(vault, catalogue: () => cat);
+    expect(creds.read('soulseek'), soulseek);
+    expect(vault.stored.keys, [householdKeyName]);
+  });
+
+  test('Qobuz and Deezer logins kept before 5.3 are deleted', () {
     final cat = syncedCatalogue('mac-1');
     final vault = MemoryVault()
       ..stored['deezer'] = jsonEncode({
         'owner': 'phone-1',
         'credentials': {'arl': 'fixture-arl'},
       })
-      ..stored['qobuz'] = 'not json';
+      ..stored['qobuz'] = 'legacy';
     final creds = DownloadCredentials(vault, catalogue: () => cat);
-    expect(creds.read('deezer'), {'arl': 'fixture-arl'});
-    expect(creds.read('qobuz'), isNull);
-    expect(vault.stored.keys, [householdKeyName]);
+    // The first look at the logins (the page asks at once) clears them.
+    expect(creds.status().containsKey('deezer'), isFalse);
+    expect(creds.read('deezer'), isNull);
+    expect(vault.stored.containsKey('deezer'), isFalse);
+    expect(vault.stored.containsKey('qobuz'), isFalse);
   });
 
   test('meeting keys keeps the older one and re-seals', () {
     final cat = syncedCatalogue('mac-1');
     final creds = DownloadCredentials(MemoryVault(), catalogue: () => cat);
     expect(creds.meet(null), isNull);
-    creds.save('deezer', const {'arl': 'fixture-arl'});
+    creds.save('soulseek', soulseek);
     final mine = creds.key!;
 
     final newer = HouseholdKey.generate(
@@ -123,25 +138,25 @@ void main() {
     );
     expect(creds.meet(older)!.id, older.id);
     expect(creds.key!.id, older.id);
-    expect(creds.read('deezer'), {'arl': 'fixture-arl'});
-    expect(HouseholdLogins(cat).read('deezer', older), isNotNull);
+    expect(creds.read('soulseek'), soulseek);
+    expect(HouseholdLogins(cat).read('soulseek', older), isNotNull);
 
     final fresh = DownloadCredentials(MemoryVault(), catalogue: () => cat);
-    expect(fresh.status()['deezer'], containsPair('locked', true));
+    expect(fresh.status()['soulseek'], containsPair('locked', true));
     expect(fresh.meet(older)!.id, older.id);
-    expect(fresh.read('deezer'), isNotNull);
+    expect(fresh.read('soulseek'), isNotNull);
   });
 
   test('forgetAll deletes the key and old logins (5.2 D19)', () {
     final cat = syncedCatalogue('mac-1');
     final vault = MemoryVault();
     final creds = DownloadCredentials(vault, catalogue: () => cat);
-    creds.save('deezer', const {'arl': 'fixture-arl'});
-    vault.stored['qobuz'] = 'legacy';
+    creds.save('soulseek', soulseek);
+    vault.stored['soulseek'] = 'legacy';
     creds.forgetAll();
     expect(vault.stored, isEmpty);
     expect(creds.key, isNull);
-    expect(creds.read('deezer'), isNull);
+    expect(creds.read('soulseek'), isNull);
     creds.forgetAll();
   });
 }

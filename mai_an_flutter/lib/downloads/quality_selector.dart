@@ -51,22 +51,9 @@ const kQualityTiers = <QualityTierOption>[
 
 const kQualityTierKeys = {'mp3', 'cd', 'hires'};
 
-/// `quality_selector.hires_subtitle`: Deezer has no 24-bit tier, so its Hi-Res
-/// downloads are 16-bit FLAC; the sheet must not promise otherwise.
-String hiresSubtitle(List<Map<String, Object?>> records) {
-  final sources = {
-    for (final r in records)
-      ('${r['source'] ?? 'qobuz'}'.isEmpty ? 'qobuz' : '${r['source']}')
-          .toLowerCase(),
-  };
-  if (sources.length == 1 && sources.contains('deezer')) {
-    return "16-bit FLAC (Deezer's best)";
-  }
-  if (sources.contains('deezer')) {
-    return '24-bit FLAC (Deezer items: 16-bit)';
-  }
-  return '24-bit FLAC';
-}
+/// `quality_selector.hires_subtitle`. Every source left (Soulseek, the
+/// Companion) can deliver 24-bit, so the line no longer varies (5.3).
+String hiresSubtitle(List<Map<String, Object?>> records) => '24-bit FLAC';
 
 /// Normalise `general.default_quality` into a valid tier key or null ("Ask").
 String? normalizedDefaultTier(String? raw) {
@@ -105,7 +92,7 @@ Future<String?> showQualitySelectorBatch(
   List<SearchResult>? delegatedFiles,
 }) async {
   if (records.isEmpty || (queue == null && submit == null)) return null;
-  final source = '${records.first['source'] ?? 'qobuz'}';
+  final source = '${records.first['source'] ?? 'soulseek'}';
   // Private Direct and pinned Companion sessions never hand their account
   // to an addressed household job. Both routes use the selected session.
   final household = Platform.isIOS && source == 'soulseek'
@@ -152,12 +139,6 @@ Future<String?> showQualitySelectorBatch(
         );
         if (local != true) return;
       }
-    }
-    if (Platform.isIOS && (source == 'qobuz' || source == 'deezer')) {
-      onSnack(
-        'This iPhone cannot verify the provider VPN and DNS. Choose a protected computer instead.',
-      );
-      return;
     }
     if (submit != null) {
       await submit(tier);

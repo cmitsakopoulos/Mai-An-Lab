@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/soulseek/soulseek_session.dart';
+import 'package:mai_an_lab/sources/source_config.dart';
+import 'support/fake_soulseek_platform.dart';
 import 'package:mai_an_lab/core/config_file.dart';
 import 'package:mai_an_lab/search/search_refine.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
-import 'package:mai_an_lab/sources/streamrip_search.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/search/landing_controller.dart';
 import 'package:mai_an_lab/search/local_search.dart';
@@ -75,113 +77,56 @@ void main() {
     expect(find.byType(SearchResultRow).evaluate().length, lessThan(40));
   });
 
-  testWidgets('header has no result count or Sort button; filters-hidden line clears', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(412 * 2, 900 * 2);
-    tester.view.devicePixelRatio = 2;
-    addTearDown(tester.view.reset);
-    final lib = LibraryController(() async => throw UnimplementedError());
-    final landing = LandingController(lib);
-    final searcher = StreamripSearcher(
-      readConfig: () async => throw UnimplementedError(),
-      clientFactory: (_, _) => throw UnimplementedError(),
-    );
-    addTearDown(searcher.closeAll);
-    final ctrl = SearchTabController(
-      repository: () => null,
-      searcher: searcher,
-    );
-    addTearDown(ctrl.dispose);
-    ctrl.debugShowResults('tone', {
-      'track': [
-        {
-          'source': 'qobuz',
-          'media_type': 'track',
-          'id': '1',
-          'ui_title': 'Alpha',
-          'ui_subtitle': 'Artist A',
-        },
-        {
-          'source': 'qobuz',
-          'media_type': 'track',
-          'id': '2',
-          'ui_title': 'Beta',
-          'ui_subtitle': 'Artist B',
-        },
-        {
-          'source': 'qobuz',
-          'media_type': 'track',
-          'id': '3',
-          'ui_title': 'Gamma',
-          'ui_subtitle': 'Artist C',
-        },
-      ],
-      'album': [],
-      'artist': [],
-    });
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: Tokens.theme(),
-        home: Scaffold(
-          body: SearchScreen(
-            landing: landing,
-            controller: ctrl,
-            onPlayTrack: (_) {},
-            onOpenInLibrary: (_, _) {},
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
-    expect(find.textContaining('results'), findsNothing);
-    expect(find.byIcon(Icons.sort_rounded), findsNothing);
-    expect(find.byIcon(Icons.tune_rounded), findsOneWidget);
-    expect(find.textContaining('Filters hide'), findsNothing);
-
-    ctrl.setRefine(
-      const SearchRefine(sort: SearchSort.title, text: 'Alpha'),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Filters hide 2'), findsOneWidget);
-    expect(find.text('2'), findsOneWidget, reason: 'badge counts sort + text');
-
-    await tester.tap(find.text('Clear'));
-    await tester.pumpAndSettle();
-    expect(ctrl.refine.isDefault, isTrue);
-    expect(find.textContaining('Filters hide'), findsNothing);
-    await searcher.closeAll();
-  });
-
-  testWidgets('Search rows scale cleanly at 1.3x text scale without overflow (T2, §3.12)', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(360 * 2, 780 * 2);
-    tester.view.devicePixelRatio = 2;
-    addTearDown(tester.view.reset);
-    final lib = LibraryController(() async => throw UnimplementedError());
-    final landing = LandingController(lib);
-    final ctrl = SearchTabController(repository: () => null);
-    addTearDown(ctrl.dispose);
-    ctrl.debugShowResults('tone', {
-      'track': [
-        {
-          'source': 'qobuz',
-          'media_type': 'track',
-          'id': '1',
-          'ui_title': 'A Very Long Track Title That Ellipsizes Cleanly',
-          'ui_subtitle': 'Artist Name · Album Name',
-        },
-      ],
-      'album': [],
-      'artist': [],
-    });
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: Tokens.theme(),
-        home: MediaQuery(
-          data: const MediaQueryData(textScaler: TextScaler.linear(1.3)),
-          child: Scaffold(
+  testWidgets(
+    'header has no result count or Sort button; filters-hidden line clears',
+    (tester) async {
+      tester.view.physicalSize = const Size(412 * 2, 900 * 2);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      final lib = LibraryController(() async => throw UnimplementedError());
+      final landing = LandingController(lib);
+      final session = SoulseekSession(
+        platform: FakePlatform(),
+        config: () => const SoulseekConfig(),
+        engineFor: (_) => null,
+      );
+      addTearDown(session.dispose);
+      final ctrl = SearchTabController(
+        repository: () => null,
+        soulseek: session,
+      );
+      addTearDown(ctrl.dispose);
+      ctrl.debugShowResults('tone', {
+        'track': [
+          {
+            'source': 'soulseek',
+            'media_type': 'track',
+            'id': '1',
+            'ui_title': 'Alpha',
+            'ui_subtitle': 'Artist A',
+          },
+          {
+            'source': 'soulseek',
+            'media_type': 'track',
+            'id': '2',
+            'ui_title': 'Beta',
+            'ui_subtitle': 'Artist B',
+          },
+          {
+            'source': 'soulseek',
+            'media_type': 'track',
+            'id': '3',
+            'ui_title': 'Gamma',
+            'ui_subtitle': 'Artist C',
+          },
+        ],
+        'album': [],
+        'artist': [],
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Tokens.theme(),
+          home: Scaffold(
             body: SearchScreen(
               landing: landing,
               controller: ctrl,
@@ -190,13 +135,74 @@ void main() {
             ),
           ),
         ),
-      ),
-    );
-    await tester.pump();
-    expect(tester.takeException(), isNull);
-    final box = tester.getSize(find.byType(SearchResultRow).first);
-    expect(box.height, closeTo(72 * 1.3, 0.5));
-  });
+      );
+      await tester.pump();
+      expect(find.textContaining('results'), findsNothing);
+      expect(find.byIcon(Icons.sort_rounded), findsNothing);
+      expect(find.byIcon(Icons.tune_rounded), findsOneWidget);
+      expect(find.textContaining('Filters hide'), findsNothing);
+
+      ctrl.setRefine(const SearchRefine(sort: SearchSort.title, text: 'Alpha'));
+      await tester.pumpAndSettle();
+      expect(find.text('Filters hide 2'), findsOneWidget);
+      expect(
+        find.text('2'),
+        findsOneWidget,
+        reason: 'badge counts sort + text',
+      );
+
+      await tester.tap(find.text('Clear'));
+      await tester.pumpAndSettle();
+      expect(ctrl.refine.isDefault, isTrue);
+      expect(find.textContaining('Filters hide'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Search rows scale cleanly at 1.3x text scale without overflow (T2, §3.12)',
+    (tester) async {
+      tester.view.physicalSize = const Size(360 * 2, 780 * 2);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      final lib = LibraryController(() async => throw UnimplementedError());
+      final landing = LandingController(lib);
+      final ctrl = SearchTabController(repository: () => null);
+      addTearDown(ctrl.dispose);
+      ctrl.debugShowResults('tone', {
+        'track': [
+          {
+            'source': 'qobuz',
+            'media_type': 'track',
+            'id': '1',
+            'ui_title': 'A Very Long Track Title That Ellipsizes Cleanly',
+            'ui_subtitle': 'Artist Name · Album Name',
+          },
+        ],
+        'album': [],
+        'artist': [],
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Tokens.theme(),
+          home: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(1.3)),
+            child: Scaffold(
+              body: SearchScreen(
+                landing: landing,
+                controller: ctrl,
+                onPlayTrack: (_) {},
+                onOpenInLibrary: (_, _) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      final box = tester.getSize(find.byType(SearchResultRow).first);
+      expect(box.height, closeTo(72 * 1.3, 0.5));
+    },
+  );
 
   testWidgets('each view keeps its place; a new search starts at the top; '
       'back to the top', (tester) async {
@@ -358,14 +364,7 @@ void main() {
           ConfigStore(dir.path, template: () async => ''),
         ),
       ))!;
-      final ctrl = SearchTabController(
-        repository: () => null,
-        config: config,
-        searcher: StreamripSearcher(
-          readConfig: () async => config.config.sources,
-          clientFactory: (_, _) => throw UnimplementedError(),
-        ),
-      );
+      final ctrl = SearchTabController(repository: () => null, config: config);
       addTearDown(ctrl.dispose);
       var opened = 0;
       await pumpScreen(tester, ctrl, onSettings: () => opened++);
@@ -376,7 +375,7 @@ void main() {
         find.byType(SearchEmptyState),
       );
       expect(state.problem, isTrue);
-      expect(state.message, startsWith("Couldn't search Qobuz:"));
+      expect(state.message, startsWith("Couldn't search Soulseek:"));
       await tester.tap(find.text('Open Settings'));
       expect(opened, 1);
     });

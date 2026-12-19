@@ -137,34 +137,6 @@ const kSettingMeta = <String, SettingMeta>{
     'downloads',
     keywords: ['directory', 'path', 'save', 'location'],
   ),
-  'qobuz.use_auth_token': SettingMeta(
-    'downloads',
-    keywords: ['qobuz', 'token', 'login'],
-    def: false,
-    advanced: true,
-  ),
-  'qobuz.email_or_userid': SettingMeta(
-    'downloads',
-    keywords: ['qobuz', 'account', 'login', 'email', 'user'],
-  ),
-  'qobuz.password_or_token': SettingMeta(
-    'downloads',
-    keywords: ['qobuz', 'account', 'login', 'password', 'token'],
-  ),
-  'qobuz.app_id': SettingMeta(
-    'downloads',
-    keywords: ['qobuz', 'app id', 'api'],
-    advanced: true,
-  ),
-  'qobuz.app_secret': SettingMeta(
-    'downloads',
-    keywords: ['qobuz', 'secret', 'api'],
-    advanced: true,
-  ),
-  'deezer.arl': SettingMeta(
-    'downloads',
-    keywords: ['deezer', 'account', 'login', 'cookie', 'arl'],
-  ),
   'soulseek.enabled': SettingMeta(
     'downloads',
     keywords: ['soulseek', 'slsk', 'p2p', 'peer'],

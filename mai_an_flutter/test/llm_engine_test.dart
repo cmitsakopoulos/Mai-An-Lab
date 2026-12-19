@@ -46,7 +46,7 @@ void main() {
 
   test('agentTools is Python\'s get_agent_tools, byte for byte', () {
     expect(pyJsonDumps(agentTools()), golden['tools_json']);
-    expect(agentTools().length, 30);
+    expect(agentTools().length, 29);
   });
 
   for (final sc

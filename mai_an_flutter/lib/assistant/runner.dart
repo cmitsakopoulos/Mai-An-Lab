@@ -547,10 +547,6 @@ const _helpDisplayed =
     '• `add [song] to queue` | `play [song] next` — Append or insert tracks\n'
     '• `remove track [N]` | `move [song/N] to top` — Queue editing\n'
     '• `save queue as playlist [Name]` — Export current walk to playlist\n\n'
-    '**🌐 Online Search & Downloads**\n'
-    '• `search Qobuz for [Query]` | `search online for [Track]` — '
-    'Cloud search\n'
-    '• `download top match` — Fetch online track (with user confirmation)\n\n'
     '**💬 Natural Conversation & Context Memory**\n'
     '• Pronoun tracking: `play their top songs`, `queue that album`, '
     '`play it again`\n'
@@ -573,7 +569,7 @@ const _toolDirectives =
     'play/enqueue/'
     'play-next, play whole albums or playlists, the DSP similarity walk, mood '
     'steering (steer_mood), '
-    'transport control, saving playlists, and Qobuz online search), plus '
+    'transport control and saving playlists), plus '
     'metadata curation (metadata status, '
     'an artist\'s stored genre/country, web research of an artist with '
     'sources, and applying genres/country — '
@@ -625,7 +621,6 @@ class AssistantRunner {
     this.llm,
     WebResearcher? webResearcher,
     this.webToolHandler,
-    this.onlineSearchHandler,
     this.metadataWriteHandler,
     bool Function()? researchAvailable,
   }) : random = random ?? SystemAssistantRandom(),
@@ -666,7 +661,6 @@ class AssistantRunner {
 
   /// Optional test/phase hooks.
   final ToolHandler? webToolHandler;
-  final ToolHandler? onlineSearchHandler;
   final ToolHandler? metadataWriteHandler;
 
   final bool Function()? _researchAvailableOverride;

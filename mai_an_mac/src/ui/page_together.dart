@@ -493,7 +493,7 @@ function bubble(m, first, last, isNew) {
           app.playPaths([ref], 0, '“' + (s.title || 'Song') + '”');
           if (m.start_ms) setTimeout(() => post('/api/now/cmd', {op: 'seek', ms: m.start_ms}), 700);
         }, m.out ? 'ghost' : '', 'play')
-          : m.out ? null : btn('Find this', () => app.searchOnline(q, 'qobuz'), 'ghost', 'search')),
+          : m.out ? null : btn('Find this', () => app.searchOnline(q, 'soulseek'), 'ghost', 'search')),
       m.note ? el('div', {class: 'tg-note'}, m.note) : null, meta(m));
   } else {
     body = el('div', {class: 'tg-text tg-card'},

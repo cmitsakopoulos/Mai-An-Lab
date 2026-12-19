@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/household_logins.dart';
-import 'package:mai_an_core/sources/source_config.dart';
 
 import '../data/library_repository.dart';
 import '../settings/config_controller.dart';
@@ -11,7 +10,7 @@ import 'remote_link.dart' show SecretVault;
 
 /// The phone's half of the household's logins (5.2 F11, D26).
 ///
-/// The phone keeps its Qobuz, Deezer and Soulseek logins in its own
+/// The phone keeps its Soulseek login in its own
 /// settings, as before. This brings them together with the household's
 /// entries in the catalogue ([HouseholdLogins]): a login changed here goes
 /// out to every device, one changed elsewhere replaces the one here
@@ -83,23 +82,13 @@ class HouseholdLoginBridge {
   /// whether or not it is turned on). Null when incomplete.
   Map<String, Object?>? localLogin(String source) {
     final s = settings.config.sources;
-    final raw = switch (source) {
-      'qobuz' => <String, Object?>{
-        'use_auth_token': s.qobuz.useAuthToken,
-        'email_or_userid': s.qobuz.emailOrUserid,
-        'password_or_token': s.qobuz.passwordOrToken,
-        'app_id': s.qobuz.appId,
-        'secrets': s.qobuz.secrets,
-      },
-      'deezer' => <String, Object?>{'arl': s.deezer.arl},
-      'soulseek' => <String, Object?>{
-        'username': s.soulseek.username,
-        'password': s.soulseek.password,
-        'listen_port': s.soulseek.listenPort,
-        'upload_slots_wifi': s.soulseek.uploadSlotsWifi,
-        'upload_slots_cellular': s.soulseek.uploadSlotsCellular,
-      },
-      _ => null,
+    if (source != 'soulseek') return null;
+    final raw = <String, Object?>{
+      'username': s.soulseek.username,
+      'password': s.soulseek.password,
+      'listen_port': s.soulseek.listenPort,
+      'upload_slots_wifi': s.soulseek.uploadSlotsWifi,
+      'upload_slots_cellular': s.soulseek.uploadSlotsCellular,
     };
     return loginHash(source, raw) == null ? null : raw;
   }
@@ -108,32 +97,10 @@ class HouseholdLoginBridge {
   /// clears it. Soulseek keeps this phone's port and slots, and stays on or
   /// off as it was.
   Future<bool> _apply(String source, Map<String, Object?>? login) =>
-      settings.update(switch (source) {
-        'qobuz' => {
-          'qobuz': {
-            'use_auth_token': ?login?['use_auth_token'],
-            'email_or_userid': login?['email_or_userid'] ?? '',
-            'password_or_token': login?['password_or_token'] ?? '',
-            if (login != null) ...{
-              'app_id': switch (login['app_id']) {
-                final String id when id.trim().isNotEmpty => id,
-                _ => kQobuzDefaultAppId,
-              },
-              'secrets': switch (login['secrets']) {
-                final List<Object?> l when l.isNotEmpty => l,
-                _ => [kQobuzDefaultSecret],
-              },
-            },
-          },
-        },
-        'deezer' => {
-          'deezer': {'arl': login?['arl'] ?? ''},
-        },
-        _ => {
-          'soulseek': {
-            'username': login?['username'] ?? '',
-            'password': login?['password'] ?? '',
-          },
+      settings.update({
+        'soulseek': {
+          'username': login?['username'] ?? '',
+          'password': login?['password'] ?? '',
         },
       });
 
@@ -148,7 +115,7 @@ class HouseholdLoginBridge {
   bool _running = false;
   bool _again = false;
 
-  /// One pass over the three sources. Runs at start, after each sync round
+  /// One pass over the sources. Runs at start, after each sync round
   /// and when the settings change; one at a time.
   Future<void> reconcile() async {
     if (_running) {

@@ -286,6 +286,24 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   says what is missing: no login set yet, or one that opens as soon as a
   phone or computer links.
 
+### Removed
+
+- **Qobuz and Deezer, deprecated and removed from every app** (Android,
+  Mac Companion, server). They used private APIs that the services'
+  terms don't allow other apps to use, even for subscribers, and Deezer's
+  streams were decrypted. All of it is deleted, not hidden: the clients,
+  stream decryption, logins, quality tiers, previews, the Qobuz metadata
+  lookups and cover search, Jarvis's online-search tools, the Android
+  download VPN service, and the Companion's own Qobuz/Deezer search and
+  downloads. Search covers your library and Soulseek. On first start, Qobuz
+  and Deezer logins are deleted from the device's vault and `config.toml`,
+  and cleared from the household's shared logins for every device. Past
+  download history keeps its rows. New releases and artist pictures still
+  use Deezer's free public API, which needs no account. Older releases stay
+  on GitHub as history but are unsupported. Plan:
+  docs/PLAN_REMOVE_STREAMING.md.
+- The "Streamrip Downloader" feature card in onboarding (now "Soulseek Downloader").
+
 ### Security
 
 - The household tunnel now refuses keys on a deny list, even while pairing

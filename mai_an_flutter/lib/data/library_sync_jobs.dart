@@ -260,9 +260,11 @@ bool storeLyricsJob(Database db, String uid, SongLyrics l) {
 
 /// The household's logins as this phone sees them (5.2 F11): per source the
 /// cell's clock, whether it was removed, and the login when [key] (encoded)
-/// opens it.
+/// opens it. Clears the logins of services removed in 5.3 first.
 Map<String, Object?> householdLoginCellsJob(Database db, String? key) {
   final logins = HouseholdLogins(syncEngineOf(db).cat);
+  // 5.3: Qobuz and Deezer logins are cleared for the whole household.
+  logins.dropRemoved();
   final k = HouseholdKey.decode(key);
   return {
     for (final s in HouseholdLogins.sources)

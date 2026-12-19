@@ -121,10 +121,7 @@ Future<List<String>> companionDownload(
   }
   await Directory(downloadDir).create(recursive: true);
   if (!isCompanionUrl(url)) {
-    throw DownloadError(
-      'Exception',
-      'Could not parse Qobuz, Deezer, or Companion URL: $url',
-    );
+    throw DownloadError('Exception', 'Not a Companion transfer URL: $url');
   }
 
   final filename = companionFileName(url);

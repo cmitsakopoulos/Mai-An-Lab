@@ -28,7 +28,6 @@ class AssistantController extends ChangeNotifier {
     this.library,
     this.player,
     this.loadAssistantConfig,
-    this.onlineSearchHandler,
     this.metadataWriteHandler,
     AssistantRunner? runner,
     this.voice,
@@ -51,7 +50,6 @@ class AssistantController extends ChangeNotifier {
   final LibraryController? library;
   final ValueListenable<PlayerController?>? player;
   final FutureOr<AssistantConfig?> Function()? loadAssistantConfig;
-  final ToolHandler? onlineSearchHandler;
 
   /// `research_artist_metadata` / `apply_artist_metadata` (phase 7).
   final ToolHandler? metadataWriteHandler;
@@ -137,7 +135,6 @@ class AssistantController extends ChangeNotifier {
       library: RepoAssistantLibrary(repo, stations: lib!.stations),
       player: ControllerAssistantPlayer(pl),
       loadAssistantConfig: loadAssistantConfig,
-      onlineSearchHandler: onlineSearchHandler,
       metadataWriteHandler: metadataWriteHandler,
     );
     return _runner;

@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 
 import '../core/progress_notify.dart';
 import '../data/library_repository.dart';
-import '../sources/source_client.dart';
 import 'metadata_enrich.dart';
 
 /// main.py's metadata plumbing: the automatic artist-metadata pass
@@ -18,7 +17,6 @@ class MetadataService {
     required this.reloadLibrary,
     required this.autoEnrichEnabled,
     required this.preferredProvider,
-    this.qobuzClient,
     ProgressNotifier Function()? notifier,
     this.refreshDebounce = const Duration(milliseconds: 1500),
   }) : _notifier =
@@ -35,9 +33,8 @@ class MetadataService {
   final Future<void> Function() reloadLibrary;
   final bool Function() autoEnrichEnabled;
 
-  /// `_prefs["sync_provider"]`: 'musicbrainz' or 'qobuz'.
+  /// `_prefs["sync_provider"]`: 'musicbrainz' (the only provider since 5.3).
   final String Function() preferredProvider;
-  final Future<SourceClient> Function()? qobuzClient;
   final ProgressNotifier Function() _notifier;
   final Duration refreshDebounce;
 
@@ -59,11 +56,7 @@ class MetadataService {
   EnrichDeps? deps() {
     final repo = repository();
     if (repo == null || !repo.writable) return null;
-    return EnrichDeps(
-      repo: repo,
-      refresh: refreshNow,
-      qobuzClient: qobuzClient,
-    );
+    return EnrichDeps(repo: repo, refresh: refreshNow);
   }
 
   /// The boot catch-up, once per process.

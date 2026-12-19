@@ -73,9 +73,6 @@ void main() {
         startup: input['startup'] as String? ?? 'Library',
         folder:
             input['folder'] as String? ?? '/storage/emulated/0/Music/Streamrip',
-        qobuzUser: input['qobuz_user'] as String? ?? '',
-        qobuzToken: input['qobuz_token'] as String? ?? '',
-        deezerArl: input['deezer_arl'] as String? ?? '',
       );
       expect(
         jsonDecode(jsonEncode(onboardingConfigUpdate(choices, choices.folder))),
@@ -259,25 +256,11 @@ void main() {
 
     await tester.tap(find.text('GET STARTED'));
     await tester.pumpAndSettle();
-    expect(find.text('Music Sources'), findsOneWidget);
+    expect(find.text('Music Folder'), findsOneWidget);
     await tester.enterText(
       find.byKey(const ValueKey('onboarding-folder')),
       '  /storage/emulated/0/Music/Mine  ',
     );
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Your Qobuz Email or User ID'),
-      '12345',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Your Password or Session Token'),
-      'tok',
-    );
-    await tester.ensureVisible(find.text('Deezer'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Deezer'));
-    await tester.pumpAndSettle();
-    expect(find.text('Your Deezer ARL Cookie'), findsOneWidget);
-    await tester.ensureVisible(find.text('Your Deezer ARL Cookie'));
     await tester.tap(find.text('PERSONALIZE'));
     await tester.pumpAndSettle();
     expect(find.text('Make It Yours'), findsOneWidget);
@@ -299,8 +282,7 @@ void main() {
     expect(find.text('Make It Yours'), findsNothing);
     expect(config.value('appearance', 'accent_color'), '#BF5AF2');
     expect(config.value('general', 'startup_page'), 'Search');
-    expect(config.value('qobuz', 'email_or_userid'), '12345');
-    expect(config.value('qobuz', 'password_or_token'), 'tok');
+    expect(config.value('qobuz', 'email_or_userid') ?? '', isEmpty);
     expect(File(onboardedMarkerPath(tmp.path)).existsSync(), isTrue);
   });
 }

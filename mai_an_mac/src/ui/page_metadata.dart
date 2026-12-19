@@ -91,142 +91,8 @@ async function prepareCover(blob) {
   return {blob: out, w: cw, h: ch};
 }
 
-/// Bigger versions of a search result's cover, best first.
-function fullSizes(source, url) {
-  if (!url) return [];
-  if (source === 'qobuz' && /_\d+\.jpg$/.test(url)) return [url.replace(/_\d+\.jpg$/, '_max.jpg'), url];
-  if (source === 'deezer' && /\/\d+x\d+-/.test(url)) return [url.replace(/\/\d+x\d+-/, '/1200x1200-'), url];
-  return [url];
-}
-
-/// The cover part of the tag editor: what the tracks have now, and the
-/// change (a new image, or none) the user has lined up.
-function coverSection(tracks, {single, names, alwaysAllowCover = false, onPasteCheck = null}) {
-  const canCover = alwaysAllowCover || rpcCan(app.S, 'meta.cover_options');
-  const st = {mode: 'keep', blob: null, w: 0, h: 0, from: '', url: null};
-  const first = tracks[0];
-  const seed = (first.album || '') + ' ' + (first.artist || '');
-  const art = el('div', {class: 'tc-art'});
-  const line = el('div', {class: 'x'});
-  const note = el('div', {class: 'tiny mute tc-note', hidden: true});
-  const input = el('input', {type: 'file', accept: 'image/*', hidden: true});
-  const finder = el('div', {class: 'tc-find', hidden: true});
-  const keepBtn = btn('Keep current', () => set('keep'), 'ghost', 'undo');
-  const removeBtn = btn('Remove', () => set('remove'), 'ghost', 'trash');
-  if (!canCover) Object.assign(removeBtn, {disabled: true, title: 'Update Mai An on the phone to remove covers'});
-  const findBtn = btn('Find online…', () => {
-    finder.hidden = !finder.hidden;
-    if (!finder.hidden) findCovers(finder, names(), useUrl);
-  }, 'ghost', 'search');
-  if (!canCover) Object.assign(findBtn, {disabled: true, title: 'Update Mai An on the phone to find covers'});
-
-  const folderNote = tracks.some(t => t.folderCover)
-    ? (single ? 'This folder' : 'A folder') + ' also has a cover image file, which the phone shows when a track has no cover of its own.'
-    : '';
-
-  function draw() {
-    if (st.url) { URL.revokeObjectURL(st.url); st.url = null; }
-    let tile;
-    if (st.mode === 'new') {
-      st.url = URL.createObjectURL(st.blob);
-      tile = el('div', {class: 'cover'}, el('img', {src: st.url, alt: ''}));
-      line.replaceChildren(el('b', {}, 'New: '), st.w + '×' + st.h + (st.from ? ' · ' + st.from : ''),
-        Math.max(st.w, st.h) < 500 ? el('span', {class: 'tc-warn'}, ' · small, may look soft') : '');
-    } else if (st.mode === 'remove') {
-      tile = el('div', {class: 'cover'}, placeholder(seed, {glyph: 'x'}));
-      line.textContent = single ? 'The embedded cover will be removed.' : 'Embedded covers will be removed from ' + nTracks(tracks.length) + '.';
-    } else {
-      tile = coverArt(first.coverRef || first.path || '', {seed, lazy: false});
-      line.textContent = single ? 'Drop, paste, choose, or search online to replace.'
-        : 'First track’s cover. Drop or paste to apply to all ' + nTracks(tracks.length) + '.';
-    }
-    art.replaceChildren(tile);
-    keepBtn.hidden = st.mode === 'keep';
-    removeBtn.hidden = st.mode === 'remove';
-    note.textContent = st.mode === 'remove' && folderNote ? folderNote : '';
-    note.hidden = !note.textContent;
-  }
-  function set(mode) { st.mode = mode; if (mode !== 'new') st.blob = null; draw(); }
-
-  async function useBlob(blob, from) {
-    try {
-      const c = await prepareCover(blob);
-      Object.assign(st, {mode: 'new', blob: c.blob, w: c.w, h: c.h, from});
-      draw();
-    } catch (e) {
-      notify(e.message || 'Couldn’t use that image', {kind: 'problem'});
-    }
-  }
-  async function useUrl(urls, from) {
-    for (const u of urls) {
-      try {
-        const r = await fetch(extCover(u));
-        if (!r.ok) continue;
-        const b = await r.blob();
-        if (!/^image\//.test(b.type)) continue;
-        await useBlob(b, from);
-        return true;
-      } catch (_) {}
-    }
-    notify('Couldn’t fetch that cover through the phone', {kind: 'problem'});
-    return false;
-  }
-
-  input.addEventListener('change', () => {
-    const f = input.files && input.files[0];
-    input.value = '';
-    if (f) useBlob(f, f.name);
-  });
-
-  const node = el('div', {class: 'tc'},
-    el('div', {class: 'tc-row'},
-      art,
-      el('div', {class: 'grow stack-s'},
-        el('div', {class: 't'}, 'Cover art'),
-        line,
-        note,
-        el('div', {class: 'btns'}, input, btn('Choose…', () => input.click(), 'ghost', 'folder'), findBtn, removeBtn, keepBtn),
-      ),
-    ),
-    finder,
-  );
-  node.addEventListener('dragover', e => {
-    if (![...(e.dataTransfer && e.dataTransfer.types || [])].includes('Files')) return;
-    e.preventDefault(); e.stopPropagation();
-    node.classList.add('drop');
-  });
-  node.addEventListener('dragleave', e => { if (!node.contains(e.relatedTarget)) node.classList.remove('drop'); });
-  node.addEventListener('drop', e => {
-    e.preventDefault(); e.stopPropagation();
-    node.classList.remove('drop');
-    const f = [...(e.dataTransfer.files || [])].find(f => /^image\//.test(f.type));
-    if (f) useBlob(f, f.name); else notify('Drop an image file', {kind: 'problem'});
-  });
-  const onPaste = e => {
-    if (onPasteCheck && !onPasteCheck()) return;
-    const items = [...((e.clipboardData && e.clipboardData.items) || [])];
-    const it = items.find(i => i.kind === 'file' && /^image\//.test(i.type));
-    if (!it) return;
-    // Text fields keep their own paste unless an image is on the clipboard.
-    e.preventDefault();
-    const f = it.getAsFile();
-    if (f) useBlob(f, 'pasted image');
-  };
-  document.addEventListener('paste', onPaste);
-  draw();
-  return {
-    node,
-    st,
-    dispose() {
-      document.removeEventListener('paste', onPaste);
-      if (st.url) URL.revokeObjectURL(st.url);
-    },
-  };
-}
-
-/// Cover choices for [album] by [artist]: MusicBrainz / Cover Art Archive
-/// always, Qobuz and Deezer only while the phone's VPN is up. Every image
-/// comes through the phone.
+/// Cover choices for [album] by [artist] from MusicBrainz / Cover Art
+/// Archive (Qobuz and Deezer were removed in 5.3).
 async function findCovers(box, {album, artist}, use) {
   box.replaceChildren();
   if (!album) {
@@ -274,32 +140,6 @@ async function findCovers(box, {album, artist}, use) {
       mb.msg.textContent = e.message || 'MusicBrainz couldn’t be reached.';
     }
   })()];
-  let vpn = false;
-  if (rpcCan(app.S, 'search.vpn') && rpcCan(app.S, 'search.online')) {
-    try { vpn = !!(await rpcCall('search.vpn', {}, {timeoutMs: 6000})).vpnUp; } catch (_) {}
-  }
-  if (!vpn) {
-    box.append(el('div', {class: 'tiny mute tc-src'}, 'Turn on VPN to look on Qobuz and Deezer too.'));
-  } else {
-    for (const [src, name] of [['qobuz', 'Qobuz'], ['deezer', 'Deezer']]) {
-      const sec = section(name);
-      jobs.push((async () => {
-        try {
-          const r = await rpcCall('search.online', {
-            query: [artist, album].filter(Boolean).join(' '), source: src,
-            mediaTypes: ['album'], limit: 12, record: false,
-          }, {timeoutMs: 30000});
-          const items = ((r && r.items) || []).filter(i => i.media_type !== 'track' && typeof i.image === 'string' && i.image);
-          sec.msg.textContent = items.length ? '' : 'Nothing found.';
-          for (const i of items) {
-            tile(sec.grid, i.image, fullSizes(src, i.image), i.ui_title || i.name, i.artist, name);
-          }
-        } catch (e) {
-          sec.msg.textContent = e.message || name + ' couldn’t be reached.';
-        }
-      })());
-    }
-  }
   await Promise.all(jobs);
 }
 
@@ -2063,13 +1903,8 @@ function drawWorkbench({forceInsp = false} = {}) {
   const hr = $('metaHeadRight');
   if (hr && hr.dataset.sig !== headSig) {
     hr.dataset.sig = headSig;
-    const provSel = pillMenu('From ' + (d.syncProvider === 'qobuz' ? 'Qobuz' : 'MusicBrainz'), () =>
-      [{note: 'Sync metadata from'}, ...[['musicbrainz', 'MusicBrainz'], ['qobuz', 'Qobuz']].map(([v, l]) =>
-        pick(l, (d.syncProvider === 'qobuz' ? 'qobuz' : 'musicbrainz') === v, () => runArtistAction({action: 'set_provider', provider: v}, 'Sync provider: ' + v)))],
-    {aria: 'Sync provider', disabled: running});
     fill('metaHeadRight',
-      provSel,
-      btn('Sync metadata', () => startStreamedJob('sync', 'meta.sync', {provider: d.syncProvider}), 'primary', 'refresh'),
+      btn('Sync metadata', () => startStreamedJob('sync', 'meta.sync', {provider: 'musicbrainz'}), 'primary', 'refresh'),
       d.aiReady ? btn('AI Research (' + (counts.research_targets || 0) + ')', () => startStreamedJob('research', 'meta.research', {}), '', 'spark') : null,
       refreshBtn(() => { MB.dirtyReload = true; loadWorkbench({refresh: true}); }),
     );
@@ -2376,14 +2211,6 @@ function drawArtistInspector() {
         ),
         btn('Use', () => runArtistAction({action: 'use_mb_candidate', artist: name, candidate: c}, 'Matched ' + name), 'primary small'),
       )));
-    } else if (provider === 'qobuz') {
-      const r = res.result || {};
-      const gs = r.genres || [];
-      if (!gs.length) { lookupBox.replaceChildren(notice('', 'info', 'Qobuz returned no genres for ' + name)); return; }
-      lookupBox.replaceChildren(notice('acc', 'spark',
-        el('div', {}, el('b', {}, 'Qobuz genres'), el('div', {class: 'small'}, gs.join(', '))),
-        btn('Add', () => { gs.forEach(addGenre); notify('Added Qobuz genres — click Save'); }, 'primary small'),
-      ));
     } else if (provider === 'ai') {
       const r = res.result || {};
       const gs = r.genres || [];
@@ -2452,10 +2279,9 @@ function drawArtistInspector() {
     quickGenres.length ? chipWrap : null,
     el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Country'), countrySel),
     el('div', {class: 'meta-sec'},
-      el('div', {class: 'meta-sec-h'}, el('h4', {}, 'Online lookup'), el('span', {class: 'tiny mute'}, 'MusicBrainz · Qobuz · AI')),
+      el('div', {class: 'meta-sec-h'}, el('h4', {}, 'Online lookup'), el('span', {class: 'tiny mute'}, d.aiReady ? 'MusicBrainz · AI' : 'MusicBrainz')),
       el('div', {class: 'btns'},
         btn('MusicBrainz', () => doLookup('musicbrainz'), 'small', 'search'),
-        btn('Qobuz', () => doLookup('qobuz'), 'small', 'search'),
         d.aiReady ? btn('AI Research', () => doLookup('ai'), 'small', 'spark') : null,
       ),
       lookupBox,

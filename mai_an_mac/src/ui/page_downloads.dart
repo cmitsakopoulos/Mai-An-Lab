@@ -63,39 +63,10 @@ async function removeRecord(rec) {
   }
 }
 
-async function retryRecord(rec) {
-  const src = rec.source || 'qobuz';
-  const req = rec.request;
-  if (!req || src === 'soulseek') {
-    app.searchOnline(rec.title || '', src);
-    return;
-  }
-  const tier = ['hires', 'cd', 'mp3'].includes((rec.tier || '').toLowerCase())
-    ? rec.tier.toLowerCase()
-    : 'cd';
-  const payload = {
-    ...req,
-    source: src,
-    media_type: rec.kind === 'folder' ? 'album' : (rec.kind || 'track'),
-    name: rec.title,
-    artist: rec.artist || '',
-  };
-  const here = app.S?.online_here || {};
-  const viaMac = (src === 'qobuz' || src === 'deezer') && here.available && here[src];
-  if (!viaMac && !rpcCan(app.S, 'downloads.enqueue')) {
-    app.searchOnline(rec.title || '', src);
-    return;
-  }
-  try {
-    await rpcCall(
-      'downloads.enqueue',
-      {items: [payload], qualityTier: tier},
-      viaMac ? {timeoutMs: 12000, device: 'this'} : {timeoutMs: 12000},
-    );
-    notify('Queued “' + (rec.title || 'Download') + '” again');
-  } catch (e) {
-    notify(e.message || 'Could not retry download', {kind: 'problem'});
-  }
+// Searches again: since 5.3 Soulseek is the one source (old Qobuz and
+// Deezer records are searched there too).
+function retryRecord(rec) {
+  app.searchOnline(rec.title || '', 'soulseek');
 }
 
 function historyRow(rec) {
@@ -108,7 +79,7 @@ function historyRow(rec) {
     failed && rec.reason ? rec.reason : null,
   ].filter(Boolean).join(' · ');
   const menuItems = [
-    {label: 'Search again', icon: 'search', run: () => app.searchOnline(rec.title || '', rec.source || 'qobuz')},
+    {label: 'Search again', icon: 'search', run: () => app.searchOnline(rec.title || '', 'soulseek')},
     {label: 'Remove', icon: 'x', danger: true, run: () => removeRecord(rec)},
   ];
   const acts = [

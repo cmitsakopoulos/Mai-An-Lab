@@ -10,14 +10,12 @@ import '../player/player_controller.dart';
 import '../player/queue_store.dart';
 import '../settings/config_controller.dart';
 import '../sources/source_config.dart';
-import '../sources/streamrip_search.dart';
 import '../soulseek/soulseek_engine.dart';
 import '../soulseek/soulseek_models.dart';
 import '../soulseek/soulseek_results.dart';
 import '../soulseek/soulseek_session.dart';
 import '../soulseek/soulseek_through_mac.dart';
 import 'local_search.dart';
-import 'preview_player.dart';
 import 'result_list.dart';
 import 'result_selection.dart';
 import 'search_history.dart';
@@ -25,7 +23,6 @@ import 'search_messages.dart';
 import 'search_refine.dart';
 import 'search_sources.dart';
 
-export 'preview_player.dart' show PreviewDownloader, kProgressConnecting;
 export 'result_list.dart' show SearchTreeRow;
 export 'search_sources.dart'
     show
@@ -41,19 +38,15 @@ export 'search_sources.dart'
 /// - [SearchSources]: which source, which ones are set up, their status;
 /// - [ResultList]: per-source answers, sort and filters, view, what's
 ///   open inline, the visible rows;
-/// - [PreviewPlayer]: 30 s previews;
 /// - [ResultSelection]: multi-select, like the Library's.
 ///
-/// What stays here is running a search (local half, Qobuz/Deezer, the
-/// Soulseek stream), ownership stamps, opening rows and Soulseek downloads.
+/// What stays here is running a search (local half and the Soulseek
+/// stream), ownership stamps, opening rows and Soulseek downloads.
+/// Qobuz and Deezer were removed in 5.3 (docs/PLAN_REMOVE_STREAMING.md).
 /// The getters below forward to the pieces so the page reads one object.
 
 const kProgressSearching = 'Searching…';
-const kProgressContacting = 'Contacting API…';
-
-/// Qobuz/Deezer results asked for at a time, per kind; more are asked for
-/// as the list nears its end (5.2 P2).
-const kSearchPageSize = 100;
+const kProgressContacting = 'Contacting peers…';
 
 /// Connection progress shown by the toolbar's signal bars.
 class SignalState {
@@ -71,7 +64,6 @@ class SignalState {
 class SearchTabController extends ChangeNotifier {
   SearchTabController({
     required this.repository,
-    this.searcher,
     this.config,
     this.prefs,
     this.searchHistory,
@@ -79,8 +71,6 @@ class SearchTabController extends ChangeNotifier {
     this.haptics,
     this.dataDir,
     this.onSnack,
-    this.previewDownloader,
-    this.previewStreamTimeout = const Duration(seconds: 6),
     this.soulseek,
   }) {
     soulseek?.trySomeoneElse = _trySomeoneElse;
@@ -92,18 +82,7 @@ class SearchTabController extends ChangeNotifier {
       soulseekTier: () => sourceConfig.defaultQuality,
     );
     selection = ResultSelection(fallbackSource: () => sources.selected);
-    preview = PreviewPlayer(
-      keyOf: selection.keyOf,
-      sourceConfig: () => sourceConfig,
-      player: player,
-      searcher: searcher,
-      dataDir: dataDir,
-      downloader: previewDownloader,
-      onSnack: onSnack,
-      streamTimeout: previewStreamTimeout,
-      fallbackSource: () => sources.selected,
-    );
-    for (final piece in [sources, results, selection, preview]) {
+    for (final piece in [sources, results, selection]) {
       piece.addListener(_notify);
     }
     _lastIPhoneMode = soulseek?.iphoneMode;
@@ -114,7 +93,6 @@ class SearchTabController extends ChangeNotifier {
   }
 
   final LibraryRepository? Function() repository;
-  final StreamripSearcher? searcher;
   final ConfigController? config;
   final Prefs? prefs;
   final SearchHistoryStore? searchHistory;
@@ -122,8 +100,6 @@ class SearchTabController extends ChangeNotifier {
   final Haptics? haptics;
   final String? dataDir;
   final void Function(String message)? onSnack;
-  final PreviewDownloader? previewDownloader;
-  final Duration previewStreamTimeout;
 
   /// The Soulseek session; null leaves Soulseek out of the switch.
   final SoulseekSession? soulseek;
@@ -140,7 +116,6 @@ class SearchTabController extends ChangeNotifier {
   late final SearchSources sources;
   late final ResultList results;
   late final ResultSelection selection;
-  late final PreviewPlayer preview;
 
   bool _disposed = false;
 
@@ -190,11 +165,11 @@ class SearchTabController extends ChangeNotifier {
     _onConfigChanged();
   }
 
-  /// True when remote search is wired AND at least one source has credentials.
+  /// True when Soulseek is turned on and can search.
   bool get hasAnyCredentials => configuredSources.isNotEmpty;
 
-  /// True when remote search is enabled (searcher provided).
-  bool get remoteEnabled => searcher != null;
+  /// True when the app has a Soulseek session at all.
+  bool get remoteEnabled => soulseek != null;
 
   int _searchId = 0;
   String _activeQuery = '';
@@ -259,8 +234,6 @@ class SearchTabController extends ChangeNotifier {
 
   bool isNodeExpanded(Map<String, Object?> item) => results.isExpanded(item);
   bool isNodeLoading(Map<String, Object?> item) => results.isLoading(item);
-  bool isLoadingMore(Map<String, Object?> sentinel) =>
-      results.isLoadingMore('${sentinel['id']}:${sentinel['offset']}');
 
   // ── Local matches ────────────────────────────────────────────────────────
 
@@ -364,21 +337,6 @@ class SearchTabController extends ChangeNotifier {
     if (added > 0) haptics?.trigger('select');
   }
 
-  // ── Previews ─────────────────────────────────────────────────────────────
-
-  bool get previewCardVisible => preview.cardVisible;
-  String get previewStatus => preview.status;
-  String get previewDetail => preview.detail;
-  String previewStateFor(Map<String, Object?> r) => preview.stateFor(r);
-
-  /// True when the audio player is currently playing this search track row.
-  bool isRowPlaying(Map<String, Object?> r) => preview.isPlaying(r);
-
-  Future<void> togglePreview(int index, Map<String, Object?> item) =>
-      preview.toggle(index, item);
-
-  void cancelPreview() => preview.cancel();
-
   // ── Actions ──────────────────────────────────────────────────────────────
 
   void _onConfigChanged() {
@@ -408,11 +366,7 @@ class SearchTabController extends ChangeNotifier {
 
     exitSelection();
     _searchId++;
-    _loadingMoreOf.clear();
-    _artistMoreFailed.clear();
-    _moreError = null;
     results.resetTree();
-    preview.reset();
     _remoteError = null;
     _remotePending = false;
     _searchProgressVisible = false;
@@ -449,7 +403,6 @@ class SearchTabController extends ChangeNotifier {
   void clearSearch() {
     _searchId++;
     _searchSummary = null;
-    _resetMore();
     _cancelSoulseekSearch();
     _soulseekResults = null;
     exitSelection();
@@ -475,8 +428,6 @@ class SearchTabController extends ChangeNotifier {
     _cancelSoulseekSearch();
     _soulseekResults = null;
     results.clearAll();
-    preview.reset();
-    _resetMore();
     _searchSummary = null;
     _remoteError = null;
     _remotePending = false;
@@ -502,7 +453,6 @@ class SearchTabController extends ChangeNotifier {
     _remoteBlock = null;
     _missingCredentials = false;
     exitSelection();
-    _resetMore();
     _activeQuery = query;
     results.fitViewMode(mode);
     _draft = false;
@@ -511,14 +461,12 @@ class SearchTabController extends ChangeNotifier {
     results.clearTextFilters();
     _localMatches = LocalMatches.empty;
     _ownedTracks = const {};
-    _localExpanded = searcher == null; // collapsed by default when remote runs
+    _localExpanded = false; // collapsed while Soulseek answers
     _searchingLocal = true;
     _remoteError = null;
     results.resetTree();
-    preview.reset();
 
     unawaited(searchHistory?.add(query));
-    preview.cleanDir();
     _cancelSoulseekSearch();
 
     final iphone = soulseek?.isIPhone == true;
@@ -569,88 +517,20 @@ class SearchTabController extends ChangeNotifier {
       return;
     }
 
-    final remote = searcher;
-    String? missingHint;
-    if (remote != null) {
-      missingHint = missingCredentialsFor(_selectedSource, sourceConfig);
-      if (missingHint != null) {
-        _remotePending = false;
-        _remoteError = missingHint;
-        _missingCredentials = true;
-        _searchProgressVisible = false;
-        _signal = const SignalState();
-        results.put(_selectedSource, emptyBuckets());
-        onSnack?.call(missingHint);
-      } else {
-        _remotePending = true;
-        _searchProgressVisible = true;
-        _searchProgressStatus = kProgressSearching;
-        _searchProgressDetail = kProgressConnecting;
-        _signal = const SignalState(visible: true, level: 1);
-      }
-    } else {
-      _remotePending = false;
-      _searchProgressVisible = false;
-    }
-    _notify();
-
-    // 1. Run local library search in parallel with remote search.
-    final localFuture = _runLocalSearch(query, id);
-    if (remote == null || missingHint != null) {
-      await localFuture;
-      if (!_disposed && _searchId == id && _localMatches.isNotEmpty) {
-        _localExpanded = true;
-        _notify();
-      }
-      return;
-    }
-
-    // 2. Run remote source search.
-    final res = await remote.search(
-      query,
-      source: _selectedSource,
-      mediaTypes: const ['track', 'album', 'artist'],
-      limit: kSearchPageSize,
-      offset: 0,
-      progressCallback: (status, detail) {
-        if (_disposed || _searchId != id) return;
-        _updateSearchProgress(status, detail);
-      },
-    );
-
-    // Wait for local search so final render has both halves.
-    await localFuture;
-    if (_disposed || _searchId != id) return;
-
+    // Soulseek is off or unavailable: the library half alone, with a hint.
+    final hint = kMissingCredsHint['soulseek']!;
     _remotePending = false;
+    _remoteError = hint;
+    _missingCredentials = true;
     _searchProgressVisible = false;
-
-    if (res.error != null) {
-      _remoteError = res.error;
-      results.put(_selectedSource, emptyBuckets());
-      _signal = const SignalState();
-      if (_localMatches.isNotEmpty) _localExpanded = true;
-      _notify();
-      return;
-    }
-
-    _signal = const SignalState(visible: true, level: 4, connected: true);
-
-    final items = [for (final r in res.items) Map<String, Object?>.of(r)];
-    await _annotateAll(items);
-    if (_disposed || _searchId != id) return;
-
-    final buckets = <String, List<Map<String, Object?>>>{
-      'track': [],
-      'album': [],
-      'artist': [],
-    };
-    for (final item in items) {
-      final mType = '${item['media_type'] ?? 'track'}';
-      buckets[mType]?.add(item);
-    }
-    results.put(_selectedSource, buckets, query: query);
+    _signal = const SignalState();
+    results.put(_selectedSource, emptyBuckets());
     _notify();
+    await _runLocalSearch(query, id);
+    if (!_disposed && _searchId == id && _localMatches.isNotEmpty) {
+      _localExpanded = true;
+      _notify();
+    }
   }
 
   Future<void> _runLocalSearch(String query, int id) async {
@@ -680,62 +560,12 @@ class SearchTabController extends ChangeNotifier {
     }
   }
 
-  Future<void> _annotateAll(List<Map<String, Object?>> items) async {
-    final repo = repository();
-    if (repo == null || items.isEmpty) return;
-    await Future.wait([for (final r in items) _annotateOne(repo, r)]);
-  }
-
-  Future<void> _annotateOne(
-    LibraryRepository repo,
-    Map<String, Object?> r,
-  ) async {
-    final mType = '${r['media_type'] ?? 'track'}';
-    if (mType != 'track' && mType != 'album' && mType != 'artist') return;
-    final info = await annotateOwnership(
-      repo,
-      mediaType: mType,
-      title: '${r['ui_title'] ?? r['name'] ?? ''}',
-      artist: '${r['ui_subtitle'] ?? r['artist'] ?? ''}',
-      numTracks: (r['num_tracks'] as num?)?.toInt() ?? 0,
-    );
-    r['is_in_library'] = info.isInLibrary;
-    r['owned_tracks'] = info.ownedTracks;
-  }
-
-  void _updateSearchProgress(String status, String detail) {
-    var level = 1;
-    if (status.contains('DNS')) {
-      level = 1;
-    } else if (status.contains('TCP')) {
-      level = 2;
-    } else if (status.contains('TLS') ||
-        status.contains('SSL') ||
-        status.contains('Handshake')) {
-      level = 3;
-    } else if (status.contains('HTTP') ||
-        status.contains('Request') ||
-        status.contains('Data') ||
-        status.contains('Streaming') ||
-        status.contains('Searching') ||
-        status.contains('Processing')) {
-      level = 4;
-    }
-    _searchProgressVisible = true;
-    _searchProgressStatus = status;
-    _searchProgressDetail = detail;
-    _signal = SignalState(visible: true, level: level);
-    _notify();
-  }
-
   /// Expand or collapse an artist (fetches albums) or album (fetches tracks).
   Future<void> toggleNode(Map<String, Object?> item) async {
     final mType = '${item['media_type'] ?? ''}';
     if (mType != 'artist' && mType != 'album') return;
     final source = '${item['source'] ?? _selectedSource}';
     if (_disposed || source != _selectedSource) return;
-    final generation = _searchId;
-    bool current() => !_disposed && _searchId == generation;
     final nid = ResultList.nodeId(item);
     if (results.isExpanded(item)) {
       // Collapses any expanded descendants too.
@@ -749,183 +579,8 @@ class SearchTabController extends ChangeNotifier {
       _notify();
       return;
     }
-    if (item['source'] == 'soulseek') {
-      // A peer folder's files came with the search: nothing to fetch.
-      _notify();
-      return;
-    }
-    final remote = searcher;
-    if (remote == null) {
-      _notify();
-      return;
-    }
-
-    results.setLoading(nid, true);
+    // A peer folder's files came with the search: nothing to fetch.
     _notify();
-    final id = '${item['id'] ?? ''}';
-    try {
-      final rawChildren = mType == 'artist'
-          ? await remote.getArtistAlbums(id, source: source)
-          : await remote.getAlbumTracks(id, source: source);
-      if (!current()) return;
-      final children = [
-        for (final c in rawChildren) Map<String, Object?>.of(c),
-      ];
-      await _annotateAll(children);
-      if (!current()) return;
-      results.setChildren(nid, children);
-    } catch (e) {
-      if (!current()) return;
-      debugPrint('Node expansion failed for $nid: $e');
-      results.collapse(nid);
-      onSnack?.call('Could not load details: $e');
-    } finally {
-      if (current()) {
-        results.setLoading(nid, false);
-        _notify();
-      }
-    }
-  }
-
-  // ── More results as the list nears its end (P2) ─────────────────────────
-
-  /// Per source and kind: no more to ask for, or a request running.
-  final Map<String, Set<String>> _exhausted = {};
-  final Map<String, Set<String>> _loadingMoreOf = {};
-
-  String get _viewType => switch (viewMode) {
-    SearchViewMode.tracks => 'track',
-    SearchViewMode.albums => 'album',
-    SearchViewMode.artists => 'artist',
-  };
-
-  /// Qobuz/Deezer may have more of the current kind.
-  bool get canLoadMore =>
-      !isSoulseek &&
-      searcher != null &&
-      _activeQuery.isNotEmpty &&
-      !_remotePending &&
-      _remoteError == null &&
-      cachedResults[_viewType]!.isNotEmpty &&
-      !(_exhausted[_selectedSource]?.contains(_viewType) ?? false);
-
-  bool get loadingMoreResults =>
-      _loadingMoreOf[_selectedSource]?.contains(_viewType) ?? false;
-
-  /// The last request for more failed; nothing is asked again on its own
-  /// until [retryLoadMore].
-  String? _moreError;
-  String? get loadMoreError => _moreError;
-
-  void retryLoadMore() {
-    _moreError = null;
-    unawaited(loadMoreResults());
-  }
-
-  /// Asks the source for the next [kSearchPageSize] results of the current
-  /// kind and appends the new ones. Stops asking once a page brings
-  /// nothing new.
-  Future<void> loadMoreResults() async {
-    if (!canLoadMore || loadingMoreResults || _moreError != null) return;
-    final remote = searcher!;
-    final source = _selectedSource, type = _viewType, query = _activeQuery;
-    final id = _searchId;
-    final have = cachedResults[type]!;
-    (_loadingMoreOf[source] ??= {}).add(type);
-    _notify();
-    try {
-      final res = await remote.search(
-        query,
-        source: source,
-        mediaTypes: [type],
-        limit: kSearchPageSize,
-        offset: have.length,
-      );
-      if (_disposed || _searchId != id || _selectedSource != source) return;
-      if (res.error != null) {
-        _moreError = res.error;
-        return;
-      }
-      final known = {for (final m in have) '${m['id']}'};
-      final fresh = [
-        for (final r in res.items)
-          if ('${r['media_type'] ?? 'track'}' == type &&
-              known.add('${r['id']}'))
-            Map<String, Object?>.of(r),
-      ];
-      if (fresh.isEmpty) {
-        (_exhausted[source] ??= {}).add(type);
-        return;
-      }
-      await _annotateAll(fresh);
-      if (_disposed || _searchId != id) return;
-      results.put(source, {
-        ...cachedResults,
-        type: [...have, ...fresh],
-      }, query: query);
-    } finally {
-      if (!_disposed && _searchId == id) {
-        _loadingMoreOf[source]?.remove(type);
-        _notify();
-      }
-    }
-  }
-
-  void _resetMore() {
-    _exhausted.clear();
-    _loadingMoreOf.clear();
-    _artistMoreFailed.clear();
-    _moreError = null;
-  }
-
-  // "More albums" rows that failed: not asked again on their own.
-  final Set<String> _artistMoreFailed = {};
-
-  /// An artist's "More albums" row came into view: load it, once.
-  void autoLoadArtistAlbums(Map<String, Object?> sentinel) {
-    final key = '${sentinel['id']}:${sentinel['offset']}';
-    if (_artistMoreFailed.contains(key) || isLoadingMore(sentinel)) return;
-    unawaited(loadMoreArtistAlbums(sentinel));
-  }
-
-  /// Fetch the next page of albums under an expanded artist node.
-  Future<void> loadMoreArtistAlbums(Map<String, Object?> sentinel) async {
-    final remote = searcher;
-    if (remote == null) return;
-    final artistId = '${sentinel['id'] ?? ''}';
-    final offset = (sentinel['offset'] as num?)?.toInt() ?? 30;
-    final limit = (sentinel['limit'] as num?)?.toInt() ?? 30;
-    final source = '${sentinel['source'] ?? _selectedSource}';
-    if (_disposed || source != _selectedSource) return;
-    final generation = _searchId;
-    bool current() => !_disposed && _searchId == generation;
-    final loadKey = '$artistId:$offset';
-    if (!results.startLoadingMore(loadKey)) return;
-    _notify();
-    try {
-      final rawMore = await remote.getArtistAlbums(
-        artistId,
-        limit: limit,
-        offset: offset,
-        source: source,
-      );
-      if (!current()) return;
-      final more = [for (final c in rawMore) Map<String, Object?>.of(c)];
-      await _annotateAll(more);
-      if (!current()) return;
-
-      results.replaceSentinel('artist_$artistId', sentinel, more);
-    } catch (e) {
-      if (!current()) return;
-      debugPrint('Load more albums failed: $e');
-      _artistMoreFailed.add(loadKey);
-      onSnack?.call('Could not load more albums: $e');
-    } finally {
-      if (current()) {
-        results.endLoadingMore(loadKey);
-        _notify();
-      }
-    }
   }
 
   // ── Soulseek ─────────────────────────────────────────────────────────────
@@ -1315,10 +970,9 @@ class SearchTabController extends ChangeNotifier {
     _disposed = true;
     _cancelSoulseekSearch();
     config?.removeListener(_onConfigChanged);
-    for (final piece in [sources, results, selection, preview]) {
+    for (final piece in [sources, results, selection]) {
       piece.removeListener(_notify);
     }
-    preview.dispose();
     if (soulseek?.isIPhone == true) {
       soulseek!.removeListener(_onIPhoneModeChanged);
     }

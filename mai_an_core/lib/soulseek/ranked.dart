@@ -12,7 +12,7 @@ class RankedSearches {
 
   final int keep;
   // Insertion-ordered: the oldest search is first.
-  final _entries = <String, _Ranked>{};
+  final _entries = <String, SoulseekResultSet>{};
 
   bool has(String id) => _entries.containsKey(id);
 
@@ -22,7 +22,7 @@ class RankedSearches {
     String id, {
     required String tier,
   }) {
-    final set = _entries[id]?.soulseek;
+    final set = _entries[id];
     if (set == null) return const {};
     final index = <String, List<SoulseekPeerFile>>{};
     for (final group in set.grouped(
@@ -49,36 +49,15 @@ class RankedSearches {
     return index;
   }
 
-  /// Qobuz/Deezer results of one search.
-  void putOnline(String id, String source, List<Map<String, Object?>> items) =>
-      _put(id, _Ranked.online(source, items));
-
-  /// More Qobuz/Deezer results for search [id] (the next page): appended
-  /// after the ones it has, skipping any it has already. Returns how many
-  /// were new; -1 when the search is unknown.
-  int appendOnline(String id, List<Map<String, Object?>> items) {
-    final e = _entries[id];
-    if (e == null || e.soulseek != null) return -1;
-    final known = {for (final m in e.items) '${m['media_type']}|${m['id']}'};
-    var added = 0;
-    for (final m in items) {
-      if (known.add('${m['media_type']}|${m['id']}')) {
-        e.items.add(m);
-        added++;
-      }
-    }
-    return added;
-  }
-
   /// A new Soulseek search: answers are added to the returned set as they
   /// arrive.
   SoulseekResultSet putSoulseek(String id) {
     final set = SoulseekResultSet();
-    _put(id, _Ranked.soulseek(set));
+    _put(id, set);
     return set;
   }
 
-  void _put(String id, _Ranked r) {
+  void _put(String id, SoulseekResultSet r) {
     _entries.remove(id);
     _entries[id] = r;
     while (_entries.length > keep) {
@@ -86,12 +65,9 @@ class RankedSearches {
     }
   }
 
-  /// The rows of search [id] for [view] after [refine]:
-  ///
-  /// - Qobuz/Deezer: [view] is `all`, `track`, `album` or `artist`;
-  ///   "Load more" rows are left out.
-  /// - Soulseek: `files` (tracks) or `folders` (each with its `files` that
-  ///   pass the file filters, in track order).
+  /// The rows of Soulseek search [id] for [view] after [refine]: `files`
+  /// (tracks) or `folders` (each with its `files` that pass the file
+  /// filters, in track order). Qobuz and Deezer were removed in 5.3.
   ///
   /// `total` counts the view before the filters, `shown` after. Null when
   /// the search is unknown (too old, or the phone restarted).
@@ -101,40 +77,25 @@ class RankedSearches {
     String view = 'all',
     String tier = '',
   }) {
-    final e = _entries[id];
-    if (e == null) return null;
-    final slsk = e.soulseek;
-    if (slsk != null) {
-      final folders = view == 'folders';
-      final raw = slsk.ungrouped(folders: folders);
-      final grouped = slsk.grouped(raw, refine, folders: folders, tier: tier);
-      final allGroups = refine.hasFilters
-          ? slsk.grouped(raw, SearchRefine.none, folders: folders, tier: tier)
-          : grouped;
-      return {
-        'source': 'soulseek',
-        'view': folders ? 'folders' : 'files',
-        'total': allGroups.length,
-        'shown': grouped.length,
-        'responses': slsk.responseCount,
-        'files': slsk.fileCount,
-        'rows': [
-          for (final m in grouped)
-            if (folders) _folderRow(m, slsk, refine) else _trackRow(m, slsk),
-        ],
-      };
-    }
-    final typed = [
-      for (final m in e.items)
-        if (_inView(m, view)) m,
-    ];
-    final shown = refine.apply(typed);
+    final slsk = _entries[id];
+    if (slsk == null) return null;
+    final folders = view == 'folders';
+    final raw = slsk.ungrouped(folders: folders);
+    final grouped = slsk.grouped(raw, refine, folders: folders, tier: tier);
+    final allGroups = refine.hasFilters
+        ? slsk.grouped(raw, SearchRefine.none, folders: folders, tier: tier)
+        : grouped;
     return {
-      'source': e.source,
-      'view': view,
-      'total': typed.length,
-      'shown': shown.length,
-      'rows': [for (final m in shown) wireRow(m)],
+      'source': 'soulseek',
+      'view': folders ? 'folders' : 'files',
+      'total': allGroups.length,
+      'shown': grouped.length,
+      'responses': slsk.responseCount,
+      'files': slsk.fileCount,
+      'rows': [
+        for (final m in grouped)
+          if (folders) _folderRow(m, slsk, refine) else _trackRow(m, slsk),
+      ],
     };
   }
 
@@ -217,12 +178,6 @@ class RankedSearches {
     };
   }
 
-  static bool _inView(Map<String, Object?> m, String view) {
-    final t = '${m['media_type'] ?? 'track'}';
-    if (t == 'load_more_artist' || t == 'search_exhausted') return false;
-    return view == 'all' || t == view;
-  }
-
   /// A result as it goes over the link: no live objects or cached keys; a
   /// Soulseek file also carries `file` in the shape `soulseek.download`
   /// takes.
@@ -247,19 +202,6 @@ class RankedSearches {
         },
     };
   }
-}
-
-class _Ranked {
-  _Ranked.online(this.source, List<Map<String, Object?>> items)
-    : items = [...items],
-      soulseek = null;
-  _Ranked.soulseek(SoulseekResultSet this.soulseek)
-    : source = 'soulseek',
-      items = const [];
-
-  final String source;
-  final List<Map<String, Object?>> items;
-  final SoulseekResultSet? soulseek;
 }
 
 /// The refine the page sends: the saved form plus the one-off `text`.

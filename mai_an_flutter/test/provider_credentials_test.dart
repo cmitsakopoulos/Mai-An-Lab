@@ -63,30 +63,31 @@ void main() {
       final vault = ProviderConfigVault(file, simulated);
       final store = ConfigStore(temp.path, providerVault: vault);
       final migrated = AppConfig.parse(await store.read()).sources;
-      expect(migrated.qobuz.passwordOrToken, 'fixture-qobuz-token');
-      expect(migrated.qobuz.quality, 2);
-      expect(migrated.deezer.arl, 'fixture-deezer-arl');
       expect(migrated.soulseek.password, 'fixture-password');
       expect(migrated.soulseek.listenPort, 50300);
       expect(simulated.writes, 1);
+      final text = config.readAsStringSync();
       for (final value in _secrets) {
-        expect(config.readAsStringSync(), isNot(contains(value)));
+        expect(text, isNot(contains(value)));
       }
+      // Qobuz and Deezer were removed in 5.3: their tables go entirely.
+      expect(text, isNot(contains('qobuz')));
+      expect(text, isNot(contains('deezer')));
       await store.writeRaw('[general]\nlibrary_sort = "title"\n');
       expect(
-        AppConfig.parse(await store.read()).sources.deezer.arl,
-        'fixture-deezer-arl',
+        AppConfig.parse(await store.read()).sources.soulseek.password,
+        'fixture-password',
       );
       expect(
         await store.update({
-          'deezer': {'arl': ''},
+          'soulseek': {'password': ''},
         }),
         isTrue,
       );
       final reopened = ConfigStore(temp.path, providerVault: vault);
       final sources = AppConfig.parse(await reopened.read()).sources;
-      expect(sources.deezer.arl, isEmpty);
-      expect(sources.qobuz.passwordOrToken, 'fixture-qobuz-token');
+      expect(sources.soulseek.password, isEmpty);
+      expect(sources.soulseek.username, 'fixture-peer');
     },
   );
 
@@ -127,14 +128,29 @@ void main() {
           for (final value in _secrets) {
             expect(portable, isNot(contains(value)));
           }
-          expect(AppConfig.parse(portable).sources.qobuz.quality, 2);
-          expect(AppConfig.parse(portable).sources.deezer.quality, 1);
+          expect(portable, isNot(contains('qobuz')));
+          expect(portable, isNot(contains('deezer')));
         } finally {
           zip.close();
         }
       }
     },
   );
+
+  test('saved Qobuz and Deezer logins are wiped from the vault', () async {
+    final simulated = _FixtureVault();
+    final file = File('${temp.path}/provider_credentials.sealed');
+    final vault = ProviderConfigVault(file, simulated);
+    await vault.write({
+      'soulseek': {'username': 'fixture-peer'},
+      'qobuz': {'password_or_token': 'fixture-qobuz-token'},
+      'deezer': {'arl': 'fixture-deezer-arl'},
+    });
+    expect((await vault.read()).keys, ['soulseek']);
+    final clear = await simulated.open(file.readAsStringSync());
+    expect(clear, isNot(contains('fixture-qobuz-token')));
+    expect(clear, isNot(contains('fixture-deezer-arl')));
+  });
 
   test(
     'malformed legacy TOML is omitted instead of exported in the clear',

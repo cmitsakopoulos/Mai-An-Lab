@@ -14,7 +14,7 @@ const PLACES = [
   ['Home', 'home', 'home', 'start overview listening stats now search'],
   ['Library', 'library', 'list', 'songs tracks music collection'],
   ['Recently played', 'library/recent', 'clock', 'history played last'],
-  ['Downloads', 'downloads', 'down', 'downloads queue history qobuz deezer soulseek'],
+  ['Downloads', 'downloads', 'down', 'downloads queue history soulseek'],
   ['Playlists', 'library/playlists', 'addpl', 'lists smart mix'],
   ['Tools', 'tools', 'wrench', 'metadata tags review'],
   ['Jarvis', 'hub/jarvis', 'bot', 'assistant ai chat ask messages'],

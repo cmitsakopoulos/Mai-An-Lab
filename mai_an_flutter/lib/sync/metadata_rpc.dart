@@ -851,14 +851,13 @@ class RemoteMetadataService {
           }
           await wb.useMbCandidate(artist, _stringMap(cand));
         case 'set_provider':
-          final prov = reqStr('provider');
-          if (prov != 'musicbrainz' && prov != 'qobuz') {
+          // MusicBrainz is the only provider since Qobuz was removed (5.3).
+          if (reqStr('provider') != 'musicbrainz') {
             throw const RpcException(
               RpcException.badArgs,
-              'provider must be "musicbrainz" or "qobuz"',
+              'provider must be "musicbrainz"',
             );
           }
-          wb.syncProvider = prov;
         default:
           throw RpcException(RpcException.badArgs, 'Unknown action "$action"');
       }
@@ -880,7 +879,7 @@ class RemoteMetadataService {
     };
   }
 
-  /// MusicBrainz, Qobuz, or AI lookup for one artist (`meta.lookup`).
+  /// MusicBrainz or AI lookup for one artist (`meta.lookup`).
   Future<Map<String, Object?>> lookup(Map<String, Object?> params) async {
     final wb = _requireWorkbench();
     final provider = params['provider'];
@@ -897,13 +896,6 @@ class RemoteMetadataService {
           'query': query,
           'candidates': candidates,
         };
-      case 'qobuz':
-        try {
-          final res = await wb.fetchQobuz(query);
-          return {'provider': 'qobuz', 'query': query, 'result': res};
-        } on StateError catch (e) {
-          throw RpcException(RpcException.unavailable, e.message);
-        }
       case 'ai':
         try {
           final res = await wb.researchOne(
@@ -918,7 +910,7 @@ class RemoteMetadataService {
       default:
         throw const RpcException(
           RpcException.badArgs,
-          'provider must be "musicbrainz", "qobuz", or "ai"',
+          'provider must be "musicbrainz" or "ai"',
         );
     }
   }
@@ -935,11 +927,6 @@ class RemoteMetadataService {
         'A metadata sync or research run is already in progress',
       );
     }
-    final provider = params['provider'];
-    if (provider == 'musicbrainz' || provider == 'qobuz') {
-      wb.syncProvider = provider as String;
-    }
-
     void onProgress() {
       ctx.emit({
         'phase': 'sync',

@@ -59,13 +59,9 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
   int slide = 0;
   String accentHex = '#FFD60A';
   String startup = 'Library';
-  String streamingTab = 'qobuz';
   late final _folder = TextEditingController(
     text: suggestedMusicDir(widget.storage),
   );
-  final _qUser = TextEditingController();
-  final _qToken = TextEditingController();
-  final _arl = TextEditingController();
   bool _finishing = false;
 
   int get slideCount => widget.iphoneSoulseek == null ? 3 : 4;
@@ -73,9 +69,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
 
   @override
   void dispose() {
-    for (final c in [_folder, _qUser, _qToken, _arl]) {
-      c.dispose();
-    }
+    _folder.dispose();
     super.dispose();
   }
 
@@ -102,9 +96,6 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
         accent: accentHex,
         startup: startup,
         folder: _folder.text.trim(),
-        qobuzUser: _qUser.text,
-        qobuzToken: _qToken.text,
-        deezerArl: _arl.text,
       ),
     );
     if (mounted) Navigator.of(context).pop((startup, folder));
@@ -306,20 +297,6 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
     ),
   );
 
-  Widget _note(IconData icon, String text) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Icon(icon, size: 13, color: Tokens.dim),
-      const SizedBox(width: 6),
-      Expanded(
-        child: Text(
-          text,
-          style: const TextStyle(color: Tokens.dim, fontSize: 10),
-        ),
-      ),
-    ],
-  );
-
   /// A slide: the header, a scrolling body, and the buttons pinned below.
   Widget _slide(Widget header, List<Widget> body, Widget nav) => Column(
     mainAxisSize: MainAxisSize.min,
@@ -346,9 +323,9 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
     (
       Icons.download_rounded,
       Color(0xFF30D158),
-      'Streamrip Downloader',
-      'Download and stream lossless FLAC & MP3 from Qobuz or Deezer directly '
-          'into your library.',
+      'Soulseek Downloader',
+      'Find music shared by other people over Soulseek, behind your VPN, '
+          'straight into your library.',
     ),
     (
       Icons.auto_awesome_rounded,
@@ -432,47 +409,15 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
     _primary('GET STARTED', Icons.arrow_forward_rounded, () => _go(1)),
   );
 
-  // ── slide 1: folder and accounts ──────────────────────────────────────────
-
-  Widget _tabChip(String key, String label, IconData icon) {
-    final on = streamingTab == key;
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: () => setState(() => streamingTab = key),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: on ? accent : Tokens.text.withValues(alpha: 0.06),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: on ? accent : Tokens.edge),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: on ? Tokens.bg : Tokens.text),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(
-                color: on ? Tokens.bg : Tokens.text,
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  // ── slide 1: folder ──────────────────────────────────────────
 
   Widget _sources() {
     const field = TextStyle(color: Tokens.text, fontSize: 12.5);
-    final deezer = streamingTab == 'deezer';
     return _slide(
       _header(
         Icons.folder_special_rounded,
         context.success,
-        'Music Sources',
+        'Music Folder',
         'Choose where to index and save music',
         2,
       ),
@@ -519,82 +464,6 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
             style: const TextStyle(color: Tokens.dim, fontSize: 10),
           ),
         ]),
-        const SizedBox(height: 10),
-        _card([
-          Row(
-            children: [
-              Icon(Icons.stream_rounded, color: context.warning, size: 16),
-              SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  'Streaming Accounts (Optional)',
-                  style: TextStyle(
-                    color: Tokens.text,
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              _tabChip('qobuz', 'Qobuz', Icons.music_note_rounded),
-              const SizedBox(width: 8),
-              _tabChip('deezer', 'Deezer', Icons.graphic_eq_rounded),
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (deezer) ...[
-            TextField(
-              controller: _arl,
-              obscureText: true,
-              style: field,
-              decoration: _input(
-                'Your Deezer ARL Cookie',
-                'Paste your 192-char personal ARL cookie',
-              ),
-            ),
-            const SizedBox(height: 6),
-            _note(
-              Icons.info_outline_rounded,
-              'Requires your own personal Deezer account. Retrieve ARL from '
-              'browser cookies. Leave blank to skip.',
-            ),
-          ] else ...[
-            TextField(
-              controller: _qUser,
-              style: field,
-              decoration: _input(
-                'Your Qobuz Email or User ID',
-                'e.g. user@example.com or numeric ID',
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _qToken,
-              obscureText: true,
-              style: field,
-              decoration: _input(
-                'Your Password or Session Token',
-                'Your personal account password or token',
-              ),
-            ),
-            const SizedBox(height: 6),
-            _note(
-              Icons.info_outline_rounded,
-              'Requires your own personal Qobuz subscription. Leave blank to '
-              'skip.',
-            ),
-          ],
-        ]),
-        const SizedBox(height: 8),
-        _note(
-          Icons.info_outline_rounded,
-          'Streaming accounts are optional. Users must supply their own '
-          'subscriptions, which can be configured anytime in Settings.',
-        ),
       ],
       Row(
         children: [

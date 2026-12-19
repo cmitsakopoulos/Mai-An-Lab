@@ -334,15 +334,11 @@
   },
   {
    "query": "qobuz",
-   "titles": [
-    "Authentication"
-   ]
+   "titles": []
   },
   {
    "query": "token",
-   "titles": [
-    "Authentication"
-   ]
+   "titles": []
   },
   {
    "query": "metadata",
@@ -448,7 +444,6 @@
   {
    "query": "APP",
    "titles": [
-    "Authentication",
     "Appearance",
     "Permissions",
     "Advanced",

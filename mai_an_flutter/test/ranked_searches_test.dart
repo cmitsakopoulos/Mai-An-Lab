@@ -159,28 +159,11 @@ void main() {
     },
   );
 
-  test('online rows: view, refine, and Load more rows left out', () {
-    final ranked = RankedSearches()
-      ..putOnline('q', 'deezer', [
-        {'media_type': 'track', 'id': '1', 'ui_title': 'b', 'year': '2001'},
-        {'media_type': 'track', 'id': '2', 'ui_title': 'a', 'year': '1999'},
-        {'media_type': 'album', 'id': '3', 'ui_title': 'c'},
-        {'media_type': 'load_more_artist', 'id': 'm'},
-      ]);
-    final t = ranked.rows(
-      'q',
-      const SearchRefine(sort: SearchSort.oldest),
-      view: 'track',
-    )!;
-    expect([for (final r in t['rows']! as List) (r as Map)['id']], ['2', '1']);
-    expect(ranked.rows('q', SearchRefine.none)!['total'], 3);
-  });
-
   test('keeps the last searches only', () {
     final ranked = RankedSearches(keep: 2)
-      ..putOnline('1', 'qobuz', const [])
-      ..putOnline('2', 'qobuz', const [])
-      ..putOnline('3', 'qobuz', const []);
+      ..putSoulseek('1')
+      ..putSoulseek('2')
+      ..putSoulseek('3');
     expect(ranked.has('1'), isFalse);
     expect(ranked.has('3'), isTrue);
     expect(ranked.rows('1', SearchRefine.none), isNull);
@@ -195,23 +178,6 @@ void main() {
     expect(r.sort, SearchSort.size);
     expect(r.text, 'abc');
     expect(r.minBitrate, 256);
-    expect(refineFromWire(null, source: 'qobuz').isDefault, isTrue);
-  });
-
-  test('the next online page joins its search, skipping repeats', () {
-    final ranked = RankedSearches()
-      ..putOnline('q', 'qobuz', [
-        {'media_type': 'track', 'id': '1'},
-      ]);
-    expect(
-      ranked.appendOnline('q', [
-        {'media_type': 'track', 'id': '1'},
-        {'media_type': 'track', 'id': '2'},
-        {'media_type': 'album', 'id': '1'},
-      ]),
-      2,
-    );
-    expect(ranked.rows('q', SearchRefine.none)!['total'], 3);
-    expect(ranked.appendOnline('gone', const []), -1);
+    expect(refineFromWire(null, source: 'soulseek').isDefault, isTrue);
   });
 }

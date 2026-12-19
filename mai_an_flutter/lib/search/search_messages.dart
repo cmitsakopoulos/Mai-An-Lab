@@ -4,10 +4,9 @@ import '../downloads/download_queue.dart';
 
 export 'package:mai_an_core/soulseek/messages.dart';
 
-/// The phone's own line: its Qobuz/Deezer jobs. The rest moved to
-/// mai_an_core in 5.2 F8.
-/// A Qobuz/Deezer download's line and action (M4): the same words in the
-/// downloads list, the notification and on the Companion page.
+/// The phone's own line: its queue jobs (Companion transfers since 5.3).
+/// The rest moved to mai_an_core in 5.2 F8. The same words in the
+/// downloads list, the notification and on the Companion page (M4).
 SearchMessage jobMessage(DownloadJob j) {
   final detail = j.detail.trim();
   final status = j.status.trim();

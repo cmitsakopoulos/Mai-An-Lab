@@ -24,7 +24,6 @@ import '../soulseek/soulseek_platform.dart';
 import '../soulseek/soulseek_session.dart';
 import '../soulseek/soulseek_shares.dart';
 import '../soulseek/soulseek_store.dart';
-import '../sources/streamrip_search.dart';
 import '../ui/tokens.dart';
 import 'rpc.dart';
 
@@ -36,9 +35,6 @@ typedef OwnershipLookup =
 /// The Search landing cards as JSON ([refresh] rebuilds them first).
 typedef LandingLoader =
     Future<Map<String, Object?>> Function({required bool refresh});
-
-/// A 30-second Deezer preview URL for a track id, or null.
-typedef DeezerPreviewLookup = Future<String?> Function(String trackId);
 
 /// The phone's network as Android reports it.
 typedef NetworkLookup = Future<NetworkStatus> Function();
@@ -60,9 +56,9 @@ class FetchedBytes {
   final String contentType;
 }
 
-/// What the Mac is told when it asks for Qobuz or Deezer without a VPN.
+/// What the Mac is told when it asks for a VPN-gated action without one.
 const kVpnRequiredMessage =
-    'Turn on the VPN on the phone to search Qobuz or Deezer from the computer.';
+    'Turn on the VPN on the phone to do this from the computer.';
 
 /// Hosts that serve new-release covers (Deezer's free API, Cover Art
 /// Archive). These need no VPN: the user ruled them within the services'
@@ -76,25 +72,15 @@ bool isReleaseCoverHost(Uri u) {
       under('archive.org');
 }
 
-/// Qobuz's image CDN. Covers from it go through the phone only while the
-/// VPN is up, like every other Qobuz request from the Mac.
-bool isQobuzImageHost(Uri u) {
-  if (u.scheme != 'https') return false;
-  final h = u.host.toLowerCase();
-  return h == 'static.qobuz.com';
-}
-
-/// Phone-side RPC service for online search (Qobuz / Deezer), Soulseek search
-/// and session control, and the phone's download queue (Phase B6).
+/// Phone-side RPC service for Soulseek search and session control, the
+/// Search landing, and the phone's download queue (Phase B6). Qobuz and
+/// Deezer were removed in 5.3.
 ///
 /// Parity & safety rules:
-/// - Qobuz and Deezer (search, album and artist lookups, previews, downloads)
-///   answer the Mac only while the phone's VPN is up. An unknown network
-///   counts as no VPN. New releases (Deezer's free API) are exempt.
-/// - The Mac never contacts the services: previews and covers are fetched
-///   here and sent as bytes.
-/// - Online searches and Soulseek searches stream results over `event {sub, data}`
-///   and stop immediately when the Mac sends `cancel {id}` or disconnects.
+/// - New-release covers (Deezer's free public API, Cover Art Archive) are
+///   fetched here and sent as bytes, so the Mac never contacts the service.
+/// - Soulseek searches stream results over `event {sub, data}` and stop
+///   immediately when the Mac sends `cancel {id}` or disconnects.
 /// - Soulseek going online from the Mac goes straight through
 ///   [SoulseekSession.goOnline], so the phone enforces its VPN gate, engine
 ///   signature check, notification check, cooldown, and foreground notification.
@@ -102,7 +88,6 @@ bool isQobuzImageHost(Uri u) {
 ///   streamed back to the Mac's Transfers page via `downloads.subscribe`.
 class RemoteSearchService {
   RemoteSearchService({
-    required this.searcher,
     required this.downloads,
     required this.config,
     this.destinations,
@@ -113,15 +98,12 @@ class RemoteSearchService {
     this.refreshReleases,
     this.ownership,
     this.ownedTracks,
-    DeezerPreviewLookup? deezerPreview,
     this.network,
     BytesFetch? fetchBytes,
     this.soulseekSearchTimeout = const Duration(seconds: 40),
     this.maxSoulseekResponses = 250,
-  }) : deezerPreview = deezerPreview ?? fetchDeezerPreview,
-       fetchBytes = fetchBytes ?? fetchLimited;
+  }) : fetchBytes = fetchBytes ?? fetchLimited;
 
-  final StreamripSearcher searcher;
   final DownloadQueue downloads;
   final ConfigController config;
   final DownloadDestinations? destinations;
@@ -136,14 +118,10 @@ class RemoteSearchService {
   final void Function()? refreshReleases;
   final OwnershipLookup? ownership;
   final Future<Set<(String, String)>> Function()? ownedTracks;
-  final DeezerPreviewLookup deezerPreview;
 
   /// Null (no Android network facts) counts as no VPN: fail closed.
   final NetworkLookup? network;
   final BytesFetch fetchBytes;
-
-  /// Previews: about 37 s of a 320 kbps MP3, well inside one link frame.
-  static const maxPreviewBytes = 1500000;
 
   /// Big enough for a full-size cover; base64 still fits one link frame.
   static const maxCoverBytes = 2500000;
@@ -155,20 +133,15 @@ class RemoteSearchService {
   final ranked = RankedSearches();
 
   static const rpcMethodNames = [
-    'search.online',
     'search.rows',
     'search.palette',
-    'search.album_tracks',
-    'search.artist_albums',
     'search.landing',
     'search.refresh_releases',
     'search.history',
     'search.vpn',
     'search.image',
-    'search.preview_audio',
     'downloads.state',
     'downloads.targets',
-    'downloads.enqueue',
     'downloads.action',
     'downloads.subscribe',
     'jobs.run_here',
@@ -193,12 +166,6 @@ class RemoteSearchService {
   void registerRpc(RpcRegistry rpc) {
     rpc.registerAll([
       RpcMethod(
-        name: 'search.online',
-        version: 1,
-        mutates: false,
-        handler: (p, ctx) => searchOnline(p, ctx),
-      ),
-      RpcMethod(
         name: 'search.rows',
         version: 1,
         mutates: false,
@@ -221,24 +188,6 @@ class RemoteSearchService {
                     '#${palette.source(source).toARGB32().toRadixString(16).substring(2)}',
             },
           };
-        },
-      ),
-      RpcMethod(
-        name: 'search.album_tracks',
-        version: 1,
-        mutates: false,
-        handler: (p, _) async {
-          await requireVpn();
-          return albumTracks(p);
-        },
-      ),
-      RpcMethod(
-        name: 'search.artist_albums',
-        version: 1,
-        mutates: false,
-        handler: (p, _) async {
-          await requireVpn();
-          return artistAlbums(p);
         },
       ),
       RpcMethod(
@@ -273,12 +222,6 @@ class RemoteSearchService {
         handler: (p, _) => releaseCover(p),
       ),
       RpcMethod(
-        name: 'search.preview_audio',
-        version: 1,
-        mutates: false,
-        handler: (p, _) => previewAudio(p),
-      ),
-      RpcMethod(
         name: 'downloads.state',
         version: 1,
         mutates: false,
@@ -289,14 +232,6 @@ class RemoteSearchService {
         version: 1,
         mutates: false,
         handler: (_, _) => downloadTargets(),
-      ),
-      RpcMethod(
-        name: 'downloads.enqueue',
-        version: 1,
-        mutates: true,
-        summarize: (p) =>
-            'items=${p['items'] is List ? (p['items']! as List).length : 0}',
-        handler: (p, _) => enqueueDownloads(p),
       ),
       RpcMethod(
         name: 'downloads.action',
@@ -497,96 +432,6 @@ class RemoteSearchService {
     return {'known': n.known, 'vpnUp': n.isVpnUp};
   }
 
-  // ── Online search (Qobuz / Deezer) ────────────────────────────────────────
-
-  Future<Map<String, Object?>> searchOnline(
-    Map<String, Object?> params,
-    RpcContext ctx,
-  ) async {
-    final query = '${params['query'] ?? ''}'.trim();
-    if (query.isEmpty) {
-      throw const RpcException(RpcException.badArgs, 'Missing search query');
-    }
-    final source = '${params['source'] ?? 'qobuz'}'.trim().toLowerCase();
-    if (!kSupportedSources.contains(source)) {
-      throw RpcException(
-        RpcException.badArgs,
-        'Unsupported source "$source". Use qobuz or deezer.',
-      );
-    }
-    final rawTypes = params['mediaTypes'];
-    final mediaTypes = rawTypes is List && rawTypes.isNotEmpty
-        ? [
-            for (final t in rawTypes)
-              if (t is String && _validMediaTypes.contains(t)) t,
-          ]
-        : const ['track', 'album', 'artist'];
-    if (mediaTypes.isEmpty) {
-      throw const RpcException(RpcException.badArgs, 'Invalid mediaTypes');
-    }
-    final limit = ((params['limit'] as num?)?.toInt() ?? 40).clamp(1, 100);
-    final offset = ((params['offset'] as num?)?.toInt() ?? 0).clamp(0, 5000);
-    await requireVpn();
-
-    final res = await searcher.search(
-      query,
-      source: source,
-      mediaTypes: mediaTypes,
-      limit: limit,
-      offset: offset,
-      progressCallback: (stage, detail) {
-        if (!ctx.cancelled) {
-          ctx.emit({'kind': 'progress', 'stage': stage, 'detail': detail});
-        }
-      },
-    );
-
-    if (ctx.cancelled) {
-      throw const RpcException(RpcException.cancelled, 'Search cancelled');
-    }
-    if (res.error != null && res.items.isEmpty) {
-      throw RpcException(RpcException.unavailable, res.error!);
-    }
-    if (offset == 0 && params['record'] != false) {
-      unawaited(history?.add(query));
-    }
-    await _annotateOwnership(res.items);
-    if (ctx.cancelled) {
-      throw const RpcException(RpcException.cancelled, 'Search cancelled');
-    }
-
-    // Stream results in chunks so UI can render progressively.
-    const chunkSize = 25;
-    for (var i = 0; i < res.items.length; i += chunkSize) {
-      if (ctx.cancelled) break;
-      final end = (i + chunkSize).clamp(0, res.items.length);
-      ctx.emit({'kind': 'items', 'items': res.items.sublist(i, end)});
-    }
-
-    // The next page of an earlier search joins its rows (5.2 P5).
-    final appendTo = params['appendTo'];
-    if (appendTo is String && ranked.has(appendTo)) {
-      final added = ranked.appendOnline(appendTo, res.items);
-      return {
-        'source': source,
-        'query': query,
-        'items': res.items,
-        'error': res.error,
-        'searchId': appendTo,
-        'added': added,
-      };
-    }
-    ranked.putOnline(ctx.id, source, res.items);
-    return {
-      'source': source,
-      'query': query,
-      'items': res.items,
-      'error': res.error,
-      'searchId': ctx.id,
-      'added': res.items.length,
-    };
-  }
-
   String _searchTier(Map<String, Object?> params) {
     final requested = params['tier'];
     final tier = requested is String
@@ -616,56 +461,6 @@ class RemoteSearchService {
     )!;
   }
 
-  Future<Map<String, Object?>> albumTracks(Map<String, Object?> params) async {
-    final source = '${params['source'] ?? 'qobuz'}'.trim().toLowerCase();
-    final albumId = '${params['albumId'] ?? ''}'.trim();
-    if (albumId.isEmpty) {
-      throw const RpcException(RpcException.badArgs, 'Missing albumId');
-    }
-    final items = await searcher.getAlbumTracks(albumId, source: source);
-    await _annotateOwnership(items);
-    return {'source': source, 'albumId': albumId, 'items': items};
-  }
-
-  Future<Map<String, Object?>> artistAlbums(Map<String, Object?> params) async {
-    final source = '${params['source'] ?? 'qobuz'}'.trim().toLowerCase();
-    final artistId = '${params['artistId'] ?? ''}'.trim();
-    if (artistId.isEmpty) {
-      throw const RpcException(RpcException.badArgs, 'Missing artistId');
-    }
-    final limit = ((params['limit'] as num?)?.toInt() ?? 30).clamp(1, 100);
-    final offset = ((params['offset'] as num?)?.toInt() ?? 0).clamp(0, 5000);
-    final items = await searcher.getArtistAlbums(
-      artistId,
-      source: source,
-      limit: limit,
-      offset: offset,
-    );
-    await _annotateOwnership(items);
-    return {'source': source, 'artistId': artistId, 'items': items};
-  }
-
-  /// Adds `is_in_library` / `owned_tracks` / `owned_badge` to each result,
-  /// as the phone's Search does. A failing lookup leaves the result as is.
-  Future<void> _annotateOwnership(List<Map<String, Object?>> items) async {
-    final lookup = ownership;
-    if (lookup == null || items.isEmpty) return;
-    await Future.wait([
-      for (final r in items)
-        () async {
-          final mt = '${r['media_type'] ?? 'track'}';
-          if (mt != 'track' && mt != 'album' && mt != 'artist') return;
-          try {
-            final info = await lookup(r);
-            if (info == null) return;
-            r['is_in_library'] = info.isInLibrary;
-            r['owned_tracks'] = info.ownedTracks;
-            r['owned_badge'] = info.badgeLabel;
-          } catch (_) {}
-        }(),
-    ]);
-  }
-
   /// [annotateOwnership] over [repo] for one result map.
   static Future<OwnershipInfo?> ownershipFor(
     LibraryRepository? repo,
@@ -681,7 +476,7 @@ class RemoteSearchService {
     );
   }
 
-  // ── Landing, history, previews ───────────────────────────────────────────
+  // ── Landing, history, covers ───────────────────────────────────────────
 
   Future<Map<String, Object?>> landingState(Map<String, Object?> params) async {
     final l = landing;
@@ -714,54 +509,22 @@ class RemoteSearchService {
   Future<List<String>> _recent() async =>
       (await history?.load()) ?? const <String>[];
 
-  /// A preview of one Qobuz / Deezer track, as bytes: the start of Qobuz's
-  /// MP3 stream or Deezer's public 30 s preview (Deezer streams are
-  /// encrypted). Fetched here behind the VPN so the Mac never contacts the
-  /// service. Played on the Mac only; the phone queue is untouched.
-  Future<Map<String, Object?>> previewAudio(Map<String, Object?> params) async {
-    await requireVpn();
-    final source = '${params['source'] ?? 'qobuz'}'.trim().toLowerCase();
-    final id = '${params['id'] ?? ''}'.trim();
-    final url = await _previewUrl(source, id);
-    final got = await fetchBytes(
-      Uri.parse(url),
-      maxBytes: maxPreviewBytes,
-      allow: (u) => u.scheme == 'https',
-    );
-    if (got == null || got.bytes.isEmpty) {
-      throw const RpcException(
-        RpcException.unavailable,
-        'The preview could not be fetched',
-      );
-    }
-    return {
-      'source': source,
-      'id': id,
-      'type': got.contentType,
-      'data': base64Encode(got.bytes),
-      'maxSeconds': 30,
-    };
-  }
-
   /// A cover image as bytes, so the Mac's page never loads it from the
-  /// service. Deezer's CDN and Cover Art Archive need no VPN (new releases
-  /// are exempt); Qobuz's CDN needs the VPN like any Qobuz request. An image
-  /// over [maxCoverBytes] is refused rather than sent cut off.
+  /// service. Deezer's public CDN and Cover Art Archive only. An image over
+  /// [maxCoverBytes] is refused rather than sent cut off.
   Future<Map<String, Object?>> releaseCover(Map<String, Object?> params) async {
     final u = Uri.tryParse('${params['url'] ?? ''}');
     if (u == null) {
       throw const RpcException(RpcException.denied, 'Not a cover image');
     }
-    final bool Function(Uri) allow;
-    if (isReleaseCoverHost(u)) {
-      allow = isReleaseCoverHost;
-    } else if (isQobuzImageHost(u)) {
-      await requireVpn();
-      allow = isQobuzImageHost;
-    } else {
+    if (!isReleaseCoverHost(u)) {
       throw const RpcException(RpcException.denied, 'Not a cover image');
     }
-    final got = await fetchBytes(u, maxBytes: maxCoverBytes + 1, allow: allow);
+    final got = await fetchBytes(
+      u,
+      maxBytes: maxCoverBytes + 1,
+      allow: isReleaseCoverHost,
+    );
     if (got == null ||
         got.bytes.isEmpty ||
         !got.contentType.startsWith('image/')) {
@@ -773,36 +536,8 @@ class RemoteSearchService {
     return {'type': got.contentType, 'data': base64Encode(got.bytes)};
   }
 
-  Future<String> _previewUrl(String source, String id) async {
-    if (id.isEmpty) {
-      throw const RpcException(RpcException.badArgs, 'Missing track id');
-    }
-    String? url;
-    try {
-      if (source == 'qobuz') {
-        url = await searcher.getTrackStreamUrl(id, quality: 1, source: source);
-      } else if (source == 'deezer') {
-        url = await deezerPreview(id);
-      } else {
-        throw RpcException(RpcException.badArgs, 'No previews for "$source"');
-      }
-    } on RpcException {
-      rethrow;
-    } catch (e) {
-      throw RpcException(RpcException.unavailable, 'Preview unavailable: $e');
-    }
-    if (url == null || url.isEmpty) {
-      throw const RpcException(
-        RpcException.notFound,
-        'No preview for this track',
-      );
-    }
-    return url;
-  }
-
   /// GETs [url] (redirects followed only to hosts [allow] accepts, at most
-  /// three) and reads at most [maxBytes]; a longer body is cut there, which
-  /// suits a preview.
+  /// three) and reads at most [maxBytes]; a longer body is cut there.
   static Future<FetchedBytes?> fetchLimited(
     Uri url, {
     required int maxBytes,
@@ -840,23 +575,6 @@ class RemoteSearchService {
       return null;
     } catch (_) {
       return null;
-    } finally {
-      client.close(force: true);
-    }
-  }
-
-  /// `api.deezer.com/track/<id>` → `preview` (public, no account).
-  static Future<String?> fetchDeezerPreview(String trackId) async {
-    if (!RegExp(r'^\d+$').hasMatch(trackId)) return null;
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-    try {
-      final req = await client.getUrl(Uri.parse('$kDeezerApi/track/$trackId'));
-      final resp = await req.close().timeout(const Duration(seconds: 10));
-      if (resp.statusCode != 200) return null;
-      final body = await resp.transform(utf8.decoder).join();
-      final j = jsonDecode(body);
-      final p = j is Map ? j['preview'] : null;
-      return p is String && p.startsWith('https://') ? p : null;
     } finally {
       client.close(force: true);
     }
@@ -971,7 +689,7 @@ class RemoteSearchService {
               name: 'This phone',
               kind: 'phone',
               reachable: true,
-              sources: {...kSupportedSources, if (soulseek != null) 'soulseek'},
+              sources: {if (soulseek != null) 'soulseek'},
               vpn: (await _network()).isVpnUp,
             ),
           ],
@@ -1021,75 +739,6 @@ class RemoteSearchService {
       items: items,
     );
     return {'jobId': id, 'queued': items.length, 'qualityTier': tier};
-  }
-
-  Future<Map<String, Object?>> enqueueDownloads(
-    Map<String, Object?> params,
-  ) async {
-    final target = _downloadDestination(params);
-    if (target.isEmpty) await requireVpn();
-    final rawItems = params['items'];
-    if (rawItems is! List || rawItems.isEmpty) {
-      throw const RpcException(RpcException.badArgs, 'Missing items list');
-    }
-    if (rawItems.length > 200) {
-      throw const RpcException(
-        RpcException.badArgs,
-        'At most 200 items can be queued at once',
-      );
-    }
-    final tier = _normalizeTier(
-      params['qualityTier'] is String
-          ? params['qualityTier']! as String
-          : config.config.sources.defaultQuality,
-    );
-    final items = <Map<String, Object?>>[];
-    final addressed = <SearchResult>[];
-    for (final raw in rawItems) {
-      if (raw is! Map) {
-        throw const RpcException(
-          RpcException.badArgs,
-          'Each item must be an object',
-        );
-      }
-      final m = _stringMap(raw);
-      final source = '${m['source'] ?? 'qobuz'}'.trim().toLowerCase();
-      if (!kSupportedSources.contains(source)) {
-        throw RpcException(
-          RpcException.badArgs,
-          'Unsupported download source "$source"',
-        );
-      }
-      items.add(m);
-      if (target.isNotEmpty) {
-        addressed.add(readResult({...m, 'source': source}));
-      }
-    }
-    if (target.isNotEmpty) {
-      final source = addressed.first.source;
-      if (addressed.any((item) => item.source != source)) {
-        throw const RpcException(
-          RpcException.badArgs,
-          'Choose one source for each delegated job.',
-        );
-      }
-      return _addressDownload(
-        target: target,
-        source: source,
-        tier: tier,
-        items: addressed,
-      );
-    }
-    final jobs = downloads.enqueueMany(
-      items,
-      qualityTier: tier,
-      userInitiated: false,
-    );
-    return {
-      'queued': jobs.length,
-      'qualityTier': tier,
-      'jobs': [for (final j in jobs) _jobJson(j)],
-    };
   }
 
   Map<String, Object?> downloadAction(Map<String, Object?> params) {
@@ -1617,8 +1266,6 @@ class RemoteSearchService {
   }
 
   // ── Serialization helpers ─────────────────────────────────────────────────
-
-  static const _validMediaTypes = {'track', 'album', 'artist'};
 
   static String _normalizeTier(String raw) {
     final v = raw.trim().toLowerCase();

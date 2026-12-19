@@ -88,8 +88,8 @@ class SearchSkeletonRow extends StatelessWidget {
   }
 }
 
-/// Banner shown at the top of the Search landing when neither Qobuz nor Deezer
-/// credentials are configured yet.
+/// Banner shown at the top of the Search landing when Soulseek is not set
+/// up yet (the only online source since 5.3).
 class MissingCredentialsBanner extends StatelessWidget {
   const MissingCredentialsBanner({super.key, required this.onConnect});
 
@@ -123,7 +123,7 @@ class MissingCredentialsBanner extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Streaming Setup',
+                  'Soulseek Setup',
                   style: TextStyle(
                     color: context.tones.text,
                     fontSize: 14,
@@ -132,7 +132,7 @@ class MissingCredentialsBanner extends StatelessWidget {
                 ),
                 SizedBox(height: 2),
                 Text(
-                  'Link Qobuz or Deezer in Settings for lossless search & downloads.',
+                  'Add a Soulseek account in Settings to search and download.',
                   style: TextStyle(color: context.tones.dim, fontSize: 11),
                 ),
               ],
@@ -386,7 +386,7 @@ OwnershipInfo ownershipFromResult(Map<String, Object?> m) {
 }
 
 /// A search result's file format for the row's badge (FLAC, MP3…), or null
-/// when the source doesn't say (Qobuz and Deezer pick the quality at
+/// when the source doesn't say (the source picks the quality at
 /// download).
 String? resultFormat(Map<String, Object?> item) {
   final r = readResult(item);
@@ -462,13 +462,9 @@ class SearchResultRow extends StatelessWidget {
     required this.selected,
     required this.expanded,
     required this.loadingChildren,
-    required this.loadingMore,
-    required this.playing,
-    required this.previewState,
     required this.onTap,
     required this.onLongPress,
     required this.onDownload,
-    required this.onLoadMore,
     this.downloadProgress,
     this.online = true,
     this.onRetry,
@@ -480,13 +476,9 @@ class SearchResultRow extends StatelessWidget {
   final bool selected;
   final bool expanded;
   final bool loadingChildren;
-  final bool loadingMore;
-  final bool playing;
-  final String previewState;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
   final VoidCallback onDownload;
-  final VoidCallback onLoadMore;
   final double? downloadProgress;
   final bool online;
   final VoidCallback? onRetry;
@@ -495,26 +487,6 @@ class SearchResultRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
     final mType = '${item['media_type'] ?? 'track'}';
-
-    if (mType == 'load_more_artist') {
-      return Padding(
-        padding: EdgeInsets.fromLTRB(depth * 16.0 + 16, 6, 16, 6),
-        child: TextButton.icon(
-          onPressed: loadingMore ? null : onLoadMore,
-          icon: loadingMore
-              ? SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: primary,
-                  ),
-                )
-              : const Icon(Icons.add_rounded, size: 18),
-          label: Text(loadingMore ? 'Loading…' : 'More albums'),
-        ),
-      );
-    }
 
     if (mType == 'search_exhausted') {
       return Padding(
@@ -603,14 +575,11 @@ class SearchResultRow extends StatelessWidget {
             resultFormat(item) ?? sourceDisplayName('${item['source'] ?? ''}'),
         badgeTone: quality.hiRes
             ? FormatBadgeTone.hiRes
-            : (quality.lossless ||
-                  item['source'] == 'qobuz' ||
-                  item['source'] == 'deezer')
+            : quality.lossless
             ? FormatBadgeTone.lossless
             : FormatBadgeTone.lossy,
         title: title,
         subtitle: subtitle,
-        playing: playing || previewState != 'idle',
         depth: depth,
         selected: selecting ? selected : null,
         trailing: selectionMode
@@ -618,10 +587,6 @@ class SearchResultRow extends StatelessWidget {
             : Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (playing)
-                    Icon(Icons.graphic_eq_rounded, color: primary, size: 18)
-                  else if (previewState != 'idle')
-                    loading,
                   if (owned)
                     Tooltip(
                       message: 'In your library',

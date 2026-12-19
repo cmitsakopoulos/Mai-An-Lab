@@ -14,7 +14,6 @@ import 'downloads/household_downloads.dart';
 import 'assistant/assistant_controller.dart';
 import 'assistant/chat_memory.dart';
 import 'assistant/metadata_tools.dart';
-import 'assistant/online_search.dart';
 import 'assistant/voice_service.dart';
 import 'core/app_config.dart';
 import 'core/cache_pruner.dart';
@@ -86,8 +85,6 @@ import 'search/search_history.dart';
 import 'settings/config_controller.dart';
 import 'settings/maintenance_jobs.dart';
 import 'settings/settings_page.dart';
-import 'sources/streamrip_api.dart' show buildSourceClient;
-import 'sources/streamrip_search.dart';
 import 'sync/app_sync_host.dart';
 import 'sync/app_update.dart';
 import 'sync/update_check.dart';
@@ -250,16 +247,6 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   final player = ValueNotifier<PlayerController?>(null);
   final haptics = Haptics(config.haptics);
   final downloadHistory = DownloadHistoryStore(dataDir);
-  final searcher = StreamripSearcher(
-    // Search can still show local and connected Soulseek hits without
-    // disclosing the query or credentials over an unverified provider path.
-    clientFactory: Platform.isIOS
-        ? (_, _) => throw StateError(
-            'Cannot verify the provider VPN and DNS on this iPhone.',
-          )
-        : null,
-    readConfig: () async => settings.config.sources,
-  );
   // main.py `initialize`: Companion auto-discovery (get_sync_manager, then
   // start when the user left it on). Desktop runs act as the phone until
   // the Mac side is ported (phase 8).
@@ -305,9 +292,6 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     autoEnrichEnabled: () => settings.config.autoEnrichMetadata,
     preferredProvider: () =>
         syncPrefs.getString('sync_provider', 'musicbrainz'),
-    qobuzClient: Platform.isIOS
-        ? null
-        : () async => buildSourceClient('qobuz', settings.config.sources),
   );
   if (writable) {
     library.onIndexed = metadata.schedule;
@@ -325,9 +309,6 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
           service: metadata,
           researcher: researcherFor,
           prefs: syncPrefs,
-          qobuzClient: Platform.isIOS
-              ? null
-              : () async => buildSourceClient('qobuz', settings.config.sources),
         )
       : null;
   // Soulseek (docs/SOULSEEK_INVESTIGATION.md): offline until the user
@@ -485,7 +466,6 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   final searchController = SearchTabController(
     soulseek: Platform.isIOS && !soulseek.isIPhone ? null : soulseek,
     repository: () => library.repository,
-    searcher: searcher,
     config: settings,
     prefs: syncPrefs,
     searchHistory: searchHistory,
@@ -499,20 +479,6 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     library: library,
     player: player,
     loadAssistantConfig: () => settings.config.assistant,
-    onlineSearchHandler: buildOnlineSearchHandler(
-      searcher: searcher,
-      readConfig: () async => settings.config.sources,
-      onDownloadItem: (item) async {
-        final tier = settings.config.sources.defaultQuality;
-        downloads.enqueue({
-          'source': 'qobuz',
-          'media_type': item['type'] ?? 'track',
-          'name': item['title'] ?? 'Unknown',
-          'artist': item['artist'] ?? '',
-          'url': item['url'] ?? '',
-        }, qualityTier: tier.isEmpty ? 'cd' : tier);
-      },
-    ),
     metadataWriteHandler: buildMetadataWriteHandler(
       repository: () => library.repository,
       researcher: researcherFor,
@@ -843,7 +809,6 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   }
   RemoteSearchService(
     destinations: householdDownloads.destinations,
-    searcher: searcher,
     downloads: downloads,
     config: settings,
     soulseek: Platform.isIOS && !soulseek.isIPhone ? null : soulseek,
@@ -856,7 +821,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
         await library.repository?.ownedSearchTracks() ?? const {},
     ownership: (item) =>
         RemoteSearchService.ownershipFor(library.repository, item),
-    // Qobuz and Deezer answer the Mac only behind the VPN (4.2.0).
+    // Soulseek answers the Mac only behind the VPN (4.2.0).
     network: Platform.isAndroid ? NativeSoulseekPlatform().networkStatus : null,
   ).registerRpc(sync.rpc);
   RemoteStationsService(
@@ -1339,7 +1304,7 @@ class MaiAnApp extends StatefulWidget {
   /// The Companion manager's host: told when the app hides and shows.
   final AppSyncHost? syncHost;
 
-  /// Full Search tab controller (Qobuz/Deezer search, previews, multi-select).
+  /// Full Search tab controller (library + Soulseek search, multi-select).
   final SearchTabController? searchController;
 
   /// Persisted recent searches for the Search tab.

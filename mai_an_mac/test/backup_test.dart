@@ -80,7 +80,7 @@ void main() {
     () async {
       final stored = Directory('${home.root.path}/provider-credentials')
         ..createSync();
-      File('${stored.path}/deezer.sealed').writeAsStringSync('test-arl');
+      File('${stored.path}/soulseek.sealed').writeAsStringSync('test-arl');
       File('${stored.path}/vault.key').writeAsStringSync('test-arl');
       File(
         '${home.backups.path}/mai_an_lab_state_legacy.zip',

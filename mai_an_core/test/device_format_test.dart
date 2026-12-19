@@ -72,13 +72,16 @@ void main() {
       final jobs = DownloadJobs(cat);
       final job = jobs.enqueue(
         targetDevice: engine.deviceUid,
-        source: 'qobuz',
+        source: 'soulseek',
         tier: 'cd',
         items: const [
           SearchResult(
-            source: 'qobuz',
+            source: 'soulseek',
             kind: SearchKind.track,
-            id: 't1',
+            id: r'bob|Music\01 Track.flac',
+            filename: r'Music\01 Track.flac',
+            peer: PeerOffer(username: 'bob'),
+            size: 300,
             title: 'Track',
           ),
         ],

@@ -8,18 +8,14 @@ import '../soulseek/soulseek_session.dart';
 import '../settings/config_controller.dart';
 
 const kMissingCredsHint = <String, String>{
-  'qobuz': 'Qobuz credentials not set. Add your User ID and token in Settings.',
-  'deezer': 'Deezer ARL cookie not set. Add it in Settings.',
   'soulseek': 'Soulseek is off. Turn it on in Settings → Account.',
 };
 
-/// Every source the search switch knows, in pill order.
-const kSearchSources = ['qobuz', 'deezer', 'soulseek'];
+/// Every online source Search knows. Qobuz and Deezer were removed in 5.3.
+const kSearchSources = ['soulseek'];
 
 /// Display name for a source key.
 String sourceDisplayName(String source) => switch (source) {
-  'qobuz' => 'Qobuz',
-  'deezer' => 'Deezer',
   'soulseek' => 'Soulseek',
   _ =>
     source.isEmpty
@@ -27,19 +23,11 @@ String sourceDisplayName(String source) => switch (source) {
         : '${source[0].toUpperCase()}${source.substring(1)}',
 };
 
-/// `search.py` `_configured_sources`: sources with usable credentials, in
-/// pill order.
-List<String> configuredSourcesFor(SourceConfig cfg) {
-  final out = <String>[];
-  if (cfg.qobuz.emailOrUserid.trim().isNotEmpty &&
-      cfg.qobuz.passwordOrToken.trim().isNotEmpty) {
-    out.add('qobuz');
-  }
-  if (cfg.deezer.arl.trim().isNotEmpty) {
-    out.add('deezer');
-  }
-  return out;
-}
+/// Sources with usable settings: Soulseek once it is turned on and has a
+/// login.
+List<String> configuredSourcesFor(SourceConfig cfg) => [
+  if (cfg.soulseek.usable) 'soulseek',
+];
 
 /// Human-readable reason [source] can't be searched yet, or null when ready.
 String? missingCredentialsFor(String source, SourceConfig cfg) {
@@ -63,7 +51,7 @@ class SearchSources extends ChangeNotifier {
   /// The Soulseek session; null leaves Soulseek out of the switch.
   final SoulseekSession? soulseek;
 
-  String _selected = 'qobuz';
+  String _selected = 'soulseek';
   String get selected => _selected;
   String get label => sourceDisplayName(_selected);
   bool get isSoulseek => _selected == 'soulseek';
@@ -76,16 +64,10 @@ class SearchSources extends ChangeNotifier {
       ? soulseek!.iphoneMode != null
       : soulseek != null && sourceConfig.soulseek.usable;
 
-  List<String> get configured => [
-    ...configuredSourcesFor(sourceConfig),
-    if (soulseekAvailable) 'soulseek',
-  ];
+  List<String> get configured => [if (soulseekAvailable) 'soulseek'];
 
-  /// The pills the switch shows: Qobuz and Deezer always, Soulseek only
-  /// once it is turned on.
+  /// The sources the switch shows: Soulseek, once it is turned on.
   List<String> get switchable => [
-    'qobuz',
-    'deezer',
     if (soulseekAvailable || soulseek?.isIPhone == true) 'soulseek',
   ];
 
@@ -105,9 +87,7 @@ class SearchSources extends ChangeNotifier {
         SoulseekPhase.offline => (text: 'Ready', ready: true),
       };
     }
-    return configuredSourcesFor(sourceConfig).contains(source)
-        ? (text: 'Ready', ready: true)
-        : (text: 'Not set up · add your account in Settings', ready: false);
+    return (text: 'Unavailable', ready: false);
   }
 
   /// Switches to [source] when the switch offers it. Returns whether it
@@ -122,15 +102,10 @@ class SearchSources extends ChangeNotifier {
   /// After a settings change: moves off a source that can no longer be
   /// used. Returns whether it moved.
   bool syncToConfig() {
-    final configured = this.configured;
-    if (configured.isNotEmpty && !configured.contains(_selected)) {
-      _set(configured.first);
-      return true;
-    }
-    if (!switchable.contains(_selected)) {
-      // Soulseek was turned off and nothing else is set up: back to the
-      // default pill rather than a source that is no longer shown.
-      _set('qobuz');
+    // Soulseek is the only online source; a choice saved by an older
+    // version (Qobuz or Deezer) moves to it.
+    if (_selected != 'soulseek') {
+      _set('soulseek');
       return true;
     }
     return false;

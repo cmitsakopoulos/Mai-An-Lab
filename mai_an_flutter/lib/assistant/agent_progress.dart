@@ -157,10 +157,6 @@ String toolLabel(String name, Map<String, Object?> args) {
           : withQ('Saving the queue as', nameArg),
     'get_player_status' => 'Checking the player',
     'get_current_track_info' => 'Reading the current track',
-    'search_online' =>
-      query.isEmpty
-          ? 'Searching online stores'
-          : withQ('Searching online for', query),
     'web_search' =>
       query.isEmpty
           ? 'Searching the web'

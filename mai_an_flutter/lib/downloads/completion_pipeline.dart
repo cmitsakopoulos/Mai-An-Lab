@@ -23,7 +23,6 @@ import '../scan/library_scanner.dart' show formatOf, kScanExtensions;
 import '../scan/tinytag.dart';
 import '../sources/metadata_objects.dart';
 import '../sources/tagger.dart';
-import '../sources/streamrip_api.dart' show TrackTagWriter;
 import 'companion_download.dart' show DownloadProgress, JobCancelled;
 import 'file_names.dart';
 

@@ -14,7 +14,6 @@ import 'search_result_adapter.dart';
 
 /// What the long-press sheet can do; a null action isn't shown.
 typedef SearchResultActions = ({
-  VoidCallback? preview,
   VoidCallback? download,
   String getLabel,
   String? conversion,
@@ -64,8 +63,6 @@ Future<void> showSearchResultMenu(
             children: [
               SearchResultCard(item: item),
               const SizedBox(height: 6),
-              if (a.preview case final run?)
-                action(Icons.play_circle_outline_rounded, 'Preview', run),
               if (a.download case final run?)
                 action(
                   owned ? Icons.download_done_rounded : Icons.download_rounded,

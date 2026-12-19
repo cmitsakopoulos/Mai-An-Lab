@@ -8,10 +8,8 @@ import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/metadata/metadata_ai.dart';
 import 'package:mai_an_lab/metadata/metadata_audit.dart';
 import 'package:mai_an_lab/metadata/metadata_enrich.dart';
-import 'package:mai_an_lab/metadata/metadata_qobuz.dart';
 import 'package:mai_an_lab/metadata/musicbrainz.dart';
 import 'package:mai_an_lab/search/new_releases.dart';
-import 'package:mai_an_lab/sources/source_client.dart';
 
 /// Phase 7a: the artist-metadata backend against Flet's own outputs
 /// (`tool/export_phase7a_goldens.py`): MusicBrainz matching and lookups,
@@ -84,66 +82,6 @@ List<Object?> _collapse(List<Object?> xs) {
     if (out.isEmpty || jsonEncode(out.last) != jsonEncode(x)) out.add(x);
   }
   return out;
-}
-
-// ── canned Qobuz ────────────────────────────────────────────────────────────
-
-class RuntimeError implements Exception {
-  @override
-  String toString() => 'boom';
-}
-
-class FakeQobuz implements SourceClient {
-  final requests = <List<Object?>>[];
-
-  @override
-  Future<void> login() async {}
-  @override
-  Future<void> close() async {}
-
-  @override
-  Future<List<Map<String, Object?>>> search(
-    String mediaType,
-    String query, {
-    int limit = 500,
-    int offset = 0,
-    ProgressStageCallback? progressCallback,
-  }) async {
-    requests.add(['search', mediaType, query, limit]);
-    if (_l(g['qobuz_error']).contains(query)) throw RuntimeError();
-    final hit = _m(g['qobuz'])[query] as Map<String, Object?>?;
-    return [
-      {
-        'artists': {
-          'items': [
-            {'id': 999, 'name': 'Decoy Act'},
-            if (hit != null) {'id': hit['id'], 'name': hit['name']},
-          ],
-        },
-      },
-    ];
-  }
-
-  @override
-  Future<Map<String, Object?>> getMetadata(
-    String itemId,
-    String mediaType, {
-    int limit = 500,
-    int offset = 0,
-  }) async {
-    requests.add(['get', itemId, mediaType]);
-    for (final v in _m(g['qobuz']).values.cast<Map<String, Object?>>()) {
-      if ('${v['id']}' == itemId) {
-        return {
-          'albums': {'items': v['albums']},
-        };
-      }
-    }
-    return {};
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// The researcher behind the AI goldens: canned snippets and a canned
@@ -407,9 +345,6 @@ void main() {
       for (final c in _l(g['extract_country']).cast<List<Object?>>()) {
         expect(extractCountry(c[0]), c[1], reason: '${c[0]}');
       }
-      for (final c in _l(g['qobuz_tokens']).cast<List<Object?>>()) {
-        expect(tokensForGenre(c[0]), c[1], reason: '${c[0]}');
-      }
       for (final c in _l(g['skeleton']).cast<List<Object?>>()) {
         expect(skeleton(c[0]! as String), c[1], reason: '${c[0]}');
       }
@@ -583,16 +518,6 @@ void main() {
       _collapse(_j(mbRequests)! as List),
       _collapse(_l(g['mb_candidates_requests'])),
     );
-  });
-
-  test('Qobuz genre lookups', () async {
-    final q = FakeQobuz();
-    final out = <Object?>[];
-    for (final c in _l(g['qobuz_lookups']).cast<List<Object?>>()) {
-      out.add([c[0], await lookupQobuzArtistGenres(q, c[0]! as String)]);
-    }
-    expect(_j(out), g['qobuz_lookups']);
-    expect(_j(q.requests), g['qobuz_lookup_requests']);
   });
 
   test('reads, audit and duplicates on the fixture', () async {
@@ -812,32 +737,23 @@ void main() {
   });
 
   group('enrichment passes', () {
-    Future<(LibraryRepository, EnrichDeps, FakeQobuz)> setup(
-      String name, {
-      bool brokenQobuz = false,
-    }) async {
+    Future<(LibraryRepository, EnrichDeps)> setup(String name) async {
       final repo = await fixtureRepo(tmp, name);
-      final q = FakeQobuz();
       return (
         repo,
         EnrichDeps(
           repo: repo,
           refresh: repo.refreshWalkModels,
           musicBrainz: mbClient,
-          qobuzClient: () async {
-            if (brokenQobuz) throw StateError('bad');
-            return q;
-          },
         ),
-        q,
       );
     }
 
-    for (final label in ['mb_failed', 'mb_incomplete', 'qobuz']) {
+    for (final label in ['mb_failed', 'mb_incomplete']) {
       test('manual Sync: $label', () async {
         final s = _m(g['sync_$label']);
         final kw = _m(s['kwargs']);
-        final (repo, deps, q) = await setup('sync_$label');
+        final (repo, deps) = await setup('sync_$label');
         mbRequests.clear();
         final events = <Object?>[];
         final summary = await enrichLibrary(
@@ -855,7 +771,6 @@ void main() {
           _collapse(_j(mbRequests)! as List),
           _collapse(_l(s['mb_requests'])),
         );
-        expect(_j(q.requests), s['qobuz_requests']);
         await repo.close();
       });
     }
@@ -867,7 +782,7 @@ void main() {
         ..clear()
         ..addAll(_m(s['mb_fail']));
       try {
-        final (repo, deps, _) = await setup('sync_abort');
+        final (repo, deps) = await setup('sync_abort');
         final events = <Object?>[];
         final summary = await enrichLibrary(
           deps,
@@ -884,14 +799,10 @@ void main() {
       }
     });
 
-    for (final (label, pref, broken) in [
-      ('pending_musicbrainz', 'musicbrainz', false),
-      ('pending_qobuz', 'qobuz', false),
-      ('pending_noqobuz', 'qobuz', true),
-    ]) {
+    for (final (label, pref) in [('pending_musicbrainz', 'musicbrainz')]) {
       test('automatic pass: $label', () async {
         final s = _m(g[label]);
-        final (repo, deps, _) = await setup(label, brokenQobuz: broken);
+        final (repo, deps) = await setup(label);
         final events = <Object?>[];
         final summary = await enrichPending(
           deps,

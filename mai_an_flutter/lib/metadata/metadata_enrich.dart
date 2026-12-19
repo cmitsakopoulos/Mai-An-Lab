@@ -1,19 +1,18 @@
 import 'package:flutter/foundation.dart';
 
 import '../data/library_repository.dart';
-import '../sources/source_client.dart';
-import 'metadata_qobuz.dart';
 import '../search/new_releases.dart' show kMusicBrainzDefaultContact;
 import 'musicbrainz.dart';
 
 /// The enrichment passes of `metadata_enrich.py`: [enrichLibrary] (the
 /// workbench's manual Sync, one explicit provider) and [enrichPending] (the
-/// automatic pass: new artists plus failed lookups, each rolling between
-/// MusicBrainz and Qobuz until the third failure parks it).
+/// automatic pass: new artists plus failed lookups, until the third
+/// failure parks it). MusicBrainz is the only provider since Qobuz was
+/// removed in 5.3.
 
 /// Failed lookups before an artist parks at status 'error'.
 const kEnrichMaxAttempts = 3;
-const _altProvider = {'musicbrainz': 'qobuz', 'qobuz': 'musicbrainz'};
+const _providers = ['musicbrainz'];
 
 /// `progress(i, total, name, res)`.
 typedef EnrichProgress =
@@ -21,12 +20,11 @@ typedef EnrichProgress =
 
 /// What a pass needs from the outside world. [refresh] is
 /// `_do_refresh_walk_models` (the repository's, plus whatever rebuilds the
-/// stations); [qobuzClient] makes an unopened Qobuz client from the config.
+/// stations).
 class EnrichDeps {
   EnrichDeps({
     required this.repo,
     required this.refresh,
-    this.qobuzClient,
     MusicBrainzClient Function()? musicBrainz,
   }) : musicBrainz =
            musicBrainz ??
@@ -34,7 +32,6 @@ class EnrichDeps {
 
   final LibraryRepository repo;
   final Future<Map<String, Object?>> Function() refresh;
-  final Future<SourceClient> Function()? qobuzClient;
   final MusicBrainzClient Function() musicBrainz;
 }
 
@@ -113,160 +110,71 @@ Future<_PassResult> _providerPass(
     return false;
   }
 
-  if (provider == 'qobuz') {
-    final factory = deps.qobuzClient;
-    final SourceClient client;
-    try {
-      if (factory == null) throw StateError('Qobuz is not configured');
-      client = await openQobuzClient(factory);
-    } catch (e) {
-      debugPrint('enrich_library: failed to open Qobuz client: $e');
-      r.unavailable = 'error: Qobuz connection failed: $e';
-      return r;
-    }
-    try {
-      for (var i = 1; i <= artists.length; i++) {
-        final name = artists[i - 1];
-        if (cancelled?.call() ?? false) {
-          r.counts['cancelled'] = 1;
-          r.status = 'cancelled';
-          break;
-        }
-        Map<String, Object?> q;
-        try {
-          q = await lookupQobuzArtistGenres(client, name);
-        } catch (e) {
-          q = {'genres': <Object?>[], 'reason': 'error: $e'};
-        }
-        final genres = (q['genres'] as List?) ?? const [];
-        final reason = q['reason'] as String?;
-        if (reason != null && reason.startsWith('error:')) {
-          if (onError(i, name, reason, {
-            'status': 'error',
-            'reason': reason,
-            'genres': <Object?>[],
-          })) {
-            break;
-          }
-          continue;
-        }
-        await flushFailures();
-        if (genres.isEmpty && blankIsFailure) {
-          _inc(r.counts, 'blank');
-          _inc(r.reasons, reason ?? 'no_tags');
-          await recordFailure(name);
-          report(i, name, {
-            'status': 'notfound',
-            'reason': reason,
-            'genres': <Object?>[],
-            'source': 'qobuz',
-          });
-          continue;
-        }
-        final String st;
-        if (genres.isNotEmpty) {
-          st = 'ok';
-          await repo.upsertArtistEnrichment(
-            name,
-            genres: genres,
-            source: 'qobuz',
-            score: 100,
-            status: 'ok',
-            provenance: {'country': null, 'genres': 'qobuz'},
-          );
-          _inc(r.counts, 'ok');
-          _inc(r.counts, 'from_qobuz');
-          r.done++;
-        } else {
-          st = 'lowconfidence';
-          _inc(r.reasons, reason ?? 'no_tags');
-          _inc(r.counts, 'no_tags');
-          await repo.upsertArtistEnrichment(
-            name,
-            genres: const [],
-            source: 'qobuz',
-            score: 0,
-            status: 'lowconfidence',
-            provenance: {'country': null, 'genres': null},
-          );
-        }
-        report(i, name, {
-          'status': st,
-          'reason': reason,
-          'genres': genres,
-          'source': 'qobuz',
-        });
+  final client = deps.musicBrainz();
+  try {
+    for (var i = 1; i <= artists.length; i++) {
+      final name = artists[i - 1];
+      if (cancelled?.call() ?? false) {
+        r.counts['cancelled'] = 1;
+        r.status = 'cancelled';
+        break;
       }
-    } finally {
-      await closeQobuzClient(client);
-    }
-  } else {
-    final client = deps.musicBrainz();
-    try {
-      for (var i = 1; i <= artists.length; i++) {
-        final name = artists[i - 1];
-        if (cancelled?.call() ?? false) {
-          r.counts['cancelled'] = 1;
-          r.status = 'cancelled';
-          break;
-        }
-        Map<String, Object?> res;
-        try {
-          res = await client.lookupArtist(name, withGenres: withGenres);
-        } catch (e) {
-          debugPrint('MusicBrainz lookup_artist raised for "$name": $e');
-          res = {
-            'status': 'error',
-            'mbid': null,
-            'country': null,
-            'area': null,
-            'genres': <Object?>[],
-            'score': 0,
-            'reason': 'error: $e',
-          };
-        }
-        final st = res['status']! as String;
-        if (st == 'error') {
-          if (onError(i, name, res['reason'] as String?, res)) break;
-          continue;
-        }
-        await flushFailures();
-        final genres = (res['genres'] as List?) ?? const [];
-        final country = res['country'] as String?;
-        final hasCountry = country != null && country.isNotEmpty;
-        if (blankIsFailure && genres.isEmpty && !hasCountry) {
-          _inc(r.counts, 'blank');
-          _inc(r.reasons, (res['reason'] as String?) ?? st);
-          await recordFailure(name);
-          report(i, name, res);
-          continue;
-        }
-        if (genres.isEmpty) {
-          _inc(r.reasons, (res['reason'] as String?) ?? 'no_tags');
-          _inc(r.counts, 'no_tags');
-        } else {
-          _inc(r.counts, 'ok');
-        }
-        await repo.upsertArtistEnrichment(
-          name,
-          mbid: res['mbid'],
-          country: country,
-          area: res['area'] as String?,
-          genres: genres,
-          source: 'musicbrainz',
-          score: res['score'],
-          status: st,
-          provenance: {
-            'country': hasCountry ? 'musicbrainz' : null,
-            'genres': genres.isNotEmpty ? 'musicbrainz' : null,
-          },
-        );
-        r.done++;
+      Map<String, Object?> res;
+      try {
+        res = await client.lookupArtist(name, withGenres: withGenres);
+      } catch (e) {
+        debugPrint('MusicBrainz lookup_artist raised for "$name": $e');
+        res = {
+          'status': 'error',
+          'mbid': null,
+          'country': null,
+          'area': null,
+          'genres': <Object?>[],
+          'score': 0,
+          'reason': 'error: $e',
+        };
+      }
+      final st = res['status']! as String;
+      if (st == 'error') {
+        if (onError(i, name, res['reason'] as String?, res)) break;
+        continue;
+      }
+      await flushFailures();
+      final genres = (res['genres'] as List?) ?? const [];
+      final country = res['country'] as String?;
+      final hasCountry = country != null && country.isNotEmpty;
+      if (blankIsFailure && genres.isEmpty && !hasCountry) {
+        _inc(r.counts, 'blank');
+        _inc(r.reasons, (res['reason'] as String?) ?? st);
+        await recordFailure(name);
         report(i, name, res);
+        continue;
       }
-    } finally {
-      client.close();
+      if (genres.isEmpty) {
+        _inc(r.reasons, (res['reason'] as String?) ?? 'no_tags');
+        _inc(r.counts, 'no_tags');
+      } else {
+        _inc(r.counts, 'ok');
+      }
+      await repo.upsertArtistEnrichment(
+        name,
+        mbid: res['mbid'],
+        country: country,
+        area: res['area'] as String?,
+        genres: genres,
+        source: 'musicbrainz',
+        score: res['score'],
+        status: st,
+        provenance: {
+          'country': hasCountry ? 'musicbrainz' : null,
+          'genres': genres.isNotEmpty ? 'musicbrainz' : null,
+        },
+      );
+      r.done++;
+      report(i, name, res);
     }
+  } finally {
+    client.close();
   }
   if (r.status != 'aborted') await flushFailures();
   return r;
@@ -351,8 +259,8 @@ Future<Map<String, Object?>> enrichPending(
   }
   if (rows.isEmpty) return {'enriched': 0, 'status': 'uptodate'};
 
-  if (!_altProvider.containsKey(preferred)) preferred = 'musicbrainz';
-  final order = [preferred, _altProvider[preferred]!];
+  if (!_providers.contains(preferred)) preferred = _providers.first;
+  final order = _providers;
   final groups = <String, List<String>>{for (final p in order) p: []};
   for (final (name, attempts) in rows) {
     groups[order[attempts % order.length]]!.add(name);
@@ -387,15 +295,6 @@ Future<Map<String, Object?>> enrichPending(
     );
     if (res.unavailable != null) {
       unavailable[provider] = res.unavailable!;
-      final alt = _altProvider[provider]!;
-      if (!unavailable.containsKey(alt)) {
-        debugPrint(
-          'enrich_pending: $provider unavailable (${res.unavailable}); '
-          'rolling ${names.length} artist(s) to $alt',
-        );
-        groups.putIfAbsent(alt, () => []).addAll(names);
-        if (!queue.contains(alt)) queue.add(alt);
-      }
       continue;
     }
     base += names.length;

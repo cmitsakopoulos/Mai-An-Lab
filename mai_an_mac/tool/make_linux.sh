@@ -18,7 +18,7 @@
 # ~/.local/bin/maian to it; the page's Update swaps the folder (B.5).
 #
 # No Soulseek engine and no VPN helper (5.2 D16): Linux is always the
-# server, and a server never logs in to Qobuz, Deezer or Soulseek.
+# server, and a server never logs in to Soulseek.
 #
 # No paths from this checkout are left in it: the code is compiled from a
 # copy in a neutral folder, as tool/make_app.sh --release does.

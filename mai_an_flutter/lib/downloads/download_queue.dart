@@ -12,7 +12,6 @@ import '../soulseek/soulseek_session.dart';
 import '../soulseek/soulseek_models.dart';
 import 'household_downloads.dart';
 import '../sync/sync_manager.dart' show TransferQueue;
-import '../sources/streamrip_api.dart' show detectTypeAndId;
 import 'catalogue_journal.dart';
 import 'file_names.dart';
 
@@ -432,21 +431,16 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   // ── job construction ──────────────────────────────────────────────────────
 
-  /// `_quality_int`: streamrip's quality number for a source and tier.
+  /// `_quality_int`: the old quality number for a tier (kept on the job's
+  /// metadata for older readers; no source uses it since 5.3).
   static int? qualityInt(String source, String tier) {
-    final src = source.toLowerCase();
     if (tier == 'mp3') return 1;
     if (tier == 'cd') return 2;
-    if (tier == 'hires') {
-      if (src == 'qobuz') return 4;
-      if (src == 'tidal') return 3;
-      if (src == 'deezer') return 2;
-    }
     return null;
   }
 
   DownloadJob _makeJob(Map<String, Object?> item, String tier) {
-    final source = (item['source'] ?? 'qobuz').toString();
+    final source = (item['source'] ?? 'companion').toString();
     final mediaType = (item['media_type'] ?? 'track').toString();
     final id = (item['id'] ?? '').toString();
     final url = _pyStr(item['url']).isNotEmpty
@@ -513,35 +507,7 @@ class DownloadQueue implements Listenable, TransferQueue {
   }
 
   void _queue(DownloadJob job, String tier) {
-    final store = journal;
-    final item = store == null ? null : detectTypeAndId(job.url);
-    if (store != null &&
-        item != null &&
-        {'deezer', 'qobuz'}.contains(item.source) &&
-        job.receipt == null) {
-      try {
-        job.receipt = (
-          store: store,
-          id: store.add(
-            item.source,
-            item.mediaType,
-            item.id,
-            tier,
-            job.title,
-            job.artist,
-          ),
-        );
-      } catch (e) {
-        job
-          ..state = JobState.failed
-          ..status = 'Paused'
-          ..detail =
-              'Could not save this request. Unlock the iPhone and tap Retry before closing the app.';
-        _history.add(job);
-        host.snack(job.detail);
-        return;
-      }
-    }
+    // New catalogue receipts were for Qobuz/Deezer only (removed in 5.3).
     _pending.add(job);
   }
 

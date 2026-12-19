@@ -619,8 +619,6 @@ details.fold[open] .fold-body{animation:fold .22s cubic-bezier(.2,.8,.2,1)}
 .sbox-src:hover,.sbox-src[aria-expanded=true]{background:var(--card);color:var(--ink)}
 .sbox-src svg{width:16px;height:16px}
 .sbox-src .caret{width:9px;height:9px;opacity:.7;stroke-width:3}
-.sbox[data-src=qobuz]{--src:var(--search-qobuz)}
-.sbox[data-src=deezer]{--src:var(--search-deezer)}
 .sbox[data-src=soulseek]{--src:var(--search-soulseek)}
 .sbox:not([data-src=local]){border-color:color-mix(in srgb,var(--src) 55%,var(--line2))}
 .sbox:not([data-src=local]) .sbox-src{color:var(--src);background:color-mix(in srgb,var(--src) 15%,transparent)}
@@ -641,16 +639,12 @@ details.fold[open] .fold-body{animation:fold .22s cubic-bezier(.2,.8,.2,1)}
 .dl-row-btn .count{margin-left:2px;font-variant-numeric:tabular-nums}
 .recent-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 
-[data-page=home]{--search-qobuz:var(--search-qobuz-shared,#f3b675);--search-deezer:var(--search-deezer-shared,#d6a9ef);--search-soulseek:var(--search-soulseek-shared,#9ddabb);
+[data-page=home]{--search-soulseek:var(--search-soulseek-shared,#9ddabb);
   --search-hi:#98caff;--search-lossless:#a8dd80;--search-lossy:#ffc18d;--search-danger:#ff8f8e}
 :root[data-theme=light] [data-page=home]{
-  --search-qobuz:color-mix(in srgb,var(--search-qobuz-shared,#eb7d00) 57%,black);
-  --search-deezer:color-mix(in srgb,var(--search-deezer-shared,#c66bff) 57%,black);
   --search-soulseek:color-mix(in srgb,var(--search-soulseek-shared,#31b685) 57%,black);
   --search-hi:#165d96;--search-lossless:#426518;--search-lossy:#8b450a;--search-danger:#a52626}
 @media (prefers-color-scheme:light){:root:not([data-theme=dark]) [data-page=home]{
-  --search-qobuz:color-mix(in srgb,var(--search-qobuz-shared,#eb7d00) 57%,black);
-  --search-deezer:color-mix(in srgb,var(--search-deezer-shared,#c66bff) 57%,black);
   --search-soulseek:color-mix(in srgb,var(--search-soulseek-shared,#31b685) 57%,black);
   --search-hi:#165d96;--search-lossless:#426518;--search-lossy:#8b450a;--search-danger:#a52626}}
 #searchActions,#searchViewBar,#searchRefine{flex-wrap:wrap}

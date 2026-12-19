@@ -341,7 +341,6 @@ void main() {
 
         final unhooked = AssistantRunner(library: lib, player: eng);
         for (final name in [
-          'search_online',
           'research_artist_metadata',
           'apply_artist_metadata',
         ]) {
@@ -358,10 +357,6 @@ void main() {
             'hook': 'web:$name',
             'when': DateTime.utc(2026, 11, 24),
           },
-          onlineSearchHandler: (name, args, _) async => {
-            'success': true,
-            'hook': 'online:$name',
-          },
           metadataWriteHandler: (name, args, _) async => {
             'success': true,
             'hook': 'meta:$name',
@@ -373,12 +368,6 @@ void main() {
         expect(
           pyJsonDumps(w, ensureAscii: false, defaultEncoder: (o) => '$o'),
           contains('2026-11-24'),
-        );
-        expect(
-          (await executeTool('search_online', const {
-            'query': 'x',
-          }, hooked))['hook'],
-          'online:search_online',
         );
         expect(
           (await executeTool(

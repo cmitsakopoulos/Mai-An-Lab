@@ -320,14 +320,8 @@ void main() {
       final row = ((wbAfter['data']! as Map)['artists']! as List).first as Map;
       expect(row['country'], 'GB');
       expect(row['genres'], containsAll(['idm', 'downtempo', 'ambient']));
-
-      // Provider switch
-      final provRes = await callRpc('meta.artist_action', {
-        'action': 'set_provider',
-        'provider': 'qobuz',
-      });
-      expect(provRes['ok'], isTrue);
-      expect(workbench.syncProvider, 'qobuz');
+      // MusicBrainz is the only lookup provider since 5.3.
+      expect(workbench.syncProvider, 'musicbrainz');
     },
   );
 

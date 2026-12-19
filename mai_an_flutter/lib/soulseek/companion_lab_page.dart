@@ -498,9 +498,6 @@ class _CompanionLabPageState extends State<CompanionLabPage> {
                                       selected: false,
                                       expanded: false,
                                       loadingChildren: false,
-                                      loadingMore: false,
-                                      playing: false,
-                                      previewState: 'idle',
                                       onTap: () => run(() => download(item)),
                                       onDownload: () =>
                                           run(() => download(item)),
@@ -513,7 +510,6 @@ class _CompanionLabPageState extends State<CompanionLabPage> {
                                           );
                                         }
                                       },
-                                      onLoadMore: () {},
                                     ),
                                   if (online && session.communityAvailable)
                                     SoulseekChatSection(session: session),

@@ -356,14 +356,10 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     );
   }
 
-  /// `_sync_button`: "Sync · source" plus the menu that picks the source.
+  /// `_sync_button`: "Sync · MusicBrainz" (the only source since 5.3).
   Widget _syncButton(BuildContext context, {required bool disabled}) {
-    final accent = _accent(context);
-    final providers = {
-      'musicbrainz': ('MusicBrainz', Icons.public_rounded, accent),
-      'qobuz': ('Qobuz', Icons.storefront_rounded, context.decor(Tokens.qobuz)),
-    };
-    final (label, icon, color) = providers[c.syncProvider]!;
+    final color = _accent(context);
+    const label = 'MusicBrainz', icon = Icons.public_rounded;
     return Opacity(
       opacity: disabled ? 0.5 : 1,
       child: Container(
@@ -377,12 +373,13 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             // Narrow phones and large text: the label gives way first.
             Flexible(
               child: InkWell(
-                borderRadius: const BorderRadius.horizontal(
-                  left: Radius.circular(Tokens.radiusPill),
-                ),
+                borderRadius: BorderRadius.circular(Tokens.radiusPill),
                 onTap: disabled ? null : () => c.startSync().ignore(),
                 child: Padding(
-                  padding: const EdgeInsets.only(left: 14, top: 10, bottom: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -402,48 +399,6 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                       ),
                     ],
                   ),
-                ),
-              ),
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'Choose the sync source',
-              color: Tokens.surface2,
-              onSelected: (p) => c.syncProvider = p,
-              itemBuilder: (_) => [
-                for (final MapEntry(key: k, value: (pl, pi, pc))
-                    in providers.entries)
-                  PopupMenuItem(
-                    value: k,
-                    child: Row(
-                      children: [
-                        Icon(
-                          k == c.syncProvider ? Icons.check_rounded : pi,
-                          size: 15,
-                          color: k == c.syncProvider ? pc : Tokens.dim,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Sync from $pl',
-                          style: TextStyle(
-                            color: k == c.syncProvider
-                                ? Tokens.text
-                                : Tokens.dim,
-                            fontSize: 12.5,
-                            fontWeight: k == c.syncProvider
-                                ? FontWeight.w700
-                                : FontWeight.w400,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                child: Icon(
-                  Icons.arrow_drop_down_rounded,
-                  size: 20,
-                  color: color,
                 ),
               ),
             ),
@@ -1741,34 +1696,6 @@ class _ArtistEditorState extends State<_ArtistEditor> {
     _closeThen(() => c.saveArtist(name, list, cc));
   }
 
-  Future<void> _fetchQobuz() async {
-    Map<String, Object?> res;
-    try {
-      res = await c.fetchQobuz(name);
-    } catch (e) {
-      _snack('Qobuz error: $e');
-      return;
-    }
-    final q = (res['genres'] as List?) ?? const [];
-    if (q.isNotEmpty) {
-      var added = 0;
-      setState(() {
-        for (final g in q) {
-          final gn = g is Map ? '${g['name'] ?? ''}' : '$g';
-          final tag = pyLower(pyStrip(gn));
-          if (tag.isNotEmpty && genres.add(tag)) added++;
-        }
-      });
-      _snack('Qobuz: found ${q.length} genres ($added added)');
-    } else {
-      final reason = res['reason'];
-      _snack(
-        "No genres found on Qobuz for '$name'"
-        '${pyTruthy(reason) ? ' ($reason)' : ''}',
-      );
-    }
-  }
-
   // ── sections ──
 
   Widget _genres(BuildContext context) {
@@ -2326,12 +2253,6 @@ class _ArtistEditorState extends State<_ArtistEditor> {
               nav.pop();
               showMbPicker(host, c, name);
             },
-          ),
-          WbGhostButton(
-            'Fetch from Qobuz',
-            icon: Icons.cloud_download_rounded,
-            color: context.decor(Tokens.qobuz),
-            onTap: _fetchQobuz,
           ),
         ],
       ),

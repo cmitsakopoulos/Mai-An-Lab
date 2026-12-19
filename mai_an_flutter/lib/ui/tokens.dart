@@ -78,10 +78,6 @@ abstract final class Tokens {
   static const libPlaylist = Color(0xFFFF9F0A);
   static const libGenre = Color(0xFFFF375F);
 
-  // QOBUZ_COLOR / DEEZER_COLOR: streaming source accents (ui/tokens.py).
-  static const qobuz = Color(0xFFFF9F0A);
-  static const deezer = Color(0xFFBF5AF2);
-
   // Corner scale. Anything nested keeps concentric corners: inner radius =
   // outer radius - inset.
   /// Cards, panels, banners in a list.

@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/config_file.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
 import 'package:mai_an_lab/search/local_search.dart';
-import 'package:mai_an_lab/search/preview_player.dart';
 import 'package:mai_an_lab/search/result_list.dart';
 import 'package:mai_an_lab/search/result_selection.dart';
 import 'package:mai_an_lab/search/search_refine.dart';
@@ -13,12 +12,11 @@ import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/sources/source_config.dart';
 
 /// 5.2 R2: the pieces SearchTabController is composed of, each on its own.
-Map<String, Object?> row(String type, String id, {String source = 'qobuz'}) => {
-  'source': source,
-  'media_type': type,
-  'id': id,
-  'ui_title': 'T$id',
-};
+Map<String, Object?> row(
+  String type,
+  String id, {
+  String source = 'companion',
+}) => {'source': source, 'media_type': type, 'id': id, 'ui_title': 'T$id'};
 
 void main() {
   group('ResultSelection', () {
@@ -26,7 +24,7 @@ void main() {
     var changes = 0;
     setUp(() {
       changes = 0;
-      sel = ResultSelection(fallbackSource: () => 'deezer')
+      sel = ResultSelection(fallbackSource: () => 'library')
         ..addListener(() => changes++);
     });
 
@@ -74,7 +72,7 @@ void main() {
     });
 
     test('the key falls back to the current source', () {
-      expect(sel.keyOf({'media_type': 'track', 'id': 'a'}), 'deezer:track:a');
+      expect(sel.keyOf({'media_type': 'track', 'id': 'a'}), 'library:track:a');
       expect(
         sel.keyOf(row('album', 'b', source: 'soulseek')),
         'soulseek:album:b',
@@ -94,61 +92,47 @@ void main() {
     });
     tearDown(() => dir.delete(recursive: true));
 
-    test('Qobuz by default; the saved choice comes back', () async {
-      expect(SearchSources(config: config).selected, 'qobuz');
-      final prefs = Prefs(dir.path);
-      await prefs.set('search_source', 'deezer');
-      final s = SearchSources(config: config, prefs: prefs);
-      expect(s.selected, 'deezer');
-      expect(s.label, 'Deezer');
-    });
+    test(
+      'Soulseek by default; an old Qobuz or Deezer choice is dropped',
+      () async {
+        expect(SearchSources(config: config).selected, 'soulseek');
+        final prefs = Prefs(dir.path);
+        await prefs.set('search_source', 'deezer');
+        final s = SearchSources(config: config, prefs: prefs);
+        expect(s.selected, 'soulseek');
+        expect(s.label, 'Soulseek');
+      },
+    );
 
     test('Soulseek needs a session and the setting', () {
       final s = SearchSources(config: config);
-      expect(s.switchable, ['qobuz', 'deezer']);
+      expect(s.switchable, isEmpty);
       expect(s.select('soulseek'), isFalse);
       expect(s.status('soulseek'), (text: 'Unavailable', ready: false));
     });
 
-    test('status says what is missing; select persists', () async {
-      final prefs = Prefs(dir.path);
-      final s = SearchSources(config: config, prefs: prefs);
-      expect(s.status('qobuz').ready, isFalse);
-      await config.update({
-        'deezer': {'arl': 'abc'},
-      });
-      expect(s.status('deezer'), (text: 'Ready', ready: true));
-      expect(s.select('deezer'), isTrue);
-      expect(s.select('deezer'), isFalse, reason: 'no change');
-      expect(prefs['search_source'], 'deezer');
-      await prefs.flush();
-    });
-
-    test('syncToConfig moves to a source that is set up', () async {
+    test('removed sources cannot be picked', () {
       final s = SearchSources(config: config);
-      expect(s.syncToConfig(), isFalse, reason: 'nothing set up: stay');
-      await config.update({
-        'deezer': {'arl': 'abc'},
-      });
-      expect(s.configured, ['deezer']);
-      expect(s.syncToConfig(), isTrue);
-      expect(s.selected, 'deezer');
+      expect(s.status('qobuz'), (text: 'Unavailable', ready: false));
+      expect(s.select('qobuz'), isFalse);
+      expect(s.select('deezer'), isFalse);
+      expect(s.syncToConfig(), isFalse, reason: 'already on Soulseek');
     });
 
-    test('credential hints are unchanged', () {
+    test('credential hints', () {
       expect(
-        missingCredentialsFor('qobuz', const SourceConfig()),
-        kMissingCredsHint['qobuz'],
+        missingCredentialsFor('soulseek', const SourceConfig()),
+        kMissingCredsHint['soulseek'],
       );
       expect(
-        missingCredentialsFor('tidal', const SourceConfig()),
-        'Tidal is not configured.',
+        missingCredentialsFor('qobuz', const SourceConfig()),
+        'Qobuz is not configured.',
       );
     });
   });
 
   group('ResultList', () {
-    var source = 'qobuz';
+    var source = 'companion';
     late ResultList list;
 
     List<Map<String, Object?>> rows(String type, int n) => [
@@ -156,35 +140,35 @@ void main() {
     ];
 
     setUp(() {
-      source = 'qobuz';
+      source = 'companion';
       list = ResultList(source: () => source);
     });
 
     test('answers are kept per source and marked fresh per query', () {
-      list.put('qobuz', {
+      list.put('companion', {
         ...emptyBuckets(),
         'track': rows('track', 3),
       }, query: 'sine');
-      expect(list.isFresh('qobuz', 'sine'), isTrue);
-      expect(list.isFresh('qobuz', 'other'), isFalse);
+      expect(list.isFresh('companion', 'sine'), isTrue);
+      expect(list.isFresh('companion', 'other'), isFalse);
       expect(list.tracks.length, 3);
-      source = 'deezer';
+      source = 'library';
       expect(list.tracks, isEmpty);
       expect(list.hasAnswers, isFalse);
-      source = 'qobuz';
+      source = 'companion';
       expect(list.hasAnswers, isTrue);
-      list.put('qobuz', emptyBuckets());
-      expect(list.isFresh('qobuz', 'sine'), isFalse);
+      list.put('companion', emptyBuckets());
+      expect(list.isFresh('companion', 'sine'), isFalse);
     });
 
     test('a refine is per source and filters the visible rows', () {
-      list.put('qobuz', {...emptyBuckets(), 'track': rows('track', 5)});
+      list.put('companion', {...emptyBuckets(), 'track': rows('track', 5)});
       list.setRefine(const SearchRefine(text: 'track3'));
       expect(list.tracks.map((r) => r['id']), ['track3']);
       expect(list.counts, (shown: 1, total: 5));
-      source = 'deezer';
+      source = 'library';
       expect(list.refine.isDefault, isTrue);
-      source = 'qobuz';
+      source = 'companion';
       list.clearTextFilters();
       expect(list.tracks.length, 5);
       list.setRefine(const SearchRefine(text: 'zzz'));
@@ -202,7 +186,7 @@ void main() {
     });
 
     test('one list, no pages; opening a row puts its children under it', () {
-      list.put('qobuz', {...emptyBuckets(), 'album': rows('album', 80)});
+      list.put('companion', {...emptyBuckets(), 'album': rows('album', 80)});
       list.setViewMode(SearchViewMode.albums);
       expect(list.visibleRows().length, 80);
       final first = list.activeList.first;
@@ -234,46 +218,12 @@ void main() {
       final prefs = Prefs(dir.path);
       addTearDown(prefs.flush);
       ResultList(
-        source: () => 'qobuz',
+        source: () => 'soulseek',
         prefs: prefs,
       ).setRefine(const SearchRefine(sort: SearchSort.title, hideOwned: true));
-      final again = ResultList(source: () => 'qobuz', prefs: prefs);
+      final again = ResultList(source: () => 'soulseek', prefs: prefs);
       expect(again.refine.sort, SearchSort.title);
       expect(again.refine.hideOwned, isTrue);
-    });
-  });
-
-  group('PreviewPlayer', () {
-    late PreviewPlayer p;
-    final snacks = <String>[];
-    setUp(() {
-      snacks.clear();
-      p = PreviewPlayer(
-        keyOf: (r) => '${r['id']}',
-        sourceConfig: () => const SourceConfig(),
-        onSnack: snacks.add,
-      );
-    });
-    tearDown(() => p.dispose());
-
-    test('Soulseek has no previews', () async {
-      await p.toggle(0, row('track', '1', source: 'soulseek'));
-      expect(snacks.single, contains('Soulseek has no previews'));
-      expect(p.stateFor(row('track', '1')), 'idle');
-    });
-
-    test('without a player it says so and stays idle', () async {
-      await p.toggle(0, row('track', '1'));
-      expect(snacks.single, 'The player is still starting.');
-      expect(p.cardVisible, isFalse);
-    });
-
-    test('cancel hides the card and notifies', () {
-      var n = 0;
-      p.addListener(() => n++);
-      p.cancel();
-      expect(p.cardVisible, isFalse);
-      expect(n, 1);
     });
   });
 }

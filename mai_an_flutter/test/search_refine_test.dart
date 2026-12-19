@@ -121,7 +121,7 @@ void main() {
     });
   });
 
-  testWidgets('source chip opens an animated menu and switches source', (
+  testWidgets('source chip names Soulseek, the only source since 5.3', (
     tester,
   ) async {
     final ctrl = SearchTabController(repository: () => null);
@@ -137,26 +137,10 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Qobuz'), findsOneWidget);
-    expect(find.text('Deezer'), findsNothing, reason: 'no row of pills');
-
-    await tester.tap(find.text('Qobuz'));
-    await tester.pumpAndSettle();
-    expect(find.text('Deezer'), findsOneWidget);
-    expect(find.textContaining('Not set up'), findsNWidgets(2));
-
-    await tester.tap(find.text('Deezer'));
-    await tester.pumpAndSettle();
-    expect(ctrl.selectedSource, 'deezer');
-    expect(find.text('Qobuz'), findsNothing, reason: 'menu closed');
-    expect(find.text('Deezer'), findsOneWidget);
-
-    // Dismissing keeps the source.
-    await tester.tap(find.text('Deezer'));
-    await tester.pumpAndSettle();
-    await tester.tapAt(const Offset(5, 590));
-    await tester.pumpAndSettle();
-    expect(ctrl.selectedSource, 'deezer');
+    expect(ctrl.selectedSource, 'soulseek');
+    expect(find.text('Soulseek'), findsOneWidget);
+    expect(find.text('Qobuz'), findsNothing);
+    expect(find.text('Deezer'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

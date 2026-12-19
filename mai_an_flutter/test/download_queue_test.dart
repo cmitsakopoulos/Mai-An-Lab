@@ -3,15 +3,12 @@
 // features stored with the file, the Mac told how each transfer ended, and
 // one quiet scan after the queue drains.
 import 'dart:async';
-import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maian_native/maian_native.dart';
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/downloads/companion_download.dart';
-import 'package:mai_an_lab/downloads/catalogue_journal.dart';
-import 'package:mai_an_lab/core/finite_job.dart';
 import 'package:mai_an_lab/downloads/download_queue.dart';
 
 class _Bridge implements NotificationBridge {
@@ -112,7 +109,7 @@ class _Host implements DownloadHost {
       reports.add((transferId, ok));
 }
 
-Map<String, Object?> _item(int i, {String source = 'qobuz'}) => {
+Map<String, Object?> _item(int i, {String source = 'soulseek'}) => {
   'id': '$i',
   'media_type': 'track',
   'source': source,
@@ -137,57 +134,6 @@ DownloadQueue _held([_Host? host]) =>
     DownloadQueue(host ?? _Host(), bridge: _Bridge())..holdWorker = true;
 
 void main() {
-  test(
-    'restore interrupted catalogue jobs in the dock and retry only on request',
-    () async {
-      final dir = Directory.systemTemp.createTempSync('catalogue_queue');
-      final first = CatalogueJournal(dir.path),
-          reopened = CatalogueJournal(dir.path);
-      addTearDown(() {
-        first.close();
-        reopened.close();
-        dir.deleteSync(recursive: true);
-      });
-      final q = DownloadQueue(_Host(), journal: first, bridge: _Bridge())
-        ..holdWorker = true;
-      q.enqueue({
-        ..._item(1),
-        'url': 'https://www.qobuz.com/track/1?secret=credential',
-        'cookie': 'credential',
-      }, qualityTier: 'hires');
-      q.enqueue(_item(2, source: 'deezer'), qualityTier: 'cd');
-      q.enqueue(_transfer('mac'));
-      final removed = q.enqueue(_item(3));
-      q.remove(removed.id);
-      expect(first.interrupted, hasLength(2));
-      expect(first.interrupted.toString(), isNot(contains('credential')));
-      first.close();
-      final host = _Host()
-        ..onDownload = (_, _, _) async =>
-            throw const JobInterrupted('Time expired.');
-      final fresh =
-          DownloadQueue(
-              host,
-              journal: reopened,
-              bridge: _Bridge(),
-              retryDelay: (_) => Duration.zero,
-            )
-            ..restoreCatalogue()
-            ..restoreCatalogue();
-      expect(fresh.activeCount, 0);
-      expect(fresh.unfinishedCatalogueCount, 2);
-      final qobuz = fresh.jobs.singleWhere((j) => j.source == 'qobuz');
-      expect(qobuz.url, 'https://www.qobuz.com/track/1');
-      final retried = fresh.retry(qobuz.id)!;
-      await fresh.worker;
-      expect(host.downloads, 1); // no automatic retry after OS expiry
-      expect(retried.status, 'Paused');
-      expect(retried.metadata['quality'], 4);
-      expect(fresh.remove(retried.id), isTrue);
-      fresh.clearFinished();
-      expect(reopened.interrupted, isEmpty);
-    },
-  );
   group('chip desync regression', () {
     test('rapid enqueues all survive', () {
       final q = _held()
@@ -207,22 +153,19 @@ void main() {
 
   group('job model', () {
     test('denormalises display fields', () {
-      final job = _held().enqueue(
-        _item(1, source: 'deezer'),
-        qualityTier: 'hires',
-      );
+      final job = _held().enqueue(_item(1), qualityTier: 'hires');
       expect(job.state, JobState.queued);
-      expect(job.source, 'deezer');
+      expect(job.source, 'soulseek');
       expect(job.title, 'Track 1');
       expect(job.qualityLabel, 'HIRES');
-      // Deezer has no 24-bit tier; hires resolves to its FLAC value.
-      expect(job.metadata['quality'], 2);
+      // Only the old Qobuz/Deezer numbers had a hires value (gone in 5.3).
+      expect(job.metadata['quality'], isNull);
     });
 
-    test('hires quality differs per source', () {
-      expect(DownloadQueue.qualityInt('qobuz', 'hires'), 4);
-      expect(DownloadQueue.qualityInt('deezer', 'hires'), 2);
-      expect(DownloadQueue.qualityInt('deezer', 'mp3'), 1);
+    test('the old quality numbers are the same for every source', () {
+      expect(DownloadQueue.qualityInt('soulseek', 'mp3'), 1);
+      expect(DownloadQueue.qualityInt('soulseek', 'cd'), 2);
+      expect(DownloadQueue.qualityInt('soulseek', 'hires'), isNull);
     });
 
     test('a Mac transfer shows its real quality', () {

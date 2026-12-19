@@ -13,7 +13,7 @@ import 'runner.dart';
 /// Never throws: any error becomes `{"success": false, "error": ...}` so the
 /// model can reason about it. Tools whose backend belongs to a later stage or
 /// phase (`web_search`, `learn_about`, `find_related_artists` in stage e;
-/// `search_online` in phase 6 / decision A; `research_artist_metadata` and
+/// `research_artist_metadata` and
 /// `apply_artist_metadata` in phase 7) call the runner's optional hooks when
 /// provided, and otherwise return a clear error dict the model can read.
 
@@ -277,13 +277,6 @@ Future<Map<String, Object?>> executeTool(
         'currently_playing': current,
         'queue_length': queue.length,
       };
-    }
-
-    // ── Online search (phase 6 / decision A) ───────────────────────────────
-    if (toolName == 'search_online') {
-      final hook = runner.onlineSearchHandler;
-      if (hook != null) return await hook(toolName, args, runner);
-      return {'success': false, 'error': 'Online search is not available yet.'};
     }
 
     // ── Library knowledge (read-only) ──────────────────────────────────────

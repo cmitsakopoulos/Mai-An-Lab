@@ -195,23 +195,15 @@ void main() {
       expect(FormatProfile.transferLabelFor('hires'), 'Hi-Res');
     });
 
-    test('subtitleForSources reflects Qobuz, Deezer and Soulseek rules', () {
-      expect(FormatProfile.hiRes.subtitleForSources(['qobuz']), '24-bit FLAC');
-      expect(
-        FormatProfile.hiRes.subtitleForSources(['deezer']),
-        "16-bit FLAC (Deezer's best)",
-      );
-      expect(
-        FormatProfile.hiRes.subtitleForSources(['qobuz', 'deezer']),
-        '24-bit FLAC (Deezer items: 16-bit)',
-      );
+    test('subtitleForSources reflects the Soulseek rules', () {
+      expect(FormatProfile.hiRes.subtitleForSources(['library']), '24-bit FLAC');
       expect(
         FormatProfile.hiRes.subtitleForSources(['soulseek']),
         'Best available, as it is',
       );
 
       expect(
-        FormatProfile.high.subtitleForSources(['qobuz']),
+        FormatProfile.high.subtitleForSources(['library']),
         'MP3 / AAC 320 kbps',
       );
       expect(
@@ -219,13 +211,13 @@ void main() {
         'MP3 / AAC 320 kbps (converted if needed)',
       );
       expect(
-        FormatProfile.high.subtitleForSources(['qobuz', 'soulseek']),
+        FormatProfile.high.subtitleForSources(['library', 'soulseek']),
         'MP3 / AAC 320 kbps (converted if needed)',
       );
 
       expect(FormatProfile.cd.subtitleForSources(['soulseek']), '16-bit FLAC');
       expect(
-        FormatProfile.aac256.subtitleForSources(['qobuz']),
+        FormatProfile.aac256.subtitleForSources(['library']),
         'AAC 256 kbps',
       );
     });

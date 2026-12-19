@@ -96,7 +96,7 @@ const kSettingEntries = [
     category: 'LIBRARY',
     icon: Icons.storage_rounded,
     keywords: [
-      'download', 'path', 'folder', 'directory', 'streamrip', 'location', //
+      'download', 'path', 'folder', 'directory', 'location', //
       'storage', 'music folder', 'save', 'destination', 'library path',
       'db path', 'disk', 'target',
     ],
@@ -104,13 +104,12 @@ const kSettingEntries = [
   SettingEntry(
     page: SettingsPage.account,
     title: 'Authentication',
-    subtitle: 'Qobuz & Deezer credentials',
+    subtitle: 'Soulseek account',
     category: 'ACCOUNTS',
     icon: Icons.lock_person_rounded,
     keywords: [
-      'qobuz', 'deezer', 'arl', 'token', 'login', 'auth', 'credentials', //
-      'account', 'app id', 'app secret', 'password', 'username', 'user',
-      'secret', 'qobuz app', 'session', 'sign in', 'reauthenticate',
+      'soulseek', 'login', 'auth', 'credentials', 'account', 'password', //
+      'username', 'user', 'sign in',
     ],
   ),
   SettingEntry(
@@ -224,7 +223,7 @@ const kSettingEntries = [
     icon: Icons.info_outline_rounded,
     keywords: [
       'about', 'version', 'developer', 'info', 'github', 'release', //
-      'credits', 'license', 'update', 'mai an lab', 'streamrip', 'build',
+      'credits', 'license', 'update', 'mai an lab', 'build',
     ],
   ),
 ];
@@ -433,31 +432,6 @@ const kSettingRows = [
     'licenses',
     'open source',
   ]),
-  SettingRow(SettingsPage.account, 'account.qobuz', 'Qobuz Account', [
-    'qobuz',
-    'user id',
-    'token',
-    'password',
-    'login',
-  ]),
-  SettingRow(
-    SettingsPage.account,
-    'account.token',
-    'Use Session Token Authentication',
-    ['token', 'session', 'qobuz'],
-  ),
-  SettingRow(
-    SettingsPage.account,
-    'account.qobuz_keys',
-    'Qobuz Developer API Keys',
-    ['app id', 'app secret', 'qobuz', 'api'],
-  ),
-  SettingRow(SettingsPage.account, 'account.deezer', 'Deezer Account', [
-    'deezer',
-    'arl',
-    'cookie',
-    'login',
-  ]),
   SettingRow(
     SettingsPage.account,
     'account.soulseek_download_confirmation',
@@ -630,7 +604,7 @@ const _weights = {
   'disable': 3.0, 'enable': 3.0, 'turn': 2.0, 'off': 2.5, 'on': 2.5, //
   'change': 2.0, 'set': 2.0, 'boost': 2.5, 'wipe': 3.0, 'clear': 2.5,
   'path': 2.5, 'folder': 2.5, 'bass': 3.0, 'treble': 3.0, 'eq': 3.0,
-  'equalizer': 3.0, 'jarvis': 3.0, 'qobuz': 3.0, 'key': 2.5, 'token': 2.5,
+  'equalizer': 3.0, 'jarvis': 3.0, 'soulseek': 3.0, 'key': 2.5, 'token': 2.5,
   'vibration': 2.8, 'haptic': 2.8, 'metadata': 3.0, 'database': 2.8,
 };
 

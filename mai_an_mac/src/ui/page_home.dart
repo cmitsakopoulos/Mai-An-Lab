@@ -224,7 +224,7 @@ function drawReleases(s) {
       cover.append(im);
     }
     return tile(cover, r.title || 'Untitled', r.artist || '',
-      {key: 'r:' + r.artist + '\u0000' + r.title, note: [r.dateLabel || r.date, r.type === 'single' ? 'Single' : r.type === 'ep' ? 'EP' : null].filter(Boolean).join(' · '), open: () => app.searchOnline(q, 'qobuz', r.type === 'single' ? 'track' : 'album'), hint: 'Find “' + q + '” to download'});
+      {key: 'r:' + r.artist + '\u0000' + r.title, note: [r.dateLabel || r.date, r.type === 'single' ? 'Single' : r.type === 'ep' ? 'EP' : null].filter(Boolean).join(' · '), open: () => app.searchOnline(q, 'soulseek'), hint: 'Find “' + q + '” to download'});
   });
   const sync = L.releaseSync;
   const desc = L.refreshingReleases ? 'The phone is checking your artists now.'

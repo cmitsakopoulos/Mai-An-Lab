@@ -10,7 +10,7 @@ import 'package:path/path.dart' as p;
 import 'addressed_download_runner.dart';
 import 'download_credentials.dart';
 import 'mac_soulseek.dart';
-import 'provider_download_runner.dart';
+import 'host_download_completion.dart';
 
 /// A Soulseek job on this Companion: the files of one album from one peer,
 /// through the Companion's one session ([MacSoulseek], 5.2 F8).

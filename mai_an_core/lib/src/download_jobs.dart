@@ -191,7 +191,7 @@ class DownloadJobs {
   Database get _db => _catalogue.db;
   String get _device => _catalogue.sync!.deviceUid;
 
-  static const _sources = {'qobuz', 'deezer', 'soulseek'};
+  static const _sources = {'soulseek'};
 
   // One independently synced cell per preference or handover. Storing
   // these in the log lets older household members relay them as well.
@@ -406,7 +406,7 @@ bool _validRequest(
     _hasText(targetDevice) &&
     (source == 'library'
         ? FormatProfile.conversionProfiles.any((format) => format.wire == tier)
-        : const {'qobuz', 'deezer', 'soulseek'}.contains(source) &&
+        : source == 'soulseek' &&
               const {'mp3', 'cd', 'hires'}.contains(tier)) &&
     items.isNotEmpty &&
     items.every((item) {

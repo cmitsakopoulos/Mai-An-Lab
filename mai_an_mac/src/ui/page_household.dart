@@ -198,7 +198,7 @@ const ROLES = [
 
 async function setRole(k) {
   if (k === 'server') {
-    const ok = await confirmPrompt({title: 'Make this computer the server?', message: "As the server, this Mac won't play or download. Downloads will run on your phone or another Companion. A download running here stops, and the Qobuz, Deezer and Soulseek logins kept here are deleted. Your phone and any Companion can still stream songs from it.", confirm: 'Make it the server'});
+    const ok = await confirmPrompt({title: 'Make this computer the server?', message: "As the server, this Mac won't play or download. Downloads will run on your phone or another Companion. A download running here stops, and the Soulseek login kept here are deleted. Your phone and any Companion can still stream songs from it.", confirm: 'Make it the server'});
     if (!ok) return;
   }
   const r = await post('/api/role', {role: k});

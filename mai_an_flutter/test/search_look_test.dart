@@ -1,13 +1,15 @@
 // 5.2.2 Stage D & F: Search results visual goldens at 1.0x, 1.3x text scale,
-// and with an expanded album group.
+// and the albums view. (Soulseek since 5.3: no source pill.)
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/soulseek/soulseek_session.dart';
+import 'package:mai_an_lab/sources/source_config.dart';
+import 'support/fake_soulseek_platform.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/search/landing_controller.dart';
 import 'package:mai_an_lab/search/local_search.dart';
 import 'package:mai_an_lab/search/search_controller.dart';
 import 'package:mai_an_lab/search/search_screen.dart';
-import 'package:mai_an_lab/sources/streamrip_search.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
 void main() {
@@ -15,7 +17,6 @@ void main() {
     WidgetTester tester, {
     double textScale = 1.0,
     SearchViewMode mode = SearchViewMode.tracks,
-    bool expandAlbum = false,
   }) async {
     tester.view.physicalSize = const Size(360 * 2, 640 * 2);
     tester.view.devicePixelRatio = 2;
@@ -23,80 +24,19 @@ void main() {
 
     final lib = LibraryController(() async => throw UnimplementedError());
     final landing = LandingController(lib);
-    final searcher = StreamripSearcher(
-      readConfig: () async => throw UnimplementedError(),
-      clientFactory: (_, _) => throw UnimplementedError(),
+    final session = SoulseekSession(
+      platform: FakePlatform(),
+      config: () => const SoulseekConfig(),
+      engineFor: (_) => null,
     );
-    addTearDown(searcher.closeAll);
-    final ctrl = SearchTabController(
-      repository: () => null,
-      searcher: searcher,
-    );
+    addTearDown(session.dispose);
+    final ctrl = SearchTabController(repository: () => null, soulseek: session);
     addTearDown(ctrl.dispose);
 
-    ctrl.debugShowResults(
-      'sine',
-      {
-        'track': [
-          {
-            'source': 'qobuz',
-            'media_type': 'track',
-            'id': 't1',
-            'ui_title': 'Blue Frequency',
-            'artist': 'Sine Ensemble',
-            'album': 'Tones',
-          },
-          {
-            'source': 'qobuz',
-            'media_type': 'track',
-            'id': 't2',
-            'ui_title': 'Red Shift (Extended Club Mix)',
-            'artist': 'Sine Ensemble',
-            'album': 'Tones',
-            'is_in_library': true,
-          },
-          {
-            'source': 'qobuz',
-            'media_type': 'track',
-            'id': 't3',
-            'ui_title': 'Green Noise',
-            'artist': 'Wave Collective',
-            'album': 'Spectrum',
-          },
-        ],
-        'album': [
-          {
-            'source': 'qobuz',
-            'media_type': 'album',
-            'id': 'a1',
-            'ui_title': 'Tones',
-            'artist': 'Sine Ensemble',
-            'year': '2024',
-            'num_tracks': 2,
-          },
-          {
-            'source': 'qobuz',
-            'media_type': 'album',
-            'id': 'a2',
-            'ui_title': 'Spectrum',
-            'artist': 'Wave Collective',
-            'year': '2023',
-            'num_tracks': 8,
-          },
-        ],
-        'artist': [],
-      },
-    );
-    if (mode != SearchViewMode.tracks) {
-      ctrl.setViewMode(mode);
-    }
-
-    if (expandAlbum) {
-      const nid = 'qobuz:album:a1';
-      ctrl.results.expand(nid);
-      ctrl.results.setChildren(nid, [
+    ctrl.debugShowResults('sine', {
+      'track': [
         {
-          'source': 'qobuz',
+          'source': 'soulseek',
           'media_type': 'track',
           'id': 't1',
           'ui_title': 'Blue Frequency',
@@ -104,15 +44,47 @@ void main() {
           'album': 'Tones',
         },
         {
-          'source': 'qobuz',
+          'source': 'soulseek',
           'media_type': 'track',
           'id': 't2',
-          'ui_title': 'Red Shift',
+          'ui_title': 'Red Shift (Extended Club Mix)',
           'artist': 'Sine Ensemble',
           'album': 'Tones',
           'is_in_library': true,
         },
-      ]);
+        {
+          'source': 'soulseek',
+          'media_type': 'track',
+          'id': 't3',
+          'ui_title': 'Green Noise',
+          'artist': 'Wave Collective',
+          'album': 'Spectrum',
+        },
+      ],
+      'album': [
+        {
+          'source': 'soulseek',
+          'media_type': 'album',
+          'id': 'a1',
+          'ui_title': 'Tones',
+          'artist': 'Sine Ensemble',
+          'year': '2024',
+          'num_tracks': 2,
+        },
+        {
+          'source': 'soulseek',
+          'media_type': 'album',
+          'id': 'a2',
+          'ui_title': 'Spectrum',
+          'artist': 'Wave Collective',
+          'year': '2023',
+          'num_tracks': 8,
+        },
+      ],
+      'artist': [],
+    });
+    if (mode != SearchViewMode.tracks) {
+      ctrl.setViewMode(mode);
     }
 
     await tester.pumpWidget(
@@ -137,7 +109,6 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await searcher.closeAll();
     return ctrl;
   }
 
@@ -157,15 +128,11 @@ void main() {
     );
   });
 
-  testWidgets('expanded album group', (tester) async {
-    await pumpSearch(
-      tester,
-      mode: SearchViewMode.albums,
-      expandAlbum: true,
-    );
+  testWidgets('albums view', (tester) async {
+    await pumpSearch(tester, mode: SearchViewMode.albums);
     await expectLater(
       find.byType(SearchScreen),
-      matchesGoldenFile('goldens/search_album_expanded.png'),
+      matchesGoldenFile('goldens/search_albums.png'),
     );
   });
 }

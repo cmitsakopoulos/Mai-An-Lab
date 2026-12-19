@@ -105,11 +105,7 @@ class _Phone {
           reply(call, {
             'style': 'category',
             'accent': '#FFD60A',
-            'sources': {
-              'qobuz': '#4C8DFF',
-              'deezer': '#B26BFF',
-              'soulseek': '#3DBE7A',
-            },
+            'sources': {'soulseek': '#3DBE7A'},
           });
         case 'downloads.subscribe':
           reply(call, {
@@ -123,7 +119,7 @@ class _Phone {
                 'uid': 'p',
                 'name': 'Fixture phone',
                 'kind': 'phone',
-                'can': ['soulseek', 'qobuz'],
+                'can': ['soulseek'],
                 'reachable': true,
                 'vpn': 'on',
               },
@@ -131,12 +127,12 @@ class _Phone {
                 'uid': hostUid,
                 'name': 'Server',
                 'kind': 'server',
-                'can': ['soulseek', 'qobuz'],
+                'can': ['soulseek'],
                 'reachable': true,
                 'vpn': 'on',
               },
             ],
-            'defaults': {'soulseek': hostUid, 'qobuz': 'p'},
+            'defaults': {'soulseek': hostUid},
             'defaultTier': 'mp3',
           });
         case 'downloads.enqueue':
@@ -149,25 +145,13 @@ class _Phone {
         case 'search.rows':
           final view = params['view'] as String;
           final refine = params['refine'] as Json;
-          final rows = params['source'] == 'qobuz'
-              ? [_onlineAlbum]
-              : view == 'folders'
+          final rows = view == 'folders'
               ? [_folder, _incomplete]
               : [_better, _track];
           reply(call, {
             ...ranked(refine['text'] == '' ? rows : [], view),
             'source': params['source'],
             'total': rows.length,
-          });
-        case 'search.online':
-          reply(call, {
-            'searchId': call['id'],
-            'items': [_onlineAlbum],
-          });
-        case 'search.album_tracks':
-          expect(params['albumId'], _onlineAlbum['id']);
-          reply(call, {
-            'items': [_onlineTrack],
           });
         case 'soulseek.download':
           downloads.add(params);
@@ -315,19 +299,14 @@ final _incomplete = {
   'incomplete': true,
   'source_count': 1,
 };
-const _onlineAlbum = {
-  'id': 'online-album',
-  'source': 'qobuz',
-  'media_type': 'album',
-  'ui_title': 'Streaming album',
-  'artist': 'Tone Ensemble',
-};
-const _onlineTrack = {
-  'id': 'online-track',
-  'source': 'qobuz',
+const _jobItem = {
+  'source': 'soulseek',
   'media_type': 'track',
-  'ui_title': 'Streaming track',
-  'artist': 'Tone Ensemble',
+  'id': 'tone_archive|Frequency Studies\\01 Overtones.flac',
+  'ui_title': 'Overtones',
+  'filename': 'Frequency Studies\\01 Overtones.flac',
+  'username': 'tone_archive',
+  'size': 100,
 };
 
 Json _failed(String searchId) => {
@@ -452,7 +431,7 @@ void main() {
         hostUid: hostUid,
         submit: (params) async {
           final job = phoneJobs.enqueue(
-            source: 'qobuz',
+            source: 'soulseek',
             targetDevice: params['on'] as String,
             tier: params['qualityTier'] as String,
             items: [
@@ -475,12 +454,10 @@ void main() {
         'device': 'Fixture phone',
         'can': {
           for (final name in [
-            'search.online',
             'search.rows',
             'search.vpn',
             'search.palette',
             'search.landing',
-            'search.album_tracks',
             'soulseek.state',
             'soulseek.search',
             'soulseek.download',
@@ -662,40 +639,13 @@ void main() {
       await browser.eval("history.back()");
       await browser.waitFor("document.body.dataset.page === 'home'");
 
-      await browser.eval(
-        "import('/js/pages/search.js').then(page => page.searchOnline('tone ensemble','qobuz','album'))",
-      );
-      await browser.text('.search-list', 'Streaming album');
-      await browser.click('.search-toggle');
-      await browser.text('.search-children .search-result', 'Streaming track');
-      await browser.send('Emulation.setDeviceMetricsOverride', {
-        'width': 340,
-        'height': 850,
-        'deviceScaleFactor': 1,
-        'mobile': false,
-      });
-      await browser.eval("document.documentElement.dataset.theme='light'");
-      expect(
-        await browser.eval(
-          'document.documentElement.scrollWidth <= innerWidth',
-        ),
-        true,
-      );
-      await browser.click('.search-get button');
-      await browser.text('.sheet.open', 'Get · High · on this phone');
-      await browser.click(
-        '.sheet.open fieldset:nth-of-type(2) label:nth-of-type(2) input',
-      );
-      await browser.click(
-        '.sheet.open fieldset:nth-of-type(1) label:nth-of-type(2) input',
-      );
-      await browser.text('.sheet.open', 'Get · CD Quality · on Server');
-      await browser.click('.sheet.open .primary');
-      await browser.text('#homeDownloadsBtn', '1');
-      expect(phone.submissions.single, {
-        'items': [_onlineAlbum],
-        'qualityTier': 'cd',
+      // Since 5.3 the Mac search page only offers Soulseek, which runs on
+      // the device itself; a job addressed to the server is made on the
+      // phone and followed here through catalogue sync.
+      await phone.submit({
         'on': hostUid,
+        'qualityTier': 'cd',
+        'items': [_jobItem],
       });
       final job = phoneJobs.list().single;
       await syncHost();

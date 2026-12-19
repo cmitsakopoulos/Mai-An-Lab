@@ -43,7 +43,7 @@ class HouseholdDownloads extends ChangeNotifier {
       name: 'This phone',
       kind: 'phone',
       reachable: true,
-      sources: {'deezer', 'qobuz', if (session != null) 'soulseek'},
+      sources: {if (session != null) 'soulseek'},
     ),
     for (final d in sync.household)
       if (d.uid != self &&

@@ -27,7 +27,7 @@ const householdKeyName = 'household';
 bool vaultNameAllowed(String name) =>
     name == householdKeyName || providerCredentialKeys.containsKey(name);
 
-/// The household's Qobuz, Deezer and Soulseek logins as this Companion
+/// The household's Soulseek login as this Companion
 /// sees them (5.2 F11, D26): one entry per source in the catalogue, sealed
 /// under the household key, which this vault keeps. Set here or on any
 /// phone or Companion, the same everywhere.
@@ -106,6 +106,13 @@ class DownloadCredentials {
   void _migrate(HouseholdLogins logins) {
     if (_migrated) return;
     _migrated = true;
+    // 5.3: Qobuz and Deezer are gone; their logins with them, everywhere.
+    for (final gone in HouseholdLogins.removedSources) {
+      try {
+        _vault.delete(gone);
+      } catch (_) {}
+    }
+    logins.dropRemoved();
     for (final source in providerCredentialKeys.keys) {
       String? raw;
       try {
@@ -168,8 +175,6 @@ class DownloadCredentials {
             'at': c.when?.millisecondsSinceEpoch,
             if (s == 'soulseek' && readable)
               'username': logins.read(s, k)!['username'],
-            if (s == 'qobuz' && readable)
-              'account': logins.read(s, k)!['email_or_userid'],
           };
         }(),
     };

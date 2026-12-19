@@ -141,7 +141,7 @@ void main() {
     },
   );
   test(
-    'a role switch fails the running provider job loudly (5.2 F1)',
+    'a role switch fails the running Soulseek job loudly (5.2 F1)',
     () async {
       final catalogue = Catalogue(sqlite3.openInMemory());
       addTearDown(catalogue.db.close);
@@ -149,11 +149,18 @@ void main() {
       final jobs = DownloadJobs(catalogue);
       final uid = jobs
           .enqueue(
-            source: 'qobuz',
+            source: 'soulseek',
             tier: 'cd',
             targetDevice: 'mac',
             items: const [
-              SearchResult(source: 'qobuz', kind: SearchKind.track, id: '1'),
+              SearchResult(
+                source: 'soulseek',
+                kind: SearchKind.track,
+                id: 'p|song',
+                filename: 'song',
+                peer: PeerOffer(username: 'p'),
+                size: 10,
+              ),
             ],
           )
           .uid;
@@ -162,7 +169,7 @@ void main() {
         jobs: jobs,
         device: 'mac',
         workers: {
-          'qobuz': (job) async {
+          'soulseek': (job) async {
             job.transferring(0, received: 2, total: 10);
             started.complete();
             await job.whenStopped;
@@ -183,7 +190,7 @@ void main() {
       expect(jobs.get(uid)!.phase, DownloadJobPhase.transferring);
       runner.stopActive(
         const DownloadFailure('serverRole', "Servers don't download."),
-        sources: const {'qobuz'},
+        sources: const {'soulseek'},
       );
       final job = await ended.future;
       expect(job.phase, DownloadJobPhase.failed);
@@ -202,11 +209,18 @@ void main() {
       final jobs = DownloadJobs(server);
       final id = requests
           .enqueue(
-            source: 'qobuz',
+            source: 'soulseek',
             tier: 'cd',
             targetDevice: 'server',
             items: const [
-              SearchResult(source: 'qobuz', kind: SearchKind.track, id: '1'),
+              SearchResult(
+                source: 'soulseek',
+                kind: SearchKind.track,
+                id: 'p|song',
+                filename: 'song',
+                peer: PeerOffer(username: 'p'),
+                size: 10,
+              ),
             ],
           )
           .uid;
@@ -217,7 +231,7 @@ void main() {
         jobs: jobs,
         device: 'server',
         workers: {
-          'qobuz': (job) async {
+          'soulseek': (job) async {
             starts++;
             job.transferring(0, received: 8, total: 10);
             if (stop == 'transferring') await job.whenStopped;

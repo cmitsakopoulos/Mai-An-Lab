@@ -5,7 +5,6 @@ import 'package:flutter/widgets.dart';
 import '../player/queue_store.dart' show Prefs;
 import '../scan/storage_paths.dart';
 import '../settings/config_controller.dart';
-import '../sources/source_config.dart';
 
 /// onboarding_modal.py's first-run state and its finish
 /// (`_finish_onboarding`), without the UI: the `.onboarded` marker, the
@@ -55,17 +54,11 @@ class OnboardingChoices {
     this.accent = '#FFD60A',
     this.startup = 'Library',
     required this.folder,
-    this.qobuzUser = '',
-    this.qobuzToken = '',
-    this.deezerArl = '',
   });
 
   final String accent;
   final String startup;
   final String folder;
-  final String qobuzUser;
-  final String qobuzToken;
-  final String deezerArl;
 }
 
 /// The suggested library folder: the public Music folder's `Streamrip`,
@@ -82,7 +75,7 @@ Map<String, Map<String, Object?>> onboardingConfigUpdate(
   OnboardingChoices c,
   String folder,
 ) {
-  final update = <String, Map<String, Object?>>{
+  return <String, Map<String, Object?>>{
     'appearance': {
       'accent_color': c.accent,
       'show_jarvis': true,
@@ -95,20 +88,6 @@ Map<String, Map<String, Object?>> onboardingConfigUpdate(
     'general': {'startup_page': c.startup},
     'downloads': {'folder': folder},
   };
-  final qUser = c.qobuzUser.trim();
-  final qToken = c.qobuzToken.trim();
-  if (qUser.isNotEmpty && qToken.isNotEmpty) {
-    update['qobuz'] = {
-      'use_auth_token': true,
-      'email_or_userid': qUser,
-      'password_or_token': qToken,
-      'app_id': kQobuzDefaultAppId,
-      'secrets': [kQobuzDefaultSecret],
-    };
-  }
-  final arl = c.deezerArl.trim();
-  if (arl.isNotEmpty) update['deezer'] = {'arl': arl};
-  return update;
 }
 
 /// `_finish_onboarding`: the marker, then the choices saved. Returns the

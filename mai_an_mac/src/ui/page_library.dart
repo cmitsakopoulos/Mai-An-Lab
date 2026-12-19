@@ -992,7 +992,7 @@ function rowMenu(b, i) {
         mainGenre ? {label: 'Genre: ' + mainGenre, icon: 'spark', run: () => setFilter('genre', mainGenre)} : null,
         '-',
         t.mac ? null : {label: 'Start Radio from this track', icon: 'spark', disabled: !rpcCan(app.S, 'player.start_radio'), run: () => app.startRadio(t.p, t.t || 'track')},
-        {label: 'Redownload in Search…', icon: 'search', disabled: !rpcCan(app.S, 'search.online') && !(app.S?.online_here?.available && app.S.online_here.qobuz), run: () => app.searchOnline([t.a, t.t].filter(Boolean).join(' '), 'qobuz')},
+        {label: 'Redownload in Search…', icon: 'search', run: () => app.searchOnline([t.a, t.t].filter(Boolean).join(' '), 'soulseek')},
       ],
     } : null,
     {

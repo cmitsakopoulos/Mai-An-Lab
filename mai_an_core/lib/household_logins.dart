@@ -1,4 +1,4 @@
-/// One set of Qobuz, Deezer and Soulseek logins for the household (5.2 H):
+/// One set of Soulseek logins for the household (5.2 H):
 /// entered once on any phone or Companion, the same on every one.
 ///
 /// Each login is a cell in the catalogue's sync log (entity
@@ -171,7 +171,24 @@ class HouseholdLogins {
   Database get _db => catalogue.db;
 
   static const entity = 'household_login';
-  static const sources = ['qobuz', 'deezer', 'soulseek'];
+  static const sources = ['soulseek'];
+
+  /// Services removed in 5.3 (Qobuz, Deezer): their sealed logins are
+  /// cleared everywhere by [dropRemoved].
+  static const removedSources = ['qobuz', 'deezer'];
+
+  /// Clears any login still held for a [removedSources] service; the
+  /// clearing syncs like any other change. Returns how many were cleared.
+  int dropRemoved() {
+    var n = 0;
+    for (final s in removedSources) {
+      final c = cell(s);
+      if (c == null || c.removed) continue;
+      _setCell(s, '');
+      n++;
+    }
+    return n;
+  }
 
   HouseholdLoginCell? cell(String source) {
     final r = _db.select(

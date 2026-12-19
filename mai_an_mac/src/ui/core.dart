@@ -11,7 +11,7 @@ export const remote = !!document.querySelector('meta[name="maian-remote"]');
 /// Signed out from elsewhere, or the session ran out: back to the sign-in.
 function signedOut(r) { if (remote && r.status === 401) location.replace('/'); }
 /// A new-release cover through this Companion, which has the phone fetch it:
-/// the page never loads images from Deezer or Cover Art Archive itself.
+/// the page never loads images from Deezer's CDN or Cover Art Archive itself.
 export const extCover = url => '/api/ext/cover?u=' + encodeURIComponent(url);
 
 /// The page's messages, as this computer's notifications

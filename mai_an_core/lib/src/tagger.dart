@@ -5,6 +5,14 @@ import 'dart:typed_data';
 import 'fs_retry.dart';
 import 'metadata_objects.dart';
 
+/// Writes [metadata] (and the cover at [coverPath]) into [filePath].
+typedef TrackTagWriter =
+    Future<void> Function(
+      String filePath,
+      TrackMetadata metadata,
+      String? coverPath,
+    );
+
 /// Clean-room pure-Dart audio tagger matching `StreamripApp/utils/tagger.py`:
 /// writes metadata tags and optional cover art to FLAC (Vorbis Comment +
 /// PICTURE metadata blocks), MP3 (ID3v2.3 frames + APIC), and M4A/MP4

@@ -55,7 +55,7 @@ enum FormatProfile {
     maxSampleRate: 44100,
   ),
 
-  /// High lossy tier: 320 kbps MP3 from Qobuz/Deezer, or AAC 320 when
+  /// High lossy tier: 320 kbps MP3, or AAC 320 when
   /// converting from lossless.
   high(
     wire: 'aac_320k',
@@ -325,7 +325,7 @@ enum FormatProfile {
 
   /// Source-aware subtitle for the download quality sheet (5.2 C1 / C6).
   ///
-  /// - [hiRes]: Deezer caps at 16-bit FLAC; Soulseek keeps the best copy as-is.
+  /// - [hiRes]: Soulseek keeps the best copy as-is.
   /// - [high]: Soulseek converts lossless to AAC 320 when needed.
   /// - All other profiles return [subtitle].
   String subtitleForSources(Iterable<String> sources) {
@@ -334,12 +334,6 @@ enum FormatProfile {
         if (s.trim().isNotEmpty) s.trim().toLowerCase(),
     };
     if (this == hiRes) {
-      if (norm.length == 1 && norm.contains('deezer')) {
-        return "16-bit FLAC (Deezer's best)";
-      }
-      if (norm.contains('deezer')) {
-        return '24-bit FLAC (Deezer items: 16-bit)';
-      }
       if (norm.length == 1 && norm.contains('soulseek')) {
         return 'Best available, as it is';
       }

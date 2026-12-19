@@ -20,90 +20,8 @@ import 'package:mai_an_lab/soulseek/soulseek_models.dart';
 import 'package:mai_an_lab/soulseek/soulseek_platform.dart';
 import 'package:mai_an_lab/soulseek/soulseek_session.dart';
 import 'package:mai_an_lab/soulseek/soulseek_shares.dart';
-import 'package:mai_an_lab/sources/downloadable.dart';
-import 'package:mai_an_lab/sources/source_client.dart';
-import 'package:mai_an_lab/sources/streamrip_search.dart';
 import 'package:mai_an_lab/sync/rpc.dart';
 import 'package:mai_an_lab/sync/search_rpc.dart';
-
-class _FakeSourceClient implements SourceClient {
-  @override
-  String get source => 'qobuz';
-
-  @override
-  int get maxQuality => 4;
-
-  @override
-  bool get loggedIn => true;
-
-  @override
-  bool get isClosed => false;
-
-  @override
-  Future<void> login() async {}
-
-  @override
-  Future<void> close() async {}
-
-  @override
-  Future<List<Map<String, Object?>>> search(
-    String mediaType,
-    String query, {
-    int limit = 500,
-    int offset = 0,
-    ProgressStageCallback? progressCallback,
-  }) async {
-    progressCallback?.call('Searching', 'Qobuz');
-    if (mediaType != 'track') return const [];
-    return [
-      {
-        'tracks': {
-          'items': [
-            {
-              'id': 42,
-              'title': 'Roygbiv',
-              'duration': 151,
-              'performer': {'name': 'Boards of Canada'},
-              'album': {
-                'id': 'alb1',
-                'title': 'Music Has the Right to Children',
-                'artist': {'name': 'Boards of Canada'},
-              },
-            },
-          ],
-        },
-      },
-    ];
-  }
-
-  @override
-  Future<Map<String, Object?>> getMetadata(
-    String itemId,
-    String mediaType, {
-    int limit = 500,
-    int offset = 0,
-  }) async => {
-    'id': itemId,
-    'title': 'Music Has the Right to Children',
-    'tracks': {
-      'items': [
-        {
-          'id': 42,
-          'title': 'Roygbiv',
-          'duration': 151,
-          'performer': {'name': 'Boards of Canada'},
-        },
-      ],
-    },
-  };
-
-  @override
-  Future<Downloadable> getDownloadable(String itemId, int quality) =>
-      throw UnimplementedError();
-
-  @override
-  Future<List<int>?> fetchBytes(String url) async => null;
-}
 
 class _FakeDownloadHost implements DownloadHost {
   @override
@@ -262,7 +180,6 @@ void main() {
 
   late Directory tmp;
   late ConfigController config;
-  late StreamripSearcher searcher;
   late DownloadQueue downloads;
   late _FakeSlskPlatform platform;
   late _FakeSlskEngine engine;
@@ -303,11 +220,6 @@ void main() {
 [general]
 default_quality = "cd"
 
-[qobuz]
-email_or_userid = "user"
-password_or_token = "tok"
-app_id = "123"
-
 [soulseek]
 enabled = true
 username = "tester"
@@ -315,10 +227,6 @@ password = "secret"
 listen_port = 50300
 ''');
     config = await ConfigController.load(ConfigStore(tmp.path));
-    searcher = StreamripSearcher(
-      readConfig: () async => config.config.sources,
-      clientFactory: (_, _) => _FakeSourceClient(),
-    );
     downloads = DownloadQueue(_FakeDownloadHost())..holdWorker = true;
     platform = _FakeSlskPlatform();
     engine = _FakeSlskEngine();
@@ -345,7 +253,6 @@ listen_port = 50300
     vpn = true;
     fetched = [];
     RemoteSearchService(
-      searcher: searcher,
       downloads: downloads,
       config: config,
       soulseek: soulseek,
@@ -365,8 +272,6 @@ listen_port = 50300
         mediaType: '${item['media_type']}',
         isInLibrary: item['ui_title'] == 'Roygbiv',
       ),
-      deezerPreview: (id) async =>
-          id == '7' ? 'https://cdns-preview.dzcdn.net/7.mp3' : null,
       network: () async =>
           NetworkStatus(known: true, vpn: vpn, internet: true, networkId: 'n1'),
       fetchBytes: (url, {required maxBytes, required allow}) async {
@@ -388,53 +293,8 @@ listen_port = 50300
     soulseek.dispose();
     await engine.dispose();
     await platform.dispose();
-    await searcher.closeAll();
     tmp.deleteSync(recursive: true);
   });
-
-  test(
-    'search.online streams items and downloads.enqueue adds to phone queue',
-    () async {
-      final frames = <Map<String, Object?>>[];
-      final res = await callRpc(
-        'search.online',
-        {
-          'query': 'Roygbiv',
-          'source': 'qobuz',
-          'mediaTypes': ['track'],
-        },
-        frames,
-        'q1',
-      );
-      expect(res['ok'], isTrue);
-      final items = (res['data']! as Map)['items']! as List;
-      expect(items, hasLength(1));
-      expect((items.first as Map)['ui_title'], 'Roygbiv');
-
-      // Enqueue returned item into phone DownloadQueue
-      final enq = await callRpc('downloads.enqueue', {
-        'items': items,
-        'qualityTier': 'hires',
-      });
-      expect(enq['ok'], isTrue);
-      expect((enq['data']! as Map)['queued'], 1);
-      expect(downloads.activeCount, 1);
-
-      // Check downloads.state and remove
-      final st = await callRpc('downloads.state');
-      final jobs = (st['data']! as Map)['jobs']! as List;
-      expect(jobs, hasLength(1));
-      expect(((jobs.single as Map)['say']! as Map)['line'], 'Waiting to start');
-      final jobId = (jobs.first as Map)['id']! as String;
-
-      final rem = await callRpc('downloads.action', {
-        'action': 'remove',
-        'id': jobId,
-      });
-      expect(rem['ok'], isTrue);
-      expect(downloads.activeCount, 0);
-    },
-  );
 
   test(
     'soulseek enforces VPN gate and streams cancellable peer search events',
@@ -513,7 +373,7 @@ listen_port = 50300
 
       // Enqueue triggers an event push
       downloads.enqueue({
-        'source': 'qobuz',
+        'source': 'companion',
         'media_type': 'track',
         'id': '99',
         'ui_title': 'Aquarius',
@@ -604,7 +464,6 @@ listen_port = 50300
       final phone = cat.SyncEngine.attach(a, deviceUid: 'phone');
       final host = cat.SyncEngine.attach(b, deviceUid: 'host');
       final remote = RemoteSearchService(
-        searcher: searcher,
         downloads: downloads,
         config: config,
         soulseek: soulseek,
@@ -614,11 +473,11 @@ listen_port = 50300
               uid: 'host',
               name: 'Server',
               kind: 'mac',
-              sources: {'qobuz', 'soulseek'},
+              sources: {'soulseek'},
               reachable: true,
             ),
           ],
-          defaults: () async => {'qobuz': 'host'},
+          defaults: () async => {'soulseek': 'host'},
           enqueue:
               ({
                 required target,
@@ -635,13 +494,8 @@ listen_port = 50300
                   .uid,
         ),
       );
-      expect((await remote.downloadTargets())['defaults'], {'qobuz': 'host'});
-      final q = await remote.enqueueDownloads({
-        'on': 'host',
-        'qualityTier': 'cd',
-        'items': [
-          {'source': 'qobuz', 'media_type': 'track', 'id': '1'},
-        ],
+      expect((await remote.downloadTargets())['defaults'], {
+        'soulseek': 'host',
       });
       final s = await remote.soulseekDownload({
         'on': 'host',
@@ -653,7 +507,6 @@ listen_port = 50300
       });
       host.apply(phone.pull({}));
       final received = jobs.DownloadJobs(b);
-      expect(received.get(q['jobId']! as String)!.source, 'qobuz');
       final peer = received.get(s['jobId']! as String)!;
       expect(peer.tier, 'mp3');
       expect(peer.items.single.filename, r'Music.flac');
@@ -692,7 +545,7 @@ listen_port = 50300
       style: config.config.libraryTabs.categoryStyle,
     );
     final harmonised = await colors();
-    for (final source in ['qobuz', 'deezer', 'soulseek']) {
+    for (final source in ['soulseek']) {
       expect(
         harmonised[source],
         '#${palette.source(source).toARGB32().toRadixString(16).substring(2)}',
@@ -701,69 +554,8 @@ listen_port = 50300
     await config.update({
       'appearance': {'pill_style': 'category'},
     });
-    expect(await colors(), {
-      'qobuz': '#f3b675',
-      'deezer': '#d6a9ef',
-      'soulseek': '#9ddabb',
-    });
+    expect(await colors(), {'soulseek': '#9ddabb'});
   });
-
-  test(
-    'search.rows ranks and filters a Mac search on the phone (R3)',
-    () async {
-      final res = await callRpc(
-        'search.online',
-        {
-          'query': 'Roygbiv',
-          'source': 'qobuz',
-          'mediaTypes': ['track'],
-        },
-        null,
-        'q-rows',
-      );
-      expect((res['data']! as Map)['searchId'], 'q-rows');
-
-      Future<Map<String, Object?>> rows(Map<String, Object?> refine) async {
-        final r = await callRpc('search.rows', {
-          'searchId': 'q-rows',
-          'source': 'qobuz',
-          'view': 'track',
-          'refine': refine,
-        });
-        expect(r['ok'], isTrue);
-        return (r['data']! as Map).cast<String, Object?>();
-      }
-
-      final all = await rows({'sort': 'title'});
-      expect(all['total'], 1);
-      expect(((all['rows']! as List).single as Map)['ui_title'], 'Roygbiv');
-      final hidden = await rows({'hide_owned': true});
-      expect(hidden['shown'], 0, reason: 'Roygbiv is owned');
-      expect(hidden['total'], 1);
-      final text = await rows({'text': 'zzz'});
-      expect(text['shown'], 0);
-
-      // The next page joins the same search (5.2 P5).
-      final more = await callRpc('search.online', {
-        'query': 'Roygbiv',
-        'source': 'qobuz',
-        'mediaTypes': ['track'],
-        'offset': 100,
-        'record': false,
-        'appendTo': 'q-rows',
-      });
-      expect((more['data']! as Map)['searchId'], 'q-rows');
-      expect(
-        (more['data']! as Map)['added'],
-        0,
-        reason: 'the same track again',
-      );
-
-      final gone = await callRpc('search.rows', {'searchId': 'nope'});
-      expect(gone['ok'], isFalse);
-      expect((gone['err']! as Map)['code'], RpcException.notFound);
-    },
-  );
 
   test(
     'soulseek.search with rows: ranked folder rows, no raw answers',
@@ -818,33 +610,7 @@ listen_port = 50300
     },
   );
 
-  test('search.online records history and marks owned results', () async {
-    final res = await callRpc('search.online', {
-      'query': 'Roygbiv',
-      'source': 'qobuz',
-      'mediaTypes': ['track'],
-    });
-    final item = ((res['data']! as Map)['items']! as List).first as Map;
-    expect(item['is_in_library'], isTrue);
-    expect(item['owned_badge'], 'IN LIBRARY');
-
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    final h = await callRpc('search.history');
-    expect((h['data']! as Map)['recent'], ['Roygbiv']);
-
-    // record:false keeps the history untouched.
-    await callRpc('search.online', {
-      'query': 'Aquarius',
-      'source': 'qobuz',
-      'mediaTypes': ['track'],
-      'record': false,
-    });
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    final h2 = await callRpc('search.history');
-    expect((h2['data']! as Map)['recent'], ['Roygbiv']);
-  });
-
-  test('search.landing, refresh_releases and preview', () async {
+  test('search.landing and refresh_releases', () async {
     final l = await callRpc('search.landing', {'refresh': true});
     expect(l['ok'], isTrue);
     final data = l['data']! as Map;
@@ -858,54 +624,12 @@ listen_port = 50300
     final r = await callRpc('search.refresh_releases');
     expect(r['ok'], isTrue);
     expect(releaseRefreshes, 1);
-
-    final p = await callRpc('search.preview_audio', {
-      'source': 'deezer',
-      'id': '7',
-    });
-    expect((p['data']! as Map)['data'], base64Encode([1, 2, 3]));
-    expect((p['data']! as Map)['type'], 'audio/mpeg');
-    expect(fetched.single.toString(), 'https://cdns-preview.dzcdn.net/7.mp3');
-    final miss = await callRpc('search.preview_audio', {
-      'source': 'deezer',
-      'id': '8',
-    });
-    expect((miss['err']! as Map)['code'], RpcException.notFound);
-    final bad = await callRpc('search.preview_audio', {
-      'source': 'soulseek',
-      'id': '8',
-    });
-    expect((bad['err']! as Map)['code'], RpcException.badArgs);
   });
 
-  test('Qobuz and Deezer answer the Mac only behind the VPN', () async {
+  test('downloads answer the Mac only behind the VPN', () async {
     vpn = false;
     Future<String?> code(String m, [Map<String, Object?> p = const {}]) async =>
         ((await callRpc(m, p))['err'] as Map?)?['code'] as String?;
-    expect(
-      await code('search.online', {'query': 'x', 'source': 'qobuz'}),
-      RpcException.denied,
-    );
-    expect(
-      await code('search.album_tracks', {'albumId': '1'}),
-      RpcException.denied,
-    );
-    expect(
-      await code('search.artist_albums', {'artistId': '1'}),
-      RpcException.denied,
-    );
-    expect(
-      await code('search.preview_audio', {'source': 'deezer', 'id': '7'}),
-      RpcException.denied,
-    );
-    expect(
-      await code('downloads.enqueue', {
-        'items': [
-          {'source': 'qobuz', 'id': '1', 'media_type': 'track'},
-        ],
-      }),
-      RpcException.denied,
-    );
     expect(
       await code('downloads.action', {'action': 'retry', 'id': 'j'}),
       RpcException.denied,
@@ -923,7 +647,7 @@ listen_port = 50300
       await code('search.image', {'url': 'https://evil.example/a.jpg'}),
       RpcException.denied,
     );
-    // Qobuz covers are Qobuz requests: VPN only.
+    // Qobuz covers are no longer fetched at all (removed in 5.3).
     expect(
       await code('search.image', {
         'url': 'https://static.qobuz.com/images/covers/ab/cd/1_600.jpg',
@@ -939,26 +663,23 @@ listen_port = 50300
     expect((await callRpc('search.landing'))['ok'], isTrue);
   });
 
-  test(
-    'search.image fetches Qobuz covers with the VPN and refuses cut-off images',
-    () async {
-      vpn = true;
-      Future<String?> code(
-        String m, [
-        Map<String, Object?> p = const {},
-      ]) async => ((await callRpc(m, p))['err'] as Map?)?['code'] as String?;
-      final q = await callRpc('search.image', {
+  test('search.image refuses Qobuz covers and cut-off images', () async {
+    vpn = true;
+    Future<String?> code(String m, [Map<String, Object?> p = const {}]) async =>
+        ((await callRpc(m, p))['err'] as Map?)?['code'] as String?;
+    expect(
+      await code('search.image', {
         'url': 'https://static.qobuz.com/images/covers/ab/cd/1_600.jpg',
-      });
-      expect((q['data']! as Map)['type'], 'image/jpeg');
-      expect(
-        await code('search.image', {
-          'url': 'https://coverartarchive.org/release-group/huge/front-1200',
-        }),
-        RpcException.unavailable,
-      );
-    },
-  );
+      }),
+      RpcException.denied,
+    );
+    expect(
+      await code('search.image', {
+        'url': 'https://coverartarchive.org/release-group/huge/front-1200',
+      }),
+      RpcException.unavailable,
+    );
+  });
 
   test(
     'paired computer searches only an iPhone route started on the phone',
@@ -976,7 +697,6 @@ listen_port = 50300
       addTearDown(phone.dispose);
       rpc = RpcRegistry();
       RemoteSearchService(
-        searcher: searcher,
         downloads: downloads,
         config: config,
         soulseek: phone,
@@ -1007,18 +727,14 @@ listen_port = 50300
 
   test('without network facts the gate stays shut', () async {
     final r = RpcRegistry();
-    RemoteSearchService(
-      searcher: searcher,
-      downloads: downloads,
-      config: config,
-    ).registerRpc(r);
+    RemoteSearchService(downloads: downloads, config: config).registerRpc(r);
     expect(r.can.keys.where((name) => name.startsWith('soulseek.')), isEmpty);
     final sent = <Map<String, Object?>>[];
     r.handleCall({
       't': 'call',
       'id': 'c1',
-      'm': 'search.online',
-      'p': {'query': 'x'},
+      'm': 'downloads.action',
+      'p': {'action': 'retry', 'id': 'j'},
     }, sent.add);
     for (var i = 0; i < 200 && sent.isEmpty; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));

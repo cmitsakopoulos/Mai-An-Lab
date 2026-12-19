@@ -117,7 +117,6 @@ void main() {
       'player.play',
       'soulseek.search',
       'downloads.enqueue',
-      'search.online',
       'library.send_to_mac',
       'assistant.send',
     ]) {

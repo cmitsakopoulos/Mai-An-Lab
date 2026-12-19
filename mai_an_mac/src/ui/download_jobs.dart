@@ -65,7 +65,7 @@ async function resumeJob(job, button) {
 
 export function addressedJobRow(job, ...extraActions) {
   const {say} = job;
-  const source = {qobuz: 'Qobuz', deezer: 'Deezer', soulseek: 'Soulseek'}[job.source];
+  const source = {qobuz: 'Qobuz', deezer: 'Deezer', soulseek: 'Soulseek', library: 'Library'}[job.source];
   const sub = [source, say.line].filter(Boolean).join(' · ');
   const actions = extraActions.filter(Boolean);
   if (say.action === 'stop') {

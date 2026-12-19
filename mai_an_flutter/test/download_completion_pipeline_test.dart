@@ -9,16 +9,13 @@ import 'package:mai_an_lab/convert/convert.dart';
 import 'package:mai_an_lab/core/haptics.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/downloads/app_download_host.dart';
-import 'package:mai_an_lab/downloads/companion_download.dart';
 import 'package:mai_an_lab/downloads/completion_pipeline.dart';
 import 'package:mai_an_lab/downloads/download_history.dart';
 import 'package:mai_an_lab/downloads/download_queue.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/scan/tinytag.dart';
 import 'package:mai_an_lab/sources/metadata_objects.dart';
-import 'package:mai_an_lab/sources/source_client.dart';
 import 'package:mai_an_lab/sources/tagger.dart';
-import 'package:mai_an_lab/sources/downloadable.dart';
 
 /// Minimal valid FLAC file: `fLaC` + 34-byte STREAMINFO (configurable sample
 /// rate and bit depth) + dummy audio bytes, parseable by [TinyTag] and
@@ -95,92 +92,6 @@ FakeTranscodeBackend _m4aFakeBackend({
   );
 }
 
-class _FakeDownloadable extends Downloadable {
-  _FakeDownloadable(this.bytes, {required String ext})
-    : super(
-        http: IoSourceHttpClient(),
-        url: '',
-        extension: ext,
-        initialSize: bytes.length,
-      );
-
-  final Uint8List bytes;
-  int acquisitions = 0;
-  @override
-  Future<void> download(
-    String path,
-    void Function(int bytes) onChunk, {
-    bool Function()? isCancelled,
-  }) async {
-    if (isCancelled?.call() ?? false) throw const JobCancelled();
-    acquisitions++;
-    await File(path).writeAsBytes(bytes, flush: true);
-    onChunk(bytes.length);
-  }
-}
-
-class _FakeProviderClient implements SourceClient {
-  _FakeProviderClient(this.downloadable, {this.source = 'qobuz'});
-  final _FakeDownloadable downloadable;
-
-  @override
-  final String source;
-
-  @override
-  int get maxQuality => 4;
-  @override
-  bool get loggedIn => true;
-  @override
-  bool get isClosed => false;
-  @override
-  Future<void> login() async {}
-
-  @override
-  Future<List<Map<String, Object?>>> search(
-    String mediaType,
-    String query, {
-    int limit = 50,
-    int offset = 0,
-    ProgressStageCallback? progressCallback,
-  }) async => const [];
-
-  @override
-  Future<Map<String, Object?>> getMetadata(
-    String id,
-    String mediaType, {
-    int limit = 500,
-    int offset = 0,
-  }) async => {
-    'id': id,
-    'title': 'Weird Fishes',
-    'track_number': 4,
-    'track_position': 4,
-    'artist': {'name': 'Radiohead'},
-    'media_number': 1,
-    'performer': {'name': 'Radiohead'},
-    'album': {
-      'id': 'alb-1',
-      'title': 'In Rainbows',
-      'cover_xl': 'https://example.invalid/cover.png',
-      'artist': {'name': 'Radiohead'},
-      'release_date_original': '2007-10-10',
-      'tracks_count': 10,
-      'media_count': 1,
-      'genre': {'name': 'Alternative'},
-    },
-  };
-
-  @override
-  Future<Downloadable> getDownloadable(String trackId, int quality) async =>
-      downloadable;
-
-  @override
-  Future<Uint8List?> fetchBytes(String url) async => _tinyPng;
-
-  @override
-  Future<void> close() async {}
-}
-
 void main() {
   late Directory tempDir;
   late Directory libraryDir;
@@ -205,6 +116,35 @@ void main() {
     library.dispose();
     await tempDir.delete(recursive: true);
   });
+
+  /// A Companion stand-in serving [bytes] as `04. Weird Fishes.flac`;
+  /// [hits] counts the transfers it served.
+  Future<(HttpServer, List<String>)> flacHost(Uint8List bytes) async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final hits = <String>[];
+    server.listen((req) async {
+      hits.add(req.uri.toString());
+      req.response.headers.contentType = ContentType('audio', 'flac');
+      req.response.headers.set(
+        'content-disposition',
+        "attachment; filename*=UTF-8''04.%20Weird%20Fishes.flac",
+      );
+      req.response.contentLength = bytes.length;
+      req.response.add(bytes);
+      await req.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+    return (server, hits);
+  }
+
+  Map<String, Object?> companionJob(HttpServer server, String id) => {
+    'source': 'companion',
+    'media_type': 'track',
+    'id': id,
+    'url':
+        'http://127.0.0.1:${server.port}/api/v1/tracks/stream?path=Weird%20Fishes.flac',
+    'ui_title': 'Weird Fishes',
+  };
 
   List<String> residualTempFiles(Directory dir) => dir
       .listSync(recursive: true)
@@ -465,47 +405,6 @@ void main() {
     );
   });
 
-  test(
-    'Deezer tags a real FLAC with its cover and protects an existing file',
-    () async {
-      final existing = File('${libraryDir.path}/04. Weird Fishes.flac')
-        ..writeAsStringSync('existing');
-      final provider = _FakeProviderClient(
-        _FakeDownloadable(
-          File('test/goldens/tags/untagged.flac').readAsBytesSync(),
-          ext: 'flac',
-        ),
-        source: 'deezer',
-      );
-      final host = AppDownloadHost(
-        dataDir: tempDir.path,
-        library: library,
-        haptics: Haptics(const HapticsConfig(enabled: false)),
-        onSnack: (_, {icon, color}) {},
-        clientFactory: (_, _) => provider,
-        downloadDirOverride: () async => libraryDir.path,
-        isAppPrivateOverride: (_) => false,
-      );
-      final queue = DownloadQueue(host, retryDelay: (_) => Duration.zero);
-      final job = queue.enqueue({
-        'source': 'deezer',
-        'media_type': 'track',
-        'id': '42',
-      }, qualityTier: 'cd');
-      await queue.worker;
-      expect(job.state, JobState.done, reason: job.detail);
-      expect(existing.readAsStringSync(), 'existing');
-      final path = '${libraryDir.path}/04. Weird Fishes (2).flac';
-      expect(TinyTag.get(path).artist, 'Radiohead');
-      expect(extractFlacPictureBytes(path), orderedEquals(_tinyPng));
-      expect(
-        (await repo.trackMetadataByPaths([path]))[path]?['title'],
-        'Weird Fishes',
-      );
-      expect(libraryDir.listSync(), hasLength(2));
-    },
-  );
-
   group('Failure, retries, cancellation and original-file retention', () {
     test(
       'catalogue failure restores an in-place original and rolls back a conversion',
@@ -587,7 +486,7 @@ void main() {
     );
 
     test(
-      'DownloadQueue retries transient conversion failure and replaces original only after success; persistent failure keeps original',
+      'DownloadQueue retries a transient conversion failure without receiving again; persistent failure keeps the original',
       () async {
         // Case A: conversion fails on attempt 1, succeeds on attempt 2.
         var encodeAttempts = 0;
@@ -626,14 +525,13 @@ void main() {
           mediaScan: (p) async => scanned.add(p),
         );
         final history = DownloadHistoryStore(tempDir.path);
-        final dl = _FakeDownloadable(_minimalFlac(), ext: 'flac');
+        final (server, hits) = await flacHost(_minimalFlac());
         final host = AppDownloadHost(
           dataDir: tempDir.path,
           library: library,
           haptics: Haptics(const HapticsConfig(enabled: false)),
           onSnack: (text, {icon, color}) {},
           history: history,
-          clientFactory: (_, _) => _FakeProviderClient(dl),
           downloadDirOverride: () async => libraryDir.path,
           isAppPrivateOverride: (_) => false,
           completion: pipeline,
@@ -641,23 +539,13 @@ void main() {
         );
         final queue = DownloadQueue(host, retryDelay: (_) => Duration.zero);
 
-        final job = queue.enqueue({
-          'source': 'qobuz',
-          'media_type': 'track',
-          'id': '42',
-          'url': 'https://www.qobuz.com/track/42',
-          'ui_title': 'Weird Fishes',
-          'ui_subtitle': 'Radiohead',
-        }, qualityTier: 'hires');
+        final job = queue.enqueue(companionJob(server, '42'));
         await queue.worker;
 
-        expect(job.state, JobState.failed);
-        expect(encodeAttempts, 1);
-        final manual = queue.retry(job.id)!;
-        await queue.worker;
-        expect(manual.state, JobState.done, reason: manual.detail);
+        // The queue's own retry re-runs the conversion on the kept input.
+        expect(job.state, JobState.done, reason: job.detail);
         expect(encodeAttempts, 2);
-        expect(dl.acquisitions, 1);
+        expect(hits, hasLength(1));
         final finalM4a = '${libraryDir.path}/04. Weird Fishes.m4a';
         final rawFlac = '${libraryDir.path}/04. Weird Fishes.flac';
         expect(File(finalM4a).existsSync(), isTrue);
@@ -666,7 +554,7 @@ void main() {
         final rows = await library.repository!.trackMetadataByPaths([finalM4a]);
         expect(rows[finalM4a]?['format'], 'M4A');
 
-        // Case B: persistent conversion failure with no automatic retry retains raw FLAC.
+        // Case B: a persistent conversion failure retains the raw FLAC.
         final alwaysFail = _m4aFakeBackend(
           encoder:
               ({
@@ -689,9 +577,6 @@ void main() {
           library: library,
           haptics: Haptics(const HapticsConfig(enabled: false)),
           onSnack: (text, {icon, color}) {},
-          clientFactory: (_, _) => _FakeProviderClient(
-            _FakeDownloadable(_minimalFlac(), ext: 'flac'),
-          ),
           downloadDirOverride: () async => '${libraryDir.path}/fail_case',
           isAppPrivateOverride: (_) => false,
           completion: DownloadCompletionPipeline(
@@ -704,17 +589,12 @@ void main() {
           failHost,
           retryDelay: (_) => Duration.zero,
         );
-        final failedJob = failQueue.enqueue({
-          'source': 'qobuz',
-          'media_type': 'track',
-          'id': '43',
-          'url': 'https://www.qobuz.com/track/43',
-          'ui_title': 'Weird Fishes',
-        }, qualityTier: 'hires');
+        final failedJob = failQueue.enqueue(companionJob(server, '43'));
         await failQueue.worker;
 
         expect(failedJob.state, JobState.failed);
-        expect(alwaysFail.calls, hasLength(1));
+        // Three tries in all, then it gives up and keeps the FLAC.
+        expect(alwaysFail.calls, hasLength(3));
         expect(failedJob.detail, contains('Codec unavailable'));
         expect(
           File(
@@ -746,14 +626,12 @@ void main() {
         );
         final cancelDir = Directory('${libraryDir.path}/cancel_case')
           ..createSync(recursive: true);
+        final (server, _) = await flacHost(_minimalFlac());
         final host = AppDownloadHost(
           dataDir: tempDir.path,
           library: library,
           haptics: Haptics(const HapticsConfig(enabled: false)),
           onSnack: (text, {icon, color}) {},
-          clientFactory: (_, _) => _FakeProviderClient(
-            _FakeDownloadable(_minimalFlac(), ext: 'flac'),
-          ),
           downloadDirOverride: () async => cancelDir.path,
           isAppPrivateOverride: (_) => false,
           completion: DownloadCompletionPipeline(
@@ -764,13 +642,7 @@ void main() {
         );
         final queue = DownloadQueue(host, retryDelay: (_) => Duration.zero);
 
-        final job = queue.enqueue({
-          'source': 'qobuz',
-          'media_type': 'track',
-          'id': '44',
-          'url': 'https://www.qobuz.com/track/44',
-          'ui_title': 'Weird Fishes',
-        }, qualityTier: 'hires');
+        final job = queue.enqueue(companionJob(server, '44'));
 
         await started.future;
         queue.cancelCurrent();

@@ -115,14 +115,14 @@ see the [private Companion fixture and simulator instructions](../mai_an_mac/too
 |---|---|
 | `lib/app_shell.dart`, `lib/main.dart` | Start-up, the three tabs (Jarvis, Search, Library) and the data folder. |
 | `lib/library/` | Library browsing, playlists (smart playlists, seed walks, M3U), and the acoustic network view. |
-| `lib/search/` | Search across the library, Qobuz, Deezer and Soulseek, plus new releases. |
-| `lib/sources/` | The Qobuz and Deezer clients, downloadable streams, Deezer stream decryption and the tagger. |
+| `lib/search/` | Search across the library and Soulseek, plus new releases. |
+| `lib/sources/` | Source settings, metadata objects and the tagger (Qobuz and Deezer were removed in 5.3). |
 | `lib/downloads/` | The download queue, quality picker, history and file names. |
 | `lib/player/` | Playback (`audio_handler`, `player_controller`), queue, auto-play, the EQ (`dsp.dart`) and Punch (`punch.dart`). |
 | `lib/analysis/` | On-phone audio analysis: FFT, mel and chroma features, tempo and key. |
 | `lib/stations/` | Acoustic geometry (PCA), the artist graph, genre taxonomy and stations. |
 | `lib/assistant/` | Jarvis: the LLM client (Gemini or a local Ollama / LM Studio server), its tools, the agent runner and voice. |
-| `lib/metadata/` | The metadata workbench: MusicBrainz, Qobuz and AI lookups, and audits. |
+| `lib/metadata/` | The metadata workbench: MusicBrainz and AI lookups, and audits. |
 | `lib/soulseek/` | The Soulseek UI, session, chat and shares. It talks to the engine APK through `maian_native`. |
 | `lib/sync/` | Mac Companion sync: discovery, the client, the USB cable, live link (now playing), app updates, state bundles and problem reports. |
 | `lib/scan/` | The library scanner and tag reader (a translation of tinytag). |

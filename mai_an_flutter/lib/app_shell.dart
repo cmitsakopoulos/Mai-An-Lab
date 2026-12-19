@@ -103,7 +103,7 @@ class AppShell extends StatefulWidget {
   /// The download queue: the dock above the mini player.
   final DownloadQueue? downloads;
 
-  /// Full Search tab controller (Qobuz/Deezer remote search, previews, multi-select).
+  /// Full Search tab controller (Soulseek and library search, multi-select).
   final SearchTabController? searchController;
   final ThemeData? searchTheme;
 

@@ -317,7 +317,7 @@ research_mode = "hybrid"
       expect((setRes['data'] as Map)['isSet'], isTrue);
       expect(config.config.assistant.geminiApiKey, 'new-brand-secret-999');
 
-      // Provider credentials are edited locally, not sent through settings RPC.
+      // Qobuz and Deezer logins were removed in 5.3: their keys are refused.
       final rev2 = (setRes['data'] as Map)['rev'] as int;
       final clearRes = await callRpc('settings.set', {
         'key': 'deezer.arl',
@@ -325,7 +325,10 @@ research_mode = "hybrid"
         'baseRev': rev2,
       });
       expect(clearRes['ok'], isFalse);
-      expect(config.config.sources.deezer.arl, 'deezer-secret-arl-cookie');
+      expect(
+        config.config.sources.soulseek.password,
+        'soulseek-secret-password',
+      );
 
       // Audit log recorded the keys, never the secret values.
       final auditWire = jsonEncode(rpc.audit.recent());

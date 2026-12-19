@@ -1002,40 +1002,17 @@ void main() {
         expect(reply.status, 400);
         expect(srv.downloadCredentials.key!.id, phoneKey.id);
         // The page shows the household's logins, never the secrets.
-        srv.downloadCredentials.save('deezer', const {'arl': 'fixture-arl'});
+        srv.downloadCredentials.save('soulseek', const {
+          'username': 'fixture-user',
+          'password': 'fixture-secret',
+          'listen_port': 50300,
+          'upload_slots_wifi': 3,
+          'upload_slots_cellular': 1,
+        });
         final status = srv.loginStatus()!;
-        expect((status['deezer'] as Map)['set'], isTrue);
-        expect(jsonEncode(status), isNot(contains('fixture-arl')));
-
-        // Found on this Mac, queued by this Mac: no phone needed.
-        final item = {
-          'source': 'deezer',
-          'kind': 'track',
-          'id': '1',
-          'title': 'T',
-        };
-        final queued = await srv.rpcCall(
-          'downloads.enqueue',
-          {
-            'items': [item],
-            'qualityTier': 'cd',
-          },
-          const Duration(seconds: 5),
-          CompanionServer.hereDevice,
-        );
-        expect(queued.data, containsPair('queued', 1), reason: queued.error);
-        final mixed = await srv.rpcCall(
-          'downloads.enqueue',
-          {
-            'items': [
-              item,
-              {...item, 'source': 'soulseek'},
-            ],
-          },
-          const Duration(seconds: 5),
-          CompanionServer.hereDevice,
-        );
-        expect(mixed.code, 'bad_args');
+        expect((status['soulseek'] as Map)['set'], isTrue);
+        expect(status.containsKey('deezer'), isFalse, reason: 'removed in 5.3');
+        expect(jsonEncode(status), isNot(contains('fixture-secret')));
       },
     );
   });
@@ -1607,50 +1584,53 @@ void main() {
       expect((await fri('')).json['running'], isFalse);
     });
 
-    test('P1 persistent invites: create, list, regenerate, revoke, and diagnostics', () async {
-      await srv.friends.tick();
-      if (!dylib.existsSync()) return; // no link library built
-      var r = await fri('name', {'name': 'The Mitsas'});
-      expect(r.status, 200, reason: r.text);
+    test(
+      'P1 persistent invites: create, list, regenerate, revoke, and diagnostics',
+      () async {
+        await srv.friends.tick();
+        if (!dylib.existsSync()) return; // no link library built
+        var r = await fri('name', {'name': 'The Mitsas'});
+        expect(r.status, 200, reason: r.text);
 
-      // Create a labelled 7-day invite via /api/friends/invite.
-      r = await fri('invite', {'ttl_days': 7, 'label': 'For Chris'});
-      expect(r.status, 200, reason: r.text);
-      expect(r.json['link'], isA<String>());
-      expect(r.json['svg'], isA<String>());
-      final inv = r.json['invite'] as Map;
-      final id1 = inv['id'] as String;
-      expect(inv['label'], 'For Chris');
-      expect(inv['never_expires'], isFalse);
-      expect(r.json['running'], isTrue);
-      expect(r.json['endpoint'], isA<Map>());
+        // Create a labelled 7-day invite via /api/friends/invite.
+        r = await fri('invite', {'ttl_days': 7, 'label': 'For Chris'});
+        expect(r.status, 200, reason: r.text);
+        expect(r.json['link'], isA<String>());
+        expect(r.json['svg'], isA<String>());
+        final inv = r.json['invite'] as Map;
+        final id1 = inv['id'] as String;
+        expect(inv['label'], 'For Chris');
+        expect(inv['never_expires'], isFalse);
+        expect(r.json['running'], isTrue);
+        expect(r.json['endpoint'], isA<Map>());
 
-      // /api/friends/invite/list shows the active invite with reconstructed link.
-      r = await fri('invite/list', {});
-      expect(r.status, 200, reason: r.text);
-      final list = r.json['invites'] as List;
-      expect(list.where((e) => (e as Map)['active'] == true), hasLength(1));
-      expect((list.first as Map)['link'], isA<String>());
+        // /api/friends/invite/list shows the active invite with reconstructed link.
+        r = await fri('invite/list', {});
+        expect(r.status, 200, reason: r.text);
+        final list = r.json['invites'] as List;
+        expect(list.where((e) => (e as Map)['active'] == true), hasLength(1));
+        expect((list.first as Map)['link'], isA<String>());
 
-      // Regenerate revokes id1 and creates id2 preserving label.
-      r = await fri('invite/regenerate', {'id': id1});
-      expect(r.status, 200, reason: r.text);
-      final id2 = (r.json['invite'] as Map)['id'] as String;
-      expect(id2, isNot(id1));
-      expect((r.json['invite'] as Map)['label'], 'For Chris');
+        // Regenerate revokes id1 and creates id2 preserving label.
+        r = await fri('invite/regenerate', {'id': id1});
+        expect(r.status, 200, reason: r.text);
+        final id2 = (r.json['invite'] as Map)['id'] as String;
+        expect(id2, isNot(id1));
+        expect((r.json['invite'] as Map)['label'], 'For Chris');
 
-      // Revoking id2 closes the invite gate and stops the idle endpoint.
-      r = await fri('invite/revoke', {'id': id2});
-      expect(r.status, 200, reason: r.text);
-      expect((await fri('')).json['running'], isFalse);
+        // Revoking id2 closes the invite gate and stops the idle endpoint.
+        r = await fri('invite/revoke', {'id': id2});
+        expect(r.status, 200, reason: r.text);
+        expect((await fri('')).json['running'], isFalse);
 
-      // P2 retry & cancel endpoints respond cleanly even with no pending requests.
-      r = await fri('retry', {});
-      expect(r.status, 200, reason: r.text);
-      r = await fri('cancel', {'identity': 'a' * 64});
-      expect(r.status, 200, reason: r.text);
-      await srv.friends.syncArrived();
-    });
+        // P2 retry & cancel endpoints respond cleanly even with no pending requests.
+        r = await fri('retry', {});
+        expect(r.status, 200, reason: r.text);
+        r = await fri('cancel', {'identity': 'a' * 64});
+        expect(r.status, 200, reason: r.text);
+        await srv.friends.syncArrived();
+      },
+    );
 
     test('unpairing a device takes it off the friend roster', () async {
       await srv.friends.tick();
