@@ -167,6 +167,10 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   only on Friends, and Messages fills the window from the top bar to the
   player, with ‹ Hub beside Chats.
 
+- **Jarvis is a chat in Messages** on the Companion, left out of Tools
+  (old links, ⌘5 and g j open it there), with a bot icon on both apps
+  instead of the J and the phone's pin.
+
 - **Together is now the Hub** (Android and Companion). Friends, Party and
   Devices & Sync (was Companion & Sync) are pages of the Hub and left
   Settings; Settings search still finds them and opens them in the Hub, and

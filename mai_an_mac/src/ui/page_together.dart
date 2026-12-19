@@ -1,7 +1,8 @@
 /// The Hub (`/js/pages/together.js`, PLAN_5.3 T6; was Together): the
 /// household network with its inspector (devices.js renderNetwork; the
 /// Network page until 5.3), friends' chats, who is playing now and
-/// listening along, requests, Jarvis pinned, and the ways into Friends,
+/// listening along, requests, Jarvis (first of the chats, with its own
+/// pane: 5.3 fixes H4), and the ways into Friends,
 /// Messages and Party. The phone's Hub tab shows the same.
 ///
 /// Safe side (5.3): plain text and song cards only. Links open only when
@@ -10,6 +11,7 @@
 const uiPageTogetherJs = r'''
 import {$, el, fill, badge, btn, post, get, notify, agoMs, hhmm, clock, go, icon, copyText} from '/js/core.js';
 import {openSheet} from '/js/components.js';
+import {renderAssistant, leaveAssistant} from '/js/pages/assistant.js';
 import {app} from '/js/state.js';
 import {openInbox, openShared, openTaste, openPresets, renderFriends, openAddFriend} from '/js/friends.js';
 import {renderParty} from '/js/party.js';
@@ -40,11 +42,13 @@ export function renderTogether(s) {
     if ($('pageTitle')) $('pageTitle').textContent = VIEW_TITLE[view];
   }
   drawTiles(s, view);
+  if (view !== 'chats') showJarvis(s, false);
   if (view === 'friends') return renderFriends(s);
   if (view === 'party') return renderParty(s);
   if (view === 'home') renderNetwork(s);
-  const want = view === 'chats' && sub !== 'messages' ? sub : '';
+  const want = view === 'chats' && sub !== 'messages' && sub !== 'chats' ? sub : '';
   const r = (s.friends || {}).rev;
+  showJarvis(s, want === 'jarvis');
   if (want !== open) { open = want; thread = []; resetPane(); load(r); return; }
   if (r !== rev) load(r);
   else if (!info) draw();
@@ -177,9 +181,21 @@ function playing() {
   return rows.length ? el('div', {}, head('Playing now'), ...rows) : null;
 }
 
+/// Jarvis lives in Messages as a chat of its own (5.3 fixes H4): its pane
+/// (#tgJarvis, page_assistant.dart) takes the place of the thread, and its
+/// phone subscription stops once another chat or page is opened.
+let jarvisOn = false;
+function showJarvis(s, on) {
+  if ($('tgJarvis')) { $('tgJarvis').hidden = !on; $('tgPane').hidden = on; }
+  if ($('jarvisAv') && !$('jarvisAv').firstChild) $('jarvisAv').append(icon('bot'));
+  if (on) renderAssistant(s);
+  else if (jarvisOn) leaveAssistant();
+  jarvisOn = on;
+}
+
 function jarvisRow() {
-  return el('a', {class: 'tg-chat', href: '#tools/jarvis'},
-    el('span', {class: 'tg-av jarvis'}, 'J'),
+  return el('a', {class: 'tg-chat' + (open === 'jarvis' ? ' on' : ''), href: '#hub/jarvis'},
+    el('span', {class: 'tg-av jarvis'}, icon('bot')),
     el('div', {class: 'grow'}, el('div', {}, 'Jarvis'), el('div', {class: 'tiny mute ell'}, 'Ask to play, queue, search or look into your library')));
 }
 
@@ -290,6 +306,7 @@ function resetPane() {
 }
 
 function drawPane() {
+  if (open === 'jarvis') { pane = null; return; }
   const f = open && friendOf(open);
   if (!f) {
     pane = null;

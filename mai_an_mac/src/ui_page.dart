@@ -240,7 +240,30 @@ const uiHtml = r'''<!doctype html>
       </div>
       <div class="card hub-side" id="hubSide"></div>
     </div>
-    <div class="tg" id="hubChats" hidden><div class="tg-col"><div class="tg-headrow"><button class="tg-back" id="tgBack" type="button" title="Back to the Hub"><span class="tg-back-ch" aria-hidden="true">‹</span>Hub</button><div class="tg-head">Chats</div></div><div class="tg-side" id="tgSide"></div></div><div class="tg-pane" id="tgPane"></div></div>
+    <div class="tg" id="hubChats" hidden><div class="tg-col"><div class="tg-headrow"><button class="tg-back" id="tgBack" type="button" title="Back to the Hub"><span class="tg-back-ch" aria-hidden="true">‹</span>Hub</button><div class="tg-head">Chats</div></div><div class="tg-side" id="tgSide"></div></div><div class="tg-pane" id="tgPane"></div>
+    <div class="tg-pane tg-jarvis" id="tgJarvis" hidden>
+      <div class="tg-top">
+        <span class="tg-av jarvis" id="jarvisAv"></span>
+        <div class="grow"><div class="tg-name">Jarvis</div><div class="tiny mute ell">Your phone's music assistant: plays, queues, searches and looks into your library.</div></div>
+        <span class="pill" id="jarvisBadge">Connecting…</span>
+        <button class="pill" id="jarvisTts" title="Toggle voice replies on the phone">Phone voice</button>
+        <button class="ghost" id="jarvisClear" title="Clear conversation history">Clear</button>
+        <button class="ghost" id="jarvisCfgBtn" title="Configure AI provider in Phone Settings">AI settings</button>
+      </div>
+      <div id="jarvisOffline" hidden></div>
+      <div id="jarvisMain" class="jarvis-shell">
+        <div id="jarvisThread" class="jarvis-thread" aria-live="polite"></div>
+        <form id="jarvisForm" class="jarvis-composer">
+          <textarea id="jarvisInput" rows="1" placeholder="Ask Jarvis to play, queue, search, or inspect your library…"></textarea>
+          <div class="jarvis-comp-foot">
+            <label class="row small mute" style="gap:6px;cursor:pointer"><input type="checkbox" id="jarvisSpeakChk">Speak reply on phone</label>
+            <span class="grow"></span>
+            <span class="tiny mute">Enter to send · Shift+Enter for newline</span>
+            <button type="submit" class="primary" id="jarvisSend">Send</button>
+          </div>
+        </form>
+      </div>
+    </div></div>
     <div class="hub-view" id="hubFriends" hidden>
       <div class="card">
         <div class="head"><div><h2>Friends</h2><div class="sub">Other households you share song names and playlists with. Music never leaves your household.</div></div><div class="right" id="friRight"></div></div><div id="friBody"></div>
@@ -253,11 +276,11 @@ const uiHtml = r'''<!doctype html>
     </div>
   </section>
 
-  <!-- ── Tools: Metadata Studio, To review, Jarvis, and (5.3, from the Network page) Transfers, Updates, Diagnostics ── -->
+  <!-- ── Tools: Metadata Studio, To review, and (5.3, from the Network page) Transfers, Updates, Diagnostics ── -->
   <section class="page" data-page="tools" hidden>
     <div class="page-bar">
-      <p class="page-sub ell" id="toolsSub">Metadata workbench, review queue, Jarvis, transfers, updates and diagnostics.</p>
-      <div class="right"><div class="seg" id="toolsTabs"><button data-tv="metadata" class="on">Metadata</button><button data-tv="review">To review<span class="count" id="tabReview"></span></button><button data-tv="jarvis">Jarvis</button><button data-tv="transfers">Transfers<span class="count" id="tabTx"></span></button><button data-tv="updates">Updates<span class="count" id="tabUpd"></span></button><button data-tv="diagnostics">Diagnostics<span class="count" id="tabDiag"></span></button></div></div>
+      <p class="page-sub ell" id="toolsSub">Metadata workbench, review queue, transfers, updates and diagnostics.</p>
+      <div class="right"><div class="seg" id="toolsTabs"><button data-tv="metadata" class="on">Metadata</button><button data-tv="review">To review<span class="count" id="tabReview"></span></button><button data-tv="transfers">Transfers<span class="count" id="tabTx"></span></button><button data-tv="updates">Updates<span class="count" id="tabUpd"></span></button><button data-tv="diagnostics">Diagnostics<span class="count" id="tabDiag"></span></button></div></div>
     </div>
     <div id="libMeta">
       <div class="lib-bar toolbar">
@@ -270,31 +293,6 @@ const uiHtml = r'''<!doctype html>
     </div>
     <div id="libReview" hidden>
       <div class="card"><div class="head"><div><h2>To review</h2><div class="sub">Matches a scan wasn't sure of, and tags a file says differently from the library. Nothing changes until you choose.</div></div><div class="right" id="inboxRight"></div></div><div id="inboxList"></div></div>
-    </div>
-    <div id="toolsJarvis" hidden>
-      <div class="lib-bar toolbar">
-        <span class="small mute ell">Your phone's music assistant — playback, library queries, research, and curation streamed live.</span>
-        <span class="grow"></span>
-        <div class="row" style="gap:8px;flex-wrap:wrap">
-          <span class="pill" id="jarvisBadge">Connecting…</span>
-          <button class="pill" id="jarvisTts" title="Toggle voice replies on the phone">Phone voice</button>
-          <button class="ghost" id="jarvisClear" title="Clear conversation history">Clear</button>
-          <button class="ghost" id="jarvisCfgBtn" title="Configure AI provider in Phone Settings">AI settings</button>
-        </div>
-      </div>
-      <div id="jarvisOffline" hidden></div>
-      <div id="jarvisMain" class="jarvis-shell card">
-        <div id="jarvisThread" class="jarvis-thread" aria-live="polite"></div>
-        <form id="jarvisForm" class="jarvis-composer">
-          <textarea id="jarvisInput" rows="1" placeholder="Ask Jarvis to play, queue, search, or inspect your library…"></textarea>
-          <div class="jarvis-comp-foot">
-            <label class="row small mute" style="gap:6px;cursor:pointer"><input type="checkbox" id="jarvisSpeakChk">Speak reply on phone</label>
-            <span class="grow"></span>
-            <span class="tiny mute">Enter to send · Shift+Enter for newline</span>
-            <button type="submit" class="primary" id="jarvisSend">Send</button>
-          </div>
-        </form>
-      </div>
     </div>
     <div class="dev-panel" data-tab="updates" role="tabpanel" hidden>
     <div class="sec" id="sec-updates">

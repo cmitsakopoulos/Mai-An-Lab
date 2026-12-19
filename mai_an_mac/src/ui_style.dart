@@ -410,7 +410,6 @@ body.dragging:not([data-page=transfers]) .veil{display:grid}
 
 /* ── now playing on the phone (v3) ── */
 body.has-mini .content{padding-bottom:140px}
-body.has-mini .jarvis-shell{height:calc(100vh - 286px)}
 .mini{position:fixed;left:24px;right:24px;bottom:16px;max-width:none;margin:0 auto;z-index:25;display:grid;
   grid-template-columns:minmax(180px,1fr) minmax(300px,1.5fr) minmax(max-content,1fr);align-items:center;gap:20px;
   padding:10px 16px 10px 10px;border-radius:18px;border:1px solid var(--line2);
@@ -1527,6 +1526,13 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
 .tg-chat.on{background:var(--card2);outline:1px solid var(--line)}
 .tg-av{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--card3);font-weight:600}
 .tg-av.jarvis{background:var(--accent);color:#000}
+.tg-av.jarvis svg{width:18px;height:18px}
+.jarvis-orb svg{width:26px;height:26px}
+/* Jarvis as a chat (5.3 fixes H4): its pane fills the thread's place */
+.tg-jarvis{padding:0;overflow:hidden}
+.tg-jarvis>.tg-top{padding:14px 14px 10px}
+.tg-jarvis>#jarvisOffline{padding:14px}
+.tg-jarvis .jarvis-shell{flex:1;height:auto;min-height:0;border:0;border-radius:0}
 .tg-pane{border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;min-height:60vh;max-height:calc(100vh - 190px)}
 html:has(body.hub-chats[data-page="hub"]),body.hub-chats[data-page="hub"]{overflow:hidden}
 body.hub-chats[data-page="hub"] .content{padding-top:10px}

@@ -18,7 +18,7 @@ import {renderMetadata, openTrackTagEditor, initMetadata} from '/js/pages/metada
 import {renderLibraryFiles} from '/js/library_files.js';
 import {initListening} from '/js/pages/listening.js';
 import {addToPlaylist, newPlaylistPop, smartPop, op, initPlaylists} from '/js/pages/playlists.js';
-import {renderAssistant, leaveAssistant, initAssistant} from '/js/pages/assistant.js';
+import {leaveAssistant, initAssistant} from '/js/pages/assistant.js';
 import {renderSearch, leaveSearch, searchOnline, searchSource, initSearch} from '/js/pages/search.js';
 import {renderDownloads} from '/js/pages/downloads.js';
 import {renderAudio, leaveAudio, initAudio} from '/js/pages/audio.js';
@@ -36,8 +36,9 @@ const PAGE_TITLES = {
   audio: 'Audio & DSP', settings: 'Settings',
 };
 
-// Sidebar order: Playlists lives in Library; Metadata, Review, Jarvis, Transfers,
-// Updates & Diagnostics live in Tools; the household network on the Hub (5.3).
+// Sidebar order: Playlists lives in Library; Metadata, Review, Transfers,
+// Updates & Diagnostics live in Tools; the household network, Messages and
+// Jarvis (one of the chats, 5.3 fixes H4) on the Hub.
 const PAGES = {
   home: s => { renderHome(s); renderSearch(s); },
   library: renderLibrary,
@@ -52,20 +53,18 @@ let toolsView = 'metadata', toolsSub = '';
 function renderTools(s) {
   if (app.sub && app.sub !== toolsSub) {
     toolsSub = app.sub;
-    if (['metadata', 'review', 'jarvis'].includes(toolsSub) || SYS_TAB[toolsSub]) toolsView = toolsSub;
+    // Jarvis moved to Messages (5.3 fixes H4): old links still land there.
+    if (toolsSub === 'jarvis') { go('hub/jarvis'); return; }
+    if (['metadata', 'review'].includes(toolsSub) || SYS_TAB[toolsSub]) toolsView = toolsSub;
   }
   // `reports`, `received`… show their tab; the tabs light up by the tab.
   const tab = SYS_TAB[toolsView] || toolsView;
-  const prevView = document.body.dataset.toolsView || 'metadata';
-  if (prevView === 'jarvis' && toolsView !== 'jarvis') leaveAssistant();
   document.body.dataset.toolsView = toolsView;
   const tabs = $('toolsTabs');
   if (tabs) for (const b of tabs.children) b.classList.toggle('on', b.dataset.tv === tab);
   const sub = $('toolsSub');
   if (sub) {
-    sub.textContent = tab === 'jarvis'
-      ? 'Ask Jarvis to play, queue, search, research, or inspect your library.'
-      : tab === 'transfers'
+    sub.textContent = tab === 'transfers'
         ? 'Music between this computer and the phone. Drop tracks anywhere on this page to send them.'
       : tab === 'updates'
         ? 'New builds of the phone app and the Soulseek engine, offered to the phone. It asks before installing.'
@@ -77,12 +76,10 @@ function renderTools(s) {
   }
   $('libMeta').hidden = toolsView !== 'metadata';
   $('libReview').hidden = toolsView !== 'review';
-  $('toolsJarvis').hidden = toolsView !== 'jarvis';
   renderSystem(s, toolsView);
   if (SYS_TAB[toolsView]) return;
   renderLibraryFiles(s, {phone: toolsView === 'review'});
   if (toolsView === 'metadata') renderMetadata(s);
-  else if (toolsView === 'jarvis') renderAssistant(s);
 }
 function initTools() {
   const tabs = $('toolsTabs');
@@ -99,11 +96,11 @@ function initTools() {
 
 // Number keys and g-chords.
 const PAGE_KEYS = {
-  1: 'home', 2: 'library', 3: 'tools', 4: 'downloads', 5: 'tools/jarvis',
+  1: 'home', 2: 'library', 3: 'tools', 4: 'downloads', 5: 'hub/jarvis',
   6: 'audio', 7: 'tools/metadata', 8: 'home/listening', 9: 'hub', 0: 'tools/transfers', ',': 'settings',
 };
 const G_CHORDS = {
-  h: 'home', l: 'library', s: 'home', d: 'downloads', p: 'library/playlists', j: 'tools/jarvis',
+  h: 'home', l: 'library', s: 'home', d: 'downloads', p: 'library/playlists', j: 'hub/jarvis',
   a: 'audio', m: 'tools/metadata', r: 'tools/review', y: 'home/listening', n: 'hub', b: 'hub', f: 'hub/friends', c: 'hub/messages', u: 'tools/updates', t: 'tools/transfers', e: 'tools/diagnostics', ',': 'settings',
 };
 
@@ -114,7 +111,7 @@ const ALIAS = {
   playlists: 'library/playlists',
   metadata: 'tools/metadata', tags: 'tools/metadata',
   review: 'tools/review', inbox: 'tools/review',
-  jarvis: 'tools/jarvis', assistant: 'tools/jarvis', ai: 'tools/jarvis',
+  jarvis: 'hub/jarvis', assistant: 'hub/jarvis', ai: 'hub/jarvis',
   listening: 'home/listening', stats: 'home/listening',
   overview: 'home', search: 'home', sound: 'audio', dsp: 'audio', eq: 'audio', soulseek: 'home',
   phone: 'hub/health', health: 'hub/health', care: 'hub/care', offload: 'hub/offload',
@@ -364,7 +361,7 @@ function showPage(p, sub = '') {
   const prev = document.body.dataset.page;
   if (prev === 'audio' && p !== 'audio') leaveAudio();
   if (prev === 'home' && p !== 'home') { leaveSearch(); closeOmni(); }
-  if (prev === 'tools' && p !== 'tools') leaveAssistant();
+  if (prev === 'hub' && p !== 'hub') leaveAssistant();
   for (const sec of document.querySelectorAll('section.page')) sec.hidden = sec.dataset.page !== p;
   for (const a of document.querySelectorAll('nav.menu a[data-page]')) a.classList.toggle('on', a.dataset.page === p);
   document.body.dataset.page = p;

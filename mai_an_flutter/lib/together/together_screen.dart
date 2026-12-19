@@ -454,11 +454,11 @@ class TogetherScreenState extends State<TogetherScreen> {
           color: accent.withValues(alpha: 0.18),
           border: Border.all(color: Tokens.tintEdge(accent)),
         ),
-        child: Icon(Icons.auto_awesome_rounded, color: accent, size: 24),
+        // A bot, not a pin: Jarvis is the assistant, not a person (5.3 fixes H4).
+        child: Icon(Icons.smart_toy_rounded, color: accent, size: 24),
       ),
       title: 'Jarvis',
       subtitle: 'Your library assistant',
-      trailing: Icon(Icons.push_pin_rounded, size: 14, color: Tokens.dim),
       onTap: _openJarvis,
     );
   }

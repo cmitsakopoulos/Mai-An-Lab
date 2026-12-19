@@ -1,9 +1,10 @@
-/// Jarvis AI assistant page (`/js/pages/assistant.js`, Phase B9).
+/// Jarvis AI assistant (`/js/pages/assistant.js`, Phase B9); since 5.3
+/// fixes H4 a chat in the Hub's Messages (#tgJarvis), no longer in Tools.
 /// Streams replies, live tool-call steps, and conversation history from the
 /// phone's `AssistantController` over RPC without ever exposing API keys.
 const uiPageAssistantJs = r'''
 import {app} from '/js/state.js';
-import {$, el, fill, go, notify, phoneAway} from '/js/core.js';
+import {$, el, fill, go, notify, phoneAway, icon} from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 
 const JARVIS = {
@@ -258,7 +259,7 @@ function drawAssistant(forceScroll = false) {
   const nodes = [];
   if (msgs.length === 0 && !thinking) {
     nodes.push(el('div', {class: 'jarvis-empty'},
-      el('div', {class: 'jarvis-orb'}, '✦'),
+      el('div', {class: 'jarvis-orb'}, icon('bot')),
       el('h3', null, 'Jarvis'),
       el('p', {class: 'mute small'}, st && st.configured
         ? 'Ask naturally — Jarvis controls playback, queues, stations, metadata, and search on your phone.'
