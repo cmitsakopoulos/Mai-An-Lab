@@ -61,13 +61,15 @@ Future<T?> showAnchoredMenu<T>(
   return Navigator.of(context).push(
     _AnchoredMenuRoute<T>(
       anchor: anchor,
-      theme: Theme.of(context),
+      themes: InheritedTheme.capture(
+        from: context,
+        to: Navigator.of(context).context,
+      ),
       items: items,
       selected: selected,
       onToggle: onToggle,
       alignRight: alignRight,
       width: width,
-      accent: Theme.of(context).colorScheme.primary,
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     ),
   );
@@ -76,10 +78,9 @@ Future<T?> showAnchoredMenu<T>(
 class _AnchoredMenuRoute<T> extends PopupRoute<T> {
   _AnchoredMenuRoute({
     required this.anchor,
-    required this.theme,
+    required this.themes,
     required this.items,
     required this.selected,
-    required this.accent,
     required this.barrierLabel,
     this.onToggle,
     this.alignRight,
@@ -87,10 +88,9 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
   });
 
   final Rect anchor;
-  final ThemeData theme;
+  final CapturedThemes themes;
   final List<AnchoredMenuItem<T>> items;
   final T? selected;
-  final Color accent;
   final void Function(T value, bool on)? onToggle;
   final bool? alignRight;
   final double width;
@@ -200,7 +200,6 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
                                         ? _on[i]!
                                         : item.checked ??
                                               item.value == selected,
-                                    accent: accent,
                                     onTap: onToggle == null
                                         ? () => Navigator.of(
                                             context,
@@ -225,7 +224,7 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
       ],
     );
     // This popup is inserted above the tab's local theme by the Navigator.
-    return Theme(data: theme, child: menu);
+    return themes.wrap(menu);
   }
 }
 
@@ -252,17 +251,16 @@ class _MenuRow<T> extends StatelessWidget {
   const _MenuRow({
     required this.item,
     required this.selected,
-    required this.accent,
     required this.onTap,
   });
 
   final AnchoredMenuItem<T> item;
   final bool selected;
-  final Color accent;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
     final row = InkWell(
       borderRadius: BorderRadius.circular(Tokens.radiusControl),
       onTap: onTap,

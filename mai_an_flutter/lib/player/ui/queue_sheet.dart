@@ -28,7 +28,6 @@ class QueueSheet extends StatefulWidget {
         context: context,
         isScrollControlled: true,
         useSafeArea: true,
-        backgroundColor: Tokens.surface,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(
             top: Radius.circular(Tokens.radiusSheet),
@@ -85,7 +84,7 @@ class _QueueSheetState extends State<QueueSheet> {
                   width: 36,
                   height: 5,
                   decoration: BoxDecoration(
-                    color: Tokens.surfaceElevated,
+                    color: context.tones.surfaceElevated,
                     borderRadius: BorderRadius.circular(3),
                   ),
                 ),
@@ -102,8 +101,8 @@ class _QueueSheetState extends State<QueueSheet> {
                             _mode == _QueueViewMode.list
                                 ? 'Playing Next'
                                 : 'Queue Roadmap',
-                            style: const TextStyle(
-                              color: Tokens.text,
+                            style: TextStyle(
+                              color: context.tones.text,
                               fontSize: 17,
                               fontWeight: FontWeight.w600,
                             ),
@@ -113,8 +112,8 @@ class _QueueSheetState extends State<QueueSheet> {
                             q.isEmpty
                                 ? 'Nothing queued'
                                 : '$remaining track${remaining == 1 ? '' : 's'} remaining',
-                            style: const TextStyle(
-                              color: Tokens.dim,
+                            style: TextStyle(
+                              color: context.tones.dim,
                               fontSize: 12,
                               fontFeatures: [FontFeature.tabularFigures()],
                             ),
@@ -126,7 +125,7 @@ class _QueueSheetState extends State<QueueSheet> {
                         when pl.canSaveQueue)
                       IconButton(
                         icon: const Icon(Icons.playlist_add_rounded),
-                        color: Tokens.dim,
+                        color: context.tones.dim,
                         iconSize: 20,
                         tooltip: 'Save as playlist',
                         onPressed: () =>
@@ -148,7 +147,7 @@ class _QueueSheetState extends State<QueueSheet> {
                     ),
                     IconButton(
                       icon: const Icon(Icons.close_rounded),
-                      color: Tokens.dim,
+                      color: context.tones.dim,
                       iconSize: 18,
                       onPressed: () => Navigator.of(context).pop(),
                     ),
@@ -177,7 +176,7 @@ class _QueueSheetState extends State<QueueSheet> {
                   ],
                 ),
               ),
-              const Divider(color: Tokens.borderSubtle, height: 1),
+              Divider(color: context.tones.borderSubtle, height: 1),
               if (_mode == _QueueViewMode.roadmap)
                 Expanded(child: QueueRoadmap(player: player))
               else ...[
@@ -193,7 +192,7 @@ class _QueueSheetState extends State<QueueSheet> {
                     ),
                     decoration: BoxDecoration(
                       color: accent.withValues(alpha: 0.1),
-                      border: Border.all(color: Tokens.tintEdge(accent)),
+                      border: Border.all(color: context.tones.tintEdge(accent)),
                       borderRadius: BorderRadius.circular(Tokens.radiusCard),
                     ),
                     child: Row(
@@ -215,20 +214,20 @@ class _QueueSheetState extends State<QueueSheet> {
                   ),
                 Expanded(
                   child: rows.isEmpty
-                      ? const Center(
+                      ? Center(
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
                                 Icons.queue_music_rounded,
-                                color: Tokens.dim,
+                                color: context.tones.dim,
                                 size: 48,
                               ),
                               SizedBox(height: 8),
                               Text(
                                 'Queue is empty',
                                 style: TextStyle(
-                                  color: Tokens.dim,
+                                  color: context.tones.dim,
                                   fontSize: 14,
                                 ),
                               ),
@@ -360,9 +359,11 @@ class _QueueRow extends StatelessWidget {
                 ? accent.withValues(alpha: 0.12)
                 : sameArtist
                 ? sameArtistAccent.withValues(alpha: 0.06)
-                : Tokens.surface2,
+                : context.tones.surface2,
             border: Border.all(
-              color: active ? Tokens.tintEdge(accent) : Tokens.edge,
+              color: active
+                  ? context.tones.tintEdge(accent)
+                  : context.tones.edge,
             ),
             borderRadius: BorderRadius.circular(Tokens.radiusCard),
           ),
@@ -375,8 +376,8 @@ class _QueueRow extends StatelessWidget {
                       ? Icon(Icons.play_arrow_rounded, color: accent, size: 16)
                       : Text(
                           '$position',
-                          style: const TextStyle(
-                            color: Tokens.dim,
+                          style: TextStyle(
+                            color: context.tones.dim,
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
                           ),
@@ -399,7 +400,7 @@ class _QueueRow extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: active ? accent : Tokens.text,
+                          color: active ? accent : context.tones.text,
                           fontSize: 13,
                           fontWeight: active
                               ? FontWeight.w600
@@ -416,7 +417,7 @@ class _QueueRow extends StatelessWidget {
                               ? accent
                               : sameArtist
                               ? sameArtistAccent
-                              : Tokens.dim,
+                              : context.tones.dim,
                           fontSize: 11,
                         ),
                       ),
@@ -427,11 +428,11 @@ class _QueueRow extends StatelessWidget {
               if (!active && !player.shuffle)
                 ReorderableDragStartListener(
                   index: dragIndex,
-                  child: const Padding(
+                  child: Padding(
                     padding: EdgeInsets.all(8),
                     child: Icon(
                       Icons.reorder_rounded,
-                      color: Tokens.dim,
+                      color: context.tones.dim,
                       size: 18,
                     ),
                   ),
@@ -489,7 +490,7 @@ class _AutoPlayHeader extends StatelessWidget {
               detail,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Tokens.dim, fontSize: 12),
+              style: TextStyle(color: context.tones.dim, fontSize: 12),
             ),
           ),
         ],

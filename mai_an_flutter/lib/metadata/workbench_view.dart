@@ -147,7 +147,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         color: _accent(context),
         counters: [
           ('matched', c.sOk, context.success),
-          ('no tags found', c.sBlank, Tokens.dim),
+          ('no tags found', c.sBlank, context.tones.dim),
           ('failed', c.sErr, context.danger),
         ],
       );
@@ -163,7 +163,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         color: context.decor(kAiColor),
         counters: [
           ('suggested', c.rFound, context.decor(kAiColor)),
-          ('not found', c.rUnknown, Tokens.dim),
+          ('not found', c.rUnknown, context.tones.dim),
         ],
       );
     } else {
@@ -178,7 +178,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       if (artists == 0) {
         headline = 'No artists yet';
         sub = 'Index your library to begin.';
-        tone = Tokens.dim;
+        tone = context.tones.dim;
       } else if (blocking == 0) {
         headline = 'Every artist is placeable.';
         sub = 'All ${_thousands(artists)} have a genre or a country.';
@@ -239,8 +239,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                       headline,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Tokens.text,
+                      style: TextStyle(
+                        color: context.tones.text,
                         fontSize: 14.5,
                         fontWeight: FontWeight.w700,
                       ),
@@ -250,7 +250,10 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                       sub,
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Tokens.dim, fontSize: 11.5),
+                      style: TextStyle(
+                        color: context.tones.dim,
+                        fontSize: 11.5,
+                      ),
                     ),
                   ],
                 ),
@@ -266,10 +269,10 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           ),
           if (targets.isNotEmpty && !c.aiReady) ...[
             const SizedBox(height: 10),
-            const Text(
+            Text(
               'Tip: add a Gemini API key in Settings → AI Assistant and the '
               'app can research these artists on the web for you.',
-              style: TextStyle(color: Tokens.dim, fontSize: 10.5),
+              style: TextStyle(color: context.tones.dim, fontSize: 10.5),
             ),
           ],
         ],
@@ -278,9 +281,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Tokens.surface,
+        color: context.tones.surface,
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
-        border: Border.all(color: Tokens.edge),
+        border: Border.all(color: context.tones.edge),
       ),
       child: body,
     );
@@ -299,8 +302,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            color: Tokens.text,
+          style: TextStyle(
+            color: context.tones.text,
             fontSize: 12.5,
             fontWeight: FontWeight.w600,
           ),
@@ -312,7 +315,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             value: value,
             minHeight: 5,
             color: color,
-            backgroundColor: Tokens.surface2,
+            backgroundColor: context.tones.surface2,
           ),
         ),
         const SizedBox(height: 9),
@@ -339,8 +342,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                         const SizedBox(width: 4),
                         Text(
                           label,
-                          style: const TextStyle(
-                            color: Tokens.dim,
+                          style: TextStyle(
+                            color: context.tones.dim,
                             fontSize: 10.5,
                           ),
                         ),
@@ -364,7 +367,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       opacity: disabled ? 0.5 : 1,
       child: Container(
         decoration: BoxDecoration(
-          border: Border.all(color: Tokens.border),
+          border: Border.all(color: context.tones.border),
           borderRadius: BorderRadius.circular(Tokens.radiusPill),
         ),
         child: Row(
@@ -390,8 +393,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                           'Sync · $label',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Tokens.text,
+                          style: TextStyle(
+                            color: context.tones.text,
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
                           ),
@@ -471,8 +474,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             child: Text(
               caption,
               maxLines: 2,
-              style: const TextStyle(
-                color: Tokens.textTertiary,
+              style: TextStyle(
+                color: context.tones.textTertiary,
                 fontSize: 10.5,
               ),
             ),
@@ -483,15 +486,15 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         final child = first ? _header() : _row(context, rows[i - 2], last);
         return Container(
           decoration: BoxDecoration(
-            color: Tokens.surface,
+            color: context.tones.surface,
             border: Border(
-              left: const BorderSide(color: Tokens.edge),
-              right: const BorderSide(color: Tokens.edge),
+              left: BorderSide(color: context.tones.edge),
+              right: BorderSide(color: context.tones.edge),
               top: first
-                  ? const BorderSide(color: Tokens.edge)
+                  ? BorderSide(color: context.tones.edge)
                   : BorderSide.none,
               bottom: last
-                  ? const BorderSide(color: Tokens.edge)
+                  ? BorderSide(color: context.tones.edge)
                   : BorderSide.none,
             ),
             borderRadius: BorderRadius.vertical(
@@ -514,8 +517,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     Text h(String t, {TextAlign? align}) => Text(
       t,
       textAlign: align,
-      style: const TextStyle(
-        color: Tokens.textTertiary,
+      style: TextStyle(
+        color: context.tones.textTertiary,
         fontSize: 9,
         fontWeight: FontWeight.w800,
       ),
@@ -565,7 +568,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       srcKey = 'ai';
     } else if (genres.isNotEmpty) {
       gtext = genres.take(3).join(', ');
-      gcolor = Tokens.text;
+      gcolor = context.tones.text;
       srcKey = prov['genres'] as String?;
     } else if (files.isNotEmpty) {
       gtext = '${files.first}';
@@ -573,9 +576,10 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       srcKey = 'files';
     } else {
       gtext = '—';
-      gcolor = Tokens.textTertiary;
+      gcolor = context.tones.textTertiary;
     }
-    var (badge, badgeColor) = _sourceStyle[srcKey ?? ''] ?? ('', Tokens.dim);
+    var (badge, badgeColor) =
+        _sourceStyle[srcKey ?? ''] ?? ('', context.tones.dim);
     badgeColor = badgeColor == null ? accent : context.decor(badgeColor);
     if (ai is Map && pyTruthy(ai['confidence'])) {
       badge = 'AI · ${'${ai['confidence']}'.toUpperCase()}';
@@ -597,8 +601,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             name,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Tokens.text,
+            style: TextStyle(
+              color: context.tones.text,
               fontSize: 13,
               fontWeight: FontWeight.w600,
             ),
@@ -633,7 +637,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               left: BorderSide(color: edge, width: 3),
               bottom: last
                   ? BorderSide.none
-                  : const BorderSide(color: Tokens.borderSubtle),
+                  : BorderSide(color: context.tones.borderSubtle),
             ),
           ),
           child: Row(
@@ -643,8 +647,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                 child: Checkbox(
                   value: selected,
                   activeColor: accent,
-                  checkColor: Tokens.bg,
-                  side: const BorderSide(color: Tokens.dim, width: 1.5),
+                  checkColor: context.tones.bg,
+                  side: BorderSide(color: context.tones.dim, width: 1.5),
                   onChanged: (v) => c.toggleSelect(name, v ?? false),
                 ),
               ),
@@ -680,8 +684,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                 child: Text(
                   '${g['track_count'] ?? 0}',
                   textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    color: Tokens.dim,
+                  style: TextStyle(
+                    color: context.tones.dim,
                     fontSize: 11,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
@@ -723,13 +727,13 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               size: 38,
               color: icon == Icons.check_circle_rounded
                   ? context.success
-                  : Tokens.dim,
+                  : context.tones.dim,
             ),
             const SizedBox(height: 8),
             Text(
               title,
-              style: const TextStyle(
-                color: Tokens.text,
+              style: TextStyle(
+                color: context.tones.text,
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
               ),
@@ -738,7 +742,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             Text(
               sub,
               textAlign: TextAlign.center,
-              style: const TextStyle(color: Tokens.dim, fontSize: 11.5),
+              style: TextStyle(color: context.tones.dim, fontSize: 11.5),
             ),
           ],
         ),
@@ -766,9 +770,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     ];
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 6, 14, 10),
-      decoration: const BoxDecoration(
-        color: Tokens.bg,
-        border: Border(top: BorderSide(color: Tokens.borderSubtle)),
+      decoration: BoxDecoration(
+        color: context.tones.bg,
+        border: Border(top: BorderSide(color: context.tones.borderSubtle)),
       ),
       child: SafeArea(
         top: false,
@@ -790,18 +794,18 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                 ),
                 TextButton(
                   onPressed: c.clearSelection,
-                  child: const Text(
+                  child: Text(
                     'Clear',
-                    style: TextStyle(color: Tokens.dim),
+                    style: TextStyle(color: context.tones.dim),
                   ),
                 ),
                 if (c.aiReady)
                   PopupMenuButton<int>(
                     tooltip: 'More',
-                    color: Tokens.surface2,
-                    icon: const Icon(
+                    color: context.tones.surface2,
+                    icon: Icon(
                       Icons.more_horiz_rounded,
-                      color: Tokens.dim,
+                      color: context.tones.dim,
                     ),
                     onSelected: (_) => c.researchSelected(),
                     itemBuilder: (_) => [
@@ -818,7 +822,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                             Text(
                               'Research on the web',
                               style: TextStyle(
-                                color: Tokens.text,
+                                color: context.tones.text,
                                 fontSize: 12.5,
                               ),
                             ),
@@ -876,15 +880,19 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
 InputDecoration _inputDecoration(BuildContext context, String hint) =>
     InputDecoration(
       hintText: hint,
-      hintStyle: const TextStyle(color: Tokens.dim, fontSize: 13),
-      prefixIcon: const Icon(Icons.search_rounded, size: 20, color: Tokens.dim),
+      hintStyle: TextStyle(color: context.tones.dim, fontSize: 13),
+      prefixIcon: Icon(
+        Icons.search_rounded,
+        size: 20,
+        color: context.tones.dim,
+      ),
       isDense: true,
       filled: true,
-      fillColor: Tokens.surface2,
+      fillColor: context.tones.surface2,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: Tokens.border),
+        borderSide: BorderSide(color: context.tones.border),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
@@ -946,15 +954,15 @@ class WbFilledButton extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (icon != null) ...[
-                Icon(icon, size: 16, color: Tokens.bg),
+                Icon(icon, size: 16, color: context.tones.bg),
                 const SizedBox(width: 7),
               ],
               Flexible(
                 child: Text(
                   text,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Tokens.bg,
+                  style: TextStyle(
+                    color: context.tones.bg,
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
                   ),
@@ -975,20 +983,20 @@ class WbGhostButton extends StatelessWidget {
     super.key,
     required this.onTap,
     this.icon,
-    this.color = Tokens.dim,
+    this.color,
   });
 
   final String text;
   final VoidCallback onTap;
   final IconData? icon;
-  final Color color;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) => Material(
     color: Colors.transparent,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(10),
-      side: const BorderSide(color: Tokens.border),
+      side: BorderSide(color: context.tones.border),
     ),
     child: InkWell(
       borderRadius: BorderRadius.circular(10),
@@ -999,7 +1007,7 @@ class WbGhostButton extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (icon != null) ...[
-              Icon(icon, size: 15, color: color),
+              Icon(icon, size: 15, color: color ?? context.tones.dim),
               const SizedBox(width: 7),
             ],
             Flexible(
@@ -1007,7 +1015,7 @@ class WbGhostButton extends StatelessWidget {
                 text,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: color,
+                  color: color ?? context.tones.dim,
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
                 ),
@@ -1041,7 +1049,7 @@ class WbChip extends StatelessWidget {
     color: on ? color : Colors.transparent,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(Tokens.radiusPill),
-      side: BorderSide(color: on ? color : Tokens.tintEdge(color)),
+      side: BorderSide(color: on ? color : context.tones.tintEdge(color)),
     ),
     child: InkWell(
       borderRadius: BorderRadius.circular(Tokens.radiusPill),
@@ -1051,7 +1059,7 @@ class WbChip extends StatelessWidget {
         child: Text(
           '$prefix$label${on ? '  ✕' : ''}',
           style: TextStyle(
-            color: on ? Tokens.bg : color,
+            color: on ? context.tones.bg : color,
             fontSize: 12,
             fontWeight: on ? FontWeight.w600 : FontWeight.w400,
           ),
@@ -1084,13 +1092,13 @@ Widget _section(String label, IconData icon, Color accent, Widget content) =>
       ],
     );
 
-Widget _sheetHandle() => Center(
+Widget _sheetHandle(BuildContext context) => Center(
   child: Container(
     width: 36,
     height: 5,
     margin: const EdgeInsets.only(top: 10, bottom: 6),
     decoration: BoxDecoration(
-      color: Tokens.surfaceElevated,
+      color: context.tones.surfaceElevated,
       borderRadius: BorderRadius.circular(3),
     ),
   ),
@@ -1143,7 +1151,6 @@ Future<void> showGenrePicker(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: Tokens.surface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(
         top: Radius.circular(Tokens.radiusSheet),
@@ -1265,8 +1272,8 @@ class _GenrePickerState extends State<_GenrePicker> {
       },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-        decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: Tokens.borderSubtle)),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: context.tones.borderSubtle)),
         ),
         child: Row(
           children: [
@@ -1281,14 +1288,14 @@ class _GenrePickerState extends State<_GenrePicker> {
                   ? context.success
                   : on
                   ? accent
-                  : Tokens.dim,
+                  : context.tones.dim,
             ),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
                 create ? 'Create “$t”' : t,
                 style: TextStyle(
-                  color: create ? context.success : Tokens.text,
+                  color: create ? context.success : context.tones.text,
                   fontSize: 13.5,
                   fontWeight: on ? FontWeight.w600 : FontWeight.w400,
                 ),
@@ -1297,8 +1304,8 @@ class _GenrePickerState extends State<_GenrePicker> {
             if (n > 0 && !create)
               Text(
                 '$n',
-                style: const TextStyle(
-                  color: Tokens.textTertiary,
+                style: TextStyle(
+                  color: context.tones.textTertiary,
                   fontSize: 11,
                   fontFeatures: [FontFeature.tabularFigures()],
                 ),
@@ -1313,8 +1320,8 @@ class _GenrePickerState extends State<_GenrePicker> {
     padding: const EdgeInsets.only(left: 4, top: 12, bottom: 4),
     child: Text(
       label,
-      style: const TextStyle(
-        color: Tokens.textTertiary,
+      style: TextStyle(
+        color: context.tones.textTertiary,
         fontSize: 10,
         fontWeight: FontWeight.w800,
       ),
@@ -1357,7 +1364,7 @@ class _GenrePickerState extends State<_GenrePicker> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _sheetHandle(),
+            _sheetHandle(context),
             Padding(
               padding: const EdgeInsets.only(left: 16, right: 8),
               child: Row(
@@ -1367,8 +1374,8 @@ class _GenrePickerState extends State<_GenrePicker> {
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Tokens.text,
+                      style: TextStyle(
+                        color: context.tones.text,
                         fontSize: 17,
                         fontWeight: FontWeight.w600,
                       ),
@@ -1376,7 +1383,7 @@ class _GenrePickerState extends State<_GenrePicker> {
                   ),
                   IconButton(
                     icon: const Icon(Icons.close_rounded, size: 20),
-                    color: Tokens.dim,
+                    color: context.tones.dim,
                     tooltip: 'Close',
                     onPressed: () => Navigator.of(context).pop(),
                   ),
@@ -1388,7 +1395,7 @@ class _GenrePickerState extends State<_GenrePicker> {
               child: TextField(
                 controller: field,
                 autofocus: true,
-                style: const TextStyle(color: Tokens.text, fontSize: 14),
+                style: TextStyle(color: context.tones.text, fontSize: 14),
                 decoration: _inputDecoration(
                   context,
                   'Search or create a genre…',
@@ -1433,8 +1440,8 @@ class _GenrePickerState extends State<_GenrePicker> {
                               mode == 'add'
                                   ? 'Nothing picked yet.'
                                   : 'No genres — pick below or type one.',
-                              style: const TextStyle(
-                                color: Tokens.textTertiary,
+                              style: TextStyle(
+                                color: context.tones.textTertiary,
                                 fontSize: 11.5,
                               ),
                             ),
@@ -1465,16 +1472,16 @@ class _GenrePickerState extends State<_GenrePicker> {
                 children: items,
               ),
             ),
-            const Divider(color: Tokens.borderSubtle, height: 1),
+            Divider(color: context.tones.borderSubtle, height: 1),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
+                  Text(
                     'COUNTRY (optional — kept if none tapped)',
                     style: TextStyle(
-                      color: Tokens.textTertiary,
+                      color: context.tones.textTertiary,
                       fontSize: 10,
                       fontWeight: FontWeight.w800,
                     ),
@@ -1543,7 +1550,6 @@ Future<void> showArtistEditor(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: Tokens.surface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(
         top: Radius.circular(Tokens.radiusSheet),
@@ -1744,7 +1750,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
                     '${v['name']}',
                     on: false,
                     prefix: '+ ',
-                    color: Tokens.dim,
+                    color: context.tones.dim,
                     onTap: () =>
                         setState(() => genres.add(pyLower('${v['name']}'))),
                   ),
@@ -1761,7 +1767,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
               width: 220,
               child: TextField(
                 controller: custom,
-                style: const TextStyle(color: Tokens.text, fontSize: 12),
+                style: TextStyle(color: context.tones.text, fontSize: 12),
                 decoration: _inputDecoration(context, 'Find or add a genre…'),
                 onChanged: (_) => setState(() {}),
                 onSubmitted: _addCustom,
@@ -1818,7 +1824,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
             SizedBox(width: 8),
             Text(
               'Searching the web…',
-              style: TextStyle(color: Tokens.dim, fontSize: 12),
+              style: TextStyle(color: context.tones.dim, fontSize: 12),
             ),
           ],
         ),
@@ -1830,7 +1836,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
         ctrls.add(
           Text(
             '${p['summary']}',
-            style: const TextStyle(color: Tokens.text, fontSize: 12.5),
+            style: TextStyle(color: context.tones.text, fontSize: 12.5),
           ),
         );
       }
@@ -1839,7 +1845,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
         ctrls.add(
           Text(
             'Matched as: $matched',
-            style: const TextStyle(color: Tokens.dim, fontSize: 11),
+            style: TextStyle(color: context.tones.dim, fontSize: 11),
           ),
         );
       }
@@ -1925,9 +1931,12 @@ class _ArtistEditorState extends State<_ArtistEditor> {
             spacing: 4,
             runSpacing: 2,
             children: [
-              const Text(
+              Text(
                 'Sources',
-                style: TextStyle(color: Tokens.textTertiary, fontSize: 10),
+                style: TextStyle(
+                  color: context.tones.textTertiary,
+                  fontSize: 10,
+                ),
               ),
               ...sources,
             ],
@@ -1950,9 +1959,12 @@ class _ArtistEditorState extends State<_ArtistEditor> {
             spacing: 4,
             runSpacing: 2,
             children: [
-              const Text(
+              Text(
                 'Google',
-                style: TextStyle(color: Tokens.textTertiary, fontSize: 10),
+                style: TextStyle(
+                  color: context.tones.textTertiary,
+                  fontSize: 10,
+                ),
               ),
               ...searches,
             ],
@@ -1991,7 +2003,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
           p['status'] != 'ok'
               ? 'The web had nothing reliable on $name.'
               : 'Suggestion dismissed.',
-          style: const TextStyle(color: Tokens.dim, fontSize: 12),
+          style: TextStyle(color: context.tones.dim, fontSize: 12),
         ),
       );
       ctrls.add(
@@ -2007,10 +2019,10 @@ class _ArtistEditorState extends State<_ArtistEditor> {
       );
     } else {
       ctrls.add(
-        const Text(
+        Text(
           "Search the web for this artist's genre and country. Nothing is "
           'saved until you accept it.',
-          style: TextStyle(color: Tokens.dim, fontSize: 11.5),
+          style: TextStyle(color: context.tones.dim, fontSize: 11.5),
         ),
       );
       ctrls.add(
@@ -2049,7 +2061,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
       ' · $count track${count != 1 ? 's' : ''}',
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
-      style: const TextStyle(color: Tokens.dim, fontSize: 11),
+      style: TextStyle(color: context.tones.dim, fontSize: 11),
     );
   }
 
@@ -2060,7 +2072,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
       parts.add(
         Text(
           '${r['text']}',
-          style: const TextStyle(color: Tokens.text, fontSize: 12.5),
+          style: TextStyle(color: context.tones.text, fontSize: 12.5),
         ),
       );
       switch (r['kind']) {
@@ -2133,10 +2145,10 @@ class _ArtistEditorState extends State<_ArtistEditor> {
           parts.addAll([
             _evidenceLine(alias, r['alias_tracks']),
             _evidenceLine(canonical, r['canonical_tracks']),
-            const Text(
+            Text(
               'Keep the name',
               style: TextStyle(
-                color: Tokens.textTertiary,
+                color: context.tones.textTertiary,
                 fontSize: 10,
                 fontWeight: FontWeight.w800,
               ),
@@ -2202,7 +2214,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
                     a,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Tokens.text, fontSize: 12.5),
+                    style: TextStyle(color: context.tones.text, fontSize: 12.5),
                   ),
                 ),
                 WbGhostButton(
@@ -2213,9 +2225,9 @@ class _ArtistEditorState extends State<_ArtistEditor> {
               ],
             ),
           ),
-        const Text(
+        Text(
           'Merged in this library only; your files keep their tags.',
-          style: TextStyle(color: Tokens.textTertiary, fontSize: 10.5),
+          style: TextStyle(color: context.tones.textTertiary, fontSize: 10.5),
         ),
       ],
     ),
@@ -2231,10 +2243,10 @@ class _ArtistEditorState extends State<_ArtistEditor> {
       _genres(context),
       _country(),
       if (aliases.isNotEmpty) _aliases(context),
-      const Text(
+      Text(
         'OTHER SOURCES',
         style: TextStyle(
-          color: Tokens.textTertiary,
+          color: context.tones.textTertiary,
           fontSize: 10,
           fontWeight: FontWeight.w800,
         ),
@@ -2266,14 +2278,14 @@ class _ArtistEditorState extends State<_ArtistEditor> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _sheetHandle(),
+            _sheetHandle(context),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               child: Row(
                 children: [
                   IconButton(
                     icon: const Icon(Icons.close_rounded, size: 20),
-                    color: Tokens.dim,
+                    color: context.tones.dim,
                     tooltip: 'Close',
                     onPressed: () => Navigator.of(context).pop(),
                   ),
@@ -2283,8 +2295,8 @@ class _ArtistEditorState extends State<_ArtistEditor> {
                       name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Tokens.text,
+                      style: TextStyle(
+                        color: context.tones.text,
                         fontSize: 17,
                         fontWeight: FontWeight.w600,
                       ),
@@ -2295,7 +2307,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
                 ],
               ),
             ),
-            const Divider(color: Tokens.borderSubtle, height: 1),
+            Divider(color: context.tones.borderSubtle, height: 1),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.all(16),
@@ -2382,9 +2394,9 @@ class _MbPickerState extends State<_MbPicker> {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Tokens.surface2,
+        color: context.tones.surface2,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Tokens.edge),
+        border: Border.all(color: context.tones.edge),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2400,8 +2412,8 @@ class _MbPickerState extends State<_MbPicker> {
                   cname,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontSize: 13.5,
                     fontWeight: FontWeight.w600,
                   ),
@@ -2431,7 +2443,7 @@ class _MbPickerState extends State<_MbPicker> {
               disamb,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Tokens.text, fontSize: 11),
+              style: TextStyle(color: context.tones.text, fontSize: 11),
             ),
           ],
           const SizedBox(height: 6),
@@ -2440,7 +2452,7 @@ class _MbPickerState extends State<_MbPicker> {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: gstr.isEmpty ? context.warning : Tokens.dim,
+              color: gstr.isEmpty ? context.warning : context.tones.dim,
               fontSize: 10.5,
             ),
           ),
@@ -2467,11 +2479,11 @@ class _MbPickerState extends State<_MbPicker> {
     final width = (size.width - 40).clamp(280.0, 420.0);
     final resH = (size.height - 280).clamp(200.0, 380.0);
     return AlertDialog(
-      backgroundColor: Tokens.surface,
+      backgroundColor: context.tones.surface,
       title: Text(
         _clip('MusicBrainz · ${widget.artist}', 40),
-        style: const TextStyle(
-          color: Tokens.text,
+        style: TextStyle(
+          color: context.tones.text,
           fontSize: 15,
           fontWeight: FontWeight.w700,
         ),
@@ -2482,15 +2494,15 @@ class _MbPickerState extends State<_MbPicker> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
+            Text(
               'Pick the right act — its country and genres are fetched and '
               'saved as a confirmed match.',
-              style: TextStyle(color: Tokens.dim, fontSize: 11),
+              style: TextStyle(color: context.tones.dim, fontSize: 11),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: query,
-              style: const TextStyle(color: Tokens.text, fontSize: 13),
+              style: TextStyle(color: context.tones.text, fontSize: 13),
               decoration: const InputDecoration(
                 labelText: 'Artist name',
                 isDense: true,
@@ -2501,7 +2513,7 @@ class _MbPickerState extends State<_MbPicker> {
             SizedBox(
               height: resH,
               child: busy
-                  ? const Row(
+                  ? Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         SizedBox(
@@ -2512,7 +2524,10 @@ class _MbPickerState extends State<_MbPicker> {
                         SizedBox(width: 8),
                         Text(
                           'Searching MusicBrainz…',
-                          style: TextStyle(color: Tokens.dim, fontSize: 12),
+                          style: TextStyle(
+                            color: context.tones.dim,
+                            fontSize: 12,
+                          ),
                         ),
                       ],
                     )
@@ -2522,9 +2537,9 @@ class _MbPickerState extends State<_MbPicker> {
                       style: TextStyle(color: context.warning, fontSize: 12),
                     )
                   : cands.isEmpty
-                  ? const Text(
+                  ? Text(
                       'No candidates. Try a different spelling.',
-                      style: TextStyle(color: Tokens.dim, fontSize: 12),
+                      style: TextStyle(color: context.tones.dim, fontSize: 12),
                     )
                   : ListView.separated(
                       itemCount: cands.length,

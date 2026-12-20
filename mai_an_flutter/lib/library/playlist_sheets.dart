@@ -29,11 +29,11 @@ Future<CreateChoice?> showCreatePlaylistSheet(
     CreateChoice c, {
     bool enabled = true,
   }) => ListTile(
-    leading: Icon(icon, color: enabled ? accent : Tokens.dim),
+    leading: Icon(icon, color: enabled ? accent : context.tones.dim),
     title: Text(title),
     subtitle: Text(
       sub,
-      style: const TextStyle(color: Tokens.dim, fontSize: 12),
+      style: TextStyle(color: context.tones.dim, fontSize: 12),
     ),
     enabled: enabled,
     onTap: () => Navigator.pop(sheet, c),
@@ -171,8 +171,8 @@ class _TrackPickerState extends State<_TrackPicker> {
                 Expanded(
                   child: Text(
                     widget.title,
-                    style: const TextStyle(
-                      color: Tokens.text,
+                    style: TextStyle(
+                      color: context.tones.text,
                       fontSize: 17,
                       fontWeight: FontWeight.w700,
                     ),
@@ -180,7 +180,7 @@ class _TrackPickerState extends State<_TrackPicker> {
                 ),
                 IconButton(
                   icon: const Icon(Icons.close_rounded),
-                  color: Tokens.dim,
+                  color: context.tones.dim,
                   tooltip: 'Close',
                   onPressed: () => Navigator.pop(context),
                 ),
@@ -199,7 +199,7 @@ class _TrackPickerState extends State<_TrackPicker> {
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
                 isDense: true,
                 filled: true,
-                fillColor: Tokens.surface2,
+                fillColor: context.tones.surface2,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(Tokens.radiusControl),
                   borderSide: BorderSide.none,
@@ -209,10 +209,10 @@ class _TrackPickerState extends State<_TrackPicker> {
           ),
           Expanded(
             child: _shown.isEmpty
-                ? const Center(
+                ? Center(
                     child: Text(
                       'No songs match.',
-                      style: TextStyle(color: Tokens.dim),
+                      style: TextStyle(color: context.tones.dim),
                     ),
                   )
                 : ListView.builder(
@@ -404,8 +404,8 @@ class _SmartBuilderState extends State<_SmartBuilder> {
     return _preview;
   }
 
-  static const _label = TextStyle(
-    color: Tokens.dim,
+  TextStyle get _label => TextStyle(
+    color: context.tones.dim,
     fontSize: 12,
     fontWeight: FontWeight.w600,
     letterSpacing: 0.3,
@@ -436,7 +436,7 @@ class _SmartBuilderState extends State<_SmartBuilder> {
                   IconButton(
                     icon: const Icon(Icons.arrow_back_rounded),
                     tooltip: 'Back',
-                    color: Tokens.dim,
+                    color: context.tones.dim,
                     onPressed: () => _go(_step == 3 && _needsSource ? 2 : 1),
                   )
                 else
@@ -452,24 +452,27 @@ class _SmartBuilderState extends State<_SmartBuilder> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
+                      Text(
                         'Smart playlist',
                         style: TextStyle(
-                          color: Tokens.text,
+                          color: context.tones.text,
                           fontSize: 17,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                       Text(
                         'Step $at of $_total · $question',
-                        style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                        style: TextStyle(
+                          color: context.tones.dim,
+                          fontSize: 12,
+                        ),
                       ),
                     ],
                   ),
                 ),
                 IconButton(
                   icon: const Icon(Icons.close_rounded),
-                  color: Tokens.dim,
+                  color: context.tones.dim,
                   tooltip: 'Close',
                   onPressed: () => Navigator.pop(context),
                 ),
@@ -494,10 +497,10 @@ class _SmartBuilderState extends State<_SmartBuilder> {
         child: Material(
           color: _kind == k && _step > 1
               ? accent.withValues(alpha: 0.12)
-              : Tokens.surface2,
+              : context.tones.surface2,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(Tokens.radiusCard),
-            side: BorderSide(color: Tokens.edge),
+            side: BorderSide(color: context.tones.edge),
           ),
           clipBehavior: Clip.antiAlias,
           child: ListTile(
@@ -518,11 +521,11 @@ class _SmartBuilderState extends State<_SmartBuilder> {
               k == SmartKind.walk
                   ? '${k.blurb}. Made once; yours to edit.'
                   : '${k.blurb}. Updates itself.',
-              style: const TextStyle(color: Tokens.dim, fontSize: 12),
+              style: TextStyle(color: context.tones.dim, fontSize: 12),
             ),
-            trailing: const Icon(
+            trailing: Icon(
               Icons.chevron_right_rounded,
-              color: Tokens.dim,
+              color: context.tones.dim,
             ),
             onTap: () => setState(() {
               _kind = k;
@@ -541,7 +544,7 @@ class _SmartBuilderState extends State<_SmartBuilder> {
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
         border: Border.all(
-          color: _seed?.path == t.path ? primary : Tokens.edge,
+          color: _seed?.path == t.path ? primary : context.tones.edge,
         ),
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
       ),
@@ -557,17 +560,17 @@ class _SmartBuilderState extends State<_SmartBuilder> {
       ),
     );
     return [
-      const Text(
+      Text(
         'The walk starts here and flows on, song by song, to what sounds '
         'closest.',
-        style: TextStyle(color: Tokens.dim, fontSize: 12),
+        style: TextStyle(color: context.tones.dim, fontSize: 12),
       ),
       const SizedBox(height: 12),
       if (_seed != null && _seed!.path != now?.path) song(_seed!, 'Chosen'),
       if (now != null) song(now, 'Playing now'),
       Container(
         decoration: BoxDecoration(
-          border: Border.all(color: Tokens.edge),
+          border: Border.all(color: context.tones.edge),
           borderRadius: BorderRadius.circular(Tokens.radiusCard),
         ),
         child: ListTile(
@@ -593,9 +596,9 @@ class _SmartBuilderState extends State<_SmartBuilder> {
   });
 
   List<Widget> _genreStep() => [
-    const Text(
+    Text(
       'The newest songs of the genre you pick.',
-      style: TextStyle(color: Tokens.dim, fontSize: 12),
+      style: TextStyle(color: context.tones.dim, fontSize: 12),
     ),
     const SizedBox(height: 12),
     FutureBuilder<List<String>>(
@@ -604,9 +607,9 @@ class _SmartBuilderState extends State<_SmartBuilder> {
         final list = snap.data;
         if (list == null) return const LinearProgressIndicator();
         if (list.isEmpty) {
-          return const Text(
+          return Text(
             'No genres yet. Enrich artist tags in Settings.',
-            style: TextStyle(color: Tokens.dim),
+            style: TextStyle(color: context.tones.dim),
           );
         }
         return DropdownMenu<String>(
@@ -646,8 +649,8 @@ class _SmartBuilderState extends State<_SmartBuilder> {
         width: double.infinity,
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: Tokens.surface2,
-          border: Border.all(color: Tokens.edge),
+          color: context.tones.surface2,
+          border: Border.all(color: context.tones.edge),
           borderRadius: BorderRadius.circular(Tokens.radiusCard),
         ),
         child: Column(
@@ -655,7 +658,7 @@ class _SmartBuilderState extends State<_SmartBuilder> {
           children: [
             Text(
               summary,
-              style: const TextStyle(color: Tokens.text, fontSize: 13),
+              style: TextStyle(color: context.tones.text, fontSize: 13),
             ),
             if (preview != null)
               FutureBuilder<List<Track>>(
@@ -674,7 +677,7 @@ class _SmartBuilderState extends State<_SmartBuilder> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('STARTS WITH', style: _label),
+                        Text('STARTS WITH', style: _label),
                         const SizedBox(height: 4),
                         for (final (i, t) in list.indexed)
                           Padding(
@@ -683,8 +686,8 @@ class _SmartBuilderState extends State<_SmartBuilder> {
                               '${i + 1}. ${seedLabel(t)}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Tokens.dim,
+                              style: TextStyle(
+                                color: context.tones.dim,
                                 fontSize: 12,
                               ),
                             ),
@@ -698,7 +701,7 @@ class _SmartBuilderState extends State<_SmartBuilder> {
         ),
       ),
       const SizedBox(height: 18),
-      const Text('SONGS', style: _label),
+      Text('SONGS', style: _label),
       const SizedBox(height: 8),
       SegmentedButton<int>(
         segments: [
@@ -716,16 +719,16 @@ class _SmartBuilderState extends State<_SmartBuilder> {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Stay in its genre'),
-          subtitle: const Text(
+          subtitle: Text(
             'Off: the walk may drift into neighbouring sounds',
-            style: TextStyle(color: Tokens.dim, fontSize: 12),
+            style: TextStyle(color: context.tones.dim, fontSize: 12),
           ),
           value: _focused,
           onChanged: (v) => setState(() => _focused = v),
         )
       else
         const SizedBox(height: 18),
-      const Text('NAME', style: _label),
+      Text('NAME', style: _label),
       const SizedBox(height: 6),
       TextField(
         controller: _name,
@@ -770,12 +773,12 @@ Future<File?> showM3uPicker(BuildContext context, List<File> files) =>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Padding(
+              Padding(
                 padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Text(
                   'Import M3U',
                   style: TextStyle(
-                    color: Tokens.text,
+                    color: sheet.tones.text,
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
                   ),
@@ -796,8 +799,8 @@ Future<File?> showM3uPicker(BuildContext context, List<File> files) =>
                           f.parent.path,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Tokens.dim,
+                          style: TextStyle(
+                            color: sheet.tones.dim,
                             fontSize: 11,
                           ),
                         ),

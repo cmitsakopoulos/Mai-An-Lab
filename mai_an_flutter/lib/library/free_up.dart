@@ -48,10 +48,10 @@ Future<void> freeUpSpace(
     context: context,
     builder: (dialog) => StatefulBuilder(
       builder: (dialog, set) => AlertDialog(
-        backgroundColor: Tokens.surface,
-        title: const Text(
+        backgroundColor: dialog.tones.surface,
+        title: Text(
           'Free up space',
-          style: TextStyle(color: Tokens.text),
+          style: TextStyle(color: dialog.tones.text),
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -62,7 +62,7 @@ Future<void> freeUpSpace(
               'files. Up to ${sizeLabel(c.could)} (${c.couldFiles} files) is '
               'of songs another device also has; each goes only if another '
               'device holds the very same file.',
-              style: const TextStyle(color: Tokens.dim, fontSize: 13),
+              style: TextStyle(color: dialog.tones.dim, fontSize: 13),
             ),
             const SizedBox(height: 12),
             Wrap(
@@ -80,11 +80,11 @@ Future<void> freeUpSpace(
               ],
             ),
             const SizedBox(height: 12),
-            const Text(
+            Text(
               'The longest unplayed go first. Songs you marked Keep on this '
               'phone stay. The songs stay in your library, grey here, and '
               'can come back from a device that has them.',
-              style: TextStyle(color: Tokens.dim, fontSize: 12),
+              style: TextStyle(color: dialog.tones.dim, fontSize: 12),
             ),
           ],
         ),

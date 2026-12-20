@@ -103,8 +103,8 @@ class _TasteState extends State<_Taste> {
     f.findOnline?.call(q);
   }
 
-  static const _title = TextStyle(
-    color: Tokens.text,
+  TextStyle get _title => TextStyle(
+    color: context.tones.text,
     fontSize: 15,
     fontWeight: FontWeight.w600,
   );
@@ -148,7 +148,7 @@ class _TasteState extends State<_Taste> {
         if (artists.isNotEmpty)
           Text(
             'You both play: ${artists.join(', ')}',
-            style: const TextStyle(color: Tokens.text, fontSize: 13),
+            style: TextStyle(color: context.tones.text, fontSize: 13),
           ),
         if (of > 0)
           Dim(
@@ -187,7 +187,7 @@ class _TasteState extends State<_Taste> {
               children: [
                 Text(
                   artist == null || artist.isEmpty ? title : '$title · $artist',
-                  style: const TextStyle(color: Tokens.text, fontSize: 14),
+                  style: TextStyle(color: context.tones.text, fontSize: 14),
                 ),
                 Dim('${t['plays'] ?? 0} plays', size: 12),
                 const SizedBox(height: 2),
@@ -229,10 +229,10 @@ class _TasteState extends State<_Taste> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
+              Text(
                 'Taste',
                 style: TextStyle(
-                  color: Tokens.text,
+                  color: context.tones.text,
                   fontSize: 18,
                   fontWeight: FontWeight.w600,
                 ),
@@ -254,8 +254,8 @@ class _TasteState extends State<_Taste> {
                         shrinkWrap: true,
                         children: [
                           if (circle.isNotEmpty) ...[
-                            const Padding(
-                              padding: EdgeInsets.only(top: 8, bottom: 2),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8, bottom: 2),
                               child: Text('Your circle plays', style: _title),
                             ),
                             for (final c in circle.take(10))
@@ -271,8 +271,8 @@ class _TasteState extends State<_Taste> {
                               child: Dim('No friends yet.'),
                             ),
                           for (final x in friends) ..._friend(x),
-                          const Padding(
-                            padding: EdgeInsets.only(top: 14, bottom: 2),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 14, bottom: 2),
                             child: Text('You', style: _title),
                           ),
                           Dim(

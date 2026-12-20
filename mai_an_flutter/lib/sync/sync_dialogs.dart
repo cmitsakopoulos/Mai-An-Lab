@@ -83,7 +83,7 @@ class _PinDialogState extends State<PinDialog> {
             Text(
               'Found ${p.name} (${p.via}). Enter the 4-digit PIN shown in '
               'Settings on your computer (Phone connection).',
-              style: const TextStyle(color: Tokens.dim, fontSize: 13),
+              style: TextStyle(color: context.tones.dim, fontSize: 13),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -101,7 +101,7 @@ class _PinDialogState extends State<PinDialog> {
                 filled: false,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(color: Tokens.border),
+                  borderSide: BorderSide(color: context.tones.border),
                 ),
                 suffixIcon: IconButton(
                   icon: Icon(
@@ -128,7 +128,7 @@ class _PinDialogState extends State<PinDialog> {
         FilledButton(
           style: FilledButton.styleFrom(
             backgroundColor: accent,
-            foregroundColor: Tokens.bg,
+            foregroundColor: context.tones.bg,
           ),
           onPressed: _pairing ? null : _pair,
           child: Text(_pairing ? 'Pairing…' : 'Connect'),
@@ -164,7 +164,7 @@ class TransferDialog extends StatelessWidget {
           children: [
             Text(
               p.summary,
-              style: const TextStyle(color: Tokens.dim, fontSize: 13),
+              style: TextStyle(color: context.tones.dim, fontSize: 13),
             ),
             if (p.cost case final cost?) ...[
               const SizedBox(height: 8),
@@ -194,7 +194,7 @@ class TransferDialog extends StatelessWidget {
               height: math.min(260, 44.0 * count + 16),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                border: Border.all(color: Tokens.border),
+                border: Border.all(color: context.tones.border),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: ListView.separated(
@@ -216,7 +216,10 @@ class TransferDialog extends StatelessWidget {
                         text(t['artist'], ''),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11, color: Tokens.dim),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: context.tones.dim,
+                        ),
                       ),
                     ],
                   );
@@ -234,7 +237,7 @@ class TransferDialog extends StatelessWidget {
         FilledButton(
           style: FilledButton.styleFrom(
             backgroundColor: context.success,
-            foregroundColor: Tokens.bg,
+            foregroundColor: context.tones.bg,
           ),
           onPressed: p.download,
           child: Text('Download ($count)'),

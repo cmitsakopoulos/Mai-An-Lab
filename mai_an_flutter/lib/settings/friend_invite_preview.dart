@@ -207,10 +207,10 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
     return PopScope(
       canPop: !_busy,
       child: AlertDialog(
-        backgroundColor: Tokens.surface,
-        title: const Text(
+        backgroundColor: context.tones.surface,
+        title: Text(
           'Friend invitation',
-          style: TextStyle(color: Tokens.text),
+          style: TextStyle(color: context.tones.text),
         ),
         content: SingleChildScrollView(
           child: Column(
@@ -224,8 +224,8 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
                   _mutualPendingIn
                       ? '“${invite.roster.name}” already asked to be friends'
                       : '“${invite.roster.name}” wants to be friends',
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontSize: 16,
                     fontWeight: FontWeight.w600,
                   ),
@@ -248,7 +248,7 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: Tokens.surface2,
+                      color: context.tones.surface2,
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Column(
@@ -259,8 +259,8 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
                         Text(
                           code,
                           key: const ValueKey('preview-safety-code'),
-                          style: const TextStyle(
-                            color: Tokens.text,
+                          style: TextStyle(
+                            color: context.tones.text,
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
                           ),
@@ -287,7 +287,10 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
               if (_problem case final p?)
                 Semantics(
                   liveRegion: true,
-                  child: Text(p, style: const TextStyle(color: Tokens.amber)),
+                  child: Text(
+                    p,
+                    style: TextStyle(color: context.tones.ink(Tokens.amber)),
+                  ),
                 ),
               if (_busy) const LinearProgressIndicator(),
             ],

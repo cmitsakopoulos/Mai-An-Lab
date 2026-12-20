@@ -1519,7 +1519,6 @@ Future<String?> showRecentSearchesSheet(
   if (searches.isEmpty) return Future<String?>.value(null);
   return showFrostedSheet<String>(
     context: context,
-    backgroundColor: context.tones.surface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
     ),
@@ -1534,12 +1533,12 @@ Future<String?> showRecentSearchesSheet(
             Text(
               'Recent Searches',
               style: TextStyle(
-                color: context.tones.text,
+                color: ctx.tones.text,
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
               ),
             ),
-            Divider(color: context.tones.border),
+            Divider(color: ctx.tones.border),
             SizedBox(
               height: 300,
               child: Scrollbar(
@@ -1553,14 +1552,14 @@ Future<String?> showRecentSearchesSheet(
                       dense: true,
                       leading: Icon(
                         Icons.history_rounded,
-                        color: context.tones.dim,
+                        color: ctx.tones.dim,
                         size: 18,
                       ),
                       title: Text(
                         q,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: context.tones.text),
+                        style: TextStyle(color: ctx.tones.text),
                       ),
                       onTap: () => Navigator.of(ctx).pop(q),
                     );

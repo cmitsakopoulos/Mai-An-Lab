@@ -28,8 +28,8 @@ void _problem(Object e) => notify(
   kind: NoticeKind.problem,
 );
 
-const _title = TextStyle(
-  color: Tokens.text,
+TextStyle _title(BuildContext context) => TextStyle(
+  color: context.tones.text,
   fontSize: 18,
   fontWeight: FontWeight.w600,
 );
@@ -140,7 +140,7 @@ class _ShareSheetState extends State<_ShareSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('Share with friends', style: _title),
+              Text('Share with friends', style: _title(context)),
               const SizedBox(height: 2),
               Dim('“${widget.name}”', size: 13),
               const SizedBox(height: 8),
@@ -243,7 +243,7 @@ Future<void> addToShared(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text("Add to a friend's playlist", style: _title),
+            Text("Add to a friend's playlist", style: _title(context)),
             Dim(what, size: 13),
             for (final c in mine)
               ListTile(
@@ -324,7 +324,7 @@ class _SharedState extends State<_Shared> {
       contentPadding: EdgeInsets.zero,
       leading: Icon(
         ended ? Icons.link_off_rounded : Icons.queue_music_rounded,
-        color: ended ? Tokens.dim : null,
+        color: ended ? context.tones.dim : null,
       ),
       title: Text(
         '${c['title']}',
@@ -385,7 +385,7 @@ class _SharedState extends State<_Shared> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('Shared playlists', style: _title),
+              Text('Shared playlists', style: _title(context)),
               const SizedBox(height: 2),
               const Dim(
                 'Songs play from your own library. Not there? Find them in '
@@ -665,7 +665,9 @@ class _CopyState extends State<_Copy> {
             children: [
               Row(
                 children: [
-                  Expanded(child: Text('${p['title']}', style: _title)),
+                  Expanded(
+                    child: Text('${p['title']}', style: _title(context)),
+                  ),
                   if (ed)
                     IconButton(
                       tooltip: 'Rename',
@@ -689,7 +691,7 @@ class _CopyState extends State<_Copy> {
                   child: Dim(
                     '${p['from']} stopped sharing it. Keep it as your own '
                     'playlist or delete it.',
-                    color: Tokens.amber,
+                    color: context.tones.ink(Tokens.amber),
                     size: 12,
                   ),
                 ),

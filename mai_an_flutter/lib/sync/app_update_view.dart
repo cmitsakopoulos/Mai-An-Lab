@@ -177,7 +177,7 @@ class AppUpdatePanel extends StatelessWidget {
               style: TextStyle(
                 color: u.state == AppUpdateState.failed
                     ? context.danger
-                    : Tokens.dim,
+                    : context.tones.dim,
                 fontSize: 13,
               ),
             ),
@@ -185,7 +185,7 @@ class AppUpdatePanel extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 along,
-                style: const TextStyle(color: Tokens.dim, fontSize: 12.5),
+                style: TextStyle(color: context.tones.dim, fontSize: 12.5),
               ),
             ],
             if (u.notes.isNotEmpty && _showsNotes(u.state)) ...[
@@ -200,7 +200,7 @@ class AppUpdatePanel extends StatelessWidget {
                   value: shown.progress,
                   minHeight: 4,
                   color: Theme.of(context).colorScheme.primary,
-                  backgroundColor: Tokens.surface2,
+                  backgroundColor: context.tones.surface2,
                 ),
               ),
             ],
@@ -248,14 +248,14 @@ class UpdateSourceRow extends StatelessWidget {
         Icon(
           u.fromGithub ? Icons.cloud_download_rounded : Icons.computer_rounded,
           size: 16,
-          color: Tokens.text,
+          color: context.tones.text,
         ),
         const SizedBox(width: 6),
         Expanded(
           child: Text(
             updateSourceText(u),
-            style: const TextStyle(
-              color: Tokens.text,
+            style: TextStyle(
+              color: context.tones.text,
               fontSize: 12.5,
               fontWeight: FontWeight.w600,
             ),
@@ -294,17 +294,17 @@ class AppUpdateNotes extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
-        color: Tokens.surface2,
+        color: context.tones.surface2,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text(
+          Text(
             "What's new",
             style: TextStyle(
-              color: Tokens.text,
+              color: context.tones.text,
               fontSize: 12.5,
               fontWeight: FontWeight.bold,
             ),
@@ -315,8 +315,8 @@ class AppUpdateNotes extends StatelessWidget {
             child: SingleChildScrollView(
               child: Text(
                 notes,
-                style: const TextStyle(
-                  color: Tokens.dim,
+                style: TextStyle(
+                  color: context.tones.dim,
                   fontSize: 13,
                   height: 1.4,
                 ),
@@ -341,7 +341,7 @@ class AppUpdateActions extends StatelessWidget {
     final u = updater;
     final pill = FilledButton.styleFrom(
       backgroundColor: Theme.of(context).colorScheme.primary,
-      foregroundColor: Tokens.bg,
+      foregroundColor: context.tones.bg,
     );
     final buttons = <Widget>[
       if (u.chaining)

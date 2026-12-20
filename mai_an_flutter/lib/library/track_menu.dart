@@ -39,10 +39,8 @@ Future<void> showTrackMenu(
   VoidCallback? sendToFriend,
   VoidCallback? addToShared,
 }) async {
-  final accent = Theme.of(context).colorScheme.primary;
   final picked = await showFrostedSheet<VoidCallback>(
     context: context,
-    backgroundColor: Tokens.surface,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheet) {
@@ -57,7 +55,7 @@ Future<void> showTrackMenu(
         icon: icon,
         title: title,
         subtitle: subtitle,
-        iconColor: iconColor ?? accent,
+        iconColor: iconColor ?? sheet.palette.accent,
         titleColor: titleColor,
         onTap: run == null ? null : () => Navigator.pop(sheet, run),
       );
@@ -113,7 +111,7 @@ Future<void> showTrackMenu(
                   'Redownload (Different Quality)',
                   redownload,
                   subtitle: 'Select alternate quality tier',
-                  iconColor: Tokens.dim,
+                  iconColor: sheet.tones.dim,
                 ),
               if (convert != null)
                 item(Icons.autorenew_rounded, 'Convert…', convert),
@@ -122,7 +120,7 @@ Future<void> showTrackMenu(
                   Icons.computer_rounded,
                   sendLabel ?? 'Send to computer',
                   send,
-                  iconColor: context.success,
+                  iconColor: sheet.success,
                 ),
               if (keep != null)
                 item(
@@ -132,14 +130,14 @@ Future<void> showTrackMenu(
                   subtitle: kept
                       ? 'Free up space may remove it then'
                       : 'It stays here, and comes back if it goes',
-                  iconColor: Tokens.dim,
+                  iconColor: sheet.tones.dim,
                 ),
               item(
                 Icons.phonelink_erase_rounded,
                 'Remove from this device',
                 a.removeFromDevice,
                 subtitle: 'Frees space. The song stays in your library',
-                iconColor: Tokens.dim,
+                iconColor: sheet.tones.dim,
               ),
               item(
                 Icons.delete_outline_rounded,
@@ -174,7 +172,7 @@ class TrackMenuCard extends StatelessWidget {
         children: [
           Container(
             decoration: BoxDecoration(
-              border: Border.all(color: Tokens.edge),
+              border: Border.all(color: context.tones.edge),
               borderRadius: BorderRadius.circular(10),
             ),
             child: FutureBuilder<String?>(
@@ -198,8 +196,8 @@ class TrackMenuCard extends StatelessWidget {
                   t.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontWeight: FontWeight.w700,
                     fontSize: 15,
                   ),
@@ -210,7 +208,7 @@ class TrackMenuCard extends StatelessWidget {
                     sub,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                    style: TextStyle(color: context.tones.dim, fontSize: 12),
                   ),
                 ],
                 const SizedBox(height: 3),
@@ -222,16 +220,19 @@ class TrackMenuCard extends StatelessWidget {
                     if (t.duration > 0)
                       Text(
                         t.durationLabel,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11,
-                          color: Tokens.textTertiary,
+                          color: context.tones.textTertiary,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
                     if (bitrate != null && bitrate > 0)
                       Text(
                         '${bitrate.round()} kbps',
-                        style: const TextStyle(fontSize: 10, color: Tokens.dim),
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: context.tones.dim,
+                        ),
                       ),
                   ],
                 ),

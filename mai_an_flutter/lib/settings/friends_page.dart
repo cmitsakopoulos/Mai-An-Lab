@@ -222,7 +222,10 @@ class _FriendsGroupState extends State<FriendsGroup> {
       children: [
         if (s['rotate_suggested'] == true) _rotateCard(),
         if (s['error'] case final String e)
-          Dim("The friend link isn't running: $e", color: Tokens.amber),
+          Dim(
+            "The friend link isn't running: $e",
+            color: context.tones.ink(Tokens.amber),
+          ),
         SettingsSection(
           header: 'Friends',
           info:
@@ -539,10 +542,10 @@ class _FriendsGroupState extends State<FriendsGroup> {
             spacing: 8,
             children: [
               if (viaUses > 1)
-                const Dim(
+                Dim(
                   'More than one household used this link — check who sent it.',
                   size: 12,
-                  color: Tokens.amber,
+                  color: context.tones.ink(Tokens.amber),
                 ),
               if (safetyCode != null)
                 Dim('Safety code: $safetyCode (optional check)', size: 12),
@@ -735,8 +738,8 @@ class _FriendsGroupState extends State<FriendsGroup> {
             children: [
               Text(
                 label.isNotEmpty ? 'Invitation · $label' : 'Invitation ready',
-                style: const TextStyle(
-                  color: Tokens.text,
+                style: TextStyle(
+                  color: ctx.tones.text,
                   fontSize: 18,
                   fontWeight: FontWeight.w600,
                 ),
@@ -803,14 +806,14 @@ class _FriendsGroupState extends State<FriendsGroup> {
                       },
                     ),
                     TextButton.icon(
-                      icon: const Icon(
+                      icon: Icon(
                         Icons.block_rounded,
                         size: 18,
-                        color: Tokens.amber,
+                        color: ctx.tones.ink(Tokens.amber),
                       ),
-                      label: const Text(
+                      label: Text(
                         'Turn off',
-                        style: TextStyle(color: Tokens.amber),
+                        style: TextStyle(color: ctx.tones.ink(Tokens.amber)),
                       ),
                       onPressed: () async {
                         Navigator.of(ctx).pop();
@@ -889,10 +892,10 @@ class _PasteInviteDialogState extends State<_PasteInviteDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    backgroundColor: Tokens.surface,
-    title: const Text(
+    backgroundColor: context.tones.surface,
+    title: Text(
       'Paste an invite link',
-      style: TextStyle(color: Tokens.text),
+      style: TextStyle(color: context.tones.text),
     ),
     content: TextField(
       controller: _ctl,
@@ -940,8 +943,8 @@ class _CreateInviteDialogState extends State<_CreateInviteDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    backgroundColor: Tokens.surface,
-    title: const Text('Invite someone', style: TextStyle(color: Tokens.text)),
+    backgroundColor: context.tones.surface,
+    title: Text('Invite someone', style: TextStyle(color: context.tones.text)),
     content: SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1149,8 +1152,8 @@ class _FriendSheetState extends State<_FriendSheet> {
                       child: SelectableText(
                         code,
                         key: const ValueKey('friend-safety-code'),
-                        style: const TextStyle(
-                          color: Tokens.text,
+                        style: TextStyle(
+                          color: context.tones.text,
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
                         ),

@@ -65,7 +65,9 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
   bool _finishing = false;
 
   int get slideCount => widget.iphoneSoulseek == null ? 3 : 4;
-  Color get accent => _hex(accentHex);
+  Color get accent => context.tones.isLight
+      ? Tokens.lightAccent(_hex(accentHex))
+      : _hex(accentHex);
 
   @override
   void dispose() {
@@ -117,9 +119,9 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
         constraints: const BoxConstraints(maxWidth: 420, maxHeight: 560),
         padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
         decoration: BoxDecoration(
-          color: Tokens.surface,
+          color: context.tones.surface,
           borderRadius: BorderRadius.circular(Tokens.radiusSheet),
-          border: Border.all(color: Tokens.glassEdge),
+          border: Border.all(color: context.tones.glassEdge),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -154,7 +156,9 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
           width: i == slide ? 22 : 7,
           height: 7,
           decoration: BoxDecoration(
-            color: i == slide ? accent : Tokens.text.withValues(alpha: 0.25),
+            color: i == slide
+                ? accent
+                : context.tones.text.withValues(alpha: 0.25),
             borderRadius: BorderRadius.circular(4),
           ),
         ),
@@ -182,8 +186,8 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
                 children: [
                   Text(
                     title,
-                    style: const TextStyle(
-                      color: Tokens.text,
+                    style: TextStyle(
+                      color: context.tones.text,
                       fontSize: 17,
                       fontWeight: FontWeight.w800,
                     ),
@@ -191,7 +195,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
                   const SizedBox(height: 2),
                   Text(
                     sub,
-                    style: const TextStyle(color: Tokens.dim, fontSize: 11),
+                    style: TextStyle(color: context.tones.dim, fontSize: 11),
                   ),
                 ],
               ),
@@ -200,7 +204,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
               padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 8),
               decoration: BoxDecoration(
                 color: accent.withValues(alpha: 0.12),
-                border: Border.all(color: Tokens.tintEdge(accent)),
+                border: Border.all(color: context.tones.tintEdge(accent)),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
@@ -217,7 +221,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
       );
 
   Widget _divider() =>
-      Divider(color: Tokens.text.withValues(alpha: 0.12), height: 1);
+      Divider(color: context.tones.text.withValues(alpha: 0.12), height: 1);
 
   Widget _primary(String label, IconData icon, VoidCallback? onTap) => SizedBox(
     height: 44,
@@ -225,7 +229,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
       onPressed: onTap,
       style: FilledButton.styleFrom(
         backgroundColor: accent,
-        foregroundColor: Tokens.bg,
+        foregroundColor: context.tones.bg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Tokens.radiusControl),
         ),
@@ -255,8 +259,8 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
         child: OutlinedButton(
           onPressed: onTap,
           style: OutlinedButton.styleFrom(
-            foregroundColor: color ?? Tokens.text,
-            side: const BorderSide(color: Tokens.edge),
+            foregroundColor: color ?? context.tones.text,
+            side: BorderSide(color: context.tones.edge),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(Tokens.radiusControl),
             ),
@@ -271,12 +275,12 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
     hintText: hint,
     isDense: true,
     filled: true,
-    fillColor: Tokens.text.withValues(alpha: 0.06),
-    labelStyle: const TextStyle(color: Tokens.dim, fontSize: 12),
-    hintStyle: const TextStyle(color: Tokens.textTertiary, fontSize: 12),
+    fillColor: context.tones.text.withValues(alpha: 0.06),
+    labelStyle: TextStyle(color: context.tones.dim, fontSize: 12),
+    hintStyle: TextStyle(color: context.tones.textTertiary, fontSize: 12),
     enabledBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(8),
-      borderSide: const BorderSide(color: Tokens.edge),
+      borderSide: BorderSide(color: context.tones.edge),
     ),
     focusedBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(8),
@@ -287,9 +291,9 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
   Widget _card(List<Widget> children) => Container(
     padding: const EdgeInsets.all(12),
     decoration: BoxDecoration(
-      color: Tokens.surface2,
+      color: context.tones.surface2,
       borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: Tokens.edge),
+      border: Border.all(color: context.tones.edge),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -387,8 +391,8 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
                   children: [
                     Text(
                       title,
-                      style: const TextStyle(
-                        color: Tokens.text,
+                      style: TextStyle(
+                        color: context.tones.text,
                         fontSize: 11.5,
                         fontWeight: FontWeight.bold,
                       ),
@@ -397,7 +401,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
                       desc,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Tokens.dim, fontSize: 10),
+                      style: TextStyle(color: context.tones.dim, fontSize: 10),
                     ),
                   ],
                 ),
@@ -412,7 +416,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
   // ── slide 1: folder ──────────────────────────────────────────
 
   Widget _sources() {
-    const field = TextStyle(color: Tokens.text, fontSize: 12.5);
+    final field = TextStyle(color: context.tones.text, fontSize: 12.5);
     return _slide(
       _header(
         Icons.folder_special_rounded,
@@ -423,10 +427,10 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
       ),
       [
         _card([
-          const Text(
+          Text(
             'Local Library Folder',
             style: TextStyle(
-              color: Tokens.text,
+              color: context.tones.text,
               fontSize: 12,
               fontWeight: FontWeight.bold,
             ),
@@ -461,7 +465,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
                       'Scan the library again after adding songs.'
                 : 'Indexed when you finish. You can change or add folders anytime '
                       'in Settings.',
-            style: const TextStyle(color: Tokens.dim, fontSize: 10),
+            style: TextStyle(color: context.tones.dim, fontSize: 10),
           ),
         ]),
       ],
@@ -469,7 +473,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
         children: [
           _outlined('BACK', () => _go(0)),
           const SizedBox(width: 8),
-          _outlined('SKIP', () => _go(2), color: Tokens.dim),
+          _outlined('SKIP', () => _go(2), color: context.tones.dim),
           const SizedBox(width: 8),
           Expanded(
             child: _primary(
@@ -545,10 +549,10 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
     ),
     [
       const SizedBox(height: 2),
-      const Text(
+      Text(
         'THEME ACCENT',
         style: TextStyle(
-          color: Tokens.dim,
+          color: context.tones.dim,
           fontSize: 10,
           fontWeight: FontWeight.w700,
         ),
@@ -570,7 +574,9 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
                     shape: BoxShape.circle,
                     border: Border.all(
                       width: hex == accentHex ? 3 : 1,
-                      color: hex == accentHex ? Colors.white : Tokens.edge,
+                      color: hex == accentHex
+                          ? Colors.white
+                          : context.tones.edge,
                     ),
                   ),
                 ),
@@ -579,10 +585,10 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
         ],
       ),
       const SizedBox(height: 18),
-      const Text(
+      Text(
         'STARTUP SCREEN',
         style: TextStyle(
-          color: Tokens.dim,
+          color: context.tones.dim,
           fontSize: 10,
           fontWeight: FontWeight.w700,
         ),
@@ -604,10 +610,10 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
                 decoration: BoxDecoration(
                   color: key == startup
                       ? accent
-                      : Tokens.text.withValues(alpha: 0.08),
+                      : context.tones.text.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: key == startup ? accent : Tokens.edge,
+                    color: key == startup ? accent : context.tones.edge,
                   ),
                 ),
                 child: Row(
@@ -616,13 +622,15 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
                     Icon(
                       _startupIcons[key],
                       size: 14,
-                      color: key == startup ? Tokens.bg : accent,
+                      color: key == startup ? context.tones.bg : accent,
                     ),
                     const SizedBox(width: 6),
                     Text(
                       label,
                       style: TextStyle(
-                        color: key == startup ? Tokens.bg : Tokens.text,
+                        color: key == startup
+                            ? context.tones.bg
+                            : context.tones.text,
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
                       ),
@@ -637,20 +645,20 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
       Container(
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
-          color: Tokens.surface2,
+          color: context.tones.surface2,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: Tokens.edge),
+          border: Border.all(color: context.tones.edge),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Icon(Icons.lightbulb_rounded, color: accent, size: 15),
             const SizedBox(width: 8),
-            const Expanded(
+            Expanded(
               child: Text(
                 'Pro Tip: Long-press any track for technical audio specs and '
                 'instant acoustic similarity walks.',
-                style: TextStyle(color: Tokens.dim, fontSize: 10),
+                style: TextStyle(color: context.tones.dim, fontSize: 10),
               ),
             ),
           ],

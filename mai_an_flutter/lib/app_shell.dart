@@ -756,11 +756,12 @@ class AppShellState extends State<AppShell> {
     final searchTheme = widget.searchTheme ?? Theme.of(context);
     final dockTheme = tab == AppTab.search ? searchTheme : Theme.of(context);
     final light = dockTheme.brightness == Brightness.light;
-    // Player and download overlays still use the app's dark surfaces.
-    Widget darkOverlay(Widget child) => GlassScope(
-      opacity: light ? 1 : GlassScope.opacityOf(context),
-      child: child,
-    );
+    // Keep iOS routes under the live app theme. A nested Theme is captured
+    // when a sheet opens and would freeze its colours until dismissal.
+    Widget tabTheme(ThemeData data, Widget child) =>
+        defaultTargetPlatform == TargetPlatform.iOS
+        ? child
+        : Theme(data: data, child: child);
     // Back on a main tab sends the app to the background (like Home)
     // instead of finishing it; playback carries on either way.
     final shell = PopScope(
@@ -806,9 +807,9 @@ class AppShellState extends State<AppShell> {
               ),
               _FadeTab(
                 active: tab == AppTab.search,
-                child: Theme(
-                  data: searchTheme,
-                  child: Material(
+                child: tabTheme(
+                  searchTheme,
+                  Material(
                     color: searchTheme.scaffoldBackgroundColor,
                     child: SearchScreen(
                       landing: widget.landing,
@@ -856,9 +857,9 @@ class AppShellState extends State<AppShell> {
                     children: [
                       if (widget.downloads != null ||
                           widget.searchController != null)
-                        Theme(
-                          data: dockTheme,
-                          child: SourceCapsule(
+                        tabTheme(
+                          dockTheme,
+                          SourceCapsule(
                             search: widget.searchController,
                             soulseek: widget.searchController?.soulseek,
                             downloads: widget.downloads,
@@ -889,9 +890,9 @@ class AppShellState extends State<AppShell> {
                                   },
                           ),
                         ),
-                      Theme(
-                        data: dockTheme,
-                        child: ActivityPill(
+                      tabTheme(
+                        dockTheme,
+                        ActivityPill(
                           analysis: widget.library.analysis,
                           onOpenAudioSettings: widget.settings == null
                               ? null
@@ -903,13 +904,19 @@ class AppShellState extends State<AppShell> {
                         valueListenable: widget.player,
                         builder: (context, player, _) => player == null
                             ? const SizedBox.shrink()
-                            : darkOverlay(
-                                MiniPlayer(player: player, grouped: true),
+                            : GlassScope(
+                                opacity: light && widget.searchTheme != null
+                                    ? 1
+                                    : GlassScope.opacityOf(context),
+                                child: MiniPlayer(
+                                  player: player,
+                                  grouped: true,
+                                ),
                               ),
                       ),
-                      Theme(
-                        data: dockTheme,
-                        child: ListenableBuilder(
+                      tabTheme(
+                        dockTheme,
+                        ListenableBuilder(
                           listenable:
                               widget.settings?.sync?.friends ?? const _Never(),
                           builder: (context, _) => _TabBar(

@@ -186,7 +186,7 @@ class TogetherScreenState extends State<TogetherScreen> {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (ctx) => Scaffold(
-          backgroundColor: Tokens.bg,
+          backgroundColor: ctx.tones.bg,
           body: SafeArea(
             top: false,
             child: AssistantScreen(
@@ -268,7 +268,10 @@ class TogetherScreenState extends State<TogetherScreen> {
           onTap: () => _page(SettingsPage.friends),
         ),
       if (s['error'] case final String e)
-        _Note("The friend link isn't running: $e", color: Tokens.amber),
+        _Note(
+          "The friend link isn't running: $e",
+          color: context.tones.ink(Tokens.amber),
+        ),
       HubActivityCard(
         items: [..._asks(asks), ..._listening(s)],
         onTap: widget.onOpenPage == null
@@ -317,7 +320,7 @@ class TogetherScreenState extends State<TogetherScreen> {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (ctx) => Scaffold(
-          backgroundColor: Tokens.bg,
+          backgroundColor: ctx.tones.bg,
           body: SafeArea(
             top: false,
             child: PageHeader(
@@ -425,7 +428,9 @@ class TogetherScreenState extends State<TogetherScreen> {
           detail: sync.isConnected
               ? (server == null ? 'Devices and sync' : 'To $server')
               : 'Link to your Mac or server',
-          dot: sync.isConnected ? Tokens.accentGreen : Tokens.textTertiary,
+          dot: sync.isConnected
+              ? context.tones.ink(Tokens.accentGreen)
+              : context.tones.textTertiary,
           onTap: () => _page(SettingsPage.companion),
         ),
       if (party != null)
@@ -434,7 +439,7 @@ class TogetherScreenState extends State<TogetherScreen> {
           icon: Icons.celebration_rounded,
           title: 'Party',
           detail: hubPartyLine(on: party.on),
-          dot: party.on ? Tokens.accentGreen : null,
+          dot: party.on ? context.tones.ink(Tokens.accentGreen) : null,
           onTap: () => _page(SettingsPage.party),
         ),
     ];
@@ -450,7 +455,7 @@ class TogetherScreenState extends State<TogetherScreen> {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: accent.withValues(alpha: 0.18),
-          border: Border.all(color: Tokens.tintEdge(accent)),
+          border: Border.all(color: context.tones.tintEdge(accent)),
         ),
         // A bot, not a pin: Jarvis is the assistant, not a person (5.3 fixes H4).
         child: Icon(Icons.smart_toy_rounded, color: accent, size: 24),
@@ -489,7 +494,7 @@ class TogetherScreenState extends State<TogetherScreen> {
             },
       subIconColor:
           c['last_state'] == 'refused' || c['last_state'] == 'needs_update'
-          ? Tokens.amber
+          ? context.tones.ink(Tokens.amber)
           : null,
       trailing: Column(
         mainAxisSize: MainAxisSize.min,
@@ -499,7 +504,7 @@ class TogetherScreenState extends State<TogetherScreen> {
             Text(
               chatTime(at),
               style: TextStyle(
-                color: unread > 0 ? accent : Tokens.textTertiary,
+                color: unread > 0 ? accent : context.tones.textTertiary,
                 fontSize: 11,
               ),
             ),
@@ -711,8 +716,8 @@ class _Row extends StatelessWidget {
                     title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Tokens.text,
+                    style: TextStyle(
+                      color: context.tones.text,
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
                     ),
@@ -729,7 +734,7 @@ class _Row extends StatelessWidget {
                                 child: Icon(
                                   ic,
                                   size: 15,
-                                  color: subIconColor ?? Tokens.dim,
+                                  color: subIconColor ?? context.tones.dim,
                                 ),
                               ),
                             ),
@@ -739,7 +744,7 @@ class _Row extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: bold ? Tokens.text : Tokens.dim,
+                        color: bold ? context.tones.text : context.tones.dim,
                         fontWeight: bold ? FontWeight.w600 : null,
                         fontSize: 13,
                       ),
@@ -768,7 +773,7 @@ class _Note extends StatelessWidget {
       Tokens.pagePad(context),
       4,
     ),
-    child: Text(text, style: TextStyle(color: color ?? Tokens.dim)),
+    child: Text(text, style: TextStyle(color: color ?? context.tones.dim)),
   );
 }
 
@@ -795,9 +800,9 @@ class _Prompt extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: Tokens.surface,
+          color: context.tones.surface,
           borderRadius: BorderRadius.circular(Tokens.radiusCard + 4),
-          border: Border.all(color: Tokens.edge),
+          border: Border.all(color: context.tones.edge),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -806,14 +811,14 @@ class _Prompt extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               title,
-              style: const TextStyle(
-                color: Tokens.text,
+              style: TextStyle(
+                color: context.tones.text,
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
               ),
             ),
             const SizedBox(height: 4),
-            Text(body, style: const TextStyle(color: Tokens.dim)),
+            Text(body, style: TextStyle(color: context.tones.dim)),
             const SizedBox(height: 10),
             FilledButton(onPressed: onTap, child: Text(action)),
           ],

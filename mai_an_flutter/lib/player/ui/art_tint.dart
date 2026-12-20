@@ -119,7 +119,7 @@ class BlurredArtBackdrop extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            const ColoredBox(color: Tokens.bg),
+            ColoredBox(color: context.tones.bg),
             if (hasArt)
               ImageFiltered(
                 imageFilter: ui.ImageFilter.blur(
@@ -142,7 +142,7 @@ class BlurredArtBackdrop extends StatelessWidget {
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [tint.withValues(alpha: 0.22), Tokens.bg],
+                    colors: [tint.withValues(alpha: 0.22), context.tones.bg],
                   ),
                 ),
               ),
@@ -153,12 +153,12 @@ class BlurredArtBackdrop extends StatelessWidget {
                   end: Alignment.bottomCenter,
                   stops: const [0.0, 0.48, 1.0],
                   colors: [
-                    const Color(0x88000000),
+                    context.tones.bg.withAlpha(0x88),
                     Color.alphaBlend(
                       tint.withValues(alpha: 0.08),
-                      const Color(0xB8000000),
+                      context.tones.bg.withAlpha(0xB8),
                     ),
-                    const Color(0xEC000000),
+                    context.tones.bg.withAlpha(0xEC),
                   ],
                 ),
               ),

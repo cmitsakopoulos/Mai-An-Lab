@@ -70,9 +70,13 @@ class TrackRow extends StatelessWidget {
     if (trailing case final t?) {
       end = t;
     } else if (grey && track.canGet) {
-      end = const Padding(
+      end = Padding(
         padding: EdgeInsets.only(left: 12),
-        child: Icon(Icons.cloud_download_outlined, size: 20, color: Tokens.dim),
+        child: Icon(
+          Icons.cloud_download_outlined,
+          size: 20,
+          color: context.tones.dim,
+        ),
       );
     } else if (track.duration > 0) {
       final accent = Theme.of(context).colorScheme.primary;
@@ -81,7 +85,7 @@ class TrackRow extends StatelessWidget {
         child: Text(
           track.durationLabel,
           style: TextStyle(
-            color: playing ? accent : Tokens.textTertiary,
+            color: playing ? accent : context.tones.textTertiary,
             fontSize: 12,
             fontFeatures: const [FontFeature.tabularFigures()],
           ),

@@ -463,9 +463,9 @@ class _QueueRoadmapState extends State<QueueRoadmap>
                   Container(
                     margin: const EdgeInsets.fromLTRB(12, 8, 12, 6),
                     decoration: BoxDecoration(
-                      color: Tokens.bg,
+                      color: context.tones.bg,
                       borderRadius: BorderRadius.circular(Tokens.radiusCard),
-                      border: Border.all(color: Tokens.edge),
+                      border: Border.all(color: context.tones.edge),
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: Stack(
@@ -502,6 +502,7 @@ class _QueueRoadmapState extends State<QueueRoadmap>
                                     child: CustomPaint(
                                       size: Size(w, h),
                                       painter: _RoadmapPainter(
+                                        tones: context.tones,
                                         layout: layout,
                                         selectedPath: _selectedPath,
                                         selectedClusterKey:
@@ -574,11 +575,11 @@ class _QueueRoadmapState extends State<QueueRoadmap>
                                   vertical: 5,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: Tokens.surface2.withValues(
+                                  color: context.tones.surface2.withValues(
                                     alpha: 0.88,
                                   ),
                                   borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: Tokens.edge),
+                                  border: Border.all(color: context.tones.edge),
                                 ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
@@ -595,8 +596,8 @@ class _QueueRoadmapState extends State<QueueRoadmap>
                                     Text(
                                       '${upcomingEntries.length} up next'
                                       '${layout.clusters.isNotEmpty ? ' · ${layout.clusters.length} clusters' : ''}',
-                                      style: const TextStyle(
-                                        color: Tokens.text,
+                                      style: TextStyle(
+                                        color: context.tones.text,
                                         fontSize: 11,
                                         fontWeight: FontWeight.w600,
                                       ),
@@ -608,7 +609,7 @@ class _QueueRoadmapState extends State<QueueRoadmap>
                               Tooltip(
                                 message: 'Reset zoom',
                                 child: Material(
-                                  color: Tokens.surface2.withValues(
+                                  color: context.tones.surface2.withValues(
                                     alpha: 0.88,
                                   ),
                                   borderRadius: BorderRadius.circular(10),
@@ -620,7 +621,7 @@ class _QueueRoadmapState extends State<QueueRoadmap>
                                       decoration: BoxDecoration(
                                         borderRadius: BorderRadius.circular(10),
                                         border: Border.all(
-                                          color: Tokens.tintEdge(accent),
+                                          color: context.tones.tintEdge(accent),
                                         ),
                                       ),
                                       child: Icon(
@@ -772,13 +773,13 @@ class _QueueRoadmapState extends State<QueueRoadmap>
           Icon(
             Icons.touch_app_rounded,
             size: 14,
-            color: Tokens.dim.withValues(alpha: 0.8),
+            color: context.tones.dim.withValues(alpha: 0.8),
           ),
           const SizedBox(width: 6),
-          const Expanded(
+          Expanded(
             child: Text(
               'Tap any nearby track or distant cluster to preview & reseed',
-              style: TextStyle(color: Tokens.dim, fontSize: 11.5),
+              style: TextStyle(color: context.tones.dim, fontSize: 11.5),
             ),
           ),
         ],
@@ -799,18 +800,18 @@ class _QueueRoadmapState extends State<QueueRoadmap>
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
           decoration: BoxDecoration(
-            color: Tokens.surface2,
+            color: context.tones.surface2,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Tokens.edge),
+            border: Border.all(color: context.tones.edge),
           ),
           child: Row(
             children: [
               Icon(Icons.radar_rounded, size: 16, color: accent),
               const SizedBox(width: 8),
-              const Text(
+              Text(
                 'Distance',
                 style: TextStyle(
-                  color: Tokens.text,
+                  color: context.tones.text,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
@@ -820,8 +821,8 @@ class _QueueRoadmapState extends State<QueueRoadmap>
                 child: SliderTheme(
                   data: SliderTheme.of(context).copyWith(
                     activeTrackColor: accent,
-                    inactiveTrackColor: Tokens.border,
-                    thumbColor: Tokens.text,
+                    inactiveTrackColor: context.tones.border,
+                    thumbColor: context.tones.text,
                     trackHeight: 3,
                     overlayShape: const RoundSliderOverlayShape(
                       overlayRadius: 14,
@@ -1136,7 +1137,9 @@ class _RoadmapLayout {
 }
 
 class _RoadmapPainter extends CustomPainter {
+  final SurfaceTones tones;
   _RoadmapPainter({
+    required this.tones,
     required this.layout,
     required this.selectedPath,
     required this.selectedClusterKey,
@@ -1157,7 +1160,7 @@ class _RoadmapPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final k = 1.0 / transform.value.getMaxScaleOnAxis().clamp(0.5, 6.0);
-    canvas.drawRect(Offset.zero & size, Paint()..color = Tokens.bg);
+    canvas.drawRect(Offset.zero & size, Paint()..color = tones.bg);
 
     final center = layout.nodes.where((n) => n.isCurrent).firstOrNull;
 
@@ -1305,7 +1308,7 @@ class _RoadmapPainter extends CustomPainter {
           style: TextStyle(
             fontSize: 8.5 * k,
             fontWeight: FontWeight.w700,
-            color: Tokens.text,
+            color: tones.text,
             height: 1.0,
           ),
         ),
@@ -1321,7 +1324,7 @@ class _RoadmapPainter extends CustomPainter {
       );
       canvas.drawRRect(
         RRect.fromRectAndRadius(rect, Radius.circular(6 * k)),
-        Paint()..color = Tokens.surface2.withValues(alpha: 0.88),
+        Paint()..color = tones.surface2.withValues(alpha: 0.88),
       );
       tp.paint(canvas, rect.center - Offset(tp.width / 2, tp.height / 2));
       tp.dispose();
@@ -1394,7 +1397,7 @@ class _RoadmapPainter extends CustomPainter {
             style: TextStyle(
               fontSize: 8.5 * k,
               fontWeight: FontWeight.w800,
-              color: Tokens.bg,
+              color: tones.bg,
               height: 1,
             ),
           ),
@@ -1434,6 +1437,7 @@ class _RoadmapPainter extends CustomPainter {
   /// selection does.
   @override
   bool shouldRepaint(_RoadmapPainter old) =>
+      old.tones != tones ||
       !identical(old.layout, layout) ||
       old.selectedPath != selectedPath ||
       old.selectedClusterKey != selectedClusterKey ||
@@ -1462,9 +1466,9 @@ class _ReadoutFrame extends StatelessWidget {
     child: Container(
       padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
       decoration: BoxDecoration(
-        color: Tokens.surface2,
+        color: context.tones.surface2,
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
-        border: Border.all(color: Tokens.tintEdge(accent)),
+        border: Border.all(color: context.tones.tintEdge(accent)),
       ),
       child: Row(
         children: [
@@ -1479,8 +1483,8 @@ class _ReadoutFrame extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
                   ),
@@ -1490,7 +1494,7 @@ class _ReadoutFrame extends StatelessWidget {
                   subtitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Tokens.dim, fontSize: 11),
+                  style: TextStyle(color: context.tones.dim, fontSize: 11),
                 ),
               ],
             ),
@@ -1529,19 +1533,21 @@ class _ActionPill extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(Tokens.radiusChip),
-          border: filled ? null : Border.all(color: Tokens.tintEdge(color)),
+          border: filled
+              ? null
+              : Border.all(color: context.tones.tintEdge(color)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 14, color: filled ? Tokens.bg : color),
+            Icon(icon, size: 14, color: filled ? context.tones.bg : color),
             const SizedBox(width: 4),
             Text(
               label,
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w800,
-                color: filled ? Tokens.bg : color,
+                color: filled ? context.tones.bg : color,
               ),
             ),
           ],
@@ -1574,10 +1580,10 @@ class _RoadmapLoading extends StatelessWidget {
               size: 40,
             ),
             const SizedBox(height: 12),
-            const Text(
+            Text(
               'Drawing Roadmap',
               style: TextStyle(
-                color: Tokens.text,
+                color: context.tones.text,
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
               ),
@@ -1595,7 +1601,7 @@ class _RoadmapLoading extends StatelessWidget {
                     value: v,
                     minHeight: 4,
                     color: accent,
-                    backgroundColor: Tokens.surface2,
+                    backgroundColor: context.tones.surface2,
                   ),
                 ),
               ),
@@ -1604,8 +1610,8 @@ class _RoadmapLoading extends StatelessWidget {
             Text(
               label,
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: Tokens.dim,
+              style: TextStyle(
+                color: context.tones.dim,
                 fontSize: 12,
                 fontFeatures: [FontFeature.tabularFigures()],
               ),
@@ -1648,8 +1654,8 @@ class _RoadmapStatusCard extends StatelessWidget {
             Text(
               title,
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: Tokens.text,
+              style: TextStyle(
+                color: context.tones.text,
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
               ),
@@ -1658,7 +1664,7 @@ class _RoadmapStatusCard extends StatelessWidget {
             Text(
               subtitle,
               textAlign: TextAlign.center,
-              style: const TextStyle(color: Tokens.dim, fontSize: 12.5),
+              style: TextStyle(color: context.tones.dim, fontSize: 12.5),
             ),
             if (progress != null) ...[
               const SizedBox(height: 14),
@@ -1667,7 +1673,7 @@ class _RoadmapStatusCard extends StatelessWidget {
                 child: LinearProgressIndicator(
                   value: progress,
                   color: accent,
-                  backgroundColor: Tokens.surface2,
+                  backgroundColor: context.tones.surface2,
                 ),
               ),
             ],
@@ -1676,7 +1682,7 @@ class _RoadmapStatusCard extends StatelessWidget {
               FilledButton(
                 style: FilledButton.styleFrom(
                   backgroundColor: accent,
-                  foregroundColor: Tokens.bg,
+                  foregroundColor: context.tones.bg,
                 ),
                 onPressed: onAction,
                 child: Text(actionLabel!),

@@ -32,12 +32,13 @@ class MatchPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = matchState(match);
+    final color = s.has ? context.tones.ink(s.color) : context.tones.dim;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
-        color: s.color.withValues(alpha: 0.14),
+        color: color.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: s.color.withValues(alpha: 0.4)),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -45,13 +46,13 @@ class MatchPill extends StatelessWidget {
           Icon(
             s.has ? Icons.check_circle_rounded : Icons.search_rounded,
             size: 12,
-            color: s.color,
+            color: color,
           ),
           const SizedBox(width: 4),
           Text(
             s.label,
             style: TextStyle(
-              color: s.color,
+              color: color,
               fontSize: 11,
               fontWeight: FontWeight.w600,
             ),
@@ -172,8 +173,8 @@ class _OverlapState extends State<_Overlap> {
               Expanded(
                 child: Text(
                   'You and ${widget.name}',
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontSize: 20,
                     fontWeight: FontWeight.w800,
                   ),
@@ -206,7 +207,7 @@ class _OverlapState extends State<_Overlap> {
             if (v['at'] case final int at)
               Text(
                 'As of ${ago(at)}',
-                style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                style: TextStyle(color: context.tones.dim, fontSize: 12),
               ),
             const SizedBox(height: 12),
             Row(
@@ -218,10 +219,10 @@ class _OverlapState extends State<_Overlap> {
             ),
             if (artists.isNotEmpty) ...[
               const SizedBox(height: 16),
-              const Text(
+              Text(
                 'ARTISTS YOU BOTH PLAY',
                 style: TextStyle(
-                  color: Tokens.dim,
+                  color: context.tones.dim,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                   letterSpacing: 0.6,
@@ -244,8 +245,8 @@ class _OverlapState extends State<_Overlap> {
                   Expanded(
                     child: Text(
                       "${widget.name.toUpperCase()}'S MOST PLAYED",
-                      style: const TextStyle(
-                        color: Tokens.dim,
+                      style: TextStyle(
+                        color: context.tones.dim,
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                         letterSpacing: 0.6,
@@ -270,14 +271,14 @@ class _OverlapState extends State<_Overlap> {
 
   Widget _quiet(String text) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 24),
-    child: Text(text, style: const TextStyle(color: Tokens.dim)),
+    child: Text(text, style: TextStyle(color: context.tones.dim)),
   );
 
   Widget _stat(String big, String small, Color accent) => Expanded(
     child: Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Tokens.surface2,
+        color: context.tones.surface2,
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
       ),
       child: Column(
@@ -291,7 +292,7 @@ class _OverlapState extends State<_Overlap> {
               fontWeight: FontWeight.w800,
             ),
           ),
-          Text(small, style: const TextStyle(color: Tokens.dim, fontSize: 12)),
+          Text(small, style: TextStyle(color: context.tones.dim, fontSize: 12)),
         ],
       ),
     ),
@@ -408,14 +409,14 @@ class _PickerState extends State<_Picker> {
         height: MediaQuery.sizeOf(context).height * 0.7,
         child: Column(
           children: [
-            const Padding(
+            Padding(
               padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
                   'Send a song',
                   style: TextStyle(
-                    color: Tokens.text,
+                    color: context.tones.text,
                     fontSize: 20,
                     fontWeight: FontWeight.w800,
                   ),
@@ -447,7 +448,7 @@ class _PickerState extends State<_Picker> {
                   hintText: 'Search your library',
                   prefixIcon: const Icon(Icons.search_rounded),
                   filled: true,
-                  fillColor: Tokens.surface2,
+                  fillColor: context.tones.surface2,
                   isDense: true,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(22),

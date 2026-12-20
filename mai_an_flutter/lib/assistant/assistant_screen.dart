@@ -181,7 +181,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
             HeaderAction(
               icon: Icons.delete_outline_rounded,
               tooltip: 'Clear conversation history',
-              color: msgs.isNotEmpty ? null : Tokens.textTertiary,
+              color: msgs.isNotEmpty ? null : context.tones.textTertiary,
               onPressed: c.clearChat,
             ),
             if (widget.onOpenSettings case final open?
@@ -292,15 +292,15 @@ class _AssistantScreenState extends State<AssistantScreen> {
                     right: 0,
                     bottom: 0,
                     child: DecoratedBox(
-                      decoration: const BoxDecoration(
+                      decoration: BoxDecoration(
                         gradient: LinearGradient(
                           begin: Alignment.bottomCenter,
                           end: Alignment.topCenter,
                           stops: [0.0, 0.75, 1.0],
                           colors: [
-                            Color(0xE6000000),
-                            Color(0x88000000),
-                            Color(0x00000000),
+                            context.tones.bg.withAlpha(0xE6),
+                            context.tones.bg.withAlpha(0x88),
+                            context.tones.bg.withAlpha(0x00),
                           ],
                         ),
                       ),
@@ -405,9 +405,9 @@ class _GlassComposerState extends State<_GlassComposer> {
         : Colors.white;
 
     final borderColor = widget.micListening
-        ? Tokens.tintEdge(context.danger)
+        ? context.tones.tintEdge(context.danger)
         : _focused
-        ? Tokens.textTertiary
+        ? context.tones.textTertiary
         : null;
 
     return GlassSurface(
@@ -439,7 +439,7 @@ class _GlassComposerState extends State<_GlassComposer> {
                         : Colors.transparent,
                     border: widget.micListening
                         ? Border.all(
-                            color: Tokens.tintEdge(context.danger),
+                            color: context.tones.tintEdge(context.danger),
                             width: 1.5,
                           )
                         : null,
@@ -447,7 +447,9 @@ class _GlassComposerState extends State<_GlassComposer> {
                   child: Icon(
                     Icons.mic_rounded,
                     size: 20,
-                    color: widget.micListening ? context.danger : Tokens.dim,
+                    color: widget.micListening
+                        ? context.danger
+                        : context.tones.dim,
                   ),
                 ),
               ),
@@ -461,8 +463,8 @@ class _GlassComposerState extends State<_GlassComposer> {
               cursorColor: accent,
               minLines: 1,
               maxLines: 4,
-              style: const TextStyle(
-                color: Tokens.text,
+              style: TextStyle(
+                color: context.tones.text,
                 fontSize: 15,
                 height: 1.3,
               ),
@@ -471,7 +473,7 @@ class _GlassComposerState extends State<_GlassComposer> {
               decoration: InputDecoration(
                 hintText: 'Ask me anything, sir…',
                 hintStyle: TextStyle(
-                  color: Tokens.dim.withValues(alpha: 0.9),
+                  color: context.tones.dim.withValues(alpha: 0.9),
                   fontSize: 15,
                   height: 1.3,
                 ),
@@ -508,12 +510,12 @@ class _GlassComposerState extends State<_GlassComposer> {
                         shape: BoxShape.circle,
                         color: hasText
                             ? accent
-                            : Colors.white.withValues(alpha: 0.08),
+                            : context.tones.text.withValues(alpha: 0.08),
                       ),
                       child: Icon(
                         Icons.arrow_upward_rounded,
                         size: 19,
-                        color: hasText ? onAccent : Tokens.dim,
+                        color: hasText ? onAccent : context.tones.dim,
                       ),
                     ),
                   ),
@@ -556,28 +558,32 @@ class _EmptyState extends StatelessWidget {
                 shape: BoxShape.circle,
                 color: accent.withValues(alpha: 0.14),
                 border: Border.all(
-                  color: Tokens.tintEdge(accent),
+                  color: context.tones.tintEdge(accent),
                   width: Tokens.edgeWidth,
                 ),
               ),
               child: Icon(Icons.auto_awesome_rounded, color: accent, size: 32),
             ),
             const SizedBox(height: 14),
-            const Text(
+            Text(
               'Jarvis',
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: Tokens.text,
+                color: context.tones.text,
                 fontSize: 22,
                 fontWeight: FontWeight.w800,
                 letterSpacing: -0.3,
               ),
             ),
             const SizedBox(height: 6),
-            const Text(
+            Text(
               'At your service, sir. Pick a suggestion or ask anything.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: Tokens.dim, fontSize: 13, height: 1.35),
+              style: TextStyle(
+                color: context.tones.dim,
+                fontSize: 13,
+                height: 1.35,
+              ),
             ),
             const SizedBox(height: 22),
             LayoutBuilder(
@@ -615,8 +621,8 @@ class _EmptyState extends StatelessWidget {
                                 label,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Tokens.text,
+                                style: TextStyle(
+                                  color: context.tones.text,
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
                                   height: 1.25,
@@ -670,8 +676,8 @@ class _StatusBubble extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 label,
-                style: const TextStyle(
-                  color: Tokens.text,
+                style: TextStyle(
+                  color: context.tones.text,
                   fontSize: 13,
                   fontWeight: FontWeight.w500,
                 ),
@@ -827,46 +833,46 @@ class _BubbleRow extends StatelessWidget {
       selectable: true,
       onTapLink: (_, href, _) => onLinkTap(href),
       styleSheet: MarkdownStyleSheet(
-        p: const TextStyle(color: Tokens.text, fontSize: 14.5, height: 1.45),
-        strong: const TextStyle(
-          color: Tokens.text,
+        p: TextStyle(color: context.tones.text, fontSize: 14.5, height: 1.45),
+        strong: TextStyle(
+          color: context.tones.text,
           fontSize: 14.5,
           fontWeight: FontWeight.w700,
         ),
-        em: const TextStyle(
-          color: Tokens.text,
+        em: TextStyle(
+          color: context.tones.text,
           fontSize: 14.5,
           fontStyle: FontStyle.italic,
         ),
-        h1: const TextStyle(
-          color: Tokens.text,
+        h1: TextStyle(
+          color: context.tones.text,
           fontSize: 19,
           fontWeight: FontWeight.w700,
         ),
-        h2: const TextStyle(
-          color: Tokens.text,
+        h2: TextStyle(
+          color: context.tones.text,
           fontSize: 16.5,
           fontWeight: FontWeight.w700,
         ),
-        h3: const TextStyle(
-          color: Tokens.text,
+        h3: TextStyle(
+          color: context.tones.text,
           fontSize: 15,
           fontWeight: FontWeight.w700,
         ),
         a: TextStyle(color: accent, decoration: TextDecoration.underline),
-        code: const TextStyle(
-          color: Tokens.text,
-          backgroundColor: Tokens.surface2,
+        code: TextStyle(
+          color: context.tones.text,
+          backgroundColor: context.tones.surface2,
           fontFamily: 'monospace',
           fontSize: 12.5,
         ),
         codeblockPadding: const EdgeInsets.all(12),
         codeblockDecoration: BoxDecoration(
-          color: Tokens.surface,
+          color: context.tones.surface,
           borderRadius: BorderRadius.circular(Tokens.radiusCard),
-          border: Border.all(color: Tokens.edge),
+          border: Border.all(color: context.tones.edge),
         ),
-        listBullet: const TextStyle(color: Tokens.dim, fontSize: 14.5),
+        listBullet: TextStyle(color: context.tones.dim, fontSize: 14.5),
       ),
     );
 
@@ -881,7 +887,7 @@ class _BubbleRow extends StatelessWidget {
             color: accent.withValues(alpha: 0.14),
             shape: BoxShape.circle,
             border: Border.all(
-              color: Tokens.tintEdge(accent),
+              color: context.tones.tintEdge(accent),
               width: Tokens.edgeWidth,
             ),
           ),
@@ -918,7 +924,7 @@ class _BubbleRow extends StatelessWidget {
                       InkWell(
                         borderRadius: BorderRadius.circular(8),
                         onTap: () => onCopy(text),
-                        child: const Padding(
+                        child: Padding(
                           padding: EdgeInsets.symmetric(
                             horizontal: 4,
                             vertical: 4,
@@ -929,13 +935,13 @@ class _BubbleRow extends StatelessWidget {
                               Icon(
                                 Icons.copy_rounded,
                                 size: 13,
-                                color: Tokens.textTertiary,
+                                color: context.tones.textTertiary,
                               ),
                               SizedBox(width: 4),
                               Text(
                                 'Copy',
                                 style: TextStyle(
-                                  color: Tokens.textTertiary,
+                                  color: context.tones.textTertiary,
                                   fontSize: 11,
                                   fontWeight: FontWeight.w500,
                                 ),
@@ -974,9 +980,9 @@ class _OptionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return OutlinedButton(
       style: OutlinedButton.styleFrom(
-        backgroundColor: Tokens.surface,
-        foregroundColor: Tokens.text,
-        side: const BorderSide(color: Tokens.edge),
+        backgroundColor: context.tones.surface,
+        foregroundColor: context.tones.text,
+        side: BorderSide(color: context.tones.edge),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Tokens.radiusControl),
         ),
@@ -1013,8 +1019,8 @@ class _OptionButton extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontSize: 13.5,
                     fontWeight: FontWeight.w600,
                   ),
@@ -1025,17 +1031,17 @@ class _OptionButton extends StatelessWidget {
                     subtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Tokens.dim, fontSize: 11.5),
+                    style: TextStyle(color: context.tones.dim, fontSize: 11.5),
                   ),
                 ],
               ],
             ),
           ),
           const SizedBox(width: 6),
-          const Icon(
+          Icon(
             Icons.chevron_right_rounded,
             size: 18,
-            color: Tokens.textTertiary,
+            color: context.tones.textTertiary,
           ),
         ],
       ),
@@ -1073,8 +1079,8 @@ class _LiveTurnCard extends StatelessWidget {
                       turn.interim,
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Tokens.dim,
+                      style: TextStyle(
+                        color: context.tones.dim,
                         fontSize: 12.5,
                         fontStyle: FontStyle.italic,
                         height: 1.35,
@@ -1100,10 +1106,10 @@ class _LiveTurnCard extends StatelessWidget {
                           size: 15,
                         ),
                         const SizedBox(width: 8),
-                        const Text(
+                        Text(
                           'Thinking',
                           style: TextStyle(
-                            color: Tokens.text,
+                            color: context.tones.text,
                             fontSize: 13,
                             fontWeight: FontWeight.w500,
                           ),
@@ -1170,7 +1176,9 @@ class _ToolRow extends StatelessWidget {
               TextSpan(
                 text: label,
                 style: TextStyle(
-                  color: running || !dense ? Tokens.text : Tokens.dim,
+                  color: running || !dense
+                      ? context.tones.text
+                      : context.tones.dim,
                   fontSize: dense ? 12 : 13,
                   fontWeight: running ? FontWeight.w500 : FontWeight.w400,
                 ),
@@ -1181,7 +1189,7 @@ class _ToolRow extends StatelessWidget {
                       style: TextStyle(
                         color: state == ToolStepState.failed
                             ? context.danger
-                            : Tokens.textTertiary,
+                            : context.tones.textTertiary,
                         fontSize: dense ? 11 : 12,
                       ),
                     ),
@@ -1226,16 +1234,16 @@ class _ToolTrailState extends State<_ToolTrail> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(
+                Icon(
                   Icons.build_circle_outlined,
                   size: 14,
-                  color: Tokens.textTertiary,
+                  color: context.tones.textTertiary,
                 ),
                 const SizedBox(width: 5),
                 Text(
                   failed > 0 ? '$label · $failed failed' : label,
-                  style: const TextStyle(
-                    color: Tokens.textTertiary,
+                  style: TextStyle(
+                    color: context.tones.textTertiary,
                     fontSize: 11.5,
                     fontWeight: FontWeight.w500,
                   ),
@@ -1243,7 +1251,7 @@ class _ToolTrailState extends State<_ToolTrail> {
                 Icon(
                   _open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
                   size: 16,
-                  color: Tokens.textTertiary,
+                  color: context.tones.textTertiary,
                 ),
               ],
             ),

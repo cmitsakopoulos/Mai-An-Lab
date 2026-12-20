@@ -54,7 +54,7 @@ class MediaMenuCard extends StatelessWidget {
     width: double.infinity,
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
     decoration: BoxDecoration(
-      color: Colors.white.withValues(alpha: 0.06),
+      color: context.tones.text.withValues(alpha: 0.06),
       border: Border.all(color: context.tones.edge),
       borderRadius: BorderRadius.circular(Tokens.radiusCard),
     ),
@@ -96,7 +96,6 @@ Future<void> showChoiceMenu(
 }) async {
   final picked = await showFrostedSheet<VoidCallback>(
     context: context,
-    backgroundColor: context.tones.surface,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheet) {
@@ -113,7 +112,7 @@ Future<void> showChoiceMenu(
                 child: Text(
                   title,
                   style: TextStyle(
-                    color: context.tones.text,
+                    color: sheet.tones.text,
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
                   ),
@@ -124,7 +123,7 @@ Future<void> showChoiceMenu(
                   padding: EdgeInsets.all(16),
                   child: Text(
                     'Nothing to choose from',
-                    style: TextStyle(color: context.tones.dim),
+                    style: TextStyle(color: sheet.tones.dim),
                   ),
                 ),
               for (final e in entries)
@@ -132,7 +131,7 @@ Future<void> showChoiceMenu(
                   icon: e.icon,
                   title: e.title,
                   subtitle: [?e.detail, ?e.why].join('\n'),
-                  iconColor: e.enabled || e.chosen ? accent : context.tones.dim,
+                  iconColor: e.enabled || e.chosen ? accent : sheet.tones.dim,
                   trailing: e.chosen
                       ? Icon(Icons.check_rounded, color: accent)
                       : null,
@@ -147,7 +146,7 @@ Future<void> showChoiceMenu(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
                   child: Text(
                     note,
-                    style: TextStyle(color: context.tones.dim, fontSize: 12),
+                    style: TextStyle(color: sheet.tones.dim, fontSize: 12),
                   ),
                 ),
             ],

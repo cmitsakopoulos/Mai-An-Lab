@@ -538,7 +538,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final grey = controller.greyOfAlbum(a.id);
     showFrostedSheet<void>(
       context: context,
-      backgroundColor: Tokens.surface,
       showDragHandle: true,
       builder: (sheet) => SafeArea(
         child: Column(
@@ -559,10 +558,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 '${grey.isEmpty ? '' : '  ·  ${grey.length} not on this phone'}',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                style: TextStyle(color: sheet.tones.dim, fontSize: 12),
               ),
             ),
-            const Divider(height: 1, color: Tokens.borderSubtle),
+            Divider(height: 1, color: sheet.tones.borderSubtle),
             ListTile(
               leading: const Icon(Icons.play_arrow_rounded),
               title: const Text('Play Album'),
@@ -606,7 +605,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
             if (target != null)
               ListTile(
-                leading: Icon(target.icon, color: context.success),
+                leading: Icon(target.icon, color: sheet.success),
                 title: Text('Send Album to ${target.name}'),
                 onTap: () async {
                   Navigator.pop(sheet);
@@ -1010,7 +1009,7 @@ class _ErrorView extends StatelessWidget {
           'Android: run tool/push_db.sh from the computer, then restart.\n'
           'Desktop: --dart-define=LIBRARY_DB=/path/to/library.db',
           textAlign: TextAlign.center,
-          style: const TextStyle(color: Tokens.dim),
+          style: TextStyle(color: context.tones.dim),
         ),
       ),
     );
@@ -1036,19 +1035,19 @@ class _EmptyLibrary extends StatelessWidget {
             size: 80,
           ),
           const SizedBox(height: 12),
-          const Text(
+          Text(
             "It's empty in here.",
             style: TextStyle(
-              color: Tokens.text,
+              color: context.tones.text,
               fontSize: 20,
               fontWeight: FontWeight.w800,
             ),
           ),
           const SizedBox(height: 12),
-          const Text(
+          Text(
             'Your music library is currently empty.\nIndex your folders to start listening.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: Tokens.dim, fontSize: 14),
+            style: TextStyle(color: context.tones.dim, fontSize: 14),
           ),
           if (onEnterPaths != null) ...[
             const SizedBox(height: 20),

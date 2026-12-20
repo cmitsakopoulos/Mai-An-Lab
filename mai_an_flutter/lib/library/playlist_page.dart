@@ -13,7 +13,7 @@ import '../ui/frost.dart';
 import '../ui/page_header.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
-import 'browse_view.dart' show playlistColor;
+import 'browse_view.dart' show playlistAccent;
 import 'grey_actions.dart';
 import 'playlist_actions.dart';
 import 'playlist_cover.dart';
@@ -235,8 +235,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
   @override
   Widget build(BuildContext context) {
     final p = _p;
-    final accent =
-        playlistColor(p?.color) ?? CategoryPalette.of(context).playlist;
+    final accent = playlistAccent(context, p?.color);
     return PopScope(
       canPop: !_selecting,
       onPopInvokedWithResult: (didPop, _) {
@@ -248,7 +247,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
         }
       },
       child: Scaffold(
-        backgroundColor: Tokens.bg,
+        backgroundColor: context.tones.bg,
         // Loading takes a few milliseconds: nothing beats a flashing spinner.
         body: PageHeader(
           title: _selecting
@@ -414,7 +413,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
             onReorder: _reorder,
             onReorderStart: (_) => actions.haptics?.trigger('long_press'),
             proxyDecorator: (child, _, anim) => Material(
-              color: Tokens.surface2,
+              color: context.tones.surface2,
               elevation: 6,
               shadowColor: Colors.black,
               borderRadius: BorderRadius.circular(Tokens.radiusControl),
@@ -481,18 +480,18 @@ class _PlaylistPageState extends State<PlaylistPage> {
         children: [
           IconButton(
             icon: const Icon(Icons.more_vert_rounded, size: 18),
-            color: Tokens.dim,
+            color: context.tones.dim,
             tooltip: 'More',
             onPressed: () => _songMenu(t),
           ),
           if (_editable)
             ReorderableDragStartListener(
               index: i,
-              child: const Padding(
+              child: Padding(
                 padding: EdgeInsets.fromLTRB(4, 8, 0, 8),
                 child: Icon(
                   Icons.drag_handle_rounded,
-                  color: Tokens.dim,
+                  color: context.tones.dim,
                   size: 20,
                 ),
               ),
@@ -540,7 +539,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
           bool on = true,
           Color? color,
         }) => ListTile(
-          leading: Icon(icon, color: on ? (color ?? accent) : Tokens.dim),
+          leading: Icon(icon, color: on ? (color ?? accent) : sheet.tones.dim),
           title: Text(title, style: TextStyle(color: color)),
           enabled: on,
           onTap: () => Navigator.pop(sheet, id),
@@ -560,10 +559,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
                   ),
                   subtitle: Text(
                     TrackRow.subtitle(t),
-                    style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                    style: TextStyle(color: sheet.tones.dim, fontSize: 12),
                   ),
                 ),
-                const Divider(height: 1, color: Tokens.borderSubtle),
+                Divider(height: 1, color: sheet.tones.borderSubtle),
                 item(
                   'next',
                   Icons.queue_music_rounded,
@@ -651,8 +650,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       showDragHandle: true,
       isScrollControlled: true,
       builder: (sheet) {
-        final accent =
-            playlistColor(p.color) ?? CategoryPalette.of(sheet).playlist;
+        final accent = playlistAccent(sheet, p.color);
         Widget item(
           String id,
           IconData icon,
@@ -661,13 +659,13 @@ class _PlaylistPageState extends State<PlaylistPage> {
           bool on = true,
           Color? color,
         }) => ListTile(
-          leading: Icon(icon, color: on ? (color ?? accent) : Tokens.dim),
+          leading: Icon(icon, color: on ? (color ?? accent) : sheet.tones.dim),
           title: Text(title, style: TextStyle(color: color)),
           subtitle: sub == null
               ? null
               : Text(
                   sub,
-                  style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                  style: TextStyle(color: context.tones.dim, fontSize: 12),
                 ),
           enabled: on,
           onTap: () => Navigator.pop(sheet, id),
@@ -831,22 +829,22 @@ class _PlaylistPageState extends State<PlaylistPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Padding(
+              Padding(
                 padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
                 child: Text(
                   'Sort once by…',
                   style: TextStyle(
-                    color: Tokens.text,
+                    color: sheet.tones.text,
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
-              const Padding(
+              Padding(
                 padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Text(
                   'The new order is saved; drag songs afterwards as you like.',
-                  style: TextStyle(color: Tokens.dim, fontSize: 12),
+                  style: TextStyle(color: sheet.tones.dim, fontSize: 12),
                 ),
               ),
               for (final o in PlaylistOrder.values)
@@ -898,11 +896,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
                 title: Text('$s songs'),
               ),
             if (!rule.live)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.fromLTRB(24, 0, 24, 16),
                 child: Text(
                   'A walk is rebuilt at the new size: your edits to it go.',
-                  style: TextStyle(color: Tokens.dim, fontSize: 12),
+                  style: TextStyle(color: sheet.tones.dim, fontSize: 12),
                 ),
               ),
           ],
@@ -952,12 +950,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
-        backgroundColor: Tokens.surface,
+        backgroundColor: context.tones.surface,
         title: const Text('Rebuild the walk?'),
         content: Text(
           'Walks again from ${rule.seedLabel ?? 'the seed'} with your library '
           'as it is now. Songs you added, removed or moved are replaced.',
-          style: const TextStyle(color: Tokens.dim, fontSize: 13),
+          style: TextStyle(color: context.tones.dim, fontSize: 13),
         ),
         actions: [
           TextButton(
@@ -1048,7 +1046,9 @@ class _Header extends StatelessWidget {
                       style: OutlinedButton.styleFrom(
                         foregroundColor: primary,
                         minimumSize: const Size.fromHeight(48),
-                        side: BorderSide(color: Tokens.tintEdge(primary)),
+                        side: BorderSide(
+                          color: context.tones.tintEdge(primary),
+                        ),
                       ),
                       icon: const Icon(Icons.shuffle_rounded),
                       label: const Text('Shuffle'),
@@ -1064,8 +1064,8 @@ class _Header extends StatelessWidget {
             playlist.displayName,
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Tokens.text,
+            style: TextStyle(
+              color: context.tones.text,
               fontSize: 22,
               fontWeight: FontWeight.w800,
             ),
@@ -1073,7 +1073,7 @@ class _Header extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             playlistSubtitle(playlist),
-            style: const TextStyle(color: Tokens.dim, fontSize: 13),
+            style: TextStyle(color: context.tones.dim, fontSize: 13),
           ),
           if (r != null) ...[
             const SizedBox(height: 6),
@@ -1086,18 +1086,21 @@ class _Header extends StatelessWidget {
                     r.live ? '${r.describe} · updates itself' : r.describe,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                    style: TextStyle(color: context.tones.dim, fontSize: 12),
                   ),
                 ),
               ],
             ),
           ],
           if (editable && tracks.length > 1)
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 8),
               child: Text(
                 'Hold a song to move it · swipe left to remove',
-                style: TextStyle(color: Tokens.textTertiary, fontSize: 11),
+                style: TextStyle(
+                  color: context.tones.textTertiary,
+                  fontSize: 11,
+                ),
               ),
             ),
         ],
@@ -1148,10 +1151,10 @@ class _AddMore extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Material(
-            color: Tokens.surface2,
+            color: context.tones.surface2,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(Tokens.radiusCard),
-              side: const BorderSide(color: Tokens.edge),
+              side: BorderSide(color: context.tones.edge),
             ),
             clipBehavior: Clip.antiAlias,
             child: ListTile(
@@ -1164,7 +1167,7 @@ class _AddMore extends StatelessWidget {
                 sub,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                style: TextStyle(color: context.tones.dim, fontSize: 12),
               ),
               onTap: onTap,
             ),
@@ -1175,10 +1178,10 @@ class _AddMore extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
+          Text(
             'ADD MORE',
             style: TextStyle(
-              color: Tokens.dim,
+              color: context.tones.dim,
               fontSize: 12,
               fontWeight: FontWeight.w600,
               letterSpacing: 0.3,
@@ -1208,10 +1211,10 @@ class _AddMore extends StatelessWidget {
           ),
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Songs per walk',
-                  style: TextStyle(color: Tokens.dim, fontSize: 12),
+                  style: TextStyle(color: context.tones.dim, fontSize: 12),
                 ),
               ),
               SegmentedButton<int>(
@@ -1249,8 +1252,8 @@ class _EmptyPlaylist extends StatelessWidget {
       children: [
         Text(
           live ? 'Nothing matches this rule yet.' : 'This playlist is empty.',
-          style: const TextStyle(
-            color: Tokens.text,
+          style: TextStyle(
+            color: context.tones.text,
             fontSize: 16,
             fontWeight: FontWeight.w700,
           ),
@@ -1261,7 +1264,7 @@ class _EmptyPlaylist extends StatelessWidget {
               ? 'It fills itself as you listen and add music.'
               : 'Find songs in your library to add.',
           textAlign: TextAlign.center,
-          style: const TextStyle(color: Tokens.dim, fontSize: 13),
+          style: TextStyle(color: context.tones.dim, fontSize: 13),
         ),
         if (onAddSongs != null) ...[
           const SizedBox(height: 18),
@@ -1309,8 +1312,8 @@ class _GreySection extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
             child: Text(
               'Not on this phone (${songs.length})',
-              style: const TextStyle(
-                color: Tokens.dim,
+              style: TextStyle(
+                color: context.tones.dim,
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
               ),
@@ -1358,8 +1361,8 @@ class _MissingSection extends StatelessWidget {
                 child: Text(
                   '${paths.length} ${paths.length == 1 ? 'song is' : 'songs are'} '
                   'no longer in your library',
-                  style: const TextStyle(
-                    color: Tokens.dim,
+                  style: TextStyle(
+                    color: context.tones.dim,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),

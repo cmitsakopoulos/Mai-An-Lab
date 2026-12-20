@@ -154,12 +154,12 @@ class _HubNetworkState extends State<HubNetwork> {
     margin: const EdgeInsets.symmetric(horizontal: 6),
     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
     decoration: BoxDecoration(
-      color: Tokens.dim.withValues(alpha: 0.14),
+      color: context.tones.dim.withValues(alpha: 0.14),
       borderRadius: BorderRadius.circular(99),
     ),
     child: Text(
       'as of ${_when(t)}',
-      style: const TextStyle(fontSize: 11.5, color: Tokens.dim),
+      style: TextStyle(fontSize: 11.5, color: context.tones.dim),
     ),
   );
 
@@ -262,7 +262,7 @@ class _HubNetworkState extends State<HubNetwork> {
         : null;
 
     Widget dotIcon(IconData i, bool on) =>
-        SettingsIcon(i, color: on ? context.success : Tokens.dim);
+        SettingsIcon(i, color: on ? context.success : context.tones.dim);
     // 5.1 N6: the household as a graph, which takes the place of a row per
     // device (a tap on a device or a link says the rest).
     var graphJson = n['graph'];
@@ -400,7 +400,7 @@ class _HubNetworkState extends State<HubNetwork> {
           SettingsTile(
             leading: SettingsIcon(
               d.isPhone ? Icons.smartphone_rounded : Icons.computer_rounded,
-              color: Tokens.dim,
+              color: context.tones.dim,
             ),
             title: d.name.isEmpty ? (d.isPhone ? 'Phone' : 'Computer') : d.name,
             subtitle: [

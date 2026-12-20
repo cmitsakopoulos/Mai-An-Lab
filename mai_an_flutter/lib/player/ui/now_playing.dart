@@ -85,7 +85,7 @@ class _NowPlayingState extends State<NowPlaying> {
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
     return Scaffold(
-      backgroundColor: Tokens.bg,
+      backgroundColor: context.tones.bg,
       body: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onVerticalDragEnd: (d) {
@@ -144,7 +144,7 @@ class _NowPlayingState extends State<NowPlaying> {
                                   width: 36,
                                   height: 5,
                                   decoration: BoxDecoration(
-                                    color: Tokens.border,
+                                    color: context.tones.border,
                                     borderRadius: BorderRadius.circular(3),
                                   ),
                                 ),
@@ -162,7 +162,7 @@ class _NowPlayingState extends State<NowPlaying> {
                                       icon: const Icon(
                                         Icons.keyboard_arrow_down_rounded,
                                       ),
-                                      color: Tokens.dim,
+                                      color: context.tones.dim,
                                       iconSize: 30,
                                       onPressed: () =>
                                           Navigator.of(context).pop(),
@@ -174,7 +174,7 @@ class _NowPlayingState extends State<NowPlaying> {
                                         icon: const Icon(
                                           Icons.playlist_add_rounded,
                                         ),
-                                        color: Tokens.dim,
+                                        color: context.tones.dim,
                                         tooltip: 'Add to playlist',
                                         onPressed: () => pl.addPlaying(context),
                                       ),
@@ -183,7 +183,7 @@ class _NowPlayingState extends State<NowPlaying> {
                                             cardFriends(f).isNotEmpty)
                                       IconButton(
                                         icon: const Icon(Icons.send_rounded),
-                                        color: Tokens.dim,
+                                        color: context.tones.dim,
                                         tooltip: 'Send to a friend',
                                         onPressed: () => sendToFriend(
                                           context,
@@ -286,7 +286,7 @@ class _NowPlayingState extends State<NowPlaying> {
                                                         ? Icons.pause
                                                         : Icons.play_arrow,
                                                     size: 64,
-                                                    color: Tokens.text,
+                                                    color: context.tones.text,
                                                   ),
                                                 ),
                                               ),
@@ -317,8 +317,8 @@ class _NowPlayingState extends State<NowPlaying> {
                                       textAlign: TextAlign.center,
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Tokens.text,
+                                      style: TextStyle(
+                                        color: context.tones.text,
                                         fontSize: 20,
                                         fontWeight: FontWeight.w700,
                                       ),
@@ -331,8 +331,8 @@ class _NowPlayingState extends State<NowPlaying> {
                                       textAlign: TextAlign.center,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Tokens.dim,
+                                      style: TextStyle(
+                                        color: context.tones.dim,
                                         fontSize: 14,
                                       ),
                                     ),
@@ -423,7 +423,7 @@ class _NowPlayingState extends State<NowPlaying> {
                                         ),
                                         iconSize: 20,
                                         color: p.repeat == Repeat.none
-                                            ? Tokens.dim
+                                            ? context.tones.dim
                                             : accent,
                                         tooltip: 'Repeat',
                                         onPressed: p.cycleRepeat,
@@ -454,15 +454,15 @@ class _NowPlayingState extends State<NowPlaying> {
                                       icon: const Icon(
                                         Icons.skip_previous_rounded,
                                       ),
-                                      color: Tokens.text,
+                                      color: context.tones.text,
                                       iconSize: 34,
                                       onPressed: transport.previous,
                                     ),
                                     Container(
                                       width: 68,
                                       height: 68,
-                                      decoration: const BoxDecoration(
-                                        color: Tokens.surfaceElevated,
+                                      decoration: BoxDecoration(
+                                        color: context.tones.surfaceElevated,
                                         shape: BoxShape.circle,
                                       ),
                                       child: IconButton(
@@ -471,14 +471,14 @@ class _NowPlayingState extends State<NowPlaying> {
                                               ? Icons.pause_rounded
                                               : Icons.play_arrow_rounded,
                                         ),
-                                        color: Tokens.text,
+                                        color: context.tones.text,
                                         iconSize: 38,
                                         onPressed: transport.toggle,
                                       ),
                                     ),
                                     IconButton(
                                       icon: const Icon(Icons.skip_next_rounded),
-                                      color: Tokens.text,
+                                      color: context.tones.text,
                                       iconSize: 34,
                                       onPressed: transport.next,
                                     ),
@@ -538,8 +538,8 @@ class _Scrubber extends StatelessWidget {
                 ? (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0)
                 : 0.0);
         final shown = scrub != null ? dur * scrub! : pos;
-        const time = TextStyle(
-          color: Tokens.dim,
+        final time = TextStyle(
+          color: context.tones.dim,
           fontSize: 12,
           fontFeatures: [FontFeature.tabularFigures()],
         );
@@ -578,7 +578,9 @@ class _QueuePill extends StatelessWidget {
       message: 'Playback Queue',
       child: Material(
         color: accent.withValues(alpha: 0.14),
-        shape: StadiumBorder(side: BorderSide(color: Tokens.tintEdge(accent))),
+        shape: StadiumBorder(
+          side: BorderSide(color: context.tones.tintEdge(accent)),
+        ),
         child: InkWell(
           customBorder: const StadiumBorder(),
           onTap: onTap,
@@ -589,12 +591,12 @@ class _QueuePill extends StatelessWidget {
               children: [
                 Icon(Icons.queue_music_rounded, color: accent, size: 17),
                 const SizedBox(width: 6),
-                const Text(
+                Text(
                   'Queue',
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    color: Tokens.text,
+                    color: context.tones.text,
                   ),
                 ),
               ],
@@ -643,8 +645,8 @@ class _DynamismBadge extends StatelessWidget {
           const SizedBox(width: 6),
           Text(
             '+${boostDb.toStringAsFixed(1)} dB',
-            style: const TextStyle(
-              color: Tokens.text,
+            style: TextStyle(
+              color: context.tones.text,
               fontSize: 10,
               fontWeight: FontWeight.w700,
               fontFeatures: [FontFeature.tabularFigures()],
@@ -674,7 +676,7 @@ class _Fifth extends StatelessWidget {
           : Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const _ControlLabel('', color: Tokens.dim),
+                _ControlLabel('', color: context.tones.dim),
                 child,
               ],
             ),
@@ -696,7 +698,7 @@ class _LyricsButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = on ? accent : Tokens.dim;
+    final color = on ? accent : context.tones.dim;
     return Semantics(
       toggled: on,
       child: Column(
@@ -803,7 +805,7 @@ class _QualityButtonState extends State<_QualityButton> {
         if (c.chosen) now = c;
       }
       final choice = list.where((c) => c.playable).length > 1;
-      final color = choice ? widget.accent : Tokens.dim;
+      final color = choice ? widget.accent : context.tones.dim;
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -867,7 +869,7 @@ class _PlaysOnButton extends StatelessWidget {
     builder: (context, _) {
       final on = player.computer?.on;
       final others = _places.where((x) => !x.here).length;
-      final color = on != null || others > 0 ? accent : Tokens.dim;
+      final color = on != null || others > 0 ? accent : context.tones.dim;
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -916,7 +918,7 @@ class ComputerCard extends StatelessWidget {
       final title = '${n?['title'] ?? ''}';
       return DecoratedBox(
         decoration: BoxDecoration(
-          color: Tokens.surface,
+          color: context.tones.surface,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: accent.withValues(alpha: 0.5)),
         ),
@@ -948,14 +950,17 @@ class ComputerCard extends StatelessWidget {
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                        style: TextStyle(
+                          color: context.tones.dim,
+                          fontSize: 12,
+                        ),
                       ),
                   ],
                 ),
               ),
               IconButton(
                 icon: const Icon(Icons.skip_previous_rounded),
-                color: Tokens.text,
+                color: context.tones.text,
                 tooltip: 'Previous on $on',
                 onPressed: () => remote.cmd('previous'),
               ),
@@ -963,13 +968,13 @@ class ComputerCard extends StatelessWidget {
                 icon: Icon(
                   playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
                 ),
-                color: Tokens.text,
+                color: context.tones.text,
                 tooltip: playing ? 'Pause on $on' : 'Play on $on',
                 onPressed: () => remote.cmd('toggle'),
               ),
               IconButton(
                 icon: const Icon(Icons.skip_next_rounded),
-                color: Tokens.text,
+                color: context.tones.text,
                 tooltip: 'Next on $on',
                 onPressed: () => remote.cmd('next'),
               ),
@@ -1090,8 +1095,8 @@ class _PlayModeSwitch extends StatelessWidget {
                     key: ValueKey(lit),
                     size: 19,
                     color: lit
-                        ? Tokens.bg
-                        : Tokens.dim.withValues(alpha: dim ? 0.55 : 1),
+                        ? context.tones.bg
+                        : context.tones.dim.withValues(alpha: dim ? 0.55 : 1),
                   ),
                 ),
                 if (dot)
@@ -1120,7 +1125,7 @@ class _PlayModeSwitch extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _ControlLabel(label, color: on >= 0 ? accent : Tokens.dim),
+        _ControlLabel(label, color: on >= 0 ? accent : context.tones.dim),
         GestureDetector(
           // A fling across the pill: right turns Auto-Play on, left Shuffle.
           onHorizontalDragEnd: hasAp
@@ -1141,9 +1146,9 @@ class _PlayModeSwitch extends StatelessWidget {
                   width: width,
                   height: 34,
                   decoration: BoxDecoration(
-                    color: Tokens.surface2,
+                    color: context.tones.surface2,
                     borderRadius: BorderRadius.circular(17),
-                    border: Border.all(color: Tokens.border),
+                    border: Border.all(color: context.tones.border),
                   ),
                 ),
                 // The thumb: slides under the side that's on, shrinks away
@@ -1239,11 +1244,11 @@ void _showAutoPlaySheet(
                   children: [
                     Icon(Icons.link_rounded, color: accent, size: 20),
                     const SizedBox(width: 8),
-                    const Expanded(
+                    Expanded(
                       child: Text(
                         'Auto-Play & Acoustic Index',
                         style: TextStyle(
-                          color: Tokens.text,
+                          color: ctx.tones.text,
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
                         ),
@@ -1264,8 +1269,8 @@ void _showAutoPlaySheet(
                         total == 0
                             ? 'No tracks in library yet'
                             : '$analysed of $total tracks indexed',
-                        style: const TextStyle(
-                          color: Tokens.text,
+                        style: TextStyle(
+                          color: ctx.tones.text,
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
                         ),
@@ -1277,8 +1282,8 @@ void _showAutoPlaySheet(
                           : '$missing missing',
                       style: TextStyle(
                         color: missing == 0 && total > 0
-                            ? context.success
-                            : context.warning,
+                            ? ctx.success
+                            : ctx.warning,
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                       ),
@@ -1291,8 +1296,8 @@ void _showAutoPlaySheet(
                   child: LinearProgressIndicator(
                     value: analysis.running ? analysis.progress : ratio,
                     minHeight: 5,
-                    color: missing == 0 && total > 0 ? context.success : accent,
-                    backgroundColor: Tokens.surface2,
+                    color: missing == 0 && total > 0 ? ctx.success : accent,
+                    backgroundColor: ctx.tones.surface2,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -1304,7 +1309,7 @@ void _showAutoPlaySheet(
                       : missing > 0
                       ? 'Unanalysed tracks are skipped by Auto-Play until their acoustic features are computed.'
                       : 'Every track in your library is ready for Auto-Play recommendations.',
-                  style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                  style: TextStyle(color: ctx.tones.dim, fontSize: 12),
                 ),
                 if (analysis.running || (missing > 0 && lib.canWrite)) ...[
                   const SizedBox(height: 16),
@@ -1313,10 +1318,8 @@ void _showAutoPlaySheet(
                       icon: const Icon(Icons.close_rounded, size: 17),
                       label: const Text('Cancel Analysis'),
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: context.danger,
-                        side: BorderSide(
-                          color: Tokens.tintEdge(context.danger),
-                        ),
+                        foregroundColor: ctx.danger,
+                        side: BorderSide(color: ctx.tones.tintEdge(ctx.danger)),
                       ),
                       onPressed: analysis.cancel,
                     )
@@ -1328,7 +1331,7 @@ void _showAutoPlaySheet(
                       ),
                       style: FilledButton.styleFrom(
                         backgroundColor: accent,
-                        foregroundColor: Colors.black,
+                        foregroundColor: ctx.tones.bg,
                         padding: const EdgeInsets.symmetric(vertical: 12),
                       ),
                       onPressed: () {

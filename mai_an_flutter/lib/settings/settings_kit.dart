@@ -24,24 +24,18 @@ abstract final class SettingsStyle {
   /// Where a divider starts under a row with a leading icon badge.
   static const iconIndent = hPad + iconBadge + iconGap;
 
-  static const title = TextStyle(
-    color: Tokens.text,
+  static TextStyle title(BuildContext context) => TextStyle(
+    color: context.tones.text,
     fontSize: 15,
     fontWeight: FontWeight.w500,
     height: 1.25,
   );
-  static const subtitle = TextStyle(
-    color: Tokens.dim,
-    fontSize: 12,
-    height: 1.3,
-  );
-  static const value = TextStyle(color: Tokens.dim, fontSize: 14);
-  static const footer = TextStyle(
-    color: Tokens.dim,
-    fontSize: 12,
-    height: 1.35,
-  );
-  static const divider = Tokens.borderSubtle;
+  static TextStyle subtitle(BuildContext context) =>
+      TextStyle(color: context.tones.dim, fontSize: 12, height: 1.3);
+  static TextStyle value(BuildContext context) =>
+      TextStyle(color: context.tones.dim, fontSize: 14);
+  static TextStyle footer(BuildContext context) =>
+      TextStyle(color: context.tones.dim, fontSize: 12, height: 1.35);
 }
 
 /// An uppercase header, a card of rows split by inset hairlines, and an
@@ -127,7 +121,7 @@ class SettingsSection extends StatelessWidget {
                       height: 0.5,
                       thickness: 0.5,
                       indent: _indentOf(row),
-                      color: SettingsStyle.divider,
+                      color: context.tones.borderSubtle,
                     ),
                   row,
                 ],
@@ -138,7 +132,7 @@ class SettingsSection extends StatelessWidget {
         if (footer != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-            child: Text(footer!, style: SettingsStyle.footer),
+            child: Text(footer!, style: SettingsStyle.footer(context)),
           ),
       ],
     );
@@ -271,7 +265,9 @@ class SettingsTile extends StatelessWidget {
     final color = destructive
         ? context.danger
         : titleColor ??
-              (isAction ? Theme.of(context).colorScheme.primary : Tokens.text);
+              (isAction
+                  ? Theme.of(context).colorScheme.primary
+                  : context.tones.text);
     final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: SettingsStyle.minRowHeight),
       child: Padding(
@@ -292,11 +288,11 @@ class SettingsTile extends StatelessWidget {
                 children: [
                   Text(
                     title,
-                    style: SettingsStyle.title.copyWith(color: color),
+                    style: SettingsStyle.title(context).copyWith(color: color),
                   ),
                   if (subtitle != null) ...[
                     const SizedBox(height: 2),
-                    Text(subtitle!, style: SettingsStyle.subtitle),
+                    Text(subtitle!, style: SettingsStyle.subtitle(context)),
                   ],
                 ],
               ),
@@ -337,13 +333,13 @@ class _NavTrailing extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.right,
-            style: SettingsStyle.value,
+            style: SettingsStyle.value(context),
           ),
         ),
       const SizedBox(width: 2),
       Icon(
         Icons.chevron_right_rounded,
-        color: Tokens.dim.withValues(alpha: 0.6),
+        color: context.tones.dim.withValues(alpha: 0.6),
         size: 20,
       ),
     ],
@@ -412,7 +408,7 @@ class SettingsPickerTile<T> extends StatelessWidget {
                       subtitle: o.subtitle,
                       leading: o.icon == null
                           ? null
-                          : Icon(o.icon, size: 18, color: Tokens.dim),
+                          : Icon(o.icon, size: 18, color: context.tones.dim),
                     ),
                 ],
               );
@@ -446,14 +442,14 @@ Future<SettingsOption<T>?> showSettingsPicker<T>(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
               child: Text(
                 title,
-                style: const TextStyle(
-                  color: Tokens.text,
+                style: TextStyle(
+                  color: ctx.tones.text,
                   fontSize: 16,
                   fontWeight: FontWeight.w700,
                 ),
               ),
             ),
-            const Divider(height: 1, color: Tokens.borderSubtle),
+            Divider(height: 1, color: ctx.tones.borderSubtle),
             for (final o in options)
               InkWell(
                 onTap: () => Navigator.pop(ctx, o),
@@ -468,7 +464,7 @@ Future<SettingsOption<T>?> showSettingsPicker<T>(
                         Icon(
                           o.icon,
                           size: 20,
-                          color: o.value == value ? accent : Tokens.dim,
+                          color: o.value == value ? accent : ctx.tones.dim,
                         ),
                         const SizedBox(width: 14),
                       ],
@@ -478,15 +474,20 @@ Future<SettingsOption<T>?> showSettingsPicker<T>(
                           children: [
                             Text(
                               o.label,
-                              style: SettingsStyle.title.copyWith(
-                                color: o.value == value ? accent : Tokens.text,
+                              style: SettingsStyle.title(ctx).copyWith(
+                                color: o.value == value
+                                    ? accent
+                                    : ctx.tones.text,
                                 fontWeight: o.value == value
                                     ? FontWeight.w600
                                     : FontWeight.w400,
                               ),
                             ),
                             if (o.subtitle != null)
-                              Text(o.subtitle!, style: SettingsStyle.subtitle),
+                              Text(
+                                o.subtitle!,
+                                style: SettingsStyle.subtitle(ctx),
+                              ),
                           ],
                         ),
                       ),
@@ -581,7 +582,7 @@ class SettingsSegmented<T> extends StatelessWidget {
       height: 32,
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        color: Tokens.surface2,
+        color: context.tones.surface2,
         borderRadius: BorderRadius.circular(Tokens.radiusControl),
       ),
       child: Stack(
@@ -596,7 +597,7 @@ class SettingsSegmented<T> extends StatelessWidget {
                 heightFactor: 1,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: Tokens.surfaceElevated,
+                    color: context.tones.surfaceElevated,
                     borderRadius: BorderRadius.circular(
                       Tokens.radiusControl - 2,
                     ),
@@ -633,7 +634,9 @@ class SettingsSegmented<T> extends StatelessWidget {
                                 Icon(
                                   o.icon,
                                   size: 15,
-                                  color: i == index ? Tokens.text : Tokens.dim,
+                                  color: i == index
+                                      ? context.tones.text
+                                      : context.tones.dim,
                                 ),
                                 const SizedBox(width: 5),
                               ],
@@ -646,8 +649,8 @@ class SettingsSegmented<T> extends StatelessWidget {
                                         ? FontWeight.w600
                                         : FontWeight.w500,
                                     color: i == index
-                                        ? Tokens.text
-                                        : Tokens.dim,
+                                        ? context.tones.text
+                                        : context.tones.dim,
                                   ),
                                   child: Text(
                                     o.label,
@@ -718,7 +721,7 @@ class SettingsSliderTile extends StatelessWidget {
         children: [
           Row(
             children: [
-              Expanded(child: Text(title, style: SettingsStyle.title)),
+              Expanded(child: Text(title, style: SettingsStyle.title(context))),
               if (info != null) ...[
                 SettingsInfoButton(title: title, info: info!),
                 const SizedBox(width: 4),
@@ -736,15 +739,15 @@ class SettingsSliderTile extends StatelessWidget {
           ),
           if (subtitle != null) ...[
             const SizedBox(height: 2),
-            Text(subtitle!, style: SettingsStyle.subtitle),
+            Text(subtitle!, style: SettingsStyle.subtitle(context)),
           ],
           const SizedBox(height: 6),
           SliderTheme(
             data: SliderTheme.of(context).copyWith(
               trackHeight: 4,
               activeTrackColor: accent,
-              inactiveTrackColor: Tokens.surfaceElevated,
-              thumbColor: Tokens.text,
+              inactiveTrackColor: context.tones.surfaceElevated,
+              thumbColor: context.tones.text,
               thumbShape: const RoundSliderThumbShape(
                 enabledThumbRadius: 11,
                 elevation: 2,
@@ -774,8 +777,8 @@ class SettingsSliderTile extends StatelessWidget {
                 for (final m in marks)
                   Text(
                     m,
-                    style: const TextStyle(
-                      color: Tokens.textTertiary,
+                    style: TextStyle(
+                      color: context.tones.textTertiary,
                       fontSize: 11,
                     ),
                   ),
@@ -820,13 +823,15 @@ class SettingsCustomTile extends StatelessWidget {
         if (title != null)
           Row(
             children: [
-              Expanded(child: Text(title!, style: SettingsStyle.title)),
+              Expanded(
+                child: Text(title!, style: SettingsStyle.title(context)),
+              ),
               if (info != null) SettingsInfoButton(title: title!, info: info!),
             ],
           ),
         if (subtitle != null) ...[
           const SizedBox(height: 2),
-          Text(subtitle!, style: SettingsStyle.subtitle),
+          Text(subtitle!, style: SettingsStyle.subtitle(context)),
         ],
         if (title != null || subtitle != null) const SizedBox(height: 10),
         child,
@@ -896,8 +901,8 @@ class _ModernTextFieldState extends State<ModernTextField> {
               Flexible(
                 child: Text(
                   widget.label,
-                  style: const TextStyle(
-                    color: Tokens.dim,
+                  style: TextStyle(
+                    color: context.tones.dim,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
@@ -914,26 +919,26 @@ class _ModernTextFieldState extends State<ModernTextField> {
           obscureText: _obscured,
           minLines: _obscured ? 1 : widget.minLines,
           maxLines: _obscured ? 1 : widget.maxLines,
-          style: const TextStyle(
-            color: Tokens.text,
+          style: TextStyle(
+            color: context.tones.text,
             fontSize: 13,
             height: 1.35,
           ),
           decoration: InputDecoration(
             hintText: widget.hint,
-            hintStyle: const TextStyle(
-              color: Tokens.textTertiary,
+            hintStyle: TextStyle(
+              color: context.tones.textTertiary,
               fontSize: 13,
             ),
             filled: true,
-            fillColor: Tokens.surface2,
+            fillColor: context.tones.surface2,
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 14,
               vertical: 12,
             ),
-            enabledBorder: border(Tokens.edge),
+            enabledBorder: border(context.tones.edge),
             focusedBorder: border(accent, 1.3),
-            border: border(Tokens.edge),
+            border: border(context.tones.edge),
             errorText: widget.error,
             errorMaxLines: 3,
             errorBorder: border(context.danger),
@@ -945,7 +950,7 @@ class _ModernTextFieldState extends State<ModernTextField> {
                           ? Icons.visibility_rounded
                           : Icons.visibility_off_rounded,
                       size: 18,
-                      color: Tokens.dim,
+                      color: context.tones.dim,
                     ),
                     tooltip: _obscured ? 'Show key' : 'Hide key',
                     onPressed: () => setState(() => _obscured = !_obscured),

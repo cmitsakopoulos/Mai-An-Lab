@@ -81,7 +81,7 @@ class BrowseList extends StatelessWidget {
               child: Text(
                 e,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Tokens.dim),
+                style: TextStyle(color: context.tones.dim),
               ),
             ),
           );
@@ -270,7 +270,7 @@ class _GenreTile extends StatelessWidget {
     final palette = CategoryPalette.of(context);
     // Per-genre hues only in Multi-Color; otherwise the category colour.
     final accent = palette.style == CategoryStyle.multi
-        ? genreColor(genre.name)
+        ? context.tones.ink(genreColor(genre.name))
         : palette.genre;
     return ExpandableTile(
       icon: CategoryIcons.genre,
@@ -293,7 +293,7 @@ class _GenreTile extends StatelessWidget {
         if (onCurate != null)
           IconButton(
             icon: const Icon(Icons.tune_rounded, size: 18),
-            color: Tokens.dim.withValues(alpha: 0.6),
+            color: context.tones.dim.withValues(alpha: 0.6),
             tooltip: 'Curate ${genre.name} in Workbench',
             onPressed: onCurate,
           ),
@@ -348,7 +348,7 @@ class _ArtistTile extends StatelessWidget {
         if (onEdit != null)
           IconButton(
             icon: const Icon(Icons.edit_outlined, size: 20),
-            color: Tokens.dim.withValues(alpha: 0.6),
+            color: context.tones.dim.withValues(alpha: 0.6),
             tooltip: 'Fix artist info',
             onPressed: onEdit,
           ),
@@ -411,6 +411,12 @@ Color? playlistColor(String? hex) {
   return Color(0xFF000000 | int.parse(hex.substring(1), radix: 16));
 }
 
+/// Keep swatches and saved colours intact. Adjust only the displayed ink.
+Color playlistAccent(BuildContext context, String? hex) {
+  final custom = playlistColor(hex);
+  return custom == null ? context.palette.playlist : context.tones.ink(custom);
+}
+
 class _PlaylistTile extends StatelessWidget {
   const _PlaylistTile({
     super.key,
@@ -431,8 +437,7 @@ class _PlaylistTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = CategoryPalette.of(context);
-    final accent = playlistColor(playlist.color) ?? palette.playlist;
+    final accent = playlistAccent(context, playlist.color);
     final smart = SmartRule.decode(playlist.rule);
     final has = playlist.present > 0;
     // An index card: a big cover, the name and its size, and Play/Shuffle
@@ -441,10 +446,10 @@ class _PlaylistTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
       child: Material(
-        color: Tokens.surface2,
+        color: context.tones.surface2,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Tokens.radiusCard + 4),
-          side: const BorderSide(color: Tokens.edge),
+          side: BorderSide(color: context.tones.edge),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -472,7 +477,7 @@ class _PlaylistTile extends StatelessWidget {
                         child: Container(
                           padding: const EdgeInsets.all(4),
                           decoration: BoxDecoration(
-                            color: Tokens.bg.withValues(alpha: 0.8),
+                            color: context.tones.bg.withValues(alpha: 0.8),
                             shape: BoxShape.circle,
                           ),
                           child: Icon(
@@ -493,8 +498,8 @@ class _PlaylistTile extends StatelessWidget {
                         playlist.displayName,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Tokens.text,
+                        style: TextStyle(
+                          color: context.tones.text,
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
                         ),
@@ -504,7 +509,10 @@ class _PlaylistTile extends StatelessWidget {
                         playlistSubtitle(playlist),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                        style: TextStyle(
+                          color: context.tones.dim,
+                          fontSize: 12,
+                        ),
                       ),
                       const SizedBox(height: 6),
                       Row(
@@ -523,7 +531,7 @@ class _PlaylistTile extends StatelessWidget {
                           IconButton(
                             visualDensity: VisualDensity.compact,
                             icon: const Icon(Icons.shuffle_rounded, size: 20),
-                            color: Tokens.dim,
+                            color: context.tones.dim,
                             tooltip: 'Shuffle ${playlist.displayName}',
                             onPressed: has ? onShuffle : null,
                           ),
@@ -573,8 +581,8 @@ class _EmptyBrowse extends StatelessWidget {
         const SizedBox(height: 12),
         Text(
           title,
-          style: const TextStyle(
-            color: Tokens.text,
+          style: TextStyle(
+            color: context.tones.text,
             fontSize: 20,
             fontWeight: FontWeight.w800,
           ),
@@ -583,7 +591,7 @@ class _EmptyBrowse extends StatelessWidget {
         Text(
           body,
           textAlign: TextAlign.center,
-          style: const TextStyle(color: Tokens.dim, fontSize: 14),
+          style: TextStyle(color: context.tones.dim, fontSize: 14),
         ),
         if (onAction != null && !filled) ...[
           const SizedBox(height: 22),

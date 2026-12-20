@@ -55,7 +55,11 @@ class MiniPlayer extends StatelessWidget {
         final similar = player.autoplay?.enabled ?? false;
         final hPad = Tokens.dockPad(context);
         final contrast = dock && MediaQuery.highContrastOf(context);
-        final secondary = contrast ? const Color(0xFFD1D1D6) : Tokens.dim;
+        final secondary = contrast
+            ? (context.tones.isLight
+                  ? context.tones.text
+                  : const Color(0xFFD1D1D6))
+            : context.tones.dim;
         final title = transport.title ?? 'Unknown';
         final artist = transport.artist ?? '';
         return ArtTint(
@@ -63,7 +67,7 @@ class MiniPlayer extends StatelessWidget {
           fallback: base,
           builder: (context, tint) {
             // The artwork's tint can be too dark for a glyph on dark glass.
-            final accent = dock
+            final accent = dock || context.tones.isLight
                 ? DockMaterial.legible(
                     tint,
                     context.tones.surface,
@@ -152,8 +156,8 @@ class MiniPlayer extends StatelessWidget {
                                       title,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Tokens.text,
+                                      style: TextStyle(
+                                        color: context.tones.text,
                                         fontSize: 14,
                                         fontWeight: FontWeight.w600,
                                       ),
@@ -222,7 +226,7 @@ class MiniPlayer extends StatelessWidget {
                                   : 0,
                               minHeight: 2.5,
                               color: accent,
-                              backgroundColor: Colors.white.withValues(
+                              backgroundColor: context.tones.text.withValues(
                                 alpha: 0.08,
                               ),
                             ),

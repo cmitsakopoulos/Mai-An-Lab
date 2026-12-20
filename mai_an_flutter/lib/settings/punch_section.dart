@@ -289,15 +289,15 @@ class _PunchSectionState extends State<PunchSection> {
             width: 104,
             child: Text(
               label,
-              style: SettingsStyle.title.copyWith(fontSize: 13),
+              style: SettingsStyle.title(context).copyWith(fontSize: 13),
             ),
           ),
           Expanded(
             child: SliderTheme(
               data: SliderTheme.of(context).copyWith(
                 activeTrackColor: accent,
-                inactiveTrackColor: Tokens.surfaceElevated,
-                thumbColor: Tokens.text,
+                inactiveTrackColor: context.tones.surfaceElevated,
+                thumbColor: context.tones.text,
                 trackHeight: 3,
               ),
               child: Slider(
@@ -314,8 +314,8 @@ class _PunchSectionState extends State<PunchSection> {
             child: Text(
               format(value),
               textAlign: TextAlign.right,
-              style: const TextStyle(
-                color: Tokens.dim,
+              style: TextStyle(
+                color: context.tones.dim,
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
                 fontFeatures: [FontFeature.tabularFigures()],
@@ -400,7 +400,7 @@ class _PunchMeterState extends State<_PunchMeter> {
                 child: Text(
                   l,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: Tokens.dim, fontSize: 10),
+                  style: TextStyle(color: context.tones.dim, fontSize: 10),
                 ),
               ),
           ],
@@ -410,7 +410,7 @@ class _PunchMeterState extends State<_PunchMeter> {
           !_active
               ? 'Idle: start playback to see it work.'
               : 'Limiter ${_limiter < -0.05 ? '${_limiter.toStringAsFixed(1)} dB' : 'idle'}',
-          style: SettingsStyle.subtitle,
+          style: SettingsStyle.subtitle(context),
         ),
       ],
     );
@@ -427,7 +427,7 @@ class _PunchMeterState extends State<_PunchMeter> {
             left: 0,
             right: 0,
             top: half - 0.5,
-            child: Container(height: 1, color: Tokens.edge),
+            child: Container(height: 1, color: context.tones.edge),
           ),
           Positioned(
             left: 0,

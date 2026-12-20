@@ -107,10 +107,10 @@ class _HubActivityCardState extends State<HubActivityCard> {
     return Padding(
       padding: EdgeInsets.fromLTRB(hPad, 8, hPad, 4),
       child: Material(
-        color: Tokens.surface,
+        color: context.tones.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Tokens.radiusCard),
-          side: const BorderSide(color: Tokens.edge, width: Tokens.edgeWidth),
+          side: BorderSide(color: context.tones.edge, width: Tokens.edgeWidth),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -188,8 +188,8 @@ class _Line extends StatelessWidget {
                 item.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Tokens.text,
+                style: TextStyle(
+                  color: context.tones.text,
                   fontSize: 14.5,
                   fontWeight: FontWeight.w600,
                 ),
@@ -206,8 +206,8 @@ class _Line extends StatelessWidget {
                         s,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Tokens.dim,
+                        style: TextStyle(
+                          color: context.tones.dim,
                           fontSize: 12.5,
                         ),
                       ),
@@ -243,7 +243,7 @@ class _Dots extends StatelessWidget {
             width: 4,
             height: i == pos ? 12 : 4,
             decoration: BoxDecoration(
-              color: i == pos ? Tokens.text : Tokens.textTertiary,
+              color: i == pos ? context.tones.text : context.tones.textTertiary,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -301,7 +301,10 @@ class LibraryDisk extends StatelessWidget {
         size: Size.square(size),
         painter: _DiskPainter(
           have: have,
-          color: have ? Tokens.accentGreen : Tokens.accentRed,
+          surface: context.tones.surface,
+          color: have
+              ? context.tones.ink(Tokens.accentGreen)
+              : context.tones.ink(Tokens.accentRed),
         ),
       ),
     ),
@@ -309,9 +312,13 @@ class LibraryDisk extends StatelessWidget {
 }
 
 class _DiskPainter extends CustomPainter {
-  _DiskPainter({required this.have, required this.color});
+  _DiskPainter({
+    required this.surface,
+    required this.have,
+    required this.color,
+  });
   final bool have;
-  final Color color;
+  final Color color, surface;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -342,7 +349,7 @@ class _DiskPainter extends CustomPainter {
     if (have) {
       canvas.drawPath(body, Paint()..color = color);
       // Shutter and label cut out of the filled body.
-      final hole = Paint()..color = Tokens.surface;
+      final hole = Paint()..color = surface;
       canvas.drawRect(shutter.deflate(0.2 * u), hole);
       canvas.drawRRect(label, hole);
       // A check on the label.
@@ -360,7 +367,7 @@ class _DiskPainter extends CustomPainter {
         Offset(1.2 * u, 15 * u),
         Offset(15 * u, 1.2 * u),
         Paint()
-          ..color = Tokens.surface
+          ..color = surface
           ..strokeWidth = stroke * 2.6
           ..strokeCap = StrokeCap.round,
       );
@@ -370,7 +377,7 @@ class _DiskPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_DiskPainter old) =>
-      old.have != have || old.color != color;
+      old.surface != surface || old.have != have || old.color != color;
 }
 
 /// One of the Hub's tiles: an icon and a title, nothing more on screen
@@ -428,10 +435,10 @@ class _HubTileState extends State<HubTile> {
     final tint = widget.tint ?? Theme.of(context).colorScheme.primary;
     final accent = Theme.of(context).colorScheme.primary;
     final tile = Material(
-      color: Tokens.surface,
+      color: context.tones.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
-        side: const BorderSide(color: Tokens.edge, width: Tokens.edgeWidth),
+        side: BorderSide(color: context.tones.edge, width: Tokens.edgeWidth),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -454,7 +461,7 @@ class _HubTileState extends State<HubTile> {
                     ],
                   ),
                   borderRadius: BorderRadius.circular(13),
-                  border: Border.all(color: Tokens.tintEdge(tint)),
+                  border: Border.all(color: context.tones.tintEdge(tint)),
                 ),
                 child: Icon(widget.icon, color: tint, size: 24),
               ),
@@ -464,8 +471,8 @@ class _HubTileState extends State<HubTile> {
                   widget.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
                   ),

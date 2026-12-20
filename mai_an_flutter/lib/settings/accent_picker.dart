@@ -100,17 +100,17 @@ class _AccentPickerState extends State<AccentPicker> {
               width: 36,
               height: 4,
               decoration: BoxDecoration(
-                color: Tokens.dim.withValues(alpha: 0.4),
+                color: context.tones.dim.withValues(alpha: 0.4),
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
           ),
           const SizedBox(height: 14),
-          const Text(
+          Text(
             'Custom Accent',
             textAlign: TextAlign.center,
             style: TextStyle(
-              color: Tokens.text,
+              color: context.tones.text,
               fontSize: 17,
               fontWeight: FontWeight.w700,
             ),
@@ -167,16 +167,19 @@ class _AccentPickerState extends State<AccentPicker> {
                   inputFormatters: [
                     FilteringTextInputFormatter.allow(RegExp('[0-9a-fA-F]')),
                   ],
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontSize: 15,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     counterText: '',
                     isDense: true,
                     prefixText: '#  ',
-                    prefixStyle: TextStyle(color: Tokens.dim, fontSize: 15),
+                    prefixStyle: TextStyle(
+                      color: context.tones.dim,
+                      fontSize: 15,
+                    ),
                     hintText: 'RRGGBB',
                     contentPadding: EdgeInsets.symmetric(
                       horizontal: 16,
@@ -282,7 +285,7 @@ class _HueRing extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: color,
                     shape: BoxShape.circle,
-                    border: Border.all(color: Tokens.text, width: 3),
+                    border: Border.all(color: context.tones.text, width: 3),
                     boxShadow: const [
                       BoxShadow(color: Color(0x66000000), blurRadius: 6),
                     ],
@@ -352,8 +355,8 @@ class _GradientSlider extends StatelessWidget {
         padding: const EdgeInsets.only(left: 4, bottom: 8),
         child: Text(
           label,
-          style: const TextStyle(
-            color: Tokens.dim,
+          style: TextStyle(
+            color: context.tones.dim,
             fontSize: 12,
             fontWeight: FontWeight.w600,
           ),
@@ -385,7 +388,7 @@ class _GradientSlider extends StatelessWidget {
                         decoration: BoxDecoration(
                           gradient: LinearGradient(colors: colors),
                           borderRadius: BorderRadius.circular(height / 2),
-                          border: Border.all(color: Tokens.borderSubtle),
+                          border: Border.all(color: context.tones.borderSubtle),
                         ),
                       ),
                     ),
@@ -397,7 +400,10 @@ class _GradientSlider extends StatelessWidget {
                         decoration: BoxDecoration(
                           color: thumb,
                           shape: BoxShape.circle,
-                          border: Border.all(color: Tokens.text, width: 3),
+                          border: Border.all(
+                            color: context.tones.text,
+                            width: 3,
+                          ),
                           boxShadow: const [
                             BoxShadow(color: Color(0x66000000), blurRadius: 5),
                           ],

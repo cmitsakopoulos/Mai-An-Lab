@@ -17,7 +17,6 @@ Future<String?> showFolderBrowser(
   String? documentsDir,
 }) => showFrostedSheet<String>(
   context: context,
-  backgroundColor: Tokens.surface,
   isScrollControlled: true,
   useSafeArea: true,
   builder: (_) => _FolderBrowser(
@@ -118,13 +117,13 @@ class _FolderBrowserState extends State<_FolderBrowser> {
           ListTile(
             leading: Icon(
               Icons.folder_rounded,
-              color: exists ? accent : Tokens.dim,
+              color: exists ? accent : context.tones.dim,
               size: 20,
             ),
             title: Text(
               title,
               style: TextStyle(
-                color: exists ? Tokens.text : Tokens.dim,
+                color: exists ? context.tones.text : context.tones.dim,
                 fontSize: 13,
               ),
             ),
@@ -132,7 +131,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
               path,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Tokens.dim, fontSize: 10),
+              style: TextStyle(color: context.tones.dim, fontSize: 10),
             ),
             onTap: () => _go(path),
           ),
@@ -146,7 +145,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
           child: FilledButton.icon(
             style: FilledButton.styleFrom(
               backgroundColor: accent,
-              foregroundColor: Tokens.bg,
+              foregroundColor: context.tones.bg,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(8),
               ),
@@ -181,7 +180,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
               e,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Tokens.text, fontSize: 13),
+              style: TextStyle(color: context.tones.text, fontSize: 13),
             ),
             onTap: () => _go(dir == '/' ? '/$e' : '$dir/$e'),
           ),
@@ -189,10 +188,10 @@ class _FolderBrowserState extends State<_FolderBrowser> {
       }
       if (_entries.isEmpty && !_denied) {
         rows.add(
-          const Text(
+          Text(
             '(no sub-folders)',
             style: TextStyle(
-              color: Tokens.dim,
+              color: context.tones.dim,
               fontSize: 12,
               fontStyle: FontStyle.italic,
             ),
@@ -223,8 +222,8 @@ class _FolderBrowserState extends State<_FolderBrowser> {
                       dir == null ? 'Select ${widget.label}' : name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Tokens.text,
+                      style: TextStyle(
+                        color: context.tones.text,
                         fontWeight: FontWeight.w700,
                         fontSize: 14,
                       ),
@@ -233,8 +232,8 @@ class _FolderBrowserState extends State<_FolderBrowser> {
                       dir ?? 'Choose a starting location',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Tokens.dim,
+                      style: TextStyle(
+                        color: context.tones.dim,
                         fontSize: 10,
                         fontStyle: FontStyle.italic,
                       ),
@@ -248,7 +247,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
               ),
             ],
           ),
-          const Divider(color: Tokens.border),
+          Divider(color: context.tones.border),
           SizedBox(height: 320, child: ListView(children: rows)),
         ],
       ),
@@ -267,7 +266,6 @@ Future<String?> showBundleBrowser(
   String? documentsDir,
 }) => showFrostedSheet<String>(
   context: context,
-  backgroundColor: Tokens.surface,
   isScrollControlled: true,
   useSafeArea: true,
   builder: (_) => _BundleBrowser(
@@ -362,9 +360,9 @@ class _BundleBrowserState extends State<_BundleBrowser> {
     final accent = Theme.of(context).colorScheme.primary;
     final dir = _dir;
     final import = widget.import;
-    const small = TextStyle(color: Tokens.dim, fontSize: 10);
-    const italic = TextStyle(
-      color: Tokens.dim,
+    final small = TextStyle(color: context.tones.dim, fontSize: 10);
+    final italic = TextStyle(
+      color: context.tones.dim,
       fontSize: 12,
       fontStyle: FontStyle.italic,
     );
@@ -379,13 +377,13 @@ class _BundleBrowserState extends State<_BundleBrowser> {
           ListTile(
             leading: Icon(
               Icons.folder_rounded,
-              color: exists ? accent : Tokens.dim,
+              color: exists ? accent : context.tones.dim,
               size: 20,
             ),
             title: Text(
               name,
               style: TextStyle(
-                color: exists ? Tokens.text : Tokens.dim,
+                color: exists ? context.tones.text : context.tones.dim,
                 fontSize: 13,
               ),
             ),
@@ -409,7 +407,7 @@ class _BundleBrowserState extends State<_BundleBrowser> {
             child: FilledButton.icon(
               style: FilledButton.styleFrom(
                 backgroundColor: accent,
-                foregroundColor: Tokens.bg,
+                foregroundColor: context.tones.bg,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(8),
                 ),
@@ -445,7 +443,7 @@ class _BundleBrowserState extends State<_BundleBrowser> {
                 name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Tokens.text, fontSize: 13),
+                style: TextStyle(color: context.tones.text, fontSize: 13),
               ),
               subtitle: Text(bundleSizeLabel(size), style: small),
               onTap: () => Navigator.pop(context, _join(dir, name)),
@@ -460,7 +458,7 @@ class _BundleBrowserState extends State<_BundleBrowser> {
                 name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Tokens.text, fontSize: 13),
+                style: TextStyle(color: context.tones.text, fontSize: 13),
               ),
               onTap: () => _go(_join(dir, name)),
             ),
@@ -499,8 +497,8 @@ class _BundleBrowserState extends State<_BundleBrowser> {
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Tokens.text,
+                      style: TextStyle(
+                        color: context.tones.text,
                         fontWeight: FontWeight.w700,
                         fontSize: 14,
                       ),
@@ -520,7 +518,7 @@ class _BundleBrowserState extends State<_BundleBrowser> {
               ),
             ],
           ),
-          const Divider(color: Tokens.border),
+          Divider(color: context.tones.border),
           SizedBox(height: 320, child: ListView(children: rows)),
         ],
       ),

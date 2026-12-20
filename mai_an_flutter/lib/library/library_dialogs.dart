@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/py_text.dart';
 import '../data/library_repository.dart';
 import '../ui/tokens.dart';
-import 'browse_view.dart' show playlistColor;
+import 'browse_view.dart' show playlistAccent, playlistColor;
 import 'smart_playlists.dart';
 import '../ui/frost.dart';
 
@@ -113,7 +113,7 @@ class _NameDialogState extends State<_NameDialog> {
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
     return AlertDialog(
-      backgroundColor: Tokens.surface,
+      backgroundColor: context.tones.surface,
       title: Text(widget.title),
       content: TextField(
         controller: _field,
@@ -126,7 +126,7 @@ class _NameDialogState extends State<_NameDialog> {
           errorMaxLines: 3,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(Tokens.radiusControl),
-            borderSide: const BorderSide(color: Tokens.border),
+            borderSide: BorderSide(color: context.tones.border),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(Tokens.radiusControl),
@@ -145,7 +145,7 @@ class _NameDialogState extends State<_NameDialog> {
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: accent,
-              foregroundColor: Tokens.bg,
+              foregroundColor: context.tones.bg,
             ),
             onPressed: _busy ? null : _submit,
             child: Text(widget.confirmLabel),
@@ -191,7 +191,7 @@ class _EditorDialogState extends State<_EditorDialog> {
   Widget build(BuildContext context) {
     final playlistAccent = CategoryPalette.of(context).playlist;
     return AlertDialog(
-      backgroundColor: Tokens.surface,
+      backgroundColor: context.tones.surface,
       title: const Text('Customize Playlist'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -201,10 +201,10 @@ class _EditorDialogState extends State<_EditorDialog> {
             controller: _name,
             decoration: InputDecoration(
               labelText: 'Playlist Name',
-              fillColor: Tokens.surface,
+              fillColor: context.tones.surface,
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(Tokens.radiusControl),
-                borderSide: const BorderSide(color: Tokens.border),
+                borderSide: BorderSide(color: context.tones.border),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(Tokens.radiusControl),
@@ -213,9 +213,9 @@ class _EditorDialogState extends State<_EditorDialog> {
             ),
           ),
           const SizedBox(height: 15),
-          const Text(
+          Text(
             'Accent Color',
-            style: TextStyle(color: Tokens.dim, fontSize: 12),
+            style: TextStyle(color: context.tones.dim, fontSize: 12),
           ),
           const SizedBox(height: 15),
           Wrap(
@@ -234,7 +234,9 @@ class _EditorDialogState extends State<_EditorDialog> {
                       shape: BoxShape.circle,
                       border: Border.all(
                         width: 2,
-                        color: c == _color ? Tokens.text : Colors.transparent,
+                        color: c == _color
+                            ? context.tones.text
+                            : Colors.transparent,
                       ),
                     ),
                   ),
@@ -251,7 +253,7 @@ class _EditorDialogState extends State<_EditorDialog> {
         FilledButton(
           style: FilledButton.styleFrom(
             backgroundColor: playlistAccent,
-            foregroundColor: Tokens.bg,
+            foregroundColor: context.tones.bg,
           ),
           onPressed: () {
             Navigator.pop(context);
@@ -277,11 +279,11 @@ Future<bool> confirmDelete(
     await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        backgroundColor: Tokens.surface,
-        title: Text(title, style: const TextStyle(color: Tokens.text)),
+        backgroundColor: dialog.tones.surface,
+        title: Text(title, style: TextStyle(color: dialog.tones.text)),
         content: Text(
           message,
-          style: const TextStyle(color: Tokens.dim, fontSize: 13),
+          style: TextStyle(color: dialog.tones.dim, fontSize: 13),
         ),
         actions: [
           TextButton(
@@ -290,7 +292,7 @@ Future<bool> confirmDelete(
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: context.status(_danger),
+              backgroundColor: dialog.status(_danger),
               foregroundColor: Tokens.text,
             ),
             onPressed: () => Navigator.pop(dialog, true),
@@ -308,11 +310,8 @@ Future<(PlaylistRow?, bool)?> showAddToPlaylistSheet(
   BuildContext context,
   List<PlaylistRow> playlists,
 ) {
-  final accent = Theme.of(context).colorScheme.primary;
-  final palette = CategoryPalette.of(context);
   return showFrostedSheet<(PlaylistRow?, bool)>(
     context: context,
-    backgroundColor: Tokens.surface,
     builder: (sheet) => SafeArea(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -320,10 +319,10 @@ Future<(PlaylistRow?, bool)?> showAddToPlaylistSheet(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Add to Playlist',
               style: TextStyle(
-                color: Tokens.text,
+                color: sheet.tones.text,
                 fontWeight: FontWeight.w700,
                 fontSize: 14,
               ),
@@ -334,32 +333,35 @@ Future<(PlaylistRow?, bool)?> showAddToPlaylistSheet(
               child: ListView(
                 children: [
                   ListTile(
-                    leading: Icon(Icons.add_rounded, color: accent),
+                    leading: Icon(
+                      Icons.add_rounded,
+                      color: sheet.palette.accent,
+                    ),
                     title: Text(
                       'New Playlist',
                       style: TextStyle(
-                        color: accent,
+                        color: sheet.palette.accent,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                     onTap: () => Navigator.pop(sheet, (null, true)),
                   ),
-                  const Divider(color: Tokens.border),
+                  Divider(color: sheet.tones.border),
                   for (final p in playlists)
                     if (!(SmartRule.decode(p.rule)?.live ?? false))
                       ListTile(
                         leading: Icon(
                           Icons.queue_music_rounded,
-                          color: playlistColor(p.color) ?? palette.playlist,
+                          color: playlistAccent(sheet, p.color),
                         ),
                         title: Text(
                           p.displayName,
-                          style: const TextStyle(color: Tokens.text),
+                          style: TextStyle(color: sheet.tones.text),
                         ),
                         subtitle: Text(
                           '${p.present} ${p.present == 1 ? 'song' : 'songs'}',
-                          style: const TextStyle(
-                            color: Tokens.dim,
+                          style: TextStyle(
+                            color: sheet.tones.dim,
                             fontSize: 10,
                           ),
                         ),

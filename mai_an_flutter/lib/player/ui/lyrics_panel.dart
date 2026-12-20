@@ -148,7 +148,6 @@ class LyricsPanelState extends State<LyricsPanel> {
     final ctl = TextEditingController(text: _l?.found == true ? _l!.text : '');
     final save = await showFrostedSheet<bool>(
       context: context,
-      backgroundColor: Tokens.surface,
       showDragHandle: true,
       isScrollControlled: true,
       builder: (sheet) => Padding(
@@ -165,19 +164,19 @@ class LyricsPanelState extends State<LyricsPanel> {
             children: [
               Text(
                 _l?.found == true ? 'Edit lyrics' : 'Add lyrics',
-                style: const TextStyle(
-                  color: Tokens.text,
+                style: TextStyle(
+                  color: sheet.tones.text,
                   fontSize: 18,
                   fontWeight: FontWeight.w700,
                 ),
               ),
               const SizedBox(height: 6),
-              const Text(
+              Text(
                 'Plain words, or timed ones (LRC: [mm:ss.xx] before each '
                 'line). Kept in the library and synced to your devices; '
                 'never written into the file. Leave it empty to say the '
                 'song has none.',
-                style: TextStyle(color: Tokens.dim, fontSize: 13),
+                style: TextStyle(color: sheet.tones.dim, fontSize: 13),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -185,10 +184,10 @@ class LyricsPanelState extends State<LyricsPanel> {
                 minLines: 8,
                 maxLines: 14,
                 autofocus: true,
-                style: const TextStyle(color: Tokens.text, fontSize: 14),
-                decoration: const InputDecoration(
+                style: TextStyle(color: sheet.tones.text, fontSize: 14),
+                decoration: InputDecoration(
                   filled: true,
-                  fillColor: Tokens.surface2,
+                  fillColor: sheet.tones.surface2,
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -241,7 +240,7 @@ class LyricsPanelState extends State<LyricsPanel> {
     if (_path.isEmpty) {
       body = _empty(Icons.lyrics_outlined, 'Nothing playing');
     } else if (_loading && l == null) {
-      body = const Center(
+      body = Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -252,7 +251,7 @@ class LyricsPanelState extends State<LyricsPanel> {
             SizedBox(height: 12),
             Text(
               'Looking up the lyrics…',
-              style: TextStyle(color: Tokens.dim, fontSize: 13),
+              style: TextStyle(color: context.tones.dim, fontSize: 13),
             ),
           ],
         ),
@@ -289,8 +288,8 @@ class LyricsPanelState extends State<LyricsPanel> {
       body = _scroller(
         Text(
           l.plain,
-          style: const TextStyle(
-            color: Tokens.text,
+          style: TextStyle(
+            color: context.tones.text,
             fontSize: 17,
             height: 1.55,
             fontWeight: FontWeight.w600,
@@ -320,7 +319,7 @@ class LyricsPanelState extends State<LyricsPanel> {
                     ? 'Lyrics'
                     : '${l.synced ? 'Timed lyrics' : 'Lyrics'}'
                           '${_sources.containsKey(l.source) ? ' · from ${_sources[l.source]}' : ''}',
-                style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                style: TextStyle(color: context.tones.dim, fontSize: 12),
               ),
             ),
             if (_loading && l != null)
@@ -333,9 +332,9 @@ class LyricsPanelState extends State<LyricsPanel> {
               ),
             if (_path.isNotEmpty)
               PopupMenuButton<String>(
-                icon: const Icon(Icons.more_horiz_rounded, color: Tokens.dim),
+                icon: Icon(Icons.more_horiz_rounded, color: context.tones.dim),
                 tooltip: 'Lyrics options',
-                color: Tokens.surface2,
+                color: context.tones.surface2,
                 onSelected: (v) => switch (v) {
                   'again' => _load(force: true),
                   'edit' => _edit(),
@@ -351,11 +350,11 @@ class LyricsPanelState extends State<LyricsPanel> {
                       value: 'edit',
                       child: Text(l.found ? 'Edit lyrics…' : 'Add lyrics…'),
                     ),
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     enabled: false,
                     child: Text(
                       'Kept in the library, never written into your files.',
-                      style: TextStyle(color: Tokens.dim, fontSize: 12),
+                      style: TextStyle(color: context.tones.dim, fontSize: 12),
                     ),
                   ),
                 ],
@@ -373,7 +372,7 @@ class LyricsPanelState extends State<LyricsPanel> {
                   child: ActionChip(
                     avatar: const Icon(Icons.my_location_rounded, size: 16),
                     label: const Text('Follow'),
-                    backgroundColor: Tokens.surface2,
+                    backgroundColor: context.tones.surface2,
                     onPressed: _resume,
                   ),
                 ),
@@ -431,8 +430,8 @@ class LyricsPanelState extends State<LyricsPanel> {
             height: 1.25,
             fontWeight: FontWeight.w800,
             color: now
-                ? Tokens.text
-                : Tokens.text.withValues(alpha: past ? 0.28 : 0.42),
+                ? context.tones.text
+                : context.tones.text.withValues(alpha: past ? 0.28 : 0.42),
           ),
           child: Text(gap ? '♪' : ln.text),
         ),
@@ -451,12 +450,12 @@ class LyricsPanelState extends State<LyricsPanel> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 40, color: Tokens.dim),
+          Icon(icon, size: 40, color: context.tones.dim),
           const SizedBox(height: 10),
           Text(
             title,
-            style: const TextStyle(
-              color: Tokens.text,
+            style: TextStyle(
+              color: context.tones.text,
               fontSize: 16,
               fontWeight: FontWeight.w700,
             ),
@@ -466,7 +465,7 @@ class LyricsPanelState extends State<LyricsPanel> {
             Text(
               detail,
               textAlign: TextAlign.center,
-              style: const TextStyle(color: Tokens.dim, fontSize: 13),
+              style: TextStyle(color: context.tones.dim, fontSize: 13),
             ),
           ],
           if (action != null) ...[

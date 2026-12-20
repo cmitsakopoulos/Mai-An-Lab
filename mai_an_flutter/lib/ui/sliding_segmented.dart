@@ -141,6 +141,7 @@ class SlidingSegmented<T> extends StatelessWidget {
       decoration: cardDecoration(
         radius: Tokens.radiusPill,
         color: context.tones.surface,
+        border: context.tones.edge,
       ),
       child: content,
     );

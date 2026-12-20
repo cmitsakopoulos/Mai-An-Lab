@@ -150,10 +150,10 @@ class _SendSheetState extends State<_SendSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
+              Text(
                 'Send to a friend',
                 style: TextStyle(
-                  color: Tokens.text,
+                  color: context.tones.text,
                   fontSize: 18,
                   fontWeight: FontWeight.w600,
                 ),
@@ -306,7 +306,7 @@ class _InboxState extends State<_Inbox> {
             Text(
               artist == null || artist.isEmpty ? title : '$title · $artist',
               style: TextStyle(
-                color: Tokens.text,
+                color: context.tones.text,
                 fontSize: 15,
                 fontWeight: read ? FontWeight.w400 : FontWeight.w600,
               ),
@@ -328,7 +328,7 @@ class _InboxState extends State<_Inbox> {
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
                   '“$note”',
-                  style: const TextStyle(color: Tokens.text, fontSize: 13),
+                  style: TextStyle(color: context.tones.text, fontSize: 13),
                 ),
               ),
             Wrap(
@@ -403,10 +403,10 @@ class _InboxState extends State<_Inbox> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
+              Text(
                 'Songs from friends',
                 style: TextStyle(
-                  color: Tokens.text,
+                  color: context.tones.text,
                   fontSize: 18,
                   fontWeight: FontWeight.w600,
                 ),

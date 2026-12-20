@@ -17,7 +17,7 @@ import '../sync/sync_manager.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
-import 'browse_view.dart' show playlistColor;
+import 'browse_view.dart' show playlistAccent;
 import 'library_dialogs.dart';
 import 'm3u.dart';
 import 'playlist_page.dart';
@@ -355,13 +355,12 @@ class PlaylistActions {
   /// A playlist row's long-press menu.
   Future<void> rowMenu(BuildContext context, PlaylistRow p) async {
     haptics?.trigger('long_press');
-    final accent =
-        playlistColor(p.color) ?? CategoryPalette.of(context).playlist;
     final writable = canWrite;
     final picked = await showFrostedSheet<String>(
       context: context,
       showDragHandle: true,
       builder: (sheet) {
+        final accent = playlistAccent(sheet, p.color);
         Widget item(
           String id,
           IconData icon,
@@ -369,7 +368,7 @@ class PlaylistActions {
           bool on = true,
           Color? color,
         }) => ListTile(
-          leading: Icon(icon, color: on ? (color ?? accent) : Tokens.dim),
+          leading: Icon(icon, color: on ? (color ?? accent) : sheet.tones.dim),
           title: Text(title, style: TextStyle(color: color)),
           enabled: on,
           onTap: () => Navigator.pop(sheet, id),
@@ -388,10 +387,10 @@ class PlaylistActions {
                   ),
                   subtitle: Text(
                     playlistSubtitle(p),
-                    style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                    style: TextStyle(color: sheet.tones.dim, fontSize: 12),
                   ),
                 ),
-                const Divider(height: 1, color: Tokens.borderSubtle),
+                Divider(height: 1, color: sheet.tones.borderSubtle),
                 item(
                   'play',
                   Icons.play_arrow_rounded,

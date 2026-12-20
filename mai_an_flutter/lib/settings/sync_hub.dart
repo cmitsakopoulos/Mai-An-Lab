@@ -436,7 +436,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     final asleep = m.isAsleep;
     final connected = m.isConnected;
 
-    Color dot = Tokens.dim;
+    Color dot = context.tones.dim;
     var status = 'Off · turn on Companion Sync to reach your computer';
     var linked = false;
     if (enabled && asleep) {
@@ -521,7 +521,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                 decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
               ),
               const SizedBox(width: 10),
-              Expanded(child: Text(status, style: SettingsStyle.value)),
+              Expanded(
+                child: Text(status, style: SettingsStyle.value(context)),
+              ),
             ],
           ),
         ),
@@ -580,9 +582,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           SettingsCustomTile(
             child: SelectableText(
               _diag,
-              style: SettingsStyle.subtitle.copyWith(
-                color: _diagOk ? context.success : Tokens.dim,
-              ),
+              style: SettingsStyle.subtitle(
+                context,
+              ).copyWith(color: _diagOk ? context.success : context.tones.dim),
             ),
           ),
       ],
@@ -691,11 +693,14 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                       value: _offload?.progress ?? 0,
                       minHeight: 4,
                       color: accent,
-                      backgroundColor: Tokens.surface2,
+                      backgroundColor: context.tones.surface2,
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Text(_offload?.detail ?? '', style: SettingsStyle.subtitle),
+                  Text(
+                    _offload?.detail ?? '',
+                    style: SettingsStyle.subtitle(context),
+                  ),
                 ],
               ),
             ),
@@ -751,9 +756,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                   SettingsAnchor(
                     id: 'companion.report',
                     child: SettingsTile.nav(
-                      leading: const SettingsIcon(
+                      leading: SettingsIcon(
                         Icons.bug_report_rounded,
-                        color: Tokens.dim,
+                        color: context.tones.dim,
                       ),
                       title: 'Report a Problem',
                       value: waiting == 0 ? null : '$waiting waiting',
@@ -791,7 +796,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         SettingsTile(
           leading: SettingsIcon(
             k == mode ? Icons.radio_button_checked : Icons.radio_button_off,
-            color: k == mode ? null : Tokens.dim,
+            color: k == mode ? null : context.tones.dim,
           ),
           title: title,
           subtitle: line,
@@ -1057,7 +1062,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       key: const ValueKey('sync-away'),
       child: Padding(
         padding: const EdgeInsets.only(left: 20),
-        child: Text(lines.join('\n'), style: SettingsStyle.subtitle),
+        child: Text(lines.join('\n'), style: SettingsStyle.subtitle(context)),
       ),
     );
   }
@@ -1219,7 +1224,7 @@ class _ReportDialogState extends State<_ReportDialog> {
         FilledButton(
           style: FilledButton.styleFrom(
             backgroundColor: Theme.of(context).colorScheme.primary,
-            foregroundColor: Tokens.bg,
+            foregroundColor: context.tones.bg,
           ),
           onPressed: _text.text.trim().isEmpty
               ? null

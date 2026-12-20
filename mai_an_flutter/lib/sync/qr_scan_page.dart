@@ -148,7 +148,7 @@ class _QrScanPageState extends State<QrScanPage> {
                 Text(
                   _error!,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: Tokens.text, fontSize: 15),
+                  style: TextStyle(color: context.tones.text, fontSize: 15),
                 ),
                 const SizedBox(height: 16),
                 FilledButton(

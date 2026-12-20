@@ -521,10 +521,14 @@ class _PresetChip extends StatelessWidget {
     final fg = selected
         ? accent
         : muted
-        ? Tokens.dim
-        : Tokens.text;
-    final bg = selected ? accent.withValues(alpha: 0.18) : Tokens.surface2;
-    final border = selected ? Tokens.tintEdge(accent) : Tokens.edge;
+        ? context.tones.dim
+        : context.tones.text;
+    final bg = selected
+        ? accent.withValues(alpha: 0.18)
+        : context.tones.surface2;
+    final border = selected
+        ? context.tones.tintEdge(accent)
+        : context.tones.edge;
     return Material(
       color: bg,
       borderRadius: BorderRadius.circular(10),

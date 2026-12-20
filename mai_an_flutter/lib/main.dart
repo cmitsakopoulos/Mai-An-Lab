@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mai_an_core/soulseek/notifier.dart' show soulseekLog;
@@ -1322,7 +1323,19 @@ class MaiAnApp extends StatefulWidget {
   State<MaiAnApp> createState() => _MaiAnAppState();
 }
 
-class _MaiAnAppState extends State<MaiAnApp> {
+class _MaiAnAppState extends State<MaiAnApp> with WidgetsBindingObserver {
+  final _iphone = defaultTargetPlatform == TargetPlatform.iOS;
+  Brightness get _platformBrightness =>
+      WidgetsBinding.instance.platformDispatcher.platformBrightness;
+  late Brightness _deviceBrightness;
+
+  @override
+  void didChangePlatformBrightness() {
+    if (_deviceBrightness == _platformBrightness) return;
+    _deviceBrightness = _platformBrightness;
+    if (widget.config.config.themeBrightness == null) setState(() {});
+  }
+
   late final AppLifecycleListener _lifecycle;
   StreamSubscription<NotificationAction>? _notifications;
   final _router = NotificationRouter();
@@ -1331,6 +1344,10 @@ class _MaiAnAppState extends State<MaiAnApp> {
   @override
   void initState() {
     super.initState();
+    if (_iphone) {
+      _deviceBrightness = _platformBrightness;
+      WidgetsBinding.instance.addObserver(this);
+    }
     // Flet's _on_lifecycle: hide/pause = background, resume = foreground.
     // Flutter stops drawing by itself; the player stops its position ticker
     // and saves where it is.
@@ -1361,6 +1378,8 @@ class _MaiAnAppState extends State<MaiAnApp> {
       // Started with no screen (Stay reachable, from the tile), the first
       // screen arrives as resumed alone, with no show before it.
       onResume: () {
+        // A switch in the background may have missed the brightness event.
+        if (_iphone) didChangePlatformBrightness();
         if (Platform.isIOS) unawaited(AppNotifications.instance.check());
         ProgressNotifier.appInForeground = true;
         widget.downloads?.restoreCatalogue();
@@ -1414,6 +1433,7 @@ class _MaiAnAppState extends State<MaiAnApp> {
 
   @override
   void dispose() {
+    if (_iphone) WidgetsBinding.instance.removeObserver(this);
     _lifecycle.dispose();
     _notifications?.cancel();
     widget.ledger?.dispose();
@@ -1424,48 +1444,60 @@ class _MaiAnAppState extends State<MaiAnApp> {
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: widget.config,
-      builder: (context, _) => MaterialApp(
-        title: 'Mai An Lab',
-        debugShowCheckedModeBanner: false,
-        navigatorKey: _navigator,
-        navigatorObservers: [_keyboardGuard],
-        theme: Tokens.theme(
-          accentColor: widget.config.config.accent ?? Tokens.accent,
-          categoryStyle: widget.config.config.libraryTabs.categoryStyle,
-        ),
-        builder: (context, child) => GlassScope(
-          opacity: widget.config.config.glassOpacity,
-          child: child ?? const SizedBox.shrink(),
-        ),
-        home: AppShell(
-          // Only Search has a light palette. Other tabs and pushed routes
-          // keep the app theme until they support light surfaces too.
-          searchTheme:
-              (widget.config.config.themeBrightness ??
-                      MediaQuery.platformBrightnessOf(context)) ==
-                  Brightness.light
-              ? Tokens.theme(
-                  brightness: Brightness.light,
-                  accentColor: widget.config.config.accent ?? Tokens.accent,
-                  categoryStyle: widget.config.config.libraryTabs.categoryStyle,
-                )
-              : null,
-          library: widget.library,
-          browse: widget.browse,
-          landing: widget.landing,
-          assistant: widget.assistant,
-          showJarvis: widget.config.config.showJarvis,
-          player: widget.player,
-          haptics: widget.haptics,
-          startTab: widget.startTab,
-          settings: widget.settings,
-          router: _router,
-          downloads: widget.downloads,
-          searchController: widget.searchController,
-          searchHistory: widget.searchHistory,
-          onboarding: widget.onboarding,
-        ),
-      ),
+      builder: (context, _) {
+        final config = widget.config.config;
+        final brightness =
+            config.themeBrightness ??
+            (_iphone
+                ? _deviceBrightness
+                : MediaQuery.platformBrightnessOf(context));
+        ThemeData theme(Brightness value) => Tokens.theme(
+          brightness: value,
+          accentColor: config.accent ?? Tokens.accent,
+          categoryStyle: config.libraryTabs.categoryStyle,
+        );
+        return MaterialApp(
+          title: 'Mai An Lab',
+          debugShowCheckedModeBanner: false,
+          navigatorKey: _navigator,
+          navigatorObservers: [_keyboardGuard],
+          theme: theme(_iphone ? brightness : Brightness.dark),
+          builder: (context, child) {
+            final glass = GlassScope(
+              opacity: config.glassOpacity,
+              child: child ?? const SizedBox.shrink(),
+            );
+            // Also cover pushed pages above the shell's status bar region.
+            if (!_iphone) return glass;
+            return AnnotatedRegion<SystemUiOverlayStyle>(
+              value: brightness == Brightness.light
+                  ? SystemUiOverlayStyle.dark
+                  : SystemUiOverlayStyle.light,
+              child: glass,
+            );
+          },
+          home: AppShell(
+            // Keep the existing Search-only override on other platforms.
+            searchTheme: !_iphone && brightness == Brightness.light
+                ? theme(brightness)
+                : null,
+            library: widget.library,
+            browse: widget.browse,
+            landing: widget.landing,
+            assistant: widget.assistant,
+            showJarvis: config.showJarvis,
+            player: widget.player,
+            haptics: widget.haptics,
+            startTab: widget.startTab,
+            settings: widget.settings,
+            router: _router,
+            downloads: widget.downloads,
+            searchController: widget.searchController,
+            searchHistory: widget.searchHistory,
+            onboarding: widget.onboarding,
+          ),
+        );
+      },
     );
   }
 }

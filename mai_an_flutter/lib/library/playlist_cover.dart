@@ -33,7 +33,7 @@ class PlaylistCover extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         borderRadius: radius,
-        border: Border.all(color: Tokens.edge),
+        border: Border.all(color: context.tones.edge),
       ),
       child: ClipRRect(
         borderRadius: radius,

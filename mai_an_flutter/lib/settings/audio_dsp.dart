@@ -492,22 +492,22 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
               SettingsCustomTile(
                 child: TextField(
                   controller: _presetName,
-                  style: const TextStyle(color: Tokens.text, fontSize: 14),
+                  style: TextStyle(color: context.tones.text, fontSize: 14),
                   decoration: InputDecoration(
                     hintText: 'Save Custom Preset',
-                    hintStyle: const TextStyle(
-                      color: Tokens.textTertiary,
+                    hintStyle: TextStyle(
+                      color: context.tones.textTertiary,
                       fontSize: 14,
                     ),
                     filled: true,
-                    fillColor: Tokens.surface2,
+                    fillColor: context.tones.surface2,
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 14,
                       vertical: 11,
                     ),
-                    enabledBorder: _border(Tokens.edge),
+                    enabledBorder: _border(context.tones.edge),
                     focusedBorder: _border(accent, 1.3),
-                    border: _border(Tokens.edge),
+                    border: _border(context.tones.edge),
                   ),
                   onSubmitted: (_) => _savePreset(),
                 ),
@@ -579,8 +579,8 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
                 width: 56,
                 child: Text(
                   _freqLabel(_freqs[i]),
-                  style: const TextStyle(
-                    color: Tokens.dim,
+                  style: TextStyle(
+                    color: context.tones.dim,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                     fontFeatures: [FontFeature.tabularFigures()],
@@ -590,9 +590,9 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
               Expanded(
                 child: SliderTheme(
                   data: SliderTheme.of(context).copyWith(
-                    activeTrackColor: _eq ? accent : Tokens.dim,
-                    inactiveTrackColor: Tokens.surfaceElevated,
-                    thumbColor: _eq ? Tokens.text : Tokens.dim,
+                    activeTrackColor: _eq ? accent : context.tones.dim,
+                    inactiveTrackColor: context.tones.surfaceElevated,
+                    thumbColor: _eq ? context.tones.text : context.tones.dim,
                     trackHeight: 4,
                   ),
                   child: Slider(
@@ -677,7 +677,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
                         total == 0
                             ? 'Add tracks to build acoustic features'
                             : '$analysed / $total tracks indexed',
-                        style: SettingsStyle.title.copyWith(
+                        style: SettingsStyle.title(context).copyWith(
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
@@ -701,7 +701,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
                     value: analysis.running ? analysis.progress : ratio,
                     minHeight: 5,
                     color: badgeColor,
-                    backgroundColor: Tokens.surface2,
+                    backgroundColor: context.tones.surface2,
                   ),
                 ),
                 if (analysis.running) ...[
@@ -710,7 +710,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
                     analysis.status.isEmpty
                         ? 'Analysing acoustic features…'
                         : analysis.status,
-                    style: SettingsStyle.subtitle,
+                    style: SettingsStyle.subtitle(context),
                   ),
                 ],
               ],
@@ -827,8 +827,8 @@ class _GainFieldState extends State<_GainField> {
       focusNode: _focus,
       enabled: widget.enabled,
       textAlign: TextAlign.right,
-      style: const TextStyle(
-        color: Tokens.text,
+      style: TextStyle(
+        color: context.tones.text,
         fontSize: 11,
         fontWeight: FontWeight.w700,
         fontFeatures: [FontFeature.tabularFigures()],
@@ -836,15 +836,15 @@ class _GainFieldState extends State<_GainField> {
       decoration: InputDecoration(
         isDense: true,
         filled: true,
-        fillColor: Tokens.surface2,
+        fillColor: context.tones.surface2,
         contentPadding: const EdgeInsets.symmetric(vertical: 7, horizontal: 8),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: Tokens.edge),
+          borderSide: BorderSide(color: context.tones.edge),
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: Tokens.edge),
+          borderSide: BorderSide(color: context.tones.edge),
         ),
       ),
       onSubmitted: widget.onSubmit,
@@ -927,7 +927,7 @@ class _EqCurveState extends State<EqCurve> {
           colors: [Color(0xFF141416), Color(0xFF0A0A0C)],
         ),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Tokens.edge),
+        border: Border.all(color: context.tones.edge),
       ),
       child: LayoutBuilder(
         builder: (context, box) {

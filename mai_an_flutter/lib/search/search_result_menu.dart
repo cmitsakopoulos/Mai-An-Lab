@@ -38,7 +38,6 @@ Future<void> showSearchResultMenu(
   final picked = await showFrostedSheet<VoidCallback>(
     context: context,
     minOpacity: .90,
-    backgroundColor: context.tones.surface,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheet) {
@@ -91,7 +90,7 @@ Future<void> showSearchResultMenu(
                   user,
                   run,
                   subtitle: 'Their info, their shared files, a message',
-                  iconColor: context.tones.dim,
+                  iconColor: sheet.tones.dim,
                 ),
             ],
           ),

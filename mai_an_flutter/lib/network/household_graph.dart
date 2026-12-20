@@ -588,6 +588,7 @@ class _HouseholdGraphState extends State<HouseholdGraph>
   @override
   Widget build(BuildContext context) {
     final colors = GraphColors(
+      tones: context.tones,
       ok: context.success,
       warn: context.warning,
       accent: Theme.of(context).colorScheme.primary,
@@ -693,7 +694,7 @@ class _HouseholdGraphState extends State<HouseholdGraph>
     return switch (n.state) {
       'up' => (s, context.success),
       'asleep' => (s, GraphColors.teal),
-      _ => (s, Tokens.dim),
+      _ => (s, context.tones.dim),
     };
   }
 
@@ -703,7 +704,7 @@ class _HouseholdGraphState extends State<HouseholdGraph>
     EdgeLook.relay => GraphColors.violet,
     EdgeLook.asleep => GraphColors.teal,
     EdgeLook.cut => context.warning,
-    _ => Tokens.dim,
+    _ => context.tones.dim,
   };
 
   String _flowLine(GFlow f, GNode n) => f.sync
@@ -874,7 +875,7 @@ class _HouseholdGraphState extends State<HouseholdGraph>
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   child: Row(
                     children: [
-                      Icon(i, size: 18, color: Tokens.dim),
+                      Icon(i, size: 18, color: context.tones.dim),
                       const SizedBox(width: 14),
                       Expanded(child: Text(t)),
                     ],
@@ -903,10 +904,12 @@ class _HouseholdGraphState extends State<HouseholdGraph>
 
 class GraphColors {
   const GraphColors({
+    this.tones = SurfaceTones.dark,
     required this.ok,
     required this.warn,
     required this.accent,
   });
+  final SurfaceTones tones;
   final Color ok, warn, accent;
   static const blue = Color(0xFF0A84FF);
   static const violet = Color(0xFFBF5AF2);
@@ -1041,7 +1044,7 @@ class HouseholdPainter extends CustomPainter {
             ..strokeWidth = 9 * thin
             ..color = Color.alphaBlend(
               colors.ok.withValues(alpha: 0.30),
-              Tokens.surface2,
+              colors.tones.surface2,
             ).withValues(alpha: fade),
         );
       }
@@ -1063,13 +1066,13 @@ class HouseholdPainter extends CustomPainter {
           paint
             ..strokeWidth = 6
             ..color = Color.alphaBlend(
-              Tokens.dim.withValues(alpha: 0.35),
-              Tokens.surface2,
+              colors.tones.dim.withValues(alpha: 0.35),
+              colors.tones.surface2,
             ).withValues(alpha: fade * flick);
         } else {
           paint
             ..strokeWidth = 1.4
-            ..color = Tokens.border.withValues(alpha: fade * flick);
+            ..color = colors.tones.border.withValues(alpha: fade * flick);
         }
         for (final (from, f) in [(a, 0.42), (b, 0.58)]) {
           final end = at(f);
@@ -1132,7 +1135,7 @@ class HouseholdPainter extends CustomPainter {
             dash = [2, 6];
           default:
             paint
-              ..color = Tokens.border
+              ..color = colors.tones.border
               ..strokeWidth = 1;
         }
         if (musicLine) {
@@ -1263,7 +1266,7 @@ class HouseholdPainter extends CustomPainter {
       }
 
       if (e.path == 'relay') {
-        canvas.drawCircle(mid, 4.5, Paint()..color = Tokens.surface);
+        canvas.drawCircle(mid, 4.5, Paint()..color = colors.tones.surface);
         canvas.drawCircle(
           mid,
           4.5,
@@ -1389,7 +1392,7 @@ class HouseholdPainter extends CustomPainter {
           canvas,
           label,
           mid - Offset(0, e.path == 'relay' ? 14 : 10),
-          const TextStyle(fontSize: 10.5, color: Tokens.dim),
+          TextStyle(fontSize: 10.5, color: colors.tones.dim),
           halo: true,
         );
       }
@@ -1449,7 +1452,7 @@ class HouseholdPainter extends CustomPainter {
           ? colors.ok.withValues(alpha: 0.6)
           : n.state == 'asleep'
           ? GraphColors.teal
-          : Tokens.border;
+          : colors.tones.border;
       canvas.drawCircle(
         p,
         r,
@@ -1457,11 +1460,11 @@ class HouseholdPainter extends CustomPainter {
           ..color = n.here
               ? Color.alphaBlend(
                   GraphColors.blue.withValues(alpha: 0.14),
-                  Tokens.surface2,
+                  colors.tones.surface2,
                 )
               : away
-              ? Tokens.surface
-              : Tokens.surface2,
+              ? colors.tones.surface
+              : colors.tones.surface2,
       );
       final outline = Paint()
         ..style = PaintingStyle.stroke
@@ -1485,8 +1488,8 @@ class HouseholdPainter extends CustomPainter {
         n.here
             ? GraphColors.blue
             : away
-            ? Tokens.textTertiary
-            : Tokens.text,
+            ? colors.tones.textTertiary
+            : colors.tones.text,
       );
       final small = laid.scale < 1;
       _text(
@@ -1496,7 +1499,7 @@ class HouseholdPainter extends CustomPainter {
         TextStyle(
           fontSize: small ? 11 : 12,
           fontWeight: FontWeight.w600,
-          color: away ? Tokens.dim : Tokens.text,
+          color: away ? colors.tones.dim : colors.tones.text,
         ),
         maxWidth: 110,
       );
@@ -1508,7 +1511,7 @@ class HouseholdPainter extends CustomPainter {
           p + Offset(0, r + (small ? 26 : 28)),
           TextStyle(
             fontSize: small ? 9.5 : 10.5,
-            color: busy ? colors.ok : Tokens.dim,
+            color: busy ? colors.ok : colors.tones.dim,
           ),
           maxWidth: 110,
         );
@@ -1569,20 +1572,21 @@ class HouseholdPainter extends CustomPainter {
     );
     c.drawRRect(
       body,
-      Paint()..color = Tokens.surface2.withValues(alpha: alpha),
+      Paint()..color = colors.tones.surface2.withValues(alpha: alpha),
     );
     c.drawRRect(
       body,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.2
-        ..color = (live ? colors.ok.withValues(alpha: 0.7) : Tokens.border)
-            .withValues(alpha: (live ? 0.7 : 1) * alpha),
+        ..color =
+            (live ? colors.ok.withValues(alpha: 0.7) : colors.tones.border)
+                .withValues(alpha: (live ? 0.7 : 1) * alpha),
     );
     final pin = Paint()
       ..strokeWidth = 1.2
       ..strokeCap = StrokeCap.round
-      ..color = Tokens.dim.withValues(alpha: alpha);
+      ..color = colors.tones.dim.withValues(alpha: alpha);
     c
       ..drawLine(const Offset(-2, -2.2), const Offset(-2, 2.2), pin)
       ..drawLine(const Offset(2, -2.2), const Offset(2, 2.2), pin)
@@ -1647,11 +1651,14 @@ class HouseholdPainter extends CustomPainter {
   }
 
   /// One paint for every rim, so the words it lays out are kept.
-  static final _rim = Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = 3.5
-    ..strokeJoin = StrokeJoin.round
-    ..color = Tokens.surface;
+  static final _rims = {
+    for (final tones in SurfaceTones.values)
+      tones: Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.5
+        ..strokeJoin = StrokeJoin.round
+        ..color = tones.surface,
+  };
 
   /// Laid-out words, kept: the graph repaints every frame while it moves.
   static final _painters = <(String, TextStyle, double?), TextPainter>{};
@@ -1688,7 +1695,7 @@ class HouseholdPainter extends CustomPainter {
           fontFamily: font,
           fontSize: style.fontSize,
           fontWeight: style.fontWeight,
-          foreground: _rim,
+          foreground: _rims[colors.tones],
         ),
         maxWidth: maxWidth,
       ).paint(c, at);
@@ -1699,7 +1706,7 @@ class HouseholdPainter extends CustomPainter {
           Rect.fromLTWH(at.dx - 4, at.dy - 1, tp.width + 8, tp.height + 2),
           const Radius.circular(6),
         ),
-        Paint()..color = Tokens.surface.withValues(alpha: 0.85),
+        Paint()..color = colors.tones.surface.withValues(alpha: 0.85),
       );
     }
     tp.paint(c, at);
@@ -1726,6 +1733,8 @@ class HouseholdPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(HouseholdPainter old) =>
+      old.colors.tones != colors.tones ||
+      old.colors.accent != colors.accent ||
       old.model != model ||
       old.lens != lens ||
       old.selfName != selfName ||

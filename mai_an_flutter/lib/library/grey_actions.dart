@@ -239,7 +239,6 @@ Future<void> showGreySheet(
   VoidCallback? playNext,
   VoidCallback? convert,
 }) async {
-  final accent = Theme.of(context).colorScheme.primary;
   final danger = context.status(const Color(0xFFFF4444));
   final why = cannotGet(t);
   final facts = [
@@ -248,7 +247,6 @@ Future<void> showGreySheet(
   ].join(' · ');
   final picked = await showFrostedSheet<VoidCallback>(
     context: context,
-    backgroundColor: Tokens.surface,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheet) => SafeArea(
@@ -266,41 +264,50 @@ Future<void> showGreySheet(
               ),
             const SizedBox(height: 6),
             ListTile(
-              leading: const Icon(Icons.cloud_outlined, color: Tokens.dim),
+              leading: Icon(Icons.cloud_outlined, color: sheet.tones.dim),
               title: Text(t.place ?? ''),
               subtitle: Text(
                 why ?? 'Not on this phone yet.',
-                style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                style: TextStyle(color: sheet.tones.dim, fontSize: 12),
               ),
             ),
             if (play != null)
               ListTile(
-                leading: Icon(Icons.play_arrow_rounded, color: accent),
+                leading: Icon(
+                  Icons.play_arrow_rounded,
+                  color: sheet.palette.accent,
+                ),
                 title: const Text('Play'),
                 subtitle: Text(
                   playsOn == null
                       ? 'Streams it${(t.place ?? '').isEmpty ? '' : ' from ${t.place}'}'
                       : 'Plays on $playsOn',
-                  style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                  style: TextStyle(color: sheet.tones.dim, fontSize: 12),
                 ),
                 onTap: () => Navigator.pop(sheet, play),
               ),
             if (playNext != null)
               ListTile(
-                leading: Icon(Icons.queue_play_next_rounded, color: accent),
+                leading: Icon(
+                  Icons.queue_play_next_rounded,
+                  color: sheet.palette.accent,
+                ),
                 title: Text(
                   playsOn == null ? 'Play next' : 'Play next on this phone',
                 ),
                 onTap: () => Navigator.pop(sheet, playNext),
               ),
             ListTile(
-              leading: Icon(Icons.download_rounded, color: accent),
+              leading: Icon(
+                Icons.download_rounded,
+                color: sheet.palette.accent,
+              ),
               title: const Text('Download'),
               subtitle: facts.isEmpty
                   ? null
                   : Text(
                       facts,
-                      style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                      style: TextStyle(color: sheet.tones.dim, fontSize: 12),
                     ),
               enabled: download != null && why == null,
               onTap: download == null || why != null
@@ -311,7 +318,7 @@ Future<void> showGreySheet(
               ListTile(
                 leading: Icon(
                   kept ? Icons.push_pin_outlined : Icons.push_pin_rounded,
-                  color: accent,
+                  color: sheet.palette.accent,
                 ),
                 title: Text(
                   kept ? 'Stop keeping on this phone' : 'Keep on this phone',
@@ -321,16 +328,19 @@ Future<void> showGreySheet(
                       ? 'It no longer comes on its own'
                       : 'It comes on its own over Wi-Fi when you choose What '
                             'I mark under How your library works',
-                  style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                  style: TextStyle(color: sheet.tones.dim, fontSize: 12),
                 ),
                 onTap: () => Navigator.pop(sheet, keep),
               ),
             ListTile(
-              leading: Icon(Icons.checklist_rounded, color: accent),
+              leading: Icon(
+                Icons.checklist_rounded,
+                color: sheet.palette.accent,
+              ),
               title: const Text('Select…'),
-              subtitle: const Text(
+              subtitle: Text(
                 'Download several songs',
-                style: TextStyle(color: Tokens.dim, fontSize: 12),
+                style: TextStyle(color: sheet.tones.dim, fontSize: 12),
               ),
               enabled: select != null,
               onTap: select == null ? null : () => Navigator.pop(sheet, select),
@@ -342,9 +352,9 @@ Future<void> showGreySheet(
                   'Delete from library',
                   style: TextStyle(color: danger),
                 ),
-                subtitle: const Text(
+                subtitle: Text(
                   'Removes the song on every device',
-                  style: TextStyle(color: Tokens.dim, fontSize: 12),
+                  style: TextStyle(color: sheet.tones.dim, fontSize: 12),
                 ),
                 onTap: () => Navigator.pop(sheet, delete),
               ),
@@ -366,7 +376,6 @@ Future<void> showGreyGroupSheet(
   required VoidCallback? download,
   VoidCallback? convert,
 }) async {
-  final accent = Theme.of(context).colorScheme.primary;
   final can = [
     for (final t in songs)
       if (t.canGet) t,
@@ -374,7 +383,6 @@ Future<void> showGreyGroupSheet(
   final left = songs.length - can.length;
   final picked = await showFrostedSheet<VoidCallback>(
     context: context,
-    backgroundColor: Tokens.surface,
     showDragHandle: true,
     builder: (sheet) => SafeArea(
       child: Column(
@@ -390,10 +398,10 @@ Future<void> showGreyGroupSheet(
             subtitle: Text(
               '${songs.length} not on this phone'
               '${left > 0 ? ' · $left can not be downloaded now' : ''}',
-              style: const TextStyle(color: Tokens.dim, fontSize: 12),
+              style: TextStyle(color: sheet.tones.dim, fontSize: 12),
             ),
           ),
-          const Divider(height: 1, color: Tokens.borderSubtle),
+          Divider(height: 1, color: sheet.tones.borderSubtle),
           if (convert != null)
             MenuRow(
               icon: Icons.autorenew_rounded,
@@ -401,7 +409,7 @@ Future<void> showGreyGroupSheet(
               onTap: () => Navigator.pop(sheet, convert),
             ),
           ListTile(
-            leading: Icon(Icons.download_rounded, color: accent),
+            leading: Icon(Icons.download_rounded, color: sheet.palette.accent),
             title: Text(
               can.isEmpty
                   ? 'Nothing to download now'

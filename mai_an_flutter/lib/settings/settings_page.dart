@@ -434,7 +434,7 @@ class OnyxButton extends StatelessWidget {
         onPressed: onTap,
         style: FilledButton.styleFrom(
           backgroundColor: accent,
-          foregroundColor: Tokens.bg,
+          foregroundColor: context.tones.bg,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(Tokens.radiusPill),
@@ -460,16 +460,16 @@ class OnyxButton extends StatelessWidget {
 }
 
 class Dim extends StatelessWidget {
-  const Dim(this.text, {super.key, this.size = 12, this.color = Tokens.dim});
+  const Dim(this.text, {super.key, this.size = 12, this.color});
 
   final String text;
   final double size;
-  final Color color;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) => Text(
     text,
-    style: TextStyle(color: color, fontSize: size),
+    style: TextStyle(color: color ?? context.tones.dim, fontSize: size),
   );
 }
 
@@ -632,6 +632,8 @@ class _Hub extends StatelessWidget {
       final rows = [
         for (final r in searchSettingRows(query))
           if (_has(r.page) &&
+              (defaultTargetPlatform == TargetPlatform.iOS ||
+                  r.id != 'appearance.theme_mode') &&
               (hasIPhoneSoulseek ||
                   r.id != 'account.soulseek_download_confirmation') &&
               (!Platform.isIOS || !_hiddenIosRows.contains(r.id)))
@@ -672,9 +674,9 @@ class _Hub extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 30, horizontal: 16),
             child: Column(
               children: [
-                const Icon(
+                Icon(
                   Icons.search_off_rounded,
-                  color: Tokens.dim,
+                  color: context.tones.dim,
                   size: 36,
                 ),
                 const SizedBox(height: 6),

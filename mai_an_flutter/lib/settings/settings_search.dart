@@ -258,6 +258,12 @@ const kSettingRows = [
     'Default Download Quality',
     ['quality', 'flac', 'hi-res', 'hires', 'mp3', 'bitrate', 'lossless'],
   ),
+  SettingRow(SettingsPage.appearance, 'appearance.theme_mode', 'Theme', [
+    'light',
+    'dark',
+    'follow device',
+    'system',
+  ]),
   SettingRow(SettingsPage.appearance, 'appearance.opacity', 'Glass Opacity', [
     'glass',
     'opacity',

@@ -162,7 +162,6 @@ Future<String?> showQualitySelectorBatch(
     context: context,
     // The filled Get button sits directly behind the first tier's subtitle.
     minOpacity: .90,
-    backgroundColor: context.tones.surface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
     ),

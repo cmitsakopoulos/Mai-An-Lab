@@ -61,9 +61,9 @@ class _UpdatesGroupState extends State<UpdatesGroup> {
                     SettingsCustomTile(child: AppUpdatePanel(updater: app))
                   else
                     SettingsTile(
-                      leading: const SettingsIcon(
+                      leading: SettingsIcon(
                         Icons.verified_rounded,
-                        color: Tokens.dim,
+                        color: context.tones.dim,
                       ),
                       title:
                           'This phone runs '
@@ -125,17 +125,17 @@ class _UpdatesGroupState extends State<UpdatesGroup> {
                     else if (engineCard && (_hot(e) || c.installingEngine))
                       SettingsCustomTile(
                         child: c.installingEngine && !_hot(e)
-                            ? const Text(
+                            ? Text(
                                 'Finding the engine on GitHub…',
-                                style: TextStyle(color: Tokens.dim),
+                                style: TextStyle(color: context.tones.dim),
                               )
                             : AppUpdatePanel(updater: e),
                       )
                     else
                       SettingsTile(
-                        leading: const SettingsIcon(
+                        leading: SettingsIcon(
                           Icons.hub_rounded,
-                          color: Tokens.dim,
+                          color: context.tones.dim,
                         ),
                         title: e.build == null
                             ? 'Not installed'
@@ -203,7 +203,7 @@ class UpdateReminderCard extends StatelessWidget {
     final accent = Theme.of(context).colorScheme.primary;
     return Material(
       key: const ValueKey('update-reminder'),
-      color: Tokens.surface,
+      color: context.tones.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
         side: BorderSide(color: accent.withValues(alpha: 0.5)),
@@ -223,8 +223,8 @@ class UpdateReminderCard extends StatelessWidget {
                   children: [
                     Text(
                       appUpdateTitle(updater),
-                      style: const TextStyle(
-                        color: Tokens.text,
+                      style: TextStyle(
+                        color: context.tones.text,
                         fontWeight: FontWeight.w700,
                         fontSize: 14,
                       ),
@@ -232,7 +232,10 @@ class UpdateReminderCard extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       '${updateSourceText(updater)}. Tap to update.',
-                      style: const TextStyle(color: Tokens.dim, fontSize: 12.5),
+                      style: TextStyle(
+                        color: context.tones.dim,
+                        fontSize: 12.5,
+                      ),
                     ),
                   ],
                 ),
@@ -240,7 +243,7 @@ class UpdateReminderCard extends StatelessWidget {
               IconButton(
                 key: const ValueKey('update-reminder-dismiss'),
                 tooltip: 'Dismiss',
-                icon: const Icon(Icons.close_rounded, color: Tokens.dim),
+                icon: Icon(Icons.close_rounded, color: context.tones.dim),
                 onPressed: () => unawaited(updater.dismissReminder()),
               ),
             ],

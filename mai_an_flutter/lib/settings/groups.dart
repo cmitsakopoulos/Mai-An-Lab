@@ -179,7 +179,7 @@ class _StorageGroupState extends State<StorageGroup> {
     final path = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Tokens.surface,
+        backgroundColor: ctx.tones.surface,
         title: Text(label),
         content: SizedBox(
           width: 420,
@@ -433,7 +433,10 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
     final style = CategoryStyle.fromConfig(_state['pill_style']);
     // What the theme will make of these settings, ahead of the config write.
     final palette = CategoryPalette.resolve(
-      accent: Tokens.legibleAccent(accent),
+      accent: context.tones.isLight
+          ? Tokens.lightAccent(accent)
+          : Tokens.legibleAccent(accent),
+      light: context.tones.isLight,
       style: style,
     );
     final current = '${_state['accent_color']}'.toLowerCase();
@@ -483,10 +486,29 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
         SettingsSection(
           header: 'Glass & Color',
           children: [
+            if (defaultTargetPlatform == TargetPlatform.iOS)
+              SettingsAnchor(
+                id: 'appearance.theme_mode',
+                child: ListenableBuilder(
+                  listenable: d.config,
+                  builder: (context, _) => SettingsPickerTile<String>(
+                    title: 'Theme',
+                    value: d.config.config.themeBrightness?.name ?? 'system',
+                    options: const [
+                      SettingsOption('system', 'Follow Device'),
+                      SettingsOption('light', 'Light'),
+                      SettingsOption('dark', 'Dark'),
+                    ],
+                    onChanged: (mode) => d.config.update({
+                      'appearance': {'theme_mode': mode},
+                    }),
+                  ),
+                ),
+              ),
             SettingsCustomTile(
               child: _GlassPreview(
                 opacity: opacity,
-                accent: accent,
+                accent: context.tones.isLight ? palette.accent : accent,
                 palette: palette,
               ),
             ),
@@ -749,7 +771,7 @@ class _GlassPreview extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 10),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -759,7 +781,7 @@ class _GlassPreview extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: Tokens.text,
+                              color: context.tones.text,
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
                             ),
@@ -767,16 +789,19 @@ class _GlassPreview extends StatelessWidget {
                           Text(
                             'Floating Glass Pill',
                             maxLines: 1,
-                            style: TextStyle(color: Tokens.dim, fontSize: 10),
+                            style: TextStyle(
+                              color: context.tones.dim,
+                              fontSize: 10,
+                            ),
                           ),
                         ],
                       ),
                     ),
                     Icon(Icons.play_arrow_rounded, color: accent, size: 22),
                     const SizedBox(width: 4),
-                    const Icon(
+                    Icon(
                       Icons.skip_next_rounded,
-                      color: Tokens.dim,
+                      color: context.tones.dim,
                       size: 18,
                     ),
                   ],
@@ -822,8 +847,8 @@ class _AccentDot extends StatelessWidget {
             color: color,
             shape: BoxShape.circle,
             border: selected
-                ? Border.all(color: Tokens.text, width: 2.5)
-                : Border.all(color: Tokens.edge),
+                ? Border.all(color: context.tones.text, width: 2.5)
+                : Border.all(color: context.tones.edge),
           ),
           child: selected
               ? Icon(
@@ -870,13 +895,15 @@ class _CustomAccentDot extends StatelessWidget {
           decoration: BoxDecoration(shape: BoxShape.circle, gradient: _wheel),
           child: Container(
             decoration: BoxDecoration(
-              color: color ?? Tokens.surface,
+              color: color ?? context.tones.surface,
               shape: BoxShape.circle,
             ),
             child: Icon(
               color == null ? Icons.add_rounded : Icons.check_rounded,
               size: 16,
-              color: color == null ? Tokens.text : Tokens.onAccent(color!),
+              color: color == null
+                  ? context.tones.text
+                  : Tokens.onAccent(color!),
             ),
           ),
         ),
@@ -1315,7 +1342,7 @@ class _StatusPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = pending
-        ? Tokens.dim
+        ? context.tones.dim
         : ok
         ? context.success
         : context.warning;
@@ -1675,15 +1702,15 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
           controller: _editor,
           minLines: 15,
           maxLines: 25,
-          style: const TextStyle(
-            color: Tokens.text,
+          style: TextStyle(
+            color: context.tones.text,
             fontFamily: 'monospace',
             fontSize: 11,
             height: 1.4,
           ),
           decoration: InputDecoration(
             filled: true,
-            fillColor: Tokens.surface2,
+            fillColor: context.tones.surface2,
             contentPadding: const EdgeInsets.all(12),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(10),
@@ -1735,14 +1762,14 @@ class AboutGroup extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 4),
-              const Text('Version $kAppVersion', style: SettingsStyle.value),
+              Text('Version $kAppVersion', style: SettingsStyle.value(context)),
               const SizedBox(height: 14),
-              const Text(
+              Text(
                 'A high-fidelity audio player and streaming app. Built with '
                 'Flutter, it pairs audiophile-grade playback with DSP '
                 'similarity search, an AI assistant and full library tools.',
                 textAlign: TextAlign.center,
-                style: SettingsStyle.footer,
+                style: SettingsStyle.footer(context),
               ),
             ],
           ),
@@ -1768,9 +1795,9 @@ class AboutGroup extends StatelessWidget {
               id: 'about.licenses',
               child: SettingsTile.nav(
                 title: 'Licenses',
-                leading: const SettingsIcon(
+                leading: SettingsIcon(
                   Icons.gavel_rounded,
-                  color: Tokens.dim,
+                  color: context.tones.dim,
                 ),
                 onTap: () => showLicensePage(
                   context: context,
@@ -1803,9 +1830,9 @@ class AboutGroup extends StatelessWidget {
               child: SettingsTile.nav(
                 title: 'Soulseek.NET licence',
                 value: 'GPL-3.0 + terms',
-                leading: const SettingsIcon(
+                leading: SettingsIcon(
                   Icons.gavel_rounded,
-                  color: Tokens.dim,
+                  color: context.tones.dim,
                 ),
                 onTap: () => _showSoulseekLicense(context),
               ),
@@ -1813,9 +1840,9 @@ class AboutGroup extends StatelessWidget {
             SettingsTile.nav(
               title: 'Soulseek.NET source',
               value: 'Copy link',
-              leading: const SettingsIcon(
+              leading: SettingsIcon(
                 Icons.code_rounded,
-                color: Tokens.dim,
+                color: context.tones.dim,
               ),
               onTap: () async {
                 await Clipboard.setData(
@@ -1859,8 +1886,8 @@ void _showSoulseekLicense(BuildContext context) {
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
                 child: SelectableText(
                   snap.data!,
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: ctx.tones.text,
                     fontSize: 11,
                     height: 1.35,
                     fontFamily: 'monospace',

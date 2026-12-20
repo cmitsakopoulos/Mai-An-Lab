@@ -245,8 +245,8 @@ class _CompanionLabPageState extends State<CompanionLabPage> {
           ThemeData.estimateBrightnessForColor(accent) == Brightness.light
           ? Colors.black
           : Colors.white,
-      disabledBackgroundColor: Tokens.surface2,
-      disabledForegroundColor: Tokens.dim,
+      disabledBackgroundColor: context.tones.surface2,
+      disabledForegroundColor: context.tones.dim,
     );
     Widget notice(String message) => Semantics(
       liveRegion: true,
@@ -319,7 +319,7 @@ class _CompanionLabPageState extends State<CompanionLabPage> {
                                     Text(
                                       companionLabHost,
                                       style: theme.textTheme.bodyMedium
-                                          ?.copyWith(color: Tokens.dim),
+                                          ?.copyWith(color: context.tones.dim),
                                     ),
                                     const SizedBox(height: 4),
                                     Text(

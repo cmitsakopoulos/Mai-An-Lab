@@ -19,7 +19,7 @@ class AppSwitch extends StatelessWidget {
     value: value,
     onChanged: onChanged,
     activeTrackColor: Theme.of(context).colorScheme.primary,
-    inactiveTrackColor: Tokens.surfaceElevated,
+    inactiveTrackColor: context.tones.surfaceElevated,
     thumbColor: Tokens.text,
   );
 }

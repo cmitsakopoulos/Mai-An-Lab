@@ -498,7 +498,7 @@ class _ChatPageState extends State<ChatPage> {
     final accent = Theme.of(context).colorScheme.primary;
     final lines = _loaded ? _lines() : const <_Line>[];
     return Scaffold(
-      backgroundColor: Tokens.bg,
+      backgroundColor: context.tones.bg,
       body: PageHeader(
         title: widget.name,
         titleLeading: FriendAvatar(name: widget.name, size: 34),
@@ -566,11 +566,11 @@ class _ChatPageState extends State<ChatPage> {
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                    color: Tokens.surface,
+                    color: context.tones.surface,
                     child: Text(
                       "${widget.name}'s Mai An is older: messages wait until they "
                       'update. Songs still go.',
-                      style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                      style: TextStyle(color: context.tones.dim, fontSize: 12),
                     ),
                   ),
                 ?_live(accent),
@@ -587,7 +587,7 @@ class _ChatPageState extends State<ChatPage> {
                               'Only words and song names travel: never music '
                               'or files.',
                               textAlign: TextAlign.center,
-                              style: const TextStyle(color: Tokens.dim),
+                              style: TextStyle(color: context.tones.dim),
                             ),
                           ),
                         )
@@ -629,17 +629,17 @@ class _ChatPageState extends State<ChatPage> {
       clipBehavior: Clip.none,
       children: [
         Material(
-          color: Tokens.surfaceElevated,
+          color: context.tones.surfaceElevated,
           shape: const CircleBorder(),
           elevation: 3,
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: _toLatest,
-            child: const Padding(
+            child: Padding(
               padding: EdgeInsets.all(8),
               child: Icon(
                 Icons.keyboard_double_arrow_down_rounded,
-                color: Tokens.text,
+                color: context.tones.text,
                 size: 22,
               ),
             ),
@@ -706,13 +706,13 @@ class _ChatPageState extends State<ChatPage> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         decoration: BoxDecoration(
-          color: Tokens.surface,
+          color: context.tones.surface,
           borderRadius: BorderRadius.circular(Tokens.radiusChip),
         ),
         child: Text(
           label,
-          style: const TextStyle(
-            color: Tokens.dim,
+          style: TextStyle(
+            color: context.tones.dim,
             fontSize: 12,
             fontWeight: FontWeight.w600,
           ),
@@ -777,7 +777,7 @@ class _ChatPageState extends State<ChatPage> {
     decoration: BoxDecoration(
       color: accent.withValues(alpha: 0.10),
       borderRadius: BorderRadius.circular(Tokens.radiusCard),
-      border: Border.all(color: Tokens.tintEdge(accent)),
+      border: Border.all(color: context.tones.tintEdge(accent)),
     ),
     child: Row(
       children: [
@@ -792,7 +792,7 @@ class _ChatPageState extends State<ChatPage> {
                 text,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Tokens.text, fontSize: 13),
+                style: TextStyle(color: context.tones.text, fontSize: 13),
               ),
               if (pill != null) ...[const SizedBox(height: 4), pill],
             ],
@@ -817,7 +817,7 @@ class _ChatPageState extends State<ChatPage> {
               avatar: Icon(
                 Icons.queue_music_rounded,
                 size: 16,
-                color: x['new'] == true ? accent : Tokens.dim,
+                color: x['new'] == true ? accent : context.tones.dim,
               ),
               label: Text('${x['title']}${x['new'] == true ? ' · new' : ''}'),
               onPressed: () async {
@@ -842,7 +842,7 @@ class _ChatPageState extends State<ChatPage> {
           Expanded(
             child: Container(
               decoration: BoxDecoration(
-                color: Tokens.surface,
+                color: context.tones.surface,
                 borderRadius: BorderRadius.circular(24),
               ),
               child: Row(
@@ -964,8 +964,8 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Color _fill(bool out, Color accent) => out
-      ? Color.alphaBlend(accent.withValues(alpha: 0.26), Tokens.surface)
-      : Tokens.surface;
+      ? Color.alphaBlend(accent.withValues(alpha: 0.26), context.tones.surface)
+      : context.tones.surface;
 
   BoxDecoration _bubble(bool out, Color accent, {required bool tail}) =>
       BoxDecoration(
@@ -1001,7 +1001,7 @@ class _ChatPageState extends State<ChatPage> {
           Text(
             hourMinute(_shownAt(x)),
             style: TextStyle(
-              color: Tokens.text.withValues(alpha: 0.55),
+              color: context.tones.text.withValues(alpha: 0.55),
               fontSize: 11,
             ),
           ),
@@ -1015,10 +1015,10 @@ class _ChatPageState extends State<ChatPage> {
                 key: ValueKey(icon),
                 size: 15,
                 color: problem
-                    ? Tokens.amber
+                    ? context.tones.ink(Tokens.amber)
                     : x['state'] == 'delivered'
-                    ? Tokens.text.withValues(alpha: 0.9)
-                    : Tokens.text.withValues(alpha: 0.55),
+                    ? context.tones.text.withValues(alpha: 0.9)
+                    : context.tones.text.withValues(alpha: 0.55),
               ),
             ),
           ],
@@ -1043,8 +1043,8 @@ class _ChatPageState extends State<ChatPage> {
         children: [
           Text.rich(
             TextSpan(
-              style: const TextStyle(
-                color: Tokens.text,
+              style: TextStyle(
+                color: context.tones.text,
                 fontSize: 15.5,
                 height: 1.3,
               ),
@@ -1118,8 +1118,8 @@ class _ChatPageState extends State<ChatPage> {
                         title,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Tokens.text,
+                        style: TextStyle(
+                          color: context.tones.text,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -1128,8 +1128,8 @@ class _ChatPageState extends State<ChatPage> {
                           artist,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Tokens.dim,
+                          style: TextStyle(
+                            color: context.tones.dim,
                             fontSize: 12,
                           ),
                         ),
@@ -1139,8 +1139,8 @@ class _ChatPageState extends State<ChatPage> {
                           start == null
                               ? 'You sent this'
                               : 'You sent this · from ${clock(start)}',
-                          style: const TextStyle(
-                            color: Tokens.dim,
+                          style: TextStyle(
+                            color: context.tones.dim,
                             fontSize: 11,
                           ),
                         )
@@ -1153,8 +1153,8 @@ class _ChatPageState extends State<ChatPage> {
                             if (start != null)
                               Text(
                                 'from ${clock(start)}',
-                                style: const TextStyle(
-                                  color: Tokens.dim,
+                                style: TextStyle(
+                                  color: context.tones.dim,
                                   fontSize: 11,
                                 ),
                               ),
@@ -1207,7 +1207,7 @@ class _ChatPageState extends State<ChatPage> {
                   padding: const EdgeInsets.fromLTRB(4, 6, 0, 0),
                   child: Text(
                     note,
-                    style: const TextStyle(color: Tokens.text, fontSize: 15),
+                    style: TextStyle(color: context.tones.text, fontSize: 15),
                   ),
                 ),
               _meta(x),
@@ -1240,8 +1240,8 @@ class _ChatPageState extends State<ChatPage> {
               Flexible(
                 child: Text(
                   '${eq ? 'EQ' : 'Punch'} preset: ${x['name'] ?? ''}',
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -1251,7 +1251,7 @@ class _ChatPageState extends State<ChatPage> {
           if (x['note'] case final String note when note.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: Text(note, style: const TextStyle(color: Tokens.text)),
+              child: Text(note, style: TextStyle(color: context.tones.text)),
             ),
           Wrap(
             alignment: WrapAlignment.end,

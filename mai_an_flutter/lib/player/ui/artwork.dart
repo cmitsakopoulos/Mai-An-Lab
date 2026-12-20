@@ -54,7 +54,7 @@ class Artwork extends StatelessWidget {
     final base = Container(
       width: size,
       height: size,
-      color: Tokens.surface2,
+      color: context.tones.surface2,
       alignment: Alignment.center,
       child: Icon(placeholder, color: accent, size: placeholderSize),
     );

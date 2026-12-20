@@ -135,6 +135,9 @@ abstract final class Tokens {
     return (l + 0.05) / 0.05 >= 1.05 / (l + 0.05) ? bg : text;
   }
 
+  static Color lightAccent(Color color) =>
+      color == accent ? const Color(0xFF795D00) : _lightInk(color);
+
   /// [accentColor]: config `appearance.accent_color` (AppConfig), raised to
   /// a legible tone. Widgets read it as `Theme.of(context).colorScheme.primary`.
   /// [categoryStyle]: config `appearance.pill_style`; see [CategoryStyle].
@@ -143,67 +146,35 @@ abstract final class Tokens {
     Color accentColor = accent,
     CategoryStyle categoryStyle = CategoryStyle.harmonised,
   }) {
-    if (brightness == Brightness.light) {
-      const tones = SurfaceTones.light;
-      final primary = accentColor == accent
-          ? const Color(0xFF795D00)
-          : _lightInk(accentColor);
-      final palette = CategoryPalette.resolve(
-        accent: primary,
-        style: categoryStyle,
-        light: true,
-      );
-      final scheme = ColorScheme.fromSeed(seedColor: primary).copyWith(
-        primary: primary,
-        onPrimary: Colors.white,
-        surface: tones.surface,
-        onSurface: tones.text,
-        onSurfaceVariant: tones.dim,
-        outline: tones.glassEdge,
-        error: palette.danger,
-      );
-      return ThemeData(
-        colorScheme: scheme,
-        scaffoldBackgroundColor: tones.bg,
-        extensions: [palette],
-        dividerColor: tones.edge,
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: tones.surface2,
-          hintStyle: TextStyle(color: tones.dim),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(radiusPill),
-            borderSide: BorderSide.none,
-          ),
-        ),
-      );
-    }
-    accentColor = legibleAccent(accentColor);
+    final light = brightness == Brightness.light;
+    final tones = light ? SurfaceTones.light : SurfaceTones.dark;
+    accentColor = light ? lightAccent(accentColor) : legibleAccent(accentColor);
     final palette = CategoryPalette.resolve(
       accent: accentColor,
       style: categoryStyle,
+      light: light,
     );
     final scheme =
         ColorScheme.fromSeed(
           seedColor: accentColor,
-          brightness: Brightness.dark,
+          brightness: brightness,
         ).copyWith(
           primary: accentColor,
           onPrimary: onAccent(accentColor),
-          surface: surface,
-          onSurface: text,
-          outline: border,
-          // Material's own error states (text fields, banners) use the
-          // palette's red, so they follow the colour style too.
+          surface: tones.surface,
+          onSurface: tones.text,
+          onSurfaceVariant: light ? tones.dim : null,
+          outline: light ? tones.glassEdge : tones.border,
+          // Material errors follow the same palette as the app's status labels.
           error: palette.danger,
           onError: onAccent(palette.danger),
         );
     return ThemeData(
       colorScheme: scheme,
       extensions: [palette],
-      scaffoldBackgroundColor: bg,
-      appBarTheme: const AppBarTheme(
-        backgroundColor: bg,
+      scaffoldBackgroundColor: tones.bg,
+      appBarTheme: AppBarTheme(
+        backgroundColor: tones.bg,
         elevation: 0,
         scrolledUnderElevation: 0,
       ),
@@ -215,70 +186,74 @@ abstract final class Tokens {
           TargetPlatform.macOS: FadeForwardsPageTransitionsBuilder(),
         },
       ),
-      bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: surface,
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: tones.surface,
         surfaceTintColor: Colors.transparent,
         clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(
             top: Radius.circular(radiusSheet),
           ),
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: surface,
+        backgroundColor: tones.surface,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radiusCard + 4),
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: surfaceElevated,
+        color: tones.surfaceElevated,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radiusCard),
         ),
       ),
-      dividerColor: border,
+      dividerColor: tones.border,
       // A fallback for any Material [Switch]; settings use AppSwitch. Without
       // it, M3 draws the off thumb in `outline` (near-black here) and the on
       // thumb in the seeded `onPrimary`.
       switchTheme: SwitchThemeData(
         thumbColor: const WidgetStatePropertyAll(text),
         trackColor: WidgetStateProperty.resolveWith(
-          (s) =>
-              s.contains(WidgetState.selected) ? accentColor : surfaceElevated,
+          (s) => s.contains(WidgetState.selected)
+              ? accentColor
+              : tones.surfaceElevated,
         ),
         trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
       ),
       sliderTheme: SliderThemeData(
         activeTrackColor: accentColor,
-        inactiveTrackColor: surface2,
-        thumbColor: text,
+        inactiveTrackColor: tones.surface2,
+        thumbColor: tones.text,
         overlayShape: SliderComponentShape.noOverlay,
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: surface2,
+        fillColor: tones.surface2,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(radiusPill),
           borderSide: BorderSide.none,
         ),
-        hintStyle: const TextStyle(color: dim),
+        hintStyle: TextStyle(color: tones.dim),
       ),
     );
   }
 }
 
-/// Search's approved light surfaces and the original dark token values.
+/// The approved light surfaces and the original dark token values.
 enum SurfaceTones {
   dark,
   light;
 
   bool get isLight => this == light;
+  Color ink(Color c) => isLight ? _lightInk(c) : c;
   Color get bg => isLight ? const Color(0xFFFAF9F5) : Tokens.bg;
   Color get surface => isLight ? Colors.white : Tokens.surface;
   Color get surface2 => isLight ? const Color(0xFFE9E7E1) : Tokens.surface2;
+  Color get surfaceElevated =>
+      isLight ? const Color(0xFFD6D4CD) : Tokens.surfaceElevated;
   Color get text => isLight ? const Color(0xFF23231E) : Tokens.text;
   Color get dim => isLight ? const Color(0xFF5B5B53) : Tokens.dim;
   Color get dimOnTint => isLight ? dim : const Color(0xFFA3A3A8);

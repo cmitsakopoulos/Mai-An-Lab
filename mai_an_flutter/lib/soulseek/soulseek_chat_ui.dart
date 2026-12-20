@@ -300,7 +300,7 @@ class _Page extends StatelessWidget {
   Widget build(BuildContext context) {
     final nav = Navigator.of(context);
     return Scaffold(
-      backgroundColor: Tokens.bg,
+      backgroundColor: context.tones.bg,
       body: Column(
         children: [
           Expanded(
@@ -334,7 +334,7 @@ class _Empty extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: _listPad(context),
-    child: Text(text, style: const TextStyle(color: Tokens.dim, fontSize: 13)),
+    child: Text(text, style: TextStyle(color: context.tones.dim, fontSize: 13)),
   );
 }
 
@@ -483,7 +483,7 @@ class SoulseekMessagesPage extends StatelessWidget {
                   title: Text(
                     c.username,
                     style: TextStyle(
-                      color: Tokens.text,
+                      color: context.tones.text,
                       fontWeight: c.unread > 0 ? FontWeight.w700 : null,
                     ),
                   ),
@@ -491,7 +491,7 @@ class SoulseekMessagesPage extends StatelessWidget {
                     '${c.last.incoming ? '' : 'You: '}${c.last.text}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                    style: TextStyle(color: context.tones.dim, fontSize: 12),
                   ),
                   trailing: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -499,7 +499,10 @@ class SoulseekMessagesPage extends StatelessWidget {
                     children: [
                       Text(
                         _clock(c.last.time, now),
-                        style: const TextStyle(color: Tokens.dim, fontSize: 11),
+                        style: TextStyle(
+                          color: context.tones.dim,
+                          fontSize: 11,
+                        ),
                       ),
                       if (c.unread > 0) ...[
                         const SizedBox(height: 4),
@@ -686,7 +689,7 @@ class _Bubble extends StatelessWidget {
           decoration: BoxDecoration(
             color: mine
                 ? context.source('soulseek').withValues(alpha: 0.18)
-                : Tokens.surface2,
+                : context.tones.surface2,
             borderRadius: BorderRadius.circular(14),
           ),
           child: Column(
@@ -695,12 +698,12 @@ class _Bubble extends StatelessWidget {
             children: [
               SelectableText(
                 message.text,
-                style: const TextStyle(color: Tokens.text, fontSize: 14),
+                style: TextStyle(color: context.tones.text, fontSize: 14),
               ),
               const SizedBox(height: 2),
               Text(
                 _clock(message.time, now),
-                style: const TextStyle(color: Tokens.dim, fontSize: 10),
+                style: TextStyle(color: context.tones.dim, fontSize: 10),
               ),
             ],
           ),
@@ -822,8 +825,8 @@ class _RoomsPageState extends State<SoulseekRoomsPage> {
                         ),
                         subtitle: Text(
                           "You're here · ${_chat.roomUserCount} people",
-                          style: const TextStyle(
-                            color: Tokens.dim,
+                          style: TextStyle(
+                            color: context.tones.dim,
                             fontSize: 12,
                           ),
                         ),
@@ -852,11 +855,11 @@ class _RoomsPageState extends State<SoulseekRoomsPage> {
                           dense: true,
                           title: Text(
                             r.name,
-                            style: const TextStyle(color: Tokens.text),
+                            style: TextStyle(color: context.tones.text),
                           ),
                           trailing: Text(
                             '${r.users}',
-                            style: const TextStyle(color: Tokens.dim),
+                            style: TextStyle(color: context.tones.dim),
                           ),
                           onTap: () => unawaited(_join(r.name)),
                         ),
@@ -941,8 +944,8 @@ class _RoomPageState extends State<SoulseekRoomPage> {
                         padding: const EdgeInsets.symmetric(vertical: 2),
                         child: Text(
                           '${l.username} ${l.joined! ? 'joined' : 'left'}',
-                          style: const TextStyle(
-                            color: Tokens.textTertiary,
+                          style: TextStyle(
+                            color: context.tones.textTertiary,
                             fontSize: 11,
                           ),
                         ),
@@ -955,8 +958,8 @@ class _RoomPageState extends State<SoulseekRoomPage> {
                           children: [
                             TextSpan(
                               text: '${_clock(l.time, now)}  ',
-                              style: const TextStyle(
-                                color: Tokens.dim,
+                              style: TextStyle(
+                                color: context.tones.dim,
                                 fontSize: 11,
                               ),
                             ),
@@ -970,8 +973,8 @@ class _RoomPageState extends State<SoulseekRoomPage> {
                             TextSpan(text: l.text),
                           ],
                         ),
-                        style: const TextStyle(
-                          color: Tokens.text,
+                        style: TextStyle(
+                          color: context.tones.text,
                           fontSize: 14,
                         ),
                       ),
@@ -1032,11 +1035,11 @@ class _WishlistPageState extends State<SoulseekWishlistPage> {
           child: ListView(
             padding: _listPad(context),
             children: [
-              const Text(
+              Text(
                 'While you\'re online, Soulseek searches one of these for you '
                 'every few minutes (the server sets the pace). What it finds '
                 'shows here.',
-                style: TextStyle(color: Tokens.dim, fontSize: 12),
+                style: TextStyle(color: context.tones.dim, fontSize: 12),
               ),
               const SizedBox(height: 8),
               Row(
@@ -1066,10 +1069,10 @@ class _WishlistPageState extends State<SoulseekWishlistPage> {
               for (final t in terms)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text(t, style: const TextStyle(color: Tokens.text)),
+                  title: Text(t, style: TextStyle(color: context.tones.text)),
                   subtitle: Text(
                     _hitsLine(_chat.hitsFor(t)),
-                    style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                    style: TextStyle(color: context.tones.dim, fontSize: 12),
                   ),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -1077,7 +1080,7 @@ class _WishlistPageState extends State<SoulseekWishlistPage> {
                       if (_chat.newHitsFor(t) > 0) _Badge(_chat.newHitsFor(t)),
                       IconButton(
                         icon: const Icon(Icons.close_rounded, size: 18),
-                        color: Tokens.dim,
+                        color: context.tones.dim,
                         tooltip: 'Remove',
                         onPressed: () => unawaited(_chat.removeWishlist(t)),
                       ),
@@ -1235,7 +1238,7 @@ class _FilesPageState extends State<SoulseekFilesPage> {
           if (!_loading && _error == null && keys.isEmpty)
             Text(
               widget.emptyText,
-              style: const TextStyle(color: Tokens.dim, fontSize: 13),
+              style: TextStyle(color: context.tones.dim, fontSize: 13),
             ),
           for (final k in keys) ..._folder(k),
         ],
@@ -1256,17 +1259,17 @@ class _FilesPageState extends State<SoulseekFilesPage> {
         contentPadding: EdgeInsets.zero,
         leading: Icon(
           open ? Icons.folder_open_rounded : Icons.folder_rounded,
-          color: Tokens.dim,
+          color: context.tones.dim,
         ),
         title: Text(
           name.isEmpty ? folder : name.last,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: Tokens.text, fontSize: 14),
+          style: TextStyle(color: context.tones.text, fontSize: 14),
         ),
         subtitle: Text(
           '$user · ${files.length} file${files.length == 1 ? '' : 's'}',
-          style: const TextStyle(color: Tokens.dim, fontSize: 12),
+          style: TextStyle(color: context.tones.dim, fontSize: 12),
         ),
         trailing: IconButton(
           icon: const Icon(Icons.download_rounded),
@@ -1285,15 +1288,15 @@ class _FilesPageState extends State<SoulseekFilesPage> {
               f.basename,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Tokens.text, fontSize: 13),
+              style: TextStyle(color: context.tones.text, fontSize: 13),
             ),
             subtitle: Text(
               _fileLine(f),
-              style: const TextStyle(color: Tokens.dim, fontSize: 11),
+              style: TextStyle(color: context.tones.dim, fontSize: 11),
             ),
             trailing: IconButton(
               icon: const Icon(Icons.download_rounded, size: 20),
-              color: Tokens.dim,
+              color: context.tones.dim,
               tooltip: 'Download',
               onPressed: () => unawaited(_download(user, [f])),
             ),
@@ -1412,8 +1415,8 @@ class _UserSheetState extends State<_UserSheet> {
               Expanded(
                 child: Text(
                   widget.username,
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontSize: 18,
                     fontWeight: FontWeight.w700,
                   ),
@@ -1433,7 +1436,7 @@ class _UserSheetState extends State<_UserSheet> {
           if (i == null && _error == null)
             LinearProgressIndicator(color: context.source('soulseek')),
           if (_error case final why?)
-            Text(why, style: const TextStyle(color: Tokens.dim, fontSize: 13)),
+            Text(why, style: TextStyle(color: context.tones.dim, fontSize: 13)),
           if (i != null) ...[
             Text(
               switch (i.presence) {
@@ -1442,26 +1445,28 @@ class _UserSheetState extends State<_UserSheet> {
                 _ => 'Offline',
               },
               style: TextStyle(
-                color: i.presence == 'online' ? context.success : Tokens.dim,
+                color: i.presence == 'online'
+                    ? context.success
+                    : context.tones.dim,
                 fontWeight: FontWeight.w600,
               ),
             ),
             if (_shareLine(i) case final line?)
               Text(
                 line,
-                style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                style: TextStyle(color: context.tones.dim, fontSize: 12),
               ),
             if (i.uploadSlots != null)
               Text(
                 '${i.uploadSlots} upload slot${i.uploadSlots == 1 ? '' : 's'} · '
                 'queue ${i.queueLength ?? 0} · '
                 '${i.hasFreeUploadSlot == true ? 'a slot is free' : 'no free slot'}',
-                style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                style: TextStyle(color: context.tones.dim, fontSize: 12),
               ),
             if (i.infoError case final why?)
               Text(
                 why,
-                style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                style: TextStyle(color: context.tones.dim, fontSize: 12),
               ),
             if (i.description case final d? when d.trim().isNotEmpty) ...[
               const SizedBox(height: 10),
@@ -1470,7 +1475,7 @@ class _UserSheetState extends State<_UserSheet> {
                 child: SingleChildScrollView(
                   child: SelectableText(
                     d.trim(),
-                    style: const TextStyle(color: Tokens.text, fontSize: 13),
+                    style: TextStyle(color: context.tones.text, fontSize: 13),
                   ),
                 ),
               ),
