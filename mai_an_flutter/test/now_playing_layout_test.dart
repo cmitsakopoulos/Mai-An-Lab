@@ -1,0 +1,351 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show SongLyrics;
+import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/library/library_controller.dart';
+import 'package:mai_an_lab/player/autoplay.dart';
+import 'package:mai_an_lab/player/computer_remote.dart';
+import 'package:mai_an_lab/player/player_controller.dart';
+import 'package:mai_an_lab/player/queue_store.dart';
+import 'package:mai_an_lab/player/ui/lyrics_panel.dart';
+import 'package:mai_an_lab/player/ui/mini_player.dart';
+import 'package:mai_an_lab/player/ui/now_playing.dart';
+import 'package:mai_an_lab/player/ui/queue_sheet.dart';
+import 'package:mai_an_lab/ui/tokens.dart';
+
+import 'fake_backend.dart';
+
+Future<PlayerController> rig(WidgetTester tester) async {
+  final dir = Directory.systemTemp.createTempSync('player');
+  late PlayerController p;
+  await tester.runAsync(() async {
+    p = PlayerController(
+      backend: FakeBackend(),
+      store: QueueStore(dir.path),
+      prefs: Prefs(dir.path),
+      libraryTracks: () async => const [],
+    );
+    await p.init();
+    const t = Track(
+      id: 1,
+      path: '/m/1.mp3',
+      title: 'Hyperballad',
+      artist: 'Björk',
+      album: 'Post',
+      duration: 300,
+      format: 'mp3',
+    );
+    const next = Track(
+      id: 2,
+      path: '/m/2.mp3',
+      title: 'Second track',
+      artist: 'Another artist',
+      album: 'Next',
+      duration: 300,
+      format: 'mp3',
+    );
+    await p.playTrack(t, context: const [t, next]);
+    await p.settled;
+  });
+  // Exercise both halves of the mode switch without loading a library.
+  final library = LibraryController(() => throw StateError('No database'));
+  p.autoplay = AutoPlay(player: p, library: library);
+  addTearDown(() async {
+    p.autoplay?.dispose();
+    library.dispose();
+    await p.flush();
+    p.dispose();
+    dir.deleteSync(recursive: true);
+  });
+  return p;
+}
+
+void viewport(
+  WidgetTester tester,
+  Size size, [
+  FakeViewPadding padding = FakeViewPadding.zero,
+]) {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  tester.view.viewPadding = padding;
+  tester.view.padding = padding;
+}
+
+Future<PlayerController> openPlayer(
+  WidgetTester tester,
+  Size size,
+  double scale,
+  Brightness brightness, {
+  FakeViewPadding padding = FakeViewPadding.zero,
+}) async {
+  viewport(tester, size, padding);
+  addTearDown(tester.view.reset);
+  final p = await rig(tester);
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: Tokens.theme(brightness: brightness),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
+      ),
+      home: Scaffold(
+        body: SafeArea(
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: MiniPlayer(player: p),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('Hyperballad'));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 160));
+  await tester.pumpAndSettle();
+  expect(find.byType(NowPlaying), findsOneWidget);
+  return p;
+}
+
+Future<void> reveal(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  expect(finder.hitTestable(), findsOneWidget);
+}
+
+const phones = TargetPlatformVariant({
+  TargetPlatform.android,
+  TargetPlatform.iOS,
+});
+final minimize = find.byIcon(Icons.keyboard_arrow_down_rounded);
+final queue = find.text('Queue');
+final art = find.byType(Hero);
+
+void main() {
+  for (final (size, scale) in [
+    (const Size(390, 844), 1.0),
+    (const Size(320, 568), 2.0),
+    (const Size(320, 568), 3.1),
+    (const Size(390, 844), 3.1),
+    (const Size(844, 390), 1.0),
+  ]) {
+    testWidgets('Player, seek and queue at $size $scale×', (tester) async {
+      final p = await openPlayer(tester, size, scale, Brightness.dark);
+      expect(art.hitTestable(), findsOneWidget);
+      final top = tester.getRect(queue);
+      if (size.height == 844 && scale == 1) {
+        expect(tester.getSize(find.byType(Hero)), const Size.square(334));
+        expect(find.byIcon(Icons.pause_rounded).hitTestable(), findsOneWidget);
+      }
+      final slider = find.byType(Slider);
+      await reveal(tester, slider);
+      await tester.runAsync(() async {
+        await tester.tap(slider);
+        await p.settled;
+      });
+      await tester.pumpAndSettle();
+      expect(p.position.value.inSeconds, closeTo(150, 2));
+      for (final icon in [
+        Icons.shuffle_rounded,
+        Icons.auto_awesome_rounded,
+        Icons.lyrics_outlined,
+        Icons.high_quality_outlined,
+        Icons.speaker_group_outlined,
+        Icons.repeat_rounded,
+        Icons.replay_10_rounded,
+        Icons.skip_previous_rounded,
+        Icons.pause_rounded,
+        Icons.skip_next_rounded,
+        Icons.forward_10_rounded,
+      ]) {
+        await reveal(tester, find.byIcon(icon));
+      }
+      await tester.runAsync(() async {
+        await tester.tap(find.byIcon(Icons.forward_10_rounded));
+        await p.settled;
+      });
+      await tester.pumpAndSettle();
+      expect(p.position.value.inSeconds, closeTo(160, 2));
+      for (final label in [
+        'LYRICS',
+        'QUALITY',
+        'PHONE',
+        'IN ORDER',
+        'Hyperballad',
+        'Queue',
+      ]) {
+        final text = find.text(label);
+        final paragraph = tester.renderObject<RenderParagraph>(text);
+        expect(paragraph.didExceedMaxLines, isFalse, reason: label);
+        expect(
+          MediaQuery.textScalerOf(tester.element(text)).scale(8),
+          8 * scale,
+        );
+      }
+      expect(tester.getRect(queue), top);
+      if (scale == 3.1 && size.width == 320) {
+        await reveal(tester, find.byIcon(Icons.repeat_rounded));
+        await tester.runAsync(() async {
+          await tester.tap(find.byIcon(Icons.repeat_rounded));
+          await p.settled;
+        });
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(queue);
+      await tester.pumpAndSettle();
+      expect(find.byType(QueueSheet), findsOneWidget);
+      if (scale == 3.1 && size.width == 320) {
+        expect(find.textContaining('active.'), findsOneWidget);
+      }
+      await tester.dragUntilVisible(
+        find.text('Second track'),
+        find.byType(ReorderableListView),
+        const Offset(0, -180),
+      );
+      await tester.pumpAndSettle();
+      final remove = find.byIcon(Icons.remove_circle_outline_rounded).last;
+      await reveal(tester, remove);
+      await tester.runAsync(() async {
+        await tester.tap(remove);
+        await p.settled;
+      });
+      await tester.pumpAndSettle();
+      expect(p.queue.length, 1);
+      expect(p.queue.current?.title, 'Hyperballad');
+      final close = find.byIcon(Icons.close_rounded);
+      await reveal(tester, close);
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      await tester.tap(minimize);
+      await tester.pumpAndSettle();
+      expect(find.byType(NowPlaying), findsNothing);
+    }, variant: phones);
+  }
+  testWidgets('Safe portrait to landscape, lyrics and remote controls', (
+    tester,
+  ) async {
+    final p = await openPlayer(
+      tester,
+      const Size(393, 852),
+      3.1,
+      Brightness.light,
+      padding: const FakeViewPadding(top: 59, bottom: 34),
+    );
+    expect(tester.getTopLeft(minimize).dy, greaterThan(59));
+    p.lyricsOf = (path, {force = false}) async => SongLyrics.fromText(
+      List.generate(
+        24,
+        (i) => '[00:${i.toString().padLeft(2, '0')}.00]Line $i',
+      ).join('\n'),
+      source: 'lrclib',
+    );
+    p.loudnessBoost.value = 2;
+    await tester.pumpAndSettle();
+    await reveal(tester, find.byIcon(Icons.lyrics_outlined));
+    await tester.tap(find.byIcon(Icons.lyrics_outlined));
+    await tester.pumpAndSettle();
+    expect(find.byType(LyricsPanel), findsOneWidget);
+    viewport(
+      tester,
+      const Size(852, 393),
+      const FakeViewPadding(left: 59, right: 59, bottom: 21),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(minimize).dx, greaterThan(59));
+    expect(tester.getTopRight(queue).dx, lessThan(852 - 59));
+    await reveal(tester, find.text('Line 8'));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Line 8'));
+      await p.settled;
+    });
+    await tester.pumpAndSettle();
+    expect(p.position.value.inSeconds, 8);
+    await reveal(tester, find.byIcon(Icons.lyrics_rounded));
+    final y = tester.getCenter(find.byIcon(Icons.lyrics_rounded)).dy;
+    p.position.value = const Duration(seconds: 16);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(find.byIcon(Icons.lyrics_rounded)).dy, y);
+    await tester.tap(find.byIcon(Icons.lyrics_rounded));
+    await tester.pumpAndSettle();
+    final remote = ComputerRemote(p, link: () => null)
+      ..on = 'Studio Computer'
+      ..now = {
+        'title': 'A very long song title',
+        'playing': true,
+        'dur': 3700000,
+      };
+    addTearDown(remote.dispose);
+    p.computer = remote;
+    viewport(
+      tester,
+      const Size(320, 568),
+      const FakeViewPadding(top: 24, bottom: 16),
+    );
+    await tester.pumpAndSettle();
+    await reveal(tester, find.byIcon(Icons.smartphone_rounded));
+    await reveal(tester, find.byIcon(Icons.forward_10_rounded));
+    expect(
+      tester.getBottomRight(find.byIcon(Icons.forward_10_rounded)).dy,
+      lessThan(568 - 16),
+    );
+    await tester.tap(minimize);
+    await tester.pumpAndSettle();
+  }, variant: phones);
+
+  testWidgets('Small landscape keeps the last action above the keyboard', (
+    tester,
+  ) async {
+    await openPlayer(
+      tester,
+      const Size(568, 320),
+      2,
+      Brightness.light,
+      padding: const FakeViewPadding(left: 32, right: 32),
+    );
+    tester.view.viewInsets = const FakeViewPadding(bottom: 120);
+    await tester.pumpAndSettle();
+    final last = find.byIcon(Icons.forward_10_rounded);
+    await tester.dragUntilVisible(
+      last.hitTestable(),
+      find.byType(SingleChildScrollView).first,
+      const Offset(0, -75),
+      maxIteration: 40,
+    );
+    await tester.pumpAndSettle();
+    await reveal(tester, last);
+    expect(tester.getBottomRight(last).dy, lessThan(200));
+    expect(queue.hitTestable(), findsOneWidget);
+    expect(minimize.hitTestable(), findsOneWidget);
+    await tester.tap(minimize);
+    await tester.pumpAndSettle();
+  }, variant: phones);
+
+  testWidgets(
+    'Standard portrait keeps artwork gestures and visible transport',
+    (tester) async {
+      final p = await openPlayer(
+        tester,
+        const Size(412, 915),
+        1,
+        Brightness.light,
+        padding: const FakeViewPadding(top: 32, bottom: 24),
+      );
+      expect(find.byIcon(Icons.pause_rounded).hitTestable(), findsOneWidget);
+      await tester.runAsync(() async {
+        await tester.tap(art);
+        await p.settled;
+      });
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(p.playing, isFalse);
+      await tester.fling(art, const Offset(0, 200), 1000);
+      await tester.pumpAndSettle();
+      expect(find.byType(NowPlaying), findsNothing);
+    },
+    variant: phones,
+  );
+}

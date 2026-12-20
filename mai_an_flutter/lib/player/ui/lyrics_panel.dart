@@ -116,8 +116,10 @@ class LyricsPanelState extends State<LyricsPanel> {
     if (DateTime.now().isBefore(_heldUntil) || _cur < 0) return;
     final ctx = _keys[_cur].currentContext;
     if (ctx == null) return;
-    Scrollable.ensureVisible(
-      ctx,
+    // Follow only inside the lyrics. A new line must not yank the outer
+    // player away from the controls while the user is seeking.
+    Scrollable.of(ctx).position.ensureVisible(
+      ctx.findRenderObject()!,
       alignment: 0.36,
       duration: jump ? Duration.zero : const Duration(milliseconds: 380),
       curve: Curves.easeOutCubic,
@@ -158,55 +160,57 @@ class LyricsPanelState extends State<LyricsPanel> {
           MediaQuery.viewInsetsOf(sheet).bottom + 16,
         ),
         child: SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                _l?.found == true ? 'Edit lyrics' : 'Add lyrics',
-                style: TextStyle(
-                  color: sheet.tones.text,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Plain words, or timed ones (LRC: [mm:ss.xx] before each '
-                'line). Kept in the library and synced to your devices; '
-                'never written into the file. Leave it empty to say the '
-                'song has none.',
-                style: TextStyle(color: sheet.tones.dim, fontSize: 13),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: ctl,
-                minLines: 8,
-                maxLines: 14,
-                autofocus: true,
-                style: TextStyle(color: sheet.tones.text, fontSize: 14),
-                decoration: InputDecoration(
-                  filled: true,
-                  fillColor: sheet.tones.surface2,
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(sheet, false),
-                    child: const Text('Cancel'),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  _l?.found == true ? 'Edit lyrics' : 'Add lyrics',
+                  style: TextStyle(
+                    color: sheet.tones.text,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
                   ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(sheet, true),
-                    child: const Text('Save'),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Plain words, or timed ones (LRC: [mm:ss.xx] before each '
+                  'line). Kept in the library and synced to your devices; '
+                  'never written into the file. Leave it empty to say the '
+                  'song has none.',
+                  style: TextStyle(color: sheet.tones.dim, fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ctl,
+                  minLines: 8,
+                  maxLines: 14,
+                  autofocus: true,
+                  style: TextStyle(color: sheet.tones.text, fontSize: 14),
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: sheet.tones.surface2,
+                    border: OutlineInputBorder(),
                   ),
-                ],
-              ),
-            ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(sheet, false),
+                      child: const Text('Cancel'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(sheet, true),
+                      child: const Text('Save'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -241,19 +245,21 @@ class LyricsPanelState extends State<LyricsPanel> {
       body = _empty(Icons.lyrics_outlined, 'Nothing playing');
     } else if (_loading && l == null) {
       body = Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox.square(
-              dimension: 22,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-            SizedBox(height: 12),
-            Text(
-              'Looking up the lyrics…',
-              style: TextStyle(color: context.tones.dim, fontSize: 13),
-            ),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox.square(
+                dimension: 22,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              SizedBox(height: 12),
+              Text(
+                'Looking up the lyrics…',
+                style: TextStyle(color: context.tones.dim, fontSize: 13),
+              ),
+            ],
+          ),
         ),
       );
     } else if (l == null && _error != null) {
@@ -445,7 +451,7 @@ class LyricsPanelState extends State<LyricsPanel> {
     String? detail,
     (String, VoidCallback)? action,
   }) => Center(
-    child: Padding(
+    child: SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Column(
         mainAxisSize: MainAxisSize.min,

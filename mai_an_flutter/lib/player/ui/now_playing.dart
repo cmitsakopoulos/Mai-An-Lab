@@ -73,6 +73,20 @@ class _NowPlayingState extends State<NowPlaying> {
   /// The lyrics shown in place of the artwork (5.1).
   bool _lyrics = false;
 
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _toggleLyrics() {
+    setState(() => _lyrics = !_lyrics);
+    // Bring the new panel into view when the toggle was below the fold.
+    _scroll.jumpTo(0);
+  }
+
   void _tapArt() {
     PlayerTransport(p).toggle();
     setState(() => _overlay = true);
@@ -121,11 +135,16 @@ class _NowPlayingState extends State<NowPlaying> {
                   LayoutBuilder(
                     builder: (context, box) {
                       final h = box.maxHeight;
-                      final w = box.maxWidth;
-                      final artSize = math
-                          .min(w - 56, h * 0.40)
-                          .clamp(140.0, 360.0);
+                      final safe = MediaQuery.paddingOf(context);
+                      final w = box.maxWidth - safe.horizontal;
                       final compactH = h < 700;
+                      final scaler = MediaQuery.textScalerOf(context);
+                      final large = scaler.scale(14) > 18;
+                      final artFraction = large ? .23 : (compactH ? .30 : .40);
+                      final artSize = math.min(
+                        w - 56,
+                        (h * artFraction).clamp(140.0, 360.0),
+                      );
                       final hPad = Tokens.pagePad(context) + 8;
                       return SafeArea(
                         child: Padding(
@@ -133,8 +152,9 @@ class _NowPlayingState extends State<NowPlaying> {
                             top: compactH ? 4 : 10,
                             bottom: compactH ? 12 : 20,
                           ),
-                          child: Column(
-                            children: [
+                          child: _PlayerLayout(
+                            controller: _scroll,
+                            header: [
                               Padding(
                                 padding: const EdgeInsets.only(
                                   top: 8,
@@ -164,141 +184,160 @@ class _NowPlayingState extends State<NowPlaying> {
                                       ),
                                       color: context.tones.dim,
                                       iconSize: 30,
+                                      tooltip: 'Minimize',
                                       onPressed: () =>
                                           Navigator.of(context).pop(),
                                     ),
-                                    const Spacer(),
-                                    if (PlaylistActions.current case final pl?
-                                        when pl.canWrite)
-                                      IconButton(
-                                        icon: const Icon(
-                                          Icons.playlist_add_rounded,
-                                        ),
-                                        color: context.tones.dim,
-                                        tooltip: 'Add to playlist',
-                                        onPressed: () => pl.addPlaying(context),
+                                    Expanded(
+                                      child: Wrap(
+                                        alignment: WrapAlignment.end,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
+                                          if (PlaylistActions.current
+                                              case final pl? when pl.canWrite)
+                                            IconButton(
+                                              icon: const Icon(
+                                                Icons.playlist_add_rounded,
+                                              ),
+                                              color: context.tones.dim,
+                                              tooltip: 'Add to playlist',
+                                              onPressed: () =>
+                                                  pl.addPlaying(context),
+                                            ),
+                                          if (PhoneFriends.active case final f?
+                                              when p.currentPath.isNotEmpty &&
+                                                  cardFriends(f).isNotEmpty)
+                                            IconButton(
+                                              icon: const Icon(
+                                                Icons.send_rounded,
+                                              ),
+                                              color: context.tones.dim,
+                                              tooltip: 'Send to a friend',
+                                              onPressed: () => sendToFriend(
+                                                context,
+                                                f,
+                                                path: p.currentPath,
+                                                songUid: streamedSong(
+                                                  p.currentPath,
+                                                ),
+                                                what:
+                                                    '“${p.queue.current?.title ?? 'This song'}”',
+                                                startMs: p
+                                                    .position
+                                                    .value
+                                                    .inMilliseconds,
+                                              ),
+                                            ),
+                                          _QueuePill(
+                                            onTap: () =>
+                                                QueueSheet.open(context, p),
+                                          ),
+                                        ],
                                       ),
-                                    if (PhoneFriends.active case final f?
-                                        when p.currentPath.isNotEmpty &&
-                                            cardFriends(f).isNotEmpty)
-                                      IconButton(
-                                        icon: const Icon(Icons.send_rounded),
-                                        color: context.tones.dim,
-                                        tooltip: 'Send to a friend',
-                                        onPressed: () => sendToFriend(
-                                          context,
-                                          f,
-                                          path: p.currentPath,
-                                          songUid: streamedSong(p.currentPath),
-                                          what:
-                                              '“${p.queue.current?.title ?? 'This song'}”',
-                                          startMs:
-                                              p.position.value.inMilliseconds,
-                                        ),
-                                      ),
-                                    _QueuePill(
-                                      onTap: () => QueueSheet.open(context, p),
                                     ),
                                   ],
                                 ),
                               ),
-                              if (_lyrics)
-                                Expanded(
-                                  child: Padding(
-                                    padding: EdgeInsets.fromLTRB(
-                                      hPad,
-                                      4,
-                                      hPad - 8,
-                                      8,
+                            ],
+                            media: _lyrics
+                                ? SizedBox(
+                                    height: math.max(
+                                      artSize,
+                                      120 + scaler.scale(14) * 8,
                                     ),
-                                    child: LyricsPanel(
-                                      player: p,
-                                      accent: accent,
+                                    child: Padding(
+                                      padding: EdgeInsets.fromLTRB(
+                                        hPad,
+                                        4,
+                                        hPad - 8,
+                                        8,
+                                      ),
+                                      child: LyricsPanel(
+                                        player: p,
+                                        accent: accent,
+                                      ),
                                     ),
-                                  ),
-                                )
-                              else ...[
-                                const Spacer(),
-                                SizedBox(
-                                  width: artSize,
-                                  height: artSize,
-                                  child: GestureDetector(
-                                    onTap: _tapArt,
-                                    onHorizontalDragEnd: (d) {
-                                      final v = d.primaryVelocity ?? 0;
-                                      if (v < -250) {
-                                        transport.next();
-                                      } else if (v > 250) {
-                                        transport.previous();
-                                      }
-                                    },
-                                    child: Hero(
-                                      tag: 'now_playing_artwork',
-                                      child: DecoratedBox(
-                                        // update_play_similar: a 3 px border while
-                                        // auto-play is on.
-                                        position: DecorationPosition.foreground,
-                                        decoration: BoxDecoration(
-                                          borderRadius: BorderRadius.circular(
-                                            22,
-                                          ),
-                                          border: similar
-                                              ? Border.all(
-                                                  color: accent,
-                                                  width: 3,
-                                                )
-                                              : null,
-                                        ),
+                                  )
+                                : SizedBox(
+                                    width: artSize,
+                                    height: artSize,
+                                    child: GestureDetector(
+                                      onTap: _tapArt,
+                                      onHorizontalDragEnd: (d) {
+                                        final v = d.primaryVelocity ?? 0;
+                                        if (v < -250) {
+                                          transport.next();
+                                        } else if (v > 250) {
+                                          transport.previous();
+                                        }
+                                      },
+                                      child: Hero(
+                                        tag: 'now_playing_artwork',
                                         child: DecoratedBox(
+                                          // update_play_similar: a 3 px border while
+                                          // auto-play is on.
+                                          position:
+                                              DecorationPosition.foreground,
                                           decoration: BoxDecoration(
                                             borderRadius: BorderRadius.circular(
                                               22,
                                             ),
-                                            boxShadow: const [
-                                              BoxShadow(
-                                                blurRadius: 32,
-                                                spreadRadius: -4,
-                                                offset: Offset(0, 14),
-                                                color: Color(0x80000000),
-                                              ),
-                                            ],
+                                            border: similar
+                                                ? Border.all(
+                                                    color: accent,
+                                                    width: 3,
+                                                  )
+                                                : null,
                                           ),
-                                          child: Stack(
-                                            fit: StackFit.expand,
-                                            children: [
-                                              Artwork(
-                                                path: transport.art,
-                                                size: null,
-                                                radius: 22,
-                                                placeholder:
-                                                    Icons.album_rounded,
-                                                placeholderSize: 96,
-                                                cacheWidth: 1024,
-                                              ),
-                                              Center(
-                                                child: AnimatedOpacity(
-                                                  opacity: _overlay ? 1 : 0,
-                                                  duration: const Duration(
-                                                    milliseconds: 400,
-                                                  ),
-                                                  child: Icon(
-                                                    transport.playing
-                                                        ? Icons.pause
-                                                        : Icons.play_arrow,
-                                                    size: 64,
-                                                    color: context.tones.text,
+                                          child: DecoratedBox(
+                                            decoration: BoxDecoration(
+                                              borderRadius:
+                                                  BorderRadius.circular(22),
+                                              boxShadow: const [
+                                                BoxShadow(
+                                                  blurRadius: 32,
+                                                  spreadRadius: -4,
+                                                  offset: Offset(0, 14),
+                                                  color: Color(0x80000000),
+                                                ),
+                                              ],
+                                            ),
+                                            child: Stack(
+                                              fit: StackFit.expand,
+                                              children: [
+                                                Artwork(
+                                                  path: transport.art,
+                                                  size: null,
+                                                  radius: 22,
+                                                  placeholder:
+                                                      Icons.album_rounded,
+                                                  placeholderSize: 96,
+                                                  cacheWidth: 1024,
+                                                ),
+                                                Center(
+                                                  child: AnimatedOpacity(
+                                                    opacity: _overlay ? 1 : 0,
+                                                    duration: const Duration(
+                                                      milliseconds: 400,
+                                                    ),
+                                                    child: Icon(
+                                                      transport.playing
+                                                          ? Icons.pause
+                                                          : Icons.play_arrow,
+                                                      size: 64,
+                                                      color: context.tones.text,
+                                                    ),
                                                   ),
                                                 ),
-                                              ),
-                                            ],
+                                              ],
+                                            ),
                                           ),
                                         ),
                                       ),
                                     ),
                                   ),
-                                ),
-                                const Spacer(),
-                              ],
+                            controls: [
                               Padding(
                                 padding: EdgeInsets.symmetric(horizontal: hPad),
                                 child: Column(
@@ -315,8 +354,6 @@ class _NowPlayingState extends State<NowPlaying> {
                                     Text(
                                       title,
                                       textAlign: TextAlign.center,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         color: context.tones.text,
                                         fontSize: 20,
@@ -327,10 +364,10 @@ class _NowPlayingState extends State<NowPlaying> {
                                     Text(
                                       album == null || album.isEmpty
                                           ? artist
+                                          : large
+                                          ? '$artist\n$album'
                                           : '$artist  ·  $album',
                                       textAlign: TextAlign.center,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         color: context.tones.dim,
                                         fontSize: 14,
@@ -382,24 +419,23 @@ class _NowPlayingState extends State<NowPlaying> {
                                 padding: EdgeInsets.symmetric(horizontal: hPad),
                                 // Shuffle|Auto-Play switch (two sixths) ·
                                 // lyrics · quality · plays on · repeat.
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      flex: 2,
-                                      child: Center(
-                                        child: _PlayModeSwitch(
-                                          player: p,
-                                          autoplay: ap,
-                                          accent: accent,
-                                        ),
+                                child: _Options(
+                                  mode: Expanded(
+                                    flex: 2,
+                                    child: Center(
+                                      child: _PlayModeSwitch(
+                                        player: p,
+                                        autoplay: ap,
+                                        accent: accent,
                                       ),
                                     ),
+                                  ),
+                                  buttons: [
                                     _Fifth(
                                       child: _LyricsButton(
                                         on: _lyrics,
                                         accent: accent,
-                                        onTap: () =>
-                                            setState(() => _lyrics = !_lyrics),
+                                        onTap: _toggleLyrics,
                                       ),
                                     ),
                                     _Fifth(
@@ -437,63 +473,71 @@ class _NowPlayingState extends State<NowPlaying> {
                                 padding: EdgeInsets.only(
                                   bottom: compactH ? 12 : 24,
                                 ),
-                                child: Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceEvenly,
-                                  children: [
-                                    IconButton(
-                                      icon: const Icon(Icons.replay_10_rounded),
-                                      color: accent,
-                                      iconSize: 26,
-                                      onPressed: () => transport.seek(
-                                        transport.position -
-                                            const Duration(seconds: 10),
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  child: Wrap(
+                                    alignment: WrapAlignment.spaceEvenly,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      IconButton(
+                                        icon: const Icon(
+                                          Icons.replay_10_rounded,
+                                        ),
+                                        color: accent,
+                                        iconSize: 26,
+                                        onPressed: () => transport.seek(
+                                          transport.position -
+                                              const Duration(seconds: 10),
+                                        ),
                                       ),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(
-                                        Icons.skip_previous_rounded,
-                                      ),
-                                      color: context.tones.text,
-                                      iconSize: 34,
-                                      onPressed: transport.previous,
-                                    ),
-                                    Container(
-                                      width: 68,
-                                      height: 68,
-                                      decoration: BoxDecoration(
-                                        color: context.tones.surfaceElevated,
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: IconButton(
-                                        icon: Icon(
-                                          transport.playing
-                                              ? Icons.pause_rounded
-                                              : Icons.play_arrow_rounded,
+                                      IconButton(
+                                        icon: const Icon(
+                                          Icons.skip_previous_rounded,
                                         ),
                                         color: context.tones.text,
-                                        iconSize: 38,
-                                        onPressed: transport.toggle,
+                                        iconSize: 34,
+                                        onPressed: transport.previous,
                                       ),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.skip_next_rounded),
-                                      color: context.tones.text,
-                                      iconSize: 34,
-                                      onPressed: transport.next,
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(
-                                        Icons.forward_10_rounded,
+                                      Container(
+                                        width: 68,
+                                        height: 68,
+                                        decoration: BoxDecoration(
+                                          color: context.tones.surfaceElevated,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: IconButton(
+                                          icon: Icon(
+                                            transport.playing
+                                                ? Icons.pause_rounded
+                                                : Icons.play_arrow_rounded,
+                                          ),
+                                          color: context.tones.text,
+                                          iconSize: 38,
+                                          onPressed: transport.toggle,
+                                        ),
                                       ),
-                                      color: accent,
-                                      iconSize: 26,
-                                      onPressed: () => transport.seek(
-                                        transport.position +
-                                            const Duration(seconds: 10),
+                                      IconButton(
+                                        icon: const Icon(
+                                          Icons.skip_next_rounded,
+                                        ),
+                                        color: context.tones.text,
+                                        iconSize: 34,
+                                        onPressed: transport.next,
                                       ),
-                                    ),
-                                  ],
+                                      IconButton(
+                                        icon: const Icon(
+                                          Icons.forward_10_rounded,
+                                        ),
+                                        color: accent,
+                                        iconSize: 26,
+                                        onPressed: () => transport.seek(
+                                          transport.position +
+                                              const Duration(seconds: 10),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ],
@@ -510,6 +554,85 @@ class _NowPlayingState extends State<NowPlaying> {
       ),
     );
   }
+}
+
+/// The header stays outside the scrollable so Queue and Minimize remain
+/// available even at the end. Split any spare height around the artwork,
+/// just like the two spacers in the original full-height player.
+class _PlayerLayout extends StatelessWidget {
+  const _PlayerLayout({
+    required this.controller,
+    required this.header,
+    required this.media,
+    required this.controls,
+  });
+  final ScrollController controller;
+  final List<Widget> header, controls;
+  final Widget media;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      ...header,
+      Expanded(
+        child: LayoutBuilder(
+          builder: (context, box) => SingleChildScrollView(
+            controller: controller,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: box.maxHeight),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const SizedBox(height: 8),
+                  media,
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Column(children: controls),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+/// Keep the six equal slots when they fit. Allow labels to grow above
+/// aligned buttons, and give the two-part mode switch its own line at
+/// the largest sizes.
+class _Options extends StatelessWidget {
+  const _Options({required this.mode, required this.buttons});
+  final Widget mode;
+  final List<Widget> buttons;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final scale = MediaQuery.textScalerOf(context).scale(8) / 8;
+      Widget row(List<Widget> items) =>
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: items);
+      if (box.maxWidth >= math.max(288, 270 * scale)) {
+        return row([mode, ...buttons]);
+      }
+      if (box.maxWidth >= 150 * scale) {
+        return Column(
+          children: [
+            row([mode, buttons.last]),
+            row(buttons.take(3).toList()),
+          ],
+        );
+      }
+      return Column(
+        children: [
+          row([mode]),
+          row(buttons.take(2).toList()),
+          row(buttons.skip(2).toList()),
+        ],
+      );
+    },
+  );
 }
 
 class _Scrubber extends StatelessWidget {
@@ -553,12 +676,15 @@ class _Scrubber extends StatelessWidget {
                 onChangeEnd: dur > Duration.zero ? onCommit : null,
               ),
             ),
-            Row(
-              children: [
-                Text(fmtTime(shown), style: time),
-                const Spacer(),
-                Text(fmtTime(dur), style: time),
-              ],
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Text(fmtTime(shown), style: time),
+                  Text(fmtTime(dur), style: time),
+                ],
+              ),
             ),
           ],
         );
@@ -591,12 +717,14 @@ class _QueuePill extends StatelessWidget {
               children: [
                 Icon(Icons.queue_music_rounded, color: accent, size: 17),
                 const SizedBox(width: 6),
-                Text(
-                  'Queue',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: context.tones.text,
+                Flexible(
+                  child: Text(
+                    'Queue',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: context.tones.text,
+                    ),
                   ),
                 ),
               ],
@@ -621,8 +749,9 @@ class _DynamismBadge extends StatelessWidget {
         color: context.warning.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(Tokens.radiusPill),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Icon(Icons.flash_on_rounded, color: context.warning, size: 14),
           const SizedBox(width: 6),
@@ -725,13 +854,19 @@ class _ControlLabel extends StatelessWidget {
   final Color color;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 11,
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 11),
     child: Text(
       text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(fontSize: 8, fontWeight: FontWeight.w700, color: color),
+      textAlign: MediaQuery.textScalerOf(context).scale(8) > 8
+          ? TextAlign.center
+          : null,
+      style: TextStyle(
+        fontSize: 8,
+        height: 11 / 8,
+        fontWeight: FontWeight.w700,
+        color: color,
+      ),
     ),
   );
 }
@@ -924,67 +1059,86 @@ class ComputerCard extends StatelessWidget {
         ),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
-          child: Row(
-            children: [
-              Icon(Icons.computer_rounded, size: 18, color: accent),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      remote.reconnecting
-                          ? 'Reconnecting to $on'
-                          : 'Playing on $on',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: accent,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    if (title.isNotEmpty)
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: context.tones.dim,
-                          fontSize: 12,
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final details = Row(
+                children: [
+                  Icon(Icons.computer_rounded, size: 18, color: accent),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          remote.reconnecting
+                              ? 'Reconnecting to $on'
+                              : 'Playing on $on',
+                          style: TextStyle(
+                            color: accent,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
+                        if (title.isNotEmpty)
+                          Text(
+                            title,
+                            style: TextStyle(
+                              color: context.tones.dim,
+                              fontSize: 12,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+              final buttons = <Widget>[
+                IconButton(
+                  icon: const Icon(Icons.skip_previous_rounded),
+                  color: context.tones.text,
+                  tooltip: 'Previous on $on',
+                  onPressed: () => remote.cmd('previous'),
+                ),
+                IconButton(
+                  icon: Icon(
+                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  ),
+                  color: context.tones.text,
+                  tooltip: playing ? 'Pause on $on' : 'Play on $on',
+                  onPressed: () => remote.cmd('toggle'),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.skip_next_rounded),
+                  color: context.tones.text,
+                  tooltip: 'Next on $on',
+                  onPressed: () => remote.cmd('next'),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.smartphone_rounded),
+                  color: accent,
+                  tooltip: 'Back to this phone',
+                  onPressed: remote.bringBack,
+                ),
+              ];
+              // Allow room for four transport targets plus the device name.
+              if (box.maxWidth <
+                  4 * kMinInteractiveDimension +
+                      MediaQuery.textScalerOf(context).scale(12) * 11) {
+                return Column(
+                  children: [
+                    details,
+                    Wrap(children: buttons),
                   ],
-                ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.skip_previous_rounded),
-                color: context.tones.text,
-                tooltip: 'Previous on $on',
-                onPressed: () => remote.cmd('previous'),
-              ),
-              IconButton(
-                icon: Icon(
-                  playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                ),
-                color: context.tones.text,
-                tooltip: playing ? 'Pause on $on' : 'Play on $on',
-                onPressed: () => remote.cmd('toggle'),
-              ),
-              IconButton(
-                icon: const Icon(Icons.skip_next_rounded),
-                color: context.tones.text,
-                tooltip: 'Next on $on',
-                onPressed: () => remote.cmd('next'),
-              ),
-              IconButton(
-                icon: const Icon(Icons.smartphone_rounded),
-                color: accent,
-                tooltip: 'Back to this phone',
-                onPressed: remote.bringBack,
-              ),
-            ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: details),
+                  ...buttons,
+                ],
+              );
+            },
           ),
         ),
       );
