@@ -77,15 +77,25 @@ class _FriendsGroupState extends State<FriendsGroup> {
     if (_busy) return null;
     setState(() => _busy = true);
     try {
-      return await f.act(action, body);
+      return await _run(f, action, body);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  static Future<Map<String, Object?>?> _run(
+    PhoneFriends friends,
+    String action,
+    Map<String, Object?> body,
+  ) async {
+    try {
+      return await friends.act(action, body);
     } on FriendActionRefused catch (e) {
       notify('Friends', e.message, kind: NoticeKind.problem);
       return null;
     } catch (e) {
       notify('Friends', '$e', kind: NoticeKind.problem);
       return null;
-    } finally {
-      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -633,11 +643,13 @@ class _FriendsGroupState extends State<FriendsGroup> {
   Future<void> _details(String id) => showFrostedSheet<void>(
     context: context,
     isScrollControlled: true,
+    // The route owns the handle, above the editor's own SafeArea.
+    useSafeArea: Theme.of(context).platform == TargetPlatform.iOS,
     showDragHandle: true,
+    dismissOnHandleTap: Theme.of(context).platform == TargetPlatform.iOS,
     builder: (ctx) => _FriendSheet(
       friends: f,
       identity: id,
-      act: _act,
       remove: (x) async {
         Navigator.of(ctx).pop();
         await _remove(x);
@@ -990,13 +1002,10 @@ class _FriendSheet extends StatefulWidget {
   const _FriendSheet({
     required this.friends,
     required this.identity,
-    required this.act,
     required this.remove,
   });
   final PhoneFriends friends;
   final String identity;
-  final Future<Map<String, Object?>?> Function(String, Map<String, Object?>)
-  act;
   final Future<void> Function(Map<String, Object?>) remove;
 
   @override
@@ -1005,6 +1014,18 @@ class _FriendSheet extends StatefulWidget {
 
 class _FriendSheetState extends State<_FriendSheet> {
   late final TextEditingController _name;
+
+  // Closing while a grant is saving must not drop the rename through the
+  // page's busy guard, or call setState while the sheet is being disposed.
+  Future<void> _edits = Future.value();
+
+  void _edit(String action, Map<String, Object?> changes) {
+    final friends = widget.friends;
+    final body = {'identity': widget.identity, ...changes};
+    _edits = _edits.then((_) async {
+      await _FriendsGroupState._run(friends, action, body);
+    });
+  }
 
   Map<String, Object?>? get _friend {
     for (final x in (widget.friends.state['friends'] as List?) ?? const []) {
@@ -1055,9 +1076,9 @@ class _FriendSheetState extends State<_FriendSheet> {
   @override
   void dispose() {
     final n = _name.text.trim();
-    final was = _friend?['name'];
-    if (n.isNotEmpty && n != was) {
-      unawaited(widget.act('rename', {'identity': widget.identity, 'name': n}));
+    final friend = _friend;
+    if (friend != null && n.isNotEmpty && n != friend['name']) {
+      _edit('rename', {'name': n});
     }
     _name.dispose();
     super.dispose();
@@ -1070,8 +1091,15 @@ class _FriendSheetState extends State<_FriendSheet> {
       final x = _friend;
       if (x == null) return const SizedBox(height: 120);
       final g = (x['grants'] as Map?) ?? const {};
+      final ios = Theme.of(context).platform == TargetPlatform.iOS;
       return SafeArea(
+        minimum: EdgeInsets.only(
+          bottom: ios ? MediaQuery.viewInsetsOf(context).bottom : 0,
+        ),
         child: SingleChildScrollView(
+          keyboardDismissBehavior: ios
+              ? ScrollViewKeyboardDismissBehavior.onDrag
+              : null,
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1080,9 +1108,14 @@ class _FriendSheetState extends State<_FriendSheet> {
                 header: 'Name',
                 children: [
                   SettingsCustomTile(
-                    child: ModernTextField(
-                      label: 'Their name here',
-                      controller: _name,
+                    child: TapRegion(
+                      onTapOutside: ios
+                          ? (_) => FocusScope.of(context).unfocus()
+                          : null,
+                      child: ModernTextField(
+                        label: 'Their name here',
+                        controller: _name,
+                      ),
                     ),
                   ),
                 ],
@@ -1100,10 +1133,7 @@ class _FriendSheetState extends State<_FriendSheet> {
                       title: t,
                       subtitle: sub,
                       value: k == 'cards' ? g[k] != false : g[k] == true,
-                      onChanged: (on) => widget.act('grants', {
-                        'identity': widget.identity,
-                        k: on,
-                      }),
+                      onChanged: (on) => _edit('grants', {k: on}),
                     ),
                 ],
               ),

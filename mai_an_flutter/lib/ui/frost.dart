@@ -259,6 +259,7 @@ Future<T?> showFrostedSheet<T>({
   bool isScrollControlled = false,
   bool useSafeArea = false,
   bool showDragHandle = false,
+  bool dismissOnHandleTap = false,
   double minOpacity = 0.22,
   Color? backgroundColor,
   ShapeBorder? shape,
@@ -285,6 +286,7 @@ Future<T?> showFrostedSheet<T>({
       minOpacity: minOpacity,
       tint: backgroundColor ?? ctx.tones.surface,
       dragHandle: showDragHandle,
+      dismissOnHandleTap: dismissOnHandleTap,
       child: builder(ctx),
     ),
   );
@@ -296,6 +298,7 @@ class _GlassSheet extends StatelessWidget {
     required this.minOpacity,
     required this.tint,
     required this.dragHandle,
+    required this.dismissOnHandleTap,
     required this.child,
   });
 
@@ -306,7 +309,36 @@ class _GlassSheet extends StatelessWidget {
   final BorderRadius radius;
   final Color tint;
   final bool dragHandle;
+  final bool dismissOnHandleTap;
   final Widget child;
+
+  Widget _handle(BuildContext context) {
+    final grip = Container(
+      width: 36,
+      height: 4,
+      margin: const EdgeInsets.only(top: 10, bottom: 6),
+      decoration: BoxDecoration(
+        color: context.tones.textTertiary,
+        borderRadius: BorderRadius.circular(2),
+      ),
+    );
+    if (!dismissOnHandleTap) return grip;
+    // Keep the whole strip outside the scrollable so the modal route
+    // still owns vertical drags, even at the end of the list.
+    return Semantics(
+      button: true,
+      label: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          if (ModalRoute.isCurrentOf(context) == true) {
+            Navigator.of(context).pop();
+          }
+        },
+        child: SizedBox(height: 44, child: Center(child: grip)),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -319,15 +351,7 @@ class _GlassSheet extends StatelessWidget {
           ? Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  width: 36,
-                  height: 4,
-                  margin: const EdgeInsets.only(top: 10, bottom: 6),
-                  decoration: BoxDecoration(
-                    color: context.tones.textTertiary,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
+                _handle(context),
                 Flexible(child: child),
               ],
             )
