@@ -287,7 +287,19 @@ class HostSoulseekEngine implements SoulseekEngine {
       },
     );
     _downloads[id] = c;
-    return c.stream;
+    return c.stream.map((update) {
+      // A malformed completion must fail the owning job. Without a path
+      // the Mac cannot file it, and the engine has closed the stream.
+      if (update.state == TransferState.completed &&
+          (update.bytes != file.size ||
+              update.localPath?.trim().isNotEmpty != true)) {
+        return const TransferUpdate(
+          TransferState.failed,
+          message: 'The downloaded file is missing or incomplete.',
+        );
+      }
+      return update;
+    });
   }
 
   @override

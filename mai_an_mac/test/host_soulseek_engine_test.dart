@@ -220,6 +220,38 @@ void main() {
     s.dispose();
   });
 
+  test('a host completion needs a path and the requested bytes', () async {
+    final (s, _) = session();
+    await s.goOnline();
+    final link = links.single;
+    for (final (name, bytes, path) in [
+      ('missing.flac', 5, null),
+      ('empty.flac', 5, '  '),
+      ('short.flac', 4, '/fixture/short.flac'),
+    ]) {
+      await s.download('peer', SoulseekFile(filename: name, size: 5));
+      await pumpUntil(
+        () => link.sent.any(
+          (f) =>
+              f['method'] == 'download' &&
+              (f['args'] as Map)['filename'] == name,
+        ),
+      );
+      final request = link.sent.lastWhere((f) => f['method'] == 'download');
+      link.push({
+        'cb': 'onTransfer',
+        'id': (request['args'] as Map)['id'],
+        'json': {'state': 'completed', 'bytes': bytes, 'localPath': path},
+      });
+      final row = s.transfers.singleWhere((t) => t.file.filename == name);
+      await pumpUntil(() => row.state.isFinished);
+      expect(row.state, TransferState.failed);
+      expect(row.localPath, isNull);
+    }
+    await s.goOffline(OfflineReason.user);
+    s.dispose();
+  });
+
   test('the VPN changing ends the session and revokes the lease', () async {
     final (s, _) = session();
     await s.goOnline();
