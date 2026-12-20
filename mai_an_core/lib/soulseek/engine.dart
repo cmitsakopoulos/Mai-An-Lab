@@ -125,7 +125,16 @@ enum EngineEndReason {
   /// The engine saw its network stop being the bound VPN.
   network,
 
-  /// The server or the engine ended the login (kicked, banned, error).
+  /// The server connection closed without an explicit kick.
+  disconnected,
+
+  /// The verified VPN changed while the engine was bound to it.
+  vpnChanged,
+
+  /// The app left the foreground and could not keep this session.
+  background,
+
+  /// Explicit server kick only.
   kicked,
 
   /// Draining and nothing was moving any more.
@@ -134,6 +143,20 @@ enum EngineEndReason {
 
 class EngineEnd {
   const EngineEnd(this.reason, [this.message]);
+
+  /// Shared by the phone transports and the desktop host. A legacy or
+  /// malformed end must never set the account takeover latch.
+  factory EngineEnd.fromWire(Object? reason, Object? message) =>
+      EngineEnd(switch (reason) {
+        'kicked' => EngineEndReason.kicked,
+        'network' => EngineEndReason.network,
+        'vpnChanged' => EngineEndReason.vpnChanged,
+        'background' => EngineEndReason.background,
+        'disconnected' => EngineEndReason.disconnected,
+        'drained' => EngineEndReason.drained,
+        _ => EngineEndReason.died,
+      }, message is String ? message : null);
+
   final EngineEndReason reason;
   final String? message;
   @override

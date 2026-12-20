@@ -18,6 +18,7 @@ import 'package:mai_an_lab/library/browse_controller.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/search/landing_controller.dart';
+import 'package:mai_an_lab/ui/source_capsule.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
 class _Bridge implements NotificationBridge {
@@ -93,6 +94,28 @@ void main() {
   late Directory dir;
   setUp(() => dir = Directory.systemTemp.createTempSync('mai_an_dock'));
   tearDown(() => dir.deleteSync(recursive: true));
+
+  testWidgets('removing the last waiting job never shows Done', (tester) async {
+    final queue = DownloadQueue(_Host(), bridge: _Bridge())..holdWorker = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: Scaffold(
+          body: SourceCapsule(
+            downloads: queue,
+            onSearchTab: true,
+            onOpenDownloads: () {},
+          ),
+        ),
+      ),
+    );
+    queue.enqueue(_transfer('remove'));
+    await tester.pumpAndSettle();
+    queue.remove(queue.pending.single.id);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.text('Done'), findsNothing);
+  });
 
   testWidgets('pill, sheet and the downloads notification target', (
     tester,

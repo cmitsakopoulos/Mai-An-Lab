@@ -77,7 +77,7 @@ object SoulseekEngineLink {
 
         override fun onEnded(reason: String?, message: String?) {
             if (fromEngine()) {
-                emit(mapOf("kind" to "ended", "reason" to (reason ?: "kicked"), "message" to message))
+                emit(mapOf("kind" to "ended", "reason" to (reason ?: "died"), "message" to message))
             }
         }
 

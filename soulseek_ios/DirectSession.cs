@@ -358,18 +358,7 @@ sealed class DirectSession
             community.Attach(c);
         }
         c.ExcludedSearchPhrasesReceived += (_, phrases) => excluded = phrases.Where(p => p.Length > 0).ToArray();
-        c.Disconnected += (_, e) =>
-        {
-            var message = guard?.LostWhy ?? (e.Exception is KickedFromServerException
-                ? "Another client signed in with this account. Start a session here to reconnect."
-                : "The Soulseek connection ended. Check the iPhone’s connection and start a session again.");
-            lock (gate)
-            {
-                PauseQueue(guard?.LostWhy != null ? guard.LostCode : AlbumQueue.Reasons.SessionEnded,
-                    message + " Tap Resume album to continue.");
-            }
-            Emit(new JsonObject { ["kind"] = "ended", ["message"] = message });
-        };
+        c.Disconnected += (_, e) => OnDisconnected(e.Exception);
         using var login = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         login.CancelAfter(TimeSpan.FromSeconds(30));
         try
@@ -402,13 +391,34 @@ sealed class DirectSession
             throw new SocketException((int)SocketError.NetworkUnreachable);
     }
 
-    void OnRouteLost(string code, string why)
+    static string RouteEnd(string code) => code == AlbumQueue.Reasons.VpnChanged ? "vpnChanged" : "network";
+
+    internal void OnDisconnected(Exception? error)
+    {
+        lock (gate)
+        {
+            if (lifetime.IsCancellationRequested) return;
+            var lost = guard?.LostWhy;
+            var kick = error is KickedFromServerException;
+            var message = lost ?? (kick
+                ? "Another client signed in with this account."
+                : "The Soulseek connection ended. Check the iPhone’s connection and start a session again.");
+            PauseQueue(lost != null ? guard!.LostCode : AlbumQueue.Reasons.SessionEnded,
+                message + " Tap Resume album to continue.");
+            EmitEnd(lost != null ? RouteEnd(guard!.LostCode) : kick ? "kicked" : "disconnected", message);
+        }
+    }
+
+    void EmitEnd(string reason, string message) =>
+        Emit(new JsonObject { ["kind"] = "ended", ["reason"] = reason, ["message"] = message });
+
+    internal void OnRouteLost(string code, string why)
     {
         // Fail closed at once: pause and save, then close every socket.
         lock (gate) PauseQueue(code, why + " Tap Resume album once the VPN is back.");
         Emit(new JsonObject { ["kind"] = "event", ["type"] = "route", ["json"] = new JsonObject {
             ["verified"] = false, ["reason"] = code, ["message"] = why }.ToJsonString() });
-        Emit(new JsonObject { ["kind"] = "ended", ["message"] = why });
+        EmitEnd(RouteEnd(code), why);
         _ = Stop();
     }
 
@@ -444,20 +454,20 @@ sealed class DirectSession
                 : "You left Mai-An, so it paused the album and disconnected. Tap Resume album to continue.";
             if (queue?.State == "running") PauseQueue(AlbumQueue.Reasons.LeftApp, message);
             foreach (var id in downloads.Keys) Cancel(id);
-            EndBackground(message);
+            EndBackground(message, work && policy == Policies.ContinueOverVpn ? "network" : "background");
         }
     }
 
     string BackgroundEnd() => queue?.State switch
     {
-        "finished" => "The album finished in the background.",
+        "finished" => "No downloads are running in the background.",
         "paused" => (string?)QueueView()["pause"]?["message"] ?? "The album paused in the background.",
         _ => "No download is running in the background.",
     };
 
-    void EndBackground(string message = "No download is running in the background.")
+    void EndBackground(string message, string? reason = null)
     {
-        Emit(new JsonObject { ["kind"] = "ended", ["message"] = message });
+        EmitEnd(reason ?? (queue?.State == "paused" ? "background" : "drained"), message);
         _ = Stop();
     }
 

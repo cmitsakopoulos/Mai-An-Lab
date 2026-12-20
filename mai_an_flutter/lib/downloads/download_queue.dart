@@ -200,6 +200,7 @@ class DownloadQueue implements Listenable, TransferQueue {
   void removeListener(VoidCallback listener) => _listeners.remove(listener);
 
   void _notify() {
+    _observeDownloads();
     for (final fn in List.of(_listeners)) {
       try {
         fn();
@@ -284,17 +285,76 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   SoulseekSession? _soulseek;
   SoulseekSession? get soulseek => _soulseek;
-  final Set<String> _recordedSoulseekGroups = {};
+  final _historyPending = <SoulseekTransfer>{};
   set soulseek(SoulseekSession? session) {
     _soulseek?.removeListener(_onSoulseekChanged);
+    if (!identical(session, _soulseek)) _historyPending.clear();
     _soulseek = session;
     session?.addListener(_onSoulseekChanged);
     _notify();
   }
 
   void _onSoulseekChanged() {
-    _recordFinishedSoulseek();
     _notify();
+    _recordFinishedSoulseek();
+  }
+
+  // The same phone and peer objects survive progress updates. Household
+  // snapshots are replaced on every refresh, so use their durable job IDs.
+  Set<Object> _active = {};
+  bool _interrupted = false;
+  Object? _completion;
+
+  /// Changes once when all observed jobs in a run succeeded. Mounting the
+  /// dock, refreshing history or clearing finished rows cannot replay it.
+  Object? get completion => _completion;
+
+  bool _savedPeer(SoulseekTransfer t) =>
+      !t.restored &&
+      t.state == TransferState.completed &&
+      t.localPath?.trim().isNotEmpty == true;
+
+  void _observeDownloads() {
+    final peers = soulseek?.transfers ?? const <SoulseekTransfer>[];
+    final remote = household?.jobs ?? const <addressed.DownloadJob>[];
+    final active = <Object>{
+      ?currentJob,
+      ..._pending,
+      for (final t in peers)
+        if (t.state.isActive || t.state.isWaiting) t,
+      for (final j in remote)
+        if (!j.phase.terminal) (household, j.uid),
+    };
+    final ended = _active.difference(active);
+    _active = active;
+    if (active.isNotEmpty) _completion = null;
+    if (ended.isEmpty && _completion == null) return;
+    final saved = <Object>{
+      for (final j in _history)
+        if (j.state == JobState.done) j,
+      for (final t in peers)
+        if (_savedPeer(t)) t,
+      for (final j in remote)
+        if (j.saved) (household, j.uid),
+    };
+    if (_completion != null && !saved.contains(_completion)) _completion = null;
+    if (ended.isEmpty) return;
+    _interrupted |= !saved.containsAll(ended);
+    if (active.isEmpty) {
+      if (!_interrupted) _completion = ended.first;
+      _interrupted = false;
+    }
+    for (final t in ended.whereType<SoulseekTransfer>()) {
+      if (saved.contains(t)) _successFeedback();
+    }
+  }
+
+  void _successFeedback() {
+    try {
+      host.downloadSucceeded();
+    } catch (e) {
+      debugPrint('success notification failed: $e');
+    }
   }
 
   void _recordFinishedSoulseek() {
@@ -302,11 +362,20 @@ class DownloadQueue implements Listenable, TransferQueue {
     final hh = _household;
     if (session == null || hh == null) return;
     final byGroup = <String, List<SoulseekTransfer>>{};
-    for (final t in session.transfers) {
+    final current = session.transfers.toSet();
+    _historyPending.retainAll(current);
+    // Only group attempts seen in progress, never old receipts from the
+    // same folder. Retrying the same file starts a new attempt.
+    _historyPending.addAll(
+      current.where(
+        (t) => !t.restored && (t.state.isActive || t.state.isWaiting),
+      ),
+    );
+    for (final t in _historyPending) {
       final path = t.file.filename.replaceAll('\\', '/');
       final slash = path.lastIndexOf('/');
       final folder = slash > 0 ? path.substring(0, slash) : path;
-      final groupKey = '${t.username}|$folder';
+      final groupKey = '${t.username}|$folder|${t.queueBatch}';
       (byGroup[groupKey] ??= []).add(t);
     }
     for (final entry in byGroup.entries) {
@@ -319,15 +388,12 @@ class DownloadQueue implements Listenable, TransferQueue {
       )) {
         continue;
       }
-      final sig = '${entry.key}:${group.length}';
-      if (!_recordedSoulseekGroups.add(sig)) continue;
-      final done = group
-          .where((t) => t.state == TransferState.completed)
-          .toList();
-      final failed = group
-          .where((t) => t.state == TransferState.failed)
-          .toList();
-      if (done.isEmpty && failed.isEmpty) continue; // all cancelled
+      _historyPending.removeAll(group);
+      if (group.any((t) => t.restored)) continue;
+      final complete = group.every(_savedPeer);
+      if (!complete && !group.any((t) => t.state == TransferState.failed)) {
+        continue; // cancellations are not history
+      }
       final first = group.first;
       final path = first.file.filename.replaceAll('\\', '/');
       final parts = path.split('/').where((s) => s.isNotEmpty).toList();
@@ -350,11 +416,9 @@ class DownloadQueue implements Listenable, TransferQueue {
         deviceName: 'This phone',
         startedAt: now,
         finishedAt: now,
-        outcome: done.isNotEmpty
-            ? DownloadOutcome.done
-            : DownloadOutcome.failed,
-        reason: done.isEmpty ? failed.first.message : null,
-        trackCount: done.isNotEmpty ? done.length : group.length,
+        outcome: complete ? DownloadOutcome.done : DownloadOutcome.failed,
+        reason: complete ? null : 'Some files could not be downloaded.',
+        trackCount: group.length,
       );
       unawaited(hh.recordHistory(rec));
     }
@@ -401,11 +465,13 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   /// Service queue counters also drive the foreground worker and its
   /// batch notification. Include peer transfers only in the shared UI.
-  int get visibleActiveCount =>
-      activeCount +
-      (household?.jobs.where((j) => !j.phase.terminal).length ?? 0) +
-      (soulseek?.activeCount ?? 0) +
-      (soulseek?.waitingCount ?? 0);
+  int get visibleActiveCount => _active.length;
+
+  /// Local filing can outlive the peer socket. Keep Downloads reachable
+  /// without extending the network session or showing 100% as a save.
+  bool get filingOnly =>
+      _active.isNotEmpty &&
+      _active.every((job) => job is SoulseekTransfer && job.filing);
 
   bool get isIdle => activeCount == 0;
 
@@ -826,8 +892,7 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   Future<void> _workflow(DownloadJob job) async {
     try {
-      var savedCount = 1;
-      await runDownloadWorkflow(
+      final saved = await runDownloadWorkflow(
         downloadDir: () async {
           final target = await host.downloadDir();
           if (_localCatalogue(job) && _catalogueTask == null) {
@@ -840,12 +905,18 @@ class DownloadQueue implements Listenable, TransferQueue {
           }
           return target;
         },
-        progress: (status, percent, detail) => set(
-          job,
-          status: status,
-          percent: percent?.toDouble(),
-          detail: detail,
-        ),
+        progress: (status, percent, detail) {
+          // A staging file may still need publication through Files.
+          if (status == 'Finished' || _cancel || !identical(job, currentJob)) {
+            return;
+          }
+          set(
+            job,
+            status: status,
+            percent: percent?.toDouble(),
+            detail: detail,
+          );
+        },
         isCancelled: () => _cancel,
         maxAttempts: job.source == 'companion' ? 3 : 1,
         retryDelay: retryDelay,
@@ -861,19 +932,19 @@ class DownloadQueue implements Listenable, TransferQueue {
                   isCancelled() || _catalogueTask?.pauseReason != null,
             );
           } catch (_) {
-            if (_catalogueTask?.pauseReason case final reason?
-                when !isCancelled()) {
+            if (isCancelled()) throw const JobCancelled();
+            if (_catalogueTask?.pauseReason case final reason?) {
               throw JobInterrupted(reason);
             }
             rethrow;
           }
-          if (paths.isNotEmpty) savedCount = paths.length;
+          if (isCancelled()) throw const JobCancelled();
+          if (paths.isEmpty || paths.any((path) => path.trim().isEmpty)) {
+            throw StateError('No file was saved.');
+          }
           final dsp = job.metadata['dsp_features'];
           final persist = host.persistFeatures;
-          if (dsp is Map &&
-              dsp.isNotEmpty &&
-              paths.isNotEmpty &&
-              persist != null) {
+          if (dsp is Map && dsp.isNotEmpty && persist != null) {
             try {
               await persist(
                 normalizeNfc(paths.first),
@@ -886,6 +957,10 @@ class DownloadQueue implements Listenable, TransferQueue {
           return paths;
         },
       );
+      if (_cancel || !identical(job, currentJob)) throw const JobCancelled();
+      if (_catalogueTask?.pauseReason case final reason?) {
+        throw JobInterrupted(reason);
+      }
       set(
         job,
         state: JobState.done,
@@ -896,13 +971,9 @@ class DownloadQueue implements Listenable, TransferQueue {
       _recordJobHistory(
         job,
         outcome: DownloadOutcome.done,
-        trackCount: savedCount,
+        trackCount: saved.length,
       );
-      try {
-        host.downloadSucceeded();
-      } catch (e) {
-        debugPrint('success notification failed: $e');
-      }
+      _successFeedback();
       _scanNeeded = true;
     } on JobInterrupted catch (e) {
       set(

@@ -13,6 +13,20 @@ import '../sync/sync_manager.dart';
 import 'download_destinations.dart';
 import 'download_history.dart';
 
+/// The requested batch must have been filed in full on the target.
+extension DownloadReceipt on DownloadJob {
+  bool get saved =>
+      !cancelRequested &&
+      phase == DownloadJobPhase.done &&
+      items.isNotEmpty &&
+      progress.items.length == items.length &&
+      progress.items.every(
+        (item) =>
+            item.state == DownloadItemState.done &&
+            (item.bytesTotal == null || item.bytesTotal == item.bytesReceived),
+      );
+}
+
 /// The catalogue is authoritative even while the submitting phone is away.
 /// The live link only speeds up delivery of the same durable changes.
 class HouseholdDownloads extends ChangeNotifier {
@@ -278,7 +292,8 @@ class HouseholdDownloads extends ChangeNotifier {
       DownloadJobPhase.pausedInUse =>
         'Soulseek is in use on your phone. Paused on $host.',
       DownloadJobPhase.cancelled => 'Stopped on $host',
-      DownloadJobPhase.done => 'Saved on $host',
+      DownloadJobPhase.done when j.saved => 'Saved on $host',
+      DownloadJobPhase.done => 'Download ended on $host',
       DownloadJobPhase.failed =>
         j.progress.message ?? 'Download failed on $host',
     };

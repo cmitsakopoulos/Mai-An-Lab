@@ -7,9 +7,68 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maian_native/maian_native.dart';
+import 'package:mai_an_core/download_history.dart';
+import 'package:mai_an_core/download_jobs.dart' as remote;
+import 'package:mai_an_core/search_result.dart';
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/downloads/companion_download.dart';
 import 'package:mai_an_lab/downloads/download_queue.dart';
+import 'package:mai_an_lab/downloads/household_downloads.dart';
+import 'package:mai_an_lab/soulseek/soulseek_models.dart';
+import 'package:mai_an_lab/soulseek/soulseek_session.dart';
+import 'package:mai_an_lab/sources/source_config.dart';
+import 'package:mai_an_lab/sync/sync_manager.dart';
+
+import 'soulseek_test.dart' show ManualEngine, file, pump;
+import 'support/fake_soulseek_platform.dart';
+
+class _Sync extends Fake implements CompanionSyncManager {}
+
+class _Remote extends Fake implements remote.DownloadJob {
+  _Remote(
+    this.uid,
+    this.phase, {
+    this.cancelRequested = false,
+    this.bytes = 10,
+  });
+  @override
+  final String uid;
+  @override
+  final remote.DownloadJobPhase phase;
+  @override
+  final bool cancelRequested;
+  final int bytes;
+  @override
+  String get targetDevice => 'mac';
+  @override
+  List<SearchResult> get items => const [
+    SearchResult(source: 'soulseek', kind: SearchKind.track, id: 'test'),
+  ];
+  @override
+  remote.DownloadJobProgress get progress => remote.DownloadJobProgress(
+    phase: phase,
+    items: [
+      remote.DownloadItemProgress(
+        state: remote.DownloadItemState.done,
+        bytesReceived: bytes,
+        bytesTotal: 10,
+      ),
+    ],
+  );
+}
+
+class _Household extends HouseholdDownloads {
+  _Household() : super(_Sync(), () => null, null);
+  @override
+  String name(String uid) => 'Mac';
+  @override
+  Future<void> recordHistory(DownloadRecord record) async =>
+      history.add(record);
+  void refreshJobs(List<_Remote> rows) {
+    jobs = rows;
+    notifyListeners();
+  }
+}
 
 class _Bridge implements NotificationBridge {
   final progress = <List<Object?>>[];
@@ -134,6 +193,84 @@ DownloadQueue _held([_Host? host]) =>
     DownloadQueue(host ?? _Host(), bridge: _Bridge())..holdWorker = true;
 
 void main() {
+  test('Companion snapshots need the same live job and a complete receipt', () {
+    final household = _Household();
+    final queue = _held()..household = household;
+    const active = remote.DownloadJobPhase.transferring;
+    const done = remote.DownloadJobPhase.done;
+    for (final row in [
+      _Remote('old', done),
+      _Remote('new', done, bytes: 4),
+      _Remote('new', done, cancelRequested: true),
+      _Remote('new', remote.DownloadJobPhase.cancelled),
+    ]) {
+      household.refreshJobs([_Remote('new', active)]);
+      household.refreshJobs([row]);
+      expect(queue.completion, isNull);
+      if (row.uid == 'new') {
+        expect(household.line(row), isNot(contains('Saved')));
+      }
+    }
+    household.refreshJobs([_Remote('final', active)]);
+    household.refreshJobs([_Remote('final', done)]);
+    expect(queue.completion, isNotNull);
+    expect(household.line(household.jobs.single), 'Saved on Mac');
+    household.refreshJobs([]);
+    expect(queue.completion, isNull);
+    household.refreshJobs([_Remote('final', done)]);
+    expect(queue.completion, isNull);
+    household.dispose();
+  });
+
+  test(
+    'peer history separates a mixed folder from its successful retry',
+    () async {
+      final engine = ManualEngine();
+      final session = SoulseekSession(
+        platform: FakePlatform(),
+        config: () => const SoulseekConfig(
+          enabled: true,
+          username: 'fixture',
+          password: 'fixture',
+          listenPort: 50300,
+        ),
+        engineFor: (_) => engine,
+      );
+      addTearDown(session.dispose);
+      final household = _Household();
+      final host = _Host();
+      final queue = _held(host)
+        ..household = household
+        ..soulseek = session;
+      final a = file('first.flac'), b = file('second.flac');
+      await session.download('peer', a);
+      await session.download('peer', b);
+      const saved = TransferUpdate(
+        TransferState.completed,
+        bytes: 1000,
+        localPath: '/fixture/song.flac',
+      );
+      engine.downloads[a.filename]!.add(saved);
+      await pump();
+      expect(household.history, isEmpty);
+      engine.downloads[b.filename]!.add(
+        const TransferUpdate(TransferState.failed),
+      );
+      await pump();
+      expect(household.history.single.outcome, DownloadOutcome.failed);
+      expect(queue.completion, isNull);
+      await session.retry(session.transfers.firstWhere((t) => t.file == b));
+      engine.downloads[b.filename]!.add(saved);
+      await pump();
+      expect(household.history.last.outcome, DownloadOutcome.done);
+      expect(household.history.last.trackCount, 1);
+      expect(host.successes, 2);
+      session.clearFinished();
+      expect(household.history.length, 2);
+      expect(queue.completion, isNull);
+    },
+  );
+
   group('chip desync regression', () {
     test('rapid enqueues all survive', () {
       final q = _held()
@@ -356,6 +493,72 @@ void main() {
   });
 
   group('workflow', () {
+    for (final cancel in [false, true]) {
+      test(
+        'no success for ${cancel ? "late cancellation" : "empty result"}',
+        () async {
+          final host = _Host();
+          final q = DownloadQueue(
+            host,
+            bridge: _Bridge(),
+            retryDelay: (_) => Duration.zero,
+          );
+          host.onDownload = (job, progress, _) async {
+            if (cancel) q.remove(job.id);
+            return cancel ? ['/fixture/late.flac'] : [];
+          };
+          q.enqueue(_transfer('late'));
+          await q.worker;
+          expect(host.successes, 0);
+          expect(host.reports.single, ('late', false));
+          expect(
+            q.history.single.state,
+            cancel ? JobState.cancelled : JobState.failed,
+          );
+        },
+      );
+    }
+
+    test(
+      'mixed attempts, late staging progress and retry use the live job',
+      () {
+        fakeAsync((time) {
+          final host = _Host();
+          final queue = DownloadQueue(host, bridge: _Bridge());
+          final statuses = <String>[];
+          queue.addListener(() => statuses.add(queue.currentJob?.status ?? ''));
+          late DownloadProgress oldProgress;
+          host.onDownload = (job, progress, _) async {
+            progress('Finished', 100, 'Saved staging file');
+            if (job.title == 'Track 1') {
+              oldProgress = progress;
+              throw StateError('publication failed');
+            }
+            return ['/fixture/ok.flac'];
+          };
+          queue.enqueueMany([_item(1), _item(2)]);
+          time.elapse(const Duration(milliseconds: 399));
+          expect(statuses, isNot(contains('Finished')));
+          expect(host.successes, 0);
+          time.elapse(const Duration(milliseconds: 1));
+          expect(host.successes, 1);
+          expect(queue.completion, isNull);
+          final failed = queue.history.first;
+          host.onDownload = (_, _, _) async => ['/fixture/retried.flac'];
+          final retry = queue.retry(failed.id)!;
+          oldProgress('transferring', 99, 'stale');
+          expect(failed.state, JobState.failed);
+          expect(failed.status, 'Failed');
+          time.elapse(Duration.zero);
+          expect(queue.completion, same(retry));
+          expect(host.successes, 2);
+          queue.clearFinished();
+          expect(queue.completion, isNull);
+          expect(host.successes, 2);
+        });
+      },
+    );
+
     test('a Mac transfer lands: features, ack, haptic, one quiet scan', () {
       fakeAsync((async) {
         final host = _Host();

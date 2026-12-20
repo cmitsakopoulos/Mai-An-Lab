@@ -434,9 +434,10 @@ sealed partial class Session
         {
             if (sender != _client) return;
         }
-        EndFromEngine("kicked", e.Exception is KickedFromServerException
-            ? "You logged in to Soulseek somewhere else, so the server ended this session."
-            : $"The Soulseek server disconnected: {e.Message}");
+        if (e.Exception is KickedFromServerException)
+            OnKicked(sender, EventArgs.Empty);
+        else
+            EndFromEngine("disconnected", "The Soulseek connection ended.");
     }
 
     void OnKicked(object? sender, EventArgs e)

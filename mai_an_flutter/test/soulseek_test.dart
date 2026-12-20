@@ -43,6 +43,10 @@ import 'support/fake_soulseek_platform.dart';
 import 'support/simulated_soulseek_engine.dart';
 
 class _NoProviderDownloads implements DownloadHost {
+  int successes = 0;
+  @override
+  void downloadSucceeded() => successes++;
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -331,6 +335,8 @@ void main() {
     () async {
       final incoming = file('Track.flac');
       final raw = File('test/goldens/tags/untagged.flac');
+      final host = _NoProviderDownloads();
+      final queue = DownloadQueue(host)..soulseek = session;
       var attempts = 0;
       session.onCompleted = (transfer, progress) async {
         expect(transfer.localPath, raw.path);
@@ -350,12 +356,16 @@ void main() {
       final transfer = session.transfers.single;
       expect(transfer.state, TransferState.failed);
       expect(transfer.message, contains('Codec unavailable'));
+      expect(queue.completion, isNull);
+      expect(host.successes, 0);
       await session.goOffline(OfflineReason.user);
       expect(await session.retry(transfer), isTrue);
       await pump();
       expect(transfer.localPath, 'Library/Track.m4a');
       expect(transfer.state, TransferState.completed);
       expect(attempts, 2);
+      expect(host.successes, 1);
+      expect(queue.completion, isNotNull);
       expect(engine.connects, 1);
       expect(session.phase, SoulseekPhase.offline);
     },
@@ -938,9 +948,157 @@ void main() {
       'key': 'track-$n',
       'batch': 1,
       'queueState': 'completed',
+      'localPath': '/fixture/song-$n.flac',
       'imported': true,
       'bytes': 1000,
     };
+
+    test('hidden VPN loss beats drain and cannot trigger a kick', () async {
+      final device = savedPhone();
+      device.setDirectLeavePolicy(DirectLeavePolicy.continueOverVpn);
+      await device.goOnline(explicitStart: true);
+      await device.download('peer', file('background.flac'));
+      device.appHidden();
+      direct.loseRoute('VPN lost');
+      await pump();
+      await pump();
+      expect(device.lastOffline, OfflineReason.vpnLost);
+      expect(device.kicked, isFalse);
+      expect(device.transfers.single.state, TransferState.paused);
+      await device.appShown();
+      expect(direct.connects, 1);
+    });
+
+    testWidgets('Direct Done starts after filing and expires once', (
+      tester,
+    ) async {
+      final device = savedPhone();
+      final host = _NoProviderDownloads();
+      final queue = DownloadQueue(host)..soulseek = device;
+      final filed = Completer<String>();
+      device.onCompleted = (_, _) => filed.future;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Tokens.theme(),
+          home: Scaffold(
+            body: SourceCapsule(
+              downloads: queue,
+              soulseek: device,
+              onSearchTab: true,
+              onOpenDownloads: () {},
+            ),
+          ),
+        ),
+      );
+      await device.goOnline(explicitStart: true);
+      final track = file('progress.flac');
+      await device.download('peer', track);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      await device.pauseDirectQueue();
+      await tester.pumpAndSettle();
+      expect(find.text('Done'), findsNothing);
+      expect(host.successes, 0);
+      await device.resumeDirectQueue();
+      await tester.pump();
+      final stale = direct.snapshot();
+      direct.downloads[track.filename]!.add(
+        const TransferUpdate(TransferState.completed, bytes: 1000),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+      expect(device.transfers.single.state, TransferState.transferring);
+      expect(find.text('Saving…'), findsOneWidget);
+      expect(find.text('Done'), findsNothing);
+      expect(host.successes, 0);
+      filed.complete('/fixture/published.m4a');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(device.transfers.single.state, TransferState.completed);
+      expect(host.successes, 1);
+      expect(find.text('Done'), findsOneWidget);
+      direct.eventsCtl.add(EngineEvent('queue', stale));
+      direct._emit();
+      await tester.pump(const Duration(milliseconds: 2450));
+      expect(device.transfers.single.localPath, '/fixture/published.m4a');
+      expect(find.text('Done'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 101));
+      await tester.pumpAndSettle();
+      expect(find.text('Done'), findsNothing);
+      device.clearFinished();
+      await tester.pumpAndSettle();
+      expect(device.transfers, isEmpty);
+      expect(host.successes, 1);
+      expect(find.text('Done'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    test(
+      'Direct Stop while filing wins over an uncancellable result',
+      () async {
+        final device = savedPhone();
+        final host = _NoProviderDownloads();
+        final queue = DownloadQueue(host)..soulseek = device;
+        final filed = Completer<String>();
+        device.onCompleted = (_, _) => filed.future;
+        await device.goOnline(explicitStart: true);
+        final track = file('cancel.flac');
+        await device.download('peer', track);
+        direct.downloads[track.filename]!.add(
+          const TransferUpdate(TransferState.completed, bytes: 1000),
+        );
+        await pump();
+        final transfer = device.transfers.single;
+        device.cancel(transfer);
+        filed.complete('/fixture/late.flac');
+        await pump();
+        direct._emit();
+        await pump();
+        expect(transfer.state, TransferState.cancelled);
+        expect(queue.completion, isNull);
+        expect(host.successes, 0);
+        expect(
+          direct.engineCalls.where((c) => c.$1 == 'downloadImported'),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'Direct restore, partial receipt and mixed album never confirm the batch',
+      () async {
+        direct.queueState = 'finished';
+        direct.queue.add(savedTrack(0));
+        final device = savedPhone();
+        final host = _NoProviderDownloads();
+        final queue = DownloadQueue(host)..soulseek = device;
+        await pump();
+        await device.goOnline(explicitStart: true);
+        expect(host.successes, 0);
+        final tracks = [file('bad.flac'), file('good.flac')];
+        await device.queueDirectSelection(
+          tracks.map((f) => (peer: 'peer', file: f)),
+        );
+        direct.downloads[tracks.first.filename]!.add(
+          const TransferUpdate(TransferState.completed, bytes: 123),
+        );
+        await pump();
+        expect(
+          device.transfers.singleWhere((t) => t.file == tracks.first).state,
+          TransferState.failed,
+        );
+        expect(host.successes, 0);
+        direct.downloads[tracks.last.filename]!.add(
+          const TransferUpdate(TransferState.completed, bytes: 1000),
+        );
+        await pump();
+        expect(queue.completion, isNull);
+        expect(host.successes, 1);
+        direct._emit();
+        await pump();
+        expect(host.successes, 1);
+      },
+    );
 
     testWidgets(
       'Clear finished stays cleared on offline sheet reopen and cold start',
@@ -1008,7 +1166,7 @@ void main() {
         expect(device.directQueue!.items.single.bytes, 400);
         expect(device.directQueue!.remaining, 1);
         final afterClear = direct.snapshot();
-        direct.queue.last['queueState'] = 'completed';
+        direct.queue.last.addAll({'queueState': 'completed', 'bytes': 1000});
         direct.queue.add(savedTrack(1)..['batch'] = 2);
         direct.queueState = 'finished';
         direct._emit();

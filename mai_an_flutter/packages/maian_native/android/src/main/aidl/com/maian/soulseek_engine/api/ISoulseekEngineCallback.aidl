@@ -12,7 +12,7 @@ oneway interface ISoulseekEngineCallback {
     /** Download [id] changed, as JSON (see the contract). */
     void onTransfer(int id, String updateJson);
 
-    /** The session ended from the engine's side: network, kicked or drained. */
+    /** The session ended from the engine's side: network, disconnected, kicked or drained. */
     void onEnded(String reason, String message);
 
     // ── API version 2 ──

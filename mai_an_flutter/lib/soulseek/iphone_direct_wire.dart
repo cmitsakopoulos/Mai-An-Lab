@@ -135,11 +135,12 @@ class IPhoneDirectWire implements EngineWire {
             for (final event in batch.cast<Map<String, Object?>>()) {
               _events.add(event.cast<String, Object?>());
             }
-          } catch (e) {
+          } catch (_) {
             _timer?.cancel();
             _events.add({
               'kind': 'ended',
-              'message': 'iPhone engine stopped: $e',
+              'reason': 'died',
+              'message': 'The iPhone engine stopped responding.',
             });
           }
         });

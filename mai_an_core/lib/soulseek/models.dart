@@ -192,6 +192,13 @@ class SoulseekTransfer {
   int? queueBatch;
   String? queueState;
 
+  /// Replaying a durable receipt (including a pending library import) is
+  /// not a new save. An explicit retry or a resumed run clears this flag.
+  bool restored = false;
+
+  /// Peer bytes have arrived but local publication is still in progress.
+  bool get filing => state == TransferState.transferring && localPath != null;
+
   /// The peer declined this file. Never retried by Resume album.
   bool get refused => queueState == 'refused';
 

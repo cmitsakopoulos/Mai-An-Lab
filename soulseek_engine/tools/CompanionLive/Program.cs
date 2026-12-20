@@ -158,7 +158,15 @@ sealed partial class Session
             }));
         client.ExcludedSearchPhrasesReceived += (_, p) => _excluded = p.Where(t => t.Length > 0).ToArray();
         client.PrivilegedUserListReceived += (_, p) => _privileged = new(p, StringComparer.Ordinal);
-        client.Disconnected += (_, _) => Environment.Exit(1);
+        client.Disconnected += (_, e) => {
+            if (_online)
+            {
+                var kicked = e.Exception is KickedFromServerException;
+                Send(new { kind = "ended", reason = kicked ? "kicked" : "disconnected",
+                    message = kicked ? "Another client signed in." : "The Mac lost its Soulseek connection." });
+            }
+            Environment.Exit(1);
+        };
         HookChatEvents(client);
         await client.ConnectAsync(address.ToString(), server.Port, user, password);
         await client.SetSharedCountsAsync(Directories().Count(), files.Count);

@@ -71,9 +71,9 @@ Only after Mai-An's own gates have passed (VPN, notifications, account, port) do
 | `cancelDownload(id)` | Stop it. A final `cancelled` update is optional. |
 | `call(method, argsJson)` | API version 2's general call (§6). |
 
-The engine must also hold the line by itself (see `soulseek_engine.dart`). It watches its own default network and, the moment it stops being the bound VPN, disconnects and calls `onEnded("network", why)`. If the server drops or kicks it, it calls `onEnded("kicked", why)`. It never reconnects on its own.
+The engine must also hold the line by itself (see `soulseek_engine.dart`). It watches its own default network and, the moment it stops being the bound VPN, disconnects and calls `onEnded("network", why)`. A lost server connection sends `onEnded("disconnected", why)`. Only an explicit server kick sends `onEnded("kicked", why)`. It never reconnects on its own.
 
-**When the engine ends a session itself** (`network`, `kicked`, `drained`), it sends only `onEnded`, with no per-search or per-download finals. Mai-An pauses unfinished downloads on `onEnded`, but a `cancelled` update arriving first would read as the user cancelling them.
+**When the engine ends a session itself** (`network`, `disconnected`, `kicked`, `drained`), it sends only `onEnded`, with no per-search or per-download finals. Mai-An pauses unfinished downloads on `onEnded`, but a `cancelled` update arriving first would read as the user cancelling them.
 
 **Which server.** The server is fixed at build time (`-p:SoulseekServer=host:port`, which `soulseek_engine/build.sh` fills in with this Mac's address). An engine built without one refuses `connect`. The official servers are refused in code until Mai-An is a full client (M4).
 
@@ -95,9 +95,9 @@ Transfer update (`onTransfer`):
 {"state": "transferring", "bytes": 1048576, "queuePosition": null, "message": null, "localPath": null}
 ```
 
-`state` is one of `requested`, `queuedRemotely`, `transferring`, `completed`, `failed`, `cancelled`. Set `localPath` on `completed`, and `message` on `failed`.
+`state` is one of `requested`, `queuedRemotely`, `transferring`, `completed`, `failed`, `cancelled`. Set `localPath` and the final byte count matching the request on `completed`, and `message` on `failed`.
 
-`onEnded` reasons: `network`, `kicked`, `drained`, `shares` (the share was emptied while on the official network, which requires sharing). Mai-An adds `died` itself when the binder dies; it shows an unknown reason's message as an engine stop.
+`onEnded` reasons include `network`, `disconnected`, `kicked`, `drained` and `shares` (the share was emptied while on the official network, which requires sharing). Mai-An adds `died` when the binder dies and treats missing or unknown reasons as an engine stop.
 
 ## 6. API version 2: general calls and events
 

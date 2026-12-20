@@ -13,6 +13,25 @@ void Check(bool ok, string what)
     if (!ok) failures++;
 }
 
+// Exercise the actual event producers without opening a client or a socket.
+foreach (var reason in new[] { "disconnected", "kicked", "network", "vpnChanged", "background", "stop" })
+{
+    var direct = new DirectSession(1);
+    switch (reason)
+    {
+        case "disconnected": direct.OnDisconnected(new IOException("fixture")); break;
+        case "kicked": direct.OnDisconnected(new Soulseek.KickedFromServerException()); break;
+        case "network": direct.OnRouteLost(AlbumQueue.Reasons.VpnLost, "fixture"); break;
+        case "vpnChanged": direct.OnRouteLost(AlbumQueue.Reasons.VpnChanged, "fixture"); break;
+        case "background": direct.Visibility(true); break;
+        case "stop": await direct.Stop(); direct.OnDisconnected(null); break;
+    }
+    var events = direct.Command("poll", default)!.AsArray().Where(e => (string?)e!["kind"] == "ended").ToArray();
+    Check(reason == "stop" ? events.Length == 0 : events.Length == 1 && (string?)events[0]!["reason"] == reason,
+        $"Direct end reason: {reason}");
+    await direct.Stop();
+}
+
 // A completion that reached disk after the sheet was painted was never
 // selected by Clear finished. The partial must survive with its exact offset.
 var temp = Directory.CreateTempSubdirectory();

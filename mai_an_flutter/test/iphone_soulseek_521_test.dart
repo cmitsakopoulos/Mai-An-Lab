@@ -476,6 +476,40 @@ void main() {
     expect(phone.takingOver, isFalse);
   });
 
+  for (final (reason, expected) in [
+    (null, OfflineReason.engine),
+    ('unexpected', OfflineReason.engine),
+    ('died', OfflineReason.engine),
+    ('disconnected', OfflineReason.error),
+    ('background', OfflineReason.appClosed),
+    ('network', OfflineReason.vpnLost),
+    ('vpnChanged', OfflineReason.vpnChanged),
+    ('drained', OfflineReason.drained),
+    ('kicked', OfflineReason.kicked),
+  ]) {
+    test('Direct wire end $reason reaches the right offline notice', () async {
+      final wire = FakeWire();
+      final platform = FakePlatform();
+      final device = SoulseekSession(
+        platform: platform,
+        config: () => const SoulseekConfig(enabled: true),
+        engineFor: (_) => throw StateError('Android engine requested'),
+        initialIPhoneMode: IPhoneSoulseekMode.direct,
+        iphoneAccount: const _FixtureAccount(),
+        iphoneDirectEngine: () => NativeSoulseekEngine(wire: wire),
+      );
+      addTearDown(device.dispose);
+      await device.goOnline(explicitStart: true);
+      wire.emit({'kind': 'ended', 'reason': ?reason, 'message': 'Fixture end'});
+      wire.emit({'kind': 'ended', 'reason': 'kicked'});
+      await settle();
+      expect(device.lastOffline, expected);
+      expect(device.kicked, expected == OfflineReason.kicked);
+      expect(device.note!.contains('somewhere else'), device.kicked);
+      expect(platform.alerts.last.contains('somewhere else'), device.kicked);
+    });
+  }
+
   test('kicked: offline with its own reason, a job never logs back in, '
       'Start session does', () async {
     macOnline = false;

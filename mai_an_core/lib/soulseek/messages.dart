@@ -146,6 +146,13 @@ SearchMessage transferMessage(
         MessageAction.trySomeoneElse,
       );
     case TransferState.transferring:
+      if (t.filing) {
+        return const SearchMessage(
+          'Saving file…',
+          MessageTone.working,
+          MessageAction.stop,
+        );
+      }
       if (now != null &&
           lastBytesAt != null &&
           now.difference(lastBytesAt) >= kStalledAfter) {
@@ -223,6 +230,20 @@ SearchMessage engineEndMessage(EngineEnd end) => switch (end.reason) {
     MessageTone.problem,
     MessageAction.checkVpn,
   ),
+  EngineEndReason.disconnected => const SearchMessage(
+    'The Soulseek connection ended',
+    MessageTone.problem,
+    MessageAction.goOnline,
+  ),
+  EngineEndReason.vpnChanged => const SearchMessage(
+    'Your VPN changed, so Soulseek went offline',
+    MessageTone.problem,
+    MessageAction.checkVpn,
+  ),
+  EngineEndReason.background => const SearchMessage(
+    'Soulseek went offline in the background',
+    MessageTone.quiet,
+  ),
   EngineEndReason.kicked => SearchMessage(
     'The Soulseek server ended the login'
     '${end.message == null || end.message!.isEmpty ? '' : ': ${end.message}'}',
@@ -235,7 +256,7 @@ SearchMessage engineEndMessage(EngineEnd end) => switch (end.reason) {
     MessageAction.goOnline,
   ),
   EngineEndReason.drained => const SearchMessage(
-    'Downloads finished, so Soulseek went offline',
+    'No downloads are running, so Soulseek went offline',
     MessageTone.quiet,
   ),
 };

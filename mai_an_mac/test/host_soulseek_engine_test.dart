@@ -196,6 +196,16 @@ void main() {
     },
   );
 
+  test('unclassified disconnects never lock the login as kicked', () async {
+    final (s, _) = session();
+    await s.goOnline();
+    links.single.push({'cb': 'onEnded'});
+    await pumpUntil(() => links.single.closed);
+    expect(s.kicked, isFalse);
+    expect(s.lastOffline, OfflineReason.engine);
+    s.dispose();
+  });
+
   test('the VPN changing ends the session and revokes the lease', () async {
     final (s, _) = session();
     await s.goOnline();

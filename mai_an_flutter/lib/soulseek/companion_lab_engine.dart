@@ -245,11 +245,10 @@ class _LabWire implements EngineWire {
         );
       }
       if (generation != _generation) return;
-      if (live) {
-        _end(reason, message);
-      } else {
-        _end('network', 'Mac session ended. Start a new session to reconnect.');
-      }
+      _end(
+        reason,
+        live ? message : 'Mac session ended. Start a new session to reconnect.',
+      );
     }
 
     void lost() => finish('network', 'Lost the local connection to the Mac.');
@@ -264,12 +263,7 @@ class _LabWire implements EngineWire {
               detail == 'keepalive ping timeout')) {
         lost();
       } else {
-        finish(
-          'kicked',
-          detail == null || detail.isEmpty
-              ? 'The Mac ended the session.'
-              : detail,
-        );
+        finish('disconnected', 'The Mac ended the session.');
       }
     }
 
@@ -300,24 +294,33 @@ class _LabWire implements EngineWire {
             // Only a failure of the phone-to-Mac socket permits a LAN retry.
             final message = e['message'];
             finish(
-              e['reason'] == 'drained' ? 'drained' : 'kicked',
+              switch (e['reason']) {
+                'kicked' => 'kicked',
+                'drained' => 'drained',
+                'network' || 'disconnected' => 'disconnected',
+                _ => 'died',
+              },
               message is String && message.isNotEmpty
                   ? message
                   : 'The Mac ended the session.',
             );
           } else {
+            final transfer = e['kind'] == 'transfer'
+                ? NativeSoulseekEngine.parseTransfer(e['json'])
+                : null;
+            // Only fileEnd can verify the local bytes and publish a path.
+            if (transfer?.state == TransferState.completed) {
+              _receive(e);
+              return;
+            }
             _events.add(e);
-            if (e['kind'] == 'transfer' &&
-                NativeSoulseekEngine.parseTransfer(
-                      e['json'],
-                    )?.state.isFinished ==
-                    true) {
+            if (transfer?.state.isFinished == true) {
               _downloads.remove(e['id'])?.discard();
               _finishDrain();
             }
           }
         } catch (_) {
-          finish('kicked', 'The Mac sent an invalid session response.');
+          finish('died', 'The Mac sent an invalid session response.');
         }
       },
       onDone: closed,
@@ -325,7 +328,7 @@ class _LabWire implements EngineWire {
         if (error is SocketException) {
           lost();
         } else {
-          finish('kicked', 'The connection to the Mac could not be verified.');
+          finish('died', 'The connection to the Mac could not be verified.');
         }
       },
     );
@@ -382,7 +385,9 @@ class _LabWire implements EngineWire {
   }
 
   void _finishDrain() {
-    if (_draining && _downloads.isEmpty) _end('drained', 'Downloads finished.');
+    if (_draining && _downloads.isEmpty) {
+      _end('drained', 'No downloads are running.');
+    }
   }
 
   void _end(String reason, String message) {

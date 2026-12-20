@@ -50,8 +50,8 @@ class SourceCapsule extends StatefulWidget {
 enum _RightMode { hidden, active, done, failed }
 
 class _SourceCapsuleState extends State<SourceCapsule> {
-  int _prevActive = 0;
-  int _seenFailures = 0;
+  Object? _completion;
+  Set<Object> _seenFailures = {};
   bool _justDone = false;
   Timer? _doneTimer;
   bool _leftPressed = false;
@@ -60,22 +60,20 @@ class _SourceCapsuleState extends State<SourceCapsule> {
   @override
   void initState() {
     super.initState();
-    _prevActive = widget.downloads?.visibleActiveCount ?? 0;
+    _completion = widget.downloads?.completion;
     _seenFailures = _currentFailures();
     widget.downloads?.addListener(_onDownloadsChanged);
-    widget.downloads?.household?.addListener(_onDownloadsChanged);
   }
 
   @override
   void didUpdateWidget(SourceCapsule oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.downloads != widget.downloads ||
-        oldWidget.downloads?.household != widget.downloads?.household) {
+    if (oldWidget.downloads != widget.downloads) {
       oldWidget.downloads?.removeListener(_onDownloadsChanged);
-      oldWidget.downloads?.household?.removeListener(_onDownloadsChanged);
       widget.downloads?.addListener(_onDownloadsChanged);
-      widget.downloads?.household?.addListener(_onDownloadsChanged);
-      _prevActive = widget.downloads?.visibleActiveCount ?? 0;
+      _doneTimer?.cancel();
+      _justDone = false;
+      _completion = widget.downloads?.completion;
       _seenFailures = _currentFailures();
     }
   }
@@ -84,31 +82,30 @@ class _SourceCapsuleState extends State<SourceCapsule> {
   void dispose() {
     _doneTimer?.cancel();
     widget.downloads?.removeListener(_onDownloadsChanged);
-    widget.downloads?.household?.removeListener(_onDownloadsChanged);
     super.dispose();
   }
 
-  int _currentFailures() {
+  Set<Object> _currentFailures() {
     final q = widget.downloads;
-    if (q == null) return 0;
-    final phoneFailed = q.jobs.where((j) => j.state == JobState.failed).length;
-    final slskFailed =
-        q.soulseek?.transfers
-            .where((t) => t.state == TransferState.failed)
-            .length ??
-        0;
-    final remoteFailed =
-        q.household?.jobs
-            .where((j) => j.phase == remote.DownloadJobPhase.failed)
-            .length ??
-        0;
-    return phoneFailed + slskFailed + remoteFailed;
+    if (q == null) return {};
+    return {
+      for (final j in q.jobs)
+        if (j.state == JobState.failed) j,
+      for (final t in q.soulseek?.transfers ?? const <SoulseekTransfer>[])
+        if (t.state == TransferState.failed) t,
+      for (final j in q.household?.jobs ?? const <remote.DownloadJob>[])
+        if (j.phase == remote.DownloadJobPhase.failed) (q.household, j.uid),
+    };
   }
 
   void _onDownloadsChanged() {
-    final active = widget.downloads?.visibleActiveCount ?? 0;
+    final completion = widget.downloads?.completion;
     final failures = _currentFailures();
-    if (_prevActive > 0 && active == 0 && failures <= _seenFailures) {
+    _seenFailures.retainAll(failures);
+    final failed = failures.length > _seenFailures.length;
+    if (_completion == completion && !failed) return;
+    _completion = completion;
+    if (completion != null && !failed) {
       _doneTimer?.cancel();
       if (mounted) {
         // The finish is felt via Haptics 'download_done' (download queue).
@@ -117,11 +114,10 @@ class _SourceCapsuleState extends State<SourceCapsule> {
       _doneTimer = Timer(const Duration(seconds: 3), () {
         if (mounted) setState(() => _justDone = false);
       });
-    } else if (active > 0 && _justDone) {
+    } else if (_justDone) {
       _doneTimer?.cancel();
       if (mounted) setState(() => _justDone = false);
     }
-    _prevActive = active;
   }
 
   double? _overallProgress(DownloadQueue q) {
@@ -130,7 +126,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
       return (current.percent / 100).clamp(0.0, 1.0);
     }
     final activeSlsk = q.soulseek?.transfers
-        .where((t) => t.state == TransferState.transferring)
+        .where((t) => t.state == TransferState.transferring && !t.filing)
         .toList();
     if (activeSlsk != null && activeSlsk.isNotEmpty) {
       final sum = activeSlsk.fold<double>(0, (a, t) => a + t.progress);
@@ -157,15 +153,13 @@ class _SourceCapsuleState extends State<SourceCapsule> {
   /// exclusively on a Companion device (not on this phone), else null.
   String? _companionHostLabel(DownloadQueue? q) {
     if (q == null) return null;
-    final localActive =
-        q.activeCount +
-        (q.soulseek?.activeCount ?? 0) +
-        (q.soulseek?.waitingCount ?? 0);
-    if (localActive > 0) return null;
+    if (q.activeCount > 0) return null;
     final hh = q.household;
     if (hh == null) return null;
     final remoteActive = hh.jobs.where((j) => !j.phase.terminal).toList();
-    if (remoteActive.isEmpty) return null;
+    if (remoteActive.isEmpty || remoteActive.length != q.visibleActiveCount) {
+      return null;
+    }
     final targets = {for (final j in remoteActive) hh.name(j.targetDevice)};
     return targets.length == 1 ? targets.first : 'Companion';
   }
@@ -177,7 +171,6 @@ class _SourceCapsuleState extends State<SourceCapsule> {
       ?widget.soulseek?.listenable,
       ?widget.soulseek?.chat.listenable,
       ?widget.downloads,
-      ?widget.downloads?.household,
     ];
     return ListenableBuilder(
       listenable: Listenable.merge(listenables),
@@ -187,9 +180,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
         final search = widget.search;
         final active = q?.visibleActiveCount ?? 0;
         final failures = _currentFailures();
-        final unseenFailed = failures > _seenFailures
-            ? failures - _seenFailures
-            : 0;
+        final unseenFailed = failures.difference(_seenFailures).length;
         final soulseekUp =
             s != null && (s.phase != SoulseekPhase.offline || s.endedUnseen);
 
@@ -232,7 +223,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
               : dotColor.withValues(alpha: 0.45);
 
           void openDownloads() {
-            if (failures > _seenFailures) {
+            if (unseenFailed > 0) {
               setState(() => _seenFailures = failures);
             }
             if (_justDone) {
@@ -494,7 +485,11 @@ class _SourceCapsuleState extends State<SourceCapsule> {
                 ),
               )
             : Icon(innerIcon, size: 14, color: tint);
-        final countPct = pct != null ? '$active · $pct' : '$active';
+        final countPct = widget.downloads?.filingOnly == true
+            ? 'Saving…'
+            : pct != null
+            ? '$active · $pct'
+            : '$active';
         label = onCompanion ? 'On $companionHost · $countPct' : countPct;
       case _RightMode.done:
         glyph = Icon(Icons.check_rounded, size: 15, color: context.success);

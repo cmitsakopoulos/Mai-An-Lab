@@ -1310,16 +1310,17 @@ class SoulseekSession extends Notifier {
         'Your VPN reconnected or changed server. Mai-An does not reconnect '
             'by itself: go online again when you are ready.',
       OfflineReason.appClosed => 'You left Mai-An, so it disconnected.',
-      OfflineReason.drained when _iphoneMode == IPhoneSoulseekMode.direct =>
-        'No downloads are running, so Mai-An disconnected.',
       OfflineReason.drained =>
-        'Your downloads finished after you left, so Mai-An disconnected.',
+        'No downloads are running, so Mai-An disconnected.',
       OfflineReason.notifications =>
         "Mai-An's notifications were turned off, so it disconnected.",
       OfflineReason.engine =>
         'The Soulseek engine stopped${detail == null ? '' : ' ($detail)'}, '
             'so Mai-An is offline.',
-      OfflineReason.error => 'The connection ended.',
+      OfflineReason.error =>
+        _iphoneMode == IPhoneSoulseekMode.companion
+            ? 'The connection to the Mac ended.'
+            : 'The Soulseek connection ended.',
       OfflineReason.kicked =>
         detail == null || detail.trim().isEmpty
             ? _kickedText
@@ -1375,7 +1376,7 @@ class SoulseekSession extends Notifier {
       _macReconnectAt = _now().add(reconnectFloor);
       unawaited(
         _disconnect(
-          OfflineReason.engine,
+          OfflineReason.error,
           detail: end.message,
         ).whenComplete(_scheduleMacReconnect),
       );
@@ -1384,7 +1385,12 @@ class SoulseekSession extends Notifier {
     unawaited(
       goOffline(switch (end.reason) {
         EngineEndReason.network =>
-          isIPhone ? OfflineReason.engine : OfflineReason.vpnLost,
+          _iphoneMode == IPhoneSoulseekMode.companion
+              ? OfflineReason.error
+              : OfflineReason.vpnLost,
+        EngineEndReason.vpnChanged => OfflineReason.vpnChanged,
+        EngineEndReason.background => OfflineReason.appClosed,
+        EngineEndReason.disconnected => OfflineReason.error,
         EngineEndReason.drained => OfflineReason.drained,
         EngineEndReason.died => OfflineReason.engine,
         EngineEndReason.kicked => OfflineReason.kicked,
@@ -1638,6 +1644,7 @@ class SoulseekSession extends Notifier {
       prior.requestedTier = requestedTier ?? prior.requestedTier;
       final raw = _unfiled[prior];
       if (raw != null && File(raw).existsSync()) {
+        prior.restored = false;
         unawaited(_finishDownload(prior));
         return true;
       }
@@ -1797,7 +1804,9 @@ class SoulseekSession extends Notifier {
     final engine = _engine;
     if (engine == null || connectedRoute == null) return;
     try {
-      _applyQueue(await engine.call('queueResume'));
+      final snapshot = await engine.call('queueResume');
+      if (!identical(engine, _engine) || !isConnected) return;
+      _applyQueue(snapshot);
     } on DirectRouteException catch (e) {
       _note = e.message;
       notifyListeners();
@@ -1810,14 +1819,16 @@ class SoulseekSession extends Notifier {
   Future<void> pauseDirectQueue() async {
     final engine = _engine;
     if (_iphoneMode != IPhoneSoulseekMode.direct || engine == null) return;
-    _applyQueue(await engine.call('queuePause'));
+    final snapshot = await engine.call('queuePause');
+    if (identical(engine, _engine) && isConnected) _applyQueue(snapshot);
   }
 
   /// Cancel every track that has not finished. Completed files stay.
   Future<void> cancelDirectQueue() async {
     final engine = _engine;
     if (_iphoneMode != IPhoneSoulseekMode.direct || engine == null) return;
-    _applyQueue(await engine.call('queueCancelAll'));
+    final snapshot = await engine.call('queueCancelAll');
+    if (identical(engine, _engine) && isConnected) _applyQueue(snapshot);
   }
 
   /// An explicit check for the settings screen. While a session is open it
@@ -1916,6 +1927,7 @@ class SoulseekSession extends Notifier {
           ? null
           : _confirmedFiles[(_engine!, id)];
       if (t == null ||
+          (t.queueBatch != null && row['batch'] != t.queueBatch) ||
           confirmed != null &&
               !identical(t.file, confirmed) &&
               (t.state == TransferState.cancelled ||
@@ -1943,6 +1955,9 @@ class SoulseekSession extends Notifier {
         continue;
       }
       final was = t.state;
+      if (was != TransferState.completed || row['queueState'] != 'completed') {
+        t.restored = offline || !isConnected || row['imported'] == true;
+      }
       if (row['bytes'] is num && t.bytes != (row['bytes'] as num).toInt()) {
         t.lastBytesAt = _now();
       }
@@ -1954,15 +1969,33 @@ class SoulseekSession extends Notifier {
         ..queuePosition = null;
       switch (queueState) {
         case 'completed':
+          final path = row['localPath'] as String?;
+          // A terminal queue entry may outlive its published file. Only
+          // the journal's verified receipt can confirm that it still exists.
+          if (path == null || path.trim().isEmpty || row['bytes'] != size) {
+            t
+              ..state = TransferState.failed
+              ..localPath = null
+              ..message = 'The saved file is missing or incomplete.';
+            break;
+          }
+          if (was == TransferState.completed && row['imported'] != true) {
+            // A queued snapshot may predate conversion and acknowledgement.
+            break;
+          }
           t
-            ..state = TransferState.completed
-            ..message = null
-            ..localPath = (row['localPath'] as String?) ?? t.localPath;
-          if (was != TransferState.completed &&
-              !offline &&
+            ..localPath = path
+            ..message = null;
+          if (offline && row['imported'] != true && onCompleted != null) {
+            t
+              ..state = TransferState.paused
+              ..message = 'Start a session to finish filing this download.';
+          } else if (!offline &&
               row['imported'] != true &&
-              t.localPath != null) {
+              onCompleted != null) {
             _importCompleted(t);
+          } else {
+            t.state = TransferState.completed;
           }
         case 'refused' || 'failed':
           t
@@ -2037,11 +2070,17 @@ class SoulseekSession extends Notifier {
             )
             ..requestedTier = FormatProfile.tryParse(row['requestedTier'])
             ..queueKey = row['key'] as String?
+            ..restored = true
             ..bytes = row['bytes'] as int;
-      if (row['localPath'] case final String path) {
-        t.state = TransferState.completed;
+      if (row['dismissed'] != true) _transfers[t.id] = t;
+      if (row['localPath'] case final String path
+          when path.trim().isNotEmpty && t.bytes == t.file.size) {
         t.localPath = path;
-        if (row['imported'] != true) _importCompleted(t);
+        if (row['imported'] != true && onCompleted != null) {
+          _importCompleted(t);
+        } else {
+          t.state = TransferState.completed;
+        }
       } else if (row['failure'] case final String message) {
         t.state = TransferState.failed;
         t.message = message;
@@ -2049,7 +2088,6 @@ class SoulseekSession extends Notifier {
         t.state = TransferState.paused;
         t.message = 'Paused at ${t.bytes} of ${t.file.size} bytes.';
       }
-      if (row['dismissed'] != true) _transfers[t.id] = t;
     }
   }
 
@@ -2081,6 +2119,14 @@ class SoulseekSession extends Notifier {
 
   void cancel(SoulseekTransfer t) {
     if (!identical(_transfers[t.id], t)) return;
+    if (t.state.isFinished) return;
+    if (_filing.contains(t)) {
+      // The native queue has already finished its part. Cancel the local
+      // filing operation, even if the file host cannot abort the await.
+      t.state = TransferState.cancelled;
+      _afterTransferChange();
+      return;
+    }
     if (t.queueKey case final key?
         when _iphoneMode == IPhoneSoulseekMode.direct) {
       final engine = _engine;
@@ -2090,12 +2136,18 @@ class SoulseekSession extends Notifier {
         return;
       }
       unawaited(
-        engine.call('queueCancel', {'key': key}).then(_applyQueue).catchError((
-          Object error,
-        ) {
-          _note = 'Could not cancel this track: $error';
-          notifyListeners();
-        }),
+        engine
+            .call('queueCancel', {'key': key})
+            .then((snapshot) {
+              if (identical(engine, _engine) && isConnected) {
+                _applyQueue(snapshot);
+              }
+            })
+            .catchError((Object error) {
+              if (!identical(engine, _engine) || !isConnected) return;
+              _note = 'Could not cancel this track: $error';
+              notifyListeners();
+            }),
       );
       return;
     }
@@ -2115,7 +2167,7 @@ class SoulseekSession extends Notifier {
 
   /// Removes one finished row from the list.
   void dismiss(SoulseekTransfer t) {
-    if (!t.state.isFinished) return;
+    if (!identical(_transfers[t.id], t) || !t.state.isFinished) return;
     _discardDirect(t);
     _transfers.remove(t.id);
     notifyListeners();
@@ -2206,6 +2258,7 @@ class SoulseekSession extends Notifier {
     if (engine == null || !isConnected) return;
     t
       ..state = TransferState.requested
+      ..restored = false
       ..localPath = null
       ..message = null
       ..queuePosition = null;
@@ -2265,6 +2318,9 @@ class SoulseekSession extends Notifier {
     final file = onCompleted;
     if (file == null || !_filing.add(transfer)) return;
     final originalPath = transfer.localPath;
+    final visible = identical(_transfers[transfer.id], transfer);
+    bool obsolete() =>
+        _disposed || (visible && !identical(_transfers[transfer.id], transfer));
     final direct = _iphoneMode == IPhoneSoulseekMode.direct ? _engine : null;
     _unfiled[transfer] = originalPath;
     transfer
@@ -2273,15 +2329,21 @@ class SoulseekSession extends Notifier {
       ..message = 'Checking downloaded file…';
     _afterTransferChange();
     try {
-      transfer.localPath = await file(transfer, (_, _, detail) {
-        if (transfer.state == TransferState.cancelled) return;
+      final published = await file(transfer, (_, _, detail) {
+        if (obsolete() || transfer.state != TransferState.transferring) return;
         transfer
           ..lastBytesAt = _now()
           ..message = detail;
         _progressSoon();
       });
+      if (obsolete() || transfer.state != TransferState.transferring) return;
+      if (published.trim().isEmpty) {
+        throw const FormatException('No file was saved.');
+      }
       _unfiled[transfer] = null;
-      transfer.state = TransferState.completed;
+      transfer
+        ..localPath = published
+        ..state = TransferState.completed;
       if (direct != null && identical(direct, _engine)) {
         try {
           await direct.call('downloadImported', {
@@ -2296,6 +2358,7 @@ class SoulseekSession extends Notifier {
     } on JobCancelled {
       transfer.state = TransferState.cancelled;
     } catch (error) {
+      if (obsolete() || transfer.state == TransferState.cancelled) return;
       transfer
         ..state = TransferState.failed
         ..message = '$error';
@@ -2357,6 +2420,7 @@ class SoulseekSession extends Notifier {
     if (_iphoneMode == IPhoneSoulseekMode.direct &&
         isConnected &&
         !_appVisible &&
+        _directQueue?.paused != true &&
         activeCount + waitingCount == 0) {
       unawaited(goOffline(OfflineReason.drained));
       return;

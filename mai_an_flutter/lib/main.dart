@@ -441,6 +441,10 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
           deviceFormat: currentDeviceFormat(),
           fallbackHintPath: transfer.file.filename,
           onProgress: (stage, percent, detail) {
+            if (stage == 'Finished' ||
+                transfer.state == TransferState.cancelled) {
+              return;
+            }
             progress(stage, percent, detail);
             if (percent == null) {
               notifier.stage(detail);

@@ -366,12 +366,8 @@ class HostSoulseekEngine implements SoulseekEngine {
         c!.add(u);
         if (u.state.isFinished) _finish(_downloads, id);
       case 'onEnded':
-        _end(switch (f['reason']) {
-          'network' => EngineEndReason.network,
-          'drained' => EngineEndReason.drained,
-          'died' => EngineEndReason.died,
-          _ => EngineEndReason.kicked,
-        }, f['message'] as String?);
+        final end = EngineEnd.fromWire(f['reason'], f['message']);
+        _end(end.reason, end.message);
       case 'onEvent':
         final type = f['type'];
         final data = f['json'];

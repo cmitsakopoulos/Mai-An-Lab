@@ -284,7 +284,20 @@ class NativeSoulseekEngine implements SoulseekEngine {
         final c = _downloads[id];
         final u = c == null ? null : parseTransfer(e['json']);
         if (u == null) return;
-        c!.add(u);
+        final file = _files[id];
+        if (u.state == TransferState.completed &&
+            (u.localPath?.trim().isNotEmpty != true ||
+                file == null ||
+                file.size != u.bytes)) {
+          c!.add(
+            const TransferUpdate(
+              TransferState.failed,
+              message: 'The downloaded file is missing or incomplete.',
+            ),
+          );
+        } else {
+          c!.add(u);
+        }
         if (u.state.isFinished || u.state == TransferState.paused) {
           _finish(_downloads, id);
         }
@@ -292,14 +305,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
         if (!_inSession) return;
         _inSession = false;
         _closeAll();
-        _ended.add(
-          EngineEnd(switch (e['reason']) {
-            'network' => EngineEndReason.network,
-            'drained' => EngineEndReason.drained,
-            'died' => EngineEndReason.died,
-            _ => EngineEndReason.kicked,
-          }, e['message'] as String?),
-        );
+        _ended.add(EngineEnd.fromWire(e['reason'], e['message']));
         unawaited(_unbind());
       case 'event':
         // Only the session's own: nothing late from an ended one.

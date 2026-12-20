@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/soulseek/companion_lab_engine.dart';
 import 'package:mai_an_lab/soulseek/soulseek_engine.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
 import 'package:mai_an_lab/soulseek/soulseek_native_engine.dart';
@@ -38,6 +41,8 @@ class FakeWire implements EngineWire {
     calls.add(method);
     args[method] = a;
     switch (method) {
+      case 'soulseekEngineInspectQueue':
+        return {'state': 'none'};
       case 'soulseekEngineBind':
         if (bindError != null) throw SoulseekEngineException(bindError!);
         return {'apiVersion': version};
@@ -66,7 +71,126 @@ String response(String user, List<String> names) => jsonEncode({
 
 Future<void> pump() => Future<void>.delayed(Duration.zero);
 
+class _Socket extends StreamView<dynamic> implements WebSocket {
+  _Socket(this.closeCode, Stream<dynamic> events) : super(events);
+
+  @override
+  final int closeCode;
+  final request = Completer<int>();
+  @override
+  void add(dynamic data) {
+    final frame = jsonDecode(data as String);
+    if (frame['method'] == 'download' && !request.isCompleted) {
+      request.complete(frame['id'] as int);
+    }
+  }
+
+  @override
+  String get closeReason => '';
+  @override
+  Duration? pingInterval;
+  @override
+  Future<void> close([int? code, String? reason]) async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Pair extends CompanionLabPairing {
+  _Pair(this.socket) : super('127.0.0.1', Uint8List.fromList([1]));
+  final WebSocket socket;
+  @override
+  Future<WebSocket> open({bool live = false}) async => socket;
+}
+
 void main() {
+  for (final (frame, closeCode, expected) in [
+    (null, 1000, EngineEndReason.disconnected),
+    (null, 1006, EngineEndReason.network),
+    ('malformed', 1000, EngineEndReason.died),
+    ('{"kind":"ended","reason":"network"}', 1000, EngineEndReason.disconnected),
+    ('{"kind":"ended","reason":"kicked"}', 1000, EngineEndReason.kicked),
+    ('{"kind":"ended"}', 1000, EngineEndReason.died),
+  ]) {
+    test('Companion live end $frame / $closeCode', () async {
+      final events = StreamController<String>();
+      final pair = _Pair(_Socket(closeCode, events.stream));
+      addTearDown(pair.dispose);
+      final mac = CompanionLabEngine(pair, Directory.systemTemp, live: true);
+      events.add('{"kind":"ready","apiVersion":2,"network":"public"}');
+      await mac.connect(
+        username: '',
+        password: '',
+        listenPort: 0,
+        networkId: 'companion',
+      );
+      final end = mac.ended.first;
+      if (frame != null) events.add(frame);
+      await events.close();
+      expect((await end).reason, expected);
+      await mac.disconnect();
+    });
+  }
+
+  test('Companion accepts only a matching local fileEnd as a save', () async {
+    for (final outcome in ['completed', 'partial', 'fileEnd']) {
+      final root = Directory.systemTemp.createTempSync('fixture-companion');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final events = StreamController<String>();
+      final socket = _Socket(1000, events.stream);
+      final pair = _Pair(socket);
+      addTearDown(pair.dispose);
+      final mac = CompanionLabEngine(pair, root, live: true);
+      events.add('{"kind":"ready","apiVersion":2,"network":"public"}');
+      await mac.connect(
+        username: '',
+        password: '',
+        listenPort: 0,
+        networkId: 'companion',
+      );
+      final last = mac
+          .download(
+            'peer',
+            const SoulseekFile(filename: 'album/fixture.flac', size: 4),
+          )
+          .last;
+      final id = await socket.request.future;
+      if (outcome == 'completed') {
+        events.add(
+          jsonEncode({
+            'kind': 'transfer',
+            'id': id,
+            'json': {
+              'state': 'completed',
+              'bytes': 4,
+              'localPath': '/fixture/not-local.flac',
+            },
+          }),
+        );
+      } else {
+        events.add(
+          jsonEncode({
+            'kind': 'fileChunk',
+            'id': id,
+            'offset': 0,
+            'data': base64Encode(outcome == 'partial' ? [1] : [1, 2, 3, 4]),
+          }),
+        );
+        events.add(jsonEncode({'kind': 'fileEnd', 'id': id, 'size': 4}));
+      }
+      final result = await last;
+      if (outcome == 'fileEnd') {
+        expect(result.state, TransferState.completed);
+        expect(File(result.localPath!).readAsBytesSync(), [1, 2, 3, 4]);
+      } else {
+        expect(result.state, TransferState.failed);
+        expect(result.localPath, isNull);
+        expect(root.listSync(), isEmpty);
+      }
+      await mac.disconnect();
+      await events.close();
+    }
+  });
+
   late FakeWire wire;
   late NativeSoulseekEngine engine;
 
@@ -164,6 +288,26 @@ void main() {
       expect(wire.calls.last, 'soulseekEngineCancelSearch');
     },
   );
+
+  test('a partial or pathless transfer cannot be reported as saved', () async {
+    await connect();
+    for (final path in [null, '/fixture/partial']) {
+      const file = SoulseekFile(filename: 'fixture.flac', size: 4000);
+      final result = engine.download('peer', file).single;
+      await pump();
+      final id = wire.idOf('soulseekEngineDownload');
+      wire.emit({
+        'kind': 'transfer',
+        'id': id,
+        'json': {
+          'state': 'completed',
+          'bytes': path == null ? 4000 : 100,
+          'localPath': path,
+        },
+      });
+      expect((await result).state, TransferState.failed);
+    }
+  });
 
   test('download: updates until a final state', () async {
     await connect();
