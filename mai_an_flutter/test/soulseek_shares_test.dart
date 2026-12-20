@@ -10,6 +10,46 @@ void main() {
   const root = '/storage/emulated/0/Music/Soulseek Share';
 
   test(
+    'Direct login shares only an explicit, consistent iPhone folder',
+    () async {
+      final home = Directory.systemTemp.createTempSync('share-consent');
+      addTearDown(() => home.deleteSync(recursive: true));
+      final docs = Directory('${home.path}/Documents')..createSync();
+      final folder = Directory('${docs.path}/Soulseek Share')..createSync();
+      File('${folder.path}/private.mp3').writeAsBytesSync([1]);
+      final choice = IPhoneShareFolder(docs, home.path);
+      final marker = File('${home.path}/iphone-soulseek-share');
+      final state = File('${marker.path}.state');
+      await choice.load();
+      expect(choice.path, isEmpty);
+      expect(await choice.scan(folder.path), isEmpty);
+      marker.writeAsStringSync('Soulseek Share');
+      await choice.load();
+      expect(choice.path, folder.path);
+      File('${marker.path}.seen').createSync();
+      for (final value in ['off', 'pending', 'library:old', 'folder:Other']) {
+        state.writeAsStringSync(value);
+        await choice.load();
+        expect(choice.path, isEmpty);
+        expect(await choice.scan(folder.path), isEmpty);
+      }
+      state.writeAsStringSync('folder:Soulseek Share');
+      await choice.load();
+      expect(await choice.scan(folder.path), hasLength(1));
+      state.deleteSync();
+      expect(await choice.scan(folder.path), isEmpty);
+      await choice.load();
+      expect(choice.path, isEmpty);
+      await choice.select(folder.path);
+      await choice.load();
+      expect(choice.path, folder.path);
+      await choice.clear();
+      await choice.load();
+      expect(choice.path, isEmpty);
+    },
+  );
+
+  test(
     'direct share selection survives relaunch and rejects substituted roots and links',
     () async {
       final tmp = Directory.systemTemp.createTempSync('iphone-share');

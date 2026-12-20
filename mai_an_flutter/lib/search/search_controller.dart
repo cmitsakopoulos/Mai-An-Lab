@@ -149,9 +149,25 @@ class SearchTabController extends ChangeNotifier {
     if (!soulseek!.appVisible && soulseek!.retainsMacConnection) return;
     final mode = soulseek!.iphoneMode;
     final route = soulseek!.connectedRoute;
-    if (_lastIPhoneMode == mode && _lastRoute == route) return;
+    final interrupted = _remotePending || soulseekSearching;
+    final invalidated =
+        interrupted && (!soulseek!.appVisible || !soulseek!.canChooseMode);
+    if (_lastIPhoneMode == mode && _lastRoute == route && !invalidated) return;
+    // Opening the requested route is part of this submission. All other
+    // route changes invalidate the query, including during the Mac probe.
+    final opened =
+        _lastIPhoneMode == mode &&
+        mode == IPhoneSoulseekMode.direct &&
+        _lastRoute == null &&
+        route != null &&
+        _remotePending &&
+        !soulseekSearching;
     _lastIPhoneMode = mode;
     _lastRoute = route;
+    if (opened) {
+      _notify();
+      return;
+    }
     _cancelSoulseekSearch();
     _soulseekResults = null;
     results.put('soulseek', emptyBuckets());
@@ -160,7 +176,12 @@ class SearchTabController extends ChangeNotifier {
       results.resetTree();
       _remotePending = false;
       _searchProgressVisible = false;
-      _remoteError = null;
+      _searchSummary = null;
+      _signal = const SignalState();
+      _remoteBlock = null;
+      _remoteError = interrupted || (hasActiveQuery && !_draft)
+          ? 'Search interrupted. Check the connection and try again.'
+          : null;
     }
     _onConfigChanged();
   }
@@ -476,22 +497,6 @@ class SearchTabController extends ChangeNotifier {
       if (!isSoulseek && soulseek!.connectedRoute != null) {
         unawaited(_runSoulseekSearch(query, id, supplemental: true));
       }
-      // D23 "Use it there": no session started on this iPhone, but the
-      // paired Mac is online on Soulseek: search through the Mac.
-      final mac = isSoulseek && soulseek!.connectedRoute == null
-          ? throughMac?.call()
-          : null;
-      final viaMac = mac != null && await mac.online();
-      if (_disposed || _searchId != id) return;
-      if (isSoulseek && soulseek!.connectedRoute == null && !viaMac) {
-        _localExpanded = true;
-        _remoteError = null;
-        _remotePending = false;
-        _searchProgressVisible = false;
-        _notify();
-        await _runLocalSearch(query, id);
-        return;
-      }
     }
     if (isSoulseek && soulseek != null) {
       _remotePending = true;
@@ -592,6 +597,8 @@ class SearchTabController extends ChangeNotifier {
 
   void _cancelSoulseekSearch() {
     _soulseekEpoch++;
+    _via = null;
+    _viaSearchId = null;
     _soulseekPublish?.cancel();
     _soulseekPublish = null;
     final sub = _soulseekSub;
@@ -609,7 +616,19 @@ class SearchTabController extends ChangeNotifier {
   /// Keep what has arrived and stop listening for more answers.
   void stopSoulseekSearch() {
     final done = _soulseekDone;
-    if (done == null) return;
+    if (done == null) {
+      if (soulseek?.isIPhone == true && _remotePending) {
+        _cancelSoulseekSearch();
+        _remotePending = _searchProgressVisible = false;
+        _signal = const SignalState();
+        _remoteError = 'Search stopped.';
+        _notify();
+      }
+      return;
+    }
+    if (soulseek?.isIPhone == true && _soulseekResults?.fileCount == 0) {
+      _remoteError ??= 'Search stopped.';
+    }
     unawaited(_soulseekSub?.cancel());
     if (!done.isCompleted) done.complete();
   }
@@ -627,19 +646,28 @@ class SearchTabController extends ChangeNotifier {
     bool current() => !_disposed && _searchId == id && epoch == _soulseekEpoch;
     final session = soulseek!;
     final Stream<SoulseekResponse> stream;
-    _via = null;
-    _viaSearchId = null;
     try {
-      // D22/D23: logged in here, or the computer isn't → search here.
+      // Probe once for routing. A new Direct login still runs the separate
+      // beforeLogin check in case the account came online in the meantime.
       final mac = session.isConnected ? null : throughMac?.call();
-      if (mac != null && await mac.online()) {
-        if (_disposed || _searchId != id) return;
+      final viaMac = mac != null && await mac.online();
+      if (!current()) return;
+      if (viaMac && !session.isConnected) {
         final (macId, macStream) = await mac.search(query);
-        _via = mac;
-        _viaSearchId = macId;
         stream = macStream;
+        if (current()) {
+          _via = mac;
+          _viaSearchId = macId;
+        }
       } else {
-        stream = await session.search(query);
+        if (session.isIPhone && session.connectedRoute == null) {
+          await session.startDirectForSearch();
+          if (!current()) return;
+        }
+        stream = await session.search(
+          query,
+          stillCurrent: session.isIPhone ? current : null,
+        );
       }
     } catch (e) {
       if (!current()) return;
@@ -741,6 +769,10 @@ class SearchTabController extends ChangeNotifier {
       _signal = answers.fileCount > 0
           ? const SignalState(visible: true, level: 4, connected: true)
           : const SignalState();
+      if (session.isIPhone && _remoteError != null) {
+        _notify();
+        return;
+      }
       results.markComplete('soulseek', query);
       _searchSummary = soulseekSearchMessage(
         running: false,

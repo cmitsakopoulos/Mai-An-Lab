@@ -23,23 +23,55 @@ class IPhoneShareFolder {
     : _marker = File('$dataDir/iphone-soulseek-share');
   final Directory documents;
   final File _marker;
-  String _relative = 'Soulseek Share';
+  String _relative = '';
 
   String get path => _safe(_relative) ? '${documents.path}/$_relative' : '';
-  Future<void> load() async {
+  File get _state => File('${_marker.path}.state');
+  File get _seen => File('${_marker.path}.seen');
+
+  Future<FileSystemEntityType> _type(String path) =>
+      FileSystemEntity.type(path, followLinks: false);
+
+  // Older builds stored just the explicit folder. Build 45 also recorded a
+  // matching consent receipt. A missing, staged, conflicting or library-only
+  // choice never authorizes a default folder on an automatic Direct login.
+  Future<String> _selected() async {
     try {
-      _relative = await _marker.readAsString();
-    } on PathNotFoundException {
-      _relative = 'Soulseek Share';
+      if (await _type(_marker.path) != FileSystemEntityType.file ||
+          await _type('${_marker.path}.tmp') != FileSystemEntityType.notFound ||
+          await _type('${_state.path}.tmp') != FileSystemEntityType.notFound) {
+        return '';
+      }
+      final saved = await _marker.readAsString();
+      if (!_safe(saved)) return '';
+      final seen = await _type(_seen.path);
+      final state = await _type(_state.path);
+      if (seen == FileSystemEntityType.notFound &&
+          state == FileSystemEntityType.notFound) {
+        final library =
+            '${_marker.parent.path}/iphone-soulseek-library-share.json';
+        return await _type(library) == FileSystemEntityType.notFound
+            ? saved
+            : '';
+      }
+      if (seen == FileSystemEntityType.file &&
+          state == FileSystemEntityType.file &&
+          await _state.readAsString() == 'folder:$saved') {
+        return saved;
+      }
     } on FileSystemException {
-      _relative = '';
+      return '';
     } on FormatException {
-      _relative = '';
+      return '';
     }
+    return '';
   }
+
+  Future<void> load() async => _relative = await _selected();
 
   bool _safe(String relative) =>
       relative.isNotEmpty &&
+      !relative.contains(RegExp(r'[\x00-\x1f\x7f]')) &&
       relative
           .split('/')
           .every(
@@ -80,20 +112,34 @@ class IPhoneShareFolder {
   Future<void> clear() => _save('');
   Future<void> _save(String relative) async {
     final tmp = File('${_marker.path}.tmp');
+    final staged = File('${_state.path}.tmp');
+    for (final f in [tmp, staged, _seen]) {
+      if (await FileSystemEntity.isLink(f.path)) {
+        throw const FileSystemException('Cannot save shared folder.');
+      }
+    }
+    // Replacing the marker and receipt in either order must fail closed
+    // after interruption. Only an explicit choice writes these files.
+    await _seen.create();
+    await staged.writeAsString(
+      relative.isEmpty ? 'off' : 'folder:$relative',
+      flush: true,
+    );
     await tmp.writeAsString(relative, flush: true);
     await tmp.rename(_marker.path);
+    await staged.rename(_state.path);
     _relative = relative;
   }
 
   Future<List<ShareEntry>> scan(String selected) async {
-    if (selected != path || !_safe(_relative)) return [];
-    if (_relative == 'Soulseek Share' &&
-        !await _marker.exists() &&
-        await FileSystemEntity.type(path, followLinks: false) ==
-            FileSystemEntityType.notFound) {
-      await Directory(path).create();
+    if (selected != path ||
+        !_accessible(_relative) ||
+        await _selected() != _relative) {
+      return [];
     }
-    return _accessible(_relative) ? scanShareFolder(selected) : [];
+    final entries = await scanShareFolder(selected);
+    if (selected != path || await _selected() != _relative) return [];
+    return entries;
   }
 }
 

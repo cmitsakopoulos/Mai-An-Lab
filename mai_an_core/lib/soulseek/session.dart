@@ -634,6 +634,7 @@ class SoulseekSession extends Notifier {
   Timer? _stayReminder;
 
   Completer<bool>? _connecting;
+  bool _directLoginCancelled = false;
   SoulseekBlockedException? _lastFailure;
   StreamSubscription<NetworkStatus>? _netSub;
   StreamSubscription<EngineEnd>? _engineSub;
@@ -807,9 +808,15 @@ class SoulseekSession extends Notifier {
           );
     }
     final done = _connecting = Completer<bool>();
+    _directLoginCancelled = false;
     _takingOver = takeOver;
     try {
       await beforeLogin?.call();
+      _block(
+        !_directLoginCancelled,
+        SoulseekBlock.loginFailed,
+        'Login cancelled.',
+      );
       await _connect();
       _kicked = false;
       _lastFailure = null;
@@ -941,7 +948,7 @@ class SoulseekSession extends Notifier {
 
     if (isIPhone) {
       _block(
-        _appVisible,
+        _appVisible && !_directLoginCancelled,
         SoulseekBlock.chooseMode,
         'Open Mai-An to start a session.',
       );
@@ -1131,6 +1138,13 @@ class SoulseekSession extends Notifier {
   // ── Going offline ────────────────────────────────────────────────────
 
   Future<void> goOffline(OfflineReason reason, {String? detail}) {
+    // The Mac/account checks run while the phase is still offline. A
+    // late answer must not undo Go offline or a foreground cancellation.
+    if (_iphoneMode == IPhoneSoulseekMode.direct &&
+        _connecting != null &&
+        _phase == SoulseekPhase.offline) {
+      _directLoginCancelled = true;
+    }
     final pending = macReconnectPending;
     _macRetryAttempt = null;
     _cancelMacReconnect();
@@ -1365,7 +1379,14 @@ class SoulseekSession extends Notifier {
 
   void appHidden() {
     _appVisible = false;
-    if (_phase == SoulseekPhase.offline) return;
+    if (_phase == SoulseekPhase.offline) {
+      // A submitted search may still be checking the paired Mac.
+      if (_iphoneMode == IPhoneSoulseekMode.direct && _connecting != null) {
+        _directLoginCancelled = true;
+      }
+      if (isIPhone) notifyListeners();
+      return;
+    }
     if (isIPhone) {
       if (retainsMacConnection) {
         notifyListeners();
@@ -1490,11 +1511,35 @@ class SoulseekSession extends Notifier {
 
   // ── Search ───────────────────────────────────────────────────────────
 
+  /// Only a user submission on the selected Direct route may start it.
+  /// Never open a Companion visit or take back a kicked account here.
+  Future<void> startDirectForSearch() async {
+    _block(
+      _iphoneMode == IPhoneSoulseekMode.direct && _appVisible && canChooseMode,
+      SoulseekBlock.chooseMode,
+      _iphoneMode == IPhoneSoulseekMode.companion
+          ? 'Open Mac Companion to use this connection.'
+          : 'Open the Soulseek source menu and choose a connection.',
+    );
+    _block(
+      !_kicked && _closing == null,
+      _kicked ? SoulseekBlock.kicked : SoulseekBlock.loginFailed,
+      _kicked
+          ? 'Soulseek signed in somewhere else. Tap Start session to sign in here again.'
+          : 'Wait for the session to close.',
+    );
+    await goOnline(explicitStart: true);
+  }
+
   /// Goes online if needed (a Soulseek search is consent), then streams
   /// peer responses until the search window closes.
-  Future<Stream<SoulseekResponse>> search(String query) async {
+  Future<Stream<SoulseekResponse>> search(
+    String query, {
+    bool Function()? stillCurrent,
+  }) async {
     final route = connectedRoute;
     await goOnline(resume: true);
+    if (stillCurrent != null && !stillCurrent()) return const Stream.empty();
     final engine = _engine;
     if (isIPhone && (route == null || connectedRoute != route)) {
       throw SoulseekBlockedException(
