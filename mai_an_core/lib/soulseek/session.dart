@@ -549,6 +549,11 @@ class SoulseekSession extends Notifier {
   /// Fetches and installs the engine (GitHub's, from Settings → Updates);
   /// null where there's no updater. The "isn't installed" message offers it.
   void Function()? installEngine;
+
+  /// Why the engine can't run on this phone (Android older than 10), or
+  /// null. Set, it's the "isn't installed" message and nothing offers an
+  /// install.
+  String? engineUnavailable;
   final SoulseekConfig Function() config;
 
   /// M4: messages, the room, the wishlist, privileges, browsing.
@@ -872,8 +877,9 @@ class SoulseekSession extends Notifier {
       _block(
         id.installed,
         SoulseekBlock.engineMissing,
-        "The Soulseek engine isn't installed. Install it from Search or "
-        'Settings → Account → Soulseek.',
+        engineUnavailable ??
+            "The Soulseek engine isn't installed. Install it from Search or "
+                'Settings → Account → Soulseek.',
       );
       _block(
         id.trusted,

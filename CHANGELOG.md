@@ -23,7 +23,8 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 - **Soulseek in one tap.** The Mai An APK is all you download: the first
   run, Search and Settings → Account → Soulseek install the Soulseek engine
   for you, with progress and a clear message if it fails. If GitHub can't
-  be reached, the engine comes from your paired Mac.
+  be reached, the engine comes from your paired Mac. Soulseek needs
+  Android 10 or newer; older phones say so instead of offering it.
 - **Together tab** (Android) in place of the Jarvis tab: chats with
   friends, newest first with unread counts, Jarvis pinned on top (when
   enabled), what friends are playing with Listen along, friend requests to

@@ -13,7 +13,12 @@ import {addLocation} from '/js/library_files.js';
 const PROJECT = 'https://cmitsakopoulos.github.io/projects/mai-an/';
 const REPO = 'https://github.com/cmitsakopoulos/Mai-An-Lab';
 
-const W = {step: 0, sig: '', root: null, paired: false, done: false};
+const W = {step: null, sig: '', root: null, paired: false, done: false};
+
+/// The step on screen, by name, so a reload carries on where it was.
+const STEP_KEY = 'maian.welcome.step';
+const saved = () => { try { return localStorage.getItem(STEP_KEY); } catch (_) { return null; } };
+const remember = at => { try { at ? localStorage.setItem(STEP_KEY, at) : localStorage.removeItem(STEP_KEY); } catch (_) {} };
 
 /// The steps for this Companion: notifications only when the Mac can say
 /// they're off.
@@ -30,8 +35,10 @@ export function renderWelcome(s) {
     return;
   }
   const list = steps(s);
+  if (W.step === null) W.step = Math.max(0, list.indexOf(saved()));
   W.step = Math.min(W.step, list.length - 1);
   const at = list[W.step];
+  remember(at);
   // The phone step moves on by itself once a phone pairs.
   if (at === 'phone' && phonePaired(s) && !W.paired) {
     W.paired = true;
@@ -73,6 +80,7 @@ function next() {
 
 async function finish() {
   W.done = true;
+  remember(null);
   renderWelcome(app.S);
   await post('/api/firstrun/done');
 }

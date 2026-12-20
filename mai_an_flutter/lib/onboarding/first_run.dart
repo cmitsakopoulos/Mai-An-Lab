@@ -97,7 +97,9 @@ class FirstRunPageState extends State<FirstRunPage> {
     FirstRunStep.welcome,
     FirstRunStep.music,
     if (d.sync != null) FirstRunStep.devices,
-    if (_engine != null || d.iphoneSoulseek != null) FirstRunStep.soulseek,
+    if ((_engine != null && !(d.updates?.engineUnsupported ?? false)) ||
+        d.iphoneSoulseek != null)
+      FirstRunStep.soulseek,
     if (d.askNotifications) FirstRunStep.notifications,
     FirstRunStep.yours,
   ];

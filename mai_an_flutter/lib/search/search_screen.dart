@@ -1061,6 +1061,9 @@ class _SearchScreenState extends State<SearchScreen> {
       message: block == SoulseekBlock.noVpn
           ? "This phone's VPN is off. Turn it on, then try again."
           : block == SoulseekBlock.engineMissing &&
+                soulseek?.engineUnavailable != null
+          ? soulseek!.engineUnavailable!
+          : block == SoulseekBlock.engineMissing &&
                 soulseek?.installEngine != null
           ? 'Soulseek runs in a small separate app, the Soulseek engine. '
                 'Install it to search Soulseek.'

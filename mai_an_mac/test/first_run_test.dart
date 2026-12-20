@@ -50,6 +50,9 @@ void main() {
     expect(uiModules['/js/app.js'], contains("['first run', renderWelcome]"));
     expect(js, contains("btn('Skip set-up', finish"));
     expect(js, contains("post('/api/firstrun/done')"));
+    // A reload carries on at the same step; finishing forgets it.
+    expect(js, contains("localStorage.setItem(STEP_KEY, at)"));
+    expect(js, contains('remember(null);'));
     // The pairing step moves on by itself once a phone pairs.
     expect(js, contains("at === 'phone' && phonePaired(s)"));
     expect(js, contains('https://cmitsakopoulos.github.io/projects/mai-an/'));

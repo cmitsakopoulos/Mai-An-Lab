@@ -26,6 +26,9 @@ Plan: `docs/PLAN_ONBOARDING.md` (D1–D5). Not yet tried on a device.
 | C1 | Companion first-run state on the server (`first_run` in state, `POST /api/firstrun/done`, saved in its settings as `5.3`); never on a server. | `mai_an_mac/src/server.dart`, `src/ui_server.dart` | macOS | n/a (Mac only) |
 | C2 | Companion first run in the control page: Welcome + links → Your music → Your phone (PIN + QR, moves on by itself once a phone pairs) → Notifications (only if off) → Done. Home's cards stay for later. | new `mai_an_mac/src/ui/page_welcome.dart`, `src/ui/app.dart`, `src/ui_script.dart`, `src/ui_style.dart` | macOS | n/a |
 | C3 | Tests for C1–C2. | `mai_an_mac/test/first_run_test.dart` | macOS | n/a |
+| O10 | Engine needs Android 10 (API 29, the engine's `SupportedOSPlatformVersion`). Older phones: no Soulseek step in the first run, no Install button; Settings and Search say "Soulseek needs Android 10 or newer…". API level read once at start from `MaianNative.deviceHealth()['sdk']`. | `lib/sync/update_check.dart` (`engineMinSdk`, `androidSdk`, `engineUnsupported`), `lib/main.dart`, `lib/soulseek/engine_setup.dart`, `lib/settings/updates_page.dart`, `lib/onboarding/first_run.dart`, `lib/search/search_screen.dart`, `mai_an_core/lib/soulseek/session.dart` (`engineUnavailable`) | Android | n/a |
+| O11 | Tests for the Mac fallback (GitHub's engine refused → Mac's copy installed; neither → failure shown) and the Android 10 check. | `test/github_update_test.dart` | Android | n/a |
+| C4 | Companion first run remembers its step across a page reload (`localStorage` `maian.welcome.step`, cleared when finished). | `mai_an_mac/src/ui/page_welcome.dart`, `test/first_run_test.dart` | macOS | n/a |
 
 ## Round 11: Network graph fixes (G1–G2, 2026-12-20)
 

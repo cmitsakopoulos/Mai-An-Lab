@@ -53,6 +53,20 @@ class UpdateChecker extends ChangeNotifier {
   bool checking = false;
   bool installingEngine = false;
 
+  /// The engine is built for Android 10 (API 29) and newer
+  /// (soulseek_engine/SoulseekEngine.csproj, SupportedOSPlatformVersion).
+  static const engineMinSdk = 29;
+  static const engineTooOld =
+      'Soulseek needs Android 10 or newer. This phone runs an older '
+      'version, so Soulseek isn’t available on it.';
+
+  /// This phone's Android API level, once known; null elsewhere.
+  int? androidSdk;
+
+  /// The engine can't run here: nothing offers to install it.
+  bool get engineUnsupported =>
+      androidSdk != null && androidSdk! < engineMinSdk;
+
   /// Why the last check (or engine install) didn't work; null when it did.
   String? error;
 
@@ -164,6 +178,11 @@ class UpdateChecker extends ChangeNotifier {
   Future<void> installEngine() async {
     final e = engine;
     if (e == null || installingEngine || e.busy) return;
+    if (engineUnsupported) {
+      error = engineTooOld;
+      notifyListeners();
+      return;
+    }
     installingEngine = true;
     error = null;
     notifyListeners();

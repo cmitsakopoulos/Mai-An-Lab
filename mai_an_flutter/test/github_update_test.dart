@@ -77,7 +77,7 @@ void main() {
   late AppUpdater app, engine;
   late UpdateChecker checker;
   late Map<String, Object?> prefs;
-  late List<int> appApk, engineApk, installedApk;
+  late List<int> appApk, engineApk, installedApk, macEngineApk;
   var latestTag = 'v0.4.0';
   var engineCreated = '2026-12-10T09:00:00Z';
   var checks = 0;
@@ -115,6 +115,7 @@ void main() {
     tmp = Directory.systemTemp.createTempSync('gh_update_');
     appApk = utf8.encode('app ${'new apk bytes' * 500}');
     engineApk = utf8.encode('engine ${'engine bytes' * 200}');
+    macEngineApk = utf8.encode('engine ${'built on the Mac' * 200}');
     installedApk = utf8.encode('installed bytes' * 100);
     latestTag = 'v0.4.0';
     engineCreated = '2026-12-10T09:00:00Z';
@@ -142,6 +143,11 @@ void main() {
         res.add(appApk);
       } else if (p == '/dl/engine.apk') {
         res.add(engineApk);
+      } else if (p == '/api/v1/app/engine.apk') {
+        // The paired Mac's copy (PLAN_ONBOARDING O4).
+        res.add(macEngineApk);
+      } else if (p == '/api/v1/app/status') {
+        res.write('{"status":"ok"}');
       } else {
         res.statusCode = 404;
       }
@@ -415,6 +421,49 @@ void main() {
       expect(engine.state, isNot(AppUpdateState.installing));
     },
   );
+
+  test('GitHub fails: the paired Mac\'s engine is installed instead', () async {
+    // GitHub's file turns out to be another app: refused.
+    engineApk = utf8.encode('bogus ${'bytes' * 200}');
+    await engine.handleOffer(
+      CompanionClient('127.0.0.1', port: gh.port, authToken: 't'),
+      {
+        'package': soulseekEnginePackage,
+        'version_code': 900,
+        'version_name': '0.1.0',
+        'sha256': '${sha256.convert(macEngineApk)}',
+        'size': macEngineApk.length,
+        'debuggable': false,
+        'path': '/api/v1/app/engine.apk',
+      },
+    );
+    await checker.installEngine();
+    final (path, target) = platform.installs.single;
+    expect(target, soulseekEnginePackage);
+    expect(File(path).readAsBytesSync(), macEngineApk);
+    expect(checker.error, isNull);
+    expect(engine.state, AppUpdateState.installing);
+  });
+
+  test('GitHub fails and no Mac offers one: the failure is shown', () async {
+    engineApk = utf8.encode('bogus ${'bytes' * 200}');
+    await checker.installEngine();
+    expect(platform.installs, isEmpty);
+    expect(engine.state, AppUpdateState.failed);
+    expect(engine.error, isNotEmpty);
+  });
+
+  test('Android older than 10: the engine is never fetched', () async {
+    checker.androidSdk = 28;
+    expect(checker.engineUnsupported, isTrue);
+    final before = checks;
+    await checker.installEngine();
+    expect(platform.installs, isEmpty);
+    expect(checks, before, reason: 'GitHub not asked');
+    expect(checker.error, UpdateChecker.engineTooOld);
+    checker.androidSdk = 29;
+    expect(checker.engineUnsupported, isFalse);
+  });
 
   test('an installed engine comes along with an app update', () async {
     final eFile = File('${tmp.path}/engine.apk')..writeAsBytesSync([1, 2, 3]);

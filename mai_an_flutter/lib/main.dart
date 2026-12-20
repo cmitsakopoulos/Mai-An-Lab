@@ -967,11 +967,20 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       metered: sync.meteredProbe,
     );
     sync.updateChecker = updates = checker;
+    // The engine needs Android 10: older phones aren't offered it.
+    try {
+      final sdk = (await MaianNative.deviceHealth())?['sdk'];
+      if (sdk is int) checker.androidSdk = sdk;
+    } catch (_) {}
     checker.start();
-    soulseek.installEngine = () {
-      syncHost.showAppUpdatePrompt(engine);
-      unawaited(checker.installEngine());
-    };
+    if (checker.engineUnsupported) {
+      soulseek.engineUnavailable = UpdateChecker.engineTooOld;
+    } else {
+      soulseek.installEngine = () {
+        syncHost.showAppUpdatePrompt(engine);
+        unawaited(checker.installEngine());
+      };
+    }
   }
   downloadHost.sync = sync;
   final bundles = writable

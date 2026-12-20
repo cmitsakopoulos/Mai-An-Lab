@@ -114,7 +114,14 @@ class _UpdatesGroupState extends State<UpdatesGroup> {
                       'Only needed if you use Soulseek. It updates together '
                       'with Mai An.',
                   children: [
-                    if (e.build == null && !_hot(e) && !c.installingEngine)
+                    if (e.build == null && c.engineUnsupported)
+                      SettingsCustomTile(
+                        child: Text(
+                          UpdateChecker.engineTooOld,
+                          style: TextStyle(color: context.tones.dim),
+                        ),
+                      )
+                    else if (e.build == null && !_hot(e) && !c.installingEngine)
                       SettingsTile.action(
                         key: const ValueKey('updates-install-engine'),
                         leading: const SettingsIcon(Icons.download_rounded),

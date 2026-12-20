@@ -17,6 +17,9 @@ class EngineSetup {
   AppUpdater? get engine => updates.engine;
   bool get installed => engine?.build != null;
 
+  /// Android older than 10: the engine can't run on this phone.
+  bool get unsupported => !installed && updates.engineUnsupported;
+
   bool get busy {
     final e = engine;
     return updates.installingEngine ||
@@ -53,8 +56,7 @@ class EngineSetup {
 
   void install() => unawaited(updates.installEngine());
 
-  Listenable get listenable =>
-      Listenable.merge([updates, ?engine]);
+  Listenable get listenable => Listenable.merge([updates, ?engine]);
 }
 
 /// The engine's state as a card body: what it is when missing, progress,
@@ -98,6 +100,9 @@ class EngineSetupCard extends StatelessWidget {
             ),
           ],
         );
+      }
+      if (s.unsupported) {
+        return Text(UpdateChecker.engineTooOld, style: dim);
       }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
