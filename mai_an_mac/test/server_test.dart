@@ -8,6 +8,10 @@ import 'package:mai_an_core/catalogue.dart'
 import 'package:mai_an_core/tinytag.dart';
 import 'package:mai_an_core/household_logins.dart';
 import 'package:test/test.dart';
+import 'package:crypto/crypto.dart' as crypto;
+import 'package:cryptography/cryptography.dart' as aead;
+
+import 'seed_library.dart';
 
 import '../src/ffmpeg.dart';
 import '../src/device_keys.dart';
@@ -209,6 +213,7 @@ void main() {
       port: 0,
       pin: '4821',
       deviceName: 'Chris’s Mac Ω',
+      downloadCredentialVault: _MemoryVault(),
       trustLoopback: false,
       beaconUdpPort: 0,
       beaconTargets: const [],
@@ -224,6 +229,114 @@ void main() {
     await ui.stop();
     await srv.stop();
     tmp.deleteSync(recursive: true);
+  });
+
+  group('background uploads', () {
+    const prepare = '/api/v1/background/prepare',
+        upload = '/api/v1/background/upload';
+    const track = '/Music/Isobel.m4a';
+    final bytes = Uint8List.fromList(List.generate(262151, (i) => i % 239));
+    Future<Resp> reserve(String? token, {bool cacheOnly = false}) => call(
+      'POST',
+      prepare,
+      token: token,
+      json: {'path': track, 'size': bytes.length, 'cacheOnly': cacheOnly},
+    );
+
+    Future<Resp> send(String token, String id, {bool corrupt = false}) async {
+      final mac = crypto.Hmac(crypto.sha256, utf8.encode(token));
+      final key = aead.SecretKey(
+        mac.convert(utf8.encode('mai-an-upload-v1:$id')).bytes,
+      );
+      final cipher = aead.Chacha20.poly1305Aead();
+      final wire = <int>[];
+      var i = 0;
+      for (final block in [bytes.sublist(0, 262144), bytes.sublist(262144)]) {
+        final nonce = (ByteData(12)..setUint64(4, i++)).buffer.asUint8List();
+        final box = await cipher.encrypt(block, secretKey: key, nonce: nonce);
+        wire
+          ..addAll(box.cipherText)
+          ..addAll(box.mac.bytes);
+      }
+      if (corrupt) wire.last ^= 1;
+      final r = await call(
+        'POST',
+        upload,
+        headers: {'x-maian-ticket': id},
+        body: wire,
+      );
+      expect(
+        r.headers.value('x-maian-receipt'),
+        r.status == 200
+            ? mac.convert(utf8.encode('mai-an-received-v1:$id')).toString()
+            : null,
+      );
+      return r;
+    }
+
+    test(
+      'server requires a phone, explicit library copy and single use',
+      () async {
+        srv.role = DeviceRole.server;
+        final token = srv.keys.issue(name: 'Phone', uid: 'pixel');
+        expect((await reserve(null)).status, 401);
+        expect(
+          (await reserve(srv.keys.issue(name: 'Mac', kind: 'computer'))).status,
+          401,
+        );
+        expect((await reserve(token, cacheOnly: true)).status, 409);
+        expect(
+          (await call(
+            'GET',
+            '/api/v1/ping',
+            token: token,
+          )).json['background_upload'],
+          1,
+        );
+        final id = (await reserve(token)).json['id']! as String;
+        expect((await send(token, id)).status, 200);
+        expect((await send(token, id)).status, 403);
+        final second = (await reserve(token)).json['id']! as String;
+        expect(
+          (await send(token, second)).headers.value('x-maian-duplicate'),
+          'true',
+        );
+        expect(srv.received, hasLength(1));
+        expect(
+          File(srv.received.single['path'] as String).readAsBytesSync(),
+          bytes,
+        );
+      },
+    );
+
+    test('tampered and revoked uploads cannot publish a track', () async {
+      final token = srv.keys.issue(name: 'Phone', uid: 'pixel');
+      final id = (await reserve(token)).json['id']! as String;
+      expect((await send(token, id, corrupt: true)).status, 400);
+      final other = (await reserve(token)).json['id']! as String;
+      srv.keys.issue(name: 'New phone', uid: 'pixel');
+      expect((await send(token, other)).status, 403);
+      expect(srv.received, isEmpty);
+      expect(
+        Directory(srv.receiveDir).listSync(recursive: true).whereType<File>(),
+        isEmpty,
+      );
+    });
+
+    test('temporary upload is only for a known track on this phone', () async {
+      final token = srv.keys.issue(name: 'Phone', uid: 'pixel');
+      expect((await reserve(token, cacheOnly: true)).json['skip'], true);
+      seedPhone(srv.home, {
+        'tracks': [
+          {'p': track, 't': 'Isobel', 'u': 's2'},
+        ],
+      });
+      final id = (await reserve(token, cacheOnly: true)).json['id']! as String;
+      expect((await send(token, id)).status, 200);
+      expect((await srv.playback.sourceOf(track))!.readAsBytesSync(), bytes);
+      expect(srv.received, isEmpty);
+      expect((await reserve(token, cacheOnly: true)).json['skip'], true);
+    });
   });
 
   group('pairing', () {
@@ -529,6 +642,7 @@ void main() {
         beaconUdpPort: 0,
         beaconTargets: const [],
         headless: true,
+        downloadCredentialVault: _MemoryVault(),
       );
       // A server sends no notifications at all (PLAN_NOTIFICATIONS.md).
       final shown = <String>[];

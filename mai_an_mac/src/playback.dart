@@ -190,6 +190,7 @@ class MacPlayback {
         'ref': ref,
         'song': sid,
         if (song != null) ...{
+          'uid': song['uid'],
           'title': song['title'],
           'artist': song['artist'],
           'album': song['album'],
@@ -346,16 +347,7 @@ class MacPlayback {
             connected: true,
             fetch: (c, start, length) async {
               try {
-                final r = await phoneRange(
-                  sha: c.sha,
-                  loc: c.locationUid,
-                  path: c.path,
-                  start: start,
-                  length: length,
-                  confirmed: confirmed,
-                  keep: _keepInfo[streamKey(c)],
-                );
-                return (bytes: _bytes(r.bytes), total: r.total);
+                return await _phoneOrUpload(c, start, length, confirmed);
               } on NeedsConfirm catch (q) {
                 asked?.call(q.question);
                 rethrow;
@@ -366,6 +358,47 @@ class MacPlayback {
       }
     }
     return out;
+  }
+
+  // A pull may already be waiting for a sleeping phone when iOS delivers
+  // the same range. Unblock that reader without waiting for the RPC timeout.
+  final _readers = <void Function(String, CacheEntry)>{};
+
+  Future<({Uint8List bytes, int total})> _phoneOrUpload(
+    SongCopy c,
+    int start,
+    int length,
+    bool confirmed,
+  ) async {
+    final key = streamKey(c);
+    final pushed = Completer<({Uint8List bytes, int total})>();
+    void ready(String changed, CacheEntry entry) {
+      if (key != changed || pushed.isCompleted || start >= entry.total) return;
+      final end = (start + length).clamp(start, entry.total);
+      if ((entry.heldUntil(start) ?? 0) < end) return;
+      pushed.complete(
+        entry.read(start, end).then((b) => (bytes: b, total: entry.total)),
+      );
+    }
+
+    _readers.add(ready);
+    try {
+      final pull = phoneRange(
+        sha: c.sha,
+        loc: c.locationUid,
+        path: c.path,
+        start: start,
+        length: length,
+        confirmed: confirmed,
+        keep: _keepInfo[key],
+      );
+      return await Future.any([
+        pushed.future,
+        pull.then((r) => (bytes: _bytes(r.bytes), total: r.total)),
+      ]);
+    } finally {
+      _readers.remove(ready);
+    }
   }
 
   static Uint8List _bytes(List<int> b) =>
@@ -549,6 +582,68 @@ class MacPlayback {
     return _wholeHere(copiesOf(_cat, sid, here: _me)) != null;
   }
 
+  // The phone may fill only its own known copy. Keep the player's existing
+  // cache key, quota, range locks and hash verification.
+  SongCopy? backgroundCopy(String path, String uid, int size) {
+    final sid = songOf(path);
+    if (sid == null || uid.isEmpty) return null;
+    final all = copiesOf(_cat, sid, here: _me);
+    if (all.any((c) => c.here && present(c)) || _wholeHere(all) != null)
+      return null;
+    return all
+        .where(
+          (c) =>
+              !c.here &&
+              c.device == uid &&
+              c.locationKind == 'phone' &&
+              c.path == path &&
+              (c.sha == null ||
+                  c.sha!.isEmpty ||
+                  RegExp(r'^[a-f0-9]{64}$').hasMatch(c.sha!)) &&
+              (c.size == null || c.size == size),
+        )
+        .firstOrNull;
+  }
+
+  Future<bool> acceptBackgroundCopy(
+    SongCopy copy,
+    int size,
+    Stream<List<int>> body,
+    bool Function() allowed,
+  ) async {
+    final key = streamKey(copy);
+    final entry = await streamCache.open(
+      key,
+      total: size,
+      sha: copy.sha,
+      ext: _ext(copy.path),
+    );
+    var offset = 0;
+    await for (final bytes in body) {
+      if (!allowed()) return false;
+      await entry.write(offset, bytes);
+      _uploadBytes += bytes.length;
+      _lastUpload = DateTime.now().toUtc();
+      offset += bytes.length;
+      if (offset < size) {
+        for (final reader in _readers) {
+          reader(key, entry);
+        }
+      }
+    }
+    if (!allowed() || offset != size || !await entry.finish()) return false;
+    _uploadCompletions++;
+    for (final reader in _readers) {
+      reader(key, entry);
+    }
+    if (!_keeping && _keepRefs.contains(copy.path)) {
+      keepAhead(_keepRefs, confirmed: _keepConfirmed);
+    }
+    onStreamChange?.call();
+    unawaited(streamCache.trim(streamLimit).catchError((_) => 0));
+    return true;
+  }
+
   /// Whether copy [c], held elsewhere, is whole in the stream cache.
   bool _isWhole(SongCopy c) {
     if (c.here) return false;
@@ -599,7 +694,20 @@ class MacPlayback {
   /// What [keepAhead] does now, for the page and the phone: `{state:
   /// idle|copying|ready|waiting|needs_confirm, songs, done, bytes, total,
   /// title?, why?}`. `songs` counts those only another device holds.
-  Map<String, Object?> keepStatus = const {'state': 'idle'};
+  Map<String, Object?> _keepStatus = const {'state': 'idle'};
+  // Per process. Count authenticated upload traffic independently from
+  // playback (which can advance on old bytes) and foreground range pulls.
+  int _uploadBytes = 0, _uploadCompletions = 0;
+  DateTime? _lastUpload;
+  Map<String, Object?> get keepStatus => {
+    ..._keepStatus,
+    if (_lastUpload != null)
+      'background': {
+        'bytesReceived': _uploadBytes,
+        'completed': _uploadCompletions,
+        'lastReceivedUtc': _lastUpload!.toIso8601String(),
+      },
+  };
 
   /// Fetches [refs] (the page's queue from the song playing on) whole when
   /// only the phone holds them, in order, while it answers. The same list
@@ -631,7 +739,7 @@ class MacPlayback {
   void keepNone() => keepAhead(const []);
 
   void _keepSay(Map<String, Object?> s) {
-    keepStatus = s;
+    _keepStatus = s;
     onStreamChange?.call();
   }
 
@@ -710,6 +818,11 @@ class MacPlayback {
         if (run != _keepRun) return;
         final (c, all, title) = need[i];
         final key = streamKey(c);
+        if (_isWhole(c)) {
+          done++;
+          bytes += c.size ?? 0;
+          continue;
+        }
         if (!(phoneLive?.call() ?? false)) {
           _keepSay(
             status('waiting', title, '${c.deviceName} isn\'t reachable'),
