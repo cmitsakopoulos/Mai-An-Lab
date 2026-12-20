@@ -1,5 +1,6 @@
 import 'package:mai_an_core/search_palette.dart';
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 
@@ -147,6 +148,7 @@ abstract final class Tokens {
     CategoryStyle categoryStyle = CategoryStyle.harmonised,
   }) {
     final light = brightness == Brightness.light;
+    final searchOnly = light && defaultTargetPlatform != TargetPlatform.iOS;
     final tones = light ? SurfaceTones.light : SurfaceTones.dark;
     accentColor = light ? lightAccent(accentColor) : legibleAccent(accentColor);
     final palette = CategoryPalette.resolve(
@@ -167,8 +169,28 @@ abstract final class Tokens {
           outline: light ? tones.glassEdge : tones.border,
           // Material errors follow the same palette as the app's status labels.
           error: palette.danger,
-          onError: onAccent(palette.danger),
+          onError: searchOnly ? null : onAccent(palette.danger),
         );
+    final input = InputDecorationTheme(
+      filled: true,
+      fillColor: tones.surface2,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(radiusPill),
+        borderSide: BorderSide.none,
+      ),
+      hintStyle: TextStyle(color: tones.dim),
+    );
+    // Pixel's light Search tab uses the stock Material sheet and control
+    // themes. Only iOS applies the full app theme in light mode.
+    if (searchOnly) {
+      return ThemeData(
+        colorScheme: scheme,
+        extensions: [palette],
+        scaffoldBackgroundColor: tones.bg,
+        dividerColor: tones.edge,
+        inputDecorationTheme: input,
+      );
+    }
     return ThemeData(
       colorScheme: scheme,
       extensions: [palette],
@@ -229,15 +251,7 @@ abstract final class Tokens {
         thumbColor: tones.text,
         overlayShape: SliderComponentShape.noOverlay,
       ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: tones.surface2,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(radiusPill),
-          borderSide: BorderSide.none,
-        ),
-        hintStyle: TextStyle(color: tones.dim),
-      ),
+      inputDecorationTheme: input,
     );
   }
 }

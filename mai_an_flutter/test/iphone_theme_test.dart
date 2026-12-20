@@ -86,6 +86,13 @@ void main() {
         tester.element(find.byType(SearchScreen)).tones,
         SurfaceTones.light,
       );
+      final search = Theme.of(tester.element(find.byType(SearchScreen)));
+      // Pixel's local light theme uses Material defaults for these controls.
+      final defaults = ThemeData(colorScheme: search.colorScheme);
+      expect(search.bottomSheetTheme, defaults.bottomSheetTheme);
+      expect(search.dialogTheme, defaults.dialogTheme);
+      expect(search.sliderTheme, defaults.sliderTheme);
+      expect(search.switchTheme, defaults.switchTheme);
       openSettings(
         tester.element(find.byType(AppShell)),
         deps,
