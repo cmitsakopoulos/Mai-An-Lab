@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'notice_log.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/app_shell.dart';
@@ -20,6 +21,7 @@ import 'package:mai_an_lab/search/landing_controller.dart';
 import 'package:mai_an_lab/settings/assistant_settings.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/settings/settings_page.dart';
+import 'package:mai_an_lab/together/together_screen.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 import 'package:toml/toml.dart';
 
@@ -194,6 +196,77 @@ void main() {
   });
 
   group('AssistantScreen and AppShell Jarvis tab', () {
+    testWidgets(
+      'Jarvis omits Settings only on iOS while the Hub keeps it',
+      (tester) async {
+        tester.view.physicalSize = const Size(390 * 3, 844 * 3);
+        tester.view.devicePixelRatio = 3;
+        addTearDown(tester.view.reset);
+        final assistant = AssistantController(
+          memory: ChatMemory(dir.path),
+          initDelay: Duration.zero,
+        );
+        addTearDown(assistant.dispose);
+        var settingsOpened = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: Tokens.theme(),
+            home: Scaffold(
+              body: TogetherScreen(
+                assistant: assistant,
+                onOpenSettings: ([_]) => settingsOpened++,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Messages'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Jarvis'));
+        await tester.pumpAndSettle();
+
+        final settings = find.byTooltip('Settings');
+        final ios = defaultTargetPlatform == TargetPlatform.iOS;
+        void checkChat() {
+          expect(find.byType(AssistantScreen), findsOneWidget);
+          expect(settings, ios ? findsNothing : findsOneWidget);
+          expect(
+            find.byIcon(Icons.settings_outlined),
+            ios ? findsNothing : findsOneWidget,
+          );
+        }
+
+        expect(find.text('What can you do?'), findsOneWidget);
+        checkChat();
+        final wasEnabled = assistant.ttsEnabled;
+        await tester.tap(find.byTooltip('Toggle voice replies'));
+        await tester.pumpAndSettle();
+        expect(assistant.ttsEnabled, !wasEnabled);
+        await tester.tap(find.text('What can you do?'));
+        await tester.pumpAndSettle();
+        expect(assistant.messages, isNotEmpty);
+        checkChat();
+        if (!ios) await tester.tap(settings);
+        await tester.tap(find.byTooltip('Clear conversation history'));
+        await tester.pumpAndSettle();
+        expect(find.text('What can you do?'), findsOneWidget);
+        checkChat();
+        expect(settingsOpened, ios ? 0 : 1);
+
+        await tester.tap(find.byTooltip('Back'));
+        await tester.pumpAndSettle();
+        expect(find.text('Messages'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await tester.tap(settings);
+        expect(settingsOpened, ios ? 1 : 2);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+      }),
+    );
+
     testWidgets(
       'empty state prompt chip, disambiguation options, and clear chat',
       (tester) async {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -183,7 +184,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
               color: msgs.isNotEmpty ? null : Tokens.textTertiary,
               onPressed: c.clearChat,
             ),
-            if (widget.onOpenSettings case final open?)
+            if (widget.onOpenSettings case final open?
+                when defaultTargetPlatform != TargetPlatform.iOS)
               HeaderAction(
                 icon: Icons.settings_outlined,
                 tooltip: 'Settings',
