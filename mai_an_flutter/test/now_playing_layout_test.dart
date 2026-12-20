@@ -132,6 +132,7 @@ void main() {
     (const Size(320, 568), 3.1),
     (const Size(390, 844), 3.1),
     (const Size(844, 390), 1.0),
+    (const Size(568, 320), 3.1),
   ]) {
     testWidgets('Player, seek and queue at $size $scale×', (tester) async {
       final p = await openPlayer(tester, size, scale, Brightness.dark);
@@ -268,6 +269,17 @@ void main() {
     final y = tester.getCenter(find.byIcon(Icons.lyrics_rounded)).dy;
     p.position.value = const Duration(seconds: 16);
     await tester.pumpAndSettle();
+    expect(tester.getCenter(find.byIcon(Icons.lyrics_rounded)).dy, y);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpAndSettle();
+    final inner = Scrollable.of(tester.element(find.text('Line 16'))).position;
+    final before = inner.pixels;
+    p.position.value = const Duration(seconds: 17);
+    await tester.pump();
+    expect(inner.pixels, greaterThan(before));
+    expect(inner.isScrollingNotifier.value, isFalse);
     expect(tester.getCenter(find.byIcon(Icons.lyrics_rounded)).dy, y);
     await tester.tap(find.byIcon(Icons.lyrics_rounded));
     await tester.pumpAndSettle();

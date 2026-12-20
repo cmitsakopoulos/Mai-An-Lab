@@ -121,7 +121,9 @@ class LyricsPanelState extends State<LyricsPanel> {
     Scrollable.of(ctx).position.ensureVisible(
       ctx.findRenderObject()!,
       alignment: 0.36,
-      duration: jump ? Duration.zero : const Duration(milliseconds: 380),
+      duration: jump || MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 380),
       curve: Curves.easeOutCubic,
     );
   }
@@ -430,7 +432,9 @@ class LyricsPanelState extends State<LyricsPanel> {
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
         child: AnimatedDefaultTextStyle(
-          duration: const Duration(milliseconds: 220),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 220),
           style: TextStyle(
             fontSize: 22,
             height: 1.25,
