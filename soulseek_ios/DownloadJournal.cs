@@ -97,7 +97,9 @@ sealed class DownloadJournal(string directory, string music, string downloads)
             var row = JsonNode.Parse(Disk.ReadAllText(path))!.AsObject();
             var entry = EntryFor(row);
             if (entry.Metadata != path) throw new IOException("Invalid download receipt.");
-            rows.Add((JsonNode)entry.View());
+            var view = entry.View();
+            view["key"] = Path.GetFileNameWithoutExtension(path);
+            rows.Add((JsonNode)view);
         }
         return rows;
     }

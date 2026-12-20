@@ -118,7 +118,7 @@ sealed class DirectSession
                         case "communityInfo":
                             return new JsonObject { ["version"] = 1 };
                         case "savedDownloads":
-                            lock (gate) return new JsonObject { ["rows"] = journal.List() };
+                            lock (gate) return new JsonObject { ["rows"] = queue!.SavedDownloads() };
                         case "downloadImported":
                             lock (gate) ReadEntry(p).MarkImported(p.GetProperty("path").GetString()!,
                                 p.TryGetProperty("published", out var resultPath) ? resultPath.GetString() : null);
@@ -141,8 +141,12 @@ sealed class DirectSession
                             }
                             return QueueView();
                         case "queueClearFinished":
-                            lock (gate) { queue?.ClearTerminal(); EmitQueue(); }
-                            return QueueView();
+                            lock (gate)
+                            {
+                                queue!.ClearTerminal(p.GetProperty("targets"));
+                                EmitQueue();
+                                return QueueView();
+                            }
                         case "routeStatus":
                             lock (gate) return new JsonObject { ["policy"] = policy,
                                 ["verified"] = guard != null && guard.LostWhy == null,
@@ -709,11 +713,11 @@ sealed class DirectSession
     {
         var q = queue!;
         var orphans = new List<DownloadJournal.Entry>();
-        foreach (var row in journal.List().Select(n => n!.AsObject()))
+        foreach (var row in q.SavedDownloads().Select(n => n!.AsObject()))
         {
             if (row["localPath"] != null || row["failure"] != null) continue;
             var identity = row.DeepClone().AsObject();
-            foreach (var field in new[] { "bytes", "localPath", "destination", "imported", "failure" }) identity.Remove(field);
+            foreach (var field in new[] { "key", "bytes", "localPath", "destination", "imported", "failure" }) identity.Remove(field);
             var entry = journal.Reopen(identity);
             if (q.Find(Path.GetFileNameWithoutExtension(entry.Metadata)) == null) orphans.Add(entry);
         }

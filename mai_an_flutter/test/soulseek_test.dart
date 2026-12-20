@@ -151,6 +151,15 @@ class ManualEngine implements SoulseekEngine {
         }
         _activate();
         return {...snapshot(), 'added': added};
+      case 'queueClearFinished':
+        final targets = args['targets'] as Map? ?? const {};
+        queue.removeWhere(
+          (row) =>
+              targets.containsKey(row['key']) &&
+              targets[row['key']] == row['batch'] &&
+              !['pending', 'active'].contains(row['queueState']),
+        );
+        return snapshot();
       case 'queueStatus' || 'inspectQueue':
         return snapshot();
       case 'queueResume':
@@ -188,7 +197,9 @@ class ManualEngine implements SoulseekEngine {
   Map<String, Object?>? pause;
   bool executionGranted = true;
 
+  int nextSnapshot = 0;
   Map<String, Object?> snapshot() => {
+    'snapshotId': ++nextSnapshot,
     'state': queueState,
     'pause': pause,
     'items': [for (final i in queue) Map.of(i)],
@@ -905,6 +916,113 @@ void main() {
       expect(direct.connects, 1);
       expect(relaunched.directQueue!.running, isTrue);
     });
+
+    SoulseekSession savedPhone() {
+      final device = SoulseekSession(
+        platform: platform,
+        config: () => cfg,
+        engineFor: (_) => null,
+        initialIPhoneMode: IPhoneSoulseekMode.direct,
+        iphoneAccount: const _SavedAccount(),
+        iphoneDirectEngine: () => direct,
+        reconnectFloor: Duration.zero,
+      );
+      addTearDown(device.dispose);
+      return device;
+    }
+
+    Map<String, Object?> savedTrack(int n) => {
+      'username': 'peer',
+      'filename': file('song-$n.flac').filename,
+      'size': 1000,
+      'key': 'track-$n',
+      'batch': 1,
+      'queueState': 'completed',
+      'imported': true,
+      'bytes': 1000,
+    };
+
+    testWidgets(
+      'Clear finished stays cleared on offline sheet reopen and cold start',
+      (tester) async {
+        direct.queueState = 'finished';
+        direct.queue.addAll(List.generate(22, savedTrack));
+        final device = savedPhone();
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => showSoulseekSheet(context, device),
+                  child: const Text('Open session'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open session'));
+        await tester.pumpAndSettle();
+        final clear = find.text('Clear finished');
+        await tester.scrollUntilVisible(
+          clear,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('Downloads (22)'), findsOneWidget);
+        await tester.tap(clear);
+        await tester.pumpAndSettle();
+        expect(find.text('Downloads (0)'), findsOneWidget);
+        Navigator.pop(tester.element(find.text('Downloads (0)')));
+        await tester.pumpAndSettle();
+        await device.loadSavedDirectQueue();
+        await tester.tap(find.text('Open session'));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.textContaining('Downloads ('),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('Downloads (0)'), findsOneWidget);
+        expect(clear, findsNothing);
+        final restarted = savedPhone();
+        await tester.pump();
+        expect(restarted.transfers, isEmpty);
+        expect(direct.connects, 0);
+      },
+    );
+
+    test(
+      'clear keeps partials and new completions across delayed queue events',
+      () async {
+        direct.queueState = 'paused';
+        direct.queue.addAll([
+          savedTrack(1),
+          savedTrack(2)..addAll({'queueState': 'pending', 'bytes': 400}),
+        ]);
+        final device = savedPhone();
+        await pump();
+        await device.goOnline(explicitStart: true);
+        final stale = direct.snapshot();
+        device.clearFinished();
+        await pump();
+        expect(device.directQueue!.items.single.bytes, 400);
+        expect(device.directQueue!.remaining, 1);
+        final afterClear = direct.snapshot();
+        direct.queue.last['queueState'] = 'completed';
+        direct.queue.add(savedTrack(1)..['batch'] = 2);
+        direct.queueState = 'finished';
+        direct._emit();
+        direct.eventsCtl.add(EngineEvent('queue', stale));
+        direct.eventsCtl.add(EngineEvent('queue', afterClear));
+        await pump();
+        expect(device.transfers, hasLength(2));
+        expect(device.directQueue!.remaining, 0);
+        expect(
+          device.transfers.every((t) => t.state == TransferState.completed),
+          isTrue,
+        );
+      },
+    );
 
     testWidgets('the selector explains IP exposure before an explicit start', (
       tester,

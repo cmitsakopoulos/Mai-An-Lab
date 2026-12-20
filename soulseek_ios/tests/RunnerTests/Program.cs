@@ -13,6 +13,79 @@ void Check(bool ok, string what)
     if (!ok) failures++;
 }
 
+// A completion that reached disk after the sheet was painted was never
+// selected by Clear finished. The partial must survive with its exact offset.
+var temp = Directory.CreateTempSubdirectory();
+try
+{
+    var root = Path.Combine(temp.FullName, "queue");
+    var music = Path.Combine(temp.FullName, "Music");
+    var files = Path.Combine(temp.FullName, "Downloads");
+    var journal = new DownloadJournal(Path.Combine(root, DownloadJournal.Key("host", "user")), music, files);
+    var album = AlbumQueue.Load(journal, journal.Root);
+    DownloadJournal.Entry Track(string name) => journal.Open("peer", $@"Music\Album\{name}.flac", false, 4, true);
+    var first = Track("first");
+    var late = Track("late");
+    var partial = Track("partial");
+    album.Append([first, late, partial], "disconnect");
+    foreach (var entry in new[] { first, late })
+    {
+        File.WriteAllBytes(entry.Partial, [1, 2, 3, 4]);
+        entry.MarkImported(entry.Publish());
+        album.Set(album.Next()!, AlbumQueue.States.Completed);
+    }
+    File.WriteAllBytes(partial.Partial, [1, 2]);
+    album.Pause("user", "Paused");
+    var key = Path.GetFileNameWithoutExtension(first.Metadata);
+    var targets = new JsonObject { [key] = 1, [Path.GetFileNameWithoutExtension(partial.Metadata)] = 1 };
+    var session = new DirectSession(1);
+    session.OpenForTest(journal, "disconnect");
+    JsonNode Setup(string method, string args = "{}") => session.Command("setup",
+        JsonDocument.Parse(new JsonObject { ["method"] = method, ["args"] = args }.ToJsonString()).RootElement)!;
+    Setup("queueClearFinished", new JsonObject { ["targets"] = targets }.ToJsonString());
+    var peek = Exports.InspectForHost(root, "host", "user", music, files);
+    Check(peek["items"]!.AsArray().Count == 2 && (long)peek["bytesDone"]! == 6 &&
+        (long)peek["bytesTotal"]! == 8 && partial.Bytes == 2, "Clear selects only displayed terminal rows and preserves partials");
+    session.OpenForTest(journal, "disconnect");
+    var saved = Setup("savedDownloads")["rows"]!.AsArray();
+    Check(saved.Count == 2 && saved.All(r => (string?)r!["filename"] != @"Music\Album\first.flac") &&
+        journal.List().Count == 3 && File.ReadAllBytes((string)first.View()["localPath"]!).SequenceEqual(new byte[] { 1, 2, 3, 4 }),
+        "Cleared receipt stays out of login restore, preserving private receipts and music");
+    var again = AlbumQueue.Load(journal, journal.Root);
+    Check(again.Append([Track("first")], "disconnect") == 1, "The same file can be confirmed in a later batch");
+    again.Set(again.Find(key)!, AlbumQueue.States.Completed);
+    again.Pause("user", "Paused");
+    var legacy = Track("legacy");
+    legacy.Prepare();
+    legacy.Fail("Refused");
+    var offline = new JsonObject { [key] = 1, [Path.GetFileNameWithoutExtension(late.Metadata)] = 1,
+        [Path.GetFileNameWithoutExtension(legacy.Metadata)] = null };
+    var cleared = Exports.InspectForHost(root, "host", "user", music, files,
+        JsonDocument.Parse(offline.ToJsonString()).RootElement);
+    var restart = Exports.InspectForHost(root, "host", "user", music, files);
+    var restored = AlbumQueue.Load(journal, journal.Root);
+    Check((long)peek["snapshotId"]! < (long)cleared["snapshotId"]! &&
+        (long)cleared["snapshotId"]! < (long)restart["snapshotId"]! &&
+        restart["items"]!.AsArray().Count == 2 && (int)restored.Find(key)!["batch"]! == 2 &&
+        restored.Find(Path.GetFileNameWithoutExtension(late.Metadata)) == null && partial.Bytes == 2 &&
+        restored.SavedDownloads().Count == 2 && journal.List().Count == 4,
+        "Offline clear survives restart and leaves the newer batch and paused partial visible");
+    Check((string?)Exports.InspectForHost(root, "host", "other", music, files)["state"] == "none",
+        "Offline clear stays within the saved account");
+
+    var pending = Track("pending");
+    restored.Append([pending], "disconnect");
+    restored.Set(restored.Next()!, AlbumQueue.States.Active);
+    var mixed = new JsonObject { [key] = 2, [Path.GetFileNameWithoutExtension(partial.Metadata)] = 1,
+        [Path.GetFileNameWithoutExtension(pending.Metadata)] = 3 };
+    restored.ClearTerminal(JsonDocument.Parse(mixed.ToJsonString()).RootElement);
+    Check(restored.State == "running" && restored.Active is { } active && restored.Next() is { } next &&
+        restored.EntryOf(active).Metadata == partial.Metadata && partial.Bytes == 2 &&
+        restored.EntryOf(next).Metadata == pending.Metadata && restored.Find(key) == null,
+        "Clear during transfer leaves the active file, offset, and next queued file intact");
+}
+finally { temp.Delete(true); }
+
 const int Rounds = 25;
 foreach (var releaseBeforeResume in new[] { false, true })
 {

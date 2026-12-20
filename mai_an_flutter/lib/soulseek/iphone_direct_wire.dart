@@ -73,10 +73,20 @@ class IPhoneDirectWire implements EngineWire {
             true;
       case 'soulseekEngineVerifyRoute':
         return _runNative(0, {'command': 'verifyRoute'});
+      case 'soulseekEngineQueueClearFinished' when args?['username'] == null:
+        return _runNative(_handle, {
+          'command': 'setup',
+          'method': 'queueClearFinished',
+          'args': jsonEncode(args),
+        });
+      case 'soulseekEngineQueueClearFinished':
       case 'soulseekEngineInspectQueue':
         return _runNative(0, {
-          'command': 'inspectQueue',
+          'command': method == 'soulseekEngineInspectQueue'
+              ? 'inspectQueue'
+              : 'clearSavedQueue',
           'username': args!['username'],
+          if (args.containsKey('targets')) 'targets': args['targets'],
           if (fixture case final endpoint?) 'fixtureHost': endpoint.host,
           'music': await music(),
           ...await _roots(),

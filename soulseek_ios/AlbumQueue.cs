@@ -18,6 +18,7 @@
 // </copyright>
 
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Disk = System.IO.File;
 
@@ -129,6 +130,8 @@ sealed class AlbumQueue
                 }
                 else continue;
             }
+            // A new confirmation may reuse the same receipt.
+            data["dismissed"]?.AsObject().Remove(key);
             items.Add((JsonNode)new JsonObject
             {
                 ["key"] = key, ["file"] = entry.Identity, ["state"] = States.Pending, ["batch"] = batch,
@@ -191,18 +194,57 @@ sealed class AlbumQueue
         Save();
     }
 
-    /// <summary>Forget finished queues so the next confirmation starts a fresh album.</summary>
-    public void ClearTerminal()
+    // Poll and FFI can deliver snapshots out of order. No event from
+    // this process can survive a relaunch, so this counter stays in memory.
+    static long nextSnapshot;
+
+    // Removing rows and suppressing their receipts at login share queue.json's
+    // atomic commit. Never discard a file, a partial, or a publication receipt.
+    public void ClearTerminal(JsonElement targets)
     {
-        var items = data["items"]!.AsArray();
-        foreach (var item in Items.Where(i => States.Terminal((string)i["state"]!)).ToList()) items.Remove(item);
-        if (items.Count == 0) data["state"] = "finished";
-        Save();
+        var selected = targets.EnumerateObject().ToDictionary(p => p.Name,
+            p => p.Value.ValueKind == JsonValueKind.Null ? (int?)null : p.Value.GetInt32());
+        var before = data;
+        data = before.DeepClone().AsObject();
+        try
+        {
+            var items = data["items"]!.AsArray();
+            var dismissed = (data["dismissed"] ??= new JsonObject()).AsObject();
+            foreach (var item in Items.ToList())
+            {
+                var key = (string)item["key"]!;
+                if (!selected.Remove(key, out var batch) || batch != (int?)item["batch"] ||
+                    !States.Terminal((string)item["state"]!)) continue;
+                if (Disk.Exists(EntryOf(item).Metadata)) dismissed[key] = true;
+                items.Remove(item);
+            }
+            // Older receipts can predate the album queue.
+            foreach (var (key, batch) in selected)
+                if (batch == null) dismissed[key] = true;
+            if (items.Count == 0) data["state"] = "finished";
+            Save();
+        }
+        catch { data = before; throw; }
+    }
+
+    public JsonArray SavedDownloads()
+    {
+        var rows = journal.List();
+        foreach (var row in rows.ToList())
+        {
+            var key = (string)row!["key"]!;
+            if (data["dismissed"]?[key] == null) continue;
+            // A crash after publication must not lose the pending library import.
+            if (row["localPath"] != null && (bool?)row["imported"] != true) row["dismissed"] = true;
+            else rows.Remove(row);
+        }
+        return rows;
     }
 
     /// <summary>The view for Dart: each item with its receipt's bytes and outcome.</summary>
     public JsonObject Snapshot(Func<string, long>? liveBytes = null)
     {
+        var snapshotId = Interlocked.Increment(ref nextSnapshot);
         var rows = new JsonArray();
         long done = 0, total = 0;
         var position = 0;
@@ -232,6 +274,7 @@ sealed class AlbumQueue
         return new JsonObject
         {
             ["state"] = State, ["policy"] = Policy, ["pause"] = data["pause"]?.DeepClone(),
+            ["snapshotId"] = snapshotId,
             ["items"] = rows, ["bytesDone"] = done, ["bytesTotal"] = total,
         };
     }

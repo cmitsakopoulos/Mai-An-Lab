@@ -231,6 +231,8 @@ class NativeSoulseekEngine implements SoulseekEngine {
       reply = await wire.call('soulseekEngineQueueAdd', args);
     } else if (method == 'verifyRoute') {
       reply = await wire.call('soulseekEngineVerifyRoute', args);
+    } else if (method == 'queueClearFinished') {
+      reply = await wire.call('soulseekEngineQueueClearFinished', args);
     } else if (method == 'inspectQueue') {
       reply = await wire.call('soulseekEngineInspectQueue', args);
     } else if (method == 'queueExecution') {

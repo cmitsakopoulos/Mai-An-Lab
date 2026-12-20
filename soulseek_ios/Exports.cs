@@ -56,13 +56,14 @@ static class Exports
             using var doc = JsonDocument.Parse(Marshal.PtrToStringUTF8(raw)!);
             var arg = doc.RootElement;
             var method = arg.GetProperty("command").GetString();
-            if (method == "inspectQueue")
+            if (method is "inspectQueue" or "clearSavedQueue")
             {
-                // Cold launch: read the saved queue without a session or login.
+                // Offline access to the saved account without a session or login.
                 reply = InspectForHost(arg.GetProperty("queueRoot").GetString()!,
                     arg.TryGetProperty("fixtureHost", out var f) ? f.GetString()! : "server.slsknet.org",
                     arg.GetProperty("username").GetString()!, arg.GetProperty("music").GetString()!,
-                    arg.GetProperty("downloadsRoot").GetString()!).ToJsonString();
+                    arg.GetProperty("downloadsRoot").GetString()!,
+                    method == "clearSavedQueue" ? arg.GetProperty("targets") : null).ToJsonString();
             }
             else if (method == "verifyRoute")
             {
@@ -116,10 +117,17 @@ static class Exports
         if (Sessions.TryGetValue(handle, out var s)) s.Pause(job);
     }
 
-    internal static JsonObject InspectForHost(string queueRoot, string host, string user, string music, string downloads)
+    internal static JsonObject InspectForHost(string queueRoot, string host, string user, string music, string downloads,
+        JsonElement? clear = null)
     {
         var directory = Path.Combine(queueRoot, DownloadJournal.Key(host, user));
         var journal = new DownloadJournal(directory, Path.GetFullPath(music), downloads);
+        if (clear is JsonElement targets)
+        {
+            var queue = AlbumQueue.Load(journal, directory, persist: false);
+            queue.ClearTerminal(targets);
+            return queue.Snapshot();
+        }
         return System.IO.File.Exists(AlbumQueue.FileIn(directory))
             ? AlbumQueue.Load(journal, directory, persist: false).Snapshot()
             : new JsonObject { ["state"] = "none", ["items"] = new JsonArray() };

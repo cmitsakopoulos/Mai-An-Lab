@@ -282,6 +282,19 @@ class SoulseekSession extends Notifier {
   DirectLeavePolicy? _sessionPolicy;
   DirectLeavePolicy? get directSessionPolicy => _sessionPolicy;
 
+  Future<void>? _clearingDirect;
+  String? _queueOwner;
+  int _lastQueueSnapshot = 0;
+  int _inspection = 0;
+
+  void _selectQueueOwner(String username) {
+    if (_queueOwner == username) return;
+    _queueOwner = username;
+    _lastQueueSnapshot = 0;
+    _directQueue = null;
+    _transfers.clear();
+  }
+
   DirectAlbumQueue? _directQueue;
   DirectAlbumQueue? get directQueue => _directQueue;
 
@@ -350,6 +363,9 @@ class SoulseekSession extends Notifier {
         return;
       }
       _transfers.clear();
+      _directQueue = null;
+      _queueOwner = null;
+      _inspection++;
       _selectCommunity(null);
       _iphoneMode = mode;
       _note = null;
@@ -811,6 +827,8 @@ class SoulseekSession extends Notifier {
     _directLoginCancelled = false;
     _takingOver = takeOver;
     try {
+      // Offline clear writes queue.json. Finish it before login reads it.
+      if (_clearingDirect case final clear?) await clear;
       await beforeLogin?.call();
       _block(
         !_directLoginCancelled,
@@ -1060,6 +1078,8 @@ class SoulseekSession extends Notifier {
       await _checkStillBound(engine);
       final saved = await engine.call('savedDownloads');
       await _checkStillBound(engine);
+      _inspection++;
+      _selectQueueOwner(username);
       if (saved['rows'] case final List<Object?> rows) _restoreDirect(rows);
       _sessionPolicy = sessionPolicy;
       final queue = await engine.call('queueStatus');
@@ -1238,6 +1258,7 @@ class SoulseekSession extends Notifier {
       await s.cancel();
     }
     _transferSubs.clear();
+    if (_clearingDirect case final clear?) await clear;
     final engine = _engine;
     _engine = null;
     if (_iphoneMode != IPhoneSoulseekMode.companion) _lastDisconnect = _now();
@@ -1833,13 +1854,21 @@ class SoulseekSession extends Notifier {
     final make = iphoneDirectEngine;
     if (store == null || make == null || _disposed) return;
     if (_iphoneMode != IPhoneSoulseekMode.direct || isConnected) return;
+    final inspection = ++_inspection;
     try {
       final saved = await store.read();
       if (saved == null || isConnected || _disposed) return;
       final snapshot = await make().call('inspectQueue', {
         'username': saved.username,
       });
-      if (!isConnected && !_disposed) _applyQueue(snapshot, offline: true);
+      if (inspection != _inspection ||
+          _iphoneMode != IPhoneSoulseekMode.direct ||
+          isConnected ||
+          _disposed) {
+        return;
+      }
+      _selectQueueOwner(saved.username);
+      _applyQueue(snapshot, offline: true);
     } catch (e) {
       soulseekLog('Soulseek saved queue: $e');
     }
@@ -1863,6 +1892,11 @@ class SoulseekSession extends Notifier {
   }
 
   void _applyQueue(Map<String, Object?> json, {bool offline = false}) {
+    // FFI replies and polled events can arrive in either order.
+    if (json['snapshotId'] case final int id) {
+      if (id <= _lastQueueSnapshot) return;
+      _lastQueueSnapshot = id;
+    }
     final rows = json['items'];
     if (json['state'] == 'none' || rows is! List) {
       _directQueue = null;
@@ -1901,6 +1935,9 @@ class SoulseekSession extends Notifier {
       // Native snapshots describe peer work. Filing continues asynchronously
       // after the last peer byte, and may produce a different on-disk file.
       t.requestedTier ??= FormatProfile.tryParse(row['requestedTier']);
+      t
+        ..queueKey = row['key'] as String?
+        ..queueBatch = row['batch'] as int?;
       if (_filing.contains(t) || _unfiled[t] != null) {
         items.add(t);
         continue;
@@ -1912,7 +1949,6 @@ class SoulseekSession extends Notifier {
       final queueState = row['queueState'] as String?;
       final message = (row['queueMessage'] ?? row['failure']) as String?;
       t
-        ..queueKey = row['key'] as String?
         ..queueState = queueState
         ..bytes = (row['bytes'] as num?)?.toInt() ?? t.bytes
         ..queuePosition = null;
@@ -2000,6 +2036,7 @@ class SoulseekSession extends Notifier {
               ),
             )
             ..requestedTier = FormatProfile.tryParse(row['requestedTier'])
+            ..queueKey = row['key'] as String?
             ..bytes = row['bytes'] as int;
       if (row['localPath'] case final String path) {
         t.state = TransferState.completed;
@@ -2012,7 +2049,7 @@ class SoulseekSession extends Notifier {
         t.state = TransferState.paused;
         t.message = 'Paused at ${t.bytes} of ${t.file.size} bytes.';
       }
-      _transfers[t.id] = t;
+      if (row['dismissed'] != true) _transfers[t.id] = t;
     }
   }
 
@@ -2112,21 +2149,56 @@ class SoulseekSession extends Notifier {
 
   void clearFinished() {
     if (_iphoneMode == IPhoneSoulseekMode.direct) {
-      final engine = _engine;
-      if (engine != null) {
-        unawaited(
-          engine
-              .call('queueClearFinished')
-              .then(_applyQueue)
-              .catchError((Object e) => soulseekLog('Soulseek clear: $e')),
-        );
-      }
-      for (final t in _transfers.values.where((t) => t.state.isFinished)) {
-        _discardDirect(t);
-      }
+      final owner = _queueOwner;
+      if (owner == null || _clearingDirect != null) return;
+      final targets = <String, int?>{
+        for (final t in _transfers.values)
+          if (t.state.isFinished && t.queueKey != null)
+            t.queueKey!: t.queueBatch,
+      };
+      if (targets.isNotEmpty) unawaited(_clearDirect(owner, targets));
+      return;
     }
     _transfers.removeWhere((_, t) => t.state.isFinished);
     notifyListeners();
+  }
+
+  Future<void> _clearDirect(String owner, Map<String, int?> targets) async {
+    if (_connecting case final login?) await login.future;
+    if (_closing case final closing?) await closing;
+    if (_disposed || _queueOwner != owner || _clearingDirect != null) return;
+    final done = Completer<void>();
+    _clearingDirect = done.future;
+    try {
+      final engine = _engine;
+      final snapshot = await (engine ?? iphoneDirectEngine!()).call(
+        'queueClearFinished',
+        {'targets': targets, if (engine == null) 'username': owner},
+      );
+      if (_disposed || _queueOwner != owner) return;
+      _inspection++;
+      _transfers.removeWhere(
+        (_, t) =>
+            t.state.isFinished &&
+            targets.containsKey(t.queueKey) &&
+            targets[t.queueKey] == t.queueBatch,
+      );
+      // A newer event can beat this reply. Still notify about removals.
+      if (snapshot['snapshotId'] case final int id
+          when id <= _lastQueueSnapshot) {
+        notifyListeners();
+      } else {
+        _applyQueue(snapshot, offline: engine == null);
+      }
+    } catch (error) {
+      if (_disposed || _queueOwner != owner) return;
+      _note = 'Could not clear finished downloads. Try again.';
+      soulseekLog('Soulseek clear: $error');
+      notifyListeners();
+    } finally {
+      _clearingDirect = null;
+      done.complete();
+    }
   }
 
   void _start(SoulseekTransfer t) {
