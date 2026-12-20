@@ -11,6 +11,7 @@ import {fromPhone, friendWake, partyWake} from '/js/macplayer.js';
 import {hasOpenOverlay} from '/js/components.js';
 import {openOmni, closeOmni, omniOpen, mountOmni} from '/js/omni.js';
 import {renderHome, initHome} from '/js/pages/home.js';
+import {renderWelcome} from '/js/pages/welcome.js';
 import {renderSystem, renderReportsSeen, initDevices, updateState, CORE_SVCS, SYS_TAB} from '/js/pages/devices.js';
 import {initPhone} from '/js/pages/phone.js';
 import {renderLibrary, setFilter, libSearch, paintNowRow, libPlayFrom, initLibrary} from '/js/pages/library.js';
@@ -379,7 +380,8 @@ function render(s) {
   const p = document.body.dataset.page;
   // One part failing must not take the others (or the whole page) with it.
   for (const [name, fn] of [['sidebar', renderSide], ['player', renderMini], ['queue', renderQueue],
-    ['now playing', () => app.qdOpen && drawNP()], [p, PAGES[p] || renderHome], ['reports', renderReportsSeen]]) {
+    ['now playing', () => app.qdOpen && drawNP()], [p, PAGES[p] || renderHome], ['reports', renderReportsSeen],
+    ['first run', renderWelcome]]) {
     try { fn(s); } catch (e) { renderFailed(name, e); }
   }
   const m = getMenuOpen();

@@ -872,8 +872,8 @@ class SoulseekSession extends Notifier {
       _block(
         id.installed,
         SoulseekBlock.engineMissing,
-        "The Soulseek engine isn't installed. Install it from Settings → "
-        'Updates (or from your computer).',
+        "The Soulseek engine isn't installed. Install it from Search or "
+        'Settings → Account → Soulseek.',
       );
       _block(
         id.trusted,

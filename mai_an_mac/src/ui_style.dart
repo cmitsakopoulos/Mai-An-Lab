@@ -1699,4 +1699,32 @@ body.hub-chats[data-page="hub"] .tg-pane{min-height:0;max-height:none;height:100
 .tg-send svg{width:18px;height:18px}
 @media (prefers-reduced-motion:reduce){.tg-msg.new,.tg-jump{animation:none}.tg-send{transition:none}}
 .tg-empty{color:var(--mute);font-size:13px;padding:24px 4px;text-align:center}
+/* The first run (PLAN_ONBOARDING C2): one calm page over everything but
+   sheets and dialogs (the folder picker opens above it). */
+body.welcoming{overflow:hidden}
+.welcome{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;justify-content:center;overflow:auto;padding:32px 24px}
+.wl-frame{width:100%;max-width:560px;min-height:100%;display:flex;flex-direction:column}
+.wl-top{display:flex;align-items:center;min-height:36px}
+.wl-skip{margin-left:auto}
+.wl-dots{display:flex;gap:6px}
+.wl-dots span{width:7px;height:7px;border-radius:4px;background:var(--line2);transition:width .25s,background .25s}
+.wl-dots span.past{background:var(--mute)}
+.wl-dots span.on{width:22px;background:var(--ink)}
+.wl-body{flex:1;display:flex;flex-direction:column;justify-content:center;padding:40px 0;animation:wlIn .3s ease-out}
+.wl-body h2{font-size:30px;letter-spacing:-.02em;font-weight:700;margin:22px 0 10px;line-height:1.15}
+.wl-text{color:var(--mute);font-size:15.5px;line-height:1.5;margin:0 0 26px;max-width:480px}
+.wl-icon{width:56px;height:56px;border-radius:16px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent)}
+.wl-icon svg{width:28px;height:28px}
+.wl-ok{display:flex;align-items:center;gap:10px;margin:0 0 18px;font-size:14.5px}
+.wl-ok svg{width:20px;height:20px;color:var(--ok)}
+.wl-note{color:var(--mute);font-size:13px;margin-top:18px}
+.wl-links{display:flex;gap:18px;margin-top:8px;flex-wrap:wrap}
+.wl-links a{display:inline-flex;align-items:center;gap:6px;color:var(--ink);text-decoration:none;font-weight:600;font-size:13.5px}
+.wl-links a:hover{color:var(--accent)}
+.wl-links svg{width:16px;height:16px}
+.wl-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:12px}
+.wl-foot .btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.wl-foot button{font-size:13.5px;padding:9px 16px}
+@keyframes wlIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.wl-body{animation:none}.wl-dots span{transition:none}}
 ''';

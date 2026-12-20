@@ -13,6 +13,17 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Added
 
+- **A new first run** on the phone and the Mac. The phone: welcome, your
+  music folder (with why Android asks for access to all files), pairing a
+  Mac, Soulseek, notifications, then accent colour and start page. Every
+  step can be skipped, and "Skip set-up" ends it at once. The Mac: welcome,
+  your music, pairing your phone (moves on by itself once it pairs), and
+  notifications. Both link to the project page and GitHub. People who set
+  up an earlier version see it once, with their choices filled in.
+- **Soulseek in one tap.** The Mai An APK is all you download: the first
+  run, Search and Settings → Account → Soulseek install the Soulseek engine
+  for you, with progress and a clear message if it fails. If GitHub can't
+  be reached, the engine comes from your paired Mac.
 - **Together tab** (Android) in place of the Jarvis tab: chats with
   friends, newest first with unread counts, Jarvis pinned on top (when
   enabled), what friends are playing with Listen along, friend requests to
@@ -163,6 +174,9 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Changed
 
+- Android no longer opens the "all files access" settings page on every
+  start. It asks during the first run, and later explains why before
+  opening it.
 - **Library song rows** (phone): the format pill (`FLAC`, `MP3`…) moved
   from the left side to a compact borderless pill under the duration on
   the right (inline beside playlist action buttons), giving song titles

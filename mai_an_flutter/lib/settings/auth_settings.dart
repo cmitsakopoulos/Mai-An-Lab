@@ -9,6 +9,7 @@ import 'folder_browser.dart';
 import 'groups.dart' show kDefaultQualityOptions;
 import 'settings_kit.dart';
 import 'settings_page.dart';
+import '../soulseek/engine_setup.dart';
 import '../soulseek/soulseek_ui.dart';
 import '../soulseek/soulseek_session.dart';
 import '../soulseek/iphone_soulseek_transfer.dart';
@@ -404,6 +405,14 @@ class _AuthGroupState extends State<AuthGroup> {
                         'Soulseek sends your password unencrypted, so use one you use '
                         'nowhere else.',
               children: [
+                // Install from here too (PLAN_ONBOARDING O6).
+                if (d.sync?.updateChecker case final u? when u.engine != null)
+                  SettingsCustomTile(
+                    child: EngineSetupCard(
+                      setup: EngineSetup(u),
+                      explain: false,
+                    ),
+                  ),
                 if (!Platform.isIOS)
                   SettingsTile.toggle(
                     title: 'Use Soulseek',

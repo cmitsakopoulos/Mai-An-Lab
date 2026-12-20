@@ -43,7 +43,9 @@ import 'metadata/metadata_ai.dart';
 import 'metadata/metadata_service.dart';
 import 'metadata/workbench_controller.dart';
 import 'onboarding/onboarding.dart';
-import 'onboarding/onboarding_wizard.dart';
+import 'onboarding/first_run.dart';
+import 'settings/accent_picker.dart' show accentHex;
+import 'onboarding/first_run_permissions.dart';
 import 'player/audio_handler.dart';
 import 'player/autoplay.dart';
 import 'player/punch.dart';
@@ -931,6 +933,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // Builds of this app the Mac offers (Android only; a no-op elsewhere).
   final updater = AppUpdater(pref: syncHost.pref, savePref: syncHost.savePref);
   await updater.init();
+  UpdateChecker? updates;
   if (updater.enabled) {
     sync.updater = updater;
     updater.onAvailable = syncHost.showAppUpdatePrompt;
@@ -963,7 +966,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       enabled: () => settings.config.checkUpdates,
       metered: sync.meteredProbe,
     );
-    sync.updateChecker = checker;
+    sync.updateChecker = updates = checker;
     checker.start();
     soulseek.installEngine = () {
       syncHost.showAppUpdatePrompt(engine);
@@ -1000,10 +1003,12 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     landing.setSections(c.landing);
     haptics.config = c.haptics;
   });
-  // main.py `check_onboarding`: a fresh install (no `.onboarded`; a
-  // restored bundle writes one) opens the setup wizard over the shell.
+  // The first run (PLAN_ONBOARDING): a fresh install, or a user who
+  // hasn't seen 5.3's (pre-filled with their choices). A restored bundle
+  // writes the marker.
   final onboard = writable && await needsOnboarding(dataDir);
   final storage = onboard ? await storagePathsFor(dataDir) : null;
+  final firstFolder = onboard ? await resolveLibraryFolder(dataDir) : '';
   settingsDeps = SettingsDeps(
     iphoneSoulseekMusic: iphoneMusic,
     iphoneSoulseek: soulseek.isIPhone ? soulseek : null,
@@ -1020,12 +1025,23 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   runApp(
     MaiAnApp(
       onboarding: onboard
-          ? (context) => showOnboardingWizard(
+          ? (context) => showFirstRun(
               context,
-              dataDir: dataDir,
-              config: settings,
-              storage: storage!,
-              iphoneSoulseek: settingsDeps.iphoneSoulseek,
+              FirstRunDeps(
+                dataDir: dataDir,
+                config: settings,
+                storage: storage!,
+                folder: firstFolder,
+                accent: config.accent == null
+                    ? '#FFD60A'
+                    : accentHex(config.accent!),
+                startup: config.startupPage,
+                sync: Platform.isAndroid || Platform.isIOS ? sync : null,
+                updates: Platform.isAndroid ? updates : null,
+                iphoneSoulseek: settingsDeps.iphoneSoulseek,
+                askMusicAccess: Platform.isAndroid,
+                askNotifications: Platform.isAndroid || Platform.isIOS,
+              ),
             )
           : null,
       library: library,
@@ -1221,7 +1237,9 @@ Future<PlayerController> _startPlayer(
   LibraryController library,
   LedgerDrain? ledger,
 ) async {
-  if (Platform.isAndroid) {
+  // The first run asks with its reasons (PLAN_ONBOARDING O0); after it,
+  // only the dialogs, and all-files access is explained by the shell.
+  if (Platform.isAndroid && !await needsOnboarding(dataDir)) {
     await _requestPermissions();
   }
   if (Platform.isAndroid || Platform.isIOS) {
@@ -1250,20 +1268,12 @@ Future<PlayerController> _startPlayer(
   return player;
 }
 
-/// The Flet list minus RECORD_AUDIO, which waits for the voice features
-/// (phase 5) instead of being asked for up front.
+/// The runtime dialogs only. All-files access is a Settings page: the
+/// shell explains it before opening it ([MusicAccess.explainIfMissing]).
 Future<void> _requestPermissions() async {
   try {
-    await [
-      Permission.notification, // POST_NOTIFICATIONS: Android 13+
-      Permission.audio, // READ_MEDIA_AUDIO: Android 13+
-      Permission.storage, // READ/WRITE_EXTERNAL_STORAGE: ≤ Android 12
-    ].request();
-    // All-files access is a Settings page, not a dialog: only while missing,
-    // so it doesn't reopen on every cold start once granted.
-    if (!await Permission.manageExternalStorage.isGranted) {
-      await Permission.manageExternalStorage.request();
-    }
+    await Permission.notification.request(); // Android 13+
+    await MusicAccess.requestPrompts();
   } catch (e) {
     debugPrint('permission request failed: $e');
   }
@@ -1511,6 +1521,7 @@ class _MaiAnAppState extends State<MaiAnApp> with WidgetsBindingObserver {
             searchController: widget.searchController,
             searchHistory: widget.searchHistory,
             onboarding: widget.onboarding,
+            askMusicAccess: Platform.isAndroid,
           ),
         );
       },

@@ -89,11 +89,15 @@ later. See the [iOS build and test instructions](mai_an_flutter/README.md#ios).
    [latest release](https://github.com/cmitsakopoulos/Mai-An-Lab/releases/latest).
    Open it on the phone and allow your browser or file manager to install
    apps when asked.
-2. Open Mai An and follow the set-up. It asks for access to your music
-   files, which it needs to play from `Music/`, and for notifications.
-3. Soulseek is optional. To use it, install the engine from **Settings →
-   Updates → Install Soulseek engine** (or download
-   `Mai-An-Soulseek-Engine-<version>-android-arm64.apk` yourself).
+2. Open Mai An. A short set-up asks for your music folder and access to
+   it, offers to pair a Mac, and to turn on notifications. Every step can
+   be skipped.
+3. Soulseek is optional. The set-up offers to install it in one tap: Mai An
+   downloads the Soulseek engine for you and checks it. Skipped it? Install
+   it later from **Search** or **Settings → Account → Soulseek**.
+
+That one APK is all you download. If GitHub can't be reached, the engine
+comes from your paired Mac instead.
 
 You need Android 7.0 or later on a 64-bit ARM phone. The Soulseek engine
 needs Android 10 or later. Mai An isn't on Google Play, because Play doesn't
@@ -126,8 +130,9 @@ same line again also updates it.
   **System Settings → Privacy & Security → Open Anyway**.
 - All of the source is here to read.
 
-Then on the phone, open **Settings → Companion & Sync** and pair with the PIN
-shown on the Mac.
+The Companion opens on a short set-up too: add your music folder, then pair
+your phone with the PIN or QR code it shows. Later, pair from the phone's
+**Hub → Devices & Sync**.
 
 ### Moving to a new phone
 

@@ -1,0 +1,137 @@
+/// The Companion's first run (`/js/pages/welcome.js`, PLAN_ONBOARDING C2).
+///
+/// One calm full-page flow over the control page while the server says
+/// `first_run`: welcome, your music, your phone, notifications, done. Every
+/// step can be skipped; Skip set-up ends it. Done is saved by the
+/// Companion (`/api/firstrun/done`), not the browser. Home's own cards
+/// (Add your music, Pair your phone, Notifications are off) stay for later.
+const uiPageWelcomeJs = r'''
+import {app} from '/js/state.js';
+import {post, el, icon, btn, qrPair} from '/js/core.js';
+import {addLocation} from '/js/library_files.js';
+
+const PROJECT = 'https://cmitsakopoulos.github.io/projects/mai-an/';
+const REPO = 'https://github.com/cmitsakopoulos/Mai-An-Lab';
+
+const W = {step: 0, sig: '', root: null, paired: false, done: false};
+
+/// The steps for this Companion: notifications only when the Mac can say
+/// they're off.
+function steps(s) {
+  const n = s.notifications;
+  return ['welcome', 'music', 'phone', ...(n && n.off ? ['notifications'] : []), 'done'];
+}
+
+const phonePaired = s => !!(app.live || s.last_client);
+
+export function renderWelcome(s) {
+  if (!s.first_run || W.done) {
+    if (W.root) { W.root.remove(); W.root = null; document.body.classList.remove('welcoming'); }
+    return;
+  }
+  const list = steps(s);
+  W.step = Math.min(W.step, list.length - 1);
+  const at = list[W.step];
+  // The phone step moves on by itself once a phone pairs.
+  if (at === 'phone' && phonePaired(s) && !W.paired) {
+    W.paired = true;
+    setTimeout(() => { if (list[W.step] === 'phone') next(); }, 1200);
+  }
+  const c = s.catalogue || {};
+  const sig = [W.step, list.length, at === 'music' ? c.folders : '',
+    at === 'phone' ? [s.pin, (s.ips || []).join(','), phonePaired(s), JSON.stringify((s.remote || {}).pairing || null), (s.remote || {}).available] : '',
+  ].join('|');
+  if (sig === W.sig && W.root) return;
+  W.sig = sig;
+  if (!W.root) {
+    W.root = el('div', {class: 'welcome', id: 'welcome', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Set up Mai An Companion'});
+    document.body.append(W.root);
+    document.body.classList.add('welcoming');
+  }
+  const body = PAGES[at](s);
+  const last = W.step === list.length - 1;
+  W.root.replaceChildren(el('div', {class: 'wl-frame'},
+    el('div', {class: 'wl-top'},
+      el('div', {class: 'wl-dots', 'aria-label': 'Step ' + (W.step + 1) + ' of ' + list.length},
+        list.map((_, i) => el('span', {class: i === W.step ? 'on' : i < W.step ? 'past' : ''}))),
+      last ? null : btn('Skip set-up', finish, 'ghost wl-skip')),
+    el('div', {class: 'wl-body'}, body.content),
+    el('div', {class: 'wl-foot'},
+      W.step > 0 ? btn('Back', () => { W.step--; W.sig = ''; renderWelcome(app.S); }, 'ghost') : el('span'),
+      el('div', {class: 'btns'},
+        body.skip ? btn(body.skip, next, 'ghost') : null,
+        btn(body.main || (last ? 'Open Companion' : 'Continue'), body.onMain || (last ? finish : next), 'primary')))));
+  const focus = W.root.querySelector('.wl-foot .primary');
+  if (focus) focus.focus({preventScroll: true});
+}
+
+function next() {
+  W.step++;
+  W.sig = '';
+  renderWelcome(app.S);
+}
+
+async function finish() {
+  W.done = true;
+  renderWelcome(app.S);
+  await post('/api/firstrun/done');
+}
+
+const frame = (ic, title, text, ...kids) => [
+  el('div', {class: 'wl-icon'}, icon(ic)),
+  el('h2', {}, title),
+  el('p', {class: 'wl-text'}, text),
+  ...kids,
+];
+
+const done = text => el('div', {class: 'wl-ok'}, icon('check'), text);
+
+const links = () => el('div', {class: 'wl-links'},
+  el('a', {href: PROJECT, target: '_blank', rel: 'noopener noreferrer'}, icon('globe'), 'Project page'),
+  el('a', {href: REPO, target: '_blank', rel: 'noopener noreferrer'}, icon('external'), 'GitHub'));
+
+const PAGES = {
+  welcome: () => ({
+    main: 'Get started',
+    content: frame('wave', 'Welcome to Mai An Companion',
+      'It keeps your library on this Mac, plays it, and links it with your phone and your household. A few short steps set it up; each can be skipped and changed later.',
+      el('div', {class: 'wl-note'}, 'To learn what else Mai-An can do:'), links()),
+  }),
+  music: s => {
+    const n = (s.catalogue || {}).folders || 0;
+    return {
+      skip: n ? null : 'Skip',
+      content: frame('folder', 'Your music',
+        'Add the folders or drives that hold your music. Their songs join the library, play here, and stream to your other devices.',
+        n ? done(n === 1 ? 'One folder added.' : n + ' folders added.') : null,
+        el('div', {class: 'btns'}, btn(n ? 'Add another…' : 'Add a folder or drive…', () => addLocation(), n ? 'ghost' : '', 'folder'))),
+    };
+  },
+  phone: s => {
+    if (phonePaired(s)) {
+      return {content: frame('phone', 'Your phone', 'Your phone and this Mac now share one library.', done('Paired with ' + (s.last_client || 'your phone') + '.'))};
+    }
+    return {
+      skip: 'Skip',
+      content: frame('phone', 'Your phone',
+        'Pair the Mai-An app on your Android phone. On the phone: Hub → Devices & Sync → Find computer, then enter this PIN.',
+        el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
+        el('div', {class: 'small mute'}, 'Or by hand: ', el('span', {class: 'mono'}, (s.ips || []).length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network')),
+        qrPair(s),
+        el('div', {class: 'wl-note'}, 'This step moves on by itself once the phone pairs.')),
+    };
+  },
+  notifications: () => ({
+    skip: 'Not now',
+    main: 'Open System Settings',
+    onMain: () => { post('/api/notifications/open'); next(); },
+    content: frame('bell', 'Notifications',
+      'Mai An Companion tells you when transfers finish and when something needs you, only as macOS notifications. They are off for it now.'),
+  }),
+  done: () => ({
+    content: frame('check', 'You’re all set',
+      'Everything else, from Soulseek to friends and the household, is explained on the project page.',
+      links()),
+  }),
+};
+''';

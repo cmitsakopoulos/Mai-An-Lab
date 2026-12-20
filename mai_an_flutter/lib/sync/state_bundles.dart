@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../core/app_config.dart';
 import '../data/state_export.dart';
 import '../library/library_controller.dart';
+import '../onboarding/onboarding.dart' show kFirstRunMark;
 import '../settings/config_controller.dart';
 
 /// The boot snapshot's name, rewritten on every start.
@@ -201,7 +202,7 @@ class StateBundles {
     try {
       File(
         '$dataDir${Platform.pathSeparator}.onboarded',
-      ).writeAsStringSync('1');
+      ).writeAsStringSync(kFirstRunMark);
     } on FileSystemException catch (e) {
       debugPrint("Auto-import: couldn't write the onboarding marker: $e");
     }

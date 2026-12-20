@@ -1034,6 +1034,11 @@ class _SearchScreenState extends State<SearchScreen> {
         'Turn on notifications',
         () => unawaited(soulseek.platform.openNotificationSettings()),
       ),
+      // Skipped in the first run: installed from here (PLAN_ONBOARDING O6).
+      SoulseekBlock.engineMissing when soulseek?.installEngine != null => (
+        'Install Soulseek engine',
+        soulseek!.installEngine!,
+      ),
       SoulseekBlock.disabled ||
       SoulseekBlock.credentials ||
       SoulseekBlock.port when openAuth != null => ('Open Settings', openAuth),
@@ -1055,6 +1060,10 @@ class _SearchScreenState extends State<SearchScreen> {
           : Icons.cloud_off_rounded,
       message: block == SoulseekBlock.noVpn
           ? "This phone's VPN is off. Turn it on, then try again."
+          : block == SoulseekBlock.engineMissing &&
+                soulseek?.installEngine != null
+          ? 'Soulseek runs in a small separate app, the Soulseek engine. '
+                'Install it to search Soulseek.'
           : "Couldn't search ${ctrl.sourceLabel}: ${ctrl.remoteError}",
       actionLabel: label,
       onAction: run,

@@ -168,27 +168,44 @@ class UpdateChecker extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      await refreshCost();
-      final v = SemVer.tryParse(app.build?.versionName)?.toString();
-      var r = v == null ? null : await github.forVersion(v);
-      r ??= await github.latest();
-      final a = r?.engineApk;
-      if (r == null || a == null || a.sha256 == null) {
-        error = 'GitHub has no Soulseek engine for this version.';
-        e.failWith(error!);
-        return;
+      try {
+        await refreshCost();
+        final v = SemVer.tryParse(app.build?.versionName)?.toString();
+        var r = v == null ? null : await github.forVersion(v);
+        r ??= await github.latest();
+        final a = r?.engineApk;
+        if (r == null || a == null || a.sha256 == null) {
+          error = 'GitHub has no Soulseek engine for this version.';
+        } else {
+          await e.setGithubOffer(releaseOffer(r, a, soulseekEnginePackage));
+          await _installOffered(e);
+          if (e.build != null || e.state != AppUpdateState.failed) return;
+          error = e.error;
+        }
+      } catch (err) {
+        error = describe(err);
       }
-      await e.setGithubOffer(releaseOffer(r, a, soulseekEnginePackage));
-      if (e.state == AppUpdateState.available ||
-          e.state == AppUpdateState.failed) {
-        await e.update();
+      // GitHub didn't work: the paired Mac's copy, if it offers one
+      // (PLAN_ONBOARDING O4).
+      if (e.macOffer != null && !e.busy) {
+        await e.setGithubOffer(null);
+        await _installOffered(e);
+        if (e.build != null || e.state != AppUpdateState.failed) {
+          error = null;
+          return;
+        }
       }
-    } catch (err) {
-      error = describe(err);
-      if (!e.busy) e.failWith(error!);
+      if (!e.busy && e.build == null) e.failWith(error ?? e.error);
     } finally {
       installingEngine = false;
       notifyListeners();
+    }
+  }
+
+  static Future<void> _installOffered(AppUpdater e) async {
+    if (e.state == AppUpdateState.available ||
+        e.state == AppUpdateState.failed) {
+      await e.update();
     }
   }
 

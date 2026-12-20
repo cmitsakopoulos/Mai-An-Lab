@@ -27,6 +27,7 @@ import 'sync/friends_phone.dart' show FriendNotice, PhoneFriends;
 import 'sync/party_phone.dart' show PartyPlayerNow;
 import 'library/library_screen.dart';
 import 'library/selection.dart';
+import 'onboarding/first_run_permissions.dart';
 import 'onboarding/onboarding.dart';
 import 'player/player_controller.dart';
 import 'player/ui/mini_player.dart';
@@ -83,6 +84,7 @@ class AppShell extends StatefulWidget {
     this.searchTheme,
     this.searchHistory,
     this.onboarding,
+    this.askMusicAccess = false,
   });
 
   final LibraryController library;
@@ -113,6 +115,9 @@ class AppShell extends StatefulWidget {
   /// main.py `show_onboarding_guide`: the first-run wizard, opened over the
   /// shell after its first frame. Null when the install is set up.
   final OnboardingFlow? onboarding;
+
+  /// Android: explain and ask for all-files access when it's missing.
+  final bool askMusicAccess;
 
   @override
   State<AppShell> createState() => AppShellState();
@@ -229,23 +234,26 @@ class AppShellState extends State<AppShell> {
       _watchPlayer();
     }
     final friends = widget.settings?.sync?.friends;
-    if (widget.onboarding != null || friends != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) async {
-        if (widget.onboarding case final flow?) await _onboard(flow);
-        // A tapped maian://friend link (Android, iPhone): its preview, once the
-        // first run is over and the library is open.
-        if (friends != null && mounted) {
-          final inbox = _friendLinks = FriendLinkInbox(
-            onLink: (link) {
-              if (mounted) {
-                unawaited(showFriendInvitePreview(context, friends, link));
-              }
-            },
-          );
-          await inbox.start(friends.whenReady());
-        }
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (widget.onboarding case final flow?) await _onboard(flow);
+      // Android's all-files access, said why before its Settings page
+      // (PLAN_ONBOARDING O0): after the first run, or if it was turned off.
+      if (mounted && widget.askMusicAccess) {
+        await MusicAccess.explainIfMissing(context);
+      }
+      // A tapped maian://friend link (Android, iPhone): its preview, once the
+      // first run is over and the library is open.
+      if (friends != null && mounted) {
+        final inbox = _friendLinks = FriendLinkInbox(
+          onLink: (link) {
+            if (mounted) {
+              unawaited(showFriendInvitePreview(context, friends, link));
+            }
+          },
+        );
+        await inbox.start(friends.whenReady());
+      }
+    });
   }
 
   FriendLinkInbox? _friendLinks;

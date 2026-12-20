@@ -6,9 +6,9 @@ import '../player/queue_store.dart' show Prefs;
 import '../scan/storage_paths.dart';
 import '../settings/config_controller.dart';
 
-/// onboarding_modal.py's first-run state and its finish
-/// (`_finish_onboarding`), without the UI: the `.onboarded` marker, the
-/// config.toml update, the folder prefs and the tab to land on.
+/// The first run's state and its finish, without the UI: the `.onboarded`
+/// marker, the config.toml update, the folder prefs and the tab to land on.
+/// The flow itself is `first_run.dart` (docs/PLAN_ONBOARDING.md).
 
 /// `ACCENT_OPTIONS`.
 const kOnboardingAccents = [
@@ -19,7 +19,7 @@ const kOnboardingAccents = [
   ('#30D158', 'Mint'),
 ];
 
-/// `STARTUP_OPTIONS` (key, label).
+/// The start pages (config key, label). "Jarvis" is the Hub tab's key.
 const kOnboardingStartups = [
   ('Library', 'Library'),
   ('Search', 'Search'),
@@ -30,25 +30,29 @@ const kOnboardingStartups = [
 typedef OnboardingFlow =
     Future<(String, String)?> Function(BuildContext context);
 
-const kOnboardingWelcome =
-    'Welcome to Mai-An Lab! Enjoy studio-grade listening.';
+const kOnboardingWelcome = "You're all set.";
+
+/// What the marker holds once this first run is done. Installs from before
+/// 5.3.0 hold "1", so everyone sees the 5.3.0 first run once (D3).
+const kFirstRunMark = '5.3';
 
 String onboardedMarkerPath(String dataDir) =>
     '$dataDir${Platform.pathSeparator}.onboarded';
 
-/// main.py `check_onboarding`: a fresh install has no marker. (Flet also
-/// looks beside config.toml; here that is the same folder.) A state-bundle
-/// restore writes the marker, so a restored install skips the wizard.
+/// No marker (a fresh install), or one from before 5.3.0. A state-bundle
+/// restore writes the current mark, so a restored install skips it.
 Future<bool> needsOnboarding(String dataDir) async {
   try {
-    return !await File(onboardedMarkerPath(dataDir)).exists();
+    final f = File(onboardedMarkerPath(dataDir));
+    if (!await f.exists()) return true;
+    return (await f.readAsString()).trim() != kFirstRunMark;
   } catch (e) {
     debugPrint('Onboarding check failed: $e');
     return false;
   }
 }
 
-/// The wizard's choices.
+/// The first run's choices.
 class OnboardingChoices {
   const OnboardingChoices({
     this.accent = '#FFD60A',
@@ -69,28 +73,21 @@ String suggestedMusicDir(StoragePaths sp) {
   return Directory(candidate).existsSync() ? candidate : music;
 }
 
-/// `_finish_onboarding` step 3–4: what config.toml gets. [folder] is the
-/// already-checked one.
+/// What config.toml gets: only what the first run asks for. The views keep
+/// their values (the template's on a fresh install, the user's own on an
+/// update). [folder] is the already-checked one.
 Map<String, Map<String, Object?>> onboardingConfigUpdate(
   OnboardingChoices c,
   String folder,
 ) {
   return <String, Map<String, Object?>>{
-    'appearance': {
-      'accent_color': c.accent,
-      'show_jarvis': true,
-      'show_network': false,
-      'show_playlists': true,
-      'show_artists': true,
-      'show_albums': false,
-      'show_tracks': true,
-    },
+    'appearance': {'accent_color': c.accent},
     'general': {'startup_page': c.startup},
     'downloads': {'folder': folder},
   };
 }
 
-/// `_finish_onboarding`: the marker, then the choices saved. Returns the
+/// The marker, then the choices saved. Returns the
 /// folder actually saved (a sandboxed or relative path falls back to the
 /// public Music folder: it would strand every download).
 Future<String> finishOnboarding({
@@ -102,7 +99,7 @@ Future<String> finishOnboarding({
   try {
     final marker = File(onboardedMarkerPath(dataDir));
     await marker.parent.create(recursive: true);
-    await marker.writeAsString('1');
+    await marker.writeAsString(kFirstRunMark);
   } catch (e) {
     debugPrint("Onboarding: couldn't write the marker: $e");
   }

@@ -14,6 +14,7 @@ import 'package:mai_an_lab/core/zip_archive.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/data/state_export.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
+import 'package:mai_an_lab/onboarding/onboarding.dart' show kFirstRunMark;
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/settings/folder_browser.dart';
@@ -274,7 +275,7 @@ void main() {
       File(zip).renameSync('$b/$kAutoImportName');
       expect(await boot(), isTrue);
       expect(File('$b/$kAutoImportName').existsSync(), isFalse);
-      expect(File('$dataDir/.onboarded').readAsStringSync(), '1');
+      expect(File('$dataDir/.onboarded').readAsStringSync(), kFirstRunMark);
       expect(
         File(AppConfig.pathFor(dataDir)).readAsStringSync(),
         '# restored\n',
@@ -319,7 +320,7 @@ void main() {
       expect(await iphoneBoot(), isTrue);
       expect(File('$docs/$kAutoImportName').existsSync(), isFalse);
       expect(File('$docs/$kSnapshotName').existsSync(), isTrue);
-      expect(File('$dataDir/.onboarded').readAsStringSync(), '1');
+      expect(File('$dataDir/.onboarded').readAsStringSync(), kFirstRunMark);
       repo = await LibraryRepository.open(dbPath);
       expect((await repo.allTracks()).map((t) => t.title), ['New']);
       await repo.close();

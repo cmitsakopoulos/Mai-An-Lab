@@ -1847,6 +1847,21 @@ class CompanionServer {
     _changed();
   }
 
+  /// The Companion's first run (PLAN_ONBOARDING C1): shown until this
+  /// mark is saved, so installs from before 5.3.0 see it once too. Never
+  /// on a server: nobody sits at it.
+  static const firstRunMark = '5.3';
+  static const _firstRunKey = 'first_run_done';
+
+  bool get firstRunDue =>
+      role != DeviceRole.server && settings.get(_firstRunKey) != firstRunMark;
+
+  /// Finished or skipped: the control page opens on Home from now on.
+  void finishFirstRun() {
+    settings.set(_firstRunKey, firstRunMark);
+    _changed();
+  }
+
   /// Buttons waiting to be pressed: their callbacks, until they lapse.
   final _buttons = <String, (void Function(), DateTime)>{};
   int _buttonSeq = 0;
@@ -4898,6 +4913,7 @@ class CompanionServer {
       'songs': home.catalogueOpen ? _songCount() : null,
       'quality': settings.quality,
       'last_client': settings.lastClient,
+      'first_run': firstRunDue,
       'away': away.explain(),
       'clients': [
         for (final c in cl)

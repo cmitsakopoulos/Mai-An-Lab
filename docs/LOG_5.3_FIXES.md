@@ -8,6 +8,25 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Onboarding: first run + one-download Soulseek (O0–O9, C1–C3, 2026-12-20)
+
+Plan: `docs/PLAN_ONBOARDING.md` (D1–D5). Not yet tried on a device.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| O0 | Android no longer opens the all-files page on every cold start. Before the first run nothing is asked; after it, only the runtime dialogs. When all-files access is missing, a dialog says why before opening the setting. | `lib/main.dart` (`_startPlayer`, `_requestPermissions`), `lib/app_shell.dart`, new `lib/onboarding/first_run_permissions.dart` | Android | none (Android only) |
+| O1–O2 | New full-page first run replaces the old wizard dialog: Welcome (project page + GitHub links) → Your music → Your devices (Find my computer) → Soulseek (optional) → Notifications → Make it yours (accent, start page Library/Search/Hub). "Skip set-up" on every step, Back can't dismiss it, steps stack at large text. Marker `.onboarded` now holds `5.3`: users from before see it once, with their folder, accent and start page pre-filled. Finishing only writes accent, start page and folder. | new `lib/onboarding/first_run.dart`, `lib/onboarding/onboarding.dart`, `lib/sync/state_bundles.dart`; removed `lib/onboarding/onboarding_wizard.dart` | Android, iOS | **check:** the iPhone gets the same flow (no music-access step, Soulseek step = `IPhoneSoulseekChoices`, no Find my computer unless sync is set). Pairing step on iPhone uses `findMac` like Android. |
+| O3 | One "install the Soulseek engine" card (progress, Android's install permission, failure + Try again) shared by the first run, Settings and Search. | new `lib/soulseek/engine_setup.dart` | Android | n/a |
+| O4 | Engine install falls back to the paired Mac's copy when GitHub fails or has none. | `lib/sync/update_check.dart` (`installEngine`) | Android | n/a |
+| O5 | Installing the engine during the first run turns Soulseek on. | `lib/onboarding/first_run.dart` | Android | n/a |
+| O6 | Later: the card in Settings → Account → Soulseek; Search's "engine isn't installed" state offers Install Soulseek engine. The session's message now points there. | `lib/settings/auth_settings.dart`, `lib/search/search_screen.dart`, `mai_an_core/lib/soulseek/session.dart` | Android | none |
+| O7 | iPhone Soulseek slide: now shown inside the new frame as is. | `lib/onboarding/first_run.dart` | iOS | **Raul:** restyle `IPhoneSoulseekChoices` for the new page if it looks out of place; keep "Later" not starting anything (tested in `test/first_run_test.dart`). |
+| O8 | README: one APK is all you download; the engine installs from the app. Companion pairing section points at its first run. | `README.md` | docs | none |
+| O9 | Tests: `test/first_run_test.dart` (marker, saves, walk-through, Skip set-up, custom colour, 2× text, iPhone Soulseek choices) replaces `test/phase7c_test.dart`; `state_bundles_test` expects the new marker. | tests | all | none |
+| C1 | Companion first-run state on the server (`first_run` in state, `POST /api/firstrun/done`, saved in its settings as `5.3`); never on a server. | `mai_an_mac/src/server.dart`, `src/ui_server.dart` | macOS | n/a (Mac only) |
+| C2 | Companion first run in the control page: Welcome + links → Your music → Your phone (PIN + QR, moves on by itself once a phone pairs) → Notifications (only if off) → Done. Home's cards stay for later. | new `mai_an_mac/src/ui/page_welcome.dart`, `src/ui/app.dart`, `src/ui_script.dart`, `src/ui_style.dart` | macOS | n/a |
+| C3 | Tests for C1–C2. | `mai_an_mac/test/first_run_test.dart` | macOS | n/a |
+
 ## Round 11: Network graph fixes (G1–G2, 2026-12-20)
 
 | ID | Change | Files | Platforms | iOS |

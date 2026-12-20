@@ -628,6 +628,11 @@ class UiServer {
         if (!remote) await HostOs.current.openNotificationSettings();
         return _ok(req);
       }
+      // The first run's Finish or Skip set-up (PLAN_ONBOARDING C1).
+      if (path == '/api/firstrun/done') {
+        server.finishFirstRun();
+        return _ok(req);
+      }
       if (path == '/api/notifications/close') {
         server.closeNotificationsCard();
         return _ok(req);
