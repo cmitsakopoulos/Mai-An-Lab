@@ -179,6 +179,16 @@ function connectedSummary(s) {
   return {phones, computers, total: phones.length + computers.length};
 }
 
+function movingWords(s, phone) {
+  const o = s.offload, i = s.incoming;
+  if (i) return 'Receiving ' + i.name;
+  if (o && o.active) return 'Analysing ' + o.done + ' of ' + o.total + ' for ' + phone;
+  if (s.prep) return 'Preparing ' + s.prep.done + ' of ' + s.prep.total + ' for ' + phone;
+  const sending = (s.pending || []).filter(t => { const p = s.streaming && s.streaming[t.id]; return p && !p.done; }).length;
+  if (sending) return 'Sending ' + sending + (sending === 1 ? ' song' : ' songs') + ' to ' + phone;
+  return '';
+}
+
 function renderWho(s) {
   const live = app.live, h = H_();
   const {phones, computers, total} = connectedSummary(s);
@@ -211,7 +221,11 @@ function renderWho(s) {
     : waking ? 'Waking ' + wName + '…'
     : peerOnly ? peerOnly.name
     : (s.last_client ? s.last_client + ' not connected' : 'No phone connected');
+  // L7: what moves, in the header ("Receiving Song.flac", "Analysing 12
+  // of 48 for Pixel").
+  const busy = live ? movingWords(s, live.name) : '';
   const subText = fill ? fill
+    : busy ? busy
     : live
     ? (linked(s) ? 'Live · ' : '') + viaOf(live)
     : waking ? 'Asking the phone to connect…'

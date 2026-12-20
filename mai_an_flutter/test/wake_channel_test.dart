@@ -23,9 +23,18 @@ class _Platform implements WakePlatform {
   @override
   Future<Map<String, Object?>> state() async => {'woken': wokenAtStart};
   @override
-  Future<void> status(String line) async => said.add(line);
+  Future<void> status(Map<String, Object?> card) async =>
+      said.add('${card['title'] ?? ''} ${card['text'] ?? ''}'.trim());
+  final summaries = <String>[];
   @override
-  Future<void> done() async => finished++;
+  Future<void> done({String summary = ''}) async {
+    finished++;
+    summaries.add(summary);
+  }
+
+  void Function()? disconnect;
+  @override
+  set onDisconnect(void Function()? f) => disconnect = f;
   int kept = 0;
   @override
   Future<void> keep() async => kept++;
@@ -134,10 +143,10 @@ void main() {
       async.flushMicrotasks();
       expect(wake.woken, isTrue);
       expect(heard, 1);
-      wake.say('Looking for Studio Mac…');
-      wake.say('Looking for Studio Mac…');
+      wake.say({'title': 'Reaching Studio Mac…'});
+      wake.say({'title': 'Reaching Studio Mac…'});
       async.flushMicrotasks();
-      expect(platform.said, ['Looking for Studio Mac…']);
+      expect(platform.said, ['Reaching Studio Mac…']);
       wake.finish();
       wake.finish();
       async.flushMicrotasks();

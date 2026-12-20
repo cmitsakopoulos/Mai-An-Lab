@@ -31,6 +31,8 @@ object ProgressNotifications {
     const val CHANNEL_DSP = "channel_dsp"
     const val CHANNEL_METADATA = "channel_metadata"
     const val CHANNEL_FALLBACK = "library_tasks"
+    // App and engine updates downloading (PLAN_LIVE_NOTIFICATIONS.md, L5).
+    const val CHANNEL_UPDATES = "channel_updates"
     // One-shot cards that aren't progress: results that need a decision
     // (failed downloads, unanalysed tracks, a track that wouldn't play) are
     // quiet; the alerts channel is for things worth a sound (the Mac has
@@ -85,13 +87,16 @@ object ProgressNotifications {
             nm.createNotificationChannel(ch)
         }
 
-        create(CHANNEL_DOWNLOADS, "Downloads", "Track and album downloads from streaming services and companion devices")
-        create(CHANNEL_SYNC, "Device Sync", "Wi-Fi sync, DSP offloading, and backup transfers with Mac")
-        create(CHANNEL_DSP, "Audio Analysis", "DSP acoustic feature extraction and similarity graph building")
-        create(CHANNEL_METADATA, "Metadata Sync", "Artist details and album metadata enrichment")
-        create(CHANNEL_FALLBACK, "Library Tasks", "Background library maintenance tasks")
-        create(CHANNEL_RESULTS, "Task Results", "Failed downloads, new tracks to analyse, tracks that couldn't play")
-        create(CHANNEL_ALERTS, "Alerts", "Tracks waiting on your Mac",
+        // Re-creating a channel updates its name and description (never
+        // what the user set on it), so these reach existing installs too.
+        create(CHANNEL_DOWNLOADS, "Downloads", "Songs coming to this phone: from Soulseek and from your other devices")
+        create(CHANNEL_SYNC, "Sync", "Sending, receiving and backups with your other devices")
+        create(CHANNEL_DSP, "Analysis", "Working out how songs sound, for mixes and suggestions")
+        create(CHANNEL_METADATA, "Song details", "Looking up artists, albums and artwork")
+        create(CHANNEL_UPDATES, "Updates", "Downloading updates of Mai An and its Soulseek engine")
+        create(CHANNEL_FALLBACK, "Library tasks", "Other work on your library, such as making copies in another format")
+        create(CHANNEL_RESULTS, "Results", "How a long job went: failed downloads, songs to analyse, songs that couldn't play")
+        create(CHANNEL_ALERTS, "Alerts", "Songs waiting for this phone on another device",
             NotificationManager.IMPORTANCE_DEFAULT)
         create(CHANNEL_CONFIRM, "Confirmations",
             "What a tap did: plays next, added, saved, with Undo where it can be undone",
@@ -132,44 +137,99 @@ object ProgressNotifications {
         return mapOf("enabled" to enabled, "off" to off)
     }
 
-    fun channelFor(job: String): String = when (job) {
-        "download" -> CHANNEL_DOWNLOADS
-        "sync" -> CHANNEL_SYNC
+    /** The job's family: per-run keys ("soulseek-file-…") share one look. */
+    private fun family(job: String): String = when {
+        job.startsWith("soulseek") -> "download"
+        job.startsWith("household-") -> "download"
+        job == "update-engine" -> "update"
+        else -> job
+    }
+
+    fun channelFor(job: String): String = when (family(job)) {
+        "download", "receive" -> CHANNEL_DOWNLOADS
+        "sync", "send", "offload", "backup" -> CHANNEL_SYNC
         "dsp" -> CHANNEL_DSP
         "metadata" -> CHANNEL_METADATA
+        "update" -> CHANNEL_UPDATES
         else -> CHANNEL_FALLBACK
     }
 
-    fun iconFor(job: String): Int = when (job) {
-        "download" -> R.drawable.ic_stat_download
+    fun iconFor(job: String): Int = when (family(job)) {
+        "download", "receive" -> R.drawable.ic_stat_download
         "sync" -> R.drawable.ic_stat_sync
-        "dsp" -> R.drawable.ic_stat_dsp
+        "send", "backup" -> R.drawable.ic_stat_upload
+        "dsp", "offload" -> R.drawable.ic_stat_dsp
         "metadata" -> R.drawable.ic_stat_metadata
+        "update" -> R.drawable.ic_stat_update
         else -> R.drawable.ic_stat_library
     }
 
-    fun colorFor(job: String): Int = when (job) {
-        "download" -> 0xFF1DB954.toInt() // Spotify Green
-        "sync" -> 0xFF00E5FF.toInt()     // Electric Cyan
-        "dsp" -> 0xFFFFB300.toInt()      // Amber Gold
-        "metadata" -> 0xFF7C4DFF.toInt() // Violet / Indigo
-        else -> 0xFF00E5FF.toInt()
+    fun colorFor(job: String): Int = when (family(job)) {
+        "download", "receive" -> 0xFF1DB954.toInt() // green
+        "sync", "send", "backup" -> 0xFF00B8D4.toInt() // cyan
+        "dsp", "offload" -> 0xFFFFB300.toInt() // amber
+        "metadata" -> 0xFF7C4DFF.toInt() // violet
+        "update" -> 0xFF448AFF.toInt() // blue
+        else -> 0xFF00B8D4.toInt()
     }
 
-    fun displayNameFor(job: String): String = when (job) {
+    fun displayNameFor(job: String): String = when (family(job)) {
         "download" -> "Downloads"
-        "sync" -> "Device Sync"
-        "dsp" -> "Audio Analysis"
-        "metadata" -> "Metadata Sync"
-        else -> "Library Task"
+        "receive" -> "Receiving"
+        "sync" -> "Sync"
+        "send" -> "Sending"
+        "offload" -> "Analysis"
+        "backup" -> "Backup"
+        "dsp" -> "Analysis"
+        "metadata" -> "Song details"
+        "update" -> "Update"
+        else -> "Library"
     }
 
-    fun navigateTargetFor(job: String): String = when (job) {
-        "download" -> "downloads"
-        "sync" -> "sync"
-        "dsp" -> "audio"
-        "metadata" -> "workbench"
-        else -> "home"
+    fun navigateTargetFor(job: String): String = when {
+        job.startsWith("soulseek") -> "soulseek"
+        else -> when (family(job)) {
+            "download", "receive" -> "downloads"
+            "sync", "send", "backup" -> "sync"
+            "offload", "dsp" -> "audio"
+            "metadata" -> "workbench"
+            "update" -> "update"
+            else -> "library"
+        }
+    }
+
+    private fun endIcon(name: String?): Int? = when (name) {
+        "phone" -> R.drawable.ic_end_phone
+        "computer" -> R.drawable.ic_end_computer
+        "server" -> R.drawable.ic_end_server
+        "github" -> R.drawable.ic_end_cloud
+        "soulseek" -> R.drawable.ic_end_network
+        else -> null
+    }
+
+    private fun trackerIcon(kind: String?, job: String): Int? = when (kind ?: family(job)) {
+        "receive", "send", "download" -> R.drawable.ic_track_note
+        "analyse", "offload", "dsp" -> R.drawable.ic_track_wave
+        "update" -> R.drawable.ic_track_package
+        "backup" -> R.drawable.ic_track_shield
+        else -> null
+    }
+
+    /** "2 min left": the same words as Dart's shortEta. */
+    fun etaText(seconds: Int): String = when {
+        seconds < 60 -> "${if (seconds < 5) 5 else (seconds + 4) / 5 * 5} s left"
+        seconds < 3600 -> "${(seconds + 30) / 60} min left"
+        else -> {
+            val h = seconds / 3600; val m = (seconds % 3600) / 60
+            if (m == 0) "$h h left" else "$h h $m min left"
+        }
+    }
+
+    /** The chip's few characters: "2 min", "64%". */
+    private fun chipText(eta: Int?, pct: Int?): String? = when {
+        eta != null && eta > 0 && eta < 3600 -> if (eta < 60) "${maxOf(5, (eta + 4) / 5 * 5)}s" else "${(eta + 30) / 60} min"
+        pct != null -> "$pct%"
+        else -> null
     }
 
     /**
@@ -228,35 +288,42 @@ object ProgressNotifications {
         cancellable: Boolean = true,
         actionLabel: String? = null,
         actionTarget: String? = null,
+        look: Map<String, Any?> = emptyMap(),
+        channelOverride: String? = null,
+        extraAction: ExtraAction? = null,
+        tapOverride: PendingIntent? = null,
+        subTextOverride: String? = null,
     ): Notification {
         ensureChannels(context)
-        val channelId = channelFor(job)
+        val channelId = channelOverride ?: channelFor(job)
         val iconRes = iconFor(job)
         val accentColor = colorFor(job)
         val jobName = displayNameFor(job)
 
-        // ── Deep-Link Tap Intent ───────────────────────────────────────────
-        val tapIntent = launchPendingIntent(context, notificationId, navigateTargetFor(job))
+        // ── What Dart says about the job (PLAN_LIVE_NOTIFICATIONS.md, L0) ──
+        val kind = look["kind"] as? String
+        val phases = (look["phases"] as? List<*>)?.map { "$it" } ?: emptyList()
+        val phase = ((look["phase"] as? Number)?.toInt() ?: 0)
+            .coerceIn(0, maxOf(0, phases.size - 1))
+        val paused = look["paused"] == true
+        val live = look["live"] == true && !paused && !done
+        val eta = (look["eta"] as? Number)?.toInt()?.takeIf { it > 0 }
+        val pct = if (total > 0) (progress.toLong() * 100 / total).toInt().coerceIn(0, 100) else null
 
-        // ── Summary action (e.g. Retry) — done cards only ──────────────────
+        // ── Deep-Link Tap Intent ───────────────────────────────────────────
+        val tapIntent = tapOverride
+            ?: launchPendingIntent(context, notificationId, navigateTargetFor(job))
+
+        // ── Summary action (e.g. Retry, Install) — done cards only ─────────
         val summaryAction = if (done && !actionLabel.isNullOrEmpty() && !actionTarget.isNullOrEmpty()) {
             launchPendingIntent(context, notificationId + ACTION_REQUEST_OFFSET, actionTarget)
         } else null
 
         // ── Cancel Action Intent ───────────────────────────────────────────
-        val cancelPending = if (!done && cancellable) {
-            val cancelIntent = Intent(context, NotificationActionReceiver::class.java).apply {
-                action = NotificationActionReceiver.ACTION_CANCEL_TASK
-                putExtra(NotificationActionReceiver.EXTRA_JOB, job)
-            }
-            PendingIntent.getBroadcast(
-                context, notificationId, cancelIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        } else null
+        val cancelPending = if (!done && cancellable) cancelIntent(context, notificationId, job) else null
 
         // ── Swipe-Away Dismissal (Delete) Intent ───────────────────────────
-        val deletePending = if (!done) {
+        val deletePending = if (!done && channelOverride == null) {
             val deleteIntent = Intent(context, NotificationActionReceiver::class.java).apply {
                 action = NotificationActionReceiver.ACTION_NOTIFICATION_DISMISSED
                 putExtra(NotificationActionReceiver.EXTRA_JOB, job)
@@ -267,14 +334,20 @@ object ProgressNotifications {
             )
         } else null
 
-        // ── Subtext & Visual Typography ────────────────────────────────────
-        val subText = if (done) {
-            "$jobName • Finished"
-        } else if (total > 0) {
-            val pct = (progress.toLong() * 100 / total).toInt().coerceIn(0, 100)
-            "$jobName • $pct%"
-        } else {
-            jobName
+        // ── Sub-text: "Receiving · Analyse · 2 min left" ───────────────────
+        val subText = when {
+            subTextOverride != null -> subTextOverride
+            done -> jobName
+            else -> listOfNotNull(
+                jobName,
+                phases.getOrNull(phase)?.takeIf { phases.size > 1 },
+                when {
+                    paused -> "Paused"
+                    eta != null -> etaText(eta)
+                    pct != null -> "$pct%"
+                    else -> null
+                },
+            ).joinToString(" · ")
         }
 
         val displayTitle = if (title.isNotEmpty()) title else jobName
@@ -303,14 +376,8 @@ object ProgressNotifications {
                         b.setTimeoutAfter(SUMMARY_TIMEOUT_MS)
                     }
                 } else {
-                    val style = Notification.ProgressStyle()
-                    if (total > 0) {
-                        style.setProgressSegments(listOf(Notification.ProgressStyle.Segment(total)))
-                        style.setProgress(progress.coerceIn(0, total))
-                    } else {
-                        style.setProgressIndeterminate(true)
-                    }
-                    b.setStyle(style).setOngoing(true)
+                    b.setStyle(progressStyle(context, job, kind, look, phases, phase,
+                        progress, total, accentColor, paused)).setOngoing(true)
                     if (cancelPending != null) {
                         b.addAction(
                             Notification.Action.Builder(
@@ -318,6 +385,10 @@ object ProgressNotifications {
                             ).build()
                         )
                     }
+                    extraAction?.let {
+                        b.addAction(Notification.Action.Builder(it.icon, it.label, it.intent).build())
+                    }
+                    if (live) promote(b, chipText(eta, pct))
                 }
                 return b.build()
             } catch (t: Throwable) {
@@ -347,7 +418,11 @@ object ProgressNotifications {
             }
         } else {
             b.setOngoing(true)
-            if (total > 0) {
+            if (phases.size > 1) {
+                // One bar across every phase, so it never runs back to 0.
+                val within = if (total > 0) progress.coerceIn(0, total) * PHASE_UNITS / total else 0
+                b.setProgress(phases.size * PHASE_UNITS, phase * PHASE_UNITS + within, false)
+            } else if (total > 0) {
                 b.setProgress(total, progress.coerceIn(0, total), false)
             } else {
                 b.setProgress(0, 0, true)
@@ -355,9 +430,81 @@ object ProgressNotifications {
             if (cancelPending != null) {
                 b.addAction(R.drawable.ic_action_cancel, "Cancel", cancelPending)
             }
+            extraAction?.let { b.addAction(it.icon, it.label, it.intent) }
         }
 
         return b.build()
+    }
+
+    /** One more button on a running card: the wake card's Disconnect (L4). */
+    data class ExtraAction(val icon: Int, val label: String, val intent: PendingIntent)
+
+    private const val PHASE_UNITS = 100
+
+    fun cancelIntent(context: Context, notificationId: Int, job: String): PendingIntent {
+        val cancelIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = NotificationActionReceiver.ACTION_CANCEL_TASK
+            putExtra(NotificationActionReceiver.EXTRA_JOB, job)
+        }
+        return PendingIntent.getBroadcast(
+            context, notificationId, cancelIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun tinted(context: Context, res: Int?, color: Int): android.graphics.drawable.Icon? =
+        res?.let { android.graphics.drawable.Icon.createWithResource(context, it).setTint(color) }
+
+    /**
+     * L2: the bar with an icon at each end (where the data comes from and
+     * goes to), a tracker riding on it, and one segment per phase with a
+     * point between phases. Without phases: one segment, as before.
+     */
+    @androidx.annotation.RequiresApi(36)
+    fun progressStyle(
+        context: Context, job: String, kind: String?, look: Map<String, Any?>,
+        phases: List<String>, phase: Int, progress: Int, total: Int, accent: Int,
+        paused: Boolean,
+    ): Notification.ProgressStyle {
+        val style = Notification.ProgressStyle()
+        val dim = (accent and 0x00FFFFFF) or 0x66000000
+        val color = if (paused) dim else accent
+        tinted(context, endIcon(look["from"] as? String), accent)?.let { style.setProgressStartIcon(it) }
+        tinted(context, endIcon(look["to"] as? String), accent)?.let { style.setProgressEndIcon(it) }
+        tinted(context, trackerIcon(kind, job), accent)?.let { style.setProgressTrackerIcon(it) }
+        if (phases.size > 1) {
+            style.setProgressSegments(phases.map {
+                Notification.ProgressStyle.Segment(PHASE_UNITS).setColor(color)
+            })
+            style.setProgressPoints((1 until phases.size).map {
+                Notification.ProgressStyle.Point(it * PHASE_UNITS).setColor(color)
+            })
+            val within = if (total > 0) progress.coerceIn(0, total) * PHASE_UNITS / total else 0
+            style.setProgress(phase * PHASE_UNITS + within)
+        } else if (total > 0) {
+            style.setProgressSegments(listOf(Notification.ProgressStyle.Segment(total).setColor(color)))
+            style.setProgress(progress.coerceIn(0, total))
+        } else {
+            style.setProgressIndeterminate(true)
+        }
+        return style
+    }
+
+    /**
+     * L3: ask Android 16 for the Live Update chip in the status bar. The
+     * card has to stay ongoing, titled and not colorized; Android (or the
+     * user, per app) may refuse, and then it is an ordinary card.
+     */
+    @androidx.annotation.RequiresApi(36)
+    fun promote(b: Notification.Builder, chip: String?) {
+        try {
+            b.addExtras(android.os.Bundle().apply {
+                putBoolean("android.requestPromotedOngoing", true)
+            })
+            if (!chip.isNullOrEmpty()) b.setShortCriticalText(chip)
+        } catch (t: Throwable) {
+            Log.w(TAG, "promoted notification refused: ${t.message}")
+        }
     }
     /**
      * A one-shot card that isn't a progress bar: "Your Mac has 12 tracks",
@@ -406,6 +553,19 @@ object ProgressNotifications {
                 else -> NotificationCompat.CATEGORY_STATUS
             })
         if (timeoutMs > 0L) b.setTimeoutAfter(timeoutMs)
+        // H6: a friend's words stay off a locked screen; the lock screen
+        // shows only that something came.
+        if (ch == CHANNEL_FRIENDS) {
+            b.setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            b.setPublicVersion(
+                NotificationCompat.Builder(context, ch)
+                    .setSmallIcon(iconRes)
+                    .setColor(colorFor(icon))
+                    .setContentTitle("Mai An")
+                    .setContentText("New from a friend")
+                    .build()
+            )
+        }
         if (navigateTo.isNotEmpty()) {
             launchPendingIntent(context, notificationId, navigateTo)?.let { b.setContentIntent(it) }
         }

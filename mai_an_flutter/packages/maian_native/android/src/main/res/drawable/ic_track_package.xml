@@ -1,0 +1,10 @@
+<!-- Bar tracker: an app update. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <path
+      android:fillColor="#FFFFFFFF"
+      android:pathData="M12,2L3,7v10l9,5 9,-5V7l-9,-5zM12,4.3l6.5,3.6L12,11.5 5.5,7.9 12,4.3zM5,9.6l6,3.3v6.6l-6,-3.3V9.6zM13,19.5v-6.6l6,-3.3v6.6l-6,3.3z"/>
+</vector>

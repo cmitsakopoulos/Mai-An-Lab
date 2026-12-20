@@ -22,6 +22,8 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.flet.flet_audio_service.ProgressNotifications
+import com.flet.flet_audio_service.R as PR
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
@@ -45,8 +47,8 @@ import io.flutter.plugin.common.MethodChannel
  *
  * A push carries nothing but "wake up". [WakeMessaging] starts
  * [WakeService]: a foreground service (Android allows one from a
- * high-priority push) that shows it ("Your computer is reaching this
- * phone"), starts the app's Dart side with no screen, and holds a wake
+ * high-priority push) that shows it (the connection card: "Reaching
+ * Studio Mac…", then connected or busy), starts the app's Dart side with no screen, and holds a wake
  * lock while it runs. Dart opens the link, takes what waits, and calls
  * `done`; the service stops by itself after [WakeService.MAX_MS] anyway.
  */
@@ -126,8 +128,14 @@ object Wake {
                     "woken" to (WakeService.instance != null),
                     "at" to prefs(app).getLong("woken_at", 0L),
                 ))
+                // The card's state (wake_session.dart's card()); a plain
+                // line from an older Dart side.
                 "status" -> {
-                    WakeService.instance?.say(call.arguments as? String ?: "")
+                    when (val a = call.arguments) {
+                        is Map<*, *> -> WakeService.instance?.show(
+                            a.entries.associate { "${it.key}" to it.value })
+                        is String -> WakeService.instance?.show(mapOf("text" to a))
+                    }
                     result.success(null)
                 }
                 // Still in use: the wake's time limit starts again.
@@ -136,7 +144,7 @@ object Wake {
                     result.success(null)
                 }
                 "done" -> {
-                    WakeService.instance?.finish()
+                    WakeService.instance?.finish(call.arguments as? String ?: "")
                     result.success(null)
                 }
                 else -> result.notImplemented()
@@ -160,6 +168,13 @@ object Wake {
 
     fun newToken(token: String) {
         main.post { channel?.invokeMethod("token", token) }
+    }
+
+    /** The card's Disconnect: Dart ends the session; false with no Dart. */
+    fun disconnect(): Boolean {
+        val ch = channel ?: return false
+        main.post { ch.invokeMethod("disconnect", null) }
+        return true
     }
 }
 
@@ -198,6 +213,9 @@ class WakeService : Service() {
         const val NOTIFICATION_ID = 9610
         private const val CHANNEL = "maian_wake"
         const val MAX_MS = 5 * 60_000L
+        private const val ENDED_ID = 9612
+        private const val ENDED_MS = 12_000L
+        const val ACTION_DISCONNECT = "com.mitsakopoulos.maianlab.WAKE_DISCONNECT"
 
         @Volatile var instance: WakeService? = null
     }
@@ -205,11 +223,24 @@ class WakeService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var engine: FlutterEngine? = null
-    private var status = "Opening the link…"
+
+    /** What the card shows now (wake_session.dart's card()). */
+    private var card: Map<String, Any?> = emptyMap()
+    private var channelReady = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_DISCONNECT) {
+            // Dart stops the computer's jobs, lets the link go and ends the
+            // wake; with no Dart side to ask, the wake just ends.
+            if (instance == null || !Wake.disconnect()) {
+                finish("")
+            } else {
+                handler.postDelayed({ if (instance === this) finish("") }, 5_000L)
+            }
+            return START_NOT_STICKY
+        }
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
         try {
@@ -253,9 +284,9 @@ class WakeService : Service() {
         }
     }
 
-    fun say(text: String) {
-        if (text.isEmpty() || text == status) return
-        status = text
+    fun show(next: Map<String, Any?>) {
+        if (next == card) return
+        card = next
         try {
             (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
                 .notify(NOTIFICATION_ID, build())
@@ -263,8 +294,29 @@ class WakeService : Service() {
         }
     }
 
-    fun finish() {
+    /**
+     * The wake is over. [summary] ("Studio Mac was connected for 4 min",
+     * "Disconnected from Studio Mac") stays for a few seconds on a quiet
+     * card of its own.
+     */
+    fun finish(summary: String = "") {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        if (summary.isNotEmpty()) {
+            try {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                ensureChannel(nm)
+                nm.notify(ENDED_ID, NotificationCompat.Builder(this, CHANNEL)
+                    .setSmallIcon(R.drawable.ic_qs_remote)
+                    .setContentTitle(summary)
+                    .setOnlyAlertOnce(true)
+                    .setSilent(true)
+                    .setAutoCancel(true)
+                    .setTimeoutAfter(ENDED_MS)
+                    .setContentIntent(openIntent())
+                    .build())
+            } catch (_: Throwable) {
+            }
+        }
         stopSelf()
     }
 
@@ -282,32 +334,92 @@ class WakeService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) = finish()
 
-    private fun build(): Notification {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
+    private fun ensureChannel(nm: NotificationManager) {
+        // Created again each time: Android keeps the user's settings and
+        // takes the new name and description (it was "Wake-ups").
+        if (Build.VERSION.SDK_INT >= 26 && !channelReady) {
+            channelReady = true
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Wake-ups", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Shown for the moments your computer reaches this phone."
+                NotificationChannel(CHANNEL, "Connection", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Shown while one of your computers is connected to this phone."
                     setShowBadge(false)
                 })
         }
-        val open = Reachable.openSyncIntent(this)?.let {
-            PendingIntent.getActivity(this, 9611, it,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun openIntent(): PendingIntent? = Reachable.openSyncIntent(this)?.let {
+        PendingIntent.getActivity(this, 9611, it,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun disconnectAction(): ProgressNotifications.ExtraAction =
+        ProgressNotifications.ExtraAction(
+            PR.drawable.ic_action_disconnect, "Disconnect",
+            PendingIntent.getService(this, 9613,
+                Intent(this, WakeService::class.java).setAction(ACTION_DISCONNECT),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+
+    /**
+     * The connection card (PLAN_LIVE_NOTIFICATIONS.md, L4), in one of three
+     * states: reaching the computer (a moving bar, computer → phone),
+     * connected (the link's facts, one a line), or busy with one of the
+     * computer's jobs, which then has no card of its own (its bar, icons,
+     * chip and Cancel). Disconnect on all three.
+     */
+    private fun build(): Notification {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        ensureChannel(nm)
+        val state = card["state"] as? String ?: "reaching"
+        val peer = (card["peer"] as? String)?.takeIf { it.isNotEmpty() } ?: "your computer"
+        val title = (card["title"] as? String)?.takeIf { it.isNotEmpty() }
+            ?: "Reaching $peer…"
+        val text = card["text"] as? String ?: ""
+        val lines = (card["lines"] as? List<*>)?.map { "$it" }?.filter { it.isNotEmpty() }
+            ?: emptyList()
+        val sub = (card["sub"] as? String)?.takeIf { it.isNotEmpty() }
+        val from = card["from"] as? String ?: "computer"
+        val open = openIntent()
+        val disconnect = disconnectAction()
+
+        if (state == "busy" || state == "reaching") {
+            val job = card["job"] as? String ?: "wake"
+            @Suppress("UNCHECKED_CAST")
+            val look = (card["look"] as? Map<String, Any?>)
+                ?: mapOf("from" to from, "to" to "phone")
+            try {
+                return ProgressNotifications.build(
+                    this, NOTIFICATION_ID, job, title, text,
+                    (card["progress"] as? Number)?.toInt() ?: 0,
+                    (card["total"] as? Number)?.toInt() ?: 0,
+                    done = false,
+                    // The job's own Cancel when busy; reaching has nothing
+                    // to cancel but the visit (Disconnect).
+                    cancellable = state == "busy",
+                    look = look,
+                    channelOverride = CHANNEL,
+                    extraAction = disconnect,
+                    tapOverride = if (state == "busy") null else open,
+                    subTextOverride = if (state == "busy") null else peer,
+                )
+            } catch (t: Throwable) {
+                Log.w(TAG, "wake card: ${t.message}")
+            }
         }
+
+        val body = listOf(text).plus(lines).filter { it.isNotEmpty() }.distinct()
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_qs_remote)
-            .setContentTitle("Your computer is reaching this phone")
-            // The first line collapsed; every line of the link's details
-            // expanded (wakeText in wake_session.dart).
-            .setContentText(status.substringBefore('\n'))
-            .setStyle(NotificationCompat.BigTextStyle().bigText(status))
+            .setContentTitle(title)
+            .setContentText(text.ifEmpty { lines.firstOrNull() ?: "" })
+            .setSubText(sub)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body.joinToString("\n")))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(open)
+            .addAction(disconnect.icon, disconnect.label, disconnect.intent)
             .build()
     }
 }

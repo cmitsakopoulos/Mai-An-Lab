@@ -236,9 +236,10 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             val cancellable = call.argument<Boolean>("cancellable") ?: true
             val actionLabel = call.argument<String>("actionLabel")
             val actionTarget = call.argument<String>("actionTarget")
+            val look = (call.argument<Map<String, Any?>>("look")) ?: emptyMap()
 
             showProgressNotification(job, title, content, progress, total, done, cancellable,
-                actionLabel, actionTarget)
+                actionLabel, actionTarget, look)
             result.success(null)
         } else if (call.method == "showAlertNotification") {
             showAlertNotification(
@@ -741,6 +742,7 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     private fun showProgressNotification(
         job: String, title: String, content: String, progress: Int, total: Int, done: Boolean,
         cancellable: Boolean, actionLabel: String? = null, actionTarget: String? = null,
+        look: Map<String, Any?> = emptyMap(),
     ) {
         val context = appContext ?: return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -751,7 +753,7 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
 
         if (!done) {
             val inService = LibraryTaskService.update(
-                context, job, LibraryTaskService.Job(job, title, content, progress, total, cancellable))
+                context, job, LibraryTaskService.Job(job, title, content, progress, total, cancellable, look))
             if (inService) {
                 if (fallbackShown.remove(job)) nm.cancel(notificationId)
                 return
@@ -770,7 +772,7 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         try {
             nm.notify(notificationId, ProgressNotifications.build(
                 context, notificationId, job, title, content, progress, total, done, cancellable,
-                actionLabel, actionTarget))
+                actionLabel, actionTarget, look))
         } catch (e: SecurityException) {
             // POST_NOTIFICATIONS revoked (Android 13+).
             Log.w(TAG, "notify denied for '$job': ${e.message}")

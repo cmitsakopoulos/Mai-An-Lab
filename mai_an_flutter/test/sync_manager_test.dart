@@ -11,6 +11,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart' show StreamCache, CacheEntry;
+import 'package:maian_native/maian_native.dart' show NotificationAction;
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/network/wake_channel.dart';
 import 'package:mai_an_lab/network/wake_session.dart';
@@ -67,9 +68,18 @@ class _WakePlatform implements WakePlatform {
   @override
   Future<Map<String, Object?>> state() async => const {};
   @override
-  Future<void> status(String line) async => said.add(line);
+  Future<void> status(Map<String, Object?> card) async =>
+      said.add('${card['title'] ?? ''} ${card['text'] ?? ''}'.trim());
+  final summaries = <String>[];
   @override
-  Future<void> done() async => finished++;
+  Future<void> done({String summary = ''}) async {
+    finished++;
+    summaries.add(summary);
+  }
+
+  void Function()? disconnect;
+  @override
+  set onDisconnect(void Function()? f) => disconnect = f;
   int kept = 0;
   @override
   Future<void> keep() async => kept++;
@@ -1505,7 +1515,7 @@ void main() {
           '/m/analysed.flac',
         );
         // Said once, by the send's notification.
-        final done = bridge.calls.lastWhere((c) => c['job'] == 'sync');
+        final done = bridge.calls.lastWhere((c) => c['job'] == 'send');
         expect(
           done['content'],
           'Sent 2 tracks to Test Mac · 1 already there · 1 failed',
@@ -1532,7 +1542,7 @@ void main() {
         async.elapse(const Duration(minutes: 2));
         expect(mac.pushed, isEmpty);
         expect(
-          bridge.calls.lastWhere((c) => c['job'] == 'sync')['content'],
+          bridge.calls.lastWhere((c) => c['job'] == 'send')['content'],
           '5 failed (Lost connection to Test Mac)',
         );
         m.stop();
@@ -1578,7 +1588,7 @@ void main() {
         async.elapse(const Duration(minutes: 12));
         expect(mac.pushed, isEmpty);
         expect(
-          bridge.calls.lastWhere((c) => c['job'] == 'sync')['content'],
+          bridge.calls.lastWhere((c) => c['job'] == 'send')['content'],
           contains('Lost connection to Test Mac'),
         );
         m.stop();
@@ -1655,7 +1665,78 @@ void main() {
         expect(platform.finished, 0);
         async.elapse(const Duration(seconds: 40));
         expect(platform.finished, 1);
+        expect(
+          platform.summaries.single,
+          'Test Mac was connected for a moment',
+        );
         expect(wake.woken, isFalse);
+        session.dispose();
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('the wake card: connected, busy with a send (no card of its own), '
+        'Disconnect ends it and opening the app reconnects', () {
+      fakeAsync((async) {
+        pair();
+        host.background = true;
+        final platform = _WakePlatform();
+        final wake = FirebaseWake(
+          platform,
+          pref: host.pref,
+          savePref: host.savePref,
+          defaultGateway: 'https://wake.example',
+          call: (method, url, [body]) async => url.path == '/config'
+              ? (200, <String, Object?>{'appId': 'a'})
+              : (200, <String, Object?>{'ticket': '1.t'}),
+        );
+        final m = make(async, usbPort: null)..isReachable = () => wake.woken;
+        wake.onWoken = m.woken;
+        final session = WakeSession(
+          wake,
+          m,
+          clock: () => DateTime(2026).add(async.elapsed),
+        );
+        wake.register();
+        m.start();
+        async.elapse(const Duration(minutes: 3));
+        platform.woken!();
+        async.elapse(const Duration(seconds: 10));
+        expect(session.card()['state'], 'connected');
+        expect(session.card()['title'], 'Connected to Test Mac');
+
+        final shown = <String>[];
+        final bridge = _FoldBridge(shown);
+        var cancelled = false;
+        final send = ProgressNotifier(
+          'send',
+          'Sending to Test Mac',
+          onCancel: () => cancelled = true,
+          bridge: bridge,
+        )..update(1, 4, '1 of 4 songs');
+        final card = session.card();
+        expect(card['state'], 'busy');
+        expect(card['job'], 'send');
+        expect(card['title'], 'Sending to Test Mac');
+        expect(shown, isEmpty, reason: 'folded into the wake card');
+
+        platform.disconnect!();
+        async.flushMicrotasks();
+        expect(cancelled, isTrue);
+        expect(platform.finished, 1);
+        expect(platform.summaries.single, 'Disconnected from Test Mac');
+        expect(m.isAsleep, isTrue);
+        expect(m.isConnected, isFalse);
+        // The wake is over: a job still running gets its own card back,
+        // where it was.
+        expect(shown, ['send 1 of 4 songs']);
+        send.finish('');
+
+        host.background = false;
+        m.handleAppResume();
+        async.elapse(const Duration(seconds: 10));
+        expect(m.isAsleep, isFalse);
         session.dispose();
         m.stop();
         async.flushTimers();
@@ -1805,4 +1886,46 @@ class _NetFriends extends PhoneFriends {
 class _NoLogins implements HouseholdLoginBridge {
   @override
   Object? noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _FoldBridge implements NotificationBridge {
+  _FoldBridge(this.shown);
+  final List<String> shown;
+
+  @override
+  Future<void> showProgress({
+    required String job,
+    required String title,
+    required String content,
+    required int progress,
+    required int total,
+    required bool done,
+    required bool cancellable,
+    String? actionLabel,
+    String? actionTarget,
+    Map<String, Object?> look = const {},
+  }) async {
+    if (!done) shown.add('$job $content');
+  }
+
+  @override
+  Future<void> showAlert({
+    required String key,
+    required String title,
+    required String content,
+    String navigateTo = '',
+    String? actionLabel,
+    String? actionTarget,
+    bool urgent = false,
+    String icon = '',
+    String channel = '',
+    int timeoutMs = 0,
+    String? replyTo,
+  }) async {}
+
+  @override
+  Future<void> cancelAlert(String key) async {}
+
+  @override
+  Stream<NotificationAction> get actions => const Stream.empty();
 }

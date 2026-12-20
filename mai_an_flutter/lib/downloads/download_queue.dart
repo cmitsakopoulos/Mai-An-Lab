@@ -763,6 +763,7 @@ class DownloadQueue implements Listenable, TransferQueue {
     )..setCancelHandler(clear);
     _batchCounts.updateAll((_, _) => 0);
     _batchFailedIds.clear();
+    _batchClock = Stopwatch()..start();
     _notify();
     try {
       while (_pending.isNotEmpty) {
@@ -812,7 +813,11 @@ class DownloadQueue implements Listenable, TransferQueue {
       final summary = _batchSummary();
       notifier.finish(
         summary,
-        retryableFailures().isNotEmpty ? ('Retry', 'downloads:retry') : null,
+        retryableFailures().isNotEmpty
+            ? ('Retry', 'downloads:retry')
+            : _batchCounts[JobState.done]! > 0
+            ? ('Open', 'downloads:')
+            : null,
       );
       _notifier = null;
       _notify();
@@ -869,6 +874,19 @@ class DownloadQueue implements Listenable, TransferQueue {
         '$head · ${job.status}',
       );
     }
+    // The bar's ends (L0): where this song comes from, to this phone;
+    // the status bar chip once the batch is long.
+    final from = switch (job.source) {
+      'companion' => ProgressEnd.computer,
+      'soulseek' => ProgressEnd.soulseek,
+      _ => ProgressEnd.none,
+    };
+    notifier.look = ProgressLook(
+      kind: from == ProgressEnd.computer ? 'receive' : 'download',
+      from: from,
+      to: from == ProgressEnd.none ? ProgressEnd.none : ProgressEnd.phone,
+      live: total >= liveSongs,
+    );
     notifier.update(
       finished * 100 + pct.toInt(),
       total * 100,
@@ -879,6 +897,8 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   /// The done notification's text; empty (the notification is removed)
   /// when everything was cancelled.
+  Stopwatch? _batchClock;
+
   String _batchSummary() {
     final done = _batchCounts[JobState.done]!;
     final failed = _batchCounts[JobState.failed]!;
@@ -886,6 +906,9 @@ class DownloadQueue implements Listenable, TransferQueue {
     final parts = [
       if (done > 0) '$done download${done != 1 ? 's' : ''} finished',
       if (failed > 0) '$failed failed',
+      // L5: how long a long batch took.
+      if ((_batchClock?.elapsed.inMinutes ?? 0) >= 1)
+        '${_batchClock!.elapsed.inMinutes} min',
     ];
     return '${parts.join(' · ')}.';
   }

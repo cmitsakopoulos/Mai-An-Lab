@@ -313,6 +313,22 @@ extension SyncWake on CompanionSyncManager {
     _syncRemote();
   }
 
+  /// The wake card's Disconnect (L4): the link to the computer goes for
+  /// now; nothing is unpaired. Whatever moves to or from it stops. Opening the app or the
+  /// next wake brings the link back.
+  void disconnectForNow() {
+    if (!_enabled || isAsleep) return;
+    cancelSend();
+    // Offload, backup and downloads from it stop too, so none of them
+    // reports "lost the connection" for a link the user ended.
+    for (final j in ProgressNotifier.computerJobs.toList()) {
+      ProgressNotifier.cancelJob(j.job);
+    }
+    _sleep(why: 'user');
+    _userDisconnected = true;
+    _syncLive(why: 'user-disconnect');
+  }
+
   /// Whether something is still moving (transfers, sends, offload).
   bool get busyForWake => _transferring;
 

@@ -23,6 +23,7 @@ class _Bridge implements NotificationBridge {
     required bool cancellable,
     String? actionLabel,
     String? actionTarget,
+    Map<String, Object?> look = const {},
   }) async {}
 
   @override
@@ -140,6 +141,10 @@ void main() {
     expect(Notices.pendingButtons, 0);
     Notices.run(gone);
     expect(undone, 1);
+    expect(
+      b.alerts.last['content'],
+      'That button has expired. Do it again from the app.',
+    );
   });
 
   test("a problem's button works for longer", () {

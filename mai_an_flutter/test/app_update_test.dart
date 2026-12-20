@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:maian_native/maian_native.dart';
+import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/sync/app_update.dart';
 import 'package:mai_an_lab/sync/app_update_view.dart' show engineAlongText;
 import 'package:mai_an_lab/sync/companion_client.dart';
@@ -195,6 +197,62 @@ void main() {
     await u.handleOffer(client, null);
     expect(u.state, AppUpdateState.none);
     expect(prompts, 0);
+  });
+
+  group('the download card (L1)', () {
+    late _Cards cards;
+    setUp(() {
+      cards = _Cards();
+      u
+        ..notify = true
+        ..notifyBridge = cards
+        ..sourceName = (() => 'Test Mac');
+    });
+
+    test('in the background: a ready card with Install, no install', () async {
+      u.inForeground = () => false;
+      await u.handleOffer(client, offerFor(served));
+      await u.update();
+      expect(platform.installs, isEmpty);
+      expect(u.state, AppUpdateState.available);
+      expect(u.downloaded, isTrue);
+      final last = cards.calls.last;
+      expect(last['job'], 'update');
+      expect(last['done'], isTrue);
+      expect(last['title'], 'Mai An 0.4.0 is ready');
+      expect(last['action'], 'Install');
+      expect(last['target'], 'update:install');
+      expect(
+        cards.calls.where((c) => c['done'] == false).map((c) => c['look']),
+        everyElement(containsPair('kind', 'update')),
+      );
+      // Install from the card: the file is there, nothing downloads again.
+      u.inForeground = () => true;
+      await u.update();
+      expect(platform.installs, hasLength(1));
+    });
+
+    test('a failed download: Try again on the card', () async {
+      served = utf8.encode('tampered' * 1000);
+      await u.handleOffer(
+        client,
+        offerFor(utf8.encode('new apk bytes' * 1000)),
+      );
+      await u.update();
+      expect(u.state, AppUpdateState.failed);
+      final last = cards.calls.last;
+      expect(last['title'], "Couldn't download the update");
+      expect(last['action'], 'Try again');
+      expect(last['target'], 'update:install');
+    });
+
+    test('in the foreground: installs, and the card just goes', () async {
+      await u.handleOffer(client, offerFor(served));
+      await u.update();
+      expect(platform.installs, hasLength(1));
+      expect(cards.calls.last['done'], isTrue);
+      expect(cards.calls.last['action'], isNull);
+    });
   });
 
   test('a damaged download is refused and never installed', () async {
@@ -447,4 +505,47 @@ Future<void> _untilInstalling(FakePlatform platform, String package) async {
     await Future<void>.delayed(const Duration(milliseconds: 20));
   }
   expect(platform.installedAs, contains(package));
+}
+
+class _Cards implements NotificationBridge {
+  final calls = <Map<String, Object?>>[];
+  @override
+  Stream<NotificationAction> get actions => const Stream.empty();
+  @override
+  Future<void> showProgress({
+    required String job,
+    required String title,
+    required String content,
+    required int progress,
+    required int total,
+    required bool done,
+    required bool cancellable,
+    String? actionLabel,
+    String? actionTarget,
+    Map<String, Object?> look = const {},
+  }) async => calls.add({
+    'job': job,
+    'title': title,
+    'content': content,
+    'done': done,
+    'action': actionLabel,
+    'target': actionTarget,
+    'look': look,
+  });
+  @override
+  Future<void> showAlert({
+    required String key,
+    required String title,
+    required String content,
+    String navigateTo = '',
+    String? actionLabel,
+    String? actionTarget,
+    bool urgent = false,
+    String icon = '',
+    String channel = '',
+    int timeoutMs = 0,
+    String? replyTo,
+  }) async {}
+  @override
+  Future<void> cancelAlert(String key) async {}
 }

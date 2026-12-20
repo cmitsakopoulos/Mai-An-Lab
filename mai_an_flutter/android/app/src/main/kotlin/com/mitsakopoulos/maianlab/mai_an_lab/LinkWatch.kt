@@ -42,8 +42,17 @@ object LinkWatch {
         val app = context.applicationContext
         val ch = MethodChannel(messenger, "mai_an/link_watch")
         ch.setMethodCallHandler { call, result ->
-            if (call.method == "state") result.success(state(app))
-            else result.notImplemented()
+            when (call.method) {
+                "state" -> result.success(state(app))
+                // H4: the app's page in Settings, where Battery is.
+                "openBattery" -> {
+                    val i = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", app.packageName, null))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    result.success(runCatching { app.startActivity(i) }.isSuccess)
+                }
+                else -> result.notImplemented()
+            }
         }
         channel = ch
         start(app)
@@ -163,6 +172,10 @@ object LinkWatch {
             "saver" to (pm?.isPowerSaveMode ?: false),
             "exempt" to (pm?.isIgnoringBatteryOptimizations(app.packageName) ?: false),
             "bucket" to bucket,
+            // Battery set to Restricted: long jobs get stopped off screen.
+            "restricted" to if (Build.VERSION.SDK_INT >= 28)
+                app.getSystemService(android.app.ActivityManager::class.java)
+                    ?.isBackgroundRestricted else null,
             "battery" to battery(app),
             "net" to lastNet,
             "sdk" to Build.VERSION.SDK_INT,

@@ -358,7 +358,11 @@ class AppUpdateActions extends StatelessWidget {
             style: pill,
             icon: const Icon(Icons.system_update_rounded, size: 18),
             label: Text(
-              u.state == AppUpdateState.failed ? 'Try again' : 'Update now',
+              u.state == AppUpdateState.failed
+                  ? 'Try again'
+                  : u.downloaded
+                  ? 'Install'
+                  : 'Update now',
             ),
             onPressed: u.offer == null || u.keyMismatch ? null : u.update,
           ),

@@ -1,7 +1,21 @@
 import 'dart:async';
 
+import '../core/progress_notify.dart';
 import '../sync/sync_manager.dart';
 import 'wake_channel.dart';
+
+/// The jobs that show on the wake card while a computer has woken the
+/// phone (L4), instead of a card of their own: the ones with that
+/// computer.
+bool foldsIntoWake(String job, ProgressLook look) =>
+    job == 'send' ||
+    job == 'offload' ||
+    job == 'backup' ||
+    (job == 'download' && look.from == ProgressEnd.computer);
+
+/// The jobs Disconnect stops: what goes to the computer. Songs coming
+/// from it stop with the link and carry on next time.
+const _stopOnDisconnect = {'send', 'offload', 'backup'};
 
 /// Runs a wake (5.1 N3) between [WakeChannel] and the sync manager: the
 /// ticket goes to each computer the phone connects to; after a wake, the
@@ -29,6 +43,8 @@ class WakeSession {
   }) : _clock = clock ?? DateTime.now {
     sync.addListener(_changed);
     wake.addListener(_wakeChanged);
+    ProgressNotifier.running.addListener(_show);
+    wake.onDisconnect = disconnect;
     _timer = Timer.periodic(tick, (_) => _check());
     _changed();
     _wakeChanged();
@@ -40,7 +56,11 @@ class WakeSession {
   final DateTime Function() _clock;
   Timer? _timer;
 
-  DateTime? _since, _quietSince, _reachedAt;
+  DateTime? _since, _quietSince, _reachedAt, _droppedAt;
+
+  /// A drop shorter than this, with nothing running, leaves the card as it
+  /// was (L6): Wi-Fi hand-overs and path switches don't flicker it.
+  static const dropGrace = Duration(seconds: 10);
 
   void _wakeChanged() {
     if (wake.woken && _since == null) {
@@ -50,6 +70,59 @@ class WakeSession {
     } else if (!wake.woken) {
       _since = null;
     }
+    ProgressNotifier.fold = wake.woken
+        ? (n) => foldsIntoWake(n.job, n.look)
+        : null;
+  }
+
+  String get _peer => sync.macName('your computer');
+
+  /// What the wake card shows (Wake.kt): reaching the computer, connected
+  /// to it, or busy with one of its jobs (which then has no card of its
+  /// own). The computer's name, never "your computer" when it is known.
+  Map<String, Object?> card() {
+    final info = sync.reachInfo;
+    final peer = _peer;
+    final lines = info['lines'];
+    final busy = ProgressNotifier.running.value.values
+        .where((s) => foldsIntoWake(s.job, s.look))
+        .firstOrNull;
+    final connected =
+        sync.isConnected ||
+        (busy == null &&
+            _droppedAt != null &&
+            _clock().difference(_droppedAt!) < dropGrace);
+    return {
+      'state': busy != null
+          ? 'busy'
+          : connected
+          ? 'connected'
+          : 'reaching',
+      'peer': peer,
+      'from': sync.computerEnd.name,
+      'title':
+          busy?.title ?? (connected ? 'Connected to $peer' : 'Reaching $peer…'),
+      'text': busy?.content ?? '${info['text'] ?? ''}',
+      'lines': [if (lines is List) ...lines.map((l) => '$l')],
+      'sub': '${info['short'] ?? ''}',
+      if (busy != null) ...{
+        'job': busy.job,
+        'progress': busy.done,
+        'total': busy.total,
+        'look': busy.lookMap,
+      },
+    };
+  }
+
+  /// The card's Disconnect: the computer's jobs stop, the link goes for
+  /// now, and the card says so for a moment.
+  void disconnect() {
+    final peer = _peer;
+    for (final job in ProgressNotifier.running.value.keys.toList()) {
+      if (_stopOnDisconnect.contains(job)) ProgressNotifier.cancelJob(job);
+    }
+    sync.disconnectForNow();
+    unawaited(_end(summary: 'Disconnected from $peer'));
   }
 
   void _changed() {
@@ -59,8 +132,15 @@ class WakeSession {
         unawaited(wake.offerTo(key, c.postWake));
       }
       if (_since != null) _reachedAt ??= _clock();
+      _droppedAt = null;
+    } else if (_reachedAt != null) {
+      _droppedAt ??= _clock();
     }
-    if (wake.woken) wake.say(wakeText(sync.reachInfo));
+    _show();
+  }
+
+  void _show() {
+    if (wake.woken) wake.say(card());
   }
 
   /// Whether the phone is in use from the computer now.
@@ -93,13 +173,25 @@ class WakeSession {
       unawaited(_end());
     } else {
       wake.keep();
+      // The grace for a drop ran out: the card says it is reaching.
+      if (_droppedAt != null) _show();
     }
   }
 
-  Future<void> _end() async {
+  Future<void> _end({String? summary}) async {
+    final since = _since, reached = _reachedAt;
     _since = null;
     _reachedAt = null;
-    await wake.finish();
+    _droppedAt = null;
+    // "Studio Mac was connected for 4 min": only after a real visit.
+    var text = summary ?? '';
+    if (summary == null && since != null && reached != null) {
+      final min = _clock().difference(reached).inMinutes;
+      text = min < 1
+          ? '$_peer was connected for a moment'
+          : '$_peer was connected for $min min';
+    }
+    await wake.finish(summary: text);
     sync.wakeEnded();
   }
 
@@ -107,17 +199,8 @@ class WakeSession {
     _timer?.cancel();
     sync.removeListener(_changed);
     wake.removeListener(_wakeChanged);
+    ProgressNotifier.running.removeListener(_show);
+    wake.onDisconnect = null;
+    ProgressNotifier.fold = null;
   }
-}
-
-/// The wake-up notification's text from the link info ([reachNotice]):
-/// "Connected to Studio Mac · Remote · direct · 14 ms" on the first line
-/// (the collapsed view), then one fact a line.
-String wakeText(Map<String, Object?> info) {
-  final first = [
-    '${info['title'] ?? ''}',
-    '${info['text'] ?? ''}',
-  ].where((s) => s.isNotEmpty).toSet().join(' · ');
-  final lines = info['lines'];
-  return [first, if (lines is List) ...lines.map((l) => '$l')].join('\n');
 }

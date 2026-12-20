@@ -257,6 +257,7 @@ class RecordingBridge implements NotificationBridge {
     required bool cancellable,
     String? actionLabel,
     String? actionTarget,
+    Map<String, Object?> look = const {},
   }) async =>
       calls.add({'job': job, 'title': title, 'content': content, 'done': done});
   @override

@@ -278,6 +278,7 @@ abstract final class MaianNative {
     required bool cancellable,
     String? actionLabel,
     String? actionTarget,
+    Map<String, Object?> look = const {},
   }) => _ios && !done
       ? Future.value()
       : _invokeMobile<Object?>('showProgressNotification', {
@@ -290,6 +291,7 @@ abstract final class MaianNative {
           'cancellable': cancellable,
           'actionLabel': actionLabel,
           'actionTarget': actionTarget,
+          'look': look,
         });
 
   static Future<void> showAlert({

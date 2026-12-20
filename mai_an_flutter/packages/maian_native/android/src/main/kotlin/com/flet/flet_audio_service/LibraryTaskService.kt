@@ -39,6 +39,7 @@ class LibraryTaskService : Service() {
         val progress: Int,
         val total: Int,
         val cancellable: Boolean = true,
+        val look: Map<String, Any?> = emptyMap(),
     )
 
     companion object {
@@ -47,7 +48,7 @@ class LibraryTaskService : Service() {
         private const val STALE_MS = 20 * 60 * 1000L
         private const val RETRY_START_MS = 15_000L
 
-        /** Running jobs, keyed by jobKey ("download", "sync", "dsp", "metadata"). */
+        /** Running jobs, keyed by jobKey ("download", "send", "receive", "update", …). */
         val jobs = LinkedHashMap<String, Job>()
 
         private var instance: LibraryTaskService? = null
@@ -59,6 +60,12 @@ class LibraryTaskService : Service() {
             "sync" -> 9200
             "dsp" -> 9300
             "metadata" -> 9400
+            "send" -> 9210
+            "receive" -> 9220
+            "offload" -> 9230
+            "backup" -> 9240
+            "update" -> 9500
+            "update-engine" -> 9510
             else -> 9000 + (job.hashCode() and 0x3FF)
         }
 
@@ -169,7 +176,7 @@ class LibraryTaskService : Service() {
             try {
                 nm.notify(id, ProgressNotifications.build(
                     this, id, j.jobKey, j.title, j.content, j.progress, j.total,
-                    done = false, cancellable = j.cancellable))
+                    done = false, cancellable = j.cancellable, look = j.look))
             } catch (e: SecurityException) {
                 Log.w(TAG, "notify denied for ${j.jobKey}: ${e.message}")
             }
@@ -226,6 +233,7 @@ class LibraryTaskService : Service() {
             anchor.total,
             done = false,
             cancellable = anchor.cancellable,
+            look = anchor.look,
         )
     }
 }

@@ -206,20 +206,40 @@ class DspOffload extends ChangeNotifier {
     }
     _cancel = false;
     progress = 0;
-    detail = 'Initiating offload...';
+    detail = 'Starting…';
     notifyListeners();
+    final mac = manager.macName('the computer');
+    void stop() {
+      _cancel = true;
+      debugPrint('DSP offload cancelled via system notification');
+    }
+
+    // PLAN_LIVE_NOTIFICATIONS.md, L0/L2: its own card, phone → computer,
+    // two phases; long enough for the status bar chip.
     final notifier = ProgressNotifier(
-      'sync',
-      automatic ? 'Analysing on the computer' : 'DSP Offload to computer',
-      onCancel: () {
-        _cancel = true;
-        debugPrint('DSP offload cancelled via system notification');
-      },
+      'offload',
+      'Analysing on $mac',
+      onCancel: stop,
+      onTimeout: stop,
+      look: manager.transferLook(
+        'analyse',
+        phases: const ['Analyse', 'Update library'],
+        live: true,
+      ),
     );
 
     void onProgress(int done, int total, String current, double rate) {
       final r = pyRound1(rate).toStringAsFixed(1);
-      notifier.update(done, total, '$done/$total tracks ($r t/s) · $current');
+      final eta = rate > 0 && done < total
+          ? ((total - done) / rate).round()
+          : null;
+      notifier.update(
+        done,
+        total,
+        '$done of $total songs · $current',
+        phase: 0,
+        eta: eta,
+      );
       progress = done / math.max(1, total);
       detail = 'Processed $done/$total ($r tracks/s) • $current';
       if (!manager.host.inBackground) notifyListeners();
@@ -230,9 +250,10 @@ class DspOffload extends ChangeNotifier {
       await manager.activity(() async {
         var summary = '';
         try {
-          notifier.stage('Sending ${missing.length} tracks to the computer…');
+          notifier.stage('Sending ${missing.length} songs to $mac…', phase: 0);
           final res = await _rideThrough(client, missing, onProgress, (m) {
-            notifier.stage(m);
+            // L6: the same card says it's paused, and "Resumed" after.
+            notifier.pause('Paused · $mac out of reach. $m');
             detail = m;
             if (!manager.host.inBackground) notifyListeners();
           });
@@ -240,16 +261,18 @@ class DspOffload extends ChangeNotifier {
           if (_cancel) {
             end = OffloadEnd.cancelled;
             summary =
-                'DSP offload cancelled (${res.analysed} of '
-                '${missing.length} done).';
+                'Analysis on $mac stopped: ${res.analysed} of '
+                '${missing.length} songs done.';
           } else if (res.failed > 0) {
             end = OffloadEnd.done;
             summary =
-                'Offload finished: ${res.analysed} analysed, '
+                '${res.analysed} songs analysed on $mac · '
                 '${res.failed} failed.';
           } else {
             end = OffloadEnd.done;
-            summary = 'Offload complete: ${res.analysed} tracks analysed.';
+            summary = res.analysed == 1
+                ? '1 song analysed on $mac.'
+                : '${res.analysed} songs analysed on $mac.';
           }
           result = (
             end: end,
@@ -260,12 +283,12 @@ class DspOffload extends ChangeNotifier {
           );
           _finish(result);
           if (res.analysed > 0) {
-            notifier.stage('Rebuilding similarity graph…');
+            notifier.stage('Updating mixes and suggestions…', phase: 1);
             await library.rebuildSimilarityGraph();
           }
         } on CompanionAuthError {
           summary =
-              'DSP offload stopped: the computer no longer accepts this phone. '
+              'Analysis stopped: $mac no longer accepts this phone. '
               'Pair again.';
           result = out(OffloadEnd.authLost, summary);
           _finish(result);
@@ -277,12 +300,12 @@ class DspOffload extends ChangeNotifier {
             result = out(OffloadEnd.macOff, summary);
           } else if (isNetworkError(e)) {
             summary =
-                'DSP offload stopped: lost connection to the computer. Progress '
-                'so far was saved.';
+                'Analysis stopped: lost the connection to $mac. What was done '
+                'is saved.';
             result = out(OffloadEnd.netLost, summary);
           } else {
             debugPrint('DSP offload failed: $e');
-            summary = 'DSP offload failed: $e';
+            summary = 'Analysis on $mac failed: $e';
             result = out(OffloadEnd.error, summary);
           }
           _finish(result);

@@ -13,6 +13,14 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Added
 
+- **Live progress on Android.** Update downloads carry on in the
+  background with their own card and an Install button when ready. Every
+  long job's card shows where songs go (phone, computer, Soulseek), a
+  phase bar and time left; on Android 16 long jobs get the status bar chip
+  (Settings → Permissions → "Show progress in the status bar"). The
+  computer's connection is one card that says reaching, connected or what
+  it's doing, with **Disconnect**. A send cut off by a lost link offers
+  Retry. The dock's activity pill shows transfers with a computer.
 - **A new first run** on the phone and the Mac. The phone: welcome, your
   music folder (with why Android asks for access to all files), pairing a
   Mac, Soulseek, notifications, then accent colour and start page. Every

@@ -4029,7 +4029,7 @@ class CompanionServer {
           'From $sender',
           _batchReceived == 1
               ? 'Received ${_baseName(dest)}'
-              : 'Received $_batchReceived tracks',
+              : 'Received $_batchReceived songs',
         );
         _batchReceived = 0;
       }

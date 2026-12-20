@@ -34,11 +34,13 @@ abstract interface class WakePlatform {
   /// `{woken: bool, at: epoch ms}`: whether this start is a wake.
   Future<Map<String, Object?>> state();
 
-  /// One line for the wake's notification.
-  Future<void> status(String line);
+  /// What the wake's card shows ([WakeSession.card]): its state
+  /// (reaching, connected, busy), title, text and, when busy, the job.
+  Future<void> status(Map<String, Object?> card);
 
-  /// The work after a wake is done: the notification goes.
-  Future<void> done();
+  /// The work after a wake is done: the card goes, leaving [summary]
+  /// ("Studio Mac was connected for 4 min") for a few seconds.
+  Future<void> done({String summary = ''});
 
   /// Still working: the wake's own time limit starts again (it ends
   /// itself a few minutes after the last of these, should Dart stop).
@@ -46,6 +48,9 @@ abstract interface class WakePlatform {
 
   set onWoken(void Function()? f);
   set onToken(void Function(String token)? f);
+
+  /// The card's Disconnect button.
+  set onDisconnect(void Function()? f);
 }
 
 class AndroidWake implements WakePlatform {
@@ -56,6 +61,8 @@ class AndroidWake implements WakePlatform {
           _onWoken?.call();
         case 'token':
           if (call.arguments case final String t) _onToken?.call(t);
+        case 'disconnect':
+          _onDisconnect?.call();
       }
     });
   }
@@ -63,7 +70,10 @@ class AndroidWake implements WakePlatform {
   static const _ch = MethodChannel('mai_an/wake');
   void Function()? _onWoken;
   void Function(String)? _onToken;
+  void Function()? _onDisconnect;
 
+  @override
+  set onDisconnect(void Function()? f) => _onDisconnect = f;
   @override
   set onWoken(void Function()? f) => _onWoken = f;
   @override
@@ -78,9 +88,11 @@ class AndroidWake implements WakePlatform {
   }
 
   @override
-  Future<void> status(String line) => _ch.invokeMethod<void>('status', line);
+  Future<void> status(Map<String, Object?> card) =>
+      _ch.invokeMethod<void>('status', card);
   @override
-  Future<void> done() => _ch.invokeMethod<void>('done');
+  Future<void> done({String summary = ''}) =>
+      _ch.invokeMethod<void>('done', summary);
 
   @override
   Future<void> keep() => _ch.invokeMethod<void>('keep');
@@ -113,14 +125,17 @@ abstract interface class WakeChannel implements Listenable {
     Future<bool> Function(String? ticket, String? gateway) post,
   );
 
-  /// Says what the wake is doing, on its notification.
-  void say(String line);
+  /// Shows what the wake is doing on its card ([WakePlatform.status]).
+  void say(Map<String, Object?> card);
 
   /// Still in use: the wake goes on.
   void keep();
 
-  /// The work after a wake is done.
-  Future<void> finish();
+  /// The work after a wake is done; [summary] stays a few seconds.
+  Future<void> finish({String summary = ''});
+
+  /// The card's Disconnect button was tapped.
+  set onDisconnect(void Function()? f);
 }
 
 class FirebaseWake extends ChangeNotifier implements WakeChannel {
@@ -137,6 +152,9 @@ class FirebaseWake extends ChangeNotifier implements WakeChannel {
     _platform.onWoken = _onWoken;
     _platform.onToken = (_) => unawaited(register(force: true));
   }
+
+  @override
+  set onDisconnect(void Function()? f) => _platform.onDisconnect = f;
 
   final WakePlatform _platform;
   final Object? Function(String) _pref;
@@ -250,10 +268,11 @@ class FirebaseWake extends ChangeNotifier implements WakeChannel {
   final _offering = <String>{};
 
   @override
-  void say(String line) {
-    if (!woken || line == _said) return;
-    _said = line;
-    unawaited(_platform.status(line).catchError((_) {}));
+  void say(Map<String, Object?> card) {
+    final key = jsonEncode(card);
+    if (!woken || key == _said) return;
+    _said = key;
+    unawaited(_platform.status(card).catchError((_) {}));
   }
 
   @override
@@ -262,13 +281,13 @@ class FirebaseWake extends ChangeNotifier implements WakeChannel {
   }
 
   @override
-  Future<void> finish() async {
+  Future<void> finish({String summary = ''}) async {
     if (!woken) return;
     woken = false;
     _said = '';
     notifyListeners();
     try {
-      await _platform.done();
+      await _platform.done(summary: summary);
     } catch (_) {}
   }
 

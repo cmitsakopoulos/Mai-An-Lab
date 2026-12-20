@@ -124,7 +124,7 @@ void main() {
     expect(mac.offloaded, ['/m/1.flac', '/m/2.flac', '/m/3.flac']);
     expect(lib.missing, isEmpty);
     expect(lib.rebuilds, 1);
-    expect(host.snacks.last, 'Offload complete: 3 tracks analysed.');
+    expect(host.snacks.last, '3 songs analysed on Test Mac.');
     expect(host.prefs[DspOffload.autoPref], isTrue);
   });
 
@@ -158,7 +158,7 @@ void main() {
     mac.offloadFails.add('/m/2.flac');
     expect(await o.maybeAuto(force: true), isTrue);
     expect(lib.missing, ['/m/2.flac']);
-    expect(host.snacks.last, 'Offload finished: 2 analysed, 1 failed.');
+    expect(host.snacks.last, '2 songs analysed on Test Mac · 1 failed.');
     mac.offloaded.clear();
     lib.missing.add('/m/4.flac'); // a new track arrives
     expect(await o.maybeAuto(force: true), isTrue);
@@ -189,7 +189,7 @@ void main() {
       ..offloadErrorAt = 0;
     expect(await o.maybeAuto(force: true), isTrue);
     expect(lib.missing, hasLength(3));
-    expect(host.snacks.last, contains('lost connection'));
+    expect(host.snacks.last, contains('lost the connection'));
     mac.offloadError = null;
     expect(await o.maybeAuto(force: true), isTrue);
     expect(lib.missing, isEmpty);

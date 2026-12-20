@@ -43,13 +43,26 @@ class Notices {
 
   static final _buttons = <String, (VoidCallback, DateTime)>{};
   static int _seq = 0;
+  static final _pressed = <String>{};
 
   /// The `run:<id>` button (Undo, Install…): runs the action it was posted
   /// with, once, while its notification can still be showing.
+  ///
+  /// A button whose action is gone (Android closed the app since, or it
+  /// expired) says so instead of opening the app to nothing.
   static void run(String id) {
     _forget();
     final f = _buttons.remove(id)?.$1;
-    if (f == null) return;
+    if (f == null) {
+      if (_pressed.contains(id)) return;
+      notify(
+        'Mai An',
+        'That button has expired. Do it again from the app.',
+        key: 'button-expired',
+      );
+      return;
+    }
+    _pressed.add(id);
     try {
       f();
     } catch (e) {
@@ -66,6 +79,13 @@ class Notices {
     _forget();
     return _buttons.length;
   }
+
+  /// A notification button target that runs [f] once (a `run:` target), for a
+  /// card's action such as a finished job's Retry.
+  static String button(
+    VoidCallback f, {
+    Duration until = keepProblemButtonFor,
+  }) => 'run:${_keep(f, until)}';
 
   static String _keep(VoidCallback f, Duration until) {
     _forget();

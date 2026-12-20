@@ -328,7 +328,7 @@ class HouseholdDownloads extends ChangeNotifier {
       final card = _cards.putIfAbsent(
         job.uid,
         () => ProgressNotifier(
-          'downloads:${job.uid}',
+          'household-${job.uid}',
           '${job.source} · ${name(job.targetDevice)}',
           onCancel: () => unawaited(stop(job.uid)),
         ),

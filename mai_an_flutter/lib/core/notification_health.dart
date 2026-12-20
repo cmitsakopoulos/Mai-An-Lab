@@ -7,6 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../player/queue_store.dart' show Prefs;
 import 'app_version.dart';
+import 'progress_notify.dart';
 
 /// Whether the app's messages can be seen (PLAN_NOTIFICATIONS.md, N6).
 /// They are only OS notifications now, so when those are off the app says
@@ -53,10 +54,24 @@ class AppNotifications extends ChangeNotifier {
       ? '${channelsOff.single} notifications are off'
       : '${channelsOff.join(' and ')} notifications are off';
 
+  /// Settings → Permissions → "Show progress in the status bar" (L3).
+  static const liveKey = 'live_progress';
+
+  /// Long jobs may ask Android 16 for the status bar chip.
+  bool get liveProgress => ProgressNotifier.liveAllowed;
+
+  void setLiveProgress(bool on) {
+    if (on == ProgressNotifier.liveAllowed) return;
+    ProgressNotifier.liveAllowed = on;
+    unawaited(_prefs?.set(liveKey, on));
+    notifyListeners();
+  }
+
   /// The card's Close stays closed until an update.
   void attach(Prefs prefs) {
     _prefs = prefs;
     _closed = prefs.getString(_closedKey, '') == kAppVersion;
+    ProgressNotifier.liveAllowed = prefs.getBool(liveKey, true);
   }
 
   /// Reads the state again (at start and whenever the app comes back).

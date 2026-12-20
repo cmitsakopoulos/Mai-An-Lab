@@ -9,6 +9,9 @@
     <!-- LibraryTaskService: keeps downloads / metadata sync / analysis alive
          with the screen off. Required for the dataSync type on Android 14+. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <!-- Android 16 Live Updates: long jobs (an update download, a big
+         transfer) may ask for the status bar chip (PLAN_LIVE_NOTIFICATIONS.md, L3). -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS"/>
 
     <!-- SoulseekBridge.engineIdentity: Android 11+ hides other apps'
          packages unless named here. -->

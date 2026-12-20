@@ -41,21 +41,25 @@ class BackupUpload {
       throw const BackupRefused('Connect to the computer first');
     }
     running = true;
-    final notifier = ProgressNotifier('sync', 'State Backup Upload')
-      ..stage('Creating snapshot bundle…');
+    final mac = manager.macName('the computer');
+    final notifier = ProgressNotifier(
+      'backup',
+      'Backing up to $mac',
+      look: manager.transferLook('backup', phases: const ['Pack', 'Upload']),
+    )..stage('Packing your library state…', phase: 0);
     stage?.call('Creating snapshot bundle...');
     var summary = '';
     try {
       return await manager.activity(() async {
         try {
           final path = await bundles.export();
-          notifier.stage('Transmitting bundle to the computer…');
+          notifier.stage('Uploading to $mac…', phase: 1);
           stage?.call('Transmitting bundle to the computer...');
           final res = await client.uploadStateBundle(path);
           final saved = '${res['saved_path'] ?? 'mai_an_lab_state.zip'}'
               .split('/')
               .last;
-          summary = 'Backup saved on the computer: $saved';
+          summary = 'Backup saved on $mac: $saved';
           try {
             File(path).deleteSync();
           } on FileSystemException {
@@ -63,7 +67,7 @@ class BackupUpload {
           }
           return saved;
         } catch (e) {
-          summary = 'Backup upload failed: $e';
+          summary = 'Backup to $mac failed: $e';
           rethrow;
         } finally {
           notifier.finish(summary);

@@ -401,6 +401,12 @@ const kSettingRows = [
     'Permission access',
     ['permission', 'notification', 'microphone', 'storage', 'grant'],
   ),
+  SettingRow(
+    SettingsPage.permissions,
+    'permissions.messages',
+    'Show progress in the status bar',
+    ['live', 'chip', 'status bar', 'progress', 'notification', 'messages'],
+  ),
   SettingRow(SettingsPage.advanced, 'advanced.reset', 'Reset', [
     'wipe',
     'database',

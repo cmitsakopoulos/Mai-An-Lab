@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../analysis/library_analysis.dart';
+import '../core/progress_notify.dart';
 import 'frost.dart';
 import 'tokens.dart';
 
@@ -14,16 +15,26 @@ class ActivityPill extends StatefulWidget {
     required this.analysis,
     this.onSnack,
     this.onOpenAudioSettings,
+    this.onOpenDevices,
     this.grouped = true,
   });
 
   final DspAnalysis analysis;
   final void Function(String text)? onSnack;
   final VoidCallback? onOpenAudioSettings;
+
+  /// Opens Devices & Sync, from a transfer's pill (L7).
+  final VoidCallback? onOpenDevices;
   final bool grouped;
 
   /// Whether [ActivityPill] currently occupies space above the mini player.
-  static bool isVisible(DspAnalysis analysis) => analysis.running;
+  static bool isVisible(DspAnalysis analysis) =>
+      analysis.running || transfer() != null;
+
+  /// The job with another device to show (L7): sending, receiving, backup
+  /// or analysis on a computer. Soulseek downloads have the source capsule.
+  static ProgressSnapshot? transfer() =>
+      ProgressNotifier.computerJobs.firstOrNull;
 
   @override
   State<ActivityPill> createState() => _ActivityPillState();
@@ -33,11 +44,13 @@ class _ActivityPillState extends State<ActivityPill> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.analysis,
+      listenable: Listenable.merge([widget.analysis, ProgressNotifier.running]),
       builder: (context, _) {
-        final visible = widget.analysis.running;
-        final card = visible
+        final t = ActivityPill.transfer();
+        final card = widget.analysis.running
             ? _buildAnalysisCard(context, widget.analysis)
+            : t != null
+            ? _buildTransferCard(context, t)
             : null;
         return AnimatedSize(
           duration: Tokens.motionBase,
@@ -113,6 +126,126 @@ class _ActivityPillState extends State<ActivityPill> {
           onPressed: analysis.cancel,
         ),
       ],
+    );
+  }
+}
+
+extension on _ActivityPillState {
+  /// "Sending to Studio Mac · 12 of 48 songs", with a moving arrow (still
+  /// with Reduce Motion) and Cancel.
+  Widget _buildTransferCard(BuildContext context, ProgressSnapshot s) {
+    final accent = Theme.of(context).colorScheme.primary;
+    final out =
+        s.look.to == ProgressEnd.computer ||
+        s.look.to == ProgressEnd.server ||
+        s.job == 'send' ||
+        s.job == 'backup' ||
+        s.job == 'offload';
+    final f = s.fraction;
+    return _PillFrame(
+      key: const ValueKey('active_transfer'),
+      grouped: widget.grouped,
+      progress: s.paused ? 0 : f,
+      progressColor: s.paused ? context.tones.dim : accent,
+      onTap: widget.onOpenDevices,
+      leading: _IconBadge(
+        color: accent,
+        child: _FlowArrow(color: accent, up: out, still: s.paused),
+      ),
+      headline: s.title,
+      detail: s.content.isEmpty ? 'Starting…' : s.content,
+      pctText: f == null || s.paused ? null : '${(f * 100).round()}%',
+      pctColor: accent,
+      trailing: [
+        IconButton(
+          icon: const Icon(Icons.close_rounded, size: 18),
+          color: context.tones.dim,
+          tooltip: 'Stop',
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+          onPressed: () => ProgressNotifier.cancelJob(s.job),
+        ),
+      ],
+    );
+  }
+}
+
+/// An arrow that drifts the way the data goes, again and again.
+class _FlowArrow extends StatefulWidget {
+  const _FlowArrow({required this.color, required this.up, this.still = false});
+
+  final Color color;
+  final bool up, still;
+
+  @override
+  State<_FlowArrow> createState() => _FlowArrowState();
+}
+
+class _FlowArrowState extends State<_FlowArrow>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_FlowArrow old) {
+    super.didUpdateWidget(old);
+    _sync();
+  }
+
+  void _sync() {
+    final move = !widget.still && !MediaQuery.disableAnimationsOf(context);
+    if (move && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    } else if (!move && _ctrl.isAnimating) {
+      _ctrl
+        ..stop()
+        ..value = 0.5;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = Icon(
+      widget.still
+          ? Icons.pause_rounded
+          : widget.up
+          ? Icons.arrow_upward_rounded
+          : Icons.arrow_downward_rounded,
+      size: 16,
+      color: widget.color,
+    );
+    return ClipRect(
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (_, child) {
+          final t = _ctrl.value;
+          final dy = (widget.up ? -1 : 1) * (t - 0.5) * 12;
+          final fade = 1 - (2 * (t - 0.5)).abs();
+          return Opacity(
+            opacity: _ctrl.isAnimating ? fade.clamp(0.0, 1.0) : 1,
+            child: Transform.translate(
+              offset: Offset(0, _ctrl.isAnimating ? dy : 0),
+              child: child,
+            ),
+          );
+        },
+        child: icon,
+      ),
     );
   }
 }

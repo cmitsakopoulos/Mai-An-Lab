@@ -868,20 +868,20 @@ void main() {
         // The upload's own notification says where it went; nothing else.
         expect(
           bridge.calls.last['content'],
-          'Backup saved on the computer: mai_an_lab_state_0.zip',
+          'Backup saved on Test Mac: mai_an_lab_state_0.zip',
         );
         expect(notices.posted, isEmpty);
         final sync = [
           for (final c in bridge.calls)
-            if (c['job'] == 'sync') '${c['done']} ${c['content']}',
+            if (c['job'] == 'backup') '${c['done']} ${c['content']}',
         ];
         expect(sync, [
-          'false Creating snapshot bundle…',
-          'false Transmitting bundle to the computer…',
-          'true Backup saved on the computer: mai_an_lab_state_0.zip',
+          'false Packing your library state…',
+          'false Uploading to Test Mac…',
+          'true Backup saved on Test Mac: mai_an_lab_state_0.zip',
         ]);
         expect(bridge.calls.map((c) => c['title']).toSet(), {
-          'State Backup Upload',
+          'Backing up to Test Mac',
         });
         await drain(tester);
       },
@@ -900,7 +900,7 @@ void main() {
       expect(notices.posted, isEmpty);
       expect(File(bundles.exported.single).existsSync(), isTrue);
       final last = (NotificationBridge.instance as RecordingBridge).calls.last;
-      expect(last['content'], 'Backup upload failed: ${mac.uploadError}');
+      expect(last['content'], 'Backup to Test Mac failed: ${mac.uploadError}');
       expect(last['done'], isTrue);
       await drain(tester);
     });
@@ -923,7 +923,7 @@ void main() {
 
     List<String> syncNotes() => [
       for (final c in (NotificationBridge.instance as RecordingBridge).calls)
-        if (c['job'] == 'sync') '${c['done']} ${c['content']}',
+        if (c['job'] == 'offload') '${c['done']} ${c['content']}',
     ];
 
     testWidgets('off: no count yet, the button disabled', (tester) async {
@@ -961,7 +961,7 @@ void main() {
 
       await tester.tap(find.text('Offload to computer'));
       await tester.pump();
-      expect(find.text('Initiating offload...'), findsOneWidget);
+      expect(find.text('Starting…'), findsOneWidget);
       expect(find.text('Cancel'), findsOneWidget);
       expect(offloadButton(tester).onTap, isNull);
       await tester.pump(const Duration(seconds: 1));
@@ -977,10 +977,7 @@ void main() {
         ['/m/1.flac', '/m/2.flac', '/m/3.flac'],
       ]);
       expect(lib.rebuilds, 1);
-      expect(
-        syncNotes(),
-        contains('true Offload complete: 3 tracks analysed.'),
-      );
+      expect(syncNotes(), contains('true 3 songs analysed on Test Mac.'));
       expect(
         find.text(
           'All tracks analyzed. Similarity walks and auto-play are ready.',
@@ -992,10 +989,10 @@ void main() {
       // About one update a second (the notifier's own clock): the first
       // track lands right after the stage line, the last always shows.
       expect(syncNotes(), [
-        'false Sending 3 tracks to the computer…',
-        'false 3/3 tracks (1.2 t/s) · 3.flac',
-        'false Rebuilding similarity graph…',
-        'true Offload complete: 3 tracks analysed.',
+        'false Sending 3 songs to Test Mac…',
+        'false 3 of 3 songs · 3.flac',
+        'false Updating mixes and suggestions…',
+        'true 3 songs analysed on Test Mac.',
       ]);
       await drain(tester);
     });
@@ -1028,7 +1025,7 @@ void main() {
       expect(lib.rebuilds, 1);
       expect(
         syncNotes(),
-        contains('true DSP offload cancelled (2 of 3 done).'),
+        contains('true Analysis on Test Mac stopped: 2 of 3 songs done.'),
       );
       expect(find.text('1 track require acoustic analysis.'), findsOneWidget);
       expect(offloadButton(tester).onTap, isNotNull);
@@ -1048,7 +1045,7 @@ void main() {
       await tester.tap(find.text('Offload to computer'));
       await tester.pumpAndSettle();
       const text =
-          'DSP offload stopped: the computer no longer accepts this phone. '
+          'Analysis stopped: Test Mac no longer accepts this phone. '
           'Pair again.';
       expect(notices.posted, isEmpty);
       expect(host.pref('companion_paired_token'), isEmpty);
@@ -1096,8 +1093,8 @@ void main() {
       await showCard(tester);
       await tester.tap(find.text('Offload to computer'));
       const text =
-          'DSP offload stopped: lost connection to the computer. Progress so far '
-          'was saved.';
+          'Analysis stopped: lost the connection to Test Mac. What was done '
+          'is saved.';
       // Four tries over ~22 s of pauses, then it says so.
       var said = false;
       for (var i = 0; i < 40 && !said; i++) {

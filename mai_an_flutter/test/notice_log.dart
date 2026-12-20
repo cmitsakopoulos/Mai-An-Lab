@@ -59,6 +59,7 @@ class NoticeLog implements NotificationBridge {
     required bool cancellable,
     String? actionLabel,
     String? actionTarget,
+    Map<String, Object?> look = const {},
   }) async {}
 
   @override

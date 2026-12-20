@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:mai_an_core/releases.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../core/progress_notify.dart';
 import 'companion_client.dart';
 import 'link_cost.dart';
 
@@ -327,6 +328,27 @@ class AppUpdater extends ChangeNotifier {
 
   double? progress;
   String error = '';
+
+  /// Show the download as a notification card (L1), so it carries on and
+  /// can be followed with the app in the background. Off in tests unless
+  /// they give [notifyBridge].
+  bool notify = false;
+  NotificationBridge? notifyBridge;
+
+  /// Whether the app is on screen: in the background a finished download
+  /// waits behind an "is ready" card, since Android won't open its install
+  /// screen from the background.
+  bool Function() inForeground = () => true;
+
+  /// Where the download comes from, for the card (the computer's name).
+  String Function() sourceName = () => 'your computer';
+
+  /// The update is downloaded and checked, waiting for Install.
+  bool get downloaded {
+    final f = _downloaded;
+    return f != null && f.existsSync() && f.lengthSync() == offerSize;
+  }
+
   File? _downloaded;
   bool _cancel = false;
   String? _ownSha;
@@ -735,12 +757,36 @@ class AppUpdater extends ChangeNotifier {
       }
       if (_cancel) return notifyListeners();
     }
+    ProgressNotifier? card;
     try {
       var f = _downloaded;
       if (f == null || !f.existsSync() || f.lengthSync() != offerSize) {
         state = AppUpdateState.downloading;
         progress = 0;
         notifyListeners();
+        final what = isEngine
+            ? 'Downloading the Soulseek engine'
+            : 'Downloading Mai An ${o['version_name'] ?? ''}'.trimRight();
+        final from = gh ? 'GitHub' : sourceName();
+        if (notify) {
+          card = ProgressNotifier(
+            isEngine ? 'update-engine' : 'update',
+            what,
+            onCancel: cancel,
+            onTimeout: cancel,
+            bridge: notifyBridge,
+            look: ProgressLook(
+              kind: 'update',
+              from: gh ? ProgressEnd.github : ProgressEnd.computer,
+              to: ProgressEnd.phone,
+              peer: from,
+              phases: const ['Download', 'Check'],
+              live: true,
+            ),
+          );
+          card.stage('Starting · from $from', phase: 0);
+        }
+        final started = DateTime.now();
         final dir = await platform.downloadDir();
         // Named by the build's hash too, so a piece kept from a dropped
         // download is only ever continued with the same build.
@@ -754,6 +800,19 @@ class AppUpdater extends ChangeNotifier {
           final t = total > 0 ? total : offerSize;
           progress = t > 0 ? got / t : null;
           notifyListeners();
+          if (card != null && t > 0) {
+            final secs = DateTime.now().difference(started).inMilliseconds;
+            final eta = got > 0 && secs > 2000
+                ? ((t - got) * secs / got / 1000).round()
+                : null;
+            card.update(
+              got,
+              t,
+              '${_mb(got)} of ${_mb(t)} · from $from',
+              phase: 0,
+              eta: eta,
+            );
+          }
         }
 
         if (gh) {
@@ -783,6 +842,7 @@ class AppUpdater extends ChangeNotifier {
         state = AppUpdateState.verifying;
         progress = null;
         notifyListeners();
+        card?.stage('Checking the download…', phase: 1);
         final digest = await platform.sha256Of(f.path);
         if (digest != o['sha256']) {
           try {
@@ -801,6 +861,24 @@ class AppUpdater extends ChangeNotifier {
         _downloaded = f;
         _report('downloaded');
       }
+      if (!inForeground()) {
+        // Android won't open its install screen from the background: the
+        // card says it's ready and Install picks up from here.
+        state = AppUpdateState.available;
+        notifyListeners();
+        card?.finish(
+          'Tap Install to put it on this phone.',
+          ('Install', 'update:install'),
+          isEngine
+              ? 'The Soulseek engine update is ready'
+              : o['version_name'] == null
+              ? 'The Mai An update is ready'
+              : 'Mai An ${o['version_name']} is ready',
+        );
+        return;
+      }
+      card?.finish('');
+      card = null;
       if (!await platform.canInstall()) {
         state = AppUpdateState.needsPermission;
         notifyListeners();
@@ -813,8 +891,19 @@ class AppUpdater extends ChangeNotifier {
       if (cancelled) {
         state = AppUpdateState.available;
         notifyListeners();
+        card?.finish('');
+      } else {
+        card?.finish(_describe(e), (
+          'Try again',
+          'update:install',
+        ), "Couldn't download the update");
       }
     }
+  }
+
+  static String _mb(int bytes) {
+    final mb = bytes / (1024 * 1024);
+    return mb >= 100 ? '${mb.round()} MB' : '${mb.toStringAsFixed(1)} MB';
   }
 
   /// What the downloaded APK says it is, before Android sees it: this

@@ -21,6 +21,7 @@ import 'package:mai_an_core/friends.dart' show friendErrorText;
 import 'package:maian_native/maian_native.dart';
 
 import 'core/progress_notify.dart';
+import 'sync/app_update.dart';
 import 'settings/friend_invite_preview.dart' show showFriendInvitePreview;
 import 'sync/friend_link_inbox.dart';
 import 'sync/friends_phone.dart' show FriendNotice, PhoneFriends;
@@ -163,6 +164,7 @@ class AppShellState extends State<AppShell> {
     }
     if (widget.settings?.sync != null) {
       widget.router?.register('sync', _openSync);
+      widget.router?.register('update', _openUpdate);
     }
     if (widget.settings?.workbench != null) {
       widget.router?.register('workbench', _openWorkbenchRoute);
@@ -573,6 +575,30 @@ class AppShellState extends State<AppShell> {
       ..ensureVisualUpdate();
   }
 
+  /// The update cards (L1): Settings → Updates; "install" (the ready
+  /// card's Install, the failed card's Try again) carries on with it.
+  void _openUpdate(String action) {
+    final deps = widget.settings!;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (!mounted) return;
+        openSettings(context, deps, initial: SettingsPage.updates);
+        if (action != 'install') return;
+        final app = deps.sync!.updater;
+        if (app == null) return;
+        final engine = app.engine;
+        // The app's update brings the engine's along; the engine alone
+        // when only it has something new.
+        final appHas =
+            app.state == AppUpdateState.available ||
+            app.state == AppUpdateState.failed ||
+            app.state == AppUpdateState.needsPermission;
+        final target = !appHas && engine != null ? engine : app;
+        if (!target.busy) unawaited(target.update());
+      })
+      ..ensureVisualUpdate();
+  }
+
   /// main.py `_on_notification_navigate`, "downloads": the dock's sheet,
   /// and for the summary card's Retry, the last batch's failures again.
   void _openDownloads(DownloadQueue q, String action) {
@@ -647,7 +673,11 @@ class AppShellState extends State<AppShell> {
     _watched?.removeListener(_playerChanged);
     _watched = null;
     if (widget.downloads != null) widget.router?.unregister('downloads');
-    if (widget.settings?.sync != null) widget.router?.unregister('sync');
+    if (widget.settings?.sync != null) {
+      widget.router
+        ?..unregister('sync')
+        ..unregister('update');
+    }
     if (widget.settings?.workbench != null) {
       widget.router?.unregister('workbench');
     }
@@ -905,6 +935,15 @@ class AppShellState extends State<AppShell> {
                           onOpenAudioSettings: widget.settings == null
                               ? null
                               : () => _openSettings?.call(SettingsPage.audio),
+                          onOpenDevices: switch (widget.settings) {
+                            final deps? when deps.sync != null =>
+                              () => openHubPage(
+                                context,
+                                deps,
+                                SettingsPage.companion,
+                              ),
+                            _ => null,
+                          },
                           grouped: true,
                         ),
                       ),
@@ -997,7 +1036,12 @@ class _ShellInsetsProvider extends StatelessWidget {
     return ValueListenableBuilder<PlayerController?>(
       valueListenable: player,
       builder: (context, p, _) {
-        final listenables = <Listenable>[?p, ?downloads, analysis];
+        final listenables = <Listenable>[
+          ?p,
+          ?downloads,
+          analysis,
+          ProgressNotifier.running,
+        ];
         return ListenableBuilder(
           listenable: Listenable.merge(listenables),
           builder: (context, _) {

@@ -24,6 +24,7 @@ import 'core/finite_job.dart';
 import 'core/haptics.dart';
 import 'core/notification_health.dart';
 import 'core/notification_router.dart';
+import 'core/battery_check.dart';
 import 'core/notify.dart';
 import 'core/progress_notify.dart';
 import 'data/library_repository.dart';
@@ -288,6 +289,11 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // Notifications off: a card on Home says so (PLAN_NOTIFICATIONS.md, N6).
   AppNotifications.instance.attach(syncPrefs);
   Notices.onPost = AppNotifications.instance.missed;
+  // Battery set to Restricted: said once, at the first long job (H4).
+  if (Platform.isAndroid) {
+    final battery = BatteryCheck(syncPrefs);
+    ProgressNotifier.onLongJob = () => unawaited(battery.check());
+  }
   // main.py's automatic artist-metadata pass and refresh_walk_models.
   final metadata = MetadataService(
     repository: () => library.repository,
@@ -419,12 +425,10 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
         return path;
       }
     }
-    void cancel() => soulseek.cancel(transfer);
-    final notifier = ProgressNotifier(
-      'soulseek-file-${identityHashCode(transfer)}',
+    // One card for every song being filed, not one each (H1).
+    final notifier = _soulseekFiling.start(
       transfer.file.basename,
-      onCancel: cancel,
-      onTimeout: cancel,
+      () => soulseek.cancel(transfer),
     );
     String? conversionNote;
     try {
@@ -947,6 +951,21 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
                 'ends its connection.',
     );
     await engine.init();
+    // Update downloads show a card and carry on in the background (L1).
+    for (final u in [updater, engine]) {
+      u
+        ..notify = true
+        ..inForeground = (() => ProgressNotifier.appInForeground)
+        ..sourceName = (() => sync.macName('your computer'));
+    }
+    // Android 15+ stops background work after 6 hours a day (H5).
+    ProgressNotifier.onDailyLimit = () => notify(
+      'Mai An',
+      "Paused: Android's daily limit for background work. Carries on "
+          'when you open Mai An.',
+      kind: NoticeKind.problem,
+      key: 'daily-limit',
+    );
     updater.engine = engine;
     updater.linkCost = engine.linkCost = () => sync.linkCost;
     // Its own prompt only when the app has nothing new (else the app's
@@ -1561,4 +1580,101 @@ class _PhoneScrollBehavior extends MaterialScrollBehavior {
     final platform = super.getPlatform(context);
     return platform == TargetPlatform.iOS ? TargetPlatform.android : platform;
   }
+}
+
+/// The one card for Soulseek songs being filed into the library (H1):
+/// converted, tagged and moved. Several at once share it; it ends with the
+/// last of them.
+final _soulseekFiling = _FilingCard();
+
+class _FilingCard {
+  ProgressNotifier? _card;
+  final _running = <_Filing>[];
+  int _filed = 0;
+  final _notes = <String>[];
+
+  _Filing start(String name, void Function() cancel) {
+    final f = _Filing(this, name, cancel);
+    _running.add(f);
+    _card ??= ProgressNotifier(
+      'soulseek-filing',
+      'Filing Soulseek downloads',
+      onCancel: () {
+        for (final r in _running.toList()) {
+          r.cancel();
+        }
+      },
+      onTimeout: () {
+        for (final r in _running.toList()) {
+          r.cancel();
+        }
+      },
+      look: const ProgressLook(
+        kind: 'download',
+        from: ProgressEnd.soulseek,
+        to: ProgressEnd.phone,
+      ),
+    );
+    return f;
+  }
+
+  void _show(_Filing f) {
+    final card = _card;
+    if (card == null) return;
+    final more = _running.length > 1 ? ' · ${_running.length - 1} more' : '';
+    final title = _running.length > 1
+        ? 'Filing ${_running.length} Soulseek downloads'
+        : 'Filing a Soulseek download';
+    final text = '${f.name}$more · ${f.detail}';
+    final p = f.percent;
+    if (p == null) {
+      card.stage(text, title: title);
+    } else {
+      card.update(p, 100, text, title: title);
+    }
+  }
+
+  void _end(_Filing f, String note) {
+    _running.remove(f);
+    _filed++;
+    if (note.isNotEmpty) _notes.add(note);
+    if (_running.isNotEmpty) return _show(_running.last);
+    final card = _card;
+    _card = null;
+    final n = _filed;
+    final notes = _notes.join(' ');
+    _filed = 0;
+    _notes.clear();
+    card?.finish(
+      notes.isNotEmpty
+          ? notes
+          : n > 1
+          ? '$n songs filed into your library.'
+          : '',
+      n > 0 ? ('Open', 'library:') : null,
+    );
+  }
+}
+
+class _Filing {
+  _Filing(this._owner, this.name, this.cancel);
+  final _FilingCard _owner;
+  final String name;
+  final void Function() cancel;
+  String detail = 'Starting…';
+  int? percent;
+
+  void stage(String text) {
+    detail = text;
+    percent = null;
+    _owner._show(this);
+  }
+
+  void update(int done, int total, String text) {
+    detail = text;
+    percent = total > 0 ? (done * 100 ~/ total) : null;
+    _owner._show(this);
+  }
+
+  void finish(String note) => _owner._end(this, note);
 }

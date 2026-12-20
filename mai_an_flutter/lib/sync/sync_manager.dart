@@ -13,6 +13,7 @@ import 'package:mai_an_core/catalogue.dart'
         StreamDevice,
         parseDeviceKeepFormat;
 
+import '../core/notify.dart' show Notices;
 import '../core/progress_notify.dart';
 import '../downloads/household_downloads.dart';
 import '../stream/streamer.dart' show SongStreamer;
@@ -596,6 +597,10 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Idle auto-off. [enabled] (the user's preference) survives it; a
   /// sleeping manager wakes on Find Mac, the switch, or the next launch.
   bool isAsleep = false;
+
+  /// Asleep because the wake card's Disconnect was tapped (L4): opening
+  /// the app brings the link back.
+  bool _userDisconnected = false;
   late Duration _lastActivity;
   int _busy = 0;
 
@@ -1265,7 +1270,7 @@ class CompanionSyncManager extends ChangeNotifier {
     return true;
   }
 
-  void _sleep() {
+  void _sleep({String why = 'idle'}) {
     isAsleep = true;
     _stopListener();
     _stopLive('idle');
@@ -1277,8 +1282,14 @@ class CompanionSyncManager extends ChangeNotifier {
     lastError = '';
     searchDetail = null;
     _misses = 0;
-    debugPrint('Companion Sync idle for ${idleTimeout.inMinutes} min; paused');
-    _journal('sleep.idle', {'minutes': idleTimeout.inMinutes});
+    if (why == 'idle') {
+      debugPrint(
+        'Companion Sync idle for ${idleTimeout.inMinutes} min; paused',
+      );
+      _journal('sleep.idle', {'minutes': idleTimeout.inMinutes});
+    } else {
+      _journal('sleep.$why');
+    }
     notifyListeners();
   }
 
@@ -1288,6 +1299,7 @@ class CompanionSyncManager extends ChangeNotifier {
   Future<void> start() async {
     _enabled = true;
     isAsleep = false;
+    _userDisconnected = false;
     touch();
     await _savePref('companion_sync_enabled', true);
     lastError = '';
@@ -1430,7 +1442,7 @@ class CompanionSyncManager extends ChangeNotifier {
     if (updater case final u?) unawaited(u.resumed());
     if (!_enabled) return;
     if (isAsleep) {
-      if (_controllingComputer) unawaited(start());
+      if (_controllingComputer || _userDisconnected) unawaited(start());
       return;
     }
     if (_idleExpired()) {
@@ -2782,6 +2794,26 @@ class CompanionSyncManager extends ChangeNotifier {
   /// D2.1). A computer before 5.0 says nothing: it is a Companion.
   DeviceRole get computerRole => DeviceRole.parse(discoveredServer?['role']);
 
+  /// The connected computer as a progress bar's end (L2).
+  ProgressEnd get computerEnd =>
+      endFor(server: computerRole == DeviceRole.server);
+
+  /// What a transfer card to or from the connected computer looks like
+  /// (PLAN_LIVE_NOTIFICATIONS.md, L0): [kind] and the direction.
+  ProgressLook transferLook(
+    String kind, {
+    bool toComputer = true,
+    List<String> phases = const [],
+    bool live = false,
+  }) => ProgressLook(
+    kind: kind,
+    from: toComputer ? ProgressEnd.phone : computerEnd,
+    to: toComputer ? computerEnd : ProgressEnd.phone,
+    peer: _macName(''),
+    phases: phases,
+    live: live,
+  );
+
   /// Whether songs may play on the connected computer: never on the server.
   bool get computerPlays => isConnected && computerRole.plays;
 
@@ -2853,14 +2885,18 @@ class CompanionSyncManager extends ChangeNotifier {
   Future<void> _sendWorker() async {
     final mac = _macName();
     final notifier = ProgressNotifier(
-      'sync',
+      'send',
       'Sending to $mac',
       onCancel: cancelSend,
+      onTimeout: cancelSend,
       asksPermission: true,
+      look: transferLook('send'),
     );
     var sent = 0, dup = 0, failed = 0, netFailures = 0;
     final conversionNotes = <String>{};
     var error = '';
+    // What a lost link left unsent: the card's Retry sends it (L6).
+    final retry = <Map<String, Object?>>[];
     final stillOk = pathGuard(automatic: false, what: 'sending to $mac');
     try {
       await activity(() async {
@@ -2873,6 +2909,10 @@ class CompanionSyncManager extends ChangeNotifier {
           ], path.split('/').last);
           final done = sent + dup + failed;
           final total = done + _sendQueue.length + 1;
+          // A long send asks for the status bar chip (L3).
+          if (total >= liveSongs && !notifier.look.live) {
+            notifier.look = notifier.look.copyWith(live: true);
+          }
           notifier.update(done, total, '$title · ${done + 1} of $total');
           final meta = <String, Object?>{
             'title': title,
@@ -2901,7 +2941,8 @@ class CompanionSyncManager extends ChangeNotifier {
               cancelled: () => _sendCancelled,
               isLoss: (e) => isLinkLoss(e) || isNetworkError(e),
               maxTries: 4,
-              say: (m) => notifier.update(done, total, '$title · $m'),
+              // L6: the same card says it's paused, and "Resumed" after.
+              say: (m) => notifier.pause('Paused · $mac out of reach. $m'),
             );
             if (_truthy(reply['duplicate'])) {
               dup++;
@@ -2933,6 +2974,7 @@ class CompanionSyncManager extends ChangeNotifier {
             if (isNetworkError(e) && !isConnected ||
                 isNetworkError(e) && ++netFailures >= _maxSendNetFailures) {
               error = 'Lost connection to $mac';
+              retry.add(t);
               break;
             }
           }
@@ -2941,6 +2983,9 @@ class CompanionSyncManager extends ChangeNotifier {
       });
     } finally {
       failed += _sendQueue.length;
+      if (retry.isNotEmpty || error.startsWith('Stopped:')) {
+        retry.addAll(_sendQueue);
+      }
       _sendQueue.clear();
       final cancelled = _sendCancelled;
       _sendCancelled = false;
@@ -2953,7 +2998,19 @@ class CompanionSyncManager extends ChangeNotifier {
       ];
       final summary = parts.join(' · ') + (error.isNotEmpty ? ' ($error)' : '');
       // The send's own notification is where the outcome is said.
-      notifier.finish(summary);
+      notifier.finish(
+        summary,
+        retry.isEmpty || cancelled
+            ? null
+            : (
+                'Retry',
+                Notices.button(() {
+                  if (sendTracks(retry) == 0 && !isSending) {
+                    host.snack("Can't send yet: $mac isn't connected.");
+                  }
+                }, until: const Duration(hours: 6)),
+              ),
+      );
       notifyListeners();
     }
   }

@@ -1112,6 +1112,18 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
                 pending: false,
               ),
             ),
+            if (Platform.isAndroid)
+              SettingsTile.toggle(
+                key: const ValueKey('live-progress'),
+                title: 'Show progress in the status bar',
+                subtitle: 'Long downloads, updates and transfers',
+                info:
+                    'On Android 16, a long job shows a small chip next to '
+                    'the clock with how far it has got ("64%", "2 min"). '
+                    'Off, it stays a normal card in the notification shade.',
+                value: h.liveProgress,
+                onChanged: h.setLiveProgress,
+              ),
           ],
         );
       },
