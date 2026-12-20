@@ -24,6 +24,16 @@
       "versions": [
         {
           "version": "5.2.2",
+          "buildVersion": "47",
+          "date": "2026-12-20T01:34:00Z",
+          "localizedDescription": "iOS 5.3 preview (build 47) improves player and queue layouts, scrolling, Reduce Motion, and timed lyrics. Downloads show when saving finishes. Direct reports session endings more clearly and remembers cleared entries offline. Qobuz and Deezer have been removed.",
+          "downloadURL": "https://github.com/cmitsakopoulos/Mai-An-Lab/releases/download/v5.2.2-ios.47/Mai-An-5.2.2-47-ios-arm64-unsigned.ipa",
+          "size": 19386354,
+          "sha256": "32f256400f7ec58b8c037ffad19f3c996018a82be4e7944879fa1294a2f66e63",
+          "minOSVersion": "17.0"
+        },
+        {
+          "version": "5.2.2",
           "buildVersion": "41",
           "date": "2026-12-18T18:59:21Z",
           "localizedDescription": "iOS 5.3 preview (build 41): Friends pure-P2P redesign with 7-day revocable invites, safety codes, offline queued requests/accepts, and mutual-link matching; direct iPhone Soulseek with Sharing consent controls; mini-player and iOS haptics.",
