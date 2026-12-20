@@ -1062,9 +1062,10 @@ class _TabBar extends StatelessWidget {
   }
 }
 
-/// main.py `_tab_content`: a fade between tabs (220 ms in, 160 ms out). The
-/// hidden tab keeps its state (Flet's `_view_cache`) and goes offstage once
-/// faded out.
+/// The change between tabs (5.3 fixes U2): the old tab fades out quickly
+/// (90 ms) before the new one fades in and lifts 8 px into place, so the
+/// two large titles never sit on top of each other. The hidden tab keeps
+/// its state and goes offstage once faded out. Reduced motion: no fade.
 class _FadeTab extends StatefulWidget {
   const _FadeTab({required this.active, required this.child});
 
@@ -1075,13 +1076,45 @@ class _FadeTab extends StatefulWidget {
   State<_FadeTab> createState() => _FadeTabState();
 }
 
-class _FadeTabState extends State<_FadeTab> {
+class _FadeTabState extends State<_FadeTab>
+    with SingleTickerProviderStateMixin {
+  static const _out = Duration(milliseconds: 90);
+  static const _in = Duration(milliseconds: 300);
+  // The incoming tab waits for the outgoing one (90 of 300 ms).
+  static const _wait = 0.3;
+
+  late final _c = AnimationController(
+    vsync: this,
+    value: widget.active ? 1 : 0,
+    duration: _in,
+    reverseDuration: _out,
+  )..addStatusListener(_status);
   late bool _offstage = !widget.active;
+
+  void _status(AnimationStatus s) {
+    if (s == AnimationStatus.dismissed && !widget.active && mounted) {
+      setState(() => _offstage = true);
+    }
+  }
 
   @override
   void didUpdateWidget(_FadeTab old) {
     super.didUpdateWidget(old);
-    if (widget.active) _offstage = false;
+    if (widget.active == old.active) return;
+    final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (widget.active) {
+      _offstage = false;
+      still ? _c.value = 1 : _c.forward(from: 0);
+    } else {
+      still ? _c.value = 0 : _c.reverse();
+      if (still) _offstage = true;
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
   }
 
   @override
@@ -1095,17 +1128,27 @@ class _FadeTabState extends State<_FadeTab> {
         // never land on one and raise the keyboard.
         child: ExcludeFocus(
           excluding: !active,
-          child: AnimatedOpacity(
-            opacity: active ? 1 : 0,
-            duration: active ? Tokens.motionBase : Tokens.motionFast,
-            curve: active ? Tokens.curveIn : Tokens.curveOut,
-            onEnd: () {
-              if (!widget.active && mounted) {
-                setState(() => _offstage = true);
-              }
-            },
+          child: AnimatedBuilder(
+            animation: _c,
             // The fade's own ticker sits outside, so it can finish.
             child: TickerMode(enabled: active, child: widget.child),
+            builder: (context, child) {
+              final v = _c.value;
+              // Going out: a plain quick fade. Coming in: wait, then fade
+              // and lift.
+              final t = active
+                  ? Tokens.curveIn.transform(
+                      ((v - _wait) / (1 - _wait)).clamp(0.0, 1.0),
+                    )
+                  : v;
+              return Opacity(
+                opacity: t,
+                child: Transform.translate(
+                  offset: Offset(0, active ? 8 * (1 - t) : 0),
+                  child: child,
+                ),
+              );
+            },
           ),
         ),
       ),

@@ -12,6 +12,9 @@ import 'search_screen.dart' show thousands;
 
 // ── Source picker ──────────────────────────────────────────────────────────
 
+/// The source menu's "Upcoming" row: shown, not yet a source.
+const kUpcomingPlaceholder = 'upcoming';
+
 class SourcePickerChip extends StatefulWidget {
   const SourcePickerChip({super.key, required this.ctrl, this.compact = false});
 
@@ -42,10 +45,19 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
             dimmed: !ctrl.sourceStatus(src).ready,
             leading: _SourceDot(color: context.source(src), size: 10),
           ),
+        // Upcoming releases from your artists: a placeholder until built.
+        AnchoredMenuItem(
+          value: kUpcomingPlaceholder,
+          label: 'Upcoming',
+          subtitle: 'In development',
+          dimmed: true,
+          leading: _SourceDot(color: context.tones.textTertiary, size: 10),
+        ),
       ],
     );
     if (!mounted) return;
     setState(() => _open = false);
+    if (picked == kUpcomingPlaceholder) return;
     final session = ctrl.soulseek;
     if (mounted &&
         picked == 'soulseek' &&

@@ -60,7 +60,7 @@ String geminiHttpReason(int status, String text, String model) {
   if (low.contains('google_search') ||
       low.contains('googlesearch') ||
       low.contains('tool')) {
-    return "Model '$model' can't use Google Search — switch Research Paradigm to 'Smart Hybrid' or 'Training Weights' in Settings → AI Assistant.";
+    return "Model '$model' can't use Google Search — switch Web research to 'Smart hybrid' or 'Training weights only' in Settings → AI Assistant.";
   }
   return 'Gemini returned HTTP $status.';
 }

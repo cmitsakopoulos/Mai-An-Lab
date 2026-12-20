@@ -198,3 +198,47 @@ Open question: the per-section Save buttons (Save Qobuz, Save Deezer, Save
 Soulseek, Save API Key, Save Server, Save Directive) could save when you
 leave the field instead. That changes when logins are checked, so not in
 this round unless wanted.
+
+### Round 8: Qobuz and Deezer removed (X1–X10), built 2026-12-19
+
+Both services are taken out of every app for ToS compliance; see the log.
+
+### Round 9: Search polish (U1–U2), built 2026-12-19
+
+- **U1.** The Search source menu gets an "Upcoming" row marked "In
+  development", on the phone and the Companion. It does nothing yet.
+- **U2.** Phone tab switches: the old tab fades out first, then the new one
+  fades and lifts in, so the large titles stop overlapping.
+
+### Round 10: Settings mop-up 2 (W1–W10), approved 2026-12-20
+
+- **W1.** Soulseek page owns everything about Soulseek: "Use Soulseek",
+  the login, and a new Downloads section with "Download on" (moved from
+  Storage) and "Default quality" (moved from Storage).
+- **W2.** Storage keeps only the two folders.
+- **W3.** A reusable "More options" disclosure for rarely touched rows:
+  Soulseek client version, Advanced's config.toml editor. Search opens it.
+- **W4.** Backup lives in one place: Advanced › Backup › "Backup &
+  restore" (Save, Restore, Send to the computer). The Sync hub's Library
+  State Backup card goes.
+- **W5.** Advanced: Cache and Raw Configuration become one Maintenance
+  section.
+- **W6.** Appearance: Navigation and Views merge into one "Pages" section;
+  "Glass & color".
+- **W7.** Hub list: "Accounts" group becomes "Services" (Soulseek, Jarvis).
+- **W8.** Sentence case and plain names everywhere (Jarvis, Web research,
+  10-band equalizer, Haptic feedback, Unpair device, …).
+- **W9.** Companion sync rows: "Ask before receiving from the computer"
+  with a subtitle saying what Off does.
+- **W10.** Companion Settings: Downloads and Discovery merge into one
+  "Online" group (phone links to either land there); the logins badge
+  says Set / Not set instead of "n of 3 set".
+
+Deferred, not approved: settings pages as real routes, segmented buttons,
+live status on hub rows, an Appearance preview card, Haptics in Audio.
+
+## Round 11: Network graph fixes (2026-12-20)
+
+- **G1.** Ghost "Phone" in the network: the Companion ignores requests
+  that don't name a device.
+- **G2.** Link labels in the graph stay between the two devices.

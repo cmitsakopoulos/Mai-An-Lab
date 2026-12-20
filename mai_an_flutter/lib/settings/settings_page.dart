@@ -612,7 +612,7 @@ class _Hub extends StatelessWidget {
           _entry(SettingsPage.storage),
           if (hasWorkbench) _entry(SettingsPage.metadata),
         ]),
-        _group(context, 'Accounts', [
+        _group(context, 'Services', [
           _entry(SettingsPage.account),
           _entry(SettingsPage.assistant),
         ]),

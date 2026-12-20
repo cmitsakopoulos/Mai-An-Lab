@@ -724,6 +724,7 @@ details.fold[open] .fold-body{animation:fold .22s cubic-bezier(.2,.8,.2,1)}
 .src-pop .mi span{white-space:normal;overflow:visible;text-overflow:clip;min-width:0}
 .src-pop .mi .src-dot{width:10px;height:10px;border-radius:50%;margin:4px 2px 0;flex:none;background:var(--c)}
 .src-pop .mi .src-glass{color:var(--mute)}
+.src-pop .mi.soon{opacity:.55;cursor:default}
 .src-pop .mi b{display:block;font-weight:650}
 .src-pop .mi small{display:block;color:var(--mute);font-weight:500;font-size:11.5px;line-height:1.35;margin-top:1px;max-width:none;white-space:normal;overflow:visible}
 .src-pop .mi small.bad{color:var(--bad)}

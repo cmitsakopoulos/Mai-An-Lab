@@ -27,7 +27,7 @@ enum SettingsPage {
   friends('Friends'),
   party('Party'),
   storage('Storage'),
-  account('Account'),
+  account('Soulseek'),
   assistant('AI Assistant'),
   appearance('Appearance'),
   audio('Audio & DSP'),
@@ -91,8 +91,8 @@ const kSettingEntries = [
   ),
   SettingEntry(
     page: SettingsPage.storage,
-    title: 'Storage & Paths',
-    subtitle: 'Library and download locations',
+    title: 'Storage',
+    subtitle: 'Library and download folders',
     category: 'LIBRARY',
     icon: Icons.storage_rounded,
     keywords: [
@@ -103,20 +103,21 @@ const kSettingEntries = [
   ),
   SettingEntry(
     page: SettingsPage.account,
-    title: 'Authentication',
-    subtitle: 'Soulseek account',
-    category: 'ACCOUNTS',
+    title: 'Soulseek',
+    subtitle: 'Account, downloads and sharing',
+    category: 'SERVICES',
     icon: Icons.lock_person_rounded,
     keywords: [
       'soulseek', 'login', 'auth', 'credentials', 'account', 'password', //
-      'username', 'user', 'sign in',
+      'username', 'user', 'sign in', 'quality', 'download quality',
+      'authentication',
     ],
   ),
   SettingEntry(
     page: SettingsPage.assistant,
     title: 'AI Assistant (Jarvis)',
-    subtitle: 'Google Gemini API key, providers & LLM settings',
-    category: 'ACCOUNTS',
+    subtitle: 'Gemini or a local model, web research, instructions',
+    category: 'SERVICES',
     icon: Icons.smart_toy_rounded,
     keywords: [
       'gemini', 'ollama', 'api key', 'llm', 'jarvis', 'ai', 'assistant', //
@@ -129,7 +130,7 @@ const kSettingEntries = [
   SettingEntry(
     page: SettingsPage.appearance,
     title: 'Appearance',
-    subtitle: 'Glass opacity, accent colors and UI behavior',
+    subtitle: 'Glass, accent color, and what each page shows',
     category: 'APP',
     icon: Icons.palette_rounded,
     keywords: [
@@ -243,28 +244,33 @@ const kSettingRows = [
   SettingRow(
     SettingsPage.storage,
     'storage.download_folder',
-    'Downloads Directory',
+    'Download folder',
     ['download folder', 'path', 'destination', 'directory'],
   ),
-  SettingRow(
-    SettingsPage.storage,
-    'storage.library_folder',
-    'Local Music Library',
-    ['library folder', 'music folder', 'scan', 'path'],
-  ),
-  SettingRow(
-    SettingsPage.storage,
-    'storage.quality',
-    'Default Download Quality',
-    ['quality', 'flac', 'hi-res', 'hires', 'mp3', 'bitrate', 'lossless'],
-  ),
+  SettingRow(SettingsPage.storage, 'storage.library_folder', 'Library folder', [
+    'library folder',
+    'music folder',
+    'scan',
+    'path',
+  ]),
+  SettingRow(SettingsPage.account, 'account.quality', 'Default quality', [
+    'quality', 'flac', 'hi-res', 'hires', 'mp3', 'bitrate', 'lossless', //
+    'download quality',
+  ]),
+  SettingRow(SettingsPage.account, 'account.download_device', 'Download on', [
+    'device',
+    'which device',
+    'downloads',
+    'household',
+    'computer',
+  ]),
   SettingRow(SettingsPage.appearance, 'appearance.theme_mode', 'Theme', [
     'light',
     'dark',
     'follow device',
     'system',
   ]),
-  SettingRow(SettingsPage.appearance, 'appearance.opacity', 'Glass Opacity', [
+  SettingRow(SettingsPage.appearance, 'appearance.opacity', 'Glass opacity', [
     'glass',
     'opacity',
     'transparency',
@@ -272,7 +278,7 @@ const kSettingRows = [
     'frosted',
     'solid',
   ]),
-  SettingRow(SettingsPage.appearance, 'appearance.accent', 'Accent Color', [
+  SettingRow(SettingsPage.appearance, 'appearance.accent', 'Accent color', [
     'accent',
     'colour',
     'color',
@@ -281,35 +287,42 @@ const kSettingRows = [
   SettingRow(
     SettingsPage.appearance,
     'appearance.category_colors',
-    'Color Style',
+    'Color style',
     [
       'category', 'colour', 'color', 'artist', 'album', 'genre', //
       'harmonised', 'harmonized', 'multi', 'palette',
     ],
   ),
-  SettingRow(SettingsPage.appearance, 'appearance.startup', 'Startup Page', [
+  SettingRow(SettingsPage.appearance, 'appearance.startup', 'Startup page', [
     'startup',
     'landing',
     'launch',
     'tab',
   ]),
-  SettingRow(
-    SettingsPage.appearance,
-    'appearance.sort',
-    'Default Library Sort',
-    ['sort', 'order', 'library'],
-  ),
+  SettingRow(SettingsPage.appearance, 'appearance.sort', 'Library sort', [
+    'sort',
+    'order',
+    'library',
+  ]),
   SettingRow(
     SettingsPage.appearance,
     'appearance.library_views',
-    'Library Views',
+    'Library views',
     ['library', 'views', 'tabs', 'pills'],
   ),
   SettingRow(
     SettingsPage.appearance,
     'appearance.search_landing',
-    'Search Landing',
-    ['search', 'landing', 'most played', 'top artists', 'stats', 'history'],
+    'Search before you type',
+    [
+      'search',
+      'landing',
+      'pages',
+      'most played',
+      'top artists',
+      'stats',
+      'history',
+    ],
   ),
   SettingRow(
     SettingsPage.assistant,
@@ -317,7 +330,7 @@ const kSettingRows = [
     'Show Jarvis in the Hub',
     ['jarvis', 'assistant', 'tab', 'hub'],
   ),
-  SettingRow(SettingsPage.audio, 'audio.acoustic_index', 'Acoustic Index', [
+  SettingRow(SettingsPage.audio, 'audio.acoustic_index', 'Acoustic index', [
     'recompute',
     'pca',
     'compute',
@@ -334,20 +347,21 @@ const kSettingRows = [
     'Auto-analyse new tracks',
     ['auto', 'analyse', 'analyze', 'dsp', 'scan'],
   ),
-  SettingRow(
-    SettingsPage.audio,
-    'audio.dynamism',
-    'Enable Dynamism Enhancement',
-    ['dynamism', 'punchiness', 'boost', 'loudness', 'energy'],
-  ),
-  SettingRow(SettingsPage.audio, 'audio.punch', 'Enable Punch', [
+  SettingRow(SettingsPage.audio, 'audio.dynamism', 'Dynamism', [
+    'dynamism',
+    'punchiness',
+    'boost',
+    'loudness',
+    'energy',
+  ]),
+  SettingRow(SettingsPage.audio, 'audio.punch', 'Punch', [
     'punch',
     'transient',
     'kick',
     'compander',
     'expander',
   ]),
-  SettingRow(SettingsPage.audio, 'audio.eq', 'Enable 10-Band Equalizer', [
+  SettingRow(SettingsPage.audio, 'audio.eq', '10-band equalizer', [
     'eq',
     'equalizer',
     'equaliser',
@@ -356,7 +370,7 @@ const kSettingRows = [
     'bass',
     'treble',
   ]),
-  SettingRow(SettingsPage.audio, 'audio.preset', 'EQ Preset', [
+  SettingRow(SettingsPage.audio, 'audio.preset', 'EQ preset', [
     'preset',
     'eq',
     'rock',
@@ -365,17 +379,17 @@ const kSettingRows = [
     'bass booster',
     'vocal',
   ]),
-  SettingRow(SettingsPage.haptics, 'haptics.enable', 'Enable Haptic Feedback', [
+  SettingRow(SettingsPage.haptics, 'haptics.enable', 'Haptic feedback', [
     'haptic',
     'vibration',
     'vibrate',
   ]),
-  SettingRow(SettingsPage.haptics, 'haptics.strength', 'Haptic Strength', [
+  SettingRow(SettingsPage.haptics, 'haptics.strength', 'Strength', [
     'strength',
     'intensity',
     'vibration',
   ]),
-  SettingRow(SettingsPage.haptics, 'haptics.intensity', 'Haptic Patterns', [
+  SettingRow(SettingsPage.haptics, 'haptics.intensity', 'Feel per action', [
     'pattern',
     'feel',
     'intensity',
@@ -384,10 +398,10 @@ const kSettingRows = [
   SettingRow(
     SettingsPage.permissions,
     'permissions.access',
-    'Permission Access',
+    'Permission access',
     ['permission', 'notification', 'microphone', 'storage', 'grant'],
   ),
-  SettingRow(SettingsPage.advanced, 'advanced.reset', 'Reset Database', [
+  SettingRow(SettingsPage.advanced, 'advanced.reset', 'Reset', [
     'wipe',
     'database',
     'db',
@@ -397,23 +411,22 @@ const kSettingRows = [
     'purge',
     'dsp features',
   ]),
-  SettingRow(SettingsPage.advanced, 'advanced.export', 'Export State', [
+  SettingRow(SettingsPage.advanced, 'advanced.backup', 'Backup & restore', [
     'export',
-    'backup',
-    'bundle',
-  ]),
-  SettingRow(SettingsPage.advanced, 'advanced.import', 'Import State', [
     'import',
+    'backup',
     'restore',
     'bundle',
+    'state',
+    'send backup',
   ]),
-  SettingRow(SettingsPage.advanced, 'advanced.cache', 'Clear Caches', [
+  SettingRow(SettingsPage.advanced, 'advanced.cache', 'Clear cache', [
     'cache',
     'artwork',
     'preview',
     'clear',
   ]),
-  SettingRow(SettingsPage.advanced, 'advanced.toml', 'Raw Configuration', [
+  SettingRow(SettingsPage.advanced, 'advanced.toml', 'Raw configuration', [
     'toml',
     'config',
     'raw',
@@ -457,42 +470,46 @@ const kSettingRows = [
     'Soulseek sharing',
     ['share', 'shared folder', 'upload', 'slots', 'soulseek'],
   ),
-  SettingRow(
-    SettingsPage.assistant,
-    'assistant.enable',
-    'Enable LLM Agent Intelligence',
-    ['llm', 'jarvis', 'ai', 'enable', 'disable'],
-  ),
-  SettingRow(SettingsPage.assistant, 'assistant.provider', 'AI Provider', [
+  SettingRow(SettingsPage.assistant, 'assistant.enable', 'Jarvis', [
+    'llm',
+    'jarvis',
+    'ai',
+    'enable',
+    'disable',
+    'assistant',
+  ]),
+  SettingRow(SettingsPage.assistant, 'assistant.provider', 'AI provider', [
     'provider',
     'gemini',
     'ollama',
     'local server',
     'lm studio',
   ]),
-  SettingRow(SettingsPage.assistant, 'assistant.api_key', 'Gemini API Key', [
+  SettingRow(SettingsPage.assistant, 'assistant.api_key', 'Gemini API key', [
     'api key',
     'apikey',
     'gemini',
     'key',
   ]),
-  SettingRow(SettingsPage.assistant, 'assistant.model', 'Gemini Model', [
+  SettingRow(SettingsPage.assistant, 'assistant.model', 'Gemini model', [
     'model',
     'gemini',
   ]),
-  SettingRow(
-    SettingsPage.assistant,
-    'assistant.research',
-    'Research Paradigm',
-    ['research', 'web', 'grounding', 'snippets'],
-  ),
-  SettingRow(
-    SettingsPage.assistant,
-    'assistant.directive',
-    'System Directive',
-    ['personality', 'prompt', 'directive', 'zax'],
-  ),
-  SettingRow(SettingsPage.companion, 'companion.sync', 'Companion Sync', [
+  SettingRow(SettingsPage.assistant, 'assistant.research', 'Web research', [
+    'research',
+    'web',
+    'grounding',
+    'snippets',
+    'paradigm',
+  ]),
+  SettingRow(SettingsPage.assistant, 'assistant.directive', 'Instructions', [
+    'personality',
+    'prompt',
+    'directive',
+    'zax',
+    'system',
+  ]),
+  SettingRow(SettingsPage.companion, 'companion.sync', 'Companion sync', [
     'companion',
     'sync',
     'mac',
@@ -502,14 +519,14 @@ const kSettingRows = [
   SettingRow(
     SettingsPage.companion,
     'companion.manual_ip',
-    'Manual IP Connection',
+    'Manual IP connection',
     ['ip', 'manual', 'connect', 'address'],
   ),
   SettingRow(
     SettingsPage.companion,
     'companion.ask',
-    'Ask before downloading',
-    ['transfers', 'ask', 'download', 'mac'],
+    'Ask before receiving from the computer',
+    ['transfers', 'ask', 'download', 'mac', 'receive'],
   ),
   SettingRow(
     SettingsPage.companion,
@@ -527,16 +544,10 @@ const kSettingRows = [
   SettingRow(
     SettingsPage.companion,
     'companion.offload',
-    'DSP Acoustic Offload',
+    'DSP acoustic offload',
     ['offload', 'dsp', 'mac', 'analysis'],
   ),
-  SettingRow(
-    SettingsPage.companion,
-    'companion.backup',
-    'Library State Backup',
-    ['backup', 'mac', 'bundle'],
-  ),
-  SettingRow(SettingsPage.companion, 'companion.report', 'Report a Problem', [
+  SettingRow(SettingsPage.companion, 'companion.report', 'Report a problem', [
     'report',
     'problem',
     'bug',

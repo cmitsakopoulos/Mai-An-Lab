@@ -372,12 +372,12 @@ void main() {
       tester,
     ) async {
       await pump(tester);
-      expect(find.text('BACKUP & MIGRATION'), findsOneWidget);
+      expect(find.text('BACKUP'), findsOneWidget);
       // The snapshot note lives behind the section's ⓘ.
       expect(find.textContaining(kSnapshotName), findsNothing);
       await tester.tap(
         find.byWidgetPredicate(
-          (w) => w is SettingsInfoButton && w.title == 'Backup & Migration',
+          (w) => w is SettingsInfoButton && w.title == 'Backup',
         ),
       );
       await tester.pumpAndSettle();
@@ -385,7 +385,9 @@ void main() {
       Navigator.of(tester.element(find.textContaining(kSnapshotName))).pop();
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Export State'));
+      await tester.tap(find.text('Backup & restore'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save a backup'));
       await tester.pumpAndSettle();
       expect(find.text('Export State Bundle'), findsOneWidget);
       expect(find.text('Pick a destination folder'), findsOneWidget);
@@ -413,7 +415,9 @@ void main() {
       File('$appStorage/notes.txt').writeAsStringSync('x');
       Directory('$appStorage/.hidden').createSync();
 
-      await tester.tap(find.text('Import State'));
+      await tester.tap(find.text('Backup & restore'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Restore from a backup'));
       await tester.pumpAndSettle();
       expect(find.text('Import State Bundle'), findsOneWidget);
       expect(find.text('Pick a .zip bundle'), findsOneWidget);
@@ -436,7 +440,9 @@ void main() {
       // The snackbar leaves first (it covers the button).
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Import State'));
+      await tester.tap(find.text('Backup & restore'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Restore from a backup'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('App Storage'));
       await tester.pumpAndSettle();
@@ -448,7 +454,9 @@ void main() {
     testWidgets('an empty folder, and Cancel', (tester) async {
       await pump(tester);
       Directory('$appStorage/empty').createSync();
-      await tester.tap(find.text('Import State'));
+      await tester.tap(find.text('Backup & restore'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Restore from a backup'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('App Storage'));
       await tester.pumpAndSettle();

@@ -23,6 +23,7 @@ import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart' show Prefs;
 import 'package:mai_an_lab/search/landing_controller.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
+import 'package:mai_an_lab/settings/groups.dart' show AdvancedGroup;
 import 'package:mai_an_lab/settings/settings_page.dart';
 import 'package:mai_an_lab/settings/settings_kit.dart';
 import 'package:mai_an_lab/library/free_up.dart';
@@ -242,7 +243,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Find computer'), findsOneWidget);
-    expect(find.text('Unpair Device'), findsNothing);
+    expect(find.text('Unpair device'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('sync-switch')));
     await tester.pump();
@@ -281,7 +282,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Test Connection'), findsOneWidget);
-    expect(find.text('Unpair Device'), findsNothing);
+    expect(find.text('Unpair device'), findsNothing);
     expect(
       find.text('2 tracks ready to download from the computer.'),
       findsOneWidget,
@@ -303,7 +304,7 @@ void main() {
     await tester.ensureVisible(find.text('More'));
     await tester.tap(find.text('More'));
     await tester.pumpAndSettle();
-    expect(find.text('Unpair Device'), findsOneWidget);
+    expect(find.text('Unpair device'), findsOneWidget);
     await tester.tapAt(const Offset(4, 4));
     await tester.pumpAndSettle();
 
@@ -610,7 +611,7 @@ void main() {
     await tester.pump();
     expect(find.textContaining('No computer answered.'), findsOneWidget);
     expect(find.byKey(const ValueKey('manual-ip')), findsOneWidget);
-    expect(find.text('Hide Manual IP'), findsOneWidget);
+    expect(find.text('Hide manual IP'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(SettingsTile, 'Connect'));
     await tester.pump();
@@ -798,21 +799,57 @@ void main() {
     );
   });
 
-  group('Library State Backup', () {
-    testWidgets('off: the card is there, its button disabled', (tester) async {
+  // Moved from Devices & Sync to Advanced → Backup & restore (5.3 W6).
+  group('Backup & restore: send to the computer', () {
+    Future<void> pumpAdvanced(WidgetTester tester, StateBundles bundles) async {
+      tester.view.physicalSize = const Size(390 * 3, 844 * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: nav,
+          theme: Tokens.theme(),
+          home: Scaffold(
+            body: AdvancedGroup(
+              deps: SettingsDeps(
+                dataDir: dir.path,
+                config: ConfigController(ConfigStore(dir.path)),
+                library: LibraryController(() => throw UnimplementedError()),
+                player: ValueNotifier<PlayerController?>(null),
+                haptics: Haptics(const HapticsConfig(enabled: false)),
+                sync: m,
+                bundles: bundles,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    Future<void> send(WidgetTester tester) async {
+      await tester.tap(find.text('Backup & restore'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Send a backup to the computer'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('Devices & Sync no longer has the card', (tester) async {
       make(tester);
       await pumpHub(tester, bundles: _Bundles(dir.path));
-      expect(find.text('LIBRARY STATE BACKUP'), findsOneWidget);
-      final row = tester.widget<SettingsTile>(
-        find.widgetWithText(SettingsTile, 'Send Backup to computer'),
-      );
-      expect(row.onTap, isNull);
+      expect(find.text('LIBRARY STATE BACKUP'), findsNothing);
+      expect(find.text('Send Backup to computer'), findsNothing);
     });
 
-    testWidgets('no bundles: no card', (tester) async {
+    testWidgets('off: the menu row is dimmed and does nothing', (tester) async {
       make(tester);
-      await pumpHub(tester);
-      expect(find.text('LIBRARY STATE BACKUP'), findsNothing);
+      await pumpAdvanced(tester, _Bundles(dir.path));
+      await tester.tap(find.text('Backup & restore'));
+      await tester.pumpAndSettle();
+      expect(find.text('Connect to the computer first'), findsOneWidget);
+      await tester.tap(find.text('Send a backup to the computer'));
+      await tester.pumpAndSettle();
+      expect(mac.uploads, isEmpty);
     });
 
     testWidgets(
@@ -823,18 +860,9 @@ void main() {
         pair();
         final bundles = _Bundles(dir.path);
         final bridge = NotificationBridge.instance as RecordingBridge;
-        await pumpHub(tester, bundles: bundles);
+        await pumpAdvanced(tester, bundles);
         await connect(tester);
-        await tester.scrollUntilVisible(
-          find.text('Send Backup to computer'),
-          200,
-          scrollable: find.byType(Scrollable).first,
-        );
-        // The connection's snackbar leaves first (it covers the card).
-        await tester.pump(const Duration(seconds: 5));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Send Backup to computer'));
-        await tester.pumpAndSettle();
+        await send(tester);
         expect(mac.uploads, bundles.exported);
         expect(File(bundles.exported.single).existsSync(), isFalse);
         // The upload's own notification says where it went; nothing else.
@@ -866,18 +894,9 @@ void main() {
       pair();
       mac.uploadError = const CompanionHttpError('Upload failed: HTTP 500');
       final bundles = _Bundles(dir.path);
-      await pumpHub(tester, bundles: bundles);
+      await pumpAdvanced(tester, bundles);
       await connect(tester);
-      await tester.scrollUntilVisible(
-        find.text('Send Backup to computer'),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      // The connection's snackbar leaves first (it covers the card).
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Send Backup to computer'));
-      await tester.pumpAndSettle();
+      await send(tester);
       expect(notices.posted, isEmpty);
       expect(File(bundles.exported.single).existsSync(), isTrue);
       final last = (NotificationBridge.instance as RecordingBridge).calls.last;
@@ -910,6 +929,11 @@ void main() {
     testWidgets('off: no count yet, the button disabled', (tester) async {
       make(tester);
       await pumpHub(tester, library: _OffloadLib(['/m/a.flac']));
+      await tester.scrollUntilVisible(
+        find.text('DSP ACOUSTIC OFFLOAD'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('DSP ACOUSTIC OFFLOAD'), findsOneWidget);
       expect(
         find.text('Checking library acoustic features...'),

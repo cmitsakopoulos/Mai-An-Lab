@@ -100,7 +100,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      expect(find.text('Glass Opacity'), findsOneWidget);
+      expect(find.text('Glass opacity'), findsOneWidget);
       expect(find.text('Theme'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -110,7 +110,7 @@ void main() {
   for (final (label, mode, fixed) in [
     ('Light', 'light', Brightness.light),
     ('Dark', 'dark', Brightness.dark),
-    ('Follow Device', 'system', null),
+    ('Follow device', 'system', null),
   ]) {
     testWidgets(
       'iPhone appearance: $label across routes, resume and restart',

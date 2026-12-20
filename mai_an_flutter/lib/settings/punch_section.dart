@@ -69,7 +69,7 @@ class _PunchSectionState extends State<PunchSection> {
             SettingsAnchor(
               id: 'audio.punch',
               child: SettingsTile.toggle(
-                title: 'Enable Punch',
+                title: 'Punch',
                 value: on,
                 onChanged: (v) => _set(_c.copyWith(enabled: v)),
               ),

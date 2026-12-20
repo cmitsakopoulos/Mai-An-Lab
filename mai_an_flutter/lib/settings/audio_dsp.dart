@@ -417,13 +417,13 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
         _BoostListener(
           deps: d,
           builder: (boost) => SettingsSection(
-            header: 'Dynamic Punchiness',
+            header: 'Dynamic punchiness',
             footer: _dynamismNote,
             children: [
               SettingsAnchor(
                 id: 'audio.dynamism',
                 child: SettingsTile.toggle(
-                  title: 'Enable Dynamism Enhancement',
+                  title: 'Dynamism',
                   // M6: the boost read-out, once a row of its own.
                   subtitle: _dynamism && boost > 0
                       ? '+${boost.toStringAsFixed(1)} dB on this track'
@@ -461,7 +461,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
             SettingsAnchor(
               id: 'audio.eq',
               child: SettingsTile.toggle(
-                title: 'Enable 10-Band Equalizer',
+                title: '10-band equalizer',
                 info:
                     'Shape frequency bands to match your headphones or genre.',
                 value: _eq,
@@ -512,13 +512,13 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
                   onSubmitted: (_) => _savePreset(),
                 ),
               ),
-              SettingsTile.action(title: 'Save Preset', onTap: _savePreset),
+              SettingsTile.action(title: 'Save preset', onTap: _savePreset),
             ],
           ],
         ),
         if (custom && customNames.isNotEmpty)
           SettingsSection(
-            header: 'Saved Custom Presets',
+            header: 'Saved custom presets',
             children: [
               for (final name in customNames)
                 SettingsTile(
@@ -646,7 +646,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
     return SettingsAnchor(
       id: 'audio.acoustic_index',
       child: SettingsSection(
-        header: 'Acoustic Index',
+        header: 'Acoustic index',
         headerTrailing: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
           decoration: BoxDecoration(
@@ -718,7 +718,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
           ),
           if (analysis.running)
             SettingsTile.action(
-              title: 'Cancel Analysis',
+              title: 'Cancel analysis',
               destructive: true,
               onTap: analysis.cancel,
             )
@@ -726,7 +726,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
             if (missing > 0)
               SettingsTile.action(
                 leading: const SettingsIcon(Icons.play_arrow_rounded),
-                title: 'Analyse $missing Track${missing == 1 ? '' : 's'}',
+                title: 'Analyse $missing track${missing == 1 ? '' : 's'}',
                 onTap: when(() => unawaited(_runAnalysis(DspEntry.settings))),
               ),
             if (analysed > 0)

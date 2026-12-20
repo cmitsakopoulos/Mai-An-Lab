@@ -234,7 +234,7 @@ class RemoteSettingsService {
             {
               'key': 'companion.ask_before_download',
               'type': 'bool',
-              'label': 'Ask before downloading tracks from the computer',
+              'label': 'Ask before receiving from the computer',
               'help':
                   'When off, tracks sent from this computer start downloading right away.',
               'value': s.askBeforeDownload,
@@ -293,26 +293,13 @@ class RemoteSettingsService {
         },
       {
         'id': 'storage',
-        'title': 'Storage & Downloads',
-        'subtitle': 'Download quality and library folder locations',
+        'title': 'Storage',
+        'subtitle': 'Library and download folders',
         'fields': [
-          {
-            'key': 'general.default_quality',
-            'type': 'enum',
-            'label': 'Default download quality',
-            'help': 'Preferred audio tier for downloads.',
-            'value': _validQuality.contains(rawQuality) ? rawQuality : '',
-            'options': const [
-              {'value': '', 'label': 'Ask every time'},
-              {'value': 'mp3', 'label': 'MP3 320 kbps'},
-              {'value': 'cd', 'label': 'FLAC 16-bit / 44.1 kHz (CD)'},
-              {'value': 'hires', 'label': 'Hi-Res FLAC (24-bit)'},
-            ],
-          },
           {
             'key': 'storage.downloads_folder',
             'type': 'string',
-            'label': 'Downloads directory',
+            'label': 'Download folder',
             'description': c.downloadsFolder.isEmpty
                 ? 'Default app downloads folder'
                 : c.downloadsFolder,
@@ -325,7 +312,7 @@ class RemoteSettingsService {
           {
             'key': 'storage.library_folder',
             'type': 'string',
-            'label': 'Local music library folder',
+            'label': 'Library folder',
             'description': isIPhone
                 ? 'Managed on the iPhone.'
                 : 'Managed through Android storage access on the phone.',
@@ -339,7 +326,7 @@ class RemoteSettingsService {
       },
       {
         'id': 'appearance',
-        'title': 'Appearance & Navigation',
+        'title': 'Appearance & pages',
         'subtitle': 'Theme, glass opacity, startup tab and visible views',
         'fields': [
           {
@@ -495,7 +482,7 @@ class RemoteSettingsService {
           {
             'key': 'haptics.haptic_feedback_enabled',
             'type': 'bool',
-            'label': 'Enable haptic feedback',
+            'label': 'Haptic feedback',
             'help': 'Tactile feedback for gestures and actions.',
             'value': c.haptics.enabled,
           },
@@ -528,7 +515,7 @@ class RemoteSettingsService {
       },
       {
         'id': 'accounts',
-        'title': 'Accounts & Sources',
+        'title': 'Soulseek',
         'subtitle': isIPhone
             ? 'Soulseek accounts stay on the device that connects.'
             : 'Soulseek credentials. Secrets are write-only and never read back.',
@@ -543,13 +530,25 @@ class RemoteSettingsService {
               'phoneOnlyReason':
                   'Choose a route on the iPhone. Each route uses the account saved on the device that connects.',
             },
+          {
+            'key': 'general.default_quality',
+            'type': 'enum',
+            'label': 'Default quality',
+            'help': 'Preferred audio tier for downloads.',
+            'value': _validQuality.contains(rawQuality) ? rawQuality : '',
+            'options': const [
+              {'value': '', 'label': 'Ask every time'},
+              {'value': 'mp3', 'label': 'MP3 320 kbps'},
+              {'value': 'cd', 'label': 'FLAC 16-bit / 44.1 kHz (CD)'},
+              {'value': 'hires', 'label': 'Hi-Res FLAC (24-bit)'},
+            ],
+          },
           if (!isIPhone) ...[
             {
               'key': 'soulseek.enabled',
               'type': 'bool',
-              'label': 'Enable Soulseek',
-              'help':
-                  'Allows connecting to the Soulseek peer-to-peer network from Mai An.',
+              'label': 'Use Soulseek',
+              'help': 'Search and download from Soulseek.',
               'value': sk.enabled,
             },
             {
@@ -620,7 +619,7 @@ class RemoteSettingsService {
           {
             'key': 'assistant.llm_enabled',
             'type': 'bool',
-            'label': 'Enable LLM agent intelligence',
+            'label': 'Jarvis',
             'value': asst.llmEnabled,
           },
           {
@@ -630,7 +629,7 @@ class RemoteSettingsService {
             'value': asst.llmProvider.isEmpty ? 'gemini' : asst.llmProvider,
             'options': const [
               {'value': 'gemini', 'label': 'Google Gemini'},
-              {'value': 'ollama', 'label': 'Ollama / Local Server'},
+              {'value': 'ollama', 'label': 'Ollama / local server'},
             ],
           },
           {
@@ -673,15 +672,15 @@ class RemoteSettingsService {
           {
             'key': 'assistant.research_mode',
             'type': 'enum',
-            'label': 'Research paradigm',
+            'label': 'Web research',
             'value': _validResearchModes.contains(asst.researchMode)
                 ? asst.researchMode
                 : 'hybrid',
             'options': const [
-              {'value': 'hybrid', 'label': 'Smart Hybrid (Recommended)'},
-              {'value': 'weights', 'label': 'Training Weights Only'},
-              {'value': 'web_snippets', 'label': 'Web Search Snippets'},
-              {'value': 'google_grounding', 'label': 'Google Search Grounding'},
+              {'value': 'hybrid', 'label': 'Smart hybrid (recommended)'},
+              {'value': 'weights', 'label': 'Training weights only'},
+              {'value': 'web_snippets', 'label': 'Web search snippets'},
+              {'value': 'google_grounding', 'label': 'Google Search grounding'},
             ],
           },
           {
@@ -705,7 +704,7 @@ class RemoteSettingsService {
           {
             'key': 'assistant.personality_prompt',
             'type': 'string',
-            'label': 'System directive',
+            'label': 'Instructions',
             'help':
                 'Custom personality prompt for Jarvis. Leave blank for default.',
             'value': asst.personalityPrompt,

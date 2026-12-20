@@ -48,25 +48,26 @@
   {
    "query": "folder",
    "titles": [
-    "Storage & Paths"
+    "Storage"
    ]
   },
   {
    "query": "music folder",
    "titles": [
-    "Storage & Paths"
+    "Storage"
    ]
   },
   {
    "query": "path",
    "titles": [
-    "Storage & Paths"
+    "Storage"
    ]
   },
   {
    "query": "download",
    "titles": [
-    "Storage & Paths"
+    "Storage",
+    "Soulseek"
    ]
   },
   {
@@ -76,7 +77,7 @@
   {
    "query": "library path",
    "titles": [
-    "Storage & Paths"
+    "Storage"
    ]
   },
   {
@@ -203,7 +204,7 @@
   {
    "query": "storage",
    "titles": [
-    "Storage & Paths",
+    "Storage",
     "Permissions"
    ]
   },
@@ -374,13 +375,13 @@
   {
    "query": "change folder",
    "titles": [
-    "Storage & Paths"
+    "Storage"
    ]
   },
   {
    "query": "set path",
    "titles": [
-    "Storage & Paths"
+    "Storage"
    ]
   },
   {
@@ -389,8 +390,8 @@
     "Devices & Sync",
     "Friends",
     "Party",
-    "Storage & Paths",
-    "Authentication",
+    "Storage",
+    "Soulseek",
     "AI Assistant (Jarvis)",
     "Appearance",
     "Audio & DSP",
@@ -428,16 +429,16 @@
    ]
   },
   {
-   "query": "accounts",
+   "query": "services",
    "titles": [
-    "Authentication",
+    "Soulseek",
     "AI Assistant (Jarvis)"
    ]
   },
   {
    "query": "library",
    "titles": [
-    "Storage & Paths",
+    "Storage",
     "Metadata"
    ]
   },

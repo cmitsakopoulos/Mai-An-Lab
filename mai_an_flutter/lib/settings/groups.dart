@@ -21,6 +21,8 @@ import '../scan/library_folder.dart';
 import '../scan/ios_folders.dart';
 import '../soulseek/soulseek_legal.dart';
 import '../data/state_export.dart' show defaultBundleDir;
+import '../core/notify.dart';
+import '../sync/backup_upload.dart';
 import '../sync/remote_confirms.dart';
 import '../sync/state_bundles.dart' show kSnapshotName;
 import '../ui/anchored_menu.dart';
@@ -55,19 +57,14 @@ const kDefaultQualityOptions = [
 
 class _StorageGroupState extends State<StorageGroup> {
   String _dl = '', _lib = '';
-  String _quality = '';
 
   SettingsDeps get d => widget.deps;
 
   @override
   void initState() {
     super.initState();
-    _quality = _storedQuality;
     _refresh();
   }
-
-  String get _storedQuality =>
-      d.config.string('general', 'default_quality', '').toLowerCase();
 
   /// `refresh`: the resolved folders.
   Future<void> _refresh() async {
@@ -78,7 +75,6 @@ class _StorageGroupState extends State<StorageGroup> {
           ? IosFolders.unavailable
           : download;
       _lib = IosFolders.isReference(library) ? IosFolders.unavailable : library;
-      _quality = _storedQuality;
     });
   }
 
@@ -91,13 +87,6 @@ class _StorageGroupState extends State<StorageGroup> {
         ? "That folder is inside the app's private storage, which no files "
               'app can open. Pick a folder in shared storage.'
         : null;
-  }
-
-  Future<void> _setQuality(String q) async {
-    setState(() => _quality = q);
-    await d.config.update({
-      'general': {'default_quality': q},
-    });
   }
 
   /// `_handle_folder_picked`: saved at once. A new library folder is
@@ -219,7 +208,7 @@ class _StorageGroupState extends State<StorageGroup> {
               id: 'storage.download_folder',
               child: SettingsTile.nav(
                 leading: const SettingsIcon(Icons.download_rounded),
-                title: 'Downloads Directory',
+                title: 'Download folder',
                 subtitle: _dl.isEmpty ? null : _dl,
                 onTap: () => _browse(download: true),
               ),
@@ -228,52 +217,9 @@ class _StorageGroupState extends State<StorageGroup> {
               id: 'storage.library_folder',
               child: SettingsTile.nav(
                 leading: const SettingsIcon(Icons.library_music_rounded),
-                title: 'Local Music Library',
+                title: 'Library folder',
                 subtitle: _lib.isEmpty ? null : _lib,
                 onTap: () => _browse(download: false),
-              ),
-            ),
-          ],
-        ),
-        if (d.sync?.householdDownloads case final household?)
-          ListenableBuilder(
-            listenable: household,
-            builder: (ctx, _) => SettingsSection(
-              header: 'Search',
-              children: [
-                for (final source in const ['soulseek'])
-                  if (household.devices.any(
-                    (d) => d.uid.isNotEmpty && d.sources.contains(source),
-                  ))
-                    SettingsPickerTile<String>(
-                      leading: const SettingsIcon(Icons.devices_rounded),
-                      title:
-                          '${source[0].toUpperCase()}${source.substring(1)} downloads',
-                      value: household.targetFor(source),
-                      options: [
-                        for (final d in household.devices)
-                          if (d.sources.contains(source))
-                            SettingsOption(d.uid, d.name),
-                      ],
-                      onChanged: (uid) => household.setDefault(source, uid),
-                    ),
-              ],
-            ),
-          ),
-        SettingsSection(
-          header: 'Downloads',
-          info:
-              'Pick a tier to skip the quality sheet on every download. '
-              '"Ask every time" restores the prompt.',
-          children: [
-            SettingsAnchor(
-              id: 'storage.quality',
-              child: SettingsPickerTile<String>(
-                leading: const SettingsIcon(Icons.high_quality_rounded),
-                title: 'Default Download Quality',
-                value: _quality,
-                options: kDefaultQualityOptions,
-                onChanged: _setQuality,
               ),
             ),
           ],
@@ -484,7 +430,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
       spacing: 26,
       children: [
         SettingsSection(
-          header: 'Glass & Color',
+          header: 'Glass & color',
           children: [
             if (defaultTargetPlatform == TargetPlatform.iOS)
               SettingsAnchor(
@@ -495,7 +441,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
                     title: 'Theme',
                     value: d.config.config.themeBrightness?.name ?? 'system',
                     options: const [
-                      SettingsOption('system', 'Follow Device'),
+                      SettingsOption('system', 'Follow device'),
                       SettingsOption('light', 'Light'),
                       SettingsOption('dark', 'Dark'),
                     ],
@@ -515,7 +461,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
             SettingsAnchor(
               id: 'appearance.opacity',
               child: SettingsSliderTile(
-                title: 'Glass Opacity',
+                title: 'Glass opacity',
                 value: opacity,
                 min: Tokens.minGlassOpacity,
                 max: Tokens.maxGlassOpacity,
@@ -532,7 +478,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
             SettingsAnchor(
               id: 'appearance.accent',
               child: SettingsCustomTile(
-                title: 'Accent Color',
+                title: 'Accent color',
                 child: Wrap(
                   spacing: 10,
                   runSpacing: 10,
@@ -560,7 +506,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
             SettingsAnchor(
               id: 'appearance.category_colors',
               child: SettingsSegmentedTile<CategoryStyle>(
-                title: 'Color Style',
+                title: 'Color style',
                 info:
                     'Harmonised: every colour in the app takes a shade near '
                     'your accent.\n\n'
@@ -576,13 +522,14 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
             ),
           ],
         ),
+        // What each page shows, apart from the look (5.3 fixes W7).
         SettingsSection(
-          header: 'Navigation',
+          header: 'Pages',
           children: [
             SettingsAnchor(
               id: 'appearance.startup',
               child: SettingsSegmentedTile<String>(
-                title: 'Startup Page',
+                title: 'Startup page',
                 value: '${_state['startup_page']}',
                 options: const [
                   SettingsOption('Library', 'Library'),
@@ -596,7 +543,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
             SettingsAnchor(
               id: 'appearance.sort',
               child: SettingsPickerTile<LibrarySort>(
-                title: 'Default Library Sort',
+                title: 'Library sort',
                 value: LibrarySort.fromConfig('${_state['default_sort']}'),
                 options: [
                   for (final s in LibrarySort.values)
@@ -605,11 +552,6 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
                 onChanged: (s) => _set('default_sort', s.name),
               ),
             ),
-          ],
-        ),
-        SettingsSection(
-          header: 'Views',
-          children: [
             SettingsAnchor(
               id: 'appearance.library_views',
               child: tickRow(
@@ -975,7 +917,7 @@ class _HapticsGroupState extends State<HapticsGroup> {
             SettingsAnchor(
               id: 'haptics.enable',
               child: SettingsTile.toggle(
-                title: 'Enable Haptic Feedback',
+                title: 'Haptic feedback',
                 info: defaultTargetPlatform == TargetPlatform.iOS
                     ? 'Haptic feedback for gestures and actions on this '
                           "iPhone. iOS's own System Haptics switch also applies."
@@ -1548,6 +1490,64 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
     if (zip != null) await _import(zip);
   }
 
+  /// One row for every way a state bundle moves: to a file, from a file,
+  /// to the computer (5.3 fixes W6; was Export State, Import State and
+  /// Devices → Library State Backup).
+  Future<void> _backup(BuildContext row) async {
+    final linked = d.sync?.isConnected ?? false;
+    final pick = await showAnchoredMenu<String>(
+      row,
+      alignRight: true,
+      width: 290,
+      items: [
+        const AnchoredMenuItem(
+          value: 'export',
+          label: 'Save a backup',
+          subtitle: 'A file you can keep or move',
+          leading: Icon(Icons.ios_share_rounded, size: 20),
+        ),
+        const AnchoredMenuItem(
+          value: 'import',
+          label: 'Restore from a backup',
+          subtitle: 'Replaces this phone\'s library state',
+          leading: Icon(Icons.file_download_rounded, size: 20),
+        ),
+        if (d.sync != null)
+          AnchoredMenuItem(
+            value: 'send',
+            label: 'Send a backup to the computer',
+            subtitle: linked ? null : 'Connect to the computer first',
+            dimmed: !linked,
+            leading: const Icon(Icons.cloud_upload_rounded, size: 20),
+          ),
+      ],
+    );
+    if (!mounted) return;
+    switch (pick) {
+      case 'export':
+        await _exportClick();
+      case 'import':
+        await _importClick();
+      case 'send' when linked:
+        await _sendBackup();
+    }
+  }
+
+  /// `_do_upload_bundle` ([BackupUpload]). A second tap while one runs
+  /// (here or started from the Mac) does nothing.
+  Future<void> _sendBackup() async {
+    final bundles = d.bundles, manager = d.sync;
+    if (bundles == null || manager == null || BackupUpload.running) return;
+    try {
+      // The upload's notification says where it went, or why it failed.
+      await BackupUpload.run(manager: manager, bundles: bundles);
+    } on BackupRefused catch (e) {
+      if (!e.busy) notify('Backup', e.message, kind: NoticeKind.problem);
+    } catch (_) {
+      // Said by the upload's notification.
+    }
+  }
+
   /// `_do_export_state`.
   Future<void> _export(String outDir) async {
     final bundles = d.bundles;
@@ -1607,37 +1607,32 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
       children: [
         if (d.bundles != null)
           SettingsSection(
-            header: 'Backup & Migration',
+            header: 'Backup',
             info:
                 'On every startup the app writes a snapshot ($kSnapshotName) '
                 'to your library folder, so the Companion picks up your '
-                'state on its own. Export or import here for a point-in-time '
-                'backup.',
+                'state on its own. Save a file here for a point-in-time '
+                'backup, or send one to your computer.',
             children: [
               SettingsAnchor(
-                id: 'advanced.export',
-                child: SettingsTile.nav(
-                  title: 'Export State',
-                  leading: const SettingsIcon(Icons.ios_share_rounded),
-                  onTap: _exportClick,
-                ),
-              ),
-              SettingsAnchor(
-                id: 'advanced.import',
-                child: SettingsTile.nav(
-                  title: 'Import State',
-                  leading: const SettingsIcon(Icons.file_download_rounded),
-                  onTap: _importClick,
+                id: 'advanced.backup',
+                child: Builder(
+                  builder: (row) => SettingsTile.nav(
+                    title: 'Backup & restore',
+                    subtitle: 'Library, play history and settings',
+                    leading: const SettingsIcon(Icons.restore_rounded),
+                    onTap: () => _backup(row),
+                  ),
                 ),
               ),
             ],
           ),
-        SettingsAnchor(
-          id: 'advanced.cache',
-          child: SettingsSection(
-            header: 'Cache',
-            children: [
-              Builder(
+        SettingsSection(
+          header: 'Maintenance',
+          children: [
+            SettingsAnchor(
+              id: 'advanced.cache',
+              child: Builder(
                 builder: (row) => SettingsTile.nav(
                   title: 'Clear cache',
                   subtitle: 'Album artwork, previews',
@@ -1645,22 +1640,23 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
                   onTap: () => _clearCache(row),
                 ),
               ),
-            ],
-          ),
-        ),
-        SettingsAnchor(
-          id: 'advanced.toml',
-          child: SettingsSection(
-            header: 'Raw Configuration',
-            children: [
-              SettingsTile.nav(
-                title: 'Edit config.toml',
-                subtitle: 'Saved exactly as typed',
-                leading: const SettingsIcon(Icons.code_rounded),
-                onTap: _openEditor,
-              ),
-            ],
-          ),
+            ),
+            // Rarely touched (5.3 fixes W8).
+            SettingsDisclosure(
+              anchorIds: const ['advanced.toml'],
+              children: [
+                SettingsAnchor(
+                  id: 'advanced.toml',
+                  child: SettingsTile.nav(
+                    title: 'Edit config.toml',
+                    subtitle: 'Raw configuration, saved exactly as typed',
+                    leading: const SettingsIcon(Icons.code_rounded),
+                    onTap: _openEditor,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
         SettingsAnchor(
           id: 'advanced.reset',
@@ -1694,7 +1690,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
   }
 
   Widget _editorSection(BuildContext context) => SettingsSection(
-    header: 'Raw Configuration',
+    header: 'Raw configuration',
     info: 'Edits config.toml directly; saved exactly as typed.',
     children: [
       SettingsCustomTile(
@@ -1726,7 +1722,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
         ),
       ),
       SettingsTile.action(
-        title: 'Save Configuration',
+        title: 'Save configuration',
         leading: const SettingsIcon(Icons.save_rounded),
         onTap: _saveConfig,
       ),

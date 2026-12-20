@@ -25,8 +25,7 @@ import {confirmPrompt, renderManifestForm, openSheet} from '/js/components.js';
 const GROUPS = [
   ['playback', 'Playback & Sound', 'How the phone plays music.'],
   ['library', 'Library & Files', 'Where the music lives and how the library opens.'],
-  ['downloads', 'Downloads & Sources', 'Quality, folders, and the Soulseek account.'],
-  ['discovery', 'Discovery & Metadata', 'What Search shows first and how artist details are filled in.'],
+  ['online', 'Online', 'Soulseek, download quality, what Search shows first, and artist details.'],
   ['jarvis', 'Jarvis', 'The assistant: provider, model and personality.'],
   ['look', 'Look & feel', 'The phone app\'s glass, accent and category colours.'],
   ['sync', 'Sync & Remote', 'Pairing, transfers, and reaching this computer away from home.'],
@@ -35,10 +34,13 @@ const GROUPS = [
   ['advanced', 'Advanced', 'The phone\'s database, caches and config.toml.'],
 ];
 const TITLE = Object.fromEntries(GROUPS.map(([id, t]) => [id, t]));
+// The phone still sends its own group ids; two thin ones share one card
+// here (5.3 fixes W4).
+const GROUP_ALIAS = {downloads: 'online', discovery: 'online'};
 // Phones before 3.3 send no `group`: place their rows by section.
 const SECTION_GROUP = {
-  companion: 'sync', storage: 'downloads', appearance: 'look', haptics: 'system',
-  accounts: 'downloads', assistant: 'jarvis', metadata: 'discovery', permissions: 'system',
+  companion: 'sync', storage: 'online', appearance: 'look', haptics: 'system',
+  accounts: 'online', assistant: 'jarvis', metadata: 'online', permissions: 'system',
 };
 // Within a group, rows sit in cards named for what they hold.
 const FAMILIES = [
@@ -61,7 +63,10 @@ const familyOf = (f, sec) => (FAMILIES.find(([re]) => re.test(f.key)) || [0, sec
 const DEV_SAYS = {phone: 'Phone', mac: 'Computer', both: 'Phone & computer'};
 const showsDev = d => !device || d === 'both' || d === device;
 const deviceOf = (f, sec) => f.device || (groupOf(f, sec) === 'sync' ? 'both' : 'phone');
-const groupOf = (f, sec) => f.group || (f.key === 'storage.library_folder' ? 'library' : SECTION_GROUP[sec.id]) || 'advanced';
+const groupOf = (f, sec) => {
+  const g = f.group || (f.key === 'storage.library_folder' ? 'library' : SECTION_GROUP[sec.id]) || 'advanced';
+  return GROUP_ALIAS[g] || g;
+};
 
 // The phone's rows that are the household's logins, shown in the Logins card.
 const LOGIN_KEYS = new Set([
@@ -103,7 +108,7 @@ function renderLogins(s) {
     return;
   }
   const n = Object.keys(LOGIN_FORMS).filter(k => L[k] && L[k].set).length;
-  fill('loginsRight', badge(n + ' of 3 set', n ? 'ok' : ''));
+  fill('loginsRight', badge(n ? 'Set' : 'Not set', n ? 'ok' : ''));
   fill(box, ...Object.entries(LOGIN_FORMS).map(([src, form], i) => {
     const st = L[src] || {};
     if (loginEditing !== src) {

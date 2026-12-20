@@ -6,6 +6,7 @@ import '../scan/library_folder.dart' show storagePathsFor;
 import '../sources/source_config.dart';
 import '../ui/tokens.dart';
 import 'folder_browser.dart';
+import 'groups.dart' show kDefaultQualityOptions;
 import 'settings_kit.dart';
 import 'settings_page.dart';
 import '../soulseek/soulseek_ui.dart';
@@ -30,6 +31,7 @@ class _AuthGroupState extends State<AuthGroup> {
   final _slskPort = TextEditingController();
   final _slskVersion = TextEditingController();
   bool _slskEnabled = false;
+  String _quality = '';
   String _baseSlskUser = '';
   String _baseSlskPass = '';
   String _baseSlskPort = '';
@@ -64,6 +66,7 @@ class _AuthGroupState extends State<AuthGroup> {
   void _loadFromConfig() {
     final sk = d.config.config.sources.soulseek;
     _slskEnabled = sk.enabled;
+    _quality = d.config.string('general', 'default_quality', '').toLowerCase();
     _slskUser.text = _baseSlskUser = sk.username;
     _slskPass.text = _baseSlskPass = sk.password;
     _slskPort.text = _baseSlskPort = sk.listenPort > 0
@@ -130,6 +133,63 @@ class _AuthGroupState extends State<AuthGroup> {
 
   void _changed() => setState(() {});
 
+  Future<void> _setQuality(String q) async {
+    setState(() => _quality = q);
+    await d.config.update({
+      'general': {'default_quality': q},
+    });
+  }
+
+  /// Which device downloads and at what quality: moved here from Storage,
+  /// which keeps folders only (5.3 fixes W3).
+  Widget _downloadsSection() {
+    final household = d.sync?.householdDownloads;
+    Widget quality() => SettingsAnchor(
+      id: 'account.quality',
+      child: SettingsPickerTile<String>(
+        leading: const SettingsIcon(Icons.high_quality_rounded),
+        title: 'Default quality',
+        value: _quality,
+        options: kDefaultQualityOptions,
+        onChanged: _setQuality,
+      ),
+    );
+    Widget section(List<Widget> rows) => SettingsSection(
+      header: 'Downloads',
+      info:
+          'Pick a tier to skip the quality sheet on every download. '
+          '"Ask every time" restores the prompt.',
+      children: rows,
+    );
+    if (household == null) return section([quality()]);
+    return ListenableBuilder(
+      listenable: household,
+      builder: (context, _) {
+        final devices = [
+          for (final dev in household.devices)
+            if (dev.sources.contains('soulseek')) dev,
+        ];
+        // One row, shown once another device can download too.
+        return section([
+          if (devices.any((dev) => dev.uid.isNotEmpty))
+            SettingsAnchor(
+              id: 'account.download_device',
+              child: SettingsPickerTile<String>(
+                leading: const SettingsIcon(Icons.devices_rounded),
+                title: 'Download on',
+                value: household.targetFor('soulseek'),
+                options: [
+                  for (final dev in devices) SettingsOption(dev.uid, dev.name),
+                ],
+                onChanged: (uid) => household.setDefault('soulseek', uid),
+              ),
+            ),
+          quality(),
+        ]);
+      },
+    );
+  }
+
   // ── Soulseek sharing (M3) ───────────────────────────────────────────
 
   SoulseekConfig get _sk => d.config.config.sources.soulseek;
@@ -139,7 +199,7 @@ class _AuthGroupState extends State<AuthGroup> {
     if (!mounted) return;
     final path = await showFolderBrowser(
       context,
-      label: 'Shared Folder',
+      label: 'Shared folder',
       isPrivate: sp.isAppPrivate,
       documentsDir: d.soulseekShares?.iphoneFolder?.documents.path,
     );
@@ -346,8 +406,8 @@ class _AuthGroupState extends State<AuthGroup> {
               children: [
                 if (!Platform.isIOS)
                   SettingsTile.toggle(
-                    title: 'Soulseek in Search',
-                    subtitle: 'Adds Soulseek to the source switch.',
+                    title: 'Use Soulseek',
+                    subtitle: 'Search and download from Soulseek',
                     value: _slskEnabled,
                     onChanged: (v) => _setSoulseek('enabled', v),
                   ),
@@ -357,7 +417,7 @@ class _AuthGroupState extends State<AuthGroup> {
                     children: [
                       ModernTextField(
                         fieldKey: const ValueKey('soulseek_user'),
-                        label: 'Soulseek username',
+                        label: 'Username',
                         controller: _slskUser,
                         hint: 'Your own account name',
                         info:
@@ -385,8 +445,14 @@ class _AuthGroupState extends State<AuthGroup> {
                             : 'The port your VPN forwards to this phone. Other '
                                   'users connect to you on it.',
                       ),
-                      const SizedBox(height: 14),
-                      ModernTextField(
+                    ],
+                  ),
+                ),
+                // Rarely touched (5.3 fixes W8).
+                SettingsDisclosure(
+                  children: [
+                    SettingsCustomTile(
+                      child: ModernTextField(
                         fieldKey: const ValueKey('soulseek_client_version'),
                         label: 'Client version',
                         controller: _slskVersion,
@@ -397,8 +463,8 @@ class _AuthGroupState extends State<AuthGroup> {
                             'change it only if someone reports a clash. '
                             'Leave empty for the default.',
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
                 SettingsTile.action(
                   leading: SettingsIcon(
@@ -411,6 +477,7 @@ class _AuthGroupState extends State<AuthGroup> {
               ],
             ),
           ),
+        _downloadsSection(),
         if ((_slskEnabled || Platform.isIOS) && d.soulseekShares != null)
           _sharingSection(),
       ],

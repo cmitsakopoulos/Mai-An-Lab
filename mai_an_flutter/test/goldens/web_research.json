@@ -79,13 +79,13 @@
    "status": 400,
    "text": "Tool googleSearch is not supported",
    "model": "gemini-lite",
-   "result": "Model 'gemini-lite' can't use Google Search — switch Research Paradigm to 'Smart Hybrid' or 'Training Weights' in Settings → AI Assistant."
+   "result": "Model 'gemini-lite' can't use Google Search — switch Web research to 'Smart hybrid' or 'Training weights only' in Settings → AI Assistant."
   },
   {
    "status": 400,
    "text": "google_search unavailable",
    "model": "gemini-lite",
-   "result": "Model 'gemini-lite' can't use Google Search — switch Research Paradigm to 'Smart Hybrid' or 'Training Weights' in Settings → AI Assistant."
+   "result": "Model 'gemini-lite' can't use Google Search — switch Web research to 'Smart hybrid' or 'Training weights only' in Settings → AI Assistant."
   },
   {
    "status": 400,
@@ -472,7 +472,7 @@
       }
      ],
      "sleeps": [],
-     "google_off_reason": "Model 'gemini-lite' can't use Google Search — switch Research Paradigm to 'Smart Hybrid' or 'Training Weights' in Settings → AI Assistant.",
+     "google_off_reason": "Model 'gemini-lite' can't use Google Search — switch Web research to 'Smart hybrid' or 'Training weights only' in Settings → AI Assistant.",
      "result": {
       "success": true,
       "backend": "web",
@@ -516,7 +516,7 @@
       }
      ],
      "sleeps": [],
-     "google_off_reason": "Model 'gemini-lite' can't use Google Search — switch Research Paradigm to 'Smart Hybrid' or 'Training Weights' in Settings → AI Assistant.",
+     "google_off_reason": "Model 'gemini-lite' can't use Google Search — switch Web research to 'Smart hybrid' or 'Training weights only' in Settings → AI Assistant.",
      "result": {
       "success": true,
       "backend": "web",

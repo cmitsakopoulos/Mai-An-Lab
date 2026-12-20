@@ -104,7 +104,7 @@ import 'lyrics_service.dart';
 import 'matching.dart';
 import 'mcp.dart';
 
-const appVersion = '5.2.2';
+const appVersion = '5.3.0';
 
 /// The phone ↔ Mac link protocol (the phone's lib/sync/link_protocol.dart
 /// has the mirror pair). Bump [linkProtocol] when a change to the endpoints
@@ -1356,10 +1356,7 @@ class CompanionServer {
     (_downloadRunner ??= AddressedDownloadRunner(
       jobs: DownloadJobs(home.catalogue),
       device: home.sync.deviceUid,
-      workers: {
-        'soulseek': _gated(peer.run),
-        'library': _conversions.run,
-      },
+      workers: {'soulseek': _gated(peer.run), 'library': _conversions.run},
       onChange: (finished) {
         if (finished?.source == 'library') _conversions.clear(finished!.uid);
         if (finished != null &&
@@ -3115,6 +3112,15 @@ class CompanionServer {
   }
 
   void _seen(String name, String? ip, {HttpRequest? req, String? deviceId}) {
+    // A request that names no device (no X-Device-Name, no named key) isn't
+    // a phone: e.g. a local `curl` on the trusted loopback. It would show up
+    // as a ghost "Phone" in the network.
+    if (req != null &&
+        deviceId == null &&
+        req.headers.value('x-device-name') == null &&
+        _keyOf(req)?['name'] == null) {
+      return;
+    }
     final id =
         deviceId ??
         (req == null ? null : _pairedId(_keyOf(req))) ??

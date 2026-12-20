@@ -42,14 +42,14 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
   static const _researchModeOptions = [
     (
       'hybrid',
-      'Smart Hybrid',
+      'Smart hybrid',
       'Web snippets + training weights (Recommended, free)',
     ),
-    ('weights', 'Training Weights Only', 'Model memory only — fast, 100% free'),
-    ('web_snippets', 'Web Search Snippets', 'Live DuckDuckGo Lite lookups'),
+    ('weights', 'Training weights only', 'Model memory only — fast, 100% free'),
+    ('web_snippets', 'Web search snippets', 'Live DuckDuckGo Lite lookups'),
     (
       'google_grounding',
-      'Google Search Grounding',
+      'Google Search grounding',
       'Native Google Search (requires paid API project)',
     ),
   ];
@@ -195,7 +195,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
     await _write({'personality_prompt': text});
     if (!mounted) return;
     setState(() => _basePersonality = text);
-    notifySettings('System directive saved.');
+    notifySettings('Instructions saved.');
   }
 
   Future<void> _refreshModels({bool announce = true}) async {
@@ -306,15 +306,13 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
       spacing: 26,
       children: [
         SettingsSection(
-          header: 'Jarvis Intelligence',
+          header: 'Jarvis',
           children: [
             SettingsAnchor(
               id: 'assistant.enable',
               child: SettingsTile.toggle(
-                title: 'Enable LLM Agent Intelligence',
-                subtitle:
-                    'Conversational AI, smart playlist curation & library '
-                    'analysis',
+                title: 'Jarvis',
+                subtitle: 'Chat, playlist ideas and library insights',
                 value: _llmEnabled,
                 onChanged: _onEnabled,
               ),
@@ -330,7 +328,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
             SettingsAnchor(
               id: 'assistant.provider',
               child: SettingsSegmentedTile<String>(
-                title: 'AI Provider',
+                title: 'AI provider',
                 inline: false,
                 value: isGemini ? 'gemini' : 'ollama',
                 onChanged: _onProvider,
@@ -342,7 +340,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
                   ),
                   SettingsOption(
                     'ollama',
-                    'Local Server',
+                    'Local server',
                     icon: Icons.dns_rounded,
                   ),
                 ],
@@ -354,7 +352,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
           SettingsAnchor(
             id: 'assistant.api_key',
             child: SettingsSection(
-              header: 'Gemini Connection',
+              header: 'Gemini connection',
               info:
                   'Free-tier API keys can be generated at aistudio.google.com '
                   'with no credit card.',
@@ -362,7 +360,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
                 SettingsCustomTile(
                   child: ModernTextField(
                     fieldKey: const ValueKey('gemini_api_key'),
-                    label: 'Google Gemini API Key',
+                    label: 'Gemini API key',
                     controller: _apiKey,
                     hint: 'Paste your key from aistudio.google.com',
                     obscureToggle: true,
@@ -371,13 +369,13 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
                 ),
                 SettingsTile.action(
                   leading: const SettingsIcon(Icons.key_rounded),
-                  title: 'Save API Key',
+                  title: 'Save API key',
                   onTap: _keyDirty ? _saveKey : null,
                 ),
                 SettingsAnchor(
                   id: 'assistant.model',
                   child: SettingsPickerTile<String>(
-                    title: 'Gemini Model',
+                    title: 'Gemini model',
                     value: _model,
                     options: [
                       for (final (id, label) in _modelOptions)
@@ -388,7 +386,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
                 ),
                 SettingsTile(
                   leading: const SettingsIcon(Icons.refresh_rounded),
-                  title: 'Load Available Models',
+                  title: 'Load available models',
                   subtitle: 'The models your key can use',
                   trailing: _loadingModels ? spinner : null,
                   onTap: _loadingModels
@@ -398,8 +396,8 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
                 SettingsAnchor(
                   id: 'assistant.research',
                   child: SettingsPickerTile<String>(
-                    title: 'Research Paradigm',
-                    subtitle: 'How Jarvis researches artists & genres',
+                    title: 'Web research',
+                    subtitle: 'How Jarvis looks up artists and genres',
                     value: _researchMode,
                     options: _researchOptions,
                     onChanged: _onResearchMode,
@@ -411,20 +409,20 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
           )
         else
           SettingsSection(
-            header: 'Local Server (Ollama / LM Studio)',
+            header: 'Local server (Ollama / LM Studio)',
             children: [
               SettingsCustomTile(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     ModernTextField(
-                      label: 'Local Endpoint URL',
+                      label: 'Server address',
                       controller: _ollamaUrl,
                       hint: defaultOllamaEndpoint,
                     ),
                     const SizedBox(height: 14),
                     ModernTextField(
-                      label: 'Local Model Name',
+                      label: 'Model name',
                       controller: _ollamaModel,
                       hint: defaultOllamaModel,
                     ),
@@ -433,7 +431,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
               ),
               SettingsTile.action(
                 leading: const SettingsIcon(Icons.save_rounded),
-                title: 'Save Server',
+                title: 'Save server',
                 onTap: _serverDirty ? _saveServer : null,
               ),
               _testRow(spinner),
@@ -442,7 +440,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
         SettingsAnchor(
           id: 'assistant.directive',
           child: SettingsSection(
-            header: 'Personality & Directive',
+            header: 'Instructions',
             info:
                 'Customize how Jarvis addresses you, speaks, or behaves. '
                 'Standard tool-calling directives remain active.',
@@ -452,7 +450,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     ModernTextField(
-                      label: 'System Directive Prompt',
+                      label: 'Instructions for Jarvis',
                       controller: _personality,
                       minLines: 3,
                       maxLines: 6,
@@ -482,7 +480,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
               ),
               SettingsTile.action(
                 leading: const SettingsIcon(Icons.save_rounded),
-                title: 'Save Directive',
+                title: 'Save instructions',
                 onTap: _personalityDirty ? _savePersonality : null,
               ),
             ],
@@ -494,7 +492,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
 
   Widget _testRow(Widget spinner) => SettingsTile(
     leading: const SettingsIcon(Icons.wifi_tethering_rounded),
-    title: _testing ? 'Testing…' : 'Test Connection',
+    title: _testing ? 'Testing…' : 'Test connection',
     subtitle: 'Uses what is typed above, saved or not',
     trailing: _testing ? spinner : null,
     onTap: _testing ? null : () => unawaited(_testConnection()),

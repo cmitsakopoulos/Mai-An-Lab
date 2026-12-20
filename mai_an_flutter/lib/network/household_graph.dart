@@ -1387,12 +1387,19 @@ class HouseholdPainter extends CustomPainter {
       }
 
       final label = edgeLabel(e, n, lens);
-      if (label.isNotEmpty && grow >= 1 && (!crowded || picked == e.b)) {
+      // The words fit between the two devices, cut short if need be, so
+      // they never run over a device or its name (none when too tight).
+      final room = (b - a).distance - radius(e.a) - radius(e.b) - 14;
+      if (label.isNotEmpty &&
+          grow >= 1 &&
+          room >= 32 &&
+          (!crowded || picked == e.b)) {
         _text(
           canvas,
           label,
           mid - Offset(0, e.path == 'relay' ? 14 : 10),
           TextStyle(fontSize: 10.5, color: colors.tones.dim),
+          maxWidth: room,
           halo: true,
         );
       }

@@ -8,6 +8,66 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Round 11: Network graph fixes (G1–G2, 2026-12-20)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| G1 | A request that names no device (no `X-Device-Name`, no named key, no device id) no longer registers as a client. A local `curl` on the trusted loopback showed up as a ghost "Phone" in the network. | `mai_an_mac/src/server.dart` (`_seen`) | macOS | n/a (Mac only) |
+| G2 | The link label in the network graph ("cable · 3 ms") fits in the gap between the two devices, cut short with … if needed, and is left out when the gap is under 32 px. It used to run over the devices and their names when three devices shared a row. | `mai_an_flutter/lib/network/household_graph.dart` (painter) | Android, iOS | none (shared Dart) |
+
+## Merged: Raul's iOS 5.3 batch (13 commits, 83eaedc–bd45608, merged 2026-12-20)
+
+Pushed to `ios/5.3` without CHANGELOG or log entries; recorded here. Most of
+it is shared Dart, so Android and the Companion get it too.
+
+| Commit | Change | Platforms |
+|---|---|---|
+| 83eaedc | Download records imported from old builds (`legacy_*`, `local-history/*`) stay on their device: never synced, relayed or put in snapshots. | all |
+| 1673851, ef63579, e561161, 86145fe | iPhone Direct search guards, Direct "Clear finished", friend editor, no Jarvis Settings shortcut on iOS. | iOS |
+| 7793504, ced07f1 | Colours follow a live light/dark theme (`context.tones` instead of fixed `Tokens` colours). Theme picker (`appearance.theme_mode`) shows on iOS only; Android stays dark, Search keeps its Material look. | all (visible on iOS) |
+| 5ae5273, ccfd554 | Now Playing, queue and lyrics reflow for landscape and large text; Minimize and Queue stay pinned. Lyrics follow at once with Reduce Motion. | Android, iOS |
+| 8bceee0 | Phone lists use Material scrolling on both platforms; stretch off with Reduce Motion. | Android, iOS |
+| a2ac34a, 2fb7b05 | Soulseek sessions report why they ended (kicked, network, disconnected) across Direct, Android, the engine and the Companion; a download is confirmed only once filed. | all |
+| bd45608 | The Companion rejects incomplete receipts before calling a transfer saved. | macOS |
+
+Merge notes: `settings_search.dart` conflicted (his Theme row + our round 10
+rows; both kept). `SettingsDisclosure` moved to `context.tones` (his rework
+removed `SettingsStyle.divider`). His `phone_motion_test` now pins the U2 tab
+fade; `iphone_theme_test` uses "Glass opacity" / "Follow device".
+
+**For Raul:** `test/companion_transport_test.dart` fails 6 cases on
+`origin/ios/5.3` as pushed. a2ac34a changed `companion_lab_engine.dart`
+(invalid responses and failed checks → `died`; Mac closes → `disconnected`
+with a fixed message, dropping the Mac's detail; an `ended` with reason
+`login` → `died`), but the test still expects `kicked`. Left for you to say
+which side is right; login → `died` and the lost close detail look
+unintended.
+
+## Round 10: Settings mop-up 2 (W1–W10, 2026-12-20)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| W1 | Soulseek page: toggle "Use Soulseek"; field "Username"; new Downloads section before Sharing with "Download on" (anchor `account.download_device`, shown when a device with the soulseek source has a uid; sets `household.setDefault('soulseek', uid)`) and "Default quality" (anchor `account.quality`, writes `general.default_quality`). Search's "flac"/"quality" lands there. The Mac manifest moves `general.default_quality` into the `accounts` section (title "Soulseek", id unchanged). | `mai_an_flutter/lib/settings/auth_settings.dart`, `settings_search.dart`, `sync/settings_rpc.dart` | all | none (shared Dart) |
+| W2 | Storage keeps only "Download folder" and "Library folder"; hub subtitle "Library and download folders". | `settings/groups.dart` (`StorageGroup`), `settings_search.dart`, `settings_rpc.dart` | all | none |
+| W3 | New `SettingsDisclosure` ("More options", rotating chevron, AnimatedSize). Opens itself when the search target is in its `anchorIds`. Used for the Soulseek client version and Edit config.toml. | `settings/settings_kit.dart`, `auth_settings.dart`, `groups.dart` | all | none |
+| W4 | Advanced › Backup: one "Backup & restore" row (anchor `advanced.backup`) opening a menu: Save a backup, Restore from a backup, Send a backup to the computer (dimmed with "Connect to the computer first" until linked; `BackupUpload.run`, refusal → problem notice). Anchors `advanced.export`, `advanced.import`, `companion.backup` removed; the Sync hub's backup card is gone. | `groups.dart` (`AdvancedGroup`), `sync_hub.dart`, `settings_search.dart` | all | none |
+| W5 | Advanced: "Maintenance" = Clear cache + More options › Edit config.toml ("Raw configuration, saved exactly as typed"); editor button "Save configuration". | `groups.dart` | all | none |
+| W6 | Appearance: "Glass & color" (Glass opacity, Accent color, Color style); Navigation + Views merged into "Pages" (Startup page, Library sort, …). Manifest section "Appearance & pages". | `groups.dart`, `settings_rpc.dart` | all | none |
+| W7 | Settings hub group "Accounts" → "Services" (Soulseek, Jarvis). | `settings_page.dart`, `settings_search.dart` | all | none |
+| W8 | Sentence case and plain names: Jarvis, AI provider, Gemini API key, Web research (Smart hybrid, Training weights only, Web search snippets, Google Search grounding), Instructions, Dynamism, Punch, 10-band equalizer, Save preset, Haptic feedback, Strength, Feel per action, Clear cache, Unpair device, Hide manual IP, Report a problem, Companion sync. Web research's error text and its golden follow. | `assistant_settings.dart`, `audio_dsp.dart`, `punch_section.dart`, `sync_hub.dart`, `assistant/web_research.dart`, `settings_rpc.dart` | all | none |
+| W9 | `companion.ask`: "Ask before receiving from the computer", subtitle "Off: tracks it sends download on their own". | `sync_hub.dart`, `settings_rpc.dart` | all | none |
+| W10 | Companion Settings rail: `downloads` + `discovery` → one "Online" group (`GROUP_ALIAS` keeps phone links working; `storage`/`accounts`/`metadata` sections map there; logins and artist-picture cards use `data-group="online"`). Logins badge "Set"/"Not set" (left over from the Qobuz removal). | `mai_an_mac/src/ui/page_settings.dart`, `src/ui_page.dart` | macOS | n/a |
+
+Checks: `mai_an_flutter` analyze (2 old infos), `flutter test` 1637 pass;
+`mai_an_mac` analyze clean, `dart test` +383 ~3, `node --check` on the page JS.
+
+## Round 9: Search polish (2026-12-19)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| U1 | The Search source menu ends with an "Upcoming" row marked "In development" (muted dot, dimmed). Picking it does nothing yet; it marks where upcoming releases from your artists will go. | `mai_an_flutter/lib/search/search_toolbar.dart` (`kUpcomingPlaceholder`), `mai_an_mac/src/ui/page_search.dart` (`openSrcMenu`), `src/ui_style.dart` (`.mi.soon`) | all | none (shared Dart) |
+| U2 | Phone tab switches no longer cross-fade two pages at once (the large titles overlapped and the old one blinked out). The old tab fades out in 90 ms; the new one waits for it, then fades in and lifts 8 px into place (300 ms in all, ease-out). Reduced motion switches at once. | `mai_an_flutter/lib/app_shell.dart` (`_FadeTab`) | Android, iOS | none (shared Dart) |
+
 ## Round 8: Qobuz and Deezer removed (X1–X10, 2026-12-19)
 
 Plan: `docs/PLAN_REMOVE_STREAMING.md`. Why: those integrations used private
@@ -132,6 +192,17 @@ opacity 0 and updating `soulseek_test` to scroll the target to mid-viewport;
 6 golden images updated in `test/goldens/` (`library_look_test`,
 `search_look_test`). The single baseline failure in `free_up_test.dart` is
 unrelated and pre-existing.
+
+## Round 5: Library song rows (2026-12-20)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| L1 | **Format badge moves under the duration on library rows.** `RowLook.library` drops the leading 42 px `FormatBadge` so titles and subtitles start flush with the left gutter (58 px more room). The title bumps from 14 → 15 px and subtitle from 12 → 13 px (3 px gap). A compact borderless `FormatBadge` (8.5 px, `5 × 1.5` padding, softer dark-mode fill scoped to `compact`) sits under the trailing duration (or cloud-download icon). On playlist rows with tall action buttons (`more_vert` + drag handle), `TrackRow` passes `stackBadge: false` so the compact pill sits inline to the left of the buttons instead of overflowing the 64 px row. Selection mode still shows the checkbox on the left and hides the badge. `RowLook.search` is unchanged. | `mai_an_flutter/lib/ui/media_row.dart`, `mai_an_flutter/lib/ui/format_badge.dart`, `mai_an_flutter/lib/library/track_row.dart` | Android, iOS | none (shared Dart) |
+
+Checks run: `flutter analyze` clean on all 3 edited files; 3 golden images
+updated in `test/goldens/` (`library_look_test`); `search_look_test`,
+`shared_widgets_test`, `library_screen_test`, and `grey_library_test` all pass
+(15/15) with no Search golden changes.
 
 ## Round 1b: delivery speed and Hub layout (2026-12-19)
 

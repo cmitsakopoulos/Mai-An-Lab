@@ -275,8 +275,8 @@ void main() {
       // A missing config.toml starts as the template.
       expect(File(config.store.path).readAsStringSync(), template);
       for (final t in [
-        'Storage & Paths',
-        'Authentication',
+        'Storage',
+        'Soulseek',
         'Appearance',
         'Audio & DSP',
         'Haptic Feedback',
@@ -312,7 +312,7 @@ void main() {
       (tester) async {
         await pumpSettings(tester, initial: SettingsPage.appearance);
         expect(find.text('SAVE APPEARANCE SETTINGS'), findsNothing);
-        expect(find.text('Glass Opacity'), findsOneWidget);
+        expect(find.text('Glass opacity'), findsOneWidget);
 
         // Tap Green accent swatch (at top in Glass & Color card).
         await tester.tap(find.byTooltip('Green'));
@@ -370,7 +370,7 @@ void main() {
 
     testWidgets('Haptics writes every change at once', (tester) async {
       await pumpSettings(tester, initial: SettingsPage.haptics);
-      await tester.tap(find.text('Enable Haptic Feedback'));
+      await tester.tap(find.text('Haptic feedback'));
       await settle(tester);
       expect((fileToml()['haptics']! as Map)['haptic_feedback_enabled'], false);
       await tester.tap(find.text('Thud').first);
@@ -387,7 +387,7 @@ void main() {
       tester,
     ) async {
       await pumpSettings(tester, initial: SettingsPage.audio, height: 2600);
-      await tester.tap(find.text('Enable 10-Band Equalizer'));
+      await tester.tap(find.text('10-band equalizer'));
       await settle(
         tester,
         () => (fileToml()['dsp']! as Map)['equalizer_enabled'] == true,
@@ -414,7 +414,7 @@ void main() {
         find.widgetWithText(TextField, 'Save Custom Preset'),
         'Rock',
       );
-      await tester.tap(find.text('Save Preset'));
+      await tester.tap(find.text('Save preset'));
       await settle(tester);
       expect(notices, noticed('Cannot overwrite default presets.'));
 
@@ -422,7 +422,7 @@ void main() {
         find.widgetWithText(TextField, 'Save Custom Preset'),
         'Night',
       );
-      await tester.tap(find.text('Save Preset'));
+      await tester.tap(find.text('Save preset'));
       // The file, then the screen re-read from it (the Delete button shows
       // for a custom preset): under a loaded test run the second can lag.
       await settle(
@@ -463,7 +463,7 @@ void main() {
       tester,
     ) async {
       await pumpSettings(tester, initial: SettingsPage.audio, height: 4200);
-      await tester.tap(find.text('Enable Punch'));
+      await tester.tap(find.text('Punch'));
       await settle(
         tester,
         () => (fileToml()['punch'] as Map?)?['enabled'] == true,
@@ -539,11 +539,11 @@ void main() {
       await tester.enterText(find.byType(TextField), 'flac');
       await tester.pump();
       expect(find.text('SETTINGS (1)'), findsOneWidget);
-      await tester.tap(find.text('Default Download Quality'));
+      await tester.tap(find.text('Default quality'));
       await tester.pumpAndSettle();
-      expect(find.text('Storage'), findsOneWidget);
+      expect(find.text('Soulseek'), findsWidgets);
       final anchor = find.byWidgetPredicate(
-        (w) => w is SettingsAnchor && w.id == 'storage.quality',
+        (w) => w is SettingsAnchor && w.id == 'account.quality',
       );
       expect(anchor, findsOneWidget);
       // On screen: the page scrolled to it.
@@ -587,6 +587,10 @@ void main() {
       await pumpSettings(tester, initial: SettingsPage.advanced);
       // The editor opens on a page of its own (M3).
       expect(find.textContaining('[downloads]'), findsNothing);
+      // Behind More options (5.3 fixes W8).
+      expect(find.text('Edit config.toml'), findsNothing);
+      await tester.tap(find.text('More options'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Edit config.toml'));
       await tester.pumpAndSettle();
       await settle(
@@ -599,13 +603,13 @@ void main() {
         '[general]\nstartup_page = "Search"\n',
       );
       await tester.dragUntilVisible(
-        find.text('Save Configuration'),
+        find.text('Save configuration'),
         find.byType(ListView).first,
         const Offset(0, -200),
       );
-      await tester.ensureVisible(find.text('Save Configuration'));
+      await tester.ensureVisible(find.text('Save configuration'));
       await tester.pump();
-      await tester.tap(find.text('Save Configuration'));
+      await tester.tap(find.text('Save configuration'));
       await settle(tester, () => config.config.startupPage == 'Search');
       expect(
         File(config.store.path).readAsStringSync(),
@@ -656,22 +660,22 @@ void main() {
           );
           await settle(tester);
           choice = 'ios-files:music';
-          await tester.tap(find.text('Local Music Library'));
+          await tester.tap(find.text('Library folder'));
           await settle(
             tester,
             () => find.text(external.path).evaluate().isNotEmpty,
           );
           choice = 'ios-files:download';
-          await tester.tap(find.text('Downloads Directory'));
+          await tester.tap(find.text('Download folder'));
           await settle(tester, () => config.config.downloadsFolder == choice);
           choice = null;
-          await tester.tap(find.text('Local Music Library'));
+          await tester.tap(find.text('Library folder'));
           await settle(tester);
           choice = PlatformException(
             code: 'denied',
             message: 'private-provider-details',
           );
-          await tester.tap(find.text('Downloads Directory'));
+          await tester.tap(find.text('Download folder'));
           await settle(tester);
           final prefs = Prefs(dir.path);
           await tester.runAsync(prefs.load);
@@ -687,47 +691,40 @@ void main() {
       },
     );
 
-    testWidgets(
-      'Storage Default Download Quality writes general.default_quality',
-      (tester) async {
-        final musicDir = Directory.systemTemp.createTempSync('mai_an_music');
-        addTearDown(() => musicDir.deleteSync(recursive: true));
-        const channel = MethodChannel('plugins.flutter.io/path_provider');
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(channel, (call) async {
-              if (call.method == 'getApplicationSupportDirectory') {
-                return '${dir.path}/support';
-              }
-              if (call.method == 'getApplicationDocumentsDirectory') {
-                return musicDir.path;
-              }
+    testWidgets('Soulseek Default quality writes general.default_quality', (
+      tester,
+    ) async {
+      final musicDir = Directory.systemTemp.createTempSync('mai_an_music');
+      addTearDown(() => musicDir.deleteSync(recursive: true));
+      const channel = MethodChannel('plugins.flutter.io/path_provider');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'getApplicationSupportDirectory') {
+              return '${dir.path}/support';
+            }
+            if (call.method == 'getApplicationDocumentsDirectory') {
               return musicDir.path;
-            });
-        addTearDown(() {
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-              .setMockMethodCallHandler(channel, null);
-        });
+            }
+            return musicDir.path;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
 
-        await pumpSettings(tester, initial: SettingsPage.storage, height: 1200);
-        await settle(
-          tester,
-          () => find.textContaining(musicDir.path).evaluate().isNotEmpty,
-        );
-        expect(find.text('Default Download Quality'), findsOneWidget);
-        expect(find.text('Ask every time'), findsOneWidget);
+      await pumpSettings(tester, initial: SettingsPage.account, height: 1600);
+      await tester.pumpAndSettle();
+      expect(find.text('Default quality'), findsOneWidget);
+      expect(find.text('Ask every time'), findsOneWidget);
 
-        await tester.tap(find.text('Ask every time'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('CD Quality').last);
-        await tester.pumpAndSettle();
-        // Applied at once: no Save button.
-        expect(find.text('CD Quality'), findsOneWidget);
-        await settle(
-          tester,
-          () => config.config.sources.defaultQuality == 'cd',
-        );
-        expect((fileToml()['general']! as Map)['default_quality'], 'cd');
-      },
-    );
+      await tester.tap(find.text('Ask every time'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('CD Quality').last);
+      await tester.pumpAndSettle();
+      // Applied at once: no Save button.
+      expect(find.text('CD Quality'), findsOneWidget);
+      await settle(tester, () => config.config.sources.defaultQuality == 'cd');
+      expect((fileToml()['general']! as Map)['default_quality'], 'cd');
+    });
   });
 }

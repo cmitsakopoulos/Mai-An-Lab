@@ -163,6 +163,32 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **Library song rows** (phone): the format pill (`FLAC`, `MP3`…) moved
+  from the left side to a compact borderless pill under the duration on
+  the right (inline beside playlist action buttons), giving song titles
+  and subtitles more horizontal space at slightly larger text sizes
+  (15 / 13 px). Search rows are unchanged.
+- **Now Playing fits landscape and large text** (Android, iPhone): the
+  queue and lyrics reflow, Minimize and Queue stay in reach, and lyrics
+  follow at once with Reduce Motion.
+- **Soulseek says why a session ended** (kicked off the account, network,
+  disconnected) on the phone, the engine and the Companion, and a download
+  counts as done only once it is filed. The Companion refuses incomplete
+  receipts before calling a transfer saved.
+- **Old download history stays put:** records imported from older builds
+  are kept on their device and no longer synced to others.
+- iPhone: follows light or dark mode across tabs, sheets and the player
+  (Settings → Appearance → Theme); lists scroll like on the Pixel.
+- **Settings are tidier:** the Soulseek page holds its login, where
+  downloads go and the default quality; Storage is just the two folders;
+  backups (save, restore, send to the computer) are one row in Advanced;
+  rarely used options sit under "More options"; the "Accounts" group is
+  now "Services"; names are in plain sentence case. On the Companion,
+  Downloads and Discovery are one "Online" group.
+- Search's source menu shows **Upcoming** (in development) under Soulseek,
+  on the phone and the Companion.
+- Phone tab switches are smoother: the old tab fades out before the new
+  one fades and lifts in, so page titles no longer overlap.
 - **Companion Tools is tidier:** four tabs (To review is a button on
   Metadata), compact Transfers, Updates and Diagnostics, and every tab
   fits the window with only its lists scrolling.
@@ -238,6 +264,10 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **No more ghost "Phone"** in the network: the Companion no longer lists
+  local requests that don't say which device they come from.
+- **Network graph labels** ("cable · 3 ms") stay between the two devices
+  instead of running over a device's name.
 - **Companion no longer stops** when a connection drops while it is still
   starting up.
 

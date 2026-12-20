@@ -27,7 +27,7 @@ void main() {
     expect(ids('e'), isEmpty);
     expect(ids('equalizer'), contains('audio.eq'));
     expect(ids('qobuz app id'), isEmpty, reason: 'removed in 5.3');
-    expect(ids('flac'), ['storage.quality']);
+    expect(ids('flac'), ['account.quality']);
     expect(ids('xyzzy'), isEmpty);
   });
 }

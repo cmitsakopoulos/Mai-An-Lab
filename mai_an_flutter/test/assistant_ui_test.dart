@@ -490,8 +490,8 @@ void main() {
         );
 
         // No key yet: Test Connection says so under the key's field.
-        await tester.ensureVisible(find.text('Test Connection'));
-        await tester.tap(find.text('Test Connection'));
+        await tester.ensureVisible(find.text('Test connection'));
+        await tester.tap(find.text('Test connection'));
         await tester.pumpAndSettle();
         expect(find.text('Enter your API key first'), findsOneWidget);
         expect(notices.posted, isEmpty);
@@ -507,8 +507,8 @@ void main() {
         expect(find.text('Enter your API key first'), findsNothing);
 
         // Test Connection -> succeeds and refreshes Gemini models.
-        await tester.ensureVisible(find.text('Test Connection'));
-        await tester.tap(find.text('Test Connection'));
+        await tester.ensureVisible(find.text('Test connection'));
+        await tester.tap(find.text('Test connection'));
         await tester.pumpAndSettle();
         expect(listCalls, 1);
         expect(notices, noticed('✓ gemini connection OK.'));
@@ -532,11 +532,11 @@ void main() {
         }
 
         await saveAndWait(
-          'Save API Key',
+          'Save API key',
           () => config.config.assistant.geminiApiKey == 'AIzaTestKey',
         );
         await saveAndWait(
-          'Save Directive',
+          'Save instructions',
           () => config.config.assistant.personalityPrompt.contains('mate'),
         );
         final saved = readToml()['assistant']! as Map<String, Object?>;

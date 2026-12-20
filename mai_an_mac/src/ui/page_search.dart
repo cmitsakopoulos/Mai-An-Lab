@@ -327,6 +327,11 @@ function openSrcMenu(anchor) {
         v.color ? el('i', {class: 'src-dot', style: '--c:' + v.color}) : el('span', {class: 'src-glass'}, icon('search')),
         el('span', {class: 'grow'}, el('b', {}, v.name), el('small', {class: tone}, line))));
     }
+    // Upcoming releases from your artists: a placeholder until it is built.
+    rows.push(el('button', {class: 'mi soon', role: 'menuitemradio', 'aria-checked': 'false', disabled: true, 'aria-disabled': 'true',
+      title: 'Upcoming is in development'},
+      el('i', {class: 'src-dot', style: '--c:var(--faint)'}),
+      el('span', {class: 'grow'}, el('b', {}, 'Upcoming'), el('small', {}, 'In development'))));
     pop.replaceChildren(...rows);
   };
   draw();

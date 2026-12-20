@@ -11,7 +11,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/notify.dart';
 import '../data/library_repository.dart' show kFeaturesVersion;
-import '../sync/backup_upload.dart';
 import '../sync/companion_client.dart' show defaultCompanionPort;
 import '../sync/dsp_offload.dart';
 import '../sync/known_computers.dart';
@@ -35,7 +34,7 @@ import 'settings_page.dart';
 /// ui/views/sync_hub.py, the Android view: Settings → Companion & Sync.
 /// The connection card (the switch, its status, Find Mac / Test
 /// Connection, Unpair, Manual IP and the last diagnosis), Transfers from
-/// Mac, DSP Acoustic Offload, and Library State Backup.
+/// Mac and DSP Acoustic Offload. Backups moved to Advanced (5.3 fixes W6).
 class SyncHubGroup extends StatefulWidget {
   const SyncHubGroup({
     super.key,
@@ -280,21 +279,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   // The offload's notification says how it ended.
   void _cancelOffloadTap() => _offload?.cancel();
 
-  /// `_do_upload_bundle` ([BackupUpload]). A second tap while one runs
-  /// (here or started from the Mac) does nothing.
-  Future<void> uploadBundle() async {
-    final bundles = widget.bundles;
-    if (bundles == null || BackupUpload.running) return;
-    try {
-      // The upload's notification says where it went, or why it failed.
-      await BackupUpload.run(manager: m, bundles: bundles);
-    } on BackupRefused catch (e) {
-      if (!e.busy) notify('Backup', e.message, kind: NoticeKind.problem);
-    } catch (_) {
-      // Said by the upload's notification.
-    }
-  }
-
   void _showDiagnosis(String text, {bool ok = false}) => setState(() {
     _diag = text;
     _diagOk = ok;
@@ -333,7 +317,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         if (linked)
           AnchoredMenuItem(
             value: 'unpair',
-            label: 'Unpair Device',
+            label: 'Unpair device',
             dividerBefore: true,
             leading: Icon(
               Icons.link_off_rounded,
@@ -507,7 +491,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           child: SettingsTile.toggle(
             switchKey: const ValueKey('sync-switch'),
             leading: const SettingsIcon(Icons.phonelink_setup_rounded),
-            title: 'Companion Sync',
+            title: 'Companion sync',
             value: enabled,
             onChanged: _toggle,
           ),
@@ -558,7 +542,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         if (_manual)
           SettingsTile(
             leading: const SettingsIcon(Icons.router_rounded),
-            title: 'Hide Manual IP',
+            title: 'Hide manual IP',
             titleColor: accent,
             onTap: () => setState(() => _manual = false),
           ),
@@ -616,9 +600,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           id: 'companion.ask',
           child: SettingsTile.toggle(
             switchKey: const ValueKey('ask-switch'),
-            title: 'Ask before downloading',
-            subtitle:
-                'Off: tracks sent from the computer download on their own',
+            title: 'Ask before receiving from the computer',
+            subtitle: 'Off: tracks it sends download on their own',
             value: m.askBeforeDownload,
             onChanged: (v) => unawaited(m.setAskBeforeDownload(v)),
           ),
@@ -653,7 +636,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     final offload = SettingsAnchor(
       id: 'companion.offload',
       child: SettingsSection(
-        header: 'DSP Acoustic Offload',
+        header: 'DSP acoustic offload',
         info:
             'Offload acoustic feature extraction (BPM, timbre, key) to your '
             'computer for high-speed batch processing.',
@@ -714,23 +697,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       ),
     );
 
-    final backup = SettingsAnchor(
-      id: 'companion.backup',
-      child: SettingsSection(
-        header: 'Library State Backup',
-        info:
-            'Back up your library database, playback history, and similarity '
-            'graph to your computer.',
-        children: [
-          SettingsTile.action(
-            leading: const SettingsIcon(Icons.cloud_upload_rounded),
-            title: 'Send Backup to computer',
-            onTap: linked ? uploadBundle : null,
-          ),
-        ],
-      ),
-    );
-
     final reach = m.reachability;
     final reachable = reach == null
         ? null
@@ -760,7 +726,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                         Icons.bug_report_rounded,
                         color: context.tones.dim,
                       ),
-                      title: 'Report a Problem',
+                      title: 'Report a problem',
                       value: waiting == 0 ? null : '$waiting waiting',
                       onTap: () => _reportProblem(reporter),
                     ),
@@ -780,7 +746,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         ?_keepSection(),
         ?_streamSection(),
         if (widget.library != null) offload,
-        if (widget.bundles != null) backup,
         ?problems,
       ],
     );

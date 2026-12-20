@@ -840,6 +840,94 @@ class SettingsCustomTile extends StatelessWidget {
   );
 }
 
+/// "More options": a row that opens inline onto rarely touched rows, so a
+/// page shows what most people need first (5.3 fixes W8). It opens on its
+/// own when Settings search lands on one of [anchorIds].
+class SettingsDisclosure extends StatefulWidget {
+  const SettingsDisclosure({
+    super.key,
+    this.title = 'More options',
+    this.subtitle,
+    required this.children,
+    this.anchorIds = const [],
+  });
+
+  final String title;
+  final String? subtitle;
+  final List<Widget> children;
+  final List<String> anchorIds;
+
+  @override
+  State<SettingsDisclosure> createState() => _SettingsDisclosureState();
+}
+
+class _SettingsDisclosureState extends State<SettingsDisclosure> {
+  bool _open = false;
+  String? _answered;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final target = SettingsTarget.of(context);
+    if (target == null || target == _answered) return;
+    if (widget.anchorIds.contains(target)) {
+      _answered = target;
+      _open = true;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          button: true,
+          expanded: _open,
+          child: SettingsTile(
+            title: widget.title,
+            subtitle: widget.subtitle,
+            titleColor: context.tones.dim,
+            trailing: AnimatedRotation(
+              turns: _open ? 0.25 : 0,
+              duration: Tokens.motionBase,
+              curve: Curves.decelerate,
+              child: Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: _open ? accent : context.tones.dim,
+              ),
+            ),
+            onTap: () => setState(() => _open = !_open),
+          ),
+        ),
+        AnimatedSize(
+          duration: Tokens.motionBase,
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: !_open
+              ? const SizedBox(width: double.infinity)
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final row in widget.children) ...[
+                      Divider(
+                        height: 0.5,
+                        thickness: 0.5,
+                        indent: SettingsStyle.hPad,
+                        color: context.tones.borderSubtle,
+                      ),
+                      row,
+                    ],
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+}
+
 /// A text field with its label stacked above the box and an optional ⓘ
 /// beside the label; for typed values (credentials, prompts), inside a
 /// [SettingsCustomTile]. [obscureToggle] hides the text behind an eye.

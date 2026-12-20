@@ -83,28 +83,23 @@ void main() {
           )
           .first;
       final start = t.getCenter(pill).dx;
+      // The tab fade (_FadeTab) is the nearest Opacity above each screen.
       double alpha(Type screen) => t
-          .widget<FadeTransition>(
+          .widget<Opacity>(
             find
                 .ancestor(
                   of: find.byType(screen),
-                  matching: find.byType(FadeTransition),
+                  matching: find.byType(Opacity),
                 )
                 .first,
           )
-          .opacity
-          .value;
+          .opacity;
       await t.tap(find.text('Search'));
       await t.pump();
       await t.pump(const Duration(milliseconds: 80));
-      expect(
-        alpha(LibraryScreen),
-        closeTo(1 - Curves.easeInCubic.transform(.5), .001),
-      );
-      expect(
-        alpha(SearchScreen),
-        closeTo(Curves.easeOutCubic.transform(80 / 220), .001),
-      );
+      // The old tab fades out in 90 ms; the new one waits for it.
+      expect(alpha(LibraryScreen), closeTo(1 - 80 / 90, .001));
+      expect(alpha(SearchScreen), 0);
       final mid = t.getCenter(pill).dx;
       final title = find.descendant(
         of: find.byType(SearchScreen),
@@ -113,7 +108,7 @@ void main() {
       final x = t.getTopLeft(title).dx;
       await t.pump(const Duration(milliseconds: 100));
       expect(find.byType(LibraryScreen), findsNothing);
-      expect(alpha(SearchScreen), lessThan(1));
+      expect(alpha(SearchScreen), inExclusiveRange(0, 1));
       await t.pump(const Duration(milliseconds: 140));
       expect(alpha(SearchScreen), 1);
       expect(mid, inExclusiveRange(t.getCenter(pill).dx, start));
