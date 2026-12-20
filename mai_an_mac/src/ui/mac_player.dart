@@ -527,13 +527,15 @@ function shuffle(on) {
   changed();
 }
 
-/// Stops here and hands back what was playing: `{refs, at, playing}`.
+/// Snapshot only. The phone must accept the current row before we stop.
+/// Numeric song ids are local to this computer, so send the shared uid.
 export function macTakeOver() {
   if (!MP.q.length || MP.i < 0) return null;
-  const refs = MP.q.slice(MP.i).map(x => x.ref).filter(r => !r.startsWith('song:'));
-  const out = {refs, at: audio ? audio.currentTime : 0, playing: !!(audio && !audio.paused)};
-  stopMac();
-  return out;
+  const current = MP.q[MP.i], requested = selection;
+  const refs = MP.q.slice(MP.i, MP.i + 500).map(x =>
+    x.ref.startsWith('song:') && x.uid ? 'song:' + x.uid : x.ref);
+  return {refs, at: audio ? audio.currentTime : 0, playing: !!(audio && !audio.paused),
+    current: () => requested === selection && MP.q[MP.i] === current};
 }
 
 export function stopMac() {

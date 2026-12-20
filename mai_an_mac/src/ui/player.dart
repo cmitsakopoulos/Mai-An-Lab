@@ -43,7 +43,7 @@ export function renderMini(s) {
   // Switched to the server while something played here: it stops.
   if (onServer() && macActive()) { stopMac(); notify('This computer is the server now, so nothing plays here'); }
   const mac = isMac();
-  const n = mac ? macNow() : s.now, up = mac ? !!n : !!(n && s.live && s.live.up);
+  const n = mac ? macNow() : s.now, up = mac ? !!n : !!(n && n.path && s.live && s.live.up);
   clearTimeout(miniHoldT);
   if (!up && !$('mini').hidden && performance.now() - miniSeen < MINI_HOLD) {
     miniHoldT = setTimeout(() => app.S && renderMini(app.S), MINI_HOLD - (performance.now() - miniSeen) + 50);
@@ -209,11 +209,24 @@ async function openQuality(b, n) {
   ]);
 }
 
+let switching = false;
 export async function switchOutput(to) {
+  if (switching) return;
+  switching = true;
+  try { await moveOutput(to); } finally { switching = false; }
+}
+
+async function moveOutput(to) {
   const mac = isMac();
   if ((to === 'mac') === mac) { setOutput(to); return; }
   if (to === 'mac') {
     const n = app.S && app.S.now && app.S.live && app.S.live.up ? app.S.now : null;
+    if (n && n.path && rpcCan(app.S, 'queue.hand_over')) {
+      try {
+        await rpcCall('queue.hand_over', {path: n.path});
+      } catch (e) { notify(e.message, {kind: 'problem'}); }
+      return;
+    }
     const at = n ? npPos() / 1000 : 0, playing = !!(n && n.playing);
     setOutput('mac');
     if (n && n.path) {
@@ -226,16 +239,35 @@ export async function switchOutput(to) {
     } else notify('Songs play on this computer now');
   } else {
     const h = macTakeOver();
-    setOutput('phone');
     const name = (app.live && app.live.name) || 'the phone';
     if (h && h.refs.length) {
-      const r = await post('/api/now/cmd', {op: 'play_paths', paths: h.refs.slice(0, 500), start: 0});
-      if (r._ok) {
-        if (h.at > 1) setTimeout(() => post('/api/now/cmd', {op: 'seek', ms: Math.round(h.at * 1000)}), 700);
-        if (!h.playing) setTimeout(() => post('/api/now/cmd', {op: 'pause'}), 900);
-        notify('Moved to ' + name);
+      const ms = Math.round(h.at * 1000);
+      const modern = rpcCan(app.S, 'queue.take_over');
+      if (modern) {
+        try {
+          await rpcCall('queue.take_over', {paths: h.refs, ms, paused: !h.playing});
+        } catch (e) { notify(e.message, {kind: 'problem'}); return; }
+      } else {
+        // Older phones only understand their own local file paths.
+        if (macOnly(h.refs[0])) {
+          notify('Update the phone app to stream this song.', {kind: 'problem'});
+          return;
+        }
+        const r = await post('/api/now/cmd', {op: 'play_paths', paths: h.refs.filter(p => !macOnly(p)), start: 0});
+        if (!r._ok) return;
       }
-    } else notify('Songs play on ' + name + ' now');
+      if (!h.current()) return;
+      setOutput('phone');
+      stopMac();
+      if (!modern) {
+        if (ms > 0) await post('/api/now/cmd', {op: 'seek', ms});
+        if (!h.playing) await post('/api/now/cmd', {op: 'pause'});
+      }
+      notify('Moved to ' + name);
+    } else {
+      setOutput('phone');
+      notify('Songs play on ' + name + ' now');
+    }
   }
   if (app.S) { renderMini(app.S); renderQueue(app.S); if (app.qdOpen) { fetchQueue(); drawNP(); } }
 }

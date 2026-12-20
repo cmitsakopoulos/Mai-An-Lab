@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../src/ui/mac_player.dart';
+import '../src/ui/player.dart';
 
 // Run the shipped browser module with controllable catalogue responses.
 const fixture = r'''
@@ -29,7 +30,7 @@ const pending = new Map(), reports = [];
 globalThis.post = async (path, body) => {
   if (path === '/api/play/resolve') {
     await new Promise(done => pending.set(body.refs[0], done));
-    return {_ok: true, items: body.refs.map(ref => ({ref, url: '/' + ref, title: ref}))};
+    return {_ok: true, items: body.refs.map(ref => ({ref, uid:'shared-id', url: '/' + ref, title: ref}))};
   }
   if (path === '/api/play/now') reports.push(body.now?.path ?? null);
   return {_ok: true};
@@ -58,6 +59,54 @@ void main() {
       expect(result.exitCode, 0, reason: result.stderr.toString());
     });
   }
+
+  // Exercise the shipping output picker together with the real page player.
+  final picker = uiPlayerJs
+      .substring(
+        uiPlayerJs.indexOf('let switching ='),
+        uiPlayerJs.indexOf('function miniPlaying('),
+      )
+      .replaceFirst('export ', '');
+  check(
+    'the Mac keeps playing until the phone accepts the exact song',
+    picker +
+        r'''
+const {macTakeOver,stopMac} = player;
+let output = 'mac', resolve, reject, delivery;
+const isMac = () => output === 'mac';
+const setOutput = to => {output = to;};
+const renderMini = () => {}, renderQueue = () => {};
+globalThis.rpcCan = (_,method) => method.startsWith('queue.');
+const rpcCall = (op, p) => {
+  delivery = {op,p};
+  return new Promise((yes,no) => {resolve = yes; reject = no;});
+};
+const playing = hand('song:17','b');
+pending.get('song:17')();
+await playing;
+const denied = switchOutput('phone');
+assert.equal(delivery.op, 'queue.take_over');
+assert.deepEqual(delivery.p.paths,['song:shared-id','b']);
+assert.equal(player.macNow().path, 'song:17');
+reject(new Error('phone asleep'));
+await denied;
+assert.equal(output,'mac');
+assert.equal(player.macNow().path, 'song:17');
+const ok = switchOutput('phone');
+assert.equal(output,'mac');
+resolve({});
+await ok;
+assert.equal(output,'phone');
+assert.equal(player.macNow(),null);
+app.S.now = {path:'b'};
+app.S.live = {up:true};
+const back = switchOutput('mac');
+assert.equal(delivery.op,'queue.hand_over');
+assert.equal(delivery.p.path,'b');
+resolve({});
+await back;
+''',
+  );
 
   check('a newer selection wins when the previous lookup finishes later', r'''
 const first = hand('a');
