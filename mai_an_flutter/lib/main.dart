@@ -1458,6 +1458,7 @@ class _MaiAnAppState extends State<MaiAnApp> with WidgetsBindingObserver {
         );
         return MaterialApp(
           title: 'Mai An Lab',
+          scrollBehavior: const _PhoneScrollBehavior(),
           debugShowCheckedModeBanner: false,
           navigatorKey: _navigator,
           navigatorObservers: [_keyboardGuard],
@@ -1469,11 +1470,22 @@ class _MaiAnAppState extends State<MaiAnApp> with WidgetsBindingObserver {
             );
             // Also cover pushed pages above the shell's status bar region.
             if (!_iphone) return glass;
+            final reduceMotion = MediaQuery.disableAnimationsOf(context);
             return AnnotatedRegion<SystemUiOverlayStyle>(
               value: brightness == Brightness.light
                   ? SystemUiOverlayStyle.dark
                   : SystemUiOverlayStyle.light,
-              child: glass,
+              // Suppress the Pixel stretch with Reduce Motion. Keep the
+              // scrollables mounted when the setting changes mid-page.
+              child: NotificationListener<OverscrollIndicatorNotification>(
+                onNotification: (notification) {
+                  if (reduceMotion) {
+                    notification.disallowIndicator();
+                  }
+                  return false;
+                },
+                child: glass,
+              ),
             );
           },
           home: AppShell(
@@ -1513,4 +1525,16 @@ class _FiniteCopyGrant implements CopyGrant {
 
   @override
   Future<void> end({required bool success}) => job.end(success: success);
+}
+
+// D1: share Pixel list physics, fling tracking and overscroll decoration.
+// Keep the actual theme platform for controls and Cupertino swipe-back.
+class _PhoneScrollBehavior extends MaterialScrollBehavior {
+  const _PhoneScrollBehavior();
+
+  @override
+  TargetPlatform getPlatform(BuildContext context) {
+    final platform = super.getPlatform(context);
+    return platform == TargetPlatform.iOS ? TargetPlatform.android : platform;
+  }
 }
