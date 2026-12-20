@@ -206,6 +206,20 @@ void main() {
     s.dispose();
   });
 
+  test('a legacy desktop disconnect does not lock the login', () async {
+    final (s, _) = session();
+    await s.goOnline();
+    links.single.push({
+      'cb': 'onEnded',
+      'reason': 'kicked',
+      'message': 'The Soulseek server disconnected: timeout',
+    });
+    await pumpUntil(() => links.single.closed);
+    expect(s.kicked, isFalse);
+    expect(s.lastOffline, OfflineReason.error);
+    s.dispose();
+  });
+
   test('the VPN changing ends the session and revokes the lease', () async {
     final (s, _) = session();
     await s.goOnline();

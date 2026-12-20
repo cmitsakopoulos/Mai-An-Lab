@@ -146,6 +146,8 @@ void main() {
         await session.goOffline(OfflineReason.user);
         session.dispose();
         lib.dispose();
+        // Wait for SQLite to remove its journal before deleting the fixture.
+        await repo.close();
         client.destroy();
         server.destroy();
         pairing.dispose();

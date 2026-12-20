@@ -109,6 +109,11 @@ void main() {
     ('malformed', 1000, EngineEndReason.died),
     ('{"kind":"ended","reason":"network"}', 1000, EngineEndReason.disconnected),
     ('{"kind":"ended","reason":"kicked"}', 1000, EngineEndReason.kicked),
+    (
+      '{"kind":"ended","reason":"kicked","message":"The Soulseek server disconnected: timeout"}',
+      1000,
+      EngineEndReason.disconnected,
+    ),
     ('{"kind":"ended"}', 1000, EngineEndReason.died),
   ]) {
     test('Companion live end $frame / $closeCode', () async {
@@ -363,6 +368,21 @@ void main() {
       expect(wire.calls.last, 'soulseekEngineUnbind');
     },
   );
+
+  for (final (message, expected) in [
+    ('The Soulseek server disconnected: timeout', EngineEndReason.disconnected),
+    (
+      'You logged in to Soulseek somewhere else, so the server ended this session.',
+      EngineEndReason.kicked,
+    ),
+  ]) {
+    test('legacy Android engine distinguishes $expected', () async {
+      await connect();
+      final end = engine.ended.first;
+      wire.emit({'kind': 'ended', 'reason': 'kicked', 'message': message});
+      expect((await end).reason, expected);
+    });
+  }
 
   test('disconnect logs out, then unbinds; nothing ends twice', () async {
     await connect();

@@ -2383,7 +2383,17 @@ class SoulseekSession extends Notifier {
       _failedTimer = null;
       final batch = Map.of(_failedBatch);
       _failedBatch.clear();
-      for (final MapEntry(key: user, value: failed) in batch.entries) {
+      for (final MapEntry(key: user, value: pending) in batch.entries) {
+        // A retry reuses the row. A new request may replace it entirely.
+        final failed = pending
+            .toSet()
+            .where(
+              (t) =>
+                  identical(_transfers[t.id], t) &&
+                  t.state == TransferState.failed,
+            )
+            .toList();
+        if (failed.isEmpty) continue;
         final n = failureNotice(user, failed);
         unawaited(platform.alert(title: n.title, content: n.body));
       }

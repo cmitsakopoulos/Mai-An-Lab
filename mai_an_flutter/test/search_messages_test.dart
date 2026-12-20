@@ -221,8 +221,23 @@ void main() {
         MessageAction.goOnline,
       ),
       (
+        const EngineEnd(EngineEndReason.disconnected),
+        'The Soulseek connection ended',
+        MessageAction.goOnline,
+      ),
+      (
+        const EngineEnd(EngineEndReason.vpnChanged),
+        'Your VPN changed, so Soulseek went offline',
+        MessageAction.checkVpn,
+      ),
+      (
+        const EngineEnd(EngineEndReason.background),
+        'Soulseek went offline in the background',
+        MessageAction.none,
+      ),
+      (
         const EngineEnd(EngineEndReason.drained),
-        'Downloads finished, so Soulseek went offline',
+        'No downloads are running, so Soulseek went offline',
         MessageAction.none,
       ),
     ];

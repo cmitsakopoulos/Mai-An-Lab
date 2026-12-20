@@ -148,6 +148,12 @@ class EngineEnd {
   /// malformed end must never set the account takeover latch.
   factory EngineEnd.fromWire(Object? reason, Object? message) =>
       EngineEnd(switch (reason) {
+        // Older Android and desktop engines used "kicked" for *every*
+        // disconnect. Only their non-kick branch emitted this exact prefix.
+        'kicked'
+            when message is String &&
+                message.startsWith('The Soulseek server disconnected: ') =>
+          EngineEndReason.disconnected,
         'kicked' => EngineEndReason.kicked,
         'network' => EngineEndReason.network,
         'vpnChanged' => EngineEndReason.vpnChanged,

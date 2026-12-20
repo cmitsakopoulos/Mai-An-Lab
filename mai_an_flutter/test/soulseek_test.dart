@@ -1735,6 +1735,21 @@ void main() {
   });
 
   group('failing loudly (D9, M1)', () {
+    test('a dismissed or retried failure cannot send a late alert', () async {
+      await session.goOnline();
+      await session.download('alice', file('One.flac'));
+      await session.download('alice', file('Two.flac'));
+      for (final c in engine.downloads.values) {
+        c.add(const TransferUpdate(TransferState.failed));
+      }
+      await pump();
+      final before = platform.alerts.length;
+      session.dismiss(session.transfers.first);
+      expect(await session.retry(session.transfers.single), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 2100));
+      expect(platform.alerts.length, before);
+    });
+
     test(
       'two failures from one peer: one notification, nothing retried',
       () async {
