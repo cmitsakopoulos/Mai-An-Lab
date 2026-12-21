@@ -233,7 +233,21 @@ void main() {
           expect(mac.sent.single['at'], 36.45);
           expect(mac.sent.single['paused'], false);
           expect(t.title, 'Isobel');
+          mac.now = {'path': 'song:other', 'playing': true, 'i': 0};
+          await remote.bringBack();
+          expect(remote.active, true);
+          expect(mac.sent, hasLength(1));
+          mac.now = {
+            'path': 'song:first',
+            'title': 'Isobel',
+            'i': 0,
+            'playing': true,
+            'pos': 36450,
+          };
           approved = false;
+          await remote.bringBack();
+          expect(remote.active, true);
+          expect(mac.sent, hasLength(1));
           expect(await receive(), false);
           expect(remote.active, true);
           expect(t.path, 'song:first');
@@ -327,6 +341,15 @@ void main() {
         expect(remote.active, isFalse);
       },
     );
+
+    test('an incomplete phone queue is never shortened to hand over', () async {
+      p.queueLastEntry(p.queue.current!.withTags({'path': 'song:'}));
+      await p.settled;
+      expect(await remote.handOver(), contains('missing'));
+      expect(mac.sent, isEmpty);
+      expect(p.playing, isTrue);
+      expect(p.queue.currentIndex, 1);
+    });
 
     test('no substitution when the current Mac track is missing', () async {
       p.computer = remote;

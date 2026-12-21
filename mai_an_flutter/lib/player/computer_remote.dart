@@ -266,10 +266,10 @@ class ComputerRemote extends ChangeNotifier {
     final q = player.queue;
     final i = q.currentIndex;
     if (q.isEmpty || i < 0 || i >= q.length) return 'Nothing to hand over';
-    final paths = [
-      for (final e in q.entries.skip(i).take(most))
-        if (e.path.isNotEmpty) e.path,
-    ];
+    final paths = [for (final e in q.entries.skip(i).take(most)) e.path];
+    if (paths.any((path) => path.isEmpty || path == 'song:')) {
+      return 'A song in the queue is missing. Sync it first.';
+    }
     final pos = player.livePosition;
     final wasPlaying = player.playing;
     final session = _session;
@@ -610,14 +610,15 @@ class ComputerRemote extends ChangeNotifier {
     final target = _uid;
     final n = now;
     final index = currentQueueIndex;
-    if (index != null) {
-      final row = player.queue.entries[index];
-      final uid = streamedSong(row.path);
-      if (uid != null &&
-          allowReturnStream != null &&
-          !await allowReturnStream!(uid, row.title)) {
-        return;
-      }
+    if (index == null) {
+      player.say('The song on the computer changed. Move it from there.');
+      return;
+    }
+    final row = player.queue.entries[index];
+    final uid = streamedSong(row.path);
+    if (uid != null) {
+      final allow = allowReturnStream;
+      if (allow == null || !await allow(uid, row.title)) return;
     }
     if (!active || session != _session || index != currentQueueIndex) return;
     final l = link();
@@ -630,10 +631,6 @@ class ComputerRemote extends ChangeNotifier {
       try {
         await l.send({'op': 'stop'});
       } catch (_) {}
-    }
-    if (index == null) {
-      _applyPhoneNext();
-      return;
     }
     final at = (n?['pos'] as num?)?.round() ?? 0;
     if (index == player.queue.currentIndex) {
