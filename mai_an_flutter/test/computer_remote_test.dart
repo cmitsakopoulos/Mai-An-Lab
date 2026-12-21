@@ -22,6 +22,17 @@ import 'package:mai_an_lab/player/ui/player_transport.dart';
 
 import 'fake_backend.dart';
 
+class _ReturnBackend extends FakeBackend {
+  Future<void> Function()? onSeek;
+  @override
+  Future<void> seek(Duration target) async {
+    await super.seek(target);
+    final hook = onSeek;
+    onSeek = null;
+    await hook?.call();
+  }
+}
+
 /// The computer's page player, as `/api/v1/player` answers.
 class FakeComputer {
   bool open = true;
@@ -123,7 +134,7 @@ void main() {
     setUp(() async {
       dir = Directory.systemTemp.createTempSync('mai_an_cr');
       p = PlayerController(
-        backend: FakeBackend(),
+        backend: _ReturnBackend(),
         store: QueueStore(dir.path),
         prefs: Prefs(dir.path),
         libraryTracks: () async => const [],
@@ -150,6 +161,133 @@ void main() {
     });
 
     for (final os in [TargetPlatform.iOS, TargetPlatform.android]) {
+      test('late delivery and concurrent handoff after Next on $os', () async {
+        debugDefaultTargetPlatformOverride = os;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        p.computer = remote;
+        final pending = Completer<void>();
+        mac.write = (_) =>
+            mac.sent.length == 1 ? pending.future : Future.value();
+        final first = remote.handOver();
+        final second = remote.handOver();
+        p.playTrackAt(2);
+        p.seek(const Duration(seconds: 7));
+        await p.settled;
+        pending.complete();
+        expect(await first, isNotNull);
+        expect(await second, isNotNull);
+        await p.settled;
+        expect(mac.sent, hasLength(1));
+        expect(remote.active, false);
+        expect(p.currentPath, track(2).path);
+        expect(p.playing, true);
+        expect(p.livePosition.inSeconds, 7);
+      });
+
+      test(
+        'cancelled delivery and inbound overlap preserve local output on $os',
+        () async {
+          debugDefaultTargetPlatformOverride = os;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          p.computer = remote;
+          final rows = List.of(p.queue.entries);
+          final pending = Completer<void>();
+          mac.write = (_) => pending.future;
+          var cancelled = false;
+          final first = remote.handOver(cancelled: () => cancelled);
+          final incoming = PlayerQueue(
+            p,
+            (_) async => {track(3).path: track(3)},
+          ).takeOver([track(3).path], const Duration(seconds: 5), false, null);
+          await expectLater(incoming, throwsA(isA<RpcException>()));
+          cancelled = true;
+          pending.complete();
+          expect(await first, isNotNull);
+          await p.settled;
+          expect(remote.active, false);
+          expect(p.queue.entries, rows);
+          expect(p.currentPath, track(1).path);
+          expect(p.livePosition.inSeconds, 30);
+          expect(p.playing, true);
+        },
+      );
+
+      test('selection during inbound lookup wins on $os', () async {
+        debugDefaultTargetPlatformOverride = os;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final lookup = Completer<Map<String, Track>>();
+        final incoming = PlayerQueue(
+          p,
+          (_) => lookup.future,
+        ).takeOver([track(3).path], Duration.zero, false, null);
+        p.playTrackAt(2);
+        await p.settled;
+        lookup.complete({track(3).path: track(3)});
+        await expectLater(incoming, throwsA(isA<RpcException>()));
+        expect(p.currentPath, track(2).path);
+        expect(p.playing, true);
+      });
+
+      for (final next in [false, true]) {
+        test(
+          'interrupted native load restores queue before Next=$next on $os',
+          () async {
+            debugDefaultTargetPlatformOverride = os;
+            addTearDown(() => debugDefaultTargetPlatformOverride = null);
+            final backend = p.backend as _ReturnBackend;
+            final original = backend.rows.toList();
+            final started = Completer<void>(), resume = Completer<void>();
+            backend.onSeek = () {
+              started.complete();
+              return resume.future;
+            };
+            final incoming =
+                PlayerQueue(p, (_) async => {track(3).path: track(3)}).takeOver(
+                  [track(3).path],
+                  const Duration(seconds: 9),
+                  false,
+                  null,
+                );
+            await started.future;
+            if (next) {
+              p.playTrackAt(2);
+              p.seek(const Duration(seconds: 13));
+              resume.complete();
+            } else {
+              resume.completeError(StateError('load failed'));
+            }
+            await expectLater(incoming, throwsA(isA<RpcException>()));
+            await p.settled;
+            expect(backend.rows, original);
+            expect(p.queue.entries, original);
+            expect(backend.currentIndex, next ? 2 : 1);
+            expect(p.currentPath, track(next ? 2 : 1).path);
+            expect(p.livePosition.inSeconds, next ? 13 : 30);
+            expect(backend.playing, true);
+          },
+        );
+      }
+
+      test('a refused stop leaves the Mac selected on $os', () async {
+        p.computer = remote;
+        expect(await remote.handOver(), isNull);
+        await p.settled;
+        mac.now = {
+          'path': track(2).path,
+          'i': 1,
+          'pos': 18000,
+          'playing': true,
+        };
+        mac.refuse = 'busy';
+        await remote.bringBack();
+        await p.settled;
+        expect(remote.active, true);
+        expect(remote.now?['path'], track(2).path);
+        expect(p.currentPath, track(1).path);
+        expect(p.livePosition.inSeconds, 30);
+        expect(p.playing, false);
+      });
+
       test(
         'Mac-only song over paired queue RPC, both directions on $os',
         () async {
@@ -866,18 +1004,20 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.runAsync(() async {
-      final stopped = Completer<void>();
-      mac.write = (cmd) async {
-        if (cmd['op'] == 'stop') stopped.complete();
-      };
       // The "Playing on" line opens Plays on; This phone takes it back.
       await tester.tap(find.text('Playing on Studio Mac'));
       await Future<void>.delayed(Duration.zero);
       await tester.pumpAndSettle();
       await tester.tap(find.text('This phone'));
-      await stopped.future.timeout(const Duration(seconds: 5));
+      await Future<void>.delayed(Duration.zero);
     });
-    await tester.pumpAndSettle();
+    // The native queue is loaded and checked before sending stop.
+    for (var i = 0; i < 30 && mac.sent.last['op'] != 'stop'; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
+      await tester.pumpAndSettle();
+    }
     expect(mac.sent.last, {'op': 'stop'});
     expect(find.textContaining('Playing on'), findsNothing);
     expect(find.text('PHONE'), findsOneWidget);

@@ -92,53 +92,57 @@ class PlayerQueue implements RemoteQueue {
     bool paused,
     RpcContext? ctx,
   ) async {
-    void check() {
-      if (ctx?.cancelled == true) {
-        throw const RpcException(RpcException.cancelled, 'Handover cancelled');
-      }
-    }
-
-    final found = await lookup(
-      paths.where((s) => !s.startsWith('song:')).toList(),
-    );
-    final rows = <QueueEntry>[];
-    for (final path in paths) {
-      check();
-      var row = found[path];
-      if (path.startsWith('song:')) {
-        final uid = path.substring(5);
-        final track = await byUid?.call(uid);
-        if (track != null) {
-          row = QueueEntry.fromTrack(track);
-          if (track.path.isEmpty) {
-            final allow = p.computer?.allowReturnStream;
-            if (allow == null || !await allow(uid, track.title)) {
-              throw const RpcException(
-                RpcException.unavailable,
-                'Streaming was not approved',
-              );
-            }
-            row = row.withTags({'path': path});
-          }
+    final accepted = await p.moveOutput<bool>(false, (current) async {
+      final unchanged = p.computer?.selectionGuard();
+      bool cancelled() => ctx?.cancelled == true || unchanged?.call() == false;
+      void check() {
+        if (!current() || cancelled()) {
+          throw const RpcException(
+            RpcException.cancelled,
+            'Handover cancelled',
+          );
         }
       }
-      if (row != null) {
-        rows.add(row);
-      } else {
-        // Accept the exact queue or leave playback where it is.
-        throw const RpcException(
-          RpcException.notFound,
-          'Sync the missing song with the phone first',
-        );
+
+      final found = await lookup(
+        paths.where((s) => !s.startsWith('song:')).toList(),
+      );
+      final rows = <QueueEntry>[];
+      for (final path in paths) {
+        check();
+        var row = found[path];
+        if (path.startsWith('song:')) {
+          final uid = path.substring(5);
+          final track = await byUid?.call(uid);
+          check();
+          if (track != null) {
+            row = QueueEntry.fromTrack(track);
+            if (track.path.isEmpty) {
+              final allow = p.computer?.allowReturnStream;
+              if (allow == null || !await allow(uid, track.title)) {
+                throw const RpcException(
+                  RpcException.unavailable,
+                  'Streaming was not approved',
+                );
+              }
+              row = row.withTags({'path': path});
+            }
+          }
+        }
+        if (row != null) {
+          rows.add(row);
+        } else {
+          // Accept the exact queue or leave playback where it is.
+          throw const RpcException(
+            RpcException.notFound,
+            'Sync the missing song with the phone first',
+          );
+        }
       }
-    }
-    check();
-    if (!await p.takeFromComputer(
-      rows,
-      at,
-      paused: paused,
-      cancelled: () => ctx?.cancelled == true,
-    )) {
+      check();
+      return p.takeFromComputer(rows, at, paused: paused, cancelled: cancelled);
+    });
+    if (!accepted) {
       throw const RpcException(
         RpcException.unavailable,
         'The phone could not start this song',
@@ -338,7 +342,9 @@ class QueueShare {
                 'The playback destination or song changed',
               );
             }
-            final reason = await remote.handOver();
+            final reason = await remote.handOver(
+              cancelled: () => ctx.cancelled,
+            );
             if (reason != null) {
               throw RpcException(RpcException.unavailable, reason);
             }

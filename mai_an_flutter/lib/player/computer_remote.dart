@@ -260,56 +260,65 @@ class ComputerRemote extends ChangeNotifier {
 
   /// Hands the queue over from the playing song: same second, same
   /// play or pause. Returns what went wrong, or null.
-  Future<String?> handOver() async {
-    final l = link();
-    if (l == null) return 'Not connected to a computer';
-    final q = player.queue;
-    final i = q.currentIndex;
-    if (q.isEmpty || i < 0 || i >= q.length) return 'Nothing to hand over';
-    final paths = [for (final e in q.entries.skip(i).take(most)) e.path];
-    if (paths.any((path) => path.isEmpty || path == 'song:')) {
-      return 'A song in the queue is missing. Sync it first.';
-    }
-    final pos = player.livePosition;
-    final wasPlaying = player.playing;
-    final session = _session;
-    try {
-      await l.send({
-        'op': 'play_paths',
-        'paths': paths,
-        'start': 0,
-        'at': pos.inMilliseconds / 1000,
-        'paused': !wasPlaying,
-        'from': phoneName,
+  Future<String?> handOver({bool Function()? cancelled}) =>
+      player.moveOutput<String?>('Playback is already moving', (current) async {
+        final l = link();
+        if (l == null) return 'Not connected to a computer';
+        final q = player.queue;
+        final i = q.currentIndex;
+        if (q.isEmpty || i < 0 || i >= q.length) return 'Nothing to hand over';
+        final song = q.entries[i];
+        final paths = [for (final e in q.entries.skip(i).take(most)) e.path];
+        if (paths.any((path) => path.isEmpty || path == 'song:')) {
+          return 'A song in the queue is missing. Sync it first.';
+        }
+        final pos = player.livePosition;
+        final wasPlaying = player.playing;
+        final session = _session;
+        try {
+          await l.send({
+            'op': 'play_paths',
+            'paths': paths,
+            'start': 0,
+            'at': pos.inMilliseconds / 1000,
+            'paused': !wasPlaying,
+            'from': phoneName,
+          });
+        } catch (e) {
+          return _say(e);
+        }
+        // A v1 delivery acknowledgement cannot safely be undone with a blind
+        // stop. A newer command might already own the computer.
+        if (session != _session ||
+            link()?.uid != l.uid ||
+            !current() ||
+            cancelled?.call() == true) {
+          return 'Check playback on ${l.name}';
+        }
+        _newSession();
+        _uid = l.uid;
+        if (wasPlaying) player.pause();
+        _reconnecting = false;
+        _verifyingHandover = false;
+        _start = i;
+        on = l.name;
+        open = true;
+        _lostSince = null;
+        unawaited(prefs?.set(key, {'on': l.name, 'uid': l.uid, 'start': i}));
+        now = {
+          'path': song.path,
+          'title': song.title,
+          'artist': song.artist,
+          'album': song.album,
+          'pos': pos.inMilliseconds,
+          'dur': player.duration.inMilliseconds,
+          'playing': wasPlaying,
+          'i': 0,
+        };
+        _pollWhenVisible();
+        notifyListeners();
+        return null;
       });
-    } catch (e) {
-      return _say(e);
-    }
-    if (session != _session) return 'Check playback on ${l.name}';
-    _newSession();
-    _uid = l.uid;
-    if (wasPlaying) player.pause();
-    _reconnecting = false;
-    _verifyingHandover = false;
-    _start = i;
-    on = l.name;
-    open = true;
-    _lostSince = null;
-    unawaited(prefs?.set(key, {'on': l.name, 'uid': l.uid, 'start': i}));
-    now = {
-      'path': q.current?.path,
-      'title': q.current?.title,
-      'artist': q.current?.artist,
-      'album': q.current?.album,
-      'pos': pos.inMilliseconds,
-      'dur': player.duration.inMilliseconds,
-      'playing': wasPlaying,
-      'i': 0,
-    };
-    _pollWhenVisible();
-    notifyListeners();
-    return null;
-  }
 
   static String _say(Object e) =>
       e is ComputerPlayerRefused ? e.message : 'The computer didn\'t answer';
@@ -600,51 +609,64 @@ class ComputerRemote extends ChangeNotifier {
     if (session == _session && identical(sent, _sent)) await _tick(force: true);
   }
 
+  // Follow command identity and selection, not ticking position updates.
+  bool Function() selectionGuard() {
+    final session = _session, sent = _sent, uid = link()?.uid;
+    final path = now?['path'], index = now?['i'], playing = now?['playing'];
+    return () =>
+        session == _session &&
+        identical(sent, _sent) &&
+        uid == link()?.uid &&
+        path == now?['path'] &&
+        index == now?['i'] &&
+        playing == now?['playing'];
+  }
+
   /// Back to this phone: it stops there, and plays here from the song and
   /// second it reached (playing or paused as it was there).
   Future<void> bringBack() async {
-    final session = _session;
-    await _sent;
-    await _tick(force: true);
-    if (!active || session != _session) return;
-    final target = _uid;
-    final n = now;
-    final index = currentQueueIndex;
-    if (index == null) {
-      player.say('The song on the computer changed. Move it from there.');
-      return;
-    }
-    final row = player.queue.entries[index];
-    final uid = streamedSong(row.path);
-    if (uid != null) {
-      final allow = allowReturnStream;
-      if (allow == null || !await allow(uid, row.title)) return;
-    }
-    if (!active || session != _session || index != currentQueueIndex) return;
-    final l = link();
-    _newSession();
-    _uid = null;
-    on = null;
-    unawaited(prefs?.set(key, null));
-    notifyListeners();
-    if (l != null && l.uid == target) {
-      try {
-        await l.send({'op': 'stop'});
-      } catch (_) {}
-    }
-    final at = (n?['pos'] as num?)?.round() ?? 0;
-    if (index == player.queue.currentIndex) {
-      player.seek(Duration(milliseconds: at));
-      if (n?['playing'] == true) player.play();
-      _applyPhoneNext();
-      return;
-    }
-    player.playTrackAt(index);
-    _applyPhoneNext();
-    // Once it has loaded: loading starts the song from the top.
-    await player.settled;
-    player.seek(Duration(milliseconds: at));
-    if (n?['playing'] != true) player.pause();
+    await player.moveOutput<bool>(false, (current) async {
+      final session = _session, sent = _sent;
+      await sent;
+      if (!current() || session != _session || !identical(sent, _sent)) {
+        return false;
+      }
+      await _tick(force: true);
+      final l = link();
+      if (!current() ||
+          !active ||
+          session != _session ||
+          !identical(sent, _sent) ||
+          reconnecting ||
+          l == null ||
+          l.uid != _uid) {
+        return false;
+      }
+      final unchanged = selectionGuard();
+      final index = currentQueueIndex;
+      if (index == null) {
+        player.say('The song on the computer changed. Move it from there.');
+        return false;
+      }
+      final row = player.queue.entries[index];
+      final uid = streamedSong(row.path);
+      if (uid != null) {
+        final allow = allowReturnStream;
+        if (allow == null || !await allow(uid, row.title)) return false;
+      }
+      if (!current() || !unchanged()) return false;
+      final ok = await player.takeFromComputer(
+        List.of(player.queue.entries),
+        Duration(milliseconds: (now?['pos'] as num?)?.round() ?? 0),
+        start: index,
+        paused: now?['playing'] != true,
+        returningFrom: this,
+        cancelled: () => !unchanged(),
+        stopRemote: () => l.send({'op': 'stop'}),
+      );
+      if (!ok && session == _session) player.say('Check playback on ${l.name}');
+      return ok;
+    });
   }
 
   @override

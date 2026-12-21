@@ -506,60 +506,135 @@ class PlayerController extends ChangeNotifier {
   // (e.g. AssistantPlayer) that already hold engine-shaped rows.
   bool receivingFromComputer = false;
 
-  /// A Mac-initiated transfer must replace the system audio handler before
-  /// activating iOS audio. Keep the live link through the intervening pause.
+  // One lease covers lookup, consent and delivery in both directions. Transport
+  // edits stay responsive and supersede the lease, including a seek on the
+  // same row. Natural progress alone must not invalidate it.
+  bool _movingOutput = false;
+  Future<T> moveOutput<T>(
+    T busy,
+    Future<T> Function(bool Function()) run,
+  ) async {
+    if (_movingOutput || _disposed) return busy;
+    _movingOutput = true;
+    final gen = _gen, index = queue.currentIndex, wasPlaying = playing;
+    final rows = List.of(queue.entries);
+    final remote = computer;
+    bool current() =>
+        !_disposed &&
+        _gen == gen &&
+        index == queue.currentIndex &&
+        playing == wasPlaying &&
+        identical(computer, remote) &&
+        listEquals(rows, queue.entries);
+    try {
+      return await run(current);
+    } finally {
+      _movingOutput = false;
+    }
+  }
+
+  /// Stage playback before releasing the old output. On failure restore the
+  /// backend inside the same op, before a newer skip or seek can run.
   Future<bool> takeFromComputer(
     List<QueueEntry> rows,
     Duration at, {
     required bool paused,
     required bool Function() cancelled,
+    int start = 0,
+    ComputerRemote? returningFrom,
+    Future<void> Function()? stopRemote,
   }) async {
-    if (rows.isEmpty || receivingFromComputer || cancelled()) return false;
+    if (rows.isEmpty || receivingFromComputer || cancelled() || _disposed) {
+      return false;
+    }
+    final previous = List.of(queue.entries);
+    final index = queue.currentIndex, shuffle = queue.shuffle;
+    final pos = livePosition,
+        resume = playing,
+        loaded = !_needsPush && !stopped;
+    final output = returningFrom ?? computer;
     receivingFromComputer = true;
-    notifyListeners();
     var accepted = false;
+    final gen = _gen + 1;
+    bool stale() =>
+        _disposed ||
+        _gen != gen ||
+        cancelled() ||
+        index != queue.currentIndex ||
+        !listEquals(previous, queue.entries);
+    bool exact() =>
+        backend.currentIndex == start && backend.idAt(start) == rows[start].src;
     try {
       _op(() async {
+        if (stale()) return;
         try {
           await backend.setPlaylist(
             rows,
-            0,
+            start,
             autoplay: false,
-            shuffle: queue.shuffle,
+            shuffle: shuffle,
           );
+          if (stale() || !exact()) return;
           if (at > Duration.zero) await backend.seek(at);
-          if (_disposed || cancelled()) {
-            _needsPush = true;
-            return;
-          }
+          if (stale() || !exact()) return;
           if (!paused) {
-            computer?.activatePhone(true);
+            output?.activatePhone(true);
             await backend.play();
-            if (cancelled() || !backend.playing || _disposed) {
-              if (backend.playing) await backend.pause();
-              _needsPush = true;
-              return;
-            }
+          } else if (backend.playing) {
+            await backend.pause();
           }
-          queue.set(rows, 0);
+          if (stale() || !exact() || backend.playing == paused) return;
+          if (stopRemote != null) {
+            await stopRemote();
+            if (stale() || !exact()) return;
+          }
+          if (returningFrom == null) {
+            queue.set(rows, start);
+          } else {
+            queue.currentIndex = start;
+          }
           _needsPush = false;
+          stopped = false;
           _completedTerminal = false;
           position.value = at;
           _syncForCurrent(keepPosition: true);
-          computer?.acceptedPhoneOutput();
-          _queueMutated();
           accepted = true;
+          output?.acceptedPhoneOutput();
+          _queueMutated();
         } catch (_) {
-          // A failed load must not restart an unrelated queue behind the Mac.
-          _needsPush = true;
+          // The caller reports refusal and keeps its output.
+        } finally {
+          if (!accepted && !_disposed && _pushFloor <= gen) {
+            output?.activatePhone(false);
+            try {
+              if (backend.playing) await backend.pause();
+              if (loaded && previous.isNotEmpty) {
+                await backend.setPlaylist(
+                  previous,
+                  index,
+                  autoplay: false,
+                  shuffle: shuffle,
+                  keepListen: true,
+                );
+                if (pos > Duration.zero) await backend.seek(pos);
+                if (resume && !stopped) await backend.play();
+              } else {
+                await backend.stop();
+              }
+            } catch (_) {
+              _needsPush = true;
+              await backend.stop();
+            }
+          }
         }
-      }, push: true);
+      });
+      notifyListeners();
       await settled;
       return accepted;
     } finally {
       receivingFromComputer = false;
       if (!_disposed) {
-        computer?.activatePhone(false);
+        output?.activatePhone(false);
         notifyListeners();
       }
     }
