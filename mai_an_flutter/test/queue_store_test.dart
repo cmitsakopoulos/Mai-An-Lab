@@ -268,5 +268,35 @@ void main() {
         'is_shuffle': true,
       });
     });
+
+    test('one prefs object per file: saves made at once all land, and a '
+        'later load never undoes one (5.3, Stream songs: Always lost)', () async {
+      final sync = Prefs(dir.path);
+      final player = Prefs(dir.path);
+      expect(identical(sync, player), isTrue);
+      await sync.load();
+      // Saved together, without waiting: none drops another.
+      final saves = [
+        sync.set('stream_mode', 'always'),
+        player.set('is_shuffle', true),
+        sync.set('stream_slow', 'small'),
+        player.set('repeat_mode', 'all'),
+      ];
+      // Another part of the app reads the file while they are on their way.
+      final reading = Prefs(dir.path).load();
+      sync.set('stream_first', 'best');
+      await reading;
+      await Future.wait(saves);
+      await sync.flush();
+      expect(sync['stream_mode'], 'always');
+      expect(sync['stream_first'], 'best');
+      expect(read('flet_prefs.json'), {
+        'stream_mode': 'always',
+        'is_shuffle': true,
+        'stream_slow': 'small',
+        'repeat_mode': 'all',
+        'stream_first': 'best',
+      });
+    });
   });
 }

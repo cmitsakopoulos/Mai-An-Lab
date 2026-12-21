@@ -106,13 +106,35 @@ async function removeDevice(d) {
 
 // ── What this computer keeps (5.0 D.3) ──
 
-const MODES = [
-  ['own', 'What I put here', 'Nothing comes on its own. Songs on other devices show grey; get them when you want them.'],
-  ['picked', 'What I mark', 'Songs you mark “Keep on this computer” come here on their own, from whichever device has them.'],
-  ['all', 'Everything', 'Every song in the library comes here, from the other computers and from the phone while it is connected. Right for a server.'],
+// Sync this computer (5.3 H2): one choice per device, as on the phone.
+const CHOICES = [
+  ['mirror', 'Mirror', 'Every song in the library, kept here as the original file, from the other devices while they are reachable.'],
+  ['lower', 'Mirror at lower res', 'Every song in the library, kept here converted smaller, in the quality you pick.'],
+  ['independent', 'Independent', 'What you add here and the songs you mark “Keep on this computer”. The rest is grey and streams.'],
 ];
-const KEEP_FORMATS = [
-  {wire: 'original', label: 'Original', subtitle: 'Keep the original file'},
+
+// Stream from first and On slow connections (5.3 R10).
+function streamPrefs(sp) {
+  const options = [['server', 'The server'], ['best', 'Best copy'], ...(sp.devices || []).map(d => [d.uid, d.name || 'A computer'])];
+  if (!options.some(o => o[0] === sp.first)) options.push([sp.first, 'A device not here now']);
+  const first = el('select', {'aria-label': 'Stream from first', onchange: async () => {
+    const r = await post('/api/stream-prefs', {first: first.value});
+    if (!r._ok) first.value = sp.first;
+  }}, ...options.map(([v, label]) => el('option', {value: v, selected: v === sp.first}, label)));
+  const slowSeg = el('div', {class: 'seg', role: 'group', 'aria-label': 'On slow connections'},
+    ...[['small', 'Smaller copies'], ['original', 'Original quality']].map(([k, label]) =>
+      el('button', {class: sp.slow === k ? 'on' : '', 'aria-pressed': String(sp.slow === k), onclick: () => post('/api/stream-prefs', {slow: k})}, label)));
+  const firstText = sp.first === 'best' ? 'Whichever device has the best file.'
+    : sp.first === 'server' ? (sp.has_server ? 'The server, when it has the song.' : 'The server, when there is one; else the best copy.')
+    : 'That computer, when it has the song.';
+  return [
+    el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'Stream from first'),
+      el('div', {class: 'x'}, firstText + ' A slow link gives way to a fast one.')), first),
+    el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'On slow connections'),
+      el('div', {class: 'x'}, sp.slow === 'original' ? 'Never converted: it may pause on a slow link such as the relay.' : 'AAC 256 or the smallest file, so it plays without pauses.')), slowSeg),
+  ];
+}
+const LOWER_FORMATS = [
   {wire: 'flac_16', label: 'CD', subtitle: '16-bit FLAC'},
   {wire: 'aac_320k', label: 'High', subtitle: 'MP3 / AAC 320 kbps'},
   {wire: 'aac_256k', label: 'AAC 256', subtitle: 'AAC 256 kbps'},
@@ -144,49 +166,55 @@ function cacheSetting(cache) {
     el('div', {class: 'row'}, picker, clearCacheButton(cache.used)));
 }
 
+function choiceSeg(now, onPick, label) {
+  return el('div', {class: 'seg', role: 'group', 'aria-label': label || 'Sync this computer'},
+    ...CHOICES.map(([k, name]) => el('button', {class: now === k ? 'on' : '', 'aria-pressed': String(now === k), onclick: () => onPick(k)}, name)));
+}
+
 function renderLayout(s) {
   const L = s.layout;
   if (!L || !$('layBody')) return;
-  const fmt = L.format || 'original';
-  const formats = Array.isArray(L.formats) && L.formats.length ? L.formats : KEEP_FORMATS;
-  const key = [s.stream_cache?.used, s.stream_cache?.limit, s.role, L.mode, fmt, L.kept, L.missing, (s.fetch || {}).left].join('|');
+  const choice = L.choice || (L.mode === 'all' ? (L.format && L.format !== 'original' ? 'lower' : 'mirror') : 'independent');
+  const lower = L.lower || 'aac_256k';
+  const formats = Array.isArray(L.lower_formats) && L.lower_formats.length ? L.lower_formats : LOWER_FORMATS;
+  const sp = s.stream_prefs;
+  const key = [s.stream_cache?.used, s.stream_cache?.limit, JSON.stringify(sp || null), s.role, choice, lower, L.kept, L.missing, (s.fetch || {}).left].join('|');
   if (key === layoutKey) return;
   layoutKey = key;
-  const cur = MODES.find(m => m[0] === L.mode) || MODES[0];
-  const curFmt = formats.find(f => f.wire === fmt) || formats[0];
-  const seg = el('div', {class: 'seg', role: 'group', 'aria-label': 'What this computer keeps'},
-    ...MODES.map(([k, label]) => el('button', {class: L.mode === k ? 'on' : '', 'aria-pressed': String(L.mode === k), onclick: () => setMode(k)}, label)));
-  const fmtSeg = el('div', {class: 'seg', role: 'group', 'aria-label': 'Keep files here as'},
-    ...formats.map(f => el('button', {class: fmt === f.wire ? 'on' : '', 'aria-pressed': String(fmt === f.wire), onclick: () => setKeepFormat(f.wire, f.label)}, f.label)));
+  const cur = CHOICES.find(c => c[0] === choice) || CHOICES[2];
+  const curFmt = formats.find(f => f.wire === lower) || formats[0];
+  const fmtSeg = el('div', {class: 'seg', role: 'group', 'aria-label': 'Quality'},
+    ...formats.map(f => el('button', {class: lower === f.wire ? 'on' : '', 'aria-pressed': String(lower === f.wire), onclick: () => setChoice('lower', f.wire, f.label)}, f.label)));
   const left = (s.fetch || {}).left || 0;
-  fill('layRight', L.mode === 'own' ? null : badge(L.missing ? L.missing + ' to come' : 'All here', L.missing ? '' : 'ok'));
+  const mirrors = choice !== 'independent';
+  fill('layRight', badge(L.missing ? L.missing + ' to come' : 'All here', L.missing ? '' : 'ok'));
   const server = s.role === 'server';
   // 5.2 D17: Linux is always the server; the switch is shown, not offered.
   const roleSeg = s.server_only ? badge('The server') : el('div', {class: 'seg', role: 'group', 'aria-label': 'This computer is'},
-    ...ROLES.map(([k, label]) => el('button', {class: s.role === k ? 'on' : '', 'aria-pressed': String(s.role === k), onclick: () => setRole(k)}, label)));
+    ...ROLES.map(([k, label]) => el('button', {class: s.role === k ? 'on' : '', 'aria-pressed': String(s.role === k), onclick: () => setRole(k, choice)}, label)));
   const roleText = (ROLES.find(r => r[0] === s.role) || ROLES[0])[2] + (s.server_only ? ' On Linux, Mai An is always the server.' : '');
   fill('layBody',
     el('div', {class: 'opt', style: 'border-top:0'},
       el('div', {}, el('div', {class: 't'}, 'This computer is'), el('div', {class: 'x'}, roleText)),
       roleSeg),
     el('div', {class: 'opt'},
-      el('div', {}, el('div', {class: 't'}, 'This computer keeps'), el('div', {class: 'x'}, cur[2])),
-      seg),
-    el('div', {class: 'opt'},
-      el('div', {}, el('div', {class: 't'}, 'Keep files here as'), el('div', {class: 'x'}, curFmt.subtitle + '. Synced to the household; downloads and copies sent here follow this rule.')),
-      fmtSeg),
+      el('div', {}, el('div', {class: 't'}, 'Sync this computer'), el('div', {class: 'x'}, cur[2])),
+      choiceSeg(choice, k => setChoice(k))),
+    choice === 'lower' ? el('div', {class: 'opt'},
+      el('div', {}, el('div', {class: 't'}, 'Quality'), el('div', {class: 'x'}, curFmt.subtitle + '. Downloads and copies sent here follow it.')),
+      fmtSeg) : null,
     s.stream_cache ? cacheSetting(s.stream_cache) : null,
-    server && L.mode !== 'all' ? el('div', {class: 'tiny mute', style: 'padding:6px 0'}, 'A server usually keeps Everything, so the other devices can stream any song from it.') : null,
-    L.mode === 'picked' ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
+    ...(sp && !server ? streamPrefs(sp) : []),
+    choice === 'independent' ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
       (L.kept ? L.kept + ' song' + (L.kept === 1 ? '' : 's') + ' marked' : 'No song is marked yet') + '. Mark songs in the Library: their ⋯ menu, Keep on this computer.') : null,
-    L.mode !== 'own' && L.missing ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
+    L.missing ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
       left ? 'Getting them now.' : 'They come when a device that has them is reachable.') : null,
     el('div', {class: 'opt'},
-      el('div', {}, el('div', {class: 't'}, 'Free up space'), el('div', {class: 'x'}, L.mode === 'all'
-        ? 'Not while this computer keeps everything: what went would come back.'
-        : 'Removes music from this computer that another device holds the very same file of, the longest unplayed first. The songs stay in your library.')),
-      L.mode === 'all' ? null : btn('Free up space…', freeUpSheet, '', 'trash')),
-    el('div', {class: 'tiny mute', style: 'padding-top:6px'}, 'Each device chooses for itself. For the same music everywhere, choose Everything on each; for a server that holds it all, choose Everything there and What I mark on the others.'));
+      el('div', {}, el('div', {class: 't'}, 'Free up space'), el('div', {class: 'x'}, mirrors
+        ? 'Not while this computer mirrors the library: what went would come back.'
+        : 'Removes music from this computer that another device holds the very same file of, the longest unplayed first. Marked songs stay, and every song stays in your library.')),
+      mirrors ? null : btn('Free up space…', freeUpSheet, '', 'trash')),
+    el('div', {class: 'tiny mute', style: 'padding-top:6px'}, 'Each device chooses for itself. Changing this never deletes a song. Songs come over the local network or the cable; streaming covers the rest.'));
 }
 
 // ── Companion or the server (5.0 D2.1) ──
@@ -196,23 +224,56 @@ const ROLES = [
   ['server', 'The server', 'Keeps music, sends it to the other devices and streams it. Nothing plays or downloads here.'],
 ];
 
-async function setRole(k) {
+// Turning on server mode asks how it syncs (5.3 H2): Mirror first, since
+// a server usually holds everything, but the user picks.
+async function setRole(k, now) {
   if (k === 'server') {
-    const ok = await confirmPrompt({title: 'Make this computer the server?', message: "As the server, this Mac won't play or download. Downloads will run on your phone or another Companion. A download running here stops, and the Soulseek login kept here are deleted. Your phone and any Companion can still stream songs from it.", confirm: 'Make it the server'});
-    if (!ok) return;
+    const pick = await serverPrompt(now);
+    if (!pick) return;
+    const c = await post('/api/layout', {choice: pick});
+    if (!c._ok) return;
   }
   const r = await post('/api/role', {role: k});
   if (r._ok) { layoutKey = null; notify(k === 'server' ? 'This computer is the server: nothing plays here' : 'This computer is a Companion: songs can play here'); }
 }
 
-async function setMode(k) {
-  const r = await post('/api/layout', {mode: k});
-  if (r._ok) { layoutKey = null; notify(k === 'own' ? 'Only what you put here stays here' : k === 'picked' ? 'Marked songs come here on their own' : 'Every song comes here'); }
+function serverPrompt(now) {
+  return new Promise(done => {
+    let pick = now === 'lower' || now === 'independent' ? now : 'mirror';
+    const holder = el('div', {style: 'padding:12px 0'});
+    const text = el('div', {class: 'tiny mute'});
+    const draw = () => {
+      holder.replaceChildren(choiceSeg(pick, k => { pick = k; draw(); }, 'How the server syncs'));
+      text.textContent = (CHOICES.find(c => c[0] === pick) || CHOICES[0])[2] + (pick === 'mirror' ? ' Most servers mirror, so every song can stream from it.' : '');
+    };
+    draw();
+    let answered = false;
+    const finish = v => { if (answered) return; answered = true; sh.close(); done(v); };
+    const sh = openSheet({
+      title: 'Make this computer the server?',
+      subtitle: 'How should it sync?',
+      width: '560px',
+      body: [
+        el('div', {class: 'small'}, "As the server, this Mac won't play or download. Downloads will run on your phone or another Companion. A download running here stops, and the Soulseek login kept here are deleted. Your phone and any Companion can still stream songs from it."),
+        holder,
+        text,
+      ],
+      actions: [
+        btn('Cancel', () => finish(null), 'ghost'),
+        btn('Make it the server', () => finish(pick), 'primary'),
+      ],
+      onClose: () => finish(null),
+    });
+  });
 }
 
-async function setKeepFormat(wire, label) {
-  const r = await post('/api/layout/format', {format: wire});
-  if (r._ok) { layoutKey = null; notify('Files kept here as ' + (label || wire)); }
+async function setChoice(k, format, label) {
+  const r = await post('/api/layout', format ? {choice: k, format} : {choice: k});
+  if (!r._ok) return;
+  layoutKey = null;
+  notify(k === 'mirror' ? 'Mirror: every song comes here as the original'
+    : k === 'lower' ? 'Mirror at lower res: every song comes here as ' + (label || r.format_label || 'a smaller file')
+    : 'Independent: marked songs come here; the rest streams');
 }
 
 // ── Free up space (5.0 D.5) ──

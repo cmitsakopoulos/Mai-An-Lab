@@ -268,10 +268,12 @@ pub unsafe extern "C" fn maian_p2p_start(config: *const c_char) -> *mut c_char {
         let r = (|| {
             let v: Value = serde_json::from_str(unsafe { arg(config) }?).map_err(|e| e.to_string())?;
             let (secret, role, relay) = parse_config(&v)?;
-            let t = runtime().block_on(Tunnel::start(secret, role, relay))?;
+            let port = v["port"].as_u64().and_then(|p| u16::try_from(p).ok());
+            let t = runtime().block_on(Tunnel::start(secret, role, relay, port))?;
             let mut reply = json!({
                 "id": t.id().to_string(),
                 "local": t.local.map(|a| a.to_string()),
+                "port_error": t.port_error,
             });
             let h = NEXT.fetch_add(1, Ordering::Relaxed);
             tunnels().insert(h, t);

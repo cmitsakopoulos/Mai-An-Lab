@@ -15,6 +15,7 @@ import 'package:mai_an_core/catalogue.dart'
         StreamDevice,
         StreamFailed,
         planStream,
+        StreamWatch,
         streamKey;
 import 'package:mai_an_lab/stream/song_audio_source.dart';
 import 'package:mai_an_lab/stream/stream_path.dart';
@@ -131,6 +132,62 @@ void main() {
       expect(activity.bytes, 3000, reason: 'cache reads do not count twice');
       expect(await streamer.usage(), 3000);
     });
+
+    test('over a thin link it streams converted, and falls back to the '
+        'file as it is when the computer can\'t convert (5.3 R7)', () async {
+      final file = bytesOf(3000);
+      final lite = bytesOf(900, 11);
+      final mac = FakeHolder(file);
+      final conv = FakeHolder(lite);
+      var refuse = false;
+      SongStreamer make(StreamCache cache) => SongStreamer(
+        cache: cache,
+        myName: () => 'Pixel',
+        songInfo: (_) async => (title: 'Isobel', artist: null),
+        copies: (uid) async => [
+          copy(
+            file: 1,
+            device: 'mac',
+            size: 3000,
+            sha: shaOf(file),
+            bitDepth: 24,
+            sampleRate: 96000,
+          ),
+        ],
+        devices: () => [
+          StreamDevice(
+            uid: 'mac',
+            name: 'Studio Mac',
+            connected: true,
+            slow: true,
+            fetch: (c, s, n) => mac.fetch(s, n),
+            fetchConverted: (c, s, n, as) {
+              expect(as, 'aac256');
+              if (refuse) throw const SocketException('no ffmpeg');
+              return conv.fetch(s, n);
+            },
+          ),
+        ],
+        metered: () async => false,
+        pref: (_) => null,
+        savePref: (_, _) async {},
+      );
+      final st = make(cache);
+      final r = await SongAudioSource(st, 'song-1').request();
+      expect(r.sourceLength, 900);
+      expect(r.contentType, 'audio/mp4');
+      expect(await collect(r.stream), lite);
+      expect(st.activity.active().single.format, 'AAC 256');
+      final menu = await st.choices('song-1');
+      expect(menu.single.chosen, isFalse, reason: 'tap for the original');
+      expect(menu.single.detail, contains('AAC 256'));
+
+      refuse = true;
+      final fresh = StreamCache(Directory('${dir.path}/fresh'));
+      final again = await SongAudioSource(make(fresh), 'song-1').request();
+      expect(again.sourceLength, 3000);
+      expect(await collect(again.stream), file);
+    });
   });
 
   test(
@@ -164,6 +221,64 @@ void main() {
       final (_, stream) = await streamer.open('song');
       expect(await collect(stream!.read(0, data.length)), data);
       expect(streamer.activity.active().single.bytes, before.bytes);
+    },
+  );
+
+  test(
+    'over a slow link the next song waits for the one playing (5.3 R4)',
+    () async {
+      final a = FakeHolder(bytesOf(600000));
+      final b = FakeHolder(bytesOf(300000));
+      final ca = copy(
+        file: 1,
+        device: 'mac',
+        codec: 'mp3',
+        bitrate: 320,
+        sha: shaOf(a.file),
+        path: '/m/a.mp3',
+      );
+      final cb = copy(
+        file: 2,
+        device: 'mac',
+        codec: 'mp3',
+        bitrate: 320,
+        sha: shaOf(b.file),
+        path: '/m/b.mp3',
+      );
+      final streamer = SongStreamer(
+        cache: cache,
+        copies: (uid) async => [uid == 'a' ? ca : cb],
+        devices: () => [
+          StreamDevice(
+            uid: 'mac',
+            name: 'Studio Mac',
+            connected: true,
+            slow: true,
+            fetch: (c, start, length) =>
+                (c.path == ca.path ? a : b).fetch(start, length),
+          ),
+        ],
+        metered: () async => false,
+        pref: (_) => null,
+        savePref: (_, _) async {},
+      );
+      final wait = SongStreamer.aheadWait, poll = SongStreamer.aheadPoll;
+      SongStreamer.aheadWait = const Duration(milliseconds: 400);
+      SongStreamer.aheadPoll = const Duration(milliseconds: 10);
+      addTearDown(() {
+        SongStreamer.aheadWait = wait;
+        SongStreamer.aheadPoll = poll;
+      });
+      final (_, playing) = await streamer.open('a');
+      expect(playing!.done, isFalse);
+      final ahead = streamer.prefetch('b');
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(b.asked, isEmpty, reason: 'the song playing comes first');
+      // The playing song arrives whole: the next one starts.
+      await collect(playing.read(0, a.file.length));
+      expect(playing.done, isTrue);
+      await ahead;
+      expect(b.asked, isNotEmpty);
     },
   );
 
@@ -285,6 +400,16 @@ void main() {
       expect(await st.whyNot(), isNull);
       metered = true;
       expect(await st.whyNot(), contains('Wi-Fi only'));
+      // The refusal is in the journal, with the route (5.3).
+      final said = <(String, Map<String, Object?>)>[];
+      st
+        ..watch = StreamWatch((k, d) => said.add((k, d)))
+        ..route = () => 'remote, direct · 40 ms, mobile data';
+      await expectLater(st.prepare('song-1'), throwsA(isA<StreamFailed>()));
+      expect(said.single.$1, 'stream.fail');
+      expect(said.single.$2['why'], contains('Wi-Fi only'));
+      expect(said.single.$2['via'], 'remote, direct · 40 ms, mobile data');
+      st.watch = null;
       await st.setMode(StreamMode.always);
       expect(await st.whyNot(), isNull);
       devices = [];
@@ -370,6 +495,79 @@ void main() {
     expect([for (final m in ticked) m.chosen], [false, true, false]);
     st.unpin();
     expect((await st.plan('u1')).localPath, own.path);
+  });
+
+  test('Stream from first and On slow connections (5.3 R10)', () async {
+    final cache = StreamCache(await Directory.systemTemp.createTemp('r10'));
+    final mac = copy(
+      file: 1,
+      device: 'mac',
+      name: 'Studio',
+      sha: 'aa',
+      size: 50,
+      bitDepth: 24,
+      sampleRate: 96000,
+    );
+    final srv = copy(file: 2, device: 'srv', name: 'Box', sha: 'bb', size: 40);
+    StreamDevice dev(String uid, {bool slow = false}) => StreamDevice(
+      uid: uid,
+      name: uid,
+      connected: true,
+      slow: slow,
+      fetch: (c, s, n) async => (bytes: Uint8List(0), total: 0),
+      fetchConverted: (c, s, n, as) async => (bytes: Uint8List(0), total: 0),
+    );
+    var devices = [dev('mac'), dev('srv')];
+    String? server = 'srv';
+    final prefs = <String, Object?>{};
+    final st = SongStreamer(
+      cache: cache,
+      copies: (uid) async => [mac, srv],
+      devices: () => devices,
+      metered: () async => false,
+      serverUid: () => server,
+      pref: (k) => prefs[k],
+      savePref: (k, v) async => prefs[k] = v,
+    );
+    // The server first by default; Best copy; a named device.
+    expect((st.first, st.preferred), ('server', 'srv'));
+    expect((await st.plan('u1')).copy, srv);
+    await st.setFirst('best');
+    expect(st.preferred, isNull);
+    expect((await st.plan('u1')).copy, mac);
+    await st.setFirst('srv');
+    expect((await st.plan('u1')).copy, srv);
+    // No server: the best copy.
+    await st.setFirst('server');
+    server = null;
+    expect((await st.plan('u1')).copy, mac);
+
+    // On slow connections: converted by default, as is when asked.
+    devices = [dev('mac', slow: true)];
+    expect(st.slow, StreamSlow.small);
+    expect((await st.plan('u1')).variant, 'aac256');
+    await st.setSlow(StreamSlow.original);
+    expect(prefs[StreamSlow.pref], 'original');
+    expect((await st.plan('u1')).variant, isNull);
+  });
+
+  test('the quality menu names a slow route (5.3 R8)', () {
+    StreamDevice dev(String uid, String name, {bool slow = false}) =>
+        StreamDevice(
+          uid: uid,
+          name: name,
+          connected: true,
+          slow: slow,
+          fetch: (c, s, n) async => (bytes: Uint8List(0), total: 0),
+        );
+    expect(
+      streamRoutes([
+        dev('mac', 'Studio'),
+        dev('srv', 'Box', slow: true),
+        dev('old', 'Attic via Box', slow: true),
+      ]),
+      {'srv': 'slow link', 'old': 'via Box · slow link'},
+    );
   });
 
   test('a streamed song is named song:<id> in the queue', () {

@@ -390,17 +390,10 @@ class _NowPlayingState extends State<NowPlaying> {
                                 ),
                               ),
                               if (p.computer case final c?)
-                                Padding(
-                                  padding: EdgeInsets.fromLTRB(
-                                    hPad,
-                                    compactH ? 6 : 10,
-                                    hPad,
-                                    0,
-                                  ),
-                                  child: ComputerCard(
-                                    remote: c,
-                                    accent: accent,
-                                  ),
+                                PlayingOnLine(
+                                  player: p,
+                                  remote: c,
+                                  accent: accent,
                                 ),
                               SizedBox(height: compactH ? 10 : 16),
                               Padding(
@@ -958,6 +951,39 @@ class _QualityButtonState extends State<_QualityButton> {
   );
 }
 
+List<PlayPlace> _placesOf(PlayerController player) =>
+    player.playPlaces?.call() ??
+    const <PlayPlace>[
+      (name: 'This phone', detail: 'Plays here', here: true, why: null),
+    ];
+
+/// The Plays on menu: this phone and each Companion it can play on.
+Future<void> openPlaysOn(BuildContext context, PlayerController player) async {
+  await player.refreshPlaces?.call();
+  if (!context.mounted) return;
+  final on = player.computer?.on;
+  await showChoiceMenu(
+    context,
+    title: 'Plays on',
+    entries: [
+      for (final x in _placesOf(player))
+        ChoiceEntry(
+          title: x.name,
+          detail: x.detail,
+          icon: x.here ? Icons.smartphone_rounded : Icons.computer_rounded,
+          chosen: on == null ? x.here : !x.here && x.name == on,
+          why: x.why,
+          onChoose: player.playOn == null
+              ? null
+              : () async {
+                  final err = await player.playOn!(x);
+                  if (err != null) player.say(err);
+                },
+        ),
+    ],
+  );
+}
+
 /// Plays on (5.0 D2.7): where songs play, "PHONE" above the icon. Opens
 /// this phone and each Companion; a server never appears (nothing plays
 /// there).
@@ -966,37 +992,9 @@ class _PlaysOnButton extends StatelessWidget {
   final PlayerController player;
   final Color accent;
 
-  List<PlayPlace> get _places =>
-      player.playPlaces?.call() ??
-      const <PlayPlace>[
-        (name: 'This phone', detail: 'Plays here', here: true, why: null),
-      ];
+  List<PlayPlace> get _places => _placesOf(player);
 
-  Future<void> _open(BuildContext context) async {
-    await player.refreshPlaces?.call();
-    if (!context.mounted) return;
-    final on = player.computer?.on;
-    await showChoiceMenu(
-      context,
-      title: 'Plays on',
-      entries: [
-        for (final x in _places)
-          ChoiceEntry(
-            title: x.name,
-            detail: x.detail,
-            icon: x.here ? Icons.smartphone_rounded : Icons.computer_rounded,
-            chosen: on == null ? x.here : !x.here && x.name == on,
-            why: x.why,
-            onChoose: player.playOn == null
-                ? null
-                : () async {
-                    final err = await player.playOn!(x);
-                    if (err != null) player.say(err);
-                  },
-          ),
-      ],
-    );
-  }
+  Future<void> _open(BuildContext context) => openPlaysOn(context, player);
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -1035,10 +1033,18 @@ class _Never implements Listenable {
   void removeListener(VoidCallback listener) {}
 }
 
-/// Playing on a Companion (5.0 D2.9): what plays there, its controls, and
-/// back to this phone.
-class ComputerCard extends StatelessWidget {
-  const ComputerCard({super.key, required this.remote, required this.accent});
+/// Playing on a Companion (5.3 H1): one line under the title, "Playing on
+/// Studio Mac" or "Reconnecting to Studio Mac". The main controls already
+/// drive the computer; tapping the line opens Plays on, where "This phone"
+/// takes the music back.
+class PlayingOnLine extends StatelessWidget {
+  const PlayingOnLine({
+    super.key,
+    required this.player,
+    required this.remote,
+    required this.accent,
+  });
+  final PlayerController player;
   final ComputerRemote remote;
   final Color accent;
 
@@ -1048,98 +1054,22 @@ class ComputerCard extends StatelessWidget {
     builder: (context, _) {
       final on = remote.on;
       if (on == null) return const SizedBox.shrink();
-      final n = remote.now;
-      final playing = n?['playing'] == true;
-      final title = '${n?['title'] ?? ''}';
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          color: context.tones.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: accent.withValues(alpha: 0.5)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
-          child: LayoutBuilder(
-            builder: (context, box) {
-              final details = Row(
-                children: [
-                  Icon(Icons.computer_rounded, size: 18, color: accent),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          remote.reconnecting
-                              ? 'Reconnecting to $on'
-                              : 'Playing on $on',
-                          style: TextStyle(
-                            color: accent,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        if (title.isNotEmpty)
-                          Text(
-                            title,
-                            style: TextStyle(
-                              color: context.tones.dim,
-                              fontSize: 12,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              );
-              final buttons = <Widget>[
-                IconButton(
-                  icon: const Icon(Icons.skip_previous_rounded),
-                  color: context.tones.text,
-                  tooltip: 'Previous on $on',
-                  onPressed: () => remote.cmd('previous'),
-                ),
-                IconButton(
-                  icon: Icon(
-                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                  ),
-                  color: context.tones.text,
-                  tooltip: playing ? 'Pause on $on' : 'Play on $on',
-                  onPressed: () => remote.cmd('toggle'),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.skip_next_rounded),
-                  color: context.tones.text,
-                  tooltip: 'Next on $on',
-                  onPressed: () => remote.cmd('next'),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.smartphone_rounded),
-                  color: accent,
-                  tooltip: 'Back to this phone',
-                  onPressed: remote.bringBack,
-                ),
-              ];
-              // Allow room for four transport targets plus the device name.
-              if (box.maxWidth <
-                  4 * kMinInteractiveDimension +
-                      MediaQuery.textScalerOf(context).scale(12) * 11) {
-                return Column(
-                  children: [
-                    details,
-                    Wrap(children: buttons),
-                  ],
-                );
-              }
-              return Row(
-                children: [
-                  Expanded(child: details),
-                  ...buttons,
-                ],
-              );
-            },
+      final text = remote.reconnecting
+          ? 'Reconnecting to $on'
+          : 'Playing on $on';
+      return Center(
+        child: TextButton.icon(
+          style: TextButton.styleFrom(
+            foregroundColor: accent,
+            visualDensity: VisualDensity.compact,
+            textStyle: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
           ),
+          icon: const Icon(Icons.computer_rounded, size: 16),
+          label: Text(text),
+          onPressed: () => openPlaysOn(context, player),
         ),
       );
     },

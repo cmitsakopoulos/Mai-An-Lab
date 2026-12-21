@@ -688,11 +688,11 @@ function keepItem(paths, many) {
   const on = rows.length && rows.every(r => r.kp);
   const L = (app.S && app.S.layout) || {};
   return {label: on ? 'Stop keeping on this computer' : many ? 'Keep ' + nTracks(rows.length) + ' on this computer' : 'Keep on this computer', icon: on ? 'undo' : 'pin',
-    title: L.mode === 'picked' ? 'Marked songs come here on their own' : 'Marked songs come here on their own once Settings → How your library works says What I mark',
+    title: L.mode === 'all' ? 'This computer mirrors every song; a mark keeps it if you switch to Independent' : 'Marked songs come here on their own',
     run: async () => {
       const r = await post('/api/library/keep', {paths, on: !on});
       if (!r._ok) return;
-      notify(on ? 'No longer kept here' : L.mode === 'picked' ? 'Kept here: ' + (r.missing ? 'it comes when a device that has it is reachable' : 'it is here') : 'Marked. Choose What I mark in Settings → How your library works for marked songs to come on their own');
+      notify(on ? 'No longer kept here' : 'Kept here: ' + (r.missing ? 'it comes when a device that has it is reachable' : 'it is here'));
       libraryChanged();
     }};
 }

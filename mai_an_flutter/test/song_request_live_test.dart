@@ -7,10 +7,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mai_an_core/catalogue.dart' show KeepMode, FormatProfile;
+import 'package:mai_an_core/catalogue.dart'
+    show KeepMode, FormatProfile, StreamCache;
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/downloads/companion_download.dart';
 import 'package:mai_an_lab/scan/library_scanner.dart' show readTagsBatch;
+import 'package:mai_an_lab/stream/streamer.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/sync/companion_library.dart';
 import 'package:mai_an_lab/sync/library_sync.dart';
@@ -180,6 +182,22 @@ void main() {
           onPlaylistsChanged: () {},
           device: () async => {'model': 'Pixel 8'},
         );
+        // The fill streams in the background and keeps (5.3 H3).
+        final kept = Directory('${dir.path}/phone_kept');
+        m.streamer =
+            SongStreamer(
+                cache: StreamCache(Directory('${dir.path}/stream_cache')),
+                copies: repo.songCopies,
+                devices: m.streamDevices,
+                metered: () async => false,
+                pref: host.pref,
+                savePref: host.savePref,
+              )
+              ..receiveDir = (() async => kept.path)
+              ..folders = repo.songFolders
+              ..join = (path, uid, copy, size, sha) async {
+                await repo.keepJoin(path, uid, copy, size, sha);
+              };
         addTearDown(() async {
           await m.stop();
           m.dispose();
@@ -213,18 +231,39 @@ void main() {
         // own, once.
         expect(await m.fillKeep(), 0);
         await m.keepHere.setMode(KeepMode.picked);
-        await m.keepHere.setFormat(format);
         expect(await m.fillKeep(), 0);
         expect(await m.keepHere.mark([uid], on: true), 1);
+        // The format applies under Mirror at lower res (5.3 H2); Original
+        // is Mirror. Independent keeps originals.
+        await m.keepHere.setMode(KeepMode.all);
+        await m.keepHere.setFormat(format);
         expect(await m.fillKeep(), 1, reason: '$out');
-        expect(await m.fillKeep(), 0, reason: 'asked once');
-        final auto = host.q.items.single;
-        expect(auto['source'], 'companion');
-        expect(auto['requested_format'], format.wire);
-        expect(auto['sender_format'], format.wire);
-        // Put back as it was for the request below.
-        m.onTransferFinished('${auto['id']}', ok: false);
-        await m.keepHere.setMode(KeepMode.own);
+        expect(await m.fillKeep(), 0, reason: 'kept once');
+        expect(host.q.items, isEmpty, reason: 'no transfer: the stream path');
+        final keptFiles = kept
+            .listSync(recursive: true)
+            .whereType<File>()
+            .toList();
+        expect(keptFiles, hasLength(1));
+        expect(
+          keptFiles.single.path,
+          endsWith(format == FormatProfile.high ? '.m4a' : '.flac'),
+        );
+        if (format == FormatProfile.original) {
+          expect(keptFiles.single.readAsBytesSync(), macBytes);
+        }
+        final keptRows = await repo.debugSelect(
+          'SELECT f.codec FROM files f JOIN songs s ON s.id = f.song_id '
+          "WHERE s.uid = '$uid' AND COALESCE(f.origin, '') != 'mirror'",
+        );
+        expect(keptRows, hasLength(1));
+        expect(
+          '${keptRows.single.first}'.toUpperCase(),
+          format == FormatProfile.high ? 'AAC' : 'FLAC',
+        );
+        // Gone again, for the request below.
+        await repo.deleteTracksByPaths([keptFiles.single.path]);
+        keptFiles.single.deleteSync();
 
         // Ask for it.
         final got = await m.requestSongs([uid]);

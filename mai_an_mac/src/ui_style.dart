@@ -1718,6 +1718,12 @@ body.welcoming{overflow:hidden}
 .wl-ok{display:flex;align-items:center;gap:10px;margin:0 0 18px;font-size:14.5px}
 .wl-ok svg{width:20px;height:20px;color:var(--ok)}
 .wl-note{color:var(--mute);font-size:13px;margin-top:18px}
+.wl-choices{display:grid;gap:10px;margin:0 0 6px}
+.wl-choice{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;color:var(--ink);cursor:pointer;transition:border-color .15s,background .15s}
+.wl-choice:hover{border-color:var(--line2)}
+.wl-choice .t{font-weight:600;font-size:14.5px}
+.wl-choice .x{color:var(--mute);font-size:13px;margin-top:3px;line-height:1.4}
+.wl-choice.on{border-color:var(--accent);background:var(--accent-soft)}
 .wl-links{display:flex;gap:18px;margin-top:8px;flex-wrap:wrap}
 .wl-links a{display:inline-flex;align-items:center;gap:6px;color:var(--ink);text-decoration:none;font-weight:600;font-size:13.5px}
 .wl-links a:hover{color:var(--accent)}

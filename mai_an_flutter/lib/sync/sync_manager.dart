@@ -7,13 +7,16 @@ import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRecord,
         DeviceRole,
+        FillWhy,
         FormatProfile,
         KeepMode,
         SongCopy,
         StreamDevice,
+        StreamNotNow,
         parseDeviceKeepFormat;
 
 import '../core/notify.dart' show Notices;
+import '../data/library_repository.dart' show LibraryRepository;
 import '../core/progress_notify.dart';
 import '../downloads/household_downloads.dart';
 import '../stream/streamer.dart' show SongStreamer;
@@ -662,12 +665,36 @@ class CompanionSyncManager extends ChangeNotifier {
   /// What this phone keeps of the library (5.0 D.3, 5.2 C7).
   late final KeepHere keepHere = KeepHere(_pref, _savePref);
 
-  /// Updates this phone's "Keep files here as" choice (5.2 C7), writes it to
-  /// this phone's catalogue device record so it syncs across the household,
-  /// and starts a sync round when connected.
+  /// Sync this phone (5.3 H2): Mirror, Mirror at lower res (in [lower], or
+  /// the quality chosen last) or Independent. Nothing is deleted: songs
+  /// already here stay until Free up space removes those not marked. The
+  /// missing ones come on Wi-Fi or the cable.
+  Future<void> setSyncChoice(SyncChoice choice, {FormatProfile? lower}) async {
+    await keepHere.setMode(
+      choice == SyncChoice.independent ? KeepMode.picked : KeepMode.all,
+    );
+    switch (choice) {
+      case SyncChoice.mirror:
+        await keepHere.setFormat(FormatProfile.original);
+      case SyncChoice.mirrorLower:
+        await keepHere.setFormat(lower ?? keepHere.lowerFormat);
+      case SyncChoice.independent:
+        break; // the lower quality is remembered for next time
+    }
+    await _publishKeepFormat(keepHere.format);
+    unawaited(fillKeep());
+  }
+
+  /// Updates this phone's keep format (5.2 C7), writes it to this phone's
+  /// catalogue device record so it syncs across the household, and starts
+  /// a sync round when connected.
   Future<void> setKeepFormat(FormatProfile format) async {
     final clean = parseDeviceKeepFormat(format);
     await keepHere.setFormat(clean);
+    await _publishKeepFormat(clean);
+  }
+
+  Future<void> _publishKeepFormat(FormatProfile clean) async {
     final repo = librarySync?.repository();
     if (repo != null && repo.writable) {
       try {
@@ -701,51 +728,125 @@ class CompanionSyncManager extends ChangeNotifier {
     }
   }
 
-  /// Songs asked of the computer on their own this session ([fillKeep]):
-  /// each is asked once.
-  final _keepAsked = <String>{};
+  /// Songs the fill couldn't bring this session ([fillKeep]): each is
+  /// tried once, so a broken one doesn't hold up the rest.
+  final _fillFailed = <String>{};
+  bool _filling = false;
+  bool _fillAgain = false;
 
-  /// Brings what [keepHere] wants and this phone lacks from the computer in
-  /// use: only over a free path (Wi-Fi, the cable), without asking, 50 at a
-  /// time. Returns how many were queued.
+  /// How many songs one round of [fillKeep] works through.
+  @visibleForTesting
+  static int fillBatch = 50;
+
+  /// Brings what [keepHere] wants onto this phone (5.3 H3): the songs it
+  /// lacks, then, under Mirror, those it holds only as kept copies clearly
+  /// below the keep format or the best copy elsewhere. One loop on the
+  /// stream path: what is whole in the cache is kept at once; the rest is
+  /// streamed in the background from the best device in reach, one song
+  /// at a time, only over a free path (Wi-Fi, the cable) unless the
+  /// setting says always, and kept. A kept copy a better one replaced
+  /// goes. Out of reach now: tried again next round. Returns how many were
+  /// kept.
   Future<int> fillKeep() async {
     if (keepHere.mode == KeepMode.own) return 0;
     final repo = librarySync?.repository();
-    if (repo == null) return 0;
-    final want = await repo.wantedHere(
-      keepHere.mode.name,
-      keepHere.keep.toList(),
-    );
-    // Streamed whole already: kept from the cache, no computer needed
-    // (5.0 D2.8).
-    final kept =
-        await streamer?.keep(want, format: keepHere.format) ?? const <String>{};
-    final c = client;
-    if (c == null || !isConnected) return kept.length;
-    await refreshLinkCost();
-    if (heavy(automatic: true) != HeavyVerdict.go) return kept.length;
-    final ask = [
-      for (final u in want)
-        if (!kept.contains(u) && !_keepAsked.contains(u)) u,
-    ].take(50).toList();
-    if (ask.isEmpty) return kept.length;
-    _keepAsked.addAll(ask);
-    try {
-      final reply = await c.requestSongs(ask, format: keepHere.format.wire);
-      final ids = {for (final i in (reply['ids'] as List? ?? const [])) '$i'};
-      if (ids.isEmpty) return kept.length;
-      final pending = await c.getPendingTransfers();
-      return kept.length +
-          downloadTransfers([
-            for (final t in pending)
-              if (ids.contains('${t['id']}')) t,
-          ]);
-    } catch (e) {
-      // Asked again next session (or once the computer is back).
-      _keepAsked.removeAll(ask);
-      debugPrint('Keep on this phone: $e');
-      return kept.length;
+    final st = streamer;
+    if (repo == null || st == null) return 0;
+    if (_filling) {
+      _fillAgain = true;
+      return 0;
     }
+    _filling = true;
+    var kept = 0;
+    // Out of reach in this call: not asked again until the next one.
+    final later = <String>{};
+    try {
+      do {
+        _fillAgain = false;
+        kept += await _fillRound(repo, st, later);
+      } while (_fillAgain);
+    } finally {
+      _filling = false;
+    }
+    if (kept > 0) await librarySync?.onChanged?.call();
+    return kept;
+  }
+
+  Future<int> _fillRound(
+    LibraryRepository repo,
+    SongStreamer st,
+    Set<String> later,
+  ) async {
+    final format = keepHere.format;
+    final root = Platform.isIOS ? null : await st.receiveDir?.call();
+    final want = [
+      for (final w in await repo.fillWanted(
+        keepHere.mode.name,
+        keepHere.keep.toList(),
+        target: format.wire,
+        keptPrefix: root == null ? null : '$root/',
+      ))
+        if (!_fillFailed.contains(w['uid']) && !later.contains(w['uid'])) w,
+    ];
+    if (want.isEmpty) return 0;
+    // Streamed whole already: kept from the cache, no device needed
+    // (5.0 D2.8).
+    final missing = [
+      for (final w in want)
+        if (w['why'] == FillWhy.missing.name) w['uid']! as String,
+    ];
+    final fromCache = await st.keep(missing, format: format);
+    var kept = fromCache.length;
+    if (!isConnected) return kept;
+    await refreshLinkCost();
+    if (heavy(automatic: true) != HeavyVerdict.go) return kept;
+    var tried = 0;
+    for (final w in want) {
+      final uid = w['uid']! as String;
+      if (fromCache.contains(uid)) continue;
+      if (tried++ >= fillBatch ||
+          !isConnected ||
+          keepHere.mode == KeepMode.own) {
+        break;
+      }
+      final again = w['why'] == FillWhy.better.name;
+      try {
+        if (!await st.fill(uid, format: format, again: again)) continue;
+        kept++;
+        final replaces = [for (final i in w['replaces']! as List) i as int];
+        if (replaces.isNotEmpty) await _dropReplaced(repo, replaces, format);
+      } on StreamNotNow catch (e) {
+        // Out of reach now: the next round asks again.
+        later.add(uid);
+        debugPrint('Fill: $uid not now: ${e.message}');
+      } catch (e) {
+        _fillFailed.add(uid);
+        debugPrint('Fill: $uid failed: $e');
+      }
+    }
+    // A full batch: more may be waiting.
+    if (tried > fillBatch) _fillAgain = true;
+    return kept;
+  }
+
+  /// Deletes this phone's kept files [ids] a better copy replaced, those
+  /// the rule lets go (5.3 H3), then their rows.
+  Future<void> _dropReplaced(
+    LibraryRepository repo,
+    List<int> ids,
+    FormatProfile keptAs,
+  ) async {
+    final gone = <String>[];
+    for (final path in await repo.replacedPaths(ids, keptAs.wire)) {
+      try {
+        final f = File(path);
+        if (await f.exists()) await f.delete();
+        gone.add(path);
+      } catch (e) {
+        debugPrint('Fill: could not delete the replaced copy: $e');
+      }
+    }
+    if (gone.isNotEmpty) await repo.deleteTracksByPaths(gone);
   }
 
   String get _token => (_pref('companion_paired_token', '') as String?) ?? '';
@@ -985,15 +1086,41 @@ class CompanionSyncManager extends ChangeNotifier {
   /// address, tried only when it stops answering.
   List<StreamDevice> streamDevices() {
     Future<({Uint8List bytes, int total})> Function(SongCopy, int, int) via(
-      CompanionClient c,
-    ) =>
+      CompanionClient c, {
+      String? holder,
+    }) =>
         (copy, start, length) => c.fileRange(
           sha: copy.sha,
           loc: copy.locationUid,
           path: copy.path,
           start: start,
           length: length,
+          holder: holder,
+          timeout: Duration(seconds: holder != null ? 45 : 20),
         );
+    // A smaller copy over a thin link (5.3 R7). The first part waits for
+    // the computer to convert the song, so it gets longer.
+    Future<({Uint8List bytes, int total})> Function(SongCopy, int, int, String)
+    converted(CompanionClient c, String uid, {String? holder}) =>
+        (copy, start, length, as) async {
+          try {
+            return await c.fileRange(
+              sha: copy.sha,
+              loc: copy.locationUid,
+              path: copy.path,
+              start: start,
+              length: length,
+              as: as,
+              holder: holder,
+              timeout: Duration(seconds: start == 0 ? 120 : 20),
+            );
+          } on CompanionHttpError catch (e) {
+            if (e.status == 409) _noConvert.add(uid);
+            rethrow;
+          }
+        };
+    final cost = linkCost;
+    final thin = cost != null && cost.costly;
     final out = <StreamDevice>[];
     final c = client, cur = currentComputer;
     final curUid = cur != null && cur.uid.isNotEmpty
@@ -1006,8 +1133,33 @@ class CompanionSyncManager extends ChangeNotifier {
           name: cur?.name ?? 'The computer',
           connected: true,
           fetch: via(c),
+          slow: thin,
+          fetchConverted: _noConvert.contains(curUid)
+              ? null
+              : converted(c, curUid),
         ),
       );
+    }
+    // Away from home only the linked computer answers: it fetches the
+    // other computers' songs for the phone (5.3 R6). Two hops, so slow:
+    // the linked computer's own copy comes first.
+    if (c != null && isConnected && curUid.isNotEmpty && viaRemote()) {
+      for (final k in known.all) {
+        if (k.uid.isEmpty || k.uid == curUid) continue;
+        out.add(
+          StreamDevice(
+            uid: k.uid,
+            name: '${k.name} via ${cur?.name ?? 'the computer'}',
+            connected: true,
+            slow: true,
+            fetch: via(c, holder: k.uid),
+            fetchConverted: _noConvert.contains(k.uid)
+                ? null
+                : converted(c, k.uid, holder: k.uid),
+          ),
+        );
+      }
+      return out;
     }
     for (final k in known.all) {
       if (k.uid.isEmpty || k.uid == curUid || k.host.isEmpty) continue;
@@ -1030,6 +1182,40 @@ class CompanionSyncManager extends ChangeNotifier {
   }
 
   LinkCost? _cost;
+
+  /// How this phone reaches the computer now, in the stream log's words
+  /// (5.3): "remote, relayed · 180 ms, mobile data", "home Wi-Fi", "cable".
+  String get routeWords {
+    final c = client;
+    if (c == null || !isConnected) return 'not connected';
+    final via = _viaKind(c);
+    if (via != 'remote') return via == 'wifi' ? 'home Wi-Fi' : 'cable';
+    final m = linkCost?.metered;
+    return [
+      'remote, ${remote?.pathLabel ?? 'no path'}',
+      if (m != null) m ? 'mobile data' : 'Wi-Fi',
+    ].join(', ');
+  }
+
+  /// Why the remote link is relayed (5.3 R2): this network's own reason,
+  /// else mobile data's usual one. Null when direct or not remote.
+  String? get whyRelayed {
+    final r = remote;
+    if (r == null || !viaRemote()) return null;
+    final history = r.historyLine;
+    String? why = r.whyRelayed;
+    final cost = linkCost;
+    if (why == null && cost != null && cost.relayed && cost.metered) {
+      why =
+          'mobile data networks usually keep devices from reaching each '
+          'other directly';
+    }
+    if (why == null) return history;
+    return history == null ? why : '$why; $history';
+  }
+
+  /// Computers that said they can't convert songs (no ffmpeg), this run.
+  final Set<String> _noConvert = {};
 
   /// Stands in for the real path in tests.
   @visibleForTesting
@@ -1496,6 +1682,8 @@ class CompanionSyncManager extends ChangeNotifier {
 
   void _setConnected(CompanionClient c, Map<String, Object?> info) {
     if (!isConnected) connectedSince = DateTime.now();
+    _remoteMisses = 0;
+    _serverTried = false;
     client = c;
     isConnected = true;
     lastError = '';
@@ -1728,6 +1916,7 @@ class CompanionSyncManager extends ChangeNotifier {
       }
     }
     // Neither the cable nor the LAN: the remote link, if enrolled.
+    await _pickRemote();
     final r = remote;
     if (r == null || !r.enrolled) {
       _roundOver(missed);
@@ -1756,9 +1945,69 @@ class CompanionSyncManager extends ChangeNotifier {
       return;
     }
     // Still nothing: is it the relay? (A7, shown in Companion & Sync.)
+    _remoteMisses++;
     unawaited(r.maybeCheckRelay());
     missed.add('Remote link: ${r.trouble ?? r.pathLabel ?? 'connecting'}');
     _roundOver(missed);
+  }
+
+  /// Away rounds in a row the remote link didn't reach the computer in
+  /// use, and whether this time away has tried the server yet (5.3 R6).
+  int _remoteMisses = 0;
+  bool _serverTried = false;
+
+  /// Away from home, which computer the remote link dials (5.3 R6): the
+  /// server first (the stable one, holding every song), then, after two
+  /// missed rounds each, the others, last used first. Any household
+  /// computer is better than none.
+  /// The household's server among the paired computers (5.3 R10).
+  String? get serverUid {
+    for (final k in known.all) {
+      if (k.isServer && k.uid.isNotEmpty) return k.uid;
+    }
+    return null;
+  }
+
+  Future<void> _pickRemote() async {
+    final r = remote;
+    if (r == null) return;
+    final list = [
+      for (final k in known.all)
+        if (k.p2pMac.isNotEmpty && k.token.isNotEmpty) k,
+    ];
+    if (list.isEmpty) return;
+    // "Stream from first" (5.3 R10) names the computer tried first; by
+    // default that is the server.
+    final first = streamer?.preferred;
+    final named = [
+      for (final k in list)
+        if (first != null && k.uid == first) k,
+    ];
+    final server = [
+      ...named,
+      for (final k in list)
+        if (k.role == DeviceRole.server.name && !named.contains(k)) k,
+    ];
+    final order = [
+      ...server,
+      for (final k in list)
+        if (!server.contains(k)) k,
+    ];
+    final cur = r.macId;
+    KnownComputer? want;
+    if (!_serverTried) {
+      _serverTried = true;
+      if (server.isNotEmpty && server.first.p2pMac != cur) {
+        want = server.first;
+      }
+    } else if (_remoteMisses >= 2 && order.length > 1) {
+      final i = order.indexWhere((k) => k.p2pMac == cur);
+      want = order[(i + 1) % order.length];
+    }
+    if (want == null || want.p2pMac == cur) return;
+    _remoteMisses = 0;
+    debugPrint('Away: the remote link tries ${want.name}');
+    await _adopt(want);
   }
 
   /// Shown only until the first round has a result: after that the
@@ -2166,6 +2415,14 @@ class CompanionSyncManager extends ChangeNotifier {
     // The tunnel's path settles after connecting (relayed → direct): the
     // Sync screen and the notification show the one in use.
     final label = viaRemote() ? remote?.pathLabel : null;
+    if (viaRemote()) {
+      final metered = linkCost?.metered;
+      unawaited(
+        remote?.notePath(
+          kind: metered == null ? null : (metered ? 'mobile data' : 'Wi-Fi'),
+        ),
+      );
+    }
     if (label != _pathLabel) {
       _journal('path', {'link': 'remote', 'label': label, 'was': _pathLabel});
       _pathLabel = label;
@@ -2330,6 +2587,7 @@ class CompanionSyncManager extends ChangeNotifier {
       headers: headers,
       device: c.deviceName,
       capabilities: () => rpc.can,
+      sleeps: Platform.isIOS,
       onFrame: (f) => _onLiveFrame(f, link),
       onState: (up, {required reconnected}) =>
           _onLinkState(link, up, reconnected: reconnected),

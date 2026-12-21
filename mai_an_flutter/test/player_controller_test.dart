@@ -445,26 +445,81 @@ void main() {
     expect(nativePaths(), ['song:u41'], reason: 'pushed, not held back');
   });
 
-  test('a copy chosen in the quality menu plays in place, from the same '
-      'second; not a change of song (5.0 D2.7)', () async {
+  test(
+    'a copy chosen in the quality menu plays in place: the same row, '
+    'the same second, the same order; not a change of song (5.0 D2.7)',
+    () async {
+      await c.toggleShuffle();
+      await c.playTrack(library[0], context: library);
+      await c.settled;
+      final changes = <String>[];
+      c.onTrackChange = changes.add;
+      backend.position = const Duration(seconds: 30);
+      c.position.value = const Duration(seconds: 30);
+      final before = qPaths();
+      final order = List.of(backend.order);
+      final cur = c.queue.currentIndex;
+      backend.ops.clear();
+      expect(c.playCurrentFrom('u1'), isTrue);
+      await expectInStep();
+      expect(backend.ops, ['swap_source'], reason: 'no reload');
+      expect(qPaths(), before, reason: 'the row keeps its path');
+      expect(c.nowPlaying!.path, library[0].path);
+      expect(c.nowPlaying!.playFrom, 'u1');
+      expect(backend.rows[cur].playFrom, 'u1');
+      expect(backend.order, order, reason: 'the songs to come stay');
+      expect(backend.position, const Duration(seconds: 30));
+      expect(backend.playing, isTrue);
+      expect(changes, isEmpty, reason: 'the same song');
+      // Saved without it: the copy was for this play.
+      await c.saveQueue();
+      final saved = jsonDecode(
+        File('${dir.path}/queue_state.json').readAsStringSync(),
+      );
+      expect('${saved['queue']}', isNot(contains('_play_from')));
+      // Another row plays: this one plays its own file again.
+      c.next();
+      await expectInStep();
+      expect(changes, hasLength(1));
+      expect(c.queue.entries[cur].playFrom, isNull);
+      expect(backend.rows[cur].playFrom, isNull);
+      expect(backend.ops.where((o) => o == 'swap_source'), hasLength(2));
+    },
+  );
+
+  test('the own file again after another copy: the row as it was', () async {
+    await c.playTrack(library[1], context: library);
+    await c.settled;
+    c.playCurrentFrom('u2');
+    await expectInStep();
+    backend.ops.clear();
+    expect(c.playCurrentFrom(null), isTrue);
+    await expectInStep();
+    expect(backend.ops, ['swap_source']);
+    expect(c.nowPlaying!.playFrom, isNull);
+    expect(backend.rows[1].playFrom, isNull);
+    // Already its own file: nothing to do.
+    backend.ops.clear();
+    expect(c.playCurrentFrom(null), isTrue);
+    await c.settled;
+    expect(backend.ops, isEmpty);
+  });
+
+  test('a streamed row keeps its path; its source is made again for the '
+      'copy pinned', () async {
     await c.playTrack(library[0], context: library);
     await c.settled;
-    final changes = <String>[];
-    c.onTrackChange = changes.add;
-    backend.position = const Duration(seconds: 30);
-    c.position.value = const Duration(seconds: 30);
-    final before = qPaths();
-    expect(c.replaceCurrent('song:u1'), isTrue);
+    c.queue.replace(
+      0,
+      QueueEntry({...c.queue.entries[0].data, 'path': 'song:u1'}),
+    );
+    backend.rows[0] = c.queue.entries[0];
+    backend.ops.clear();
+    expect(c.playCurrentFrom('u1'), isTrue);
     await expectInStep();
-    expect(qPaths(), ['song:u1', ...before.skip(1)]);
+    expect(backend.ops, ['swap_source']);
     expect(c.nowPlaying!.path, 'song:u1');
-    expect(c.nowPlaying!.title, library[0].title);
-    expect(backend.position, const Duration(seconds: 30));
-    expect(backend.playing, isTrue);
-    expect(changes, isEmpty, reason: 'the same song');
-    c.next();
-    await expectInStep();
-    expect(changes, [before[1]]);
+    expect(c.nowPlaying!.playFrom, isNull, reason: 'it streams anyway');
   });
 
   test('selection Play turns shuffle order off, keeping the queue', () async {

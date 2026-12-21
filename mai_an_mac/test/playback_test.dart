@@ -4,7 +4,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:mai_an_core/catalogue.dart' show StreamDevice;
+import 'package:mai_an_core/catalogue.dart'
+    show StreamDevice, StreamNotNow, StreamRefused;
 import 'package:mai_an_core/metadata_objects.dart';
 import 'package:mai_an_core/tagger.dart';
 import 'package:test/test.dart';
@@ -189,7 +190,9 @@ void main() {
     required List<Map<String, Object?>> asked,
     bool Function()? live,
     bool Function()? ask,
+    String? refuse,
     bool remote = false,
+    bool? sleeps,
     Duration delay = Duration.zero,
     List<StreamDevice> Function()? computers,
   }) {
@@ -199,12 +202,16 @@ void main() {
       phoneName: () => 'Pixel',
       phoneLive: live ?? () => true,
       phoneRemote: () => remote,
+      phoneSleeps: sleeps == null ? null : () => sleeps,
       computers: computers,
       askPhone: (m, p, t) async {
         expect(m, 'file.range');
         asked.add(p);
         if (delay > Duration.zero) await Future<void>.delayed(delay);
         final start = p['start']! as int, length = p['length']! as int;
+        if (start == 0 && refuse != null) {
+          return RpcResult.ok({'refused': true, 'message': refuse});
+        }
         if (start == 0 && p['confirmed'] != true && (ask?.call() ?? false)) {
           return const RpcResult.ok({
             'needsConfirm': true,
@@ -251,6 +258,85 @@ void main() {
       http.close(force: true);
     }
   }
+
+  test('the fill streams a phone-only song whole, asked as background '
+      '(5.3 H3)', () async {
+    final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
+    final asked = <Map<String, Object?>>[];
+    final pb = phoneWith(data, asked: asked);
+    expect(pb.cachedSong('s2'), isFalse);
+    expect(await pb.fillSong('s2'), isTrue);
+    expect(pb.cachedSong('s2'), isTrue);
+    expect(asked, isNotEmpty);
+    expect(asked.every((p) => p['bg'] == true), isTrue);
+    // Whole already: nothing more is asked.
+    final n = asked.length;
+    expect(await pb.fillSong('s2'), isTrue);
+    expect(asked, hasLength(n));
+  });
+
+  test('a phone on mobile data says no to a fill: a refusal, not a failure '
+      '(5.3 H3)', () async {
+    final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
+    final pb = phoneWith(
+      data,
+      asked: [],
+      refuse: 'The phone is on mobile data: songs go on Wi-Fi.',
+    );
+    await expectLater(
+      pb.fillSong('s2'),
+      throwsA(predicate(StreamRefused.by, 'a refusal')),
+    );
+    // Not reachable at all: not now, quietly.
+    final away = phoneWith(data, asked: [], live: () => false);
+    await expectLater(
+      away.fillSong('s2'),
+      throwsA(predicate(StreamNotNow.by, 'not now')),
+    );
+  });
+
+  test('the phone\'s question reaches the page when the queue opened the '
+      'song first (5.3)', () async {
+    final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
+    final asked = <Map<String, Object?>>[];
+    final pb = phoneWith(
+      data,
+      asked: asked,
+      ask: () => true,
+      delay: const Duration(milliseconds: 200),
+    );
+    // The queue's fetch-ahead opens the song, then the page asks for it
+    // while that is on its way: both get the question.
+    pb.keepAhead(['/sdcard/Isobel.m4a'], can: {'aac'});
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final q = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'});
+    expect(q['error'], isNull);
+    expect(q['needsConfirm'], isTrue);
+    expect(q['message'], contains('mobile data'));
+    final y = await pb.prepare(
+      '/sdcard/Isobel.m4a',
+      can: {'aac'},
+      confirmed: true,
+    );
+    expect(y['url'], startsWith('/api/play/stream?k='));
+    pb.keepNone();
+  });
+
+  test('the phone\'s Stream songs says no on mobile data: one try, its '
+      'words, no question (5.3)', () async {
+    final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
+    final asked = <Map<String, Object?>>[];
+    const no =
+        'The phone is on mobile data, and streams there only when its '
+        'Stream songs setting is Always.';
+    final pb = phoneWith(data, asked: asked, refuse: no);
+    final sw = Stopwatch()..start();
+    final r = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'});
+    expect(r['needsConfirm'], isNull);
+    expect('${r['error']}', contains('Stream songs setting is Always'));
+    expect(asked, hasLength(1), reason: 'final: not tried again');
+    expect(sw.elapsed, lessThan(const Duration(seconds: 1)));
+  });
 
   test('a song only the phone holds streams through here (5.0 D2.6)', () async {
     final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
@@ -539,6 +625,26 @@ void main() {
     expect(pb.keepStatus['state'], 'ready', reason: 'it carries on after');
     expect(asked.where((p) => p['keep'] != null), isNotEmpty);
     await server.close(force: true);
+  });
+
+  test('a phone that answers while locked (Android): nothing copied ahead, '
+      'the songs stream (5.3)', () async {
+    final data = Uint8List.fromList(List.generate(900000, (i) => i % 239));
+    final asked = <Map<String, Object?>>[];
+    final pb = phoneWith(data, asked: asked, sleeps: false);
+    pb.keepAhead(['/sdcard/Isobel.m4a'], can: {'aac'}, confirmed: true);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(asked, isEmpty);
+    expect(pb.keepStatus['state'], 'idle');
+    // An iPhone: copied whole, ahead.
+    final ip = phoneWith(data, asked: asked, sleeps: true);
+    ip.keepAhead(['/sdcard/Isobel.m4a'], can: {'aac'}, confirmed: true);
+    for (var i = 0; i < 100 && ip.keepStatus['state'] != 'ready'; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(ip.keepStatus['state'], 'ready');
+    expect(asked.where((p) => p['keep'] != null), isNotEmpty);
+    ip.keepNone();
   });
 
   test('keeping waits, and says so, while the phone is away', () async {

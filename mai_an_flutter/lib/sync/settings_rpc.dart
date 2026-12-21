@@ -7,6 +7,10 @@ import '../settings/config_controller.dart';
 import '../core/haptics.dart' show HapticsConfig;
 import '../settings/groups.dart' show HapticsGroup;
 import '../ui/tokens.dart';
+import 'package:mai_an_core/catalogue.dart' show FormatProfile;
+
+import '../stream/streamer.dart' show StreamMode;
+import 'keep_here.dart' show SyncChoice;
 import 'link_cost.dart';
 import 'reachability.dart';
 import 'rpc.dart';
@@ -231,6 +235,46 @@ class RemoteSettingsService {
           'title': 'Devices & Sync',
           'subtitle': 'Transfers, mobile data rules and remote reachability',
           'fields': [
+            // Sync this phone (5.3 H2): the Mac may set it too, as on the
+            // phone, which asks nothing either.
+            {
+              'key': 'companion.sync',
+              'type': 'enum',
+              'label': 'Sync this phone',
+              'help':
+                  'Mirror keeps every song here as the original; Mirror at lower res converts them smaller; Independent keeps what is added here and the songs you mark, and the rest streams.',
+              'value': s.keepHere.choice.wire,
+              'options': [
+                for (final c in SyncChoice.values)
+                  {'value': c.wire, 'label': c.label},
+              ],
+            },
+            {
+              'key': 'companion.sync_lower',
+              'type': 'enum',
+              'label': 'Mirror at lower res quality',
+              'help': s.keepHere.choice == SyncChoice.mirrorLower
+                  ? 'Every song comes to the phone in this quality.'
+                  : 'Used when this phone is set to Mirror at lower res.',
+              'value': s.keepHere.lowerFormat.wire,
+              'options': [
+                for (final f in SyncChoice.lowerFormats)
+                  {'value': f.wire, 'label': f.shortLabel},
+              ],
+            },
+            if (s.streamer case final st?)
+              {
+                'key': 'companion.stream_songs',
+                'type': 'enum',
+                'label': 'Stream songs',
+                'help':
+                    'Whether songs not on this phone stream, and over mobile data.',
+                'value': st.mode.wire,
+                'options': [
+                  for (final m in StreamMode.values)
+                    {'value': m.wire, 'label': m.label},
+                ],
+              },
             {
               'key': 'companion.ask_before_download',
               'type': 'bool',
@@ -968,6 +1012,25 @@ class RemoteSettingsService {
 
   Future<void> _persist(String key, Object? value, String type) async {
     // Companion & Reachability prefs
+    if (key == 'companion.sync') {
+      await sync!.setSyncChoice(SyncChoice.parse(value));
+      return;
+    }
+    if (key == 'companion.sync_lower') {
+      final f = FormatProfile.tryParse(value) ?? sync!.keepHere.lowerFormat;
+      final s = sync!;
+      if (s.keepHere.choice == SyncChoice.mirrorLower) {
+        await s.setSyncChoice(SyncChoice.mirrorLower, lower: f);
+      } else {
+        // Remembered for when Mirror at lower res is chosen.
+        await s.keepHere.setFormat(f);
+      }
+      return;
+    }
+    if (key == 'companion.stream_songs') {
+      await sync!.streamer!.setMode(StreamMode.parse(value));
+      return;
+    }
     if (key == 'companion.ask_before_download') {
       await sync!.setAskBeforeDownload(value! as bool);
       return;

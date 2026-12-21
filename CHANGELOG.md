@@ -13,6 +13,26 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Added
 
+- **Sync this device** (phone, Companion, server): one choice per device,
+  **Mirror** (every song, original files), **Mirror at lower res** (every
+  song, converted: CD, High, AAC 256 or AAC 192) or **Independent** (songs
+  added here and songs you mark; everything else streams). It replaces
+  Local, Hybrid and Streamed. Turning on server mode asks which one; a
+  headless server takes `maian serve --sync`. The Companion can set the
+  phone's choice. Nothing is deleted when you change it.
+- **One way to fill a device.** Songs a device should hold are streamed in
+  the background from the best device in reach, converted by that device
+  when it can, and kept, on the phone and on the Mac. It waits for Wi-Fi
+  or the cable, and the phone refuses background copies on mobile data
+  whatever Stream songs says. Kept copies below the chosen quality are
+  replaced automatically once a better copy is reachable; making copies
+  smaller stays a manual Convert copies. Every song that moves shows in the
+  stream log.
+- **Away from home** (remote link): the relay is chosen again after sleep
+  and network changes, the connection says which path it took and why,
+  the Mac listens on a fixed port (48945) with a port-forward hint, the
+  phone links to the server first, and slow paths stream smaller copies.
+
 - **A library scan you can follow.** The Library's scan banner says what
   it's doing at every stage (files found, what's new, the song being read,
   saving, tidying up) with time left, and ends with what changed and how
@@ -188,6 +208,10 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **Now playing has one set of controls** while you play on a computer:
+  the extra computer card is gone; "Playing on Studio Mac" under the title
+  opens Plays on.
+
 - **A shorter song menu** (phone): long-pressing a song shows a row of
   quick buttons (Select, Play Next, Queue, Radio, Playlist), then two
   groups that fold open, **Share** (to your computer or a friend) and
@@ -294,6 +318,10 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   and About drops its feature list. Log: docs/LOG_5.3_FIXES.md (M1–M8).
 
 ### Fixed
+
+- **Stream songs "Always" no longer turns itself back to Wi-Fi only.** Two
+  parts of the app saved settings at the same time and one dropped the
+  other's change; picking a sync choice also reset it.
 
 - **Playing a phone-only song on the computer over the remote link.**
   The cost question now comes back straight away, the computer copies only

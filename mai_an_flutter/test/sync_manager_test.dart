@@ -10,9 +10,11 @@ import 'dart:io';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mai_an_core/catalogue.dart' show StreamCache, CacheEntry;
+import 'package:mai_an_core/catalogue.dart'
+    show StreamCache, CacheEntry, SongCopy, StreamDevice;
 import 'package:maian_native/maian_native.dart' show NotificationAction;
 import 'package:mai_an_lab/core/progress_notify.dart';
+import 'package:mai_an_lab/library/grey_actions.dart' show allowGreyStream;
 import 'package:mai_an_lab/network/wake_channel.dart';
 import 'package:mai_an_lab/network/wake_session.dart';
 import 'package:mai_an_lab/stream/streamer.dart';
@@ -101,6 +103,13 @@ class _SlowCache extends StreamCache {
   final listed = Completer<List<CacheEntry>>();
   @override
   Future<List<CacheEntry>> entries() => listed.future;
+}
+
+/// A cache with nothing in it that never touches the disk (fake time).
+class _EmptyCache extends StreamCache {
+  _EmptyCache() : super(Directory('unused'));
+  @override
+  Future<File?> finished(String key) async => null;
 }
 
 class _FakeRemote extends RemoteLink {
@@ -1378,6 +1387,64 @@ void main() {
           expect(host.q!.items, hasLength(1));
           m.stop();
           async.flushTimers();
+        });
+      });
+
+      test('a stream follows Stream songs alone: Always streams on mobile '
+          'data without the heavy-jobs question (5.3)', () {
+        fakeAsync((async) {
+          pair();
+          final m = make(async)..debugLinkCost = relayed;
+          final asked = <String>[];
+          m.confirmCost = ({required title, required message, required go}) {
+            asked.add(title);
+            return Future.value(false);
+          };
+          final prefs = <String, Object?>{};
+          m.streamer = SongStreamer(
+            cache: _EmptyCache(),
+            copies: (_) async => [
+              SongCopy.fromRow({
+                'id': 1,
+                'song_id': 1,
+                'dev': 'mac',
+                'device_name': 'Test Mac',
+                'path': '/m/a.flac',
+                'location': 'Music',
+                'kind': 'folder',
+                'loc_uid': 'loc-mac',
+                'codec': 'flac',
+                'size': 2000,
+                'duration': 200.0,
+              }, here: 'phone'),
+            ],
+            devices: () => [
+              StreamDevice(
+                uid: 'mac',
+                name: 'Test Mac',
+                connected: true,
+                fetch: (c, s, n) async => (bytes: Uint8List(0), total: 0),
+              ),
+            ],
+            metered: () async => true,
+            pref: (k) => prefs[k],
+            savePref: (k, v) async => prefs[k] = v,
+          );
+          final said = <String>[];
+          bool? ok;
+          // Wi-Fi only (the default) refuses on mobile data, and says how.
+          allowGreyStream(m, 'song-1', 'Isobel', say: said.add)
+              .then((v) => ok = v);
+          async.flushMicrotasks();
+          expect(ok, isFalse);
+          expect(said.single, contains('set Stream songs to Always'));
+          // Always: it streams, with no second question.
+          prefs[StreamMode.pref] = StreamMode.always.wire;
+          allowGreyStream(m, 'song-1', 'Isobel', say: said.add)
+              .then((v) => ok = v);
+          async.flushMicrotasks();
+          expect(ok, isTrue);
+          expect(asked, isEmpty);
         });
       });
 

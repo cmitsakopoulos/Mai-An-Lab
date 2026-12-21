@@ -22,5 +22,8 @@ export '../../mai_an_flutter/lib/sync/p2p_link.dart'
         P2pError,
         P2pPairCode,
         p2pPair,
+        p2pOutsideAddr,
         p2pPathLabel,
-        p2pRelayUrl;
+        p2pRelayUrl,
+        p2pRelayed,
+        p2pWhyRelayed;

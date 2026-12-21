@@ -213,6 +213,33 @@ void main() {
     await b.ws.close();
   });
 
+  test('an iPhone says it sleeps when locked; an Android phone does not '
+      '(5.3)', () async {
+    final token = await pair();
+    final a = await Phone.connect(token);
+    await a.next();
+    a.send({
+      't': 'hello',
+      'v': 2,
+      'can': {'file.range': 1},
+    });
+    await until(() => srv.live.supports('Pixel 8', 'file.range'));
+    expect(srv.live.peers.single.sleeps, isFalse);
+    a.send({
+      't': 'hello',
+      'v': 2,
+      'can': {'file.range': 1},
+      'sleeps': true,
+    });
+    await until(() => srv.live.peers.single.sleeps);
+    // A new socket carries it over until its own hello says.
+    final b = await Phone.connect(token);
+    await b.next();
+    expect(srv.live.peers.single.sleeps, isTrue);
+    await a.ws.close();
+    await b.ws.close();
+  });
+
   test('a phone moving to another path: a call asked over the old socket '
       'is still answered there, and the page never sees it leave', () async {
     final token = await pair();

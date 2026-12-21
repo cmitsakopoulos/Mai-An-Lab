@@ -65,7 +65,7 @@ async fn main() {
         eprintln!("{e}");
         std::process::exit(2)
     });
-    let t = Tunnel::start(secret, role, relay).await.unwrap_or_else(|e| {
+    let t = Tunnel::start(secret, role, relay, None).await.unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1)
     });

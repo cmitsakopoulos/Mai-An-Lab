@@ -282,6 +282,33 @@ class MacLocations {
       ),
   ];
 
+  /// 5.3 H3: this Mac's kept files [fileIds], which a better copy of their
+  /// song now here replaces, are deleted from disk and their rows dropped:
+  /// each one [may] lets go, given its facts. How many went.
+  int dropReplaced(
+    Iterable<int> fileIds,
+    bool Function(Map<String, Object?> facts) may,
+  ) {
+    var n = 0;
+    for (final id in fileIds) {
+      final r = _cat.db.select(
+        'SELECT f.path, f.codec, f.bitrate, f.sample_rate, f.bit_depth, '
+        'l.root FROM files f JOIN locations l ON l.id = f.location_id '
+        "WHERE f.id = ? AND l.kind <> 'phone' AND l.root IS NOT NULL",
+        [id],
+      );
+      if (r.isEmpty || !may(r.first)) continue;
+      final path =
+          '${(r.first['root'] as String).replaceFirst(RegExp(r'/$'), '')}'
+          '/${r.first['path']}';
+      if (_deleteFile(path) != null) continue;
+      _cat.removeFile(id);
+      n++;
+    }
+    if (n > 0) _bump();
+    return n;
+  }
+
   /// Remove from this Mac (4.5): the files this Mac holds of [songIds] are
   /// deleted from disk and their rows dropped; the songs stay in the
   /// library. A file that can't be deleted (a drive that isn't plugged in,

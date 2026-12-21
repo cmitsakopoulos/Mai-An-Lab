@@ -298,7 +298,7 @@ void main() {
       const FakeViewPadding(top: 24, bottom: 16),
     );
     await tester.pumpAndSettle();
-    await reveal(tester, find.byIcon(Icons.smartphone_rounded));
+    await reveal(tester, find.text('Playing on Studio Computer'));
     await reveal(tester, find.byIcon(Icons.forward_10_rounded));
     expect(
       tester.getBottomRight(find.byIcon(Icons.forward_10_rounded)).dy,

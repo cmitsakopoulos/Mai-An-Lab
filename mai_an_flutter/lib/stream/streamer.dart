@@ -14,11 +14,15 @@ import 'package:mai_an_core/catalogue.dart'
         StreamCache,
         StreamDevice,
         StreamFailed,
+        StreamNotNow,
         StreamPlan,
+        StreamWatch,
         cachedCopy,
+        convertedCopy,
         copyChoices,
         freeNameFor,
         pickCopy,
+        planFill,
         planStream,
         sameFile,
         streamKey;
@@ -45,6 +49,44 @@ enum StreamMode {
       values.firstWhere((m) => m.wire == v, orElse: () => StreamMode.wifi);
 }
 
+/// What streams over a slow path (5.3 R10, "On slow connections"): a
+/// smaller copy (AAC 256, or the smallest file) or the file as it is.
+enum StreamSlow {
+  small(
+    'small',
+    'Smaller copies',
+    'AAC 256 or the smallest file: plays without pauses.',
+  ),
+  original(
+    'original',
+    'Original quality',
+    'Never converted: it may pause on a slow link.',
+  );
+
+  const StreamSlow(this.wire, this.label, this.line);
+  final String wire;
+  final String label;
+  final String line;
+
+  static const pref = 'stream_slow';
+
+  static StreamSlow parse(Object? v) =>
+      values.firstWhere((m) => m.wire == v, orElse: () => StreamSlow.small);
+}
+
+/// How each device's copies reach this phone, for the quality menu (5.3
+/// R8): "via Studio · slow link" when another computer fetches them,
+/// "slow link" over the relay or mobile data.
+Map<String, String> streamRoutes(List<StreamDevice> devices) => {
+  for (final d in devices)
+    if (d.connected && (d.slow || d.name.contains(' via ')))
+      d.uid: [
+        if (d.name.contains(' via '))
+          'via ${d.name.substring(d.name.indexOf(' via ') + 5)}',
+        if (d.slow) 'slow link',
+      ].join(' · '),
+};
+
 /// The cache's size limits offered, in bytes.
 const streamCacheLimits = [500 << 20, 1 << 30, 2 << 30, 5 << 30, 10 << 30];
 const _limitPref = 'stream_cache_limit';
@@ -61,6 +103,7 @@ class SongStreamer extends ChangeNotifier {
     this.songInfo,
     this.myName,
     this.myId,
+    this.serverUid,
     required Object? Function(String) pref,
     required Future<void> Function(String, String) savePref,
   }) : _pref = pref,
@@ -71,7 +114,17 @@ class SongStreamer extends ChangeNotifier {
   songInfo;
   final String Function()? myName;
   final String? Function()? myId;
+
+  /// The household's server, for "Stream from first: The server".
+  final String? Function()? serverUid;
   final activity = StreamActivity();
+
+  /// Reports each stream for the link journal, which the computer keeps
+  /// too (5.3: remote streams failed with no trace). Set by main.
+  StreamWatch? watch;
+
+  /// How this phone reaches the computer now, in the log's words.
+  String Function()? route;
   final Future<List<SongCopy>> Function(String uid) copies;
   final List<StreamDevice> Function() devices;
   final Future<bool> Function() metered;
@@ -84,6 +137,34 @@ class SongStreamer extends ChangeNotifier {
     await _savePref(StreamMode.pref, m.wire);
     notifyListeners();
   }
+
+  /// On slow connections (5.3 R10).
+  StreamSlow get slow => StreamSlow.parse(_pref(StreamSlow.pref));
+
+  Future<void> setSlow(StreamSlow v) async {
+    await _savePref(StreamSlow.pref, v.wire);
+    notifyListeners();
+  }
+
+  /// Stream from first (5.3 R10): `server` (the default), `best`, or a
+  /// device's uid.
+  static const firstPref = 'stream_first';
+  String get first {
+    final v = _pref(firstPref);
+    return v is String && v.isNotEmpty ? v : 'server';
+  }
+
+  Future<void> setFirst(String v) async {
+    await _savePref(firstPref, v);
+    notifyListeners();
+  }
+
+  /// The device [first] names, or null for the best copy.
+  String? get preferred => switch (first) {
+    'best' => null,
+    'server' => serverUid?.call(),
+    final u => u,
+  };
 
   /// The cache's size limit, in bytes.
   int get limit => int.tryParse('${_pref(_limitPref) ?? ''}') ?? _defaultLimit;
@@ -98,11 +179,12 @@ class SongStreamer extends ChangeNotifier {
   /// can.
   Future<String?> whyNot() async {
     if (mode == StreamMode.off) {
-      return 'Streaming is off. Turn it on under Sync → Streaming.';
+      return 'Streaming is off. Turn it on in Settings → Sync & Remote → '
+          'Stream songs.';
     }
     if (mode == StreamMode.wifi && await _metered()) {
       return 'Streaming is set to Wi-Fi only, and this phone is on mobile '
-          'data.';
+          'data. To stream here too, set Stream songs to Always.';
     }
     if (!devices().any((d) => d.connected)) {
       return 'Not connected to a computer.';
@@ -163,10 +245,7 @@ class SongStreamer extends ChangeNotifier {
           root = await dirOf();
           grant = await iosGrantForOperation(root);
         }
-        final f = await folders?.call(uid);
-        final dir = f == null || f.artist.isEmpty || f.album.isEmpty
-            ? root
-            : '$root/${cleanFilename(f.artist)}/${cleanFilename(f.album)}';
+        final dir = await _keepDir(uid, root);
         final key = streamKey(hit.copy);
         final sha = (await cache.find(key))?.sha;
         final folderId = grant;
@@ -220,6 +299,117 @@ class SongStreamer extends ChangeNotifier {
     return out;
   }
 
+  // ── Fill (5.3 H3) ──
+
+  /// Brings the song [uid] onto this phone and keeps it in [format]: the
+  /// copy whole in the cache when there is one, else the best copy a
+  /// connected device holds, made smaller by that device when it can
+  /// (fewer bytes over the link), streamed in the background and kept. A
+  /// song playing from a stream goes first: the fill waits while it isn't
+  /// whole. [again]: a better copy for a song held here already (an
+  /// upgrade), so neither a file here nor the cache settles it. True when
+  /// a file was kept. Throws [StreamNotNow] when no device that holds it
+  /// is reachable now, and [StreamFailed] when it can't be had.
+  Future<bool> fill(
+    String uid, {
+    FormatProfile format = FormatProfile.original,
+    bool again = false,
+  }) async {
+    final all = await copies(uid);
+    if (!again) {
+      if (all.any((c) => c.here)) return false;
+      if ((await keep([uid], format: format)).contains(uid)) return true;
+    }
+    final devs = devices();
+    final p = planFill(all, devices: devs, target: format);
+    try {
+      return await _fillWith(uid, p, format);
+    } on StreamFailed catch (e) {
+      if (p.variant == null || StreamNotNow.by(e)) rethrow;
+      // The device couldn't make the smaller copy: the file as it is, made
+      // smaller here when it is kept.
+      debugPrint('Fill: converted copy failed, the original: $e');
+      return _fillWith(uid, planFill(all, devices: devs), format);
+    }
+  }
+
+  /// A song played from a stream that isn't whole yet: the fill waits.
+  bool get _playerStreaming {
+    final s = _streams[_playing];
+    return s != null && !s.done;
+  }
+
+  @visibleForTesting
+  static Duration fillWait = const Duration(seconds: 1);
+
+  Future<bool> _fillWith(String uid, StreamPlan p, FormatProfile f) async {
+    final key = p.key;
+    if (key == _playing || key == _ahead) {
+      throw const StreamNotNow('Playing now: kept once it is whole');
+    }
+    cache.busy.add(key);
+    try {
+      final s = await _openStream(p, fill: true);
+      try {
+        var tries = 0;
+        while (!await s.fill(stop: () => _playerStreaming)) {
+          if (_playerStreaming) {
+            await Future<void>.delayed(fillWait);
+          } else if (++tries > 1) {
+            // Fetched whole, yet it didn't check out: not kept.
+            throw const StreamFailed('The copy fetched did not check out');
+          }
+        }
+        watch?.end(key);
+      } catch (e) {
+        watch?.fail(key, e is StreamFailed ? e.message : '$e');
+        rethrow;
+      }
+    } finally {
+      cache.busy.remove(key);
+    }
+    if (p.variant == null) return (await keep([uid], format: f)).contains(uid);
+    return _keepWhole(uid, key, convertedCopy(p.copy!, f));
+  }
+
+  /// Keeps the cache entry [key], whole, as the song [uid]'s file [as]:
+  /// moved into the download folder under its artist and album, joined to
+  /// its song, scanned.
+  Future<bool> _keepWhole(String uid, String key, SongCopy as) async {
+    final dirOf = receiveDir, joinIt = join;
+    if (dirOf == null || joinIt == null) return false;
+    final root = await dirOf();
+    final grant = await iosGrantForOperation(root);
+    final dir = await _keepDir(uid, root);
+    if (grant == null) await Directory(dir).create(recursive: true);
+    final dest = freeNameFor(dir, as);
+    final moved = await cache.take(
+      key,
+      dest,
+      publish: grant == null
+          ? null
+          : (source) async => File(
+              await IosFolders.publish(
+                grant,
+                source.path,
+                dest.substring(root.length + 1).split('/'),
+              ),
+            ),
+    );
+    if (moved == null) return false;
+    await joinIt(moved.path, uid, as, await moved.length(), null);
+    await scan?.call(moved.path);
+    notifyListeners();
+    return true;
+  }
+
+  Future<String> _keepDir(String uid, String root) async {
+    final f = await folders?.call(uid);
+    return f == null || f.artist.isEmpty || f.album.isEmpty
+        ? root
+        : '$root/${cleanFilename(f.artist)}/${cleanFilename(f.album)}';
+  }
+
   // ── The quality menu (5.0 D2.7) ──
 
   ({String uid, SongCopy copy})? _pin;
@@ -233,29 +423,51 @@ class SongStreamer extends ChangeNotifier {
   /// The copy each song streamed last played from.
   final Map<String, SongCopy> _from = {};
 
+  /// Songs streaming as a converted copy now (5.3 R7).
+  final Set<String> _converted = {};
+
+  void _playsFrom(String uid, StreamPlan p) {
+    _from[uid] = p.copy!;
+    if (p.variant != null) {
+      _converted.add(uid);
+    } else {
+      _converted.remove(uid);
+    }
+  }
+
   /// The quality menu for the song [uid]: every copy, the one playing
   /// ([path]: the phone's own file, or a `song:` row) ticked, those that
   /// can't play greyed with why.
   Future<List<CopyChoice>> choices(String uid, {String? path}) async {
     final list = await copies(uid);
     final metered = await _metered();
+    final devs = devices();
     final pick = pickCopy(
       list,
       reachable: {
-        for (final d in devices())
+        for (final d in devs)
           if (d.connected) d.uid,
       },
       present: (c) => File(c.path).existsSync(),
       rule: metered ? CopyRule.smallest : CopyRule.here,
     );
-    SongCopy? playing;
-    for (final c in list) {
-      if (c.here && c.path == path) playing = c;
+    // The copy picked first: a row of this phone's file keeps its path
+    // while it streams another copy.
+    var playing = pinned(uid);
+    if (playing == null) {
+      for (final c in list) {
+        if (c.here && c.path == path) playing = c;
+      }
     }
-    playing ??= pinned(uid) ?? _from[uid];
+    playing ??= _from[uid];
     final why = await whyNot();
     return [
-      for (final ch in copyChoices(pick, playing: playing, here: 'This phone'))
+      for (final ch in copyChoices(
+        pick,
+        playing: playing,
+        here: 'This phone',
+        routes: streamRoutes(devs),
+      ))
         if (!ch.copy.here &&
             ch.why == null &&
             why != null &&
@@ -265,23 +477,67 @@ class SongStreamer extends ChangeNotifier {
             ch.why != null &&
             await cache.finished(streamKey(ch.copy)) != null)
           CopyChoice(ch.copy, ch.title, '${ch.detail} · saved', ch.chosen, null)
+        else if (ch.chosen && _converted.contains(uid) && pinned(uid) == null)
+          // Playing as a converted copy: not ticked, so tapping it plays
+          // the file as it is (which may pause on this link).
+          CopyChoice(
+            ch.copy,
+            ch.title,
+            '${ch.detail}\nPlaying as AAC 256 on this link · tap for the '
+            'original (may pause)',
+            false,
+            ch.why,
+          )
         else
           ch,
     ];
   }
 
   /// What would play for the song [uid].
-  Future<StreamPlan> plan(String uid) async => planStream(
-    await copies(uid),
-    devices: devices(),
-    metered: await _metered(),
-    pin: pinned(uid),
-  );
+  /// [original]: the file as it is, never a converted copy (5.3 R7).
+  Future<StreamPlan> plan(String uid, {bool original = false}) async =>
+      planStream(
+        await copies(uid),
+        devices: devices(),
+        metered: await _metered(),
+        pin: pinned(uid),
+        original: original || slow == StreamSlow.original,
+        prefer: preferred,
+      );
 
   /// What plays for the song [uid] now, and whether it is whole in the
   /// cache (then it plays whatever the setting, and with no device
   /// reachable). Throws [StreamFailed] with the reason when it can't play.
-  Future<({StreamPlan plan, bool cached})> prepare(String uid) async {
+  Future<({StreamPlan plan, bool cached})> prepare(
+    String uid, {
+    bool original = false,
+  }) async {
+    try {
+      return await _prepare(uid, original: original);
+    } catch (e) {
+      // Refused before any part was asked for (Wi-Fi only, no copy, not
+      // connected): said with the song, for the journal (5.3).
+      final w = watch;
+      if (w != null) {
+        String? title;
+        try {
+          final id = (await copies(uid)).firstOrNull?.songId;
+          if (id != null) title = (await songInfo?.call(id))?.title;
+        } catch (_) {}
+        w.fail('song:$uid', e is StreamFailed ? e.message : '$e', {
+          'song': title ?? uid,
+          'to': 'this phone',
+          'via': route?.call(),
+        });
+      }
+      rethrow;
+    }
+  }
+
+  Future<({StreamPlan plan, bool cached})> _prepare(
+    String uid, {
+    bool original = false,
+  }) async {
     final list = await copies(uid);
     StreamPlan? p;
     StreamFailed? failed;
@@ -291,6 +547,8 @@ class SongStreamer extends ChangeNotifier {
         devices: devices(),
         metered: await _metered(),
         pin: pinned(uid),
+        original: original || slow == StreamSlow.original,
+        prefer: preferred,
       );
     } on StreamFailed catch (e) {
       failed = e;
@@ -304,11 +562,19 @@ class SongStreamer extends ChangeNotifier {
         if (pin == null || sameFile(c, pin)) c,
     ]) {
       if (c.here || await cache.finished(streamKey(c)) == null) continue;
-      final same = p != null && p.copy!.sha != null && p.copy!.sha == c.sha;
+      final same =
+          p != null &&
+          p.variant == null &&
+          p.copy!.sha != null &&
+          p.copy!.sha == c.sha;
       return (
         plan: StreamPlan(copy: c, sources: same ? p.sources : const []),
         cached: true,
       );
+    }
+    // The converted copy, whole from an earlier play (5.3 R7).
+    if (p != null && p.variant != null && await cache.finished(p.key) != null) {
+      return (plan: p, cached: true);
     }
     if (failed != null) throw failed;
     final why = await whyNot();
@@ -320,21 +586,42 @@ class SongStreamer extends ChangeNotifier {
   /// when it can't.
   Future<(StreamPlan, SongStream?)> open(String uid) async {
     final (:plan, cached: _) = await prepare(uid);
-    final p = plan;
-    _from[uid] = p.copy!;
+    var p = plan;
+    _playsFrom(uid, p);
     if (p.localPath != null) return (p, null);
-    final key = p.key;
+    var key = p.key;
     cache.busy.add(key);
     _streams[_playing]?.stopReadAhead();
     _playing = key;
-    final s = await _openStream(p);
+    SongStream s;
+    try {
+      s = await _openStream(p);
+    } catch (e) {
+      if (p.variant == null) rethrow;
+      // The computer couldn't make the smaller copy: the file as it is,
+      // which may pause on this link (5.3 R7).
+      debugPrint('Converted stream failed, trying the original: $e');
+      cache.busy.remove(key);
+      final (:plan, cached: _) = await prepare(uid, original: true);
+      p = plan;
+      _playsFrom(uid, p);
+      if (p.localPath != null) return (p, null);
+      key = p.key;
+      cache.busy.add(key);
+      _playing = key;
+      s = await _openStream(p);
+    }
     _streams[key] = s;
     notifyListeners();
     unawaited(_trim());
     return (p, s);
   }
 
-  Future<SongStream> _openStream(StreamPlan p) async {
+  Future<SongStream> _openStream(
+    StreamPlan p, {
+    bool ahead = false,
+    bool fill = false,
+  }) async {
     final copy = p.copy!;
     ({String title, String? artist})? info;
     try {
@@ -347,31 +634,60 @@ class SongStreamer extends ChangeNotifier {
     final to = myName?.call() ?? 'This phone';
     final destination = myId?.call() ?? to;
     final key = p.key;
-    return SongStream.open(
-      cache,
-      key,
-      sources: p.sources,
-      durationSeconds: copy.duration,
-      sha: copy.sha,
-      ext: copy.format,
-      onFetched: (bytes, ms, from, total) => activity.record(
-        id: StreamActivity.idFor(key, destination),
-        song: title.isNotEmpty ? title : copy.path.split(RegExp(r'[/\\]')).last,
-        artist: artist,
-        from: from.name,
-        to: to,
-        format: copy.label,
-        bytes: bytes,
-        total: total,
-        durationMs: ms,
-      ),
-    );
+    final song = title.isNotEmpty
+        ? title
+        : copy.path.split(RegExp(r'[/\\]')).last;
+    watch?.start(key, {
+      'song': song,
+      'from': p.sources.isEmpty ? copy.deviceName : p.sources.first.name,
+      'to': 'this phone',
+      'via': route?.call(),
+      'quality': p.variant == null ? p.label : '${p.label} from ${copy.label}',
+      if (ahead) 'ahead': true,
+      if (fill) 'for': 'fill',
+      if (p.sources.length > 1) 'sources': p.sources.length,
+    });
+    final SongStream s;
+    try {
+      s = await SongStream.open(
+        cache,
+        key,
+        sources: p.sources,
+        durationSeconds: copy.duration,
+        sha: p.sha,
+        ext: p.ext,
+        onFetched: (bytes, ms, from, total) {
+          watch?.part(key, bytes, ms);
+          activity.record(
+            id: StreamActivity.idFor(key, destination),
+            song: song,
+            artist: artist,
+            from: from.name,
+            to: to,
+            format: p.label,
+            bytes: bytes,
+            total: total,
+            durationMs: ms,
+          );
+        },
+      );
+    } catch (e) {
+      watch?.fail(key, e is StreamFailed ? e.message : '$e');
+      rethrow;
+    }
+    // Already in the cache from an earlier play: nothing moved yet.
+    if (s.fetched == 0) watch?.end(key);
+    return s;
   }
 
   /// Streams open now, by cache key (for D2.10's Activity).
   final Map<String, SongStream> _streams = {};
   Map<String, SongStream> get streams => Map.unmodifiable(_streams);
   String? _playing;
+
+  /// A part the player asked for couldn't be fetched (mid-song).
+  void readFailed(String key, Object e) =>
+      watch?.fail(key, e is StreamFailed ? e.message : '$e');
 
   /// The song played before is no longer in use.
   void release(String key) {
@@ -389,6 +705,12 @@ class SongStreamer extends ChangeNotifier {
   String? _ahead;
   int _aheadRun = 0;
 
+  /// How long the next song waits for the one playing over a slow link,
+  /// and how often it looks (5.3 R4).
+  @visibleForTesting
+  static Duration aheadWait = const Duration(seconds: 45),
+      aheadPoll = const Duration(seconds: 1);
+
   /// Fetches the song [uid] whole, ahead of its turn, when streaming is
   /// allowed and the phone is not on mobile data. One at a time: a newer
   /// call stops the one before.
@@ -403,10 +725,31 @@ class SongStreamer extends ChangeNotifier {
       if (p.localPath != null || run != _aheadRun) return;
       final key = p.key;
       if (await cache.finished(key) != null) return;
+      // Over a slow link (the relay) the song playing gets it first: the
+      // next one waits until that is whole, or [aheadWait] (5.3 R4).
+      final slowFrom = {
+        for (final d in devices())
+          if (d.slow) d.uid,
+      };
+      if (p.sources.any((r) => slowFrom.contains(r.device))) {
+        final until = DateTime.now().add(aheadWait);
+        while (run == _aheadRun && DateTime.now().isBefore(until)) {
+          final now = _streams[_playing];
+          if (now == null || now.done) break;
+          await Future<void>.delayed(aheadPoll);
+        }
+        if (run != _aheadRun) return;
+      }
       _ahead = key;
       cache.busy.add(key);
-      final s = await _openStream(p);
-      await s.fill(stop: () => run != _aheadRun);
+      final s = await _openStream(p, ahead: true);
+      try {
+        await s.fill(stop: () => run != _aheadRun);
+        watch?.end(key);
+      } catch (e) {
+        watch?.fail(key, e is StreamFailed ? e.message : '$e');
+        rethrow;
+      }
     } catch (e) {
       debugPrint('Fetching ahead failed: $e');
     } finally {

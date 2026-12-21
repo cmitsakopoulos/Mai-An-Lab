@@ -451,67 +451,109 @@ void main() {
     expect(host.prefs[askBeforeDownloadPref], isTrue);
   });
 
-  testWidgets('How your library works: the three choices (5.0 D.3)', (
+  testWidgets('Sync this phone: Mirror, lower res, Independent (5.3 H2)', (
     tester,
   ) async {
     make(tester, enabled: true);
     pair();
+    // Stream songs: Always, which no sync choice may change (5.3).
+    final streamPrefs = <String, Object?>{
+      StreamMode.pref: StreamMode.always.wire,
+    };
+    m.streamer = SongStreamer(
+      cache: _NetworkCache(dir),
+      copies: (_) async => [],
+      devices: () => [],
+      metered: () async => false,
+      pref: (k) => streamPrefs[k],
+      savePref: (k, v) async => streamPrefs[k] = v,
+    );
     final free = _FreeUp();
     await pumpHub(tester, freeUp: free);
     await connect(tester);
     await tester.scrollUntilVisible(
-      find.text('Everything'),
+      find.text('Mirror'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
     // The connection's snackbar leaves first (it may cover the section).
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
-    expect(find.text('HOW YOUR LIBRARY WORKS'), findsOneWidget);
-    expect(m.keepHere.mode, KeepMode.own);
+    expect(find.text('SYNC THIS PHONE'), findsOneWidget);
+    // None of the old words are left.
+    for (final old in [
+      'Local',
+      'Hybrid',
+      'Streamed',
+      'Custom',
+      'Keeps on this phone',
+      'Keep files here as',
+      'HOW YOUR LIBRARY WORKS',
+    ]) {
+      expect(find.text(old), findsNothing, reason: old);
+    }
+    // Independent by default.
+    expect(m.keepHere.choice, SyncChoice.independent);
     expect(
       find.text(
-        'Songs you mark Keep on this phone come on their own. None yet.',
+        'What you add here and the songs you mark. The rest is grey and '
+        'streams. None marked yet.',
       ),
       findsOneWidget,
     );
+    expect(find.text('Quality'), findsNothing);
     await m.keepHere.mark(['u1', 'u2'], on: true);
-    final everything = find.text('Everything');
-    await tester.ensureVisible(everything);
-    await tester.tap(everything);
-    await tester.pumpAndSettle();
-    expect(m.keepHere.mode, KeepMode.all);
+
+    Future<void> choose(String label) async {
+      final f = find.text(label);
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    await choose('Mirror');
+    expect(m.keepHere.choice, SyncChoice.mirror);
     expect(host.prefs[KeepHere.modePref], 'all');
-    final mark = find.text('What I mark');
-    await tester.ensureVisible(mark);
-    await tester.tap(mark);
-    await tester.pumpAndSettle();
-    expect(m.keepHere.mode, KeepMode.picked);
+    expect(host.prefs[KeepHere.formatPref], 'original');
+    // A choice is only what's held: Stream songs stays Always.
+    expect(streamPrefs[StreamMode.pref], 'always');
+    expect(find.text('Quality'), findsNothing);
     expect(
-      find.text('2 songs marked: they come on their own.'),
+      find.text(
+        'Not while this phone mirrors the library: what went would come back.',
+      ),
       findsOneWidget,
     );
 
-    // Keep files here as (5.2 C7): defaults to Original, changes via picker.
-    expect(m.keepHere.format, FormatProfile.original);
-    final keepFormatTile = find.text('Keep files here as');
-    await tester.ensureVisible(keepFormatTile);
-    expect(keepFormatTile, findsOneWidget);
-    expect(find.text('Original · Keep the original file'), findsOneWidget);
-    await tester.tap(keepFormatTile);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('AAC 256'));
-    await tester.pumpAndSettle();
+    // Mirror at lower res: AAC 256 at first, and its quality picker.
+    await choose('Mirror at lower res');
+    expect(m.keepHere.choice, SyncChoice.mirrorLower);
     expect(m.keepHere.format, FormatProfile.aac256);
     expect(host.prefs[KeepHere.formatPref], 'aac_256k');
-    expect(find.text('AAC 256 · AAC 256 kbps'), findsOneWidget);
-
-    await tester.tap(find.text('Keep files here as'));
+    expect(
+      find.text('Every song in the library, kept here as AAC 256.'),
+      findsOneWidget,
+    );
+    final quality = find.text('Quality');
+    await tester.ensureVisible(quality);
+    await tester.tap(quality);
     await tester.pumpAndSettle();
+    expect(find.text('Original'), findsNothing); // that is Mirror
     await tester.tap(find.text('CD'));
     await tester.pumpAndSettle();
     expect(m.keepHere.format, FormatProfile.cd);
     expect(host.prefs[KeepHere.formatPref], 'flac_16');
+    expect(streamPrefs[StreamMode.pref], 'always');
+
+    // Independent keeps originals and remembers the lower quality.
+    await choose('Independent');
+    expect(m.keepHere.choice, SyncChoice.independent);
+    expect(m.keepHere.mode, KeepMode.picked);
+    expect(m.keepHere.format, FormatProfile.original);
+    expect(m.keepHere.lowerFormat, FormatProfile.cd);
+    expect(find.textContaining('2 songs marked.'), findsOneWidget);
+    expect(find.text('Quality'), findsNothing);
 
     // Free up space (5.0 D.5): how much, then the run, marks kept.
     final tile = find.text('Free up space');

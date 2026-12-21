@@ -8,6 +8,22 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Away from home + sync modes (R1–R10, H0–H3, 2026-12-21/22)
+
+Plans: `docs/PLAN_5.3_REMOTE.md` (R), `docs/PLAN_5.3_HYBRID.md` (H). The
+Dart reaches iOS on merge; the Rust (`maian_p2p`) needs a rebuild of the
+iOS framework too.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| R1–R4 | Relay chosen again after wake and network change; path and why in words (iroh network report, `unstable-net-report`), per-network history; fixed UDP port 48945 + port-forward hint on the Mac; fetch-ahead waits for the song playing over a slow link. | `maian_p2p/src/tunnel.rs`, `lib/sync/p2p_link.dart`, `remote_link.dart`, `lib/stream/streamer.dart`; Mac `src/p2p_host.dart` | all | rebuild `maian_p2p` for iOS |
+| R6–R8 | Away, the phone links to the server first; the linked computer fetches other computers' songs for it; smaller (converted) copies on slow paths (`as=`); source chosen by path as well as file. | `lib/sync/sync_manager.dart` (`streamDevices`), core `copies.dart`, Mac `server.dart` | all | shared Dart |
+| R9–R10 | Mac player says why it gave up (`companion.log`); stream logging (`StreamWatch`, core `stream_watch.dart`). R10's Local/Hybrid/Streamed presets were replaced by H2. | core `stream_watch.dart`, Mac `src/playback.dart`, `src/ui/mac_player.dart` | Mac, all | shared Dart |
+| H0 | Stream songs no longer resets itself (one `Prefs` per file; presets only set what is kept). The phone serving the Mac follows Stream songs alone; a relay alone never asks. | `lib/sync/settings_meta.dart`, `queue_store.dart`, `file_range_rpc.dart` | all | shared Dart |
+| H1 | Now playing: the duplicate computer controls (`ComputerCard`) are gone; one "Playing on Studio Mac" line opens Plays on. | `lib/player/ui/now_playing.dart` | all | shared Dart |
+| H2 | **Sync this device**: Mirror / Mirror at lower res / Independent on phone, Companion and server (role switch asks; `maian serve --sync`). The Mac can set the phone's choice. | `lib/sync/keep_here.dart`, `lib/settings/sync_hub.dart`, `settings_rpc.dart`; Mac `src/layout_here.dart`, `page_settings.dart`, `page_welcome.dart`, `cli/maian.dart` | all | shared Dart; iOS shows the same section |
+| H3 | One fill loop on the stream path, phone and Mac: missing songs, then quality upgrades of kept copies (never automatic downgrades); background pulls marked `bg`, refused by the phone on mobile data; converted on the holder when it can; replaced kept copies deleted under `mayDropReplaced`. Metadata is not embedded on transfer (originals stay byte-identical; the catalogue is the truth). | core `src/fill.dart` (new), `song_stream.dart`; `lib/stream/streamer.dart` (`fill`), `lib/sync/sync_manager.dart` (`fillKeep`), `lib/data/library_sync_jobs.dart`; Mac `playback.dart`, `peer_fetch.dart`, `layout_here.dart`, `locations.dart`, `server.dart` | all | iOS: no quality replacements (folder grants); its background copies from paired phones (PR #3) stay |
+
 ## Streaming phone songs on the Mac over the relay (2026-12-20)
 
 | ID | Change | Files | Platforms | iOS |

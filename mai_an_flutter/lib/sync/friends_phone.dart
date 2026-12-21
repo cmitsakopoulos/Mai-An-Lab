@@ -764,11 +764,7 @@ class _Port implements FriendEndpointPort {
       _ep.serve(handler);
 
   @override
-  Future<List<int>> request(
-    String key,
-    List<int> body, {
-    String? relay,
-  }) async {
+  Future<List<int>> request(String key, List<int> body, {String? relay}) async {
     try {
       return await _ep.request(
         key,

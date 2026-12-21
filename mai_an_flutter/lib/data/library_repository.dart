@@ -331,6 +331,21 @@ class LibraryRepository {
     int limit = 200,
   }) => _db.run((db) => wantedHereJob(db, mode, keep, limit));
 
+  /// What this phone should fill (5.3 H3): `uid`, `why`, `replaces`.
+  Future<List<Map<String, Object?>>> fillWanted(
+    String mode,
+    List<String> keep, {
+    required String target,
+    String? keptPrefix,
+    int limit = 200,
+  }) =>
+      _db.run((db) => fillWantedJob(db, mode, keep, target, keptPrefix, limit));
+
+  /// Of the files [ids] a better kept copy replaced, the paths here that
+  /// may go (5.3 H3).
+  Future<List<String>> replacedPaths(List<int> ids, String keptAs) =>
+      _db.run((db) => replacedPathsJob(db, ids, keptAs));
+
   /// The last-copy rule (5.0 D.4) for the phone's file at [path] with
   /// hash [sha]: what the other devices hold of it (as
   /// `CopiesElsewhere.toJson`), or null when it isn't listed.

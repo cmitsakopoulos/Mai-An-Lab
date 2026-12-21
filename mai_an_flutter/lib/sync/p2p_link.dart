@@ -358,6 +358,42 @@ String? p2pPathLabel(Map<String, Object?> status) {
   return rtt is num ? '$kind · ${rtt.round()} ms' : kind;
 }
 
+/// Why this end's network keeps links on a relay, from iroh's network
+/// check in a [P2pTunnel.status] (`net`, 5.3 R2), or null when nothing on
+/// this side stands in the way (or no check has run yet).
+String? p2pWhyRelayed(Map<String, Object?> status) {
+  final net = status['net'];
+  if (net is! Map) return null;
+  if (net['captive_portal'] == true) {
+    return 'This network wants a sign-in first (a captive portal)';
+  }
+  if (net['udp_v4'] != true && net['udp_v6'] != true) {
+    return 'This network blocks UDP, so only the relay gets through';
+  }
+  if (_sharesPublicIp(net['global_v4'], status['peer_addrs'])) {
+    return 'This network keeps devices apart (client isolation), so they '
+        'meet through the relay. A USB cable is much faster';
+  }
+  if (net['symmetric'] == true) {
+    return 'The router here gives every connection a new port (symmetric '
+        'NAT), so direct links rarely work';
+  }
+  return null;
+}
+
+/// Whether the peer is seen at our own public IPv4 address: both behind
+/// the same router, yet relayed.
+bool _sharesPublicIp(Object? mine, Object? peer) {
+  String? host(Object? a) {
+    if (a is! String) return null;
+    final i = a.lastIndexOf(':');
+    return i > 0 && !a.startsWith('[') ? a.substring(0, i) : null;
+  }
+
+  final me = host(mine);
+  return me != null && peer is List && peer.any((a) => host(a) == me);
+}
+
 /// A self-hosted iroh-relay's URL as both sides keep it (plan A6), or null
 /// when [text] isn't one: http(s), a host, no query. Trailing slashes go.
 String? p2pRelayUrl(String text) {
@@ -460,5 +496,132 @@ Future<Map<String, Object?>> p2pPair(
     throw P2pError("Couldn't reach the computer: ${e.message}");
   } finally {
     sock.destroy();
+  }
+}
+
+/// The peer's address when the link is direct from a public address (5.3
+/// R3): the other end came in from outside the home network, so the port
+/// forward (or automatic opening) works. Null otherwise.
+String? p2pOutsideAddr(Map<String, Object?> status) {
+  if (p2pRelayed(status) != false) return null;
+  final sel = (status['path'] as Map?)?['selected'];
+  final raw = sel is Map ? '${sel['addr'] ?? ''}' : '';
+  final m = RegExp(
+    r'(\d+\.\d+\.\d+\.\d+)|\[?([0-9a-fA-F:]+:[0-9a-fA-F:]+)\]?',
+  ).firstMatch(raw);
+  final host = m?.group(1) ?? m?.group(2);
+  final ip = host == null ? null : InternetAddress.tryParse(host);
+  if (ip == null || ip.isLoopback || ip.isLinkLocal) return null;
+  if (ip.type == InternetAddressType.IPv4) {
+    final b = ip.rawAddress;
+    final private =
+        b[0] == 10 ||
+        (b[0] == 172 && b[1] >= 16 && b[1] < 32) ||
+        (b[0] == 192 && b[1] == 168) ||
+        (b[0] == 100 && b[1] >= 64 && b[1] < 128);
+    if (private) return null;
+  } else if ((ip.rawAddress[0] & 0xfe) == 0xfc) {
+    return null;
+  }
+  return host;
+}
+
+/// Whether direct paths have worked, per network (5.3 R2): one entry per
+/// public IPv4 address this end was seen at, the newest first, at most
+/// [max]. Kept as JSON in a pref. Pure, so both ends can use it.
+class PathHistory {
+  const PathHistory(this.entries);
+
+  static const max = 10;
+
+  /// `{net, kind, direct, links, connects, last}` maps.
+  final List<Map<String, Object?>> entries;
+
+  static PathHistory parse(Object? v) {
+    if (v is! String || v.isEmpty) return const PathHistory([]);
+    try {
+      final l = jsonDecode(v);
+      if (l is! List) return const PathHistory([]);
+      return PathHistory([
+        for (final e in l)
+          if (e is Map && e['net'] is String) Map<String, Object?>.from(e),
+      ]);
+    } catch (_) {
+      return const PathHistory([]);
+    }
+  }
+
+  String encode() => jsonEncode(entries);
+
+  /// The network [status] is on: its public IPv4 address without the port.
+  static String? networkOf(Map<String, Object?> status) {
+    final net = status['net'];
+    final v4 = net is Map ? net['global_v4'] : null;
+    if (v4 is! String || v4.isEmpty) return null;
+    final i = v4.lastIndexOf(':');
+    return i > 0 ? v4.substring(0, i) : v4;
+  }
+
+  /// [status] noted: a new link on this network counts once, and a direct
+  /// path marks it. Null when nothing changed. [kind]: "Wi-Fi" or "mobile
+  /// data", when known.
+  PathHistory? note(
+    Map<String, Object?> status, {
+    String? kind,
+    required DateTime now,
+  }) {
+    final relayed = p2pRelayed(status);
+    final net = networkOf(status);
+    if (relayed == null || net == null) return null;
+    final connects = status['connects'] is num
+        ? (status['connects']! as num).toInt()
+        : 0;
+    final i = entries.indexWhere((e) => e['net'] == net);
+    final old = i < 0 ? null : entries[i];
+    final e = <String, Object?>{
+      'net': net,
+      'kind': kind ?? old?['kind'] ?? '',
+      'direct': old?['direct'] == true || !relayed,
+      'links':
+          ((old?['links'] as num?)?.toInt() ?? 0) +
+          (old?['connects'] == connects ? 0 : 1),
+      'connects': connects,
+      'last': now.millisecondsSinceEpoch,
+    };
+    if (old != null &&
+        old['direct'] == e['direct'] &&
+        old['links'] == e['links'] &&
+        old['kind'] == e['kind']) {
+      return null;
+    }
+    return PathHistory(
+      [
+        e,
+        for (final o in entries)
+          if (o['net'] != net) o,
+      ].take(max).toList(),
+    );
+  }
+
+  /// What the history says while [status] is relayed: never direct from
+  /// this network (after two links or more), or from any network yet.
+  /// Null when there is nothing worth saying.
+  String? line(Map<String, Object?> status) {
+    if (p2pRelayed(status) != true) return null;
+    final net = networkOf(status);
+    final here = entries.where((e) => e['net'] == net).firstOrNull;
+    final tried = [
+      for (final e in entries)
+        if (((e['links'] as num?) ?? 0) > 0) e,
+    ];
+    if (tried.length >= 2 && !tried.any((e) => e['direct'] == true)) {
+      return 'never direct from any of ${tried.length} networks yet: the '
+          'computer may need its remote port forwarded';
+    }
+    if (here == null) return null;
+    final links = (here['links'] as num?)?.toInt() ?? 0;
+    if (here['direct'] == true) return 'direct from this network before';
+    if (links >= 2) return 'never direct from this network ($links links)';
+    return null;
   }
 }

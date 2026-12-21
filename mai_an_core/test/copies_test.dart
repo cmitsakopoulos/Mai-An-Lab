@@ -172,8 +172,8 @@ void main() {
   });
 
   test('the quality menu: what plays ticked, the rest with reasons '
-      '(5.0 D2.7)', () {
-    final (_, copies) = household();
+      '(5.0 D2.7)', () async {
+    final (song, copies) = household();
     final p = pickCopy(
       copies,
       reachable: {b.uid},
@@ -199,6 +199,11 @@ void main() {
     expect(
       again[2].toJson(),
       containsPair('detail', '1 kB · Studio · streams'),
+    );
+    // 5.3 R8: the route, when it isn't plain.
+    expect(
+      copyChoices(p, routes: {b.uid: 'via Box · slow link'})[2].detail,
+      '1 kB · Studio · streams · via Box · slow link',
     );
     expect(sizeLabel(112 * 1000 * 1000), '112 MB');
     expect(sizeLabel(1400 * 1000 * 1000), '1.4 GB');
@@ -228,6 +233,155 @@ void main() {
       pin: studio,
     );
     expect((far.copy?.path, far.sources.single.device), ('/b/1.flac', b.uid));
+
+    // 5.3 R7: over a thin link, a lossless copy streams converted from
+    // the device holding it, unless chosen in the menu or asked as is.
+    final asked = <String>[];
+    final thin = StreamDevice(
+      uid: b.uid,
+      name: 'Studio',
+      connected: true,
+      slow: true,
+      fetch: (c, s, n) => throw UnimplementedError(),
+      fetchConverted: (c, s, n, as) async {
+        asked.add('${c.path} $as');
+        throw UnimplementedError();
+      },
+    );
+    final lite = planStream(
+      copies,
+      devices: [thin],
+      metered: false,
+      exists: (_) => false,
+    );
+    expect(lite.copy?.path, '/b/1.flac');
+    expect(
+      (lite.variant, lite.label, lite.ext, lite.sha),
+      ('aac256', 'AAC 256', 'aac', null),
+    );
+    expect(lite.key, '${streamKey(lite.copy!)}.aac256');
+    await expectLater(
+      lite.sources.single.fetch(0, 10),
+      throwsUnimplementedError,
+    );
+    expect(asked, ['/b/1.flac aac256']);
+    final asIs = planStream(
+      copies,
+      devices: [thin],
+      metered: false,
+      exists: (_) => false,
+      original: true,
+    );
+    expect((asIs.variant, asIs.key), (null, streamKey(asIs.copy!)));
+    final chosen = planStream(
+      copies,
+      devices: [thin],
+      metered: false,
+      exists: (_) => false,
+      pin: studio,
+    );
+    expect(chosen.variant, isNull);
+    // Not thin, or can't convert: as is.
+    expect(
+      planStream(
+        copies,
+        devices: [dev],
+        metered: false,
+        exists: (_) => false,
+      ).variant,
+      isNull,
+    );
+    // 5.3 R4: a slow path where no one converts picks as on mobile data.
+    final slowOnly = StreamDevice(
+      uid: b.uid,
+      name: 'Studio',
+      connected: true,
+      slow: true,
+      fetch: (c, s, n) => throw UnimplementedError(),
+    );
+    b.addSong('/b/1.mp3', tags('One'));
+    facts(b, '/b/1.mp3', codec: 'MP3', bitrate: 128, size: 5);
+    settle([a, b, c]);
+    final more = copiesOf(a.cat, song, here: a.uid);
+    expect(more.length, copies.length + 1);
+    final small = planStream(
+      more,
+      devices: [slowOnly],
+      metered: false,
+      exists: (_) => false,
+    );
+    expect((small.copy?.path, small.variant), ('/b/1.mp3', null));
+    final full = planStream(
+      more,
+      devices: [dev],
+      metered: false,
+      exists: (_) => false,
+    );
+    expect(full.copy?.path, '/b/1.flac');
+    // 5.3 R8: a device on a fast path beats a better copy behind a slow
+    // one, with its same-bytes twins as fallbacks.
+    final box = StreamDevice(
+      uid: c.uid,
+      name: 'Box',
+      connected: true,
+      fetch: (c, s, n) => throw UnimplementedError(),
+    );
+    final route = planStream(
+      more,
+      devices: [thin, box],
+      metered: false,
+      exists: (_) => false,
+    );
+    expect((route.copy?.path, route.variant), ('/c/1.flac', null));
+    // Chosen in the menu: as chosen, slow or not.
+    expect(
+      planStream(
+        more,
+        devices: [thin, box],
+        metered: false,
+        exists: (_) => false,
+        pin: studio,
+      ).copy?.path,
+      '/b/1.flac',
+    );
+    // 5.3 R10: "Stream from first" names the device, when it holds a copy.
+    final studioFast = StreamDevice(
+      uid: b.uid,
+      name: 'Studio',
+      connected: true,
+      fetch: (c, s, n) => throw UnimplementedError(),
+    );
+    for (final (uid, dir) in [(b.uid, '/b/'), (c.uid, '/c/')]) {
+      final p = planStream(
+        more,
+        devices: [studioFast, box],
+        metered: false,
+        exists: (_) => false,
+        prefer: uid,
+      );
+      expect(p.copy?.path, startsWith(dir));
+    }
+    // A slow path to it gives way to a fast one; unknown devices are ignored.
+    expect(
+      planStream(
+        more,
+        devices: [thin, box],
+        metered: false,
+        exists: (_) => false,
+        prefer: b.uid,
+      ).copy?.path,
+      '/c/1.flac',
+    );
+    expect(
+      planStream(
+        more,
+        devices: [dev],
+        metered: false,
+        exists: (_) => false,
+        prefer: 'nobody',
+      ).copy?.path,
+      '/b/1.flac',
+    );
   });
 
   test('a server is a source, never a target', () {

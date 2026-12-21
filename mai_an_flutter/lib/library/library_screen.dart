@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:mai_an_core/catalogue.dart' show KeepMode;
 import 'package:flutter/services.dart';
 
 import '../core/haptics.dart';
@@ -690,15 +689,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final on = !sync.keepHere.isKept(uid);
     return () async {
       await sync.keepHere.mark([uid], on: on);
-      final mode = sync.keepHere.mode;
-      _snack(
-        !on
-            ? 'No longer kept on this phone'
-            : t.onPhone || mode == KeepMode.picked || mode == KeepMode.all
-            ? 'Kept on this phone'
-            : 'Marked. Choose What I mark under Hub → Devices & Sync, How your '
-                  'library works, for it to come on its own',
-      );
+      _snack(on ? 'Kept on this phone' : 'No longer kept on this phone');
       if (on) unawaited(sync.fillKeep());
     };
   }

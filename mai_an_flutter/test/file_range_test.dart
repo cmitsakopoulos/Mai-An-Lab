@@ -2,10 +2,10 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show StreamWatch;
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/sync/file_range_rpc.dart';
-import 'package:mai_an_lab/sync/link_cost.dart';
 import 'package:mai_an_lab/sync/rpc.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -152,37 +152,92 @@ void main() {
       RpcException.unavailable,
     );
 
-    // A costly link asks before the first part, not after.
+    // 5.3: Stream songs decides on mobile data; the first part is refused
+    // (and logged), never asked about.
     connected = true;
-    var verdict = HeavyVerdict.ask;
-    final costly = FileRangeService(
+    String? no =
+        'The phone is on mobile data, and streams there only when '
+        'its Stream songs setting is Always.';
+    final said = <String, Map<String, Object?>>{};
+    final gated = FileRangeService(
       find: repo.ownFile,
       upload: () =>
           (bytes) async => 'c',
-      cost: () async =>
-          (const LinkCost(relayed: true, metered: false), verdict),
+      refuse: () async => no,
+      // The stream journal (5.3): the refusal, the parts, the end.
+      watch: StreamWatch((k, d) => said[k] = d),
+      route: () => 'remote, direct · 40 ms, mobile data',
     );
-    final q = await costly.range({'sha': sha, 'start': 0, 'length': 4});
-    expect(q['needsConfirm'], true);
-    expect(q['message'], contains('through a relay'));
-    expect(q.containsKey('handle'), isFalse);
-    final yes = await costly.range({
+    final r = await gated.range({'sha': sha, 'start': 0, 'length': 4});
+    expect(r['refused'], true);
+    expect(r['message'], contains('Stream songs'));
+    expect(r.containsKey('handle'), isFalse);
+    expect(r.containsKey('needsConfirm'), isFalse);
+    expect(said['stream.fail']?['why'], contains('Stream songs'));
+    expect(said['stream.fail']?['via'], 'remote, direct · 40 ms, mobile data');
+    expect(
+      (await gated.range({
+        'sha': sha,
+        'start': 0,
+        'length': 4,
+        'confirmed': true,
+      }))['refused'],
+      true,
+      reason: 'a yes on the computer does not override the setting',
+    );
+
+    // Always (or Wi-Fi): it serves, with no question.
+    no = null;
+    said.clear();
+    final yes = await gated.range({'sha': sha, 'start': 0, 'length': 4});
+    expect(yes['length'], 4);
+    expect(
+      (await gated.range({'sha': sha, 'start': 4, 'length': 2}))['length'],
+      2,
+    );
+    expect(said.containsKey('stream.ask'), isFalse);
+    expect(said['stream.start']?['song'], '1.flac');
+    expect(said['stream.first']?['bytes'], 4);
+    expect(said.containsKey('stream.done'), isFalse, reason: 'not whole yet');
+    await gated.range({'sha': sha, 'start': 6, 'length': 4});
+    expect(said['stream.done']?['bytes'], 10);
+
+    // 5.3 H3: the computer's fill (`bg`) waits for Wi-Fi even when Stream
+    // songs is Always; a stream to play is served.
+    String? fillNo = 'The phone is on mobile data: songs are copied later.';
+    final fills = FileRangeService(
+      find: repo.ownFile,
+      upload: () =>
+          (bytes) async => 'c',
+      refuse: () async => null,
+      refuseFill: () async => fillNo,
+      watch: StreamWatch((k, d) => said[k] = d),
+    );
+    said.clear();
+    final bg = await fills.range({
       'sha': sha,
       'start': 0,
       'length': 4,
-      'confirmed': true,
+      'bg': true,
     });
-    expect(yes['length'], 4);
+    expect(bg['refused'], true);
+    expect(bg['message'], contains('copied later'));
     expect(
-      (await costly.range({'sha': sha, 'start': 4, 'length': 2}))['length'],
-      2,
-      reason: 'later parts of a song agreed to',
+      (await fills.range({'sha': sha, 'start': 0, 'length': 4}))['length'],
+      4,
     );
-    verdict = HeavyVerdict.go;
+    fillNo = null;
+    said.clear();
     expect(
-      (await costly.range({'sha': sha, 'start': 0, 'length': 1}))['length'],
-      1,
+      (await fills.range({
+        'sha': sha,
+        'start': 0,
+        'length': 4,
+        'bg': true,
+      }))['length'],
+      4,
     );
+    expect(said['stream.start']?['for'], 'fill');
     lib.dispose();
   });
 }

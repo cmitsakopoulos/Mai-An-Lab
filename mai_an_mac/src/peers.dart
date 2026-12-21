@@ -458,6 +458,7 @@ class Peers {
     String? path,
     required int start,
     required int end,
+    String? as,
   }) async {
     final c = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
@@ -468,7 +469,12 @@ class Peers {
               host: p.host,
               port: p.port,
               path: '/api/v1/file',
-              queryParameters: {'sha': ?sha, 'loc': ?loc, 'path': ?path},
+              queryParameters: {
+                'sha': ?sha,
+                'loc': ?loc,
+                'path': ?path,
+                'as': ?as,
+              },
             ),
           )
           .timeout(const Duration(seconds: 8));
@@ -478,7 +484,10 @@ class Peers {
         ..set('x-device-kind', 'computer')
         ..set('authorization', 'Bearer ${p.key}')
         ..set(HttpHeaders.rangeHeader, 'bytes=$start-$end');
-      final resp = await req.close().timeout(const Duration(seconds: 30));
+      // A converted copy's first part waits for the conversion (5.3 R7).
+      final resp = await req.close().timeout(
+        Duration(seconds: as != null && start == 0 ? 120 : 30),
+      );
       final out = BytesBuilder(copy: false);
       await for (final chunk in resp.timeout(const Duration(minutes: 1))) {
         out.add(chunk);
@@ -491,6 +500,9 @@ class Peers {
       }
       if (resp.statusCode == 416) {
         throw PeerError('That part is past the end of the file');
+      }
+      if (resp.statusCode == 409) {
+        throw PeerError("${p.name} can't convert songs", status: 409);
       }
       if (resp.statusCode != 206 && resp.statusCode != 200) {
         throw PeerError('${p.name} answered HTTP ${resp.statusCode}');
@@ -768,8 +780,11 @@ class _DigestSink implements Sink<Digest> {
 }
 
 class PeerError implements Exception {
-  const PeerError(this.message, {this.linkLost = false});
+  const PeerError(this.message, {this.linkLost = false, this.status});
   final String message;
+
+  /// The HTTP status behind a "no", when it says more (409: can't convert).
+  final int? status;
 
   /// The link went (no answer, cut short), not a "no" (5.1 N2).
   final bool linkLost;

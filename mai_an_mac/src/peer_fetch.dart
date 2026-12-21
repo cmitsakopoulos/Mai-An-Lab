@@ -6,10 +6,17 @@ import 'package:mai_an_core/catalogue.dart';
 import 'peers.dart';
 import 'ffmpeg.dart';
 
-/// Songs this computer is getting from the other computers (5.0 D.2), one
-/// at a time: each from a computer that holds a file of it and was
-/// reached last round, into the folder [destFor] says; [landed] then has
-/// the scan join it to its song.
+/// Songs this computer is getting from the other devices (5.0 D.2), one
+/// at a time, into the folder [destFor] says; [landed] then has the scan
+/// join it to its song.
+///
+/// Since 5.3 (H3) each comes on the stream path: streamed whole into the
+/// stream cache ([streamIn]) from the best device that holds it, another
+/// computer or the phone, then kept from there ([fromCache]), converted
+/// when this computer keeps a lower res. One way for every song, logged as
+/// a stream. A song kept here below the quality wanted comes again
+/// ([add]'s `replaces`): the old kept file goes once the new one is in
+/// ([drop]).
 class PeerFetch {
   PeerFetch({
     required this.cat,
@@ -24,6 +31,9 @@ class PeerFetch {
     this.format,
     this.encoder,
     this.onNote,
+    this.streamIn,
+    this.phoneHas,
+    this.drop,
     this.backoff = const [
       Duration(seconds: 2),
       Duration(seconds: 5),
@@ -57,6 +67,40 @@ class PeerFetch {
   final Future<String?> Function(String uid, String dir)? fromCache;
 
   bool isCached(String uid) => cached?.call(uid) ?? false;
+
+  /// 5.3 H3: streams song [uid] whole into the stream cache from a device
+  /// holding it; true when it is whole. Throws [StreamFailed] with why
+  /// not ([StreamRefused]: the phone said not now).
+  final Future<bool> Function(String uid, {bool again})? streamIn;
+
+  /// Whether the phone linked now holds a file of song [uid].
+  final bool Function(String uid)? phoneHas;
+
+  /// Lets go of this computer's kept files [fileIds] (a better copy of
+  /// their song is in now).
+  final void Function(String uid, List<int> fileIds)? drop;
+
+  /// Songs coming again at a better quality: the kept files they replace.
+  final _replaces = <String, List<int>>{};
+
+  /// When the phone last said not now (on mobile data): songs only it
+  /// holds wait a minute before they are asked again.
+  DateTime? _refusedAt;
+  String? waiting;
+
+  bool _phoneWaits() =>
+      _refusedAt != null &&
+      DateTime.now().difference(_refusedAt!) < const Duration(minutes: 1);
+
+  /// Why songs only the phone holds wait, while they do.
+  String? get waitingNow => _phoneWaits() ? waiting : null;
+
+  /// Whether song [uid] can come now: a computer holds it, the phone does,
+  /// or it is whole in the cache.
+  bool canGet(String uid) =>
+      holders(uid).isNotEmpty ||
+      isCached(uid) ||
+      (!_phoneWaits() && (phoneHas?.call(uid) ?? false));
 
   final _queue = <String>[];
   String? _current;
@@ -102,14 +146,21 @@ class PeerFetch {
     [songUid],
   ).isNotEmpty;
 
-  /// Queues [songUids]; returns how many were added (those another
-  /// computer holds, not here yet, not queued already).
-  int add(Iterable<String> songUids) {
+  /// Queues [songUids]; returns how many were added (those another device
+  /// holds, not here yet, not queued already). [replaces]: songs here
+  /// only as kept files below the quality wanted, by uid, and those files:
+  /// they come again, and the old files go once the new ones are in.
+  int add(
+    Iterable<String> songUids, {
+    Map<String, List<int>> replaces = const {},
+  }) {
     var n = 0;
     for (final u in songUids) {
       if (u == _current || _queue.contains(u)) continue;
-      if (_got.contains(u) || hasHere(u)) continue;
-      if (holders(u).isEmpty && !isCached(u)) continue;
+      final again = replaces[u];
+      if (_got.contains(u) || (again == null && hasHere(u))) continue;
+      if (!canGet(u)) continue;
+      if (again != null) _replaces[u] = again;
       _queue.add(u);
       n++;
     }
@@ -122,6 +173,7 @@ class PeerFetch {
 
   void cancel() {
     _queue.clear();
+    _replaces.clear();
     onChange?.call();
   }
 
@@ -130,6 +182,7 @@ class PeerFetch {
     'current': _current == null ? null : _title(_current!),
     'done': done,
     'failed': failed,
+    'waiting': ?waitingNow,
   };
 
   String _title(String uid) {
@@ -162,42 +215,54 @@ class PeerFetch {
   Future<void> _one(String uid) async {
     final id = cat.songIdByUid(uid);
     final song = id == null ? null : cat.song(id);
-    if (song == null || hasHere(uid)) return;
-    // Streamed already, whole: moved out of the cache, nothing fetched.
-    try {
-      final kept = await fromCache?.call(uid, destFor(song));
-      if (kept != null) {
-        _got.add(uid);
-        landed(kept, uid);
-        done++;
-        log?.call('Kept ${_title(uid)} from what was streamed');
-        return;
-      }
-    } catch (e) {
-      log?.call('Keeping ${_title(uid)} from what was streamed: $e');
-    }
+    final again = _replaces.remove(uid);
+    if (song == null || (again == null && hasHere(uid))) return;
     Object? last;
     for (var round = 0; ; round++) {
-      // Each round on the holders as known now (an address may have moved).
-      for (final p in holders(uid)) {
-        try {
-          final f = await peers.fetchSong(
-            p,
-            uid,
-            destFor(song),
-            format: format?.call() ?? FormatProfile.original,
-            ffmpeg: encoder,
-            onNote: onNote,
-          );
-          _got.add(uid);
-          landed(f.path, uid);
-          done++;
-          log?.call('Got ${_title(uid)} from ${p.name}');
-          return;
-        } catch (e) {
-          last = e;
+      try {
+        // Streamed whole already, else streamed whole now from a device
+        // that holds it; then kept from the cache (5.3 H3).
+        final from = isCached(uid) && again == null
+            ? 'what was streamed'
+            : null;
+        if (from == null) {
+          // Only the phone holds it and it said not now: it waits.
+          if (_phoneWaits() && holders(uid).isEmpty) return;
+          final whole =
+              await streamIn?.call(uid, again: again != null) ?? false;
+          if (!whole) throw const StreamFailed('It did not come whole');
         }
+        final kept = await fromCache?.call(uid, destFor(song));
+        if (kept == null) {
+          throw const StreamFailed("Couldn't keep it from the stream cache");
+        }
+        _got.add(uid);
+        landed(kept, uid);
+        if (again != null && again.isNotEmpty) drop?.call(uid, again);
+        done++;
+        log?.call(
+          from != null
+              ? 'Kept ${_title(uid)} from $from'
+              : again != null
+              ? 'Got ${_title(uid)} again, at a better quality'
+              : 'Got ${_title(uid)}',
+        );
+        return;
+      } catch (e) {
+        last = e;
       }
+      if (StreamRefused.by(last)) {
+        // The phone is on mobile data: not a failure, nothing to report.
+        _refusedAt = DateTime.now();
+        waiting = last is StreamFailed && last.cause is StreamRefused
+            ? '${last.cause}'
+            : '$last';
+        onChange?.call();
+        return;
+      }
+      // No device that holds it is reachable now: the next round (each
+      // minute) asks again. Not a failure.
+      if (StreamNotNow.by(last)) return;
       if (!_linkLost(last) || round >= backoff.length) break;
       log?.call(
         'The link dropped getting ${_title(uid)}; '
@@ -207,17 +272,14 @@ class PeerFetch {
     }
     failed.insert(0, {
       'title': _title(uid),
-      'error': last is PeerError
-          ? last.message
-          : last == null
-          ? 'No computer holds it now'
-          : '$last',
+      'error': last is PeerError ? last.message : '$last',
     });
     if (failed.length > 20) failed.removeRange(20, failed.length);
     onFailed?.call('${failed.first['title']}', '${failed.first['error']}');
   }
 
   static bool _linkLost(Object? e) =>
+      (e is StreamFailed && e.cause != null && _linkLost(e.cause)) ||
       (e is PeerError && e.linkLost) ||
       e is SocketException ||
       e is TimeoutException ||

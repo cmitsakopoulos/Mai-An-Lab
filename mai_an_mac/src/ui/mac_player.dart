@@ -386,7 +386,7 @@ async function openStream(it, quiet) {
   }
   if (r.url) { it.url = r.url; return true; }
   // A refused request was said by post() already.
-  if (!quiet && (r._ok || !r.error)) notify('It couldn\'t be streamed', {kind: 'problem'});
+  if (!quiet && (r._ok || !r.error)) notify(r.error ? 'It couldn\'t be streamed: ' + r.error.charAt(0).toLowerCase() + r.error.slice(1) : 'It couldn\'t be streamed', {kind: 'problem'});
   return false;
 }
 

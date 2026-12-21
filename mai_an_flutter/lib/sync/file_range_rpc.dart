@@ -1,8 +1,7 @@
 import 'dart:io';
 
-import 'package:mai_an_core/catalogue.dart' show maxRangeBytes;
+import 'package:mai_an_core/catalogue.dart' show StreamWatch, maxRangeBytes;
 
-import 'link_cost.dart';
 import 'rpc.dart';
 
 /// One of the phone's own files, found by how another device names it.
@@ -24,17 +23,28 @@ typedef BlobUpload = Future<String> Function(List<int> bytes);
 ///   on the computer (`/api/v1/rpc/blob`) and the answer is `{handle,
 ///   start, length, total, sha?}`; at most [maxRangeBytes] at a time, as
 ///   they are on disk. Only files of the phone's own library are read.
-/// - On a costly link (relay, mobile data) the first part (`start: 0`)
-///   without `confirmed: true` answers `{needsConfirm, title, message,
-///   confirm, cancel}` as `play.send` did (5.0 D2.6): the computer asks
-///   and calls again; the later parts of a song agreed to aren't asked.
+/// - On mobile data the phone's Stream songs setting decides, as it does
+///   for the songs this phone streams (5.3): unless it says Always, the
+///   first part (`start: 0`) answers `{refused: true, message}` and the
+///   computer stops there. A relay alone never refuses or asks.
 class FileRangeService {
   FileRangeService({
     required this.find,
     required this.upload,
-    this.cost,
+    this.refuse,
+    this.refuseFill,
     this.onKeep,
+    this.watch,
+    this.route,
   });
+
+  /// Reports each song the computer streams from this phone, for the
+  /// link journal (5.3): when it starts, the question asked, how fast the
+  /// parts go out, and why one couldn't.
+  final StreamWatch? watch;
+
+  /// How this phone reaches the computer now, in the log's words.
+  final String Function()? route;
 
   /// A part sent for the computer's queue (`keep: {i, n}`: song i of the n
   /// it copies whole, so they play on while this phone is locked): [path]
@@ -53,9 +63,16 @@ class FileRangeService {
   /// The way to the computer now, or null when it isn't connected.
   final BlobUpload? Function() upload;
 
-  /// The link's cost now and what the setting says about it; null: never
-  /// asks.
-  final Future<(LinkCost?, HeavyVerdict)> Function()? cost;
+  /// Why the computer may not stream from this phone now (on mobile data
+  /// with Stream songs not set to Always), or null: go. Null: never
+  /// refuses.
+  final Future<String?> Function()? refuse;
+
+  /// Why the computer may not copy songs from this phone for its fill now
+  /// (`bg: true`, 5.3 H3: on mobile data, whatever Stream songs says: a
+  /// copy for later waits for Wi-Fi or the cable), or null: go. Null:
+  /// [refuse] decides.
+  final Future<String?> Function()? refuseFill;
 
   void registerRpc(RpcRegistry rpc) {
     rpc.register(
@@ -82,8 +99,16 @@ class FileRangeService {
         'sha or loc and path, start, length',
       );
     }
+    final key = 'serve:${sha ?? '$loc/$path'}';
+    Map<String, Object?> about([String? at]) => {
+      'song': (at ?? path ?? sha ?? '?').split(RegExp(r'[/\\]')).last,
+      'from': 'this phone',
+      'to': 'the computer',
+      'via': route?.call(),
+    };
     final up = upload();
     if (up == null) {
+      watch?.fail(key, 'not connected to the computer', about());
       throw const RpcException(
         RpcException.unavailable,
         'The phone isn\'t connected to the computer',
@@ -92,6 +117,7 @@ class FileRangeService {
     final f = await find(sha: sha, loc: loc, path: path);
     final at = f?['path'];
     if (at is! String || !File(at).existsSync()) {
+      watch?.fail(key, 'this phone has no such file now', about());
       throw const RpcException(
         RpcException.notFound,
         'The phone has no such file now',
@@ -106,19 +132,23 @@ class FileRangeService {
           'That part is past the end of the file',
         );
       }
-      final ask = cost;
-      if (start == 0 && p['confirmed'] != true && ask != null) {
-        final (c, verdict) = await ask();
-        if (c != null && verdict != HeavyVerdict.go) {
-          return {
-            'needsConfirm': true,
-            'title': 'Stream from the phone?',
-            'message': c.notice(total),
-            'confirm': 'Stream',
-            'cancel': 'Not now',
-          };
+      final fill = p['bg'] == true;
+      final no = fill ? refuseFill ?? refuse : refuse;
+      if (start == 0 && no != null) {
+        final why = await no();
+        if (why != null) {
+          watch?.fail(key, why, about(at));
+          return {'refused': true, 'message': why};
         }
       }
+      if (start == 0) {
+        watch?.start(key, {
+          ...about(at),
+          'quality': at.split('.').last.toUpperCase(),
+          if (p['keep'] != null) 'for': 'queue' else if (fill) 'for': 'fill',
+        });
+      }
+      final sw = Stopwatch()..start();
       await raf.setPosition(start);
       final n = [
         length,
@@ -126,7 +156,15 @@ class FileRangeService {
         total - start,
       ].reduce((a, b) => a < b ? a : b);
       final bytes = await raf.read(n);
-      final handle = await up(bytes);
+      final String handle;
+      try {
+        handle = await up(bytes);
+      } catch (e) {
+        watch?.fail(key, 'sending a part failed: $e', about(at));
+        rethrow;
+      }
+      watch?.part(key, bytes.length, sw.elapsedMilliseconds);
+      if (start + bytes.length >= total) watch?.end(key);
       if (p['keep'] case final Map<Object?, Object?> keep) {
         onKeep?.call(
           keep.cast<String, Object?>(),

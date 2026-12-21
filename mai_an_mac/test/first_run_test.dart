@@ -8,7 +8,8 @@ import '../src/server.dart';
 import '../src/ui_script.dart';
 
 /// The Companion's first run (PLAN_ONBOARDING C1–C3): due until finished
-/// or skipped, remembered by the Companion, never on a server.
+/// or skipped, remembered by the Companion; a server asks only how it
+/// syncs.
 void main() {
   late Directory tmp;
   setUp(() => tmp = Directory.systemTemp.createTempSync('first_run_'));
@@ -40,8 +41,20 @@ void main() {
     expect(make().firstRunDue, isTrue);
   });
 
-  test('a server has none', () {
+  test('a server asks only how it syncs, until answered (5.3 H2)', () {
     final s = make()..role = DeviceRole.server;
+    expect(s.firstRunDue, isTrue);
+    s.settings.set('layout', 'all');
+    expect(s.firstRunDue, isFalse);
+    expect(
+      uiModules['/js/pages/welcome.js'],
+      contains("if (s.role === 'server') return ['sync'];"),
+    );
+  });
+
+  test('a server whose choice was skipped is not asked again', () {
+    final s = make()..role = DeviceRole.server;
+    s.finishFirstRun();
     expect(s.firstRunDue, isFalse);
   });
 
@@ -55,6 +68,9 @@ void main() {
     expect(js, contains('remember(null);'));
     // The pairing step moves on by itself once a phone pairs.
     expect(js, contains("at === 'phone' && phonePaired(s)"));
+    // It asks how this computer syncs (5.3 H2).
+    expect(js, contains("'music', 'sync', 'phone'"));
+    expect(js, contains("post('/api/layout', {choice: k})"));
     expect(js, contains('https://cmitsakopoulos.github.io/projects/mai-an/'));
     expect(js, contains('https://github.com/cmitsakopoulos/Mai-An-Lab'));
   });

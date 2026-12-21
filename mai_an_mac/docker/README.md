@@ -19,6 +19,12 @@ docker compose -f docker/compose.yaml logs -f       # the pairing PIN is here
 - **The page** listens on the host's `127.0.0.1:8946`. From another
   computer: `ssh -L 8946:127.0.0.1:8946 you@the-host`, then open
   `http://localhost:8946`.
+- **How it syncs:** the server asks once whether it holds every song
+  (Mirror), every song converted smaller (Mirror at lower res) or only
+  what is added to it and marked (Independent). In a container nobody sees
+  the terminal, so the page asks, or answer it up front by adding
+  `"--sync", "mirror"` (or `"lower"`, with `"--sync-quality", "aac_256k"`,
+  or `"independent"`) to `CMD`. Settings can change it later.
 - **USB:** uncomment `devices` to pass the USB bus in. Wi-Fi and the remote
   link need nothing extra.
 - **Updates:** the page's Update doesn't replace a container. Unpack the

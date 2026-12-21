@@ -205,10 +205,15 @@ class AudioPlayerHandler extends BaseAudioHandler
   late final AudioPlayer _player;
   AndroidEqualizerParameters? _equalizerParams;
 
+  /// The playlist's shuffle order, kept so [swapSource] can put the new
+  /// source where the old one was.
+  QueueShuffleOrder _order = QueueShuffleOrder();
+
   // ignore: deprecated_member_use
-  ConcatenatingAudioSource _playlist = ConcatenatingAudioSource(
+  late ConcatenatingAudioSource _playlist = ConcatenatingAudioSource(
     children: [],
     useLazyPreparation: true,
+    shuffleOrder: _order,
   );
 
   final _changes = StreamController<void>.broadcast(sync: true);
@@ -373,8 +378,9 @@ class AudioPlayerHandler extends BaseAudioHandler
       artist: e.artist,
       album: e.album,
       duration: ms > 0 ? Duration(milliseconds: ms) : null,
-      // Read back by the play ledger.
-      extras: {'source': e.source},
+      // Read back by the play ledger; the song to stream instead of the
+      // file, by the source builder.
+      extras: {'source': e.source, kPlayFrom: ?e.playFrom},
     );
   }
 
@@ -970,7 +976,9 @@ class AudioPlayerHandler extends BaseAudioHandler
   void Function(String uid)? streamAhead;
 
   AudioSource _buildAudioSource(String src, MediaItem item) {
-    if (streamedSong(src) case final uid?) {
+    // A streamed row, or a row of this phone's file playing another
+    // device's copy this time ([kPlayFrom]).
+    if ((streamedSong(src) ?? item.extras?[kPlayFrom]) case final String uid) {
       final make = streamSource;
       if (make != null) return make(uid, item);
     }
@@ -994,10 +1002,12 @@ class AudioPlayerHandler extends BaseAudioHandler
     final sources = [
       for (final item in items) _buildAudioSource(item.id, item),
     ];
+    _order = QueueShuffleOrder();
     // ignore: deprecated_member_use
     _playlist = ConcatenatingAudioSource(
       children: sources,
       useLazyPreparation: true,
+      shuffleOrder: _order,
     );
     queue.add(items);
     final clampedStart = items.isEmpty
@@ -1063,6 +1073,38 @@ class AudioPlayerHandler extends BaseAudioHandler
     _changed();
   }
 
+  /// Swaps row [index]'s source in place (5.0 D2.7: the same song from
+  /// another copy). The new source goes in just before the old one, with
+  /// the same id, so nothing that follows the playing item sees a change;
+  /// the player moves onto it at the same position, and the old one goes.
+  /// The shuffle order keeps the row where it was.
+  @override
+  Future<void> swapSource(int index, QueueEntry row) async {
+    final n = _playlist.children.length;
+    if (index < 0 || index >= n) {
+      throw RangeError('swapSource($index) outside playlist of $n');
+    }
+    final item = mediaItemFor(row);
+    final playingIt = _player.currentIndex == index;
+    final at = _player.position;
+    _ledgerHold = true;
+    try {
+      _order.beside = index;
+      await _playlist.insert(index, _buildAudioSource(item.id, item));
+      if (playingIt) await _player.seek(at, index: index);
+      await _playlist.removeAt(index + 1);
+    } finally {
+      _order.beside = null;
+      _ledgerHold = false;
+    }
+    final updated = List<MediaItem>.from(queue.value);
+    if (index < updated.length) {
+      updated[index] = item;
+      queue.add(updated);
+    }
+    _changed();
+  }
+
   Future<void> moveQueueItem(int fromIndex, int toIndex) async {
     final n = _playlist.children.length;
     if (fromIndex < 0 || fromIndex >= n) return;
@@ -1078,5 +1120,31 @@ class AudioPlayerHandler extends BaseAudioHandler
       queue.add(updated);
     }
     _changed();
+  }
+}
+
+/// just_audio's shuffle order, except that an insert asked to go [beside] a
+/// row goes just before it in the order instead of at random: a source
+/// swapped in takes the old one's place, so the songs to come stay as they
+/// were.
+@visibleForTesting
+class QueueShuffleOrder extends DefaultShuffleOrder {
+  /// The row (an index before the insert) the next insert goes before;
+  /// null: at random.
+  int? beside;
+
+  @override
+  void insert(int index, int count) {
+    final at = beside;
+    if (at == null) return super.insert(index, count);
+    beside = null;
+    for (var i = 0; i < indices.length; i++) {
+      if (indices[i] >= index) indices[i] += count;
+    }
+    final shifted = at >= index ? at + count : at;
+    final pos = indices.indexOf(shifted);
+    indices.insertAll(pos < 0 ? indices.length : pos, [
+      for (var k = 0; k < count; k++) index + k,
+    ]);
   }
 }

@@ -6,7 +6,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mai_an_core/catalogue.dart' show FormatProfile;
+import 'package:mai_an_core/catalogue.dart' show FormatProfile, KeepMode;
 import 'package:mai_an_lab/convert/convert.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/downloads/companion_download.dart' show JobCancelled;
@@ -426,6 +426,8 @@ void main() {
 
       final sizesByFormat = <FormatProfile, int>{};
 
+      // Mirror at lower res (5.3 H2): the only choice that converts.
+      await keepHere.setMode(KeepMode.all);
       for (final format in [FormatProfile.high, FormatProfile.aac256, FormatProfile.aac192]) {
         await keepHere.setFormat(format);
         final srcDir = Directory('${tempDir.path}/slsk_${format.wire}')

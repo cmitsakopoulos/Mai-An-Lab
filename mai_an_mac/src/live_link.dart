@@ -88,7 +88,8 @@ class LiveLink {
       // The same phone: what it offers carries over until its hello says.
       peer
         ..version = old.version
-        ..can = old.can;
+        ..can = old.can
+        ..sleeps = old.sleeps;
       old._retire = Timer(handoff, () {
         _failPendingFor(device, only: old);
         unawaited(old._ws.close(4000, 'Replaced by a newer connection'));
@@ -122,6 +123,7 @@ class LiveLink {
     switch (f['t']) {
       case 'hello':
         peer.version = (f['v'] as num?)?.toInt() ?? 0;
+        peer.sleeps = f['sleeps'] == true;
         final caps = _parseCan(f['can']);
         if (caps != null) {
           peer.can = caps;
@@ -390,6 +392,10 @@ class LivePeer {
 
   /// Versioned RPC methods advertised by this phone (link protocol 2).
   Map<String, int> can = const {};
+
+  /// The phone stops answering soon after its screen locks (an iPhone, by
+  /// its hello): songs played from it are copied ahead, whole.
+  bool sleeps = false;
 
   /// The close frame, once the socket has closed.
   int? get closeCode => _ws.closeCode;

@@ -109,22 +109,65 @@ class PlayerController extends ChangeNotifier {
   /// The playing row is now another song (a quality choice ends).
   void Function(String path)? onTrackChange;
 
-  /// Plays the row now playing from [path] instead (the phone's own file,
-  /// or `song:<id>` to stream it), from the same place and in the same
-  /// state (5.0 D2.7: a copy chosen in the quality menu). False when
+  /// Plays the row now playing from another copy of its song (5.0 D2.7:
+  /// the quality menu), this play only, from the same place and in the same
+  /// state. The row stays the same row: its path, art, place in the queue
+  /// (shuffled or not) and what the computer shows. Only where the sound
+  /// comes from changes: [streamUid] streams the song (the streamer's pin
+  /// says which copy), null plays the row's own file again. A streamed row
+  /// always streams; its source is made again, for the new pin. False when
   /// nothing is playing.
-  bool replaceCurrent(String path) {
+  bool playCurrentFrom(String? streamUid) {
     final cur = queue.current;
-    if (cur == null || path.isEmpty) return false;
+    if (cur == null) return false;
     final i = queue.currentIndex;
-    final rows = List.of(queue.entries);
-    rows[i] = QueueEntry({...cur.data, 'path': path});
-    // The same song: not a change of song.
-    _changedPath = path;
-    _swapQueue(rows, i);
-    _syncForCurrent(keepPosition: true);
+    final streamed = streamedSong(cur.path) != null;
+    final from = streamed ? null : streamUid;
+    if (!streamed && from == null && cur.playFrom == null) return true;
+    final row = from == cur.playFrom
+        ? cur
+        : QueueEntry({
+            ...({...cur.data}..remove(kPlayFrom)),
+            kPlayFrom: ?from,
+          });
+    queue.replace(i, row);
+    if (from != null) _playingFrom = true;
+    if (!_needsPush) _op(() => backend.swapSource(i, row));
+    _show(row);
+    _queueMutated();
+    notifyListeners();
     return true;
   }
+
+  /// A row may be streaming another copy ([kPlayFrom]).
+  bool _playingFrom = false;
+
+  /// The copy picked was for that play: once another row plays, the row
+  /// plays its own file again. After the edit under way has queued its own
+  /// op, so the index below is the player's too.
+  void _endPlayFrom() {
+    if (!_playingFrom || _endingPlayFrom) return;
+    _endingPlayFrom = true;
+    scheduleMicrotask(() {
+      _endingPlayFrom = false;
+      final at = queue.currentIndex;
+      var still = false;
+      for (var i = 0; i < queue.length; i++) {
+        final r = queue.entries[i];
+        if (r.playFrom == null) continue;
+        if (i == at) {
+          still = true;
+          continue;
+        }
+        final plain = QueueEntry({...r.data}..remove(kPlayFrom));
+        queue.replace(i, plain);
+        if (!_needsPush) _op(() => backend.swapSource(i, plain));
+      }
+      _playingFrom = still;
+    });
+  }
+
+  bool _endingPlayFrom = false;
 
   Repeat _repeat = Repeat.none;
   Repeat get repeat => _repeat;
@@ -933,6 +976,7 @@ class PlayerController extends ChangeNotifier {
   /// `_sync_metadata_for_current`: a new current row shows from 0:00 with
   /// its own duration until the decoder reports.
   void _syncForCurrent({bool keepPosition = false}) {
+    _endPlayFrom();
     final cur = queue.current;
     _show(cur);
     _trackChanged(cur?.path);

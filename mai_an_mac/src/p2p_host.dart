@@ -71,7 +71,8 @@ class P2pHost {
     await _serial(_applyGate);
   }
 
-  List<String> _denyList() => (deny?.call() ?? const <String>{}).toList()..sort();
+  List<String> _denyList() =>
+      (deny?.call() ?? const <String>{}).toList()..sort();
 
   P2pLib? _lib;
   HttpServer? _http;
@@ -94,6 +95,9 @@ class P2pHost {
   /// While the paired phone isn't connected, the relay it would come
   /// through is checked this often (only while someone looks: [toJson]).
   static const relayCheckEvery = Duration(minutes: 1);
+
+  /// A failed relay check is tried once more after this, before it counts.
+  static const relayRetryAfter = Duration(seconds: 3);
 
   /// n0's relays: how long after the start a missing home relay counts as
   /// none reachable.
@@ -119,6 +123,35 @@ class P2pHost {
   String? get phone => settings.get('p2p_phone') as String?;
 
   /// The self-hosted relay in use, or null for n0's public relays.
+  /// The UDP port the remote link listens on (5.3 R3): fixed, so a router
+  /// can forward it. 0: any free port.
+  static const defaultPort = 48945;
+  int get udpPort {
+    final v = settings.get('p2p_port');
+    return v is int && (v == 0 || (v >= 1024 && v <= 65535)) ? v : defaultPort;
+  }
+
+  /// Moves the remote link to UDP [p] (0: any free port). The phone
+  /// reconnects by itself: it dials this computer by key, not by port.
+  Future<void> setUdpPort(int p) async {
+    if (p != 0 && (p < 1024 || p > 65535)) {
+      throw const FormatException('A port is 1024 to 65535, or 0 for any');
+    }
+    if (p == udpPort) return;
+    await _serial(() async {
+      settings.set('p2p_port', p);
+      log?.call(
+        p == 0
+            ? 'Remote access: on any free UDP port'
+            : 'Remote access: on UDP port $p',
+      );
+      _endPairing();
+      await _tunnel?.stop();
+      _tunnel = null;
+      await _applyGate();
+    });
+  }
+
   String? get relay {
     final v = settings.get('p2p_relay');
     return v is String && v.isNotEmpty ? v : null;
@@ -388,6 +421,15 @@ class P2pHost {
       rethrow;
     } on TimeoutException {
       throw StateError('No relay answers at $url (timed out)');
+    } on SocketException catch (e) {
+      // After a wake the Mac often has no name lookups for a while: that's
+      // this computer offline, not the relay down (5.3 R1).
+      if (e.message.contains('host lookup')) {
+        throw StateError(
+          "This computer can't look up $url right now. Is it online?",
+        );
+      }
+      throw StateError('No relay answers at $url ($e)');
     } catch (e) {
       throw StateError('No relay answers at $url ($e)');
     } finally {
@@ -430,6 +472,7 @@ class P2pHost {
           'secret': settings.get('p2p_secret'),
           'serve': '127.0.0.1:$port',
           'relay': ?relay,
+          'port': udpPort,
           ...gate,
         });
         _tunnelSince = DateTime.now();
@@ -492,8 +535,13 @@ class P2pHost {
     }
     _checking = true;
     final probe = debugProbe ?? probeRelay;
+    // One failure is tried again a few seconds later before it counts: a
+    // Mac just awake, or a moment's loss, isn't a relay down (5.3 R1).
+    Future<void> twice(String url) => probe(url).catchError(
+      (Object _) => Future<void>.delayed(relayRetryAfter, () => probe(url)),
+    );
     unawaited(
-      probe(url)
+      twice(url)
           .then<Map<String, Object?>>(
             (_) => {'ok': true, 'url': url},
             onError: (Object e) => {
@@ -515,8 +563,19 @@ class P2pHost {
     return _relayCheck;
   }
 
+  /// The phone came in directly from outside (5.3 R3): noted at most
+  /// every ten minutes, as epoch ms in `p2p_outside_seen`.
+  void _noteOutside(Map<String, Object?> s) {
+    if (p2pOutsideAddr(s) == null) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final was = settings.get('p2p_outside_seen');
+    if (was is int && now - was < 10 * 60 * 1000) return;
+    settings.set('p2p_outside_seen', now);
+  }
+
   Map<String, Object?> toJson() {
     final s = status();
+    _noteOutside(s);
     return {
       'available': available,
       'id': id,
@@ -529,6 +588,12 @@ class P2pHost {
       'path': p2pPathLabel(s),
       'error': _error ?? s['last_error'],
       'relay_check': checkRelay(s),
+      'udp_port': udpPort,
+      'udp_ports': s['udp_ports'],
+      'port_error': s['port_error'],
+      'net': s['net'],
+      'why_relayed': p2pWhyRelayed(s),
+      'outside_seen': settings.get('p2p_outside_seen'),
       'bytes_up': s['bytes_up'],
       'bytes_down': s['bytes_down'],
     };

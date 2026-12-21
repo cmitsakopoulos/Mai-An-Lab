@@ -1,13 +1,13 @@
 import 'catalogue.dart';
 import 'copies.dart';
 
-/// Where your music lives (5.0 D.3): what one device keeps of the shared
-/// library. Each device has its own, kept on the device (not synced).
+/// What one device keeps of the shared library (5.0 D.3). Each device has
+/// its own, kept on the device (not synced).
 ///
-/// The household choices in Settings come down to these: *Everywhere* is
-/// [KeepMode.all] on every device; *On the server, and what I pick here* is
-/// [KeepMode.all] on the server and [KeepMode.picked] elsewhere; *Each
-/// device its own* is [KeepMode.own] everywhere (4.5's way, the default).
+/// Since 5.3 (H2) each device's *Sync this device* comes down to these:
+/// both Mirrors are [KeepMode.all] (Mirror at lower res adds the device's
+/// keep format), Independent is [KeepMode.picked]. [KeepMode.own] is from
+/// before 5.3, and reads as [KeepMode.picked].
 enum KeepMode {
   /// Only what is put on this device; nothing comes on its own.
   own,

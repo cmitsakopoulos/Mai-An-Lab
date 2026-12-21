@@ -194,6 +194,29 @@ class RemoteLink extends ChangeNotifier {
     return p2pPathLabel(status()) ?? 'connecting';
   }
 
+  /// Why this phone's network keeps the link on a relay (5.3 R2), while it
+  /// is relayed; null when direct or nothing here stands in the way.
+  String? get whyRelayed {
+    if (_tunnel == null) return null;
+    final s = status();
+    return p2pRelayed(s) == true ? p2pWhyRelayed(s) : null;
+  }
+
+  /// Whether direct paths worked, per network (5.3 R2).
+  static const historyPref = 'p2p_paths_seen';
+  PathHistory get history => PathHistory.parse(_pref(historyPref));
+
+  /// Notes the path in use in [history]; [kind] names the network
+  /// ("Wi-Fi", "mobile data") when known.
+  Future<void> notePath({String? kind}) async {
+    if (_tunnel == null) return;
+    final next = history.note(status(), kind: kind, now: _now());
+    if (next != null) await _savePref(historyPref, next.encode());
+  }
+
+  /// What the history says while relayed, or null.
+  String? get historyLine => _tunnel == null ? null : history.line(status());
+
   /// This phone's iroh secret key: sealed by [vault] when there is one (a
   /// plain one from before is sealed and wiped on first use). A sealed key
   /// that no longer opens makes a new identity: the Mac learns it again at

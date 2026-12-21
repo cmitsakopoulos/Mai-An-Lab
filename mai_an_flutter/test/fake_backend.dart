@@ -133,6 +133,15 @@ class FakeBackend implements PlaybackBackend {
   }
 
   @override
+  Future<void> swapSource(int index, QueueEntry row) async {
+    await _lag();
+    ops.add('swap_source');
+    if (index < 0 || index >= rows.length) throw RangeError('swap');
+    rows[index] = row;
+    emit();
+  }
+
+  @override
   Future<void> move(int from, int to) async {
     await _lag();
     ops.add('move');

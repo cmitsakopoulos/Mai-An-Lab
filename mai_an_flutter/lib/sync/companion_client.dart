@@ -966,13 +966,16 @@ class CompanionClient {
   /// `GET /api/v1/file`), named by hash [sha] or by location id [loc] and
   /// [path]: `[start, start + length)`, cut at the end of the file, with
   /// the file's size. Throws [CompanionHttpError] (404: it has no such
-  /// file).
+  /// file). [as]: `aac256` for a copy the computer converts first (5.3
+  /// R7); 409 when it can't.
   Future<({Uint8List bytes, int total})> fileRange({
     String? sha,
     String? loc,
     String? path,
     required int start,
     required int length,
+    String? as,
+    String? holder,
     Duration timeout = const Duration(seconds: 20),
   }) async {
     const at = '/api/v1/file';
@@ -984,8 +987,15 @@ class CompanionClient {
         'loc': ?loc,
         'path': ?path,
       },
+      'as': ?as,
+      // Held by another computer: this one fetches it (5.3 R6).
+      'for': ?holder,
     };
-    final http = HttpClient()..connectionTimeout = _transferConnect;
+    // One client for all parts, so a stream's parts share a connection
+    // (5.3 R4); dropped on any failure so the next part starts clean.
+    final http = _parts ??= HttpClient()
+      ..connectionTimeout = _transferConnect
+      ..idleTimeout = const Duration(seconds: 15);
     try {
       Future<({Uint8List bytes, int total})> run() async {
         final req = await http.getUrl(
@@ -1019,10 +1029,14 @@ class CompanionClient {
       }
 
       return await run().timeout(timeout);
-    } finally {
+    } catch (_) {
+      if (identical(_parts, http)) _parts = null;
       http.close(force: true);
+      rethrow;
     }
   }
+
+  HttpClient? _parts;
 
   /// One call to the computer's Soulseek (5.2 F9, D23): `state`, `search`,
   /// `poll`, `stop` or `download`. Used only while the computer is already

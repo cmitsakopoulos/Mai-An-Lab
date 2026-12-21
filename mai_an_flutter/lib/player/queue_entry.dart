@@ -11,6 +11,12 @@ const kAutoplay = '_autoplay';
 /// [kAutoplay] instead). The port's own key: the Flet app ignores it.
 const kSource = '_source';
 
+/// The song a row of this phone's file streams instead, this play only
+/// (5.0 D2.7: another copy picked in the quality menu). The row keeps its
+/// path, so its art, its place in the queue and what other devices show
+/// stay; the streamer's pin says which copy plays. Never saved.
+const kPlayFrom = '_play_from';
+
 /// One row of the play queue, as the Flet app stores it in queue_state.json:
 ///
 ///     {"path", "track_title", "artist_name", "album_title", "duration"?,
@@ -66,6 +72,9 @@ class QueueEntry {
 
   /// `autoplay`, a [kSource] tag, or `you`.
   String get source => autoplay ? 'autoplay' : (_str(data[kSource]) ?? 'you');
+
+  /// The song this row streams instead of its file ([kPlayFrom]), or null.
+  String? get playFrom => _str(data[kPlayFrom]);
 
   /// The id the native player knows this row by (MediaItem.id).
   String get src => pathToUri(path);

@@ -341,11 +341,14 @@ class CopyChoice {
 /// The quality menu for a song: the copies [pick] can play, best first in
 /// its order, then those it can't, each with its reason. [playing] is the
 /// copy playing now (ticked; the pick's own choice when null); [here]
-/// names the device asking ("This phone").
+/// names the device asking ("This phone"). [routes]: how a device's
+/// copies arrive when it isn't plain ("via Studio · slow link", 5.3 R8),
+/// by device uid.
 List<CopyChoice> copyChoices(
   CopyPick pick, {
   SongCopy? playing,
   String here = 'Here',
+  Map<String, String> routes = const {},
 }) {
   final now = playing ?? pick.copy;
   bool chosen(SongCopy c) =>
@@ -356,6 +359,7 @@ List<CopyChoice> copyChoices(
     if (c.size case final n? when n > 0) sizeLabel(n),
     if (c.here) here else (c.deviceName.isEmpty ? 'Elsewhere' : c.deviceName),
     if (!c.here) 'streams',
+    if (!c.here) ?routes[c.device],
   ].join(' · ');
   final out = <CopyChoice>[];
   var ticked = false;

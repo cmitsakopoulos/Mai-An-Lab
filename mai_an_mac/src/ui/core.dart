@@ -567,7 +567,8 @@ export function transportOf(c, s) {
     const r = s && s.remote;
     if (r && r.path === 'direct') return {kind: 'direct', icon: 'globe', label: 'Direct internet'};
     const host = r && r.home_relay ? String(r.home_relay).replace(/^https?:\/\/|\/$/g, '').split('.')[0] : '';
-    return {kind: 'relay', icon: 'server', label: 'Relay server' + (host ? ' · ' + host : '')};
+    const place = {use1: 'US East', usw1: 'US West', euc1: 'Frankfurt', aps1: 'Singapore'}[host.replace(/-\d+$/, '')] || host;
+    return {kind: 'relay', icon: 'server', label: 'Relay server' + (place ? ' · ' + place : '')};
   }
   return {kind: 'wifi', icon: 'wifi', label: 'Wi-Fi · ' + c.ip};
 }

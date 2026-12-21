@@ -75,6 +75,11 @@ abstract interface class PlaybackBackend {
   });
   Future<void> splice(List<SpliceEdit> edits);
   Future<void> move(int from, int to);
+
+  /// Plays row [index] from [row]'s source instead (the same song from
+  /// another copy), in place: the playlist, its shuffle order and, when it
+  /// is the row playing, the position and play/pause state stay.
+  Future<void> swapSource(int index, QueueEntry row);
   Future<void> skipTo(int index, {bool autoplay = true});
   Future<void> setShuffle(bool enabled);
   Future<void> setRepeat(Repeat mode);

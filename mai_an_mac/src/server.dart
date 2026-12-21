@@ -18,7 +18,14 @@ import 'package:mai_an_core/catalogue.dart'
         LyricsLookupError,
         SongCopy,
         StreamActivity,
+        StreamWatch,
         streamKey,
+        worthConverting,
+        variantFormat,
+        aboveFormat,
+        mayDropReplaced,
+        KeptArea,
+        maxRangeBytes,
         StreamDevice,
         ownFile,
         EngineStore,
@@ -57,6 +64,7 @@ import 'friends_host.dart';
 import 'covers.dart';
 import 'features.dart';
 import 'ffmpeg.dart';
+import 'lite_copies.dart';
 import 'copy_format.dart';
 import 'addressed_download_runner.dart';
 import 'host_download_completion.dart';
@@ -701,10 +709,7 @@ class CompanionServer {
     cat: home.catalogue,
     device: () => home.sync.deviceUid,
     fetches: fetches,
-    phonePaths: (uids) => live.up ? where.phonePathsOf(uids) : const {},
-    askPhone: (paths) async => (await rpcCall('library.send_to_mac', {
-      'paths': paths,
-    }, const Duration(seconds: 20))).ok,
+    kept: _keptArea,
     onChange: _changed,
     onFormatChange: (_) => unawaited(sayRecord(force: true)),
   );
@@ -782,7 +787,34 @@ class CompanionServer {
     format: () => layout.format,
     encoder: ffmpeg,
     onNote: _copyNote,
+    // 5.3 H3: one fill on the stream path, from the phone too.
+    streamIn: (uid, {again = false}) =>
+        playback.fillSong(uid, again: again, target: layout.format),
+    phoneHas: (uid) => live.up && where.phonePathsOf([uid]).isNotEmpty,
+    drop: (uid, fileIds) {
+      final n = locations.dropReplaced(
+        fileIds,
+        (old) => mayDropReplaced(old, layout.format),
+      );
+      if (n > 0) _changed();
+    },
   );
+
+  /// 5.3 H3: where this Mac keeps the songs it got, for quality upgrades:
+  /// the receive folder, only when it is a folder of its own (set as the
+  /// receive folder below a library folder, or the default one). When the
+  /// first library folder takes received songs, its files are the user's,
+  /// and none is replaced.
+  KeptArea? _keptArea() {
+    final dir = receiveDir;
+    final own = settings.receiveDir != null || dir == home.defaultReceiveDir;
+    if (!own) return null;
+    final at = locations.placeOf('$dir/.probe');
+    if (at == null) return null;
+    final prefix = at.rel.substring(0, at.rel.length - '.probe'.length);
+    if (prefix.isEmpty && dir != home.defaultReceiveDir) return null;
+    return KeptArea(at.id, prefix);
+  }
 
   void _copyNote(String message) {
     _note(message);
@@ -918,6 +950,12 @@ class CompanionServer {
     phoneRemote: () => live.peers.any(
       (p) => p.ip == 'remote' && p.can.containsKey('file.range'),
     ),
+    phoneSleeps: () => live.peers.any((p) => p.sleeps),
+    phoneThin: () =>
+        live.peers.any((p) => p.ip == 'remote') &&
+        p2pRelayed(remote.status()) == true,
+    prefer: () => streamPreferred,
+    original: () => streamSlow == 'original',
     phoneName: () => _activeDevice(),
     wakePhone: (why) async => await phoneBack(why) != null,
     takeBlob: (h) {
@@ -947,12 +985,75 @@ class CompanionServer {
               total: r.total,
             );
           },
+          // 5.3 H3: a fill at lower res asks it converted, of a computer
+          // that can (one that said it can't isn't asked again).
+          fetchConverted: _noConvert.contains(p.uid)
+              ? null
+              : (c, start, length, as) async {
+                  final ({List<int> bytes, int total, String? sha}) r;
+                  try {
+                    r = await peers.fetchRange(
+                      p,
+                      sha: c.sha,
+                      loc: c.locationUid,
+                      path: c.path,
+                      start: start,
+                      end: start + length - 1,
+                      as: as,
+                    );
+                  } on PeerError catch (e) {
+                    if (e.status == 409) _noConvert.add(p.uid);
+                    rethrow;
+                  }
+                  return (
+                    bytes: r.bytes is Uint8List
+                        ? r.bytes as Uint8List
+                        : Uint8List.fromList(r.bytes),
+                    total: r.total,
+                  );
+                },
         ),
     ],
     myName: () => deviceName,
     activity: streamActivity,
     onStreamChange: _streamChanged,
+    log: _note,
+    watch: streamWatch,
+    phoneRoute: phoneRouteWords,
   )..streamLimit = streamCacheLimit;
+
+  /// The other computers that said they can't convert songs (no ffmpeg),
+  /// this session.
+  final _noConvert = <String>{};
+
+  /// Every stream to or from this computer, in the link journal and the
+  /// log file (5.3: remote streams failed with no trace). The page's own
+  /// log keeps only what [MacPlayback] says.
+  late final StreamWatch streamWatch = StreamWatch((kind, data) {
+    linkWatch.journal.add(kind, data);
+    log?.call(StreamWatch.line(kind, data));
+  });
+
+  /// How the phone is reached now, in the stream log's words (5.3).
+  String phoneRouteWords() {
+    final ps = live.peers;
+    if (ps.isEmpty) return 'not linked';
+    final p = ps.firstWhere(
+      (p) => p.can.containsKey('file.range'),
+      orElse: () => ps.first,
+    );
+    return _routeWords(p.ip);
+  }
+
+  /// "remote, relayed · 180 ms" for the tunnel, "cable" for loopback, else
+  /// "home Wi-Fi".
+  String _routeWords(String? ip) {
+    if (ip == 'remote') {
+      return 'remote, ${p2pPathLabel(remote.status()) ?? 'no path'}';
+    }
+    if (ip == '127.0.0.1' || ip == '::1') return 'cable';
+    return 'home Wi-Fi';
+  }
 
   /// Tracks the phone is downloading from us right now, by transfer id:
   /// `{sent, total, at}`; `done` once the whole file went out.
@@ -970,6 +1071,11 @@ class CompanionServer {
   final MaiAnHome home;
   final Settings settings;
   final Ffmpeg? ffmpeg;
+
+  /// AAC 256 copies made for thin links (5.3 R7).
+  late final LiteCopies _lite = LiteCopies(
+    Directory('${home.root.path}/cache/lite'),
+  );
   final String deviceName;
   final bool trustLoopback;
 
@@ -998,7 +1104,7 @@ class CompanionServer {
   static const serverNoDownload =
       "Servers don't download: choose the phone or a Companion.";
 
-  /// Companion or the server (5.0 D2.1): Settings → How your library works.
+  /// Companion or the server (5.0 D2.1): Settings → Sync this computer.
   /// A headless install starts as the server. Nothing plays on a server.
   DeviceRole get role {
     if (serverOnly) return DeviceRole.server;
@@ -1012,6 +1118,29 @@ class CompanionServer {
 
   /// 5.2 D18, the one gate: Soulseek logins and downloads
   /// run only on a Companion whose platform has a VPN check.
+  /// Stream from first (5.3 R10): `server` (default), `best` or a
+  /// device's uid.
+  String get streamFirst {
+    final v = settings.get('stream_first');
+    return v is String && v.isNotEmpty ? v : 'server';
+  }
+
+  /// On slow connections (5.3 R10): `small` (default) or `original`.
+  String get streamSlow =>
+      settings.get('stream_slow') == 'original' ? 'original' : 'small';
+
+  /// The device [streamFirst] names; for `server`, the household's server
+  /// (not this computer); null for the best copy.
+  String? get streamPreferred => switch (streamFirst) {
+    'best' => null,
+    'server' => [
+      for (final p in peers.all)
+        if (deviceRecord(home.catalogue, p.uid)?.role == DeviceRole.server)
+          p.uid,
+    ].firstOrNull,
+    final u => u,
+  };
+
   bool get providersAllowed => role == DeviceRole.companion && vpnCheck;
 
   /// Throws [StateError] with [serverLocked] when this computer can't leave
@@ -1852,13 +1981,15 @@ class CompanionServer {
   }
 
   /// The Companion's first run (PLAN_ONBOARDING C1): shown until this
-  /// mark is saved, so installs from before 5.3.0 see it once too. Never
-  /// on a server: nobody sits at it.
+  /// mark is saved, so installs from before 5.3.0 see it once too. A
+  /// server has only its one question, how it syncs (5.3 H2), and only
+  /// until that is answered: nobody sits at it.
   static const firstRunMark = '5.3';
   static const _firstRunKey = 'first_run_done';
 
   bool get firstRunDue =>
-      role != DeviceRole.server && settings.get(_firstRunKey) != firstRunMark;
+      settings.get(_firstRunKey) != firstRunMark &&
+      (role != DeviceRole.server || !LibraryLayout.chosenIn(settings));
 
   /// Finished or skipped: the control page opens on Home from now on.
   void finishFirstRun() {
@@ -2373,43 +2504,114 @@ class CompanionServer {
         : null;
     final path = c?.root == null ? null : safePathAt(c!.root!, c.path);
     final f = path == null ? null : File(path);
+    final to = _keyOf(req)?['kind'] == 'computer'
+        ? '${_keyOf(req)!['name'] ?? 'Computer'}'
+        : _deviceOf(req);
+    final wKey =
+        'serve:${q['sha'] ?? '${q['loc']}/${q['path']}'}:${q['as'] ?? ''}:$to';
+    final first = _rangeStart(req) == 0 && req.method != 'HEAD';
     if (f == null || !f.existsSync()) {
+      final via = q['for'];
+      if (via != null && via.isNotEmpty && via != home.sync.deviceUid) {
+        return _fileRangeFor(req, via, q, wKey: wKey, to: to, first: first);
+      }
+      streamWatch.fail(wKey, 'no such file on this computer', {
+        'song': (q['path'] ?? q['sha'] ?? '?').split('/').last,
+        'from': deviceName,
+        'to': to,
+        'via': _routeWords(_from(req)),
+      });
       return _json(req, {'error': 'No such file here'}, 404);
     }
-    final size = f.lengthSync();
+    final conv = variantFormat(q['as']);
+    final songRow = home.catalogueOpen ? home.catalogue.song(c!.songId) : null;
+    final rawTitle = (songRow?['title'] as String?)?.trim();
+    final title = (rawTitle != null && rawTitle.isNotEmpty)
+        ? rawTitle
+        : _baseName(path!);
+    final about = {
+      'song': title,
+      'from': deviceName,
+      'to': to,
+      'via': _routeWords(_from(req)),
+      'quality': conv == null
+          ? c!.label
+          : '${conv.transferLabel} from ${c!.label}',
+      if (q['bg'] == '1') 'for': 'fill',
+    };
+    if (first) streamWatch.start(wKey, about);
+    // A smaller copy for a thin link (5.3 R7), or at the device's lower
+    // res for a fill (H3): converted once, served in parts like the file
+    // itself. No hash: it isn't the catalogue's file.
+    var served = f;
+    var label = c.label;
+    if (conv != null) {
+      final ff = ffmpeg;
+      if (ff == null) {
+        return _json(req, {
+          'error': "This computer can't convert songs (ffmpeg isn't here)",
+          'convert': false,
+        }, 409);
+      }
+      final worth = q['as'] == 'aac256'
+          ? worthConverting(c)
+          : aboveFormat({
+              'codec': c.codec,
+              'bitrate': c.bitrate,
+              'sample_rate': c.sampleRate,
+              'bit_depth': c.bitDepth,
+            }, conv);
+      if (worth) {
+        try {
+          final sw = Stopwatch()..start();
+          served = await _lite.get(streamKey(c), path!, ff, format: conv);
+          label = conv.transferLabel;
+          if (sw.elapsedMilliseconds > 1000) {
+            log?.call(
+              'Converted "$title" to $label for streaming in '
+              '${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1)} s',
+            );
+          }
+        } catch (e) {
+          _note('Couldn\'t convert "${_baseName(path!)}" for streaming: $e');
+          streamWatch.fail(wKey, 'converting failed: $e');
+          return _json(req, {
+            'error': "This computer couldn't convert the song",
+            'convert': false,
+          }, 409);
+        }
+      }
+      req.response.headers.set('x-converted', q['as']!);
+    }
+    final size = served.lengthSync();
     req.response.headers.set(
       'x-file-name',
       Uri.encodeComponent(_baseName(path!)),
     );
-    if (c!.sha != null && c.size == size) {
+    if (identical(served, f) && c.sha != null && c.size == size) {
       req.response.headers.set('x-sha256', c.sha!);
     }
     if (req.method == 'HEAD') {
-      await MacPlayback.serve(req, f);
+      await MacPlayback.serve(req, served);
       return;
     }
     final key = _keyOf(req);
-    final to = key?['kind'] == 'computer'
-        ? '${key!['name'] ?? 'Computer'}'
-        : _deviceOf(req);
-    final songRow = home.catalogueOpen ? home.catalogue.song(c.songId) : null;
-    final rawTitle = (songRow?['title'] as String?)?.trim();
-    final title = (rawTitle != null && rawTitle.isNotEmpty)
-        ? rawTitle
-        : _baseName(path);
     final artist = songRow?['artist'] as String?;
     final id = StreamActivity.idFor(streamKey(c), _pairedId(key) ?? to);
+    final sw = Stopwatch()..start();
+    var sent = 0;
     await MacPlayback.serve(
       req,
-      f,
+      served,
       onChunk: (bytes, durMs) {
+        sent += bytes;
         streamActivity.record(
           id: id,
           song: title,
           artist: artist,
           from: deviceName,
           to: to,
-          format: c.label,
+          format: label,
           bytes: bytes,
           total: size,
           durationMs: durMs,
@@ -2417,6 +2619,99 @@ class CompanionServer {
         _streamChanged();
       },
     );
+    if (sent > 0) streamWatch.part(wKey, sent, sw.elapsedMilliseconds);
+    final r = _rangeEnd(req);
+    if (r != null && r + 1 >= size) streamWatch.end(wKey);
+  }
+
+  /// Where a request's `Range: bytes=a-b` starts (0 without one).
+  static int? _rangeStart(HttpRequest req) {
+    final h = req.headers.value(HttpHeaders.rangeHeader);
+    if (h == null) return 0;
+    return int.tryParse(RegExp(r'bytes=(\d+)-').firstMatch(h)?[1] ?? '');
+  }
+
+  /// Where a request's `Range: bytes=a-b` ends, when it says.
+  static int? _rangeEnd(HttpRequest req) {
+    final h = req.headers.value(HttpHeaders.rangeHeader);
+    if (h == null) return null;
+    return int.tryParse(RegExp(r'bytes=\d+-(\d+)').firstMatch(h)?[1] ?? '');
+  }
+
+  /// A part of a file another household computer holds, fetched from it
+  /// for a phone that reaches only this one (5.3 R6): away from home, one
+  /// remote link reaches every computer's songs. [uid] is the holder.
+  Future<void> _fileRangeFor(
+    HttpRequest req,
+    String uid,
+    Map<String, String> q, {
+    required String wKey,
+    required String to,
+    required bool first,
+  }) async {
+    if (_keyOf(req)?['kind'] != 'phone') {
+      return _json(req, {'error': 'No such file here'}, 404);
+    }
+    Peer? p;
+    for (final x in peers.all) {
+      if (x.uid == uid) p = x;
+    }
+    if (p == null) {
+      return _json(req, {'error': "This computer doesn't know that one"}, 404);
+    }
+    // Ranges as the phone asks them: start-end, both given.
+    final m = RegExp(
+      r'^bytes=(\d+)-(\d+)$',
+    ).firstMatch(req.headers.value(HttpHeaders.rangeHeader)?.trim() ?? '');
+    final start = m == null ? 0 : int.parse(m[1]!);
+    var end = m == null ? maxRangeBytes - 1 : int.parse(m[2]!);
+    if (end < start) return _json(req, {'error': 'Bad range'}, 416);
+    if (end - start + 1 > maxRangeBytes) end = start + maxRangeBytes - 1;
+    final as = variantFormat(q['as']) == null ? null : q['as'];
+    if (first) {
+      streamWatch.start(wKey, {
+        'song': (q['path'] ?? q['sha'] ?? '?').split('/').last,
+        'from': '${p.name} via $deviceName',
+        'to': to,
+        'via': _routeWords(_from(req)),
+        'quality': ?as,
+      });
+    }
+    final sw = Stopwatch()..start();
+    try {
+      final r = await peers.fetchRange(
+        p,
+        sha: q['sha'],
+        loc: q['loc'],
+        path: q['path'],
+        start: start,
+        end: end,
+        as: as,
+      );
+      final res = req.response
+        ..statusCode = HttpStatus.partialContent
+        ..headers.contentType = ContentType.binary
+        ..headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes $start-${start + r.bytes.length - 1}/${r.total}',
+        )
+        ..headers.set('x-via', Uri.encodeComponent(p.name));
+      if (as != null) res.headers.set('x-converted', as);
+      if (as == null && r.sha != null) res.headers.set('x-sha256', r.sha!);
+      res.contentLength = r.bytes.length;
+      if (req.method != 'HEAD') res.add(r.bytes);
+      await res.close();
+      streamWatch.part(wKey, r.bytes.length, sw.elapsedMilliseconds);
+      if (start + r.bytes.length >= r.total) streamWatch.end(wKey);
+    } on PeerError catch (e) {
+      streamWatch.fail(wKey, '${p.name}: ${e.message}');
+      if (e.status == 409) {
+        return _json(req, {'error': e.message, 'convert': false}, 409);
+      }
+      return _json(req, {
+        'error': e.linkLost ? "${p.name} isn't reachable from here" : '$e',
+      }, e.linkLost ? 502 : 404);
+    }
   }
 
   /// The household as this computer sees it, for a paired phone's Network
@@ -4363,7 +4658,15 @@ class CompanionServer {
     if (events is! List) return _json(req, {'error': 'Invalid JSON'}, 400);
     final who = _deviceOf(req);
     _seen(who, _from(req), req: req);
+    final was = linkWatch.journal.lastSeq;
     final cursor = linkWatch.journal.addFrom(who, events);
+    // The phone's own stream events, in this computer's log file too, so
+    // one file tells both sides (5.3).
+    for (final e in linkWatch.journal.since(was)) {
+      if (e.dev == who && e.kind.startsWith('stream.')) {
+        log?.call('[$who] ${StreamWatch.line(e.kind, e.data)}');
+      }
+    }
     await _json(req, {'status': 'ok', 'cursor': cursor});
   }
 
@@ -5222,6 +5525,19 @@ class CompanionServer {
       'stream_cache': {
         'used': await playback.streamUsage(),
         'limit': playback.streamLimit,
+      },
+      // 5.3 R10: Stream from first and On slow connections.
+      'stream_prefs': {
+        'first': streamFirst,
+        'slow': streamSlow,
+        'devices': [
+          for (final p in peers.all)
+            if (deviceRecord(home.catalogue, p.uid)?.role != DeviceRole.server)
+              {'uid': p.uid, 'name': p.name},
+        ],
+        'has_server': peers.all.any(
+          (p) => deviceRecord(home.catalogue, p.uid)?.role == DeviceRole.server,
+        ),
       },
       'sent': sent.take(30).toList(),
       'sent_total': sent.length,

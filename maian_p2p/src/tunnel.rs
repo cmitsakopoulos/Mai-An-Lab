@@ -101,6 +101,10 @@ struct Shared {
     bytes_up: AtomicU64,
     bytes_down: AtomicU64,
     connects: AtomicU64,
+    /// The peer's IP addresses as iroh knows them (5.3 R2): when one shares
+    /// our public address but the path stays relayed, the network keeps
+    /// devices apart (client isolation).
+    peer_addrs: Mutex<Vec<String>>,
     /// Path events (plan 5.1 N1), read through `maian_p2p_events`.
     log: Arc<Log>,
 }
@@ -117,6 +121,8 @@ pub struct Tunnel {
     relay: Option<RelayUrl>,
     /// Where the dial side actually listens (the port may have been 0).
     pub local: Option<SocketAddr>,
+    /// Why the fixed UDP port asked for couldn't be used (5.3 R3).
+    pub port_error: Option<String>,
     shared: Arc<Shared>,
     tasks: Vec<JoinHandle<()>>,
 }
@@ -127,21 +133,48 @@ impl Tunnel {
     /// on that relay alone and publishes nothing to n0's DNS. The dial side
     /// then can't look the Mac up by key, so it dials the Mac at that relay
     /// (both sides are given the same URL: the pairing code carries it).
+    ///
+    /// `port`: a fixed UDP port for the endpoint (5.3 R3), so a router can
+    /// forward it; None or 0 lets the system choose. When it is taken the
+    /// endpoint starts on a free one and [Tunnel::port_error] says why.
     pub async fn start(
         secret: SecretKey,
         role: Role,
         relay: Option<RelayUrl>,
+        port: Option<u16>,
     ) -> Result<Tunnel, String> {
-        let mut b = match &relay {
-            None => Endpoint::builder(presets::N0),
-            Some(u) => Endpoint::builder(presets::Minimal)
-                .relay_mode(RelayMode::Custom(RelayMap::from(u.clone()))),
-        }
-        .secret_key(secret);
-        if matches!(role, Role::Serve { .. }) {
-            b = b.alpns(vec![ALPN.to_vec()]);
-        }
-        let endpoint = b.bind().await.map_err(|e| format!("bind: {e}"))?;
+        let builder = || {
+            let mut b = match &relay {
+                None => Endpoint::builder(presets::N0),
+                Some(u) => Endpoint::builder(presets::Minimal)
+                    .relay_mode(RelayMode::Custom(RelayMap::from(u.clone()))),
+            }
+            .secret_key(secret.clone());
+            if matches!(role, Role::Serve { .. }) {
+                b = b.alpns(vec![ALPN.to_vec()]);
+            }
+            b
+        };
+        let mut port_error = None;
+        let endpoint = match port.filter(|p| *p != 0) {
+            None => builder().bind().await.map_err(|e| format!("bind: {e}"))?,
+            Some(p) => {
+                let fixed = builder()
+                    .bind_addr(SocketAddr::from(([0, 0, 0, 0], p)))
+                    .map_err(|e| format!("bind: {e}"));
+                let bound = match fixed {
+                    Ok(b) => b.bind().await.map_err(|e| format!("{e}")),
+                    Err(e) => Err(e),
+                };
+                match bound {
+                    Ok(ep) => ep,
+                    Err(e) => {
+                        port_error = Some(format!("UDP port {p} isn't free ({e})"));
+                        builder().bind().await.map_err(|e| format!("bind: {e}"))?
+                    }
+                }
+            }
+        };
         let shared = Arc::new(Shared::default());
         let mut tasks = Vec::new();
         let mut local = None;
@@ -163,7 +196,7 @@ impl Tunnel {
                 tasks.push(tokio::spawn(serve(endpoint.clone(), *target, shared.clone())));
             }
         }
-        Ok(Tunnel { endpoint, role, relay, local, shared, tasks })
+        Ok(Tunnel { endpoint, role, relay, local, port_error, shared, tasks })
     }
 
     pub fn id(&self) -> EndpointId {
@@ -223,12 +256,16 @@ impl Tunnel {
             "peer": conn.as_ref().map(|c| c.remote_id().to_string()),
             "connected_secs": s.connected_since.lock().unwrap().map(|t| t.elapsed().as_secs()),
             "path": path,
+            "peer_addrs": s.peer_addrs.lock().unwrap().clone(),
             "connects": s.connects.load(Ordering::Relaxed),
             "streams_open": s.streams_open.load(Ordering::Relaxed),
             "streams_total": s.streams_total.load(Ordering::Relaxed),
             "bytes_up": s.bytes_up.load(Ordering::Relaxed),
             "bytes_down": s.bytes_down.load(Ordering::Relaxed),
             "last_error": s.last_error.lock().unwrap().clone(),
+            "udp_ports": self.endpoint.bound_sockets().iter().map(|a| a.port()).collect::<Vec<_>>(),
+            "port_error": self.port_error,
+            "net": net_summary(&self.endpoint),
         })
     }
 
@@ -242,6 +279,37 @@ impl Tunnel {
         }
         self.endpoint.close().await;
     }
+}
+
+/// What iroh's last network check found (5.3 R1/R2): whether UDP works,
+/// whether the router changes the public port per destination (symmetric
+/// NAT: no hole punching), the public addresses seen, a captive portal,
+/// the nearest relay and the latency to each relay. Null before the first
+/// check.
+pub(crate) fn net_summary(endpoint: &Endpoint) -> Value {
+    use iroh::Watcher as _;
+    let Some(r) = endpoint.net_report().get() else {
+        return Value::Null;
+    };
+    let mut relays = serde_json::Map::new();
+    for (_, url, d) in r.relay_latency.iter() {
+        let ms = d.as_secs_f64() * 1000.0;
+        let k = url.to_string();
+        let keep = relays.get(&k).and_then(|v| v.as_f64()).is_none_or(|o| ms < o);
+        if keep {
+            relays.insert(k, json!((ms * 10.0).round() / 10.0));
+        }
+    }
+    json!({
+        "udp_v4": r.udp_v4,
+        "udp_v6": r.udp_v6,
+        "symmetric": r.mapping_varies_by_dest(),
+        "global_v4": r.global_v4.map(|a| a.to_string()),
+        "global_v6": r.global_v6.map(|a| a.to_string()),
+        "captive_portal": r.captive_portal,
+        "preferred_relay": r.preferred_relay.as_ref().map(|u| u.to_string()),
+        "relay_ms": relays,
+    })
 }
 
 /// Which path the connection uses now: "direct" (UDP, hole-punched or on
@@ -285,6 +353,22 @@ async fn hold(endpoint: Endpoint, peer: EndpointAddr, s: Arc<Shared>) {
                 *s.connected_since.lock().unwrap() = Some(Instant::now());
                 *s.conn.lock().unwrap() = Some(conn.clone());
                 up(&s, &conn);
+                {
+                    let (ep, s2, id) = (endpoint.clone(), s.clone(), conn.remote_id());
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(4)).await;
+                        if let Some(info) = ep.remote_info(id).await {
+                            let ips = info
+                                .addrs()
+                                .filter_map(|a| match a.addr() {
+                                    iroh::TransportAddr::Ip(ip) => Some(ip.to_string()),
+                                    _ => None,
+                                })
+                                .collect();
+                            *s2.peer_addrs.lock().unwrap() = ips;
+                        }
+                    });
+                }
                 let why = conn.closed().await;
                 *s.conn.lock().unwrap() = None;
                 *s.connected_since.lock().unwrap() = None;

@@ -17,6 +17,7 @@ class LiveLink {
     this.onState,
     this.capabilities,
     this.device = '',
+    this.sleeps = false,
     Future<WebSocket> Function(String url, Map<String, String> headers)?
     connect,
     this.backoff = defaultBackoff,
@@ -39,6 +40,12 @@ class LiveLink {
 
   /// Versioned RPC methods advertised in `hello.can` (link protocol 2).
   final Map<String, int> Function()? capabilities;
+
+  /// This phone stops answering soon after its screen locks (an iPhone),
+  /// said in `hello`: the computer then copies the songs it will play from
+  /// here whole, ahead, while the phone answers. An Android phone keeps
+  /// serving, so the computer just streams.
+  final bool sleeps;
 
   /// A frame from the Mac other than hello and pong. [reconnected] is true
   /// for the hello of every connection after the first, when a poke may
@@ -144,6 +151,7 @@ class LiveLink {
       'v': version,
       'device': device,
       if (caps != null && caps.isNotEmpty) 'can': caps,
+      if (sleeps) 'sleeps': true,
     });
     ws.listen(
       (data) {

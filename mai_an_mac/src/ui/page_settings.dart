@@ -568,12 +568,18 @@ function renderRemote(s) {
     const save = btn('Use this relay', () => setRelay(input.value.trim()), 'ghost');
     const back = btn('Back to n0\'s relays', () => setRelay(''), 'ghost');
     input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } });
+    const net = el('dd', {}), portDd = el('dd', {}), hint = el('div', {class: 'small', style: 'margin-top:8px'});
+    const portIn = el('input', {type: 'number', min: '0', max: '65535', 'aria-label': 'Remote port', style: 'width:110px'});
+    const portSave = btn('Use this port', () => setUdpPort(portIn.value), 'ghost');
+    portIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); portSave.click(); } });
+    portDd.append(portIn, ' ', portSave);
     const root = el('div', {},
       el('div', {class: 'small mute'}, 'When the phone and this computer can\'t reach each other directly, the link goes through a relay. The link is end-to-end encrypted: the relay\'s operator sees which two devices talk and when, never what they say. n0\'s public relays are the default; run your own iroh-relay to keep even that to yourself.'),
-      el('dl', {class: 'kv', style: 'margin:12px 0'}, el('dt', {}, 'Phone'), phone, el('dt', {}, 'Relay'), using, el('dt', {}, 'Connected to'), home, checkT, check),
+      el('dl', {class: 'kv', style: 'margin:12px 0'}, el('dt', {}, 'Phone'), phone, el('dt', {}, 'Relay'), using, el('dt', {}, 'Connected to'), home, checkT, check, el('dt', {}, 'This network'), net, el('dt', {}, 'Remote port (UDP)'), portDd),
+      hint,
       el('div', {class: 'btns', style: 'flex-wrap:wrap'}, input, save, back),
       el('div', {class: 'small mute', style: 'margin-top:8px'}, 'A phone connected now is told before the computer moves. A phone that\'s away and not connected learns the new relay only at its next connection at home or over the cable, or from a new QR code.'));
-    relayUi = {root, using, home, phone, check, checkT, input, save, back};
+    relayUi = {root, using, home, phone, check, checkT, input, save, back, net, portIn, portSave, hint};
     card.replaceChildren(root);
   }
   const u = relayUi;
@@ -586,6 +592,47 @@ function renderRemote(s) {
   u.check.textContent = !c ? '' : (c.ok ? 'The relay answers' : c.error || 'The relay doesn\'t answer') + ' · checked ' + hhmm(c.at);
   u.check.style.color = c && !c.ok ? 'var(--bad)' : '';
   u.check.hidden = u.checkT.hidden = !c;
+  // 5.3 R2/R3: what iroh's network check found, and the port to forward.
+  const n = r.net;
+  const place = relayPlace(r.home_relay), ms = n && n.relay_ms && r.home_relay ? n.relay_ms[r.home_relay] : null;
+  u.net.textContent = !n ? (r.running ? 'checking…' : '—')
+    : r.why_relayed ? r.why_relayed
+    : [n.udp_v6 ? 'UDP works (IPv4 and IPv6)' : 'UDP works', n.global_v4 ? 'seen as ' + n.global_v4 : null, place ? 'relay ' + place + (ms != null ? ', ' + Math.round(ms) + ' ms' : '') : null].filter(Boolean).join(' · ');
+  u.net.style.color = r.why_relayed ? 'var(--bad)' : '';
+  if (document.activeElement !== u.portIn) u.portIn.value = String(r.udp_port ?? '');
+  const bound = (r.udp_ports || [])[0];
+  const lan = (s.ips || [])[0];
+  u.hint.textContent = r.port_error ? r.port_error + '. The link uses UDP ' + (bound || 'another port') + ' for now.'
+    : r.udp_port && r.connected && r.path && r.path.startsWith('relayed')
+      ? 'The phone is on a relay. To let it come straight in from outside, forward UDP port ' + r.udp_port + ' on your router to this computer' + (lan ? ' (' + lan + ')' : '') + '. It can\'t help when your internet provider shares one public address among many homes (carrier NAT): then only IPv6 gets in.'
+        + (r.outside_seen ? ' It did come straight in on ' + new Date(r.outside_seen).toLocaleDateString(undefined, {day: 'numeric', month: 'short'}) + '.' : '')
+      : r.outside_seen ? 'Reachable from outside: the phone came straight in, last on ' + new Date(r.outside_seen).toLocaleString(undefined, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) + '.'
+      : '';
+  u.hint.style.color = r.port_error ? 'var(--bad)' : 'var(--mute)';
+  u.hint.hidden = !u.hint.textContent;
+}
+
+function relayPlace(url) {
+  if (!url) return '';
+  const first = String(url).replace(/^https?:\/\//, '').split('.')[0];
+  return ({use1: 'US East', usw1: 'US West', euc1: 'Frankfurt', aps1: 'Singapore'})[first.replace(/-\d+$/, '')] || first;
+}
+
+async function setUdpPort(text) {
+  const p = Number(String(text).trim());
+  if (!Number.isInteger(p)) { notify('A port is a number, 1024 to 65535 (0 for any)', {kind: 'problem'}); return; }
+  const r = app.S && app.S.remote;
+  if (r && r.connected) {
+    const ok = await confirmPrompt({
+      title: 'Move the remote link to port ' + p + '?',
+      message: 'The phone drops for a few seconds and reconnects by itself.',
+      confirm: 'Move',
+      cancel: 'Cancel',
+    });
+    if (!ok) return;
+  }
+  const res = await post('/api/remote/port', {port: p});
+  if (res._ok) notify(p === 0 ? 'The remote link uses any free UDP port' : 'The remote link uses UDP port ' + p);
 }
 
 async function setRelay(url) {

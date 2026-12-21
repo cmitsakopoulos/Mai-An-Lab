@@ -6,13 +6,14 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show DeviceRole, FormatProfile, KeepMode;
+    show DeviceRole, FormatProfile;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/notify.dart';
 import '../data/library_repository.dart' show kFeaturesVersion;
 import '../sync/companion_client.dart' show defaultCompanionPort;
 import '../sync/dsp_offload.dart';
+import '../sync/keep_here.dart' show SyncChoice;
 import '../sync/known_computers.dart';
 import '../sync/link_cost.dart';
 import '../sync/offload_library.dart';
@@ -433,8 +434,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       final s = m.discoveredServer;
       final name = '${s?['name'] ?? 'Mai An Companion'}';
       final ip = '${s?['ip'] ?? ''}';
+      final why = m.viaRemote() ? m.whyRelayed : null;
       final via = m.viaRemote()
           ? 'remote, ${m.remote?.pathLabel ?? 'connecting'}'
+                '${why == null ? '' : ': ${why[0].toLowerCase()}${why.substring(1)}'}'
           : (ip == '127.0.0.1' || ip == '::1')
           ? 'USB'
           : ip;
@@ -751,96 +754,103 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     );
   }
 
-  /// How your library works (5.0 D.3): what this phone keeps of it.
+  /// Sync this phone (5.3 H2): Mirror, Mirror at lower res or Independent,
+  /// what this phone holds. Stream songs below decides alone whether the
+  /// rest streams, and on mobile data.
   Widget? _keepSection() {
     if (m.known.all.isEmpty && !m.isConnected) return null;
-    final mode = m.keepHere.mode;
-    final format = m.keepHere.format;
-    final kept = m.keepHere.keep.length;
-    Widget choice(KeepMode k, IconData icon, String title, String line) =>
-        SettingsTile(
-          leading: SettingsIcon(
-            k == mode ? Icons.radio_button_checked : Icons.radio_button_off,
-            color: k == mode ? null : context.tones.dim,
-          ),
-          title: title,
-          subtitle: line,
-          onTap: k == mode
-              ? null
-              : () async {
-                  await m.keepHere.setMode(k);
-                  if (mounted) setState(() {});
-                  unawaited(m.fillKeep());
-                },
-        );
+    final st = m.streamer;
+    if (st == null) return _keepBody(null);
+    return ListenableBuilder(
+      listenable: st,
+      builder: (context, _) => _keepBody(st),
+    );
+  }
+
+  String _formatLine(FormatProfile f) => Platform.isIOS
+      ? TranscodeCapabilities.forPlatform().deviceOptionSubtitle(f)
+      : f.subtitle;
+
+  Widget _keepBody(SongStreamer? st) {
+    final keep = m.keepHere;
+    final now = keep.choice;
+    final kept = keep.keep.length;
+    Future<void> choose(SyncChoice c, {FormatProfile? lower}) async {
+      await m.setSyncChoice(c, lower: lower);
+      if (mounted) setState(() {});
+    }
+
+    Widget choice(SyncChoice c) => SettingsTile(
+      leading: SettingsIcon(
+        c == now ? Icons.radio_button_checked : Icons.radio_button_off,
+        color: c == now ? null : context.tones.dim,
+      ),
+      title: c.label,
+      subtitle: switch (c) {
+        SyncChoice.mirrorLower when c == now =>
+          'Every song in the library, kept here as '
+              '${keep.storedFormat.shortLabel}.',
+        SyncChoice.independent when c == now =>
+          '${c.line} ${kept == 0 ? 'None marked yet.' : '$kept song${kept == 1 ? '' : 's'} marked.'}',
+        _ => c.line,
+      },
+      onTap: c == now ? null : () => choose(c),
+    );
     return SettingsSection(
-      header: 'How your library works',
+      header: 'Sync this phone',
       info:
           'Every device sees every song; this is which files this phone '
-          'keeps. Songs come from the computer, on Wi-Fi or the cable only, '
-          'never over mobile data or the remote link. Each device chooses '
-          'for itself: for a server that holds everything, choose Everything '
-          "on the server's page and What I mark here.",
+          'holds. Mirror holds every song as the original file. Mirror at '
+          'lower res holds every song converted smaller, in the quality you '
+          'pick. Independent holds what you add here and the songs you mark '
+          '(their ⋯ menu, Keep on this phone); the rest is grey and streams. '
+          'Songs come on Wi-Fi or the cable only, never over mobile data. '
+          'Changing this never deletes a song: Free up space does that, and '
+          'never removes a song you marked. Whether songs stream, and over '
+          'mobile data, is Stream songs alone. Each device chooses for '
+          'itself.',
       children: [
-        choice(
-          KeepMode.own,
-          Icons.phone_android_rounded,
-          'What I put here',
-          'Nothing comes on its own. Download grey songs when you want them.',
-        ),
-        choice(
-          KeepMode.picked,
-          Icons.push_pin_rounded,
-          'What I mark',
-          kept == 0
-              ? 'Songs you mark Keep on this phone come on their own. None yet.'
-              : '$kept song${kept == 1 ? '' : 's'} marked: they come on '
-                    'their own.',
-        ),
-        choice(
-          KeepMode.all,
-          Icons.library_music_rounded,
-          'Everything',
-          'Every song in the library comes to this phone.',
-        ),
-        SettingsPickerTile<FormatProfile>(
-          leading: const SettingsIcon(Icons.high_quality_rounded),
-          title: 'Keep files here as',
-          subtitle:
-              '${format.shortLabel} · ${Platform.isIOS ? TranscodeCapabilities.forPlatform().deviceOptionSubtitle(format) : format.subtitle}',
-          value: format,
-          options: [
-            for (final f in FormatProfile.deviceFormats)
-              SettingsOption(
-                f,
-                f.shortLabel,
-                subtitle: Platform.isIOS
-                    ? TranscodeCapabilities.forPlatform().deviceOptionSubtitle(
-                        f,
-                      )
-                    : f.subtitle,
-              ),
-          ],
-          onChanged: (f) async {
-            await m.setKeepFormat(f);
-            if (mounted) setState(() {});
-          },
-        ),
+        for (final c in SyncChoice.values) choice(c),
+        if (now == SyncChoice.mirrorLower)
+          SettingsPickerTile<FormatProfile>(
+            leading: const SettingsIcon(Icons.high_quality_rounded),
+            title: 'Quality',
+            subtitle:
+                '${keep.storedFormat.shortLabel} · ${_formatLine(keep.storedFormat)}',
+            value: keep.storedFormat,
+            options: [
+              for (final f in SyncChoice.lowerFormats)
+                SettingsOption(f, f.shortLabel, subtitle: _formatLine(f)),
+            ],
+            onChanged: (f) => choose(SyncChoice.mirrorLower, lower: f),
+          ),
+        if (st != null)
+          SettingsPickerTile<StreamMode>(
+            leading: const SettingsIcon(Icons.wifi_rounded),
+            title: 'Stream songs',
+            subtitle: st.mode.line,
+            value: st.mode,
+            options: [
+              for (final x in StreamMode.values)
+                SettingsOption(x, x.label, subtitle: x.line),
+            ],
+            onChanged: (x) => unawaited(st.setMode(x)),
+          ),
         if (widget.freeUp case final lib?)
           SettingsTile(
             leading: const SettingsIcon(Icons.cleaning_services_rounded),
             title: 'Free up space',
-            subtitle: mode == KeepMode.all
-                ? 'Not while this phone keeps everything: what went would '
+            subtitle: now != SyncChoice.independent
+                ? 'Not while this phone mirrors the library: what went would '
                       'come back.'
                 : 'Removes music another device holds the very same file '
-                      'of, the longest unplayed first.',
-            onTap: mode == KeepMode.all
+                      'of, the longest unplayed first. Marked songs stay.',
+            onTap: now != SyncChoice.independent
                 ? null
                 : () => freeUpSpace(
                     context,
                     lib,
-                    keep: m.keepHere.keep,
+                    keep: keep.keep,
                     release: widget.releasePath,
                   ),
           ),
@@ -861,20 +871,38 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             'A song this phone hasn\'t got can play from the computer that '
             'has it: tap a grey song, then Play. It plays as it arrives, the '
             'best copy on Wi-Fi and the smallest on mobile data, and is kept '
-            'here so the next play needs no network. Over the remote link it '
-            'says what it costs first, as other heavy jobs do. A song kept '
-            'whole plays even when streaming is off.',
+            'here so the next play needs no network. Stream from first says '
+            'which device to ask first. On slow connections, such as the '
+            'relay, a smaller copy plays without pauses; Original quality '
+            'keeps the file as it is. Stream songs alone decides whether '
+            'songs stream over mobile data, to this phone and from it to '
+            'a computer: Always streams there without asking, Wi-Fi only '
+            'never does. A song kept whole plays even '
+            'when streaming is off.',
         children: [
-          SettingsPickerTile<StreamMode>(
-            leading: const SettingsIcon(Icons.podcasts_rounded),
-            title: 'Stream songs',
-            subtitle: st.mode.line,
-            value: st.mode,
+          SettingsPickerTile<String>(
+            leading: const SettingsIcon(Icons.low_priority_rounded),
+            title: 'Stream from first',
+            subtitle: _firstLine(st),
+            value: _firstOptions(st).any((o) => o.$1 == st.first)
+                ? st.first
+                : 'server',
             options: [
-              for (final x in StreamMode.values)
+              for (final (v, label, line) in _firstOptions(st))
+                SettingsOption(v, label, subtitle: line),
+            ],
+            onChanged: (v) => unawaited(st.setFirst(v)),
+          ),
+          SettingsPickerTile<StreamSlow>(
+            leading: const SettingsIcon(Icons.speed_rounded),
+            title: 'On slow connections',
+            subtitle: st.slow.line,
+            value: st.slow,
+            options: [
+              for (final x in StreamSlow.values)
                 SettingsOption(x, x.label, subtitle: x.line),
             ],
-            onChanged: (x) => unawaited(st.setMode(x)),
+            onChanged: (x) => unawaited(st.setSlow(x)),
           ),
           SettingsPickerTile<int>(
             leading: const SettingsIcon(Icons.sd_storage_rounded),
@@ -919,6 +947,31 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         ],
       ),
     );
+  }
+
+  /// The choices for Stream from first (5.3 R10): the server, the best
+  /// copy, and each paired computer by name.
+  List<(String, String, String)> _firstOptions(SongStreamer st) => [
+    ('server', 'The server', 'The computer that holds the household\'s music'),
+    ('best', 'Best copy', 'Whichever device has the best file'),
+    for (final k in m.known.all)
+      if (k.uid.isNotEmpty && !k.isServer)
+        (
+          k.uid,
+          k.name.isEmpty ? 'Mai An Companion' : k.name,
+          'When it has the song',
+        ),
+  ];
+
+  String _firstLine(SongStreamer st) {
+    final o = _firstOptions(st).where((o) => o.$1 == st.first).firstOrNull;
+    if (o == null || o.$1 == 'server') {
+      return m.serverUid == null
+          ? 'The server, when there is one; else the best copy'
+          : 'The server, when it has the song. A slow link gives way to a '
+                'fast one.';
+    }
+    return '${o.$2}. A slow link gives way to a fast one.';
   }
 
   /// The computers this phone is paired with (5.0 C.4), when there are

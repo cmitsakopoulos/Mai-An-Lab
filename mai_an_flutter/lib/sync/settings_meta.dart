@@ -101,6 +101,21 @@ const kSettingMeta = <String, SettingMeta>{
     keywords: ['account', 'sharing'],
   ),
   // Sync & Remote
+  'companion.sync': SettingMeta(
+    'sync',
+    keywords: ['mirror', 'independent', 'keep', 'lower res', 'storage'],
+    def: 'independent',
+  ),
+  'companion.sync_lower': SettingMeta(
+    'sync',
+    keywords: ['quality', 'format', 'aac', 'cd', 'convert', 'mirror'],
+    def: 'aac_256k',
+  ),
+  'companion.stream_songs': SettingMeta(
+    'sync',
+    keywords: ['stream', 'mobile data', 'cellular', 'wifi'],
+    def: 'wifi',
+  ),
   'companion.ask_before_download': SettingMeta(
     'sync',
     keywords: ['confirm', 'prompt', 'auto download', 'send', 'mac'],

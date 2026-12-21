@@ -72,6 +72,10 @@ class PlayQueue {
       ? _rows[currentIndex]
       : null;
 
+  /// Puts [row] in place of row [index] (the same song played from another
+  /// copy): no edit for the player, the caller swaps the row's source.
+  void replace(int index, QueueEntry row) => _rows[index] = row;
+
   /// Row index of [row] by identity, or null once it has left the queue.
   int? indexOfRow(QueueEntry row) {
     final i = _rows.indexWhere((t) => identical(t, row));

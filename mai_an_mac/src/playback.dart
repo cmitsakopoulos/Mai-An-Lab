@@ -32,6 +32,10 @@ class MacPlayback {
     this.askPhone,
     this.phoneLive,
     this.phoneRemote,
+    this.phoneSleeps,
+    this.phoneThin,
+    this.prefer,
+    this.original,
     this.phoneName,
     this.takeBlob,
     this.computers,
@@ -39,6 +43,9 @@ class MacPlayback {
     String Function()? myName,
     StreamActivity? activity,
     this.onStreamChange,
+    this.log,
+    this.watch,
+    this.phoneRoute,
   }) : _myName = myName,
        activity = activity ?? StreamActivity();
 
@@ -51,6 +58,18 @@ class MacPlayback {
 
   /// Called when stream activity or cache usage changes.
   final void Function()? onStreamChange;
+
+  /// Writes a line to the Companion's log (5.3 R9): why a song held
+  /// elsewhere was or wasn't streamed.
+  final void Function(String line)? log;
+
+  /// Reports each song streamed here from another device (5.3): which
+  /// copy, over which route, the first part's time, slow parts, failures.
+  final StreamWatch? watch;
+
+  /// How the phone is reached now, in the log's words ("remote, relayed ·
+  /// 180 ms", "home Wi-Fi", "cable").
+  final String Function()? phoneRoute;
 
   String get _deviceName => _myName?.call() ?? _home.deviceName;
 
@@ -68,6 +87,24 @@ class MacPlayback {
   /// Whether the phone is reached over the remote link (a relay, mobile
   /// data): slow and maybe costly, so little is fetched ahead.
   final bool Function()? phoneRemote;
+
+  /// Whether the phone stops answering soon after its screen locks (an
+  /// iPhone): only then are its songs copied ahead ([keepAhead]). An
+  /// Android phone keeps serving while locked, so its songs just stream.
+  /// Null: copied ahead.
+  final bool Function()? phoneSleeps;
+
+  /// Whether the remote link to the phone is relayed (5.3 R4, R8): a copy
+  /// on a computer comes first, else the phone's smallest (it can't
+  /// convert).
+  final bool Function()? phoneThin;
+
+  /// Stream from first (5.3 R10): the device asked first, or null for
+  /// the best copy.
+  final String? Function()? prefer;
+
+  /// On slow connections: Original quality (5.3 R10), never converted.
+  final bool Function()? original;
 
   /// The phone's name, for "only on the Pixel".
   final String? Function()? phoneName;
@@ -109,6 +146,7 @@ class MacPlayback {
     required int length,
     bool confirmed = true,
     Map<String, Object?>? keep,
+    bool background = false,
   }) async {
     final ask = askPhone, take = takeBlob;
     if (ask == null || take == null) {
@@ -124,10 +162,18 @@ class MacPlayback {
       // Fetched whole for the page's queue (keepAhead): the phone holds on
       // with its screen off while these come.
       'keep': ?keep,
+      // 5.3 H3: a fill, not a song being heard: the phone sends it only on
+      // Wi-Fi or the cable, whatever its Stream songs setting says.
+      if (background) 'bg': true,
     }, const Duration(seconds: 30));
     final d = r.data;
     if (!r.ok || d is! Map) {
       throw StateError(r.error ?? 'The phone couldn\'t send it');
+    }
+    // 5.3: the phone's Stream songs setting said no (on mobile data, not
+    // Always). Final: not tried again.
+    if (d['refused'] == true) {
+      throw StreamRefused('${d['message'] ?? 'The phone said no'}');
     }
     if (d['needsConfirm'] == true) throw NeedsConfirm(d.cast());
     final blob = take('${d['handle']}');
@@ -278,7 +324,24 @@ class MacPlayback {
       }
       out.add(item);
     }
+    _logRefused(out);
     return out;
+  }
+
+  /// One line for the songs [resolve] couldn't offer (5.3 R9).
+  void _logRefused(List<Map<String, Object?>> items) {
+    final l = log;
+    if (l == null) return;
+    final bad = [
+      for (final i in items)
+        if (i['why'] != null && i['url'] == null && i['stream'] != true) i,
+    ];
+    if (bad.isEmpty) return;
+    final first = bad.first;
+    final what = bad.length == 1
+        ? '"${first['title'] ?? first['ref']}"'
+        : '${bad.length} songs (first "${first['title'] ?? first['ref']}")';
+    l('Can\'t play $what here: ${first['why']}');
   }
 
   /// A song heard on this Mac: a listen when 30 s or half of it played
@@ -335,6 +398,7 @@ class MacPlayback {
     List<SongCopy> all, {
     bool confirmed = false,
     void Function(Map<String, Object?>)? asked,
+    bool background = false,
   }) {
     final out = [...?computers?.call()];
     if (askPhone != null && (phoneLive?.call() ?? false)) {
@@ -350,14 +414,23 @@ class MacPlayback {
             uid: uid,
             name: phoneName?.call() ?? 'the phone',
             connected: true,
+            // Relayed: another device on a fast path first, else the
+            // smallest copy (5.3 R4, R8).
+            slow: phoneThin?.call() ?? false,
             fetch: (c, start, length) async {
               try {
-                return await _phoneOrUpload(c, start, length, confirmed);
+                return await _phoneOrUpload(
+                  c,
+                  start,
+                  length,
+                  confirmed,
+                  background: background,
+                );
               } on NeedsConfirm catch (q) {
                 asked?.call(q.question);
                 // A question, not a dropped link: not asked again (that
                 // held the question back by the retry pauses, ~4 s).
-                throw const StreamFailed('The phone asks first');
+                throw StreamFailed('The phone asks first', cause: q);
               }
             },
           ),
@@ -375,8 +448,9 @@ class MacPlayback {
     SongCopy c,
     int start,
     int length,
-    bool confirmed,
-  ) async {
+    bool confirmed, {
+    bool background = false,
+  }) async {
     final key = streamKey(c);
     final pushed = Completer<({Uint8List bytes, int total})>();
     void ready(String changed, CacheEntry entry) {
@@ -398,6 +472,7 @@ class MacPlayback {
         length: length,
         confirmed: confirmed,
         keep: _keepInfo[key],
+        background: background,
       );
       return await Future.any([
         pushed.future,
@@ -427,6 +502,8 @@ class MacPlayback {
     exists: (_) => false,
     can: ffmpeg == null ? can : null,
     pin: pin,
+    prefer: prefer?.call(),
+    original: original?.call() ?? false,
   );
 
   /// The copies of [ref] the page's quality button offers (5.0 D2.7):
@@ -442,10 +519,11 @@ class MacPlayback {
     final sid = songOf(ref);
     if (sid == null) return const [];
     final all = copiesOf(_cat, sid, here: _me);
+    final devs = _devices(all);
     final pick = pickCopy(
       all,
       reachable: {
-        for (final d in _devices(all))
+        for (final d in devs)
           if (d.connected) d.uid,
       },
       can: ffmpeg == null ? can : null,
@@ -455,6 +533,11 @@ class MacPlayback {
       pick,
       playing: _named(all, loc, path),
       here: 'This computer',
+      // 5.3 R8: the route, when it is slow.
+      routes: {
+        for (final d in devs)
+          if (d.connected && d.slow) d.uid: 'relayed',
+      },
     );
   }
 
@@ -475,6 +558,47 @@ class MacPlayback {
     String ref, {
     Set<String> can = const {},
     bool confirmed = false,
+    String? loc,
+    String? path,
+  }) async {
+    final sw = Stopwatch()..start();
+    final r = await _prepare(
+      ref,
+      can: can,
+      confirmed: confirmed,
+      loc: loc,
+      path: path,
+    );
+    _logPrepared(ref, r, sw.elapsedMilliseconds);
+    return r;
+  }
+
+  /// What [prepare] answered, in the log (5.3 R9): files of this computer's
+  /// own aren't worth a line.
+  void _logPrepared(String ref, Map<String, Object?> r, int ms) {
+    final l = log;
+    if (l == null || r['from'] == 'mac') return;
+    final sid = songOf(ref);
+    final t = (sid == null ? null : _cat.song(sid)?['title']) ?? ref;
+    final from = r['from'] ?? r['device'];
+    if (r['needsConfirm'] == true) {
+      l(
+        '"$t": ${from ?? 'the phone'} asks first (${r['message'] ?? 'costly link'})',
+      );
+    } else if (r['error'] != null) {
+      l(
+        'Couldn\'t stream "$t"${from == null ? '' : ' from $from'}: ${r['error']}',
+      );
+    } else if (r['url'] != null) {
+      final label = r['label'] == null ? '' : ' (${r['label']})';
+      l('Streaming "$t" from ${from ?? 'cache'}$label, ready in $ms ms');
+    }
+  }
+
+  Future<Map<String, Object?>> _prepare(
+    String ref, {
+    required Set<String> can,
+    required bool confirmed,
     String? loc,
     String? path,
   }) async {
@@ -554,7 +678,10 @@ class MacPlayback {
         artist: artist,
       ));
     } catch (e) {
-      return question ?? {'error': '$e'};
+      // The question rides in the failure too: a stream opened first by
+      // another caller (the queue's fetch-ahead, a handover) carries its
+      // own [asked] (5.3).
+      return question ?? asksFirst(e) ?? {'error': '$e'};
     }
     final fmt = c.format;
     if (can.isNotEmpty && !can.contains(fmt)) {
@@ -587,6 +714,67 @@ class MacPlayback {
     final sid = _cat.songIdByUid(uid);
     if (sid == null) return false;
     return _wholeHere(copiesOf(_cat, sid, here: _me)) != null;
+  }
+
+  /// 5.3 H3: streams song [uid] whole into the cache from a device that
+  /// holds it (the phone or another computer), for the fill, which then
+  /// keeps it ([keepCached]). In the background: it gives way to the
+  /// page's player, and the phone sends it only on Wi-Fi or the cable.
+  /// True when it is whole in the cache; throws [StreamFailed] with why
+  /// not. [again]: a better copy than the one kept here (a quality
+  /// upgrade), so a file here does not end it.
+  ///
+  /// [target] is the format it is kept in: a holder that converts (another
+  /// computer) sends it converted, so fewer bytes cross; else the original
+  /// comes and [keepCached] converts it here.
+  Future<bool> fillSong(
+    String uid, {
+    bool again = false,
+    FormatProfile target = FormatProfile.original,
+  }) async {
+    final sid = _cat.songIdByUid(uid);
+    if (sid == null) return false;
+    final all = copiesOf(_cat, sid, here: _me);
+    if (!again) {
+      if (all.any((c) => c.here && present(c))) return false;
+      if (_wholeHere(all) != null || _wholeVariant(all, target) != null) {
+        return true;
+      }
+    }
+    final devices = _devices(all, confirmed: true, background: true);
+    final plan = planFill(all, devices: devices, target: target);
+    try {
+      return await _fillWith(sid, plan);
+    } on StreamFailed catch (e) {
+      if (plan.variant == null || StreamNotNow.by(e)) rethrow;
+      // The holder couldn't convert it: the original comes, and is
+      // converted here as it is kept.
+      return _fillWith(sid, planFill(all, devices: devices));
+    }
+  }
+
+  Future<bool> _fillWith(int sid, StreamPlan plan) async {
+    final c = plan.copy!;
+    final key = plan.key;
+    final song = _cat.song(sid);
+    final st = await (_opening[key] ??= _open(
+      key,
+      c,
+      plan.sources,
+      title: '${song?['title'] ?? c.path.split('/').last}',
+      artist: song?['artist'] as String?,
+      why: 'fill',
+      plan: plan,
+    ));
+    // The song being heard comes first: the fill stops while the page's
+    // player waits on the link and carries on after.
+    while (true) {
+      while (_playerWaiting) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      if (await st.fill(stop: () => _playerWaiting)) return true;
+      if (!_playerWaiting) return _isWholeKey(key);
+    }
   }
 
   // The phone may fill only its own known copy. Keep the player's existing
@@ -652,14 +840,25 @@ class MacPlayback {
   }
 
   /// Whether copy [c], held elsewhere, is whole in the stream cache.
-  bool _isWhole(SongCopy c) {
-    if (c.here) return false;
-    final f = File('${streamCache.dir.path}/${streamKey(c)}.json');
+  bool _isWhole(SongCopy c) => !c.here && _isWholeKey(streamKey(c));
+
+  bool _isWholeKey(String key) {
+    final f = File('${streamCache.dir.path}/$key.json');
     try {
       return f.existsSync() && jsonDecode(f.readAsStringSync())['done'] == true;
     } catch (_) {
       return false;
     }
+  }
+
+  /// The first of [all] held elsewhere whose copy converted to [f] (5.3
+  /// H3: a fill at lower res) is whole in the stream cache.
+  SongCopy? _wholeVariant(List<SongCopy> all, FormatProfile f) {
+    if (!f.transcodes) return null;
+    for (final c in all) {
+      if (!c.here && _isWholeKey('${streamKey(c)}.${f.wire}')) return c;
+    }
+    return null;
   }
 
   /// The first of [all] held elsewhere and whole in the stream cache.
@@ -750,6 +949,9 @@ class MacPlayback {
     Set<String> can = const {},
     bool confirmed = false,
   }) {
+    // A phone that keeps answering while locked: nothing to copy, the
+    // songs stream as they play (what is kept is let go).
+    if (!(phoneSleeps?.call() ?? true)) refs = const [];
     refs = refs
         .take((phoneRemote?.call() ?? false) ? keepSongsRemote : keepSongs)
         .toList();
@@ -902,6 +1104,7 @@ class MacPlayback {
           bytes += st.total;
         } catch (e) {
           if (run != _keepRun) return;
+          question ??= asksFirst(e);
           _keepSay(
             question != null
                 ? status('needs_confirm', title, '${question!['message']}')
@@ -932,7 +1135,17 @@ class MacPlayback {
   }) async {
     final sid = _cat.songIdByUid(uid);
     if (sid == null) return null;
-    final hit = await cachedCopy(streamCache, copiesOf(_cat, sid, here: _me));
+    final all = copiesOf(_cat, sid, here: _me);
+    // Sent converted to [format] by the computer holding it (5.3 H3): it
+    // is kept as it came; the scan joins it to its song.
+    if (_wholeVariant(all, format) case final c?) {
+      await Directory(dir).create(recursive: true);
+      final dest = freeNameFor(dir, convertedCopy(c, format));
+      if (place(dest) == null) return null;
+      final f = await streamCache.take('${streamKey(c)}.${format.wire}', dest);
+      if (f != null) return f.path;
+    }
+    final hit = await cachedCopy(streamCache, all);
     if (hit == null) return null;
     await Directory(dir).create(recursive: true);
     final dest = freeNameFor(dir, hit.copy);
@@ -1005,8 +1218,11 @@ class MacPlayback {
     List<RangeSource> sources, {
     required String title,
     String? artist,
+    String? why,
+    StreamPlan? plan,
   }) async {
     void onFetched(int bytes, int durMs, RangeSource from, int total) {
+      watch?.part(key, bytes, durMs);
       activity.record(
         id: StreamActivity.idFor(key, 'uid:$_me'),
         song: title,
@@ -1024,17 +1240,39 @@ class MacPlayback {
     try {
       final known = _streams.remove(key);
       if (known != null) known.onFetched = onFetched;
-      final st =
-          known ??
-          await SongStream.open(
+      SongStream? st = known;
+      if (st == null) {
+        final first = sources.isEmpty ? null : sources.first;
+        final phone = c.locationKind == 'phone';
+        watch?.start(key, {
+          'song': title,
+          'from': first?.name ?? c.deviceName,
+          'to': _deviceName,
+          'via': phone ? phoneRoute?.call() : 'household computer',
+          'quality': plan?.variant == null
+              ? c.label
+              : '${plan!.label} from ${c.label}',
+          if (sources.length > 1) 'sources': sources.length,
+          'for': ?why,
+        });
+        try {
+          st = await SongStream.open(
             streamCache,
             key,
             sources: sources,
             durationSeconds: c.duration,
-            sha: c.sha,
-            ext: _ext(c.path),
+            // A converted copy (5.3 H3) has no hash of its own.
+            sha: plan == null ? c.sha : plan.sha,
+            ext: plan?.variant == null ? _ext(c.path) : plan!.ext,
             onFetched: onFetched,
           );
+        } catch (e) {
+          watch?.fail(key, _why(e));
+          rethrow;
+        }
+        // Already in the cache from an earlier play: nothing moved yet.
+        if (st.fetched == 0) watch?.end(key);
+      }
       _streams[key] = st;
       streamCache.busy.add(key);
       while (_streams.length > openStreams) {
@@ -1097,9 +1335,12 @@ class MacPlayback {
     final before = st.fetched;
     try {
       await res.addStream(st.read(start, end + 1));
+    } on StreamFailed catch (e) {
+      // No device could send the rest: the player says it stopped, the
+      // log says why (5.3).
+      watch?.fail(key, _why(e));
     } catch (_) {
-      // The page moved on, or no device could send the rest: the player
-      // says it stopped.
+      // The page moved on.
     }
     streamed += st.fetched - before;
     try {
@@ -1311,6 +1552,24 @@ class MacPlayback {
 
 /// The phone asks before sending over a costly link: [question] is what
 /// it asks (`{needsConfirm, title, message, confirm, cancel}`).
+/// The question a failed stream holds ([NeedsConfirm], as the phone
+/// asked it), if any.
+Map<String, Object?>? asksFirst(Object? e) {
+  for (var i = 0; i < 4 && e != null; i++) {
+    if (e is NeedsConfirm) return e.question;
+    e = e is StreamFailed ? e.cause : null;
+  }
+  return null;
+}
+
+/// A stream's failure in words, with the cause it carries.
+String _why(Object e) {
+  if (asksFirst(e) case final q?) {
+    return 'the phone asks first (${q['message'] ?? 'costly link'})';
+  }
+  return e is StreamFailed ? e.message : '$e';
+}
+
 class NeedsConfirm implements Exception {
   const NeedsConfirm(this.question);
   final Map<String, Object?> question;

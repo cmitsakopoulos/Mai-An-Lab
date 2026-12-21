@@ -1,8 +1,8 @@
 /// The Companion's first run (`/js/pages/welcome.js`, PLAN_ONBOARDING C2).
 ///
 /// One calm full-page flow over the control page while the server says
-/// `first_run`: welcome, your music, your phone, notifications, done. Every
-/// step can be skipped; Skip set-up ends it. Done is saved by the
+/// `first_run`: welcome, your music, how it syncs, your phone, notifications,
+/// done. Every step can be skipped; Skip set-up ends it. Done is saved by the
 /// Companion (`/api/firstrun/done`), not the browser. Home's own cards
 /// (Add your music, Pair your phone, Notifications are off) stay for later.
 const uiPageWelcomeJs = r'''
@@ -21,10 +21,11 @@ const saved = () => { try { return localStorage.getItem(STEP_KEY); } catch (_) {
 const remember = at => { try { at ? localStorage.setItem(STEP_KEY, at) : localStorage.removeItem(STEP_KEY); } catch (_) {} };
 
 /// The steps for this Companion: notifications only when the Mac can say
-/// they're off.
+/// they're off. A server asks only how it syncs (5.3 H2).
 function steps(s) {
+  if (s.role === 'server') return ['sync'];
   const n = s.notifications;
-  return ['welcome', 'music', 'phone', ...(n && n.off ? ['notifications'] : []), 'done'];
+  return ['welcome', 'music', 'sync', 'phone', ...(n && n.off ? ['notifications'] : []), 'done'];
 }
 
 const phonePaired = s => !!(app.live || s.last_client);
@@ -46,6 +47,7 @@ export function renderWelcome(s) {
   }
   const c = s.catalogue || {};
   const sig = [W.step, list.length, at === 'music' ? c.folders : '',
+    at === 'sync' ? (s.layout || {}).choice : '',
     at === 'phone' ? [s.pin, (s.ips || []).join(','), phonePaired(s), JSON.stringify((s.remote || {}).pairing || null), (s.remote || {}).available] : '',
   ].join('|');
   if (sig === W.sig && W.root) return;
@@ -113,6 +115,32 @@ const PAGES = {
         'Add the folders or drives that hold your music. Their songs join the library, play here, and stream to your other devices.',
         n ? done(n === 1 ? 'One folder added.' : n + ' folders added.') : null,
         el('div', {class: 'btns'}, btn(n ? 'Add another…' : 'Add a folder or drive…', () => addLocation(), n ? 'ghost' : '', 'folder'))),
+    };
+  },
+  // Sync this computer (5.3 H2). A server sees only this step, until it is
+  // answered; turning a Companion into the server asks the same question.
+  sync: s => {
+    // A server shows this only until it is answered, so nothing is
+    // picked yet, and picking closes it.
+    const server = s.role === 'server';
+    const now = server ? null : (s.layout || {}).choice || 'independent';
+    const pick = async k => {
+      const r = await post('/api/layout', {choice: k});
+      if (r._ok) { W.sig = ''; renderWelcome(app.S); }
+    };
+    const choice = (k, title, text) => el('button', {class: 'wl-choice' + (now === k ? ' on' : ''), 'aria-pressed': String(now === k), onclick: () => pick(k)},
+      el('div', {class: 't'}, title), el('div', {class: 'x'}, text));
+    return {
+      main: server ? 'Decide later' : null,
+      content: frame('refresh', server ? 'How the server syncs' : 'How this computer syncs',
+        server
+          ? 'A server usually mirrors every song, so the other devices can stream any of them from it. Pick what fits; Settings can change it later.'
+          : 'Every device sees every song. Pick which files this Mac holds; Settings can change it later.',
+        el('div', {class: 'wl-choices', role: 'group', 'aria-label': 'Sync this computer'},
+          choice('mirror', 'Mirror', 'Every song, as the original file.'),
+          choice('lower', 'Mirror at lower res', 'Every song, converted smaller (AAC 256 at first).'),
+          choice('independent', 'Independent', 'What you add here and the songs you mark. The rest streams.')),
+        server ? el('div', {class: 'wl-note'}, 'Picking one opens the control page.') : null),
     };
   },
   phone: s => {

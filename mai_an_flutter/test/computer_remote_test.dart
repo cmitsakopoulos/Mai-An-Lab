@@ -450,9 +450,11 @@ void main() {
     await tester.tap(find.byIcon(Icons.skip_next_rounded).last);
     await settleCommand();
     expect(mac.sent.last, {'op': 'next'});
-    expect(find.text('Song 1'), findsNWidgets(2));
+    // One set of controls (5.3 H1): the main ones drive the computer.
+    expect(find.text('Song 1'), findsOneWidget);
     expect(find.text('1:05'), findsOneWidget);
-    expect(find.byIcon(Icons.pause_rounded), findsNWidgets(2));
+    expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+    expect(find.byTooltip('Pause on Studio Mac'), findsNothing);
 
     await tester.tap(find.byIcon(Icons.forward_10_rounded));
     await settleCommand();
@@ -486,7 +488,7 @@ void main() {
     await tester.tap(find.text('Song 1'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Pause on Studio Mac'));
+    await tester.tap(find.byIcon(Icons.pause_rounded));
     await settleCommand();
     expect(mac.sent.last, {'op': 'toggle'});
 
@@ -525,7 +527,11 @@ void main() {
       mac.write = (cmd) async {
         if (cmd['op'] == 'stop') stopped.complete();
       };
-      await tester.tap(find.byTooltip('Back to this phone'));
+      // The "Playing on" line opens Plays on; This phone takes it back.
+      await tester.tap(find.text('Playing on Studio Mac'));
+      await Future<void>.delayed(Duration.zero);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('This phone'));
       await stopped.future.timeout(const Duration(seconds: 5));
     });
     await tester.pumpAndSettle();

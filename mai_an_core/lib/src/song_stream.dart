@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart';
 
 import 'catalogue.dart';
 import 'copies.dart';
+import 'fill.dart';
 import 'stream_cache.dart';
 
 /// The cache's name for a copy's file (5.0 D2.5): its hash, else its
@@ -32,10 +33,36 @@ class RangeSource {
 
 /// No device could send the part asked for.
 class StreamFailed implements Exception {
-  const StreamFailed(this.message);
+  const StreamFailed(this.message, {this.cause});
   final String message;
+
+  /// The last source's own failure, when every source failed: a question
+  /// a source asks (the phone over a costly link) reaches whoever waits on
+  /// the stream, whichever caller opened it (5.3).
+  final Object? cause;
   @override
   String toString() => message;
+}
+
+/// Nothing can send it now: no device that holds it is reachable (5.3
+/// H3). Not a failure for a fill, which asks again on its next round;
+/// nothing is reported.
+class StreamNotNow extends StreamFailed {
+  const StreamNotNow(super.message);
+
+  /// Whether [e] is one, or a failure whose cause was one.
+  static bool by(Object? e) =>
+      e is StreamNotNow || (e is StreamFailed && e.cause is StreamNotNow);
+}
+
+/// A device said no for now (the phone on mobile data, 5.3): not a
+/// failure. A fill waits and asks again later; nothing is reported.
+class StreamRefused extends StreamNotNow {
+  const StreamRefused(super.message);
+
+  /// Whether [e] is a refusal, or a failure whose cause was one.
+  static bool by(Object? e) =>
+      e is StreamRefused || (e is StreamFailed && e.cause is StreamRefused);
 }
 
 /// Called whenever a range is fetched over the network from [from].
@@ -222,6 +249,9 @@ class SongStream {
   /// Why the last source was dropped, when one was.
   String? lastError;
 
+  /// The failure [lastError] says.
+  Object? lastCause;
+
   CacheEntry get _e => entry!;
   int get total => _e.total;
   bool get done => _e.done;
@@ -334,6 +364,7 @@ class SongStream {
       } catch (e) {
         if (speculative) rethrow;
         lastError = '$e';
+        lastCause = e;
         // 5.1 N2: a dropped link (not a "no") is asked again, on whatever
         // path it uses now, before the next device is tried.
         if (e is! StreamFailed && again < retryPauses.length) {
@@ -348,6 +379,7 @@ class SongStream {
       sources.isEmpty
           ? 'No device that has it is reachable'
           : 'No device could send it${lastError == null ? '' : ' ($lastError)'}',
+      cause: lastCause,
     );
   }
 }
@@ -365,9 +397,26 @@ class StreamDevice {
     required this.name,
     required this.fetch,
     this.connected = false,
+    this.slow = false,
+    this.fetchConverted,
   });
   final String uid;
   final String name;
+
+  /// The way to it is thin (relayed or on mobile data, 5.3 R7): a big file
+  /// would pause, so a smaller converted copy is asked for when it can make
+  /// one ([fetchConverted]).
+  final bool slow;
+
+  /// Asks for a part of [copy] converted to [as] (`aac256`) by the device
+  /// holding it. Null: it can't convert.
+  final Future<({Uint8List bytes, int total})> Function(
+    SongCopy copy,
+    int start,
+    int length,
+    String as,
+  )?
+  fetchConverted;
 
   /// In touch now (the computer in use): the copy chosen comes from one of
   /// these. The others are only tried when it stops answering.
@@ -384,21 +433,59 @@ class StreamDevice {
 /// now, else [copy] from [sources] (the device holding it first, then
 /// others with the very same file).
 class StreamPlan {
-  const StreamPlan({this.copy, this.localPath, this.sources = const []});
+  const StreamPlan({
+    this.copy,
+    this.localPath,
+    this.sources = const [],
+    this.variant,
+  });
   final SongCopy? copy;
   final String? localPath;
   final List<RangeSource> sources;
 
-  /// The cache's name for the file: its hash, else its location and path.
-  String get key => streamKey(copy!);
+  /// The converted form streamed instead of [copy]'s own bytes: `aac256`
+  /// for a thin link (5.3 R7), a device format's wire for a fill at lower
+  /// res (5.3 H3), or null for the file as it is.
+  final String? variant;
+
+  /// The cache's name for the file: its hash, else its location and path;
+  /// a converted copy has its own.
+  String get key =>
+      variant == null ? streamKey(copy!) : '${streamKey(copy!)}.$variant';
+
+  /// The extension of what streams.
+  String get ext => variant == null
+      ? copy!.format
+      : (variantFormat(variant)?.isLossy ?? true)
+      ? 'aac'
+      : 'flac';
+
+  /// The quality shown: "AAC 256" for a converted copy.
+  String get label => variant == null
+      ? copy!.label
+      : variant == 'aac256'
+      ? 'AAC 256'
+      : variantFormat(variant)?.transferLabel ?? 'Converted';
+
+  /// The hash to check the whole file against (none for a converted copy:
+  /// its bytes differ per encoder).
+  String? get sha => variant == null ? copy!.sha : null;
 }
+
+/// Whether a copy is worth converting before it streams over a thin link:
+/// lossless, or lossy above 320 kbps (5.3 R7).
+bool worthConverting(SongCopy c) => c.lossless || (c.bitrate ?? 0) > 320;
 
 /// Chooses the copy a streamed song plays from (D2.3's rule): the device's
 /// own file when it is there ([exists]), else the best one a connected
 /// device holds, the smallest on mobile data ([metered]). [can]: the
 /// formats the player decodes (null: any). [pin]: the copy the listener
 /// chose in the quality menu (5.0 D2.7), for this play only; copies with
-/// its hash still carry on when its device drops. Throws [StreamFailed]
+/// its hash still carry on when its device drops. [original]: never a
+/// converted copy, even over a thin link. [prefer]: the device to stream
+/// from first when it is connected and holds a playable copy ("Stream from
+/// first", 5.3 R10); a slow path to it still gives way to a fast one.
+/// Throws [StreamFailed]
 /// with the reason when none can play.
 StreamPlan planStream(
   List<SongCopy> copies, {
@@ -407,6 +494,8 @@ StreamPlan planStream(
   bool Function(SongCopy)? exists,
   Set<String>? can,
   SongCopy? pin,
+  bool original = false,
+  String? prefer,
 }) {
   final on = exists ?? (c) => File(c.path).existsSync();
   final pinned = pin == null
@@ -415,18 +504,54 @@ StreamPlan planStream(
           for (final c in copies)
             if (sameFile(c, pin)) c,
         ];
-  final pick = pickCopy(
-    pinned != null && pinned.isNotEmpty ? pinned : copies,
-    reachable: {
-      for (final d in devices)
-        if (d.connected) d.uid,
-    },
-    can: can,
-    present: on,
-    // The phone's own file first: it needs no network. Then the best on
-    // Wi-Fi, the smallest on mobile data.
-    rule: metered ? CopyRule.smallest : CopyRule.here,
-  );
+  final from = pinned != null && pinned.isNotEmpty ? pinned : copies;
+  final connected = {
+    for (final d in devices)
+      if (d.connected) d.uid,
+  };
+  final slowUids = {
+    for (final d in devices)
+      if (d.connected && d.slow) d.uid,
+  };
+  CopyPick choose(Set<String> reachable, CopyRule rule) =>
+      pickCopy(from, reachable: reachable, can: can, present: on, rule: rule);
+  // The phone's own file first: it needs no network. Then the best on
+  // Wi-Fi, the smallest on mobile data.
+  final rule = metered ? CopyRule.smallest : CopyRule.here;
+  var pick = choose(connected, rule);
+  // "Stream from first" (5.3 R10): the preferred device's copy, unless the
+  // phone has its own file.
+  if (prefer != null &&
+      pin == null &&
+      connected.contains(prefer) &&
+      pick.copy != null &&
+      !pick.copy!.here &&
+      pick.copy!.device != prefer) {
+    final p = choose({prefer}, rule);
+    if (p.copy != null) pick = p;
+  }
+  final first = pick.copy;
+  if (!metered &&
+      pin == null &&
+      first != null &&
+      !first.here &&
+      slowUids.contains(first.device)) {
+    final byUid = {for (final d in devices) d.uid: d};
+    final holder = byUid[first.device]!;
+    final converts =
+        !original &&
+        holder.fetchConverted != null &&
+        worthConverting(first) &&
+        (can == null || can.contains('m4a') || can.contains('aac'));
+    // Over a slow path: a device on a fast one first (5.3 R8), else the
+    // holder converts (R7), else the fewest bytes (R4).
+    final fast = choose(connected.difference(slowUids), CopyRule.here);
+    if (fast.copy != null) {
+      pick = fast;
+    } else if (!converts && !original) {
+      pick = choose(connected, CopyRule.smallest);
+    }
+  }
   final c = pick.copy;
   if (c == null) {
     throw StreamFailed(
@@ -435,6 +560,26 @@ StreamPlan planStream(
   }
   if (c.here) return StreamPlan(copy: c, localPath: c.path);
   final byUid = {for (final d in devices) d.uid: d};
+  // A thin way to the device holding it: stream a converted copy from that
+  // device alone (other encoders' bytes differ), unless the listener chose
+  // this copy or the original (5.3 R7).
+  final holder = byUid[c.device];
+  if (!original &&
+      pin == null &&
+      holder != null &&
+      holder.slow &&
+      holder.fetchConverted != null &&
+      worthConverting(c) &&
+      (can == null || can.contains('m4a') || can.contains('aac'))) {
+    final conv = holder.fetchConverted!;
+    return StreamPlan(
+      copy: c,
+      variant: 'aac256',
+      sources: [
+        RangeSource(holder.uid, holder.name, (s, n) => conv(c, s, n, 'aac256')),
+      ],
+    );
+  }
   final same = [
     c,
     if (c.sha case final sha? when sha.isNotEmpty)
@@ -461,18 +606,26 @@ StreamPlan planStream(
 
 // ── Keep on this device from the cache (5.0 D2.8) ──
 
-/// The first of [copies] held elsewhere that is whole in [cache], with its
-/// file; null when none is.
+/// The best of [copies] held elsewhere that is whole in [cache], with its
+/// file; null when none is. Best by quality (5.3 H3: an upgrade must not
+/// keep a lower copy streamed earlier).
 Future<({SongCopy copy, File file})?> cachedCopy(
   StreamCache cache,
   List<SongCopy> copies,
 ) async {
+  ({SongCopy copy, File file})? best;
+  var bestTier = -1;
   for (final c in copies) {
     if (c.here) continue;
     final f = await cache.finished(streamKey(c));
-    if (f != null) return (copy: c, file: f);
+    if (f == null) continue;
+    final t = copyTier(c);
+    if (t > bestTier) {
+      best = (copy: c, file: f);
+      bestTier = t;
+    }
   }
-  return null;
+  return best;
 }
 
 /// A file name in [dir] for [copy] that is free: its own name, else

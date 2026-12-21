@@ -2,6 +2,7 @@
 // (packages/just_audio), so it can't change under us.
 // ignore_for_file: experimental_member_use
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:just_audio/just_audio.dart';
@@ -59,7 +60,16 @@ class SongAudioSource extends StreamAudioSource {
       sourceLength: s.total,
       contentLength: to - from,
       offset: from,
-      stream: s.read(from, to),
+      stream: s
+          .read(from, to)
+          .transform(
+            StreamTransformer<List<int>, List<int>>.fromHandlers(
+              handleError: (e, st, sink) {
+                streamer.readFailed(o.plan.key, e);
+                sink.addError(e, st);
+              },
+            ),
+          ),
       contentType: audioMime(s.entry!.ext),
     );
   }

@@ -7,6 +7,7 @@ import '../src/beacon.dart' show udpPort;
 import '../src/builder.dart' show guessFlutterProject;
 import '../src/ffmpeg.dart';
 import '../src/home.dart';
+import '../src/layout_here.dart' show LibraryLayout;
 import '../src/mcp_bridge.dart';
 import '../src/net.dart';
 import '../src/notices.dart';
@@ -47,6 +48,11 @@ serve options
   --receive-dir D   Where tracks sent from the phone are saved
   --home D          Where maian keeps its files
   --no-open         Don't open the browser
+  --sync C          Sync this computer: mirror | lower | independent. A
+                    server started from a terminal without one asks there;
+                    otherwise its control page asks
+  --sync-quality Q  The quality for lower: flac_16 | aac_320k | aac_256k
+                    (default) | aac_192k
   --headless        Run as a server: no browser, no desktop notifications,
                     no file-manager buttons (on by default without a desktop)
   --no-announce     Don't broadcast to the network (still answers queries)
@@ -190,6 +196,55 @@ final _underSystemd = Platform.environment.containsKey('INVOCATION_ID');
 
 void _log(String m) => stdout.writeln(_underSystemd ? m : '[${_stamp()}] $m');
 
+/// Sync this computer (5.3 H2) from the command line: `--sync` answers it,
+/// and a server started from a terminal with no answer yet asks there
+/// (Mirror first, as a server usually holds everything; the user picks).
+/// False on a choice or quality it doesn't know.
+bool _syncChoice(_Args a, Settings settings, {required bool server}) {
+  if (a.opts['sync'] case final given?) {
+    final q = a.opts['sync-quality'];
+    final lower = q == null ? FormatProfile.aac256 : FormatProfile.tryParse(q);
+    if (lower == null || !LibraryLayout.lowerFormats.contains(lower)) {
+      stderr.writeln(
+        'Unknown --sync-quality "$q": flac_16, aac_320k, aac_256k or aac_192k.',
+      );
+      return false;
+    }
+    try {
+      LibraryLayout.store(settings, given, lower: lower);
+    } on ArgumentError {
+      stderr.writeln('Unknown --sync "$given": mirror, lower or independent.');
+      return false;
+    }
+    _log('Sync this computer: $given');
+    return true;
+  }
+  if (!server || LibraryLayout.chosenIn(settings) || !stdin.hasTerminal) {
+    return true;
+  }
+  stdout.write('''
+How does this server sync? Every device sees every song; this decides which
+files the server holds. Settings can change it later.
+  1  Mirror               every song, as the original file
+  2  Mirror at lower res  every song, converted to AAC 256
+  3  Independent          what is added here and the songs marked; the rest
+                          streams
+Choose 1, 2 or 3 (Enter for Mirror): ''');
+  final pick = switch (stdin.readLineSync()?.trim()) {
+    '' || '1' => 'mirror',
+    '2' => 'lower',
+    '3' => 'independent',
+    _ => null,
+  };
+  if (pick == null) {
+    stdout.writeln('Not answered: the control page will ask.');
+    return true;
+  }
+  LibraryLayout.store(settings, pick);
+  _log('Sync this computer: $pick');
+  return true;
+}
+
 Future<int> _serve(_Args a) async {
   final home = MaiAnHome.resolve(a.opts['home']);
   // A restore chosen on the page is put back before anything opens.
@@ -202,6 +257,11 @@ Future<int> _serve(_Args a) async {
   final ffmpeg = await Ffmpeg.find();
   // A server with no screen (or --headless): nothing to open or notify on.
   final headless = a.flags.contains('headless') || !HostOs.current.hasDesktop;
+  // As CompanionServer.role decides it, before the server exists.
+  final role = settings.get('role');
+  final asServer =
+      Platform.isLinux || role == 'server' || (role != 'companion' && headless);
+  if (!_syncChoice(a, settings, server: asServer)) return 64;
   final server = CompanionServer(
     headless: headless,
     home: home,

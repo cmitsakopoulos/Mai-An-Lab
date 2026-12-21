@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-iroh = { version = "1.5", default-features = false, features = ["tls-ring"] }
+iroh = { version = "1.5", default-features = false, features = ["tls-ring", "unstable-net-report"] }
 qrcode = { version = "0.15.0", default-features = false, features = ["std"] }
 rqrr = { version = "0.11.0", default-features = false }
 futures-core = "0.3"

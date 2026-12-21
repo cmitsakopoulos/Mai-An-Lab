@@ -107,6 +107,47 @@ List<String> wantedHereJob(
   limit: limit,
 );
 
+/// What this phone should fill (5.3 H3), as JSON (`uid`, `why`,
+/// `replaces`): the songs it should hold and has no file of, then, when
+/// [keptPrefix] says where its kept copies are (the download folder), the
+/// songs it holds only as kept copies clearly below [target] or the best
+/// copy elsewhere.
+List<Map<String, Object?>> fillWantedJob(
+  Database db,
+  String mode,
+  List<String> keep,
+  String target,
+  String? keptPrefix,
+  int limit,
+) => [
+  for (final w in fillWanted(
+    catalogueOf(db),
+    device: syncEngineOf(db).deviceUid,
+    mode: KeepMode.parse(mode),
+    keep: keep.toSet(),
+    target: FormatProfile.tryParse(target) ?? FormatProfile.original,
+    kept: keptPrefix == null ? null : KeptArea(phoneLocation(db), keptPrefix),
+    limit: limit,
+  ))
+    {'uid': w.uid, 'why': w.why.name, 'replaces': w.replaces},
+];
+
+/// Of the files [ids] the fill replaced by a better kept copy (5.3 H3),
+/// the paths of this phone's own that may go: [mayDropReplaced] with the
+/// keep format [keptAs]. The caller deletes them, then their rows.
+List<String> replacedPathsJob(Database db, List<int> ids, String keptAs) {
+  if (ids.isEmpty) return const [];
+  final f = FormatProfile.tryParse(keptAs) ?? FormatProfile.original;
+  return [
+    for (final r in db.select(
+      'SELECT path, codec, bitrate, sample_rate, bit_depth FROM files '
+      'WHERE location_id = ? AND id IN (${List.filled(ids.length, '?').join(',')})',
+      [phoneLocation(db), ...ids],
+    ))
+      if (mayDropReplaced(r, f)) r['path'] as String,
+  ];
+}
+
 /// The last-copy rule (5.0 D.4) for this phone's file at [path], whose
 /// bytes hash to [sha] (null when it couldn't be read): the hash is kept
 /// (it syncs), then what the other devices hold of the song is weighed

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:mai_an_core/catalogue.dart'
-    show CopyChoice, StreamFailed, StreamPlan;
+import 'package:mai_an_core/catalogue.dart' show CopyChoice, StreamFailed;
 
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
@@ -114,8 +113,8 @@ Future<void> downloadGrey(
 
 /// Plays the grey song [t] from the device that has it (5.0 D2.5), now or
 /// next ([next]). Says why when it can't: streaming off, mobile data on
-/// Wi-Fi only, no device that has it reachable. Over the remote link on a
-/// costly path it says what it costs and asks first.
+/// Wi-Fi only, no device that has it reachable. Stream songs alone
+/// decides whether it streams on mobile data (5.3): no second question.
 Future<void> streamGrey(
   CompanionSyncManager? sync,
   PlayerController? player,
@@ -150,7 +149,9 @@ Future<void> streamGrey(
 }
 
 /// Check whether this phone may load a missing song before starting its
-/// stream, including when bringing playback back from a Companion.
+/// stream, including when bringing playback back from a Companion. The
+/// Stream songs setting decides (5.3): Always streams on mobile data and
+/// over the relay without asking; Wi-Fi only refuses on mobile data.
 Future<bool> allowGreyStream(
   CompanionSyncManager? sync,
   String uid,
@@ -163,9 +164,8 @@ Future<bool> allowGreyStream(
     return false;
   }
   try {
-    final (:plan, :cached) = await streamer.prepare(uid);
-    if (plan.localPath != null || cached) return true;
-    return sync.okToMove('Stream $title?', () => plan.copy?.size, go: 'Stream');
+    await streamer.prepare(uid);
+    return true;
   } on StreamFailed catch (e) {
     say(e.message);
     return false;
@@ -177,10 +177,12 @@ Future<bool> allowGreyStream(
 Future<String?> songOfRow(LibraryRepository? repo, String path) async =>
     streamedSong(path) ?? await repo?.songUidAt(path);
 
-/// Plays the row at [path] from the copy [c] chosen in Now playing's
-/// quality menu (5.0 D2.7), this play only: the phone's own file from
-/// disk, another device's streamed (the data-cost question as for any
-/// stream). [uid] is the row's song.
+/// Plays the row now playing from the copy [c] chosen in Now playing's
+/// quality menu (5.0 D2.7), this play only: the row's own file from disk,
+/// any other copy through the streamer's pin (another device's as the
+/// Stream songs setting allows). The row stays the same row, so its art,
+/// its place in the queue and what the computer shows don't change; only
+/// the sound's source does, from the same place. [uid] is the row's song.
 Future<void> playCopy(
   CompanionSyncManager? sync,
   PlayerController player,
@@ -188,9 +190,9 @@ Future<void> playCopy(
   CopyChoice c, {
   required void Function(String) say,
 }) async {
-  if (c.copy.here) {
+  if (c.copy.here && c.copy.path == player.currentPath) {
     sync?.streamer?.unpin();
-    player.replaceCurrent(c.copy.path);
+    player.playCurrentFrom(null);
     return;
   }
   final streamer = sync?.streamer;
@@ -199,28 +201,15 @@ Future<void> playCopy(
     return;
   }
   streamer.pin(uid, c.copy);
-  final StreamPlan plan;
-  final bool cached;
   try {
-    (:plan, :cached) = await streamer.prepare(uid);
+    await streamer.prepare(uid);
   } on StreamFailed catch (e) {
     streamer.unpin();
     say(e.message);
     return;
   }
-  if (plan.localPath == null && !cached) {
-    final ok = await sync.okToMove(
-      'Stream ${c.title}?',
-      () => plan.copy?.size,
-      go: 'Stream',
-    );
-    if (!ok) {
-      streamer.unpin();
-      return;
-    }
-  }
-  player.replaceCurrent(streamPath(uid));
-  say('Playing ${c.title} from ${c.copy.deviceName}');
+  player.playCurrentFrom(uid);
+  if (!c.copy.here) say('Playing ${c.title} from ${c.copy.deviceName}');
 }
 
 /// What a tap or long press on a grey row opens: where the song is, what
@@ -326,8 +315,7 @@ Future<void> showGreySheet(
                 subtitle: Text(
                   kept
                       ? 'It no longer comes on its own'
-                      : 'It comes on its own over Wi-Fi when you choose What '
-                            'I mark under How your library works',
+                      : 'It comes on its own over Wi-Fi or the cable',
                   style: TextStyle(color: sheet.tones.dim, fontSize: 12),
                 ),
                 onTap: () => Navigator.pop(sheet, keep),

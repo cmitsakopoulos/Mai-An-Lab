@@ -443,6 +443,96 @@ void main() {
       },
     );
 
+    test('a converted copy for a thin link (5.3 R7)', () async {
+      if (ffmpeg == null) return markTestSkipped('no ffmpeg');
+      final token = await pair();
+      final cat = srv.home.catalogue;
+      final loc = cat.ensureLocation(
+        uid: 'music',
+        kind: 'folder',
+        name: 'Music',
+        root: tmp.path,
+      );
+      final flac = '${tmp.path}/noise.flac';
+      final gen = await Process.run(ffmpeg!.path, [
+        '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', //
+        '-i', 'anoisesrc=d=3:c=pink:r=96000:a=0.25', '-ac', '2', flac,
+      ]);
+      expect(gen.exitCode, 0, reason: '${gen.stderr}');
+      final size = File(flac).lengthSync();
+      cat.addFile(
+        loc,
+        'noise.flac',
+        tags: {'title': 'Noise'},
+        facts: FileFacts(codec: 'flac', size: size),
+      );
+      final whole = await call(
+        'GET',
+        '/api/v1/file?loc=music&path=noise.flac&as=aac256',
+        token: token,
+        headers: {'range': 'bytes=0-15'},
+      );
+      expect(whole.status, 206);
+      expect(whole.headers.value('x-converted'), 'aac256');
+      expect(whole.headers.value('x-sha256'), isNull);
+      final total = int.parse(
+        whole.headers.value('content-range')!.split('/').last,
+      );
+      expect(total, lessThan(size));
+      // MP4: "ftyp" at byte 4.
+      expect(String.fromCharCodes(whole.bytes.sublist(4, 8)), 'ftyp');
+      final plain = await call(
+        'GET',
+        '/api/v1/file?loc=music&path=noise.flac',
+        token: token,
+        headers: {'range': 'bytes=0-3'},
+      );
+      expect(String.fromCharCodes(plain.bytes), 'fLaC');
+    });
+
+    test('a stream to a phone is in the link journal (5.3)', () async {
+      final token = await pair();
+      const name = {'x-device-name': 'Pixel%208'};
+      final cat = srv.home.catalogue;
+      final loc = cat.ensureLocation(
+        uid: 'music',
+        kind: 'folder',
+        name: 'Music',
+        root: tmp.path,
+      );
+      File('${tmp.path}/track.flac').writeAsBytesSync([1, 2, 3]);
+      cat.addFile(
+        loc,
+        'track.flac',
+        tags: {'title': 'Track'},
+        facts: const FileFacts(codec: 'flac', size: 3),
+      );
+      for (final r in ['bytes=0-1', 'bytes=2-2']) {
+        await call(
+          'GET',
+          '/api/v1/file?loc=music&path=track.flac',
+          token: token,
+          headers: {...name, 'range': r},
+        );
+      }
+      await call(
+        'GET',
+        '/api/v1/file?loc=music&path=gone.flac',
+        token: token,
+        headers: {...name, 'range': 'bytes=0-1'},
+      );
+      final said = {
+        for (final e in srv.linkWatch.journal.events)
+          if (e.kind.startsWith('stream.')) e.kind: e.data,
+      };
+      expect(said['stream.start']?['song'], 'Track');
+      expect(said['stream.start']?['to'], 'Pixel 8');
+      expect(said['stream.first']?['bytes'], 2);
+      expect(said['stream.done']?['bytes'], 3);
+      expect(said['stream.fail']?['why'], 'no such file on this computer');
+      expect(said['stream.fail']?['song'], 'gone.flac');
+    });
+
     test('same-name phones keep separate cache counts and streams', () async {
       final a = await pair(), b = await pair();
       const name = {'x-device-name': 'Pixel%208'};
@@ -1292,7 +1382,8 @@ void main() {
       () async {
         final token = await pair();
         final bytes = wav(1);
-        srv.layout.format = FormatProfile.cd;
+        // Mirror at lower res (5.3 H2): the only choice that converts.
+        srv.layout.setChoice('lower', lower: FormatProfile.cd);
         final cd = await push(
           'Suite.wav',
           {'size': bytes.length},
@@ -1305,7 +1396,7 @@ void main() {
         final cdProbe = await ffmpeg!.probeAudio(cdPath);
         expect(cdProbe?.sampleRate, 44100);
         expect(cdProbe?.bitDepth, 16);
-        srv.layout.format = FormatProfile.aac256;
+        srv.layout.setChoice('lower', lower: FormatProfile.aac256);
         final aac = await push(
           'Suite.wav',
           {'size': bytes.length},

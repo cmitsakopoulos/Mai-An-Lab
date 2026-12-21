@@ -55,9 +55,9 @@ import 'stream/song_audio_source.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
         FormatProfile,
+        StreamWatch,
         effectiveDownloadFormat,
-        StreamCache,
-        parseDeviceKeepFormat;
+        StreamCache;
 import 'library/grey_actions.dart' show allowGreyStream, playCopy, songOfRow;
 import 'player/lyrics_source.dart';
 import 'stream/streamer.dart';
@@ -256,8 +256,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // the Mac side is ported (phase 8).
   final syncPrefs = Prefs(dataDir);
   await syncPrefs.load();
+  // Kept songs come as originals except under Mirror at lower res (5.3 H2).
   FormatProfile currentDeviceFormat() =>
-      parseDeviceKeepFormat(syncPrefs[KeepHere.formatPref]);
+      KeepHere.reading((k) => syncPrefs[k]).format;
   final downloadCompletion = DownloadCompletionPipeline(
     isPhone: Platform.isAndroid || Platform.isIOS,
     catalogueInsert: library.catalogueTracks,
@@ -755,9 +756,14 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     },
   );
   sync.isMacCopying = () => macCopy.active;
+  // Every stream, both ways, in the link journal the computer keeps too
+  // (5.3: remote streams failed with no trace).
+  final streamWatch = StreamWatch((k, d) => sync.onLinkEvent?.call(k, d));
   // Any part of the phone's files, for a device that streams them (5.0
   // D2.4).
   FileRangeService(
+    watch: streamWatch,
+    route: () => sync.routeWords,
     onKeep: macCopy.served,
     find: ({sha, loc, path}) async =>
         library.repository?.ownFile(sha: sha, loc: loc, path: path),
@@ -766,9 +772,22 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       if (c == null || !sync.isConnected) return null;
       return (bytes) async => '${(await c.uploadRpcBlob(bytes))['handle']}';
     },
-    cost: () async {
+    // 5.3: Stream songs alone decides what goes over mobile data, both
+    // ways; a relay alone never asks.
+    refuse: () async {
       await sync.refreshLinkCost();
-      return (sync.linkCost, sync.heavy(automatic: false));
+      if (sync.linkCost?.metered != true) return null;
+      if (sync.streamer?.mode == StreamMode.always) return null;
+      return 'The phone is on mobile data, and streams there only when its '
+          'Stream songs setting is Always.';
+    },
+    // 5.3 H3: the computer's fill copies songs for later: never over
+    // mobile data, whatever Stream songs says.
+    refuseFill: () async {
+      await sync.refreshLinkCost();
+      if (sync.linkCost?.metered != true) return null;
+      return 'The phone is on mobile data: songs are copied to the computer '
+          'on Wi-Fi or the cable.';
     },
   ).registerRpc(sync.rpc);
   // Songs this phone hasn't got, played from the device that has them
@@ -781,11 +800,15 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     devices: sync.streamDevices,
     myName: () => sync.client?.deviceName ?? 'This phone',
     myId: () => sync.client?.streamDestination,
+    serverUid: () => sync.serverUid,
     songInfo: (id) async => library.repository?.streamSongInfo(id),
     metered: () async => await sync.meteredProbe?.call() ?? false,
     pref: syncHost.pref,
     savePref: syncHost.savePref,
   );
+  streamer
+    ..watch = streamWatch
+    ..route = (() => sync.routeWords);
   // Keep on this phone from the cache (5.0 D2.8).
   streamer
     ..receiveDir = downloadHost.downloadDir

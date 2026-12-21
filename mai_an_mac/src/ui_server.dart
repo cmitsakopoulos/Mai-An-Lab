@@ -26,6 +26,7 @@ import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'home.dart';
 import 'folder_browser.dart';
+import 'layout_here.dart' show LibraryLayout;
 import 'library_link.dart';
 import 'library_where.dart';
 import 'lookup.dart';
@@ -1127,6 +1128,15 @@ class UiServer {
           return _bad(req, e.message, 502);
         }
         return _ok(req);
+      case '/api/remote/port':
+        final b = await _body(req);
+        final v = b['port'];
+        try {
+          await server.remote.setUdpPort(v is num ? v.toInt() : -1);
+        } on FormatException catch (e) {
+          return _bad(req, e.message);
+        }
+        return _ok(req);
       case '/api/remote/pair/cancel':
         await server.remote.closePairing();
         return _ok(req);
@@ -1215,36 +1225,55 @@ class UiServer {
           return _bad(req, e.message, 409);
         }
         return _ok(req, {'role': server.role.name});
-      // What this computer keeps (5.0 D.3, 5.2 C7).
+      // Sync this computer (5.0 D.3, 5.2 C7, 5.3 H2): `choice` is mirror,
+      // lower (with `format`, the quality) or independent. `mode` and a
+      // `format` alone stay for older pages.
       case '/api/layout':
         final b = await _body(req);
+        final c = b['choice'];
         final m = b['mode'];
         final rawFmt = b['format'];
-        if (m == null && rawFmt == null) {
-          return _bad(req, 'Pick how the library works here');
+        if (c == null && m == null && rawFmt == null) {
+          return _bad(req, 'Pick how this computer syncs');
         }
-        if (m != null) {
-          if (m is! String || !KeepMode.values.any((k) => k.name == m)) {
-            return _bad(req, 'Pick how the library works here');
-          }
-          server.layout.mode = KeepMode.parse(m);
-        }
+        FormatProfile? fmt;
         if (rawFmt != null) {
-          final parsed = FormatProfile.tryParse(rawFmt);
-          if (parsed == null || !FormatProfile.deviceFormats.contains(parsed)) {
+          fmt = FormatProfile.tryParse(rawFmt);
+          if (fmt == null || !FormatProfile.deviceFormats.contains(fmt)) {
             return _bad(req, 'Pick a valid storage format');
           }
-          server.layout.format = parsed;
-          await server.sayRecord(force: true);
         }
+        if (c != null) {
+          if (c is! String || !LibraryLayout.choices.contains(c)) {
+            return _bad(req, 'Pick Mirror, Mirror at lower res or Independent');
+          }
+          if (c == 'lower' && fmt == FormatProfile.original) {
+            return _bad(req, 'Pick a lower quality');
+          }
+          server.layout.setChoice(c, lower: c == 'lower' ? fmt : null);
+        } else {
+          if (m != null) {
+            if (m is! String || !KeepMode.values.any((k) => k.name == m)) {
+              return _bad(req, 'Pick how this computer syncs');
+            }
+            server.layout.mode = KeepMode.parse(m);
+          }
+          if (fmt != null) server.layout.format = fmt;
+        }
+        await server.sayRecord(force: true);
         return _ok(req, server.layout.toPage());
+      // A quality picked: Mirror at lower res in it; Original is Mirror.
       case '/api/layout/format':
         final b = await _body(req);
         final parsed = FormatProfile.tryParse(b['format']);
         if (parsed == null || !FormatProfile.deviceFormats.contains(parsed)) {
           return _bad(req, 'Pick a valid storage format');
         }
-        server.layout.format = parsed;
+        if (parsed == FormatProfile.original) {
+          server.layout.setChoice('mirror');
+        } else {
+          server.layout.setChoice('lower', lower: parsed);
+        }
         await server.sayRecord(force: true);
         return _ok(req, server.layout.toPage());
       // This computer's stream cache limit and Clear (5.0 D2.10).
@@ -1259,6 +1288,30 @@ class UiServer {
           'freed': freed,
           'used': await server.playback.streamUsage(),
           'limit': server.playback.streamLimit,
+        });
+      // Stream from first and On slow connections (5.3 R10).
+      case '/api/stream-prefs':
+        final b = await _body(req);
+        final first = b['first'];
+        final slow = b['slow'];
+        if (first == null && slow == null) {
+          return _bad(req, 'Pick how songs stream here');
+        }
+        if (first != null) {
+          if (first is! String || first.isEmpty) {
+            return _bad(req, 'Pick a device to stream from first');
+          }
+          server.settings.set('stream_first', first);
+        }
+        if (slow != null) {
+          if (slow != 'small' && slow != 'original') {
+            return _bad(req, 'Pick Smaller copies or Original quality');
+          }
+          server.settings.set('stream_slow', slow);
+        }
+        return _ok(req, {
+          'first': server.streamFirst,
+          'slow': server.streamSlow,
         });
       case '/api/stream-cache/clear':
         final freed = await server.clearStreamCache();
@@ -1288,8 +1341,8 @@ class UiServer {
         if (server.layout.mode == KeepMode.all) {
           return _bad(
             req,
-            'This computer keeps everything, so what goes would come back. '
-            'Choose another way under “This computer keeps” first.',
+            'This computer mirrors the library, so what goes would come '
+            'back. Choose Independent under Sync this computer first.',
           );
         }
         final me = server.home.sync.deviceUid;
@@ -1580,8 +1633,7 @@ class UiServer {
         if (!server.providersAllowed) {
           return _bad(req, CompanionServer.serverNoDownload, 403);
         }
-        if (source is! String ||
-            source != 'soulseek') {
+        if (source is! String || source != 'soulseek') {
           return _bad(req, 'Unknown service');
         }
         final login = b['login'];

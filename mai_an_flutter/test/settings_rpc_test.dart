@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show FormatProfile, KeepMode;
 import 'package:mai_an_lab/assistant/llm_engine.dart';
 import 'package:mai_an_lab/assistant/personality_presets.dart';
 import 'package:mai_an_lab/core/config_file.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
+import 'package:mai_an_lab/sync/keep_here.dart';
 import 'package:mai_an_lab/sync/link_cost.dart';
 import 'package:mai_an_lab/sync/rpc.dart';
 import 'package:mai_an_lab/sync/settings_meta.dart';
@@ -391,6 +393,57 @@ research_mode = "hybrid"
     },
   );
 
+  test('the Mac sets Sync this phone, as on the phone (5.3 H2)', () async {
+    final man = await callRpc('settings.manifest');
+    final data = man['data'] as Map;
+    final fields = [
+      for (final sec in data['sections'] as List)
+        for (final f in (sec as Map)['fields'] as List) f as Map,
+    ];
+    final choice = fields.firstWhere((f) => f['key'] == 'companion.sync');
+    expect(choice['value'], 'independent');
+    expect([for (final o in choice['options'] as List) (o as Map)['value']], [
+      'mirror',
+      'lower',
+      'independent',
+    ]);
+    var rev = data['rev'] as int;
+
+    Future<void> set(String key, Object value) async {
+      final res = await callRpc('settings.set', {
+        'key': key,
+        'value': value,
+        'baseRev': rev,
+      });
+      expect(res['ok'], isTrue, reason: '$res');
+      rev = (res['data'] as Map)['rev'] as int;
+    }
+
+    await set('companion.sync', 'lower');
+    expect(sync.keepHere.choice, SyncChoice.mirrorLower);
+    expect(sync.keepHere.format, FormatProfile.aac256);
+    await set('companion.sync_lower', 'flac_16');
+    expect(sync.keepHere.format, FormatProfile.cd);
+    await set('companion.sync', 'independent');
+    expect(sync.keepHere.mode, KeepMode.picked);
+    expect(sync.keepHere.format, FormatProfile.original);
+    // The quality waits for Mirror at lower res.
+    await set('companion.sync_lower', 'aac_192k');
+    expect(sync.keepHere.format, FormatProfile.original);
+    await set('companion.sync', 'lower');
+    expect(sync.keepHere.format, FormatProfile.aac192);
+    await set('companion.sync', 'mirror');
+    expect(sync.keepHere.mode, KeepMode.all);
+    expect(sync.keepHere.format, FormatProfile.original);
+
+    final bad = await callRpc('settings.set', {
+      'key': 'companion.sync',
+      'value': 'everywhere',
+      'baseRev': rev,
+    });
+    expect(bad['ok'], isFalse);
+  });
+
   test('haptic pickers, AI actions and directive presets (Pack 4)', () async {
     final data = (await callRpc('settings.manifest'))['data'] as Map;
     final fields = {
@@ -474,6 +527,8 @@ research_mode = "hybrid"
         'soulseek.on_device',
         'companion.reachable_timer',
         'companion.reachable_battery',
+        // Only with a streamer, which this test doesn't build.
+        'companion.stream_songs',
       });
 
       // A fresh install's values are the advertised defaults.

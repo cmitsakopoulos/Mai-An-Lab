@@ -283,8 +283,11 @@ void main() {
       final ffmpeg = (await Ffmpeg.find())!;
       final mac = await computer('mac', ffmpeg: ffmpeg);
       final box = await computer('box');
+      // Mirror at lower res (5.3 H2): the format applies with every song kept.
       mac.settings.set('keep_format', FormatProfile.aac192.wire);
       box.settings.set('keep_format', FormatProfile.cd.wire);
+      mac.settings.set('layout', KeepMode.all.name);
+      box.settings.set('layout', KeepMode.all.name);
 
       Future<String> seed(CompanionServer host, String title) async {
         final music = Directory('${tmp.path}/${host.deviceName}-music')
@@ -331,6 +334,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
       expect(peer.lastError, isNull);
+      // Each streams from the other (5.3 H3): both have reached the other.
 
       Future<File> keep(CompanionServer receiver, String title) async {
         final uid =
@@ -339,8 +343,13 @@ void main() {
                   [title],
                 ).single['uid']
                 as String;
-        expect(receiver.fetches.add([uid]), 1);
-        while (receiver.fetches.toPage()['left'] != 0) {
+        // A Mirror may have asked for it already on its own, before the
+        // other computer was reached (that waits quietly, 5.3 H3).
+        final until = DateTime.now().add(const Duration(seconds: 30));
+        while (receiver.fetches.done < 1 ||
+            receiver.fetches.toPage()['left'] != 0) {
+          receiver.fetches.add([uid]);
+          expect(DateTime.now().isBefore(until), isTrue);
           await Future<void>.delayed(const Duration(milliseconds: 20));
         }
         expect(receiver.fetches.failed, isEmpty);
@@ -432,6 +441,32 @@ void main() {
       end: 99,
     );
     expect(utf8.decode(tail.bytes), 'Jóga');
+    // A phone that reaches only the Mac gets box's file through it (5.3
+    // R6); other askers don't.
+    Future<(int, String, String?)> via(String token) async {
+      final c = HttpClient();
+      try {
+        final req = await c.getUrl(
+          Uri.parse(
+            'http://127.0.0.1:${mac.port}/api/v1/file?sha=$sha&for=${p.uid}',
+          ),
+        );
+        req.headers
+          ..set('x-link-protocol', '$linkProtocol')
+          ..set('authorization', 'Bearer $token')
+          ..set('range', 'bytes=4-8');
+        final r = await req.close();
+        final body = await utf8.decodeStream(r);
+        return (r.statusCode, body, r.headers.value('content-range'));
+      } finally {
+        c.close(force: true);
+      }
+    }
+
+    final phone = mac.keys.issue(name: 'Pixel', kind: 'phone');
+    expect(await via(phone), (206, 'bytes', 'bytes 4-8/18'));
+    final other = mac.keys.issue(name: 'Studio', kind: 'computer');
+    expect((await via(other)).$1, 404);
     await expectLater(
       mac.peers.fetchRange(p, sha: '$sha', start: 99, end: 120),
       throwsA(isA<PeerError>()),
@@ -597,8 +632,11 @@ void main() {
       }
     }
 
-    // Own (the default): nothing comes.
-    expect(mac.layout.mode, KeepMode.own);
+    // Independent (What I mark, the default) with nothing marked: nothing
+    // comes; the old Only what I add folds into it (5.3 H2).
+    expect(mac.layout.mode, KeepMode.picked);
+    expect(await mac.layout.fill(), 0);
+    mac.layout.mode = KeepMode.own;
     expect(await mac.layout.fill(), 0);
 
     // What I mark: Two is marked, Two comes.

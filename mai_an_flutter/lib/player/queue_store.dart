@@ -207,7 +207,11 @@ class QueueStore {
     }
     held = true;
     final state = <String, Object?>{
-      'queue': [for (final t in queue) t.data],
+      // A copy picked in the quality menu is for this play only.
+      'queue': [
+        for (final t in queue)
+          t.playFrom == null ? t.data : ({...t.data}..remove(kPlayFrom)),
+      ],
       'current_index': index,
       'position': position,
       'duration': duration,
@@ -302,16 +306,42 @@ class QueueStore {
 /// flet_prefs.json: one flat JSON object. `_save_pref` merges each key into
 /// what is on disk instead of dumping a cached copy, so a stale copy can never
 /// erase keys someone else saved.
+///
+/// One instance per file (5.3): `Prefs(dataDir)` hands every caller the same
+/// object, so all saves queue one after another. Two instances used to save
+/// at once (the sync side and the player): each read the file, added its
+/// key and wrote it back, and the later write dropped the other's key. The
+/// app kept the value in memory until Android restarted it; then a setting
+/// such as Stream songs: Always was back to what it was before.
 class Prefs {
-  Prefs(String dataDir) : path = _join(dataDir, 'flet_prefs.json');
+  factory Prefs(String dataDir) {
+    final path = _join(dataDir, 'flet_prefs.json');
+    return _open.putIfAbsent(path, () => Prefs._(path));
+  }
+
+  Prefs._(this.path);
+
+  static final _open = <String, Prefs>{};
 
   final String path;
   Map<String, Object?> _values = {};
   Future<void> _writes = Future.value();
 
+  /// Keys saved while a [load] reads the file: they win over what it read.
+  final _duringLoad = <Map<String, Object?>>[];
+
+  /// Reads the file. Saves still on their way land first, and one made
+  /// while it reads is kept, so a later load never undoes a save.
   Future<void> load() async {
-    final raw = await _readJson(path);
-    _values = raw is Map ? Map<String, Object?>.from(raw) : {};
+    final during = <String, Object?>{};
+    _duringLoad.add(during);
+    try {
+      await _writes;
+      final raw = await _readJson(path);
+      _values = {if (raw is Map) ...Map<String, Object?>.from(raw), ...during};
+    } finally {
+      _duringLoad.remove(during);
+    }
   }
 
   Object? operator [](String key) => _values[key];
@@ -327,6 +357,9 @@ class Prefs {
 
   Future<void> set(String key, Object? value) {
     _values[key] = value;
+    for (final d in _duringLoad) {
+      d[key] = value;
+    }
     return _writes = _writes.then((_) async {
       try {
         final onDisk = await _readJson(path);

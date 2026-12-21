@@ -5,6 +5,7 @@ import 'package:mai_an_core/catalogue.dart';
 import 'package:test/test.dart';
 
 import '../src/home.dart';
+import '../src/layout_here.dart' show LibraryLayout;
 import '../src/server.dart';
 import '../src/ui_server.dart';
 
@@ -81,6 +82,80 @@ void main() {
       c.close(force: true);
     }
   }
+
+  test('Sync this computer: Mirror, lower res, Independent (5.3 H2)', () async {
+    final (mac, macUi) = await startComputer('Studio Mac');
+    final uid = mac.home.sync.deviceUid;
+    // Independent by default; the old Only what I add folds into it.
+    expect(mac.layout.toPage()['choice'], 'independent');
+    mac.settings.set('layout', 'own');
+    expect(mac.layout.mode, KeepMode.picked);
+    expect(mac.layout.choice, 'independent');
+
+    // Mirror: every song, originals.
+    var (code, r) = await postUi(macUi.port, '/api/layout', {
+      'choice': 'mirror',
+    });
+    expect(code, 200);
+    expect(r['choice'], 'mirror');
+    expect(r['mode'], 'all');
+    expect(r['format'], 'original');
+
+    // Mirror at lower res: AAC 256 at first, then the quality picked; the
+    // record says it, so the other devices send it converted.
+    (code, r) = await postUi(macUi.port, '/api/layout', {'choice': 'lower'});
+    expect(code, 200);
+    expect(r['choice'], 'lower');
+    expect(r['format'], 'aac_256k');
+    (code, r) = await postUi(macUi.port, '/api/layout', {
+      'choice': 'lower',
+      'format': 'flac_16',
+    });
+    expect(r['format'], 'flac_16');
+    expect(keepFormatFor(mac.home.catalogue, uid), FormatProfile.cd);
+    expect(
+      [for (final f in r['lower_formats']! as List) (f as Map)['wire']],
+      ['flac_16', 'aac_320k', 'aac_256k', 'aac_192k'],
+    );
+    (code, _) = await postUi(macUi.port, '/api/layout', {
+      'choice': 'lower',
+      'format': 'original',
+    });
+    expect(code, 400);
+
+    // Independent keeps originals, and remembers the lower quality.
+    (code, r) = await postUi(macUi.port, '/api/layout', {
+      'choice': 'independent',
+    });
+    expect(r['choice'], 'independent');
+    expect(r['mode'], 'picked');
+    expect(r['format'], 'original');
+    expect(r['lower'], 'flac_16');
+    expect(keepFormatFor(mac.home.catalogue, uid), FormatProfile.original);
+    (code, _) = await postUi(macUi.port, '/api/layout', {'choice': 'local'});
+    expect(code, 400);
+  });
+
+  test('the command line answers it before the server starts (5.3 H2)', () {
+    final home = MaiAnHome(
+      Directory.systemTemp.createTempSync('sync_store_').path,
+    );
+    final settings = Settings.load(home);
+    expect(LibraryLayout.chosenIn(settings), isFalse);
+    LibraryLayout.store(settings, 'lower', lower: FormatProfile.aac192);
+    expect(LibraryLayout.chosenIn(settings), isTrue);
+    expect(settings.get('layout'), 'all');
+    expect(settings.get('keep_format'), 'aac_192k');
+    LibraryLayout.store(settings, 'mirror');
+    expect(settings.get('keep_format'), 'original');
+    expect(
+      () =>
+          LibraryLayout.store(settings, 'lower', lower: FormatProfile.original),
+      throwsArgumentError,
+    );
+    expect(() => LibraryLayout.store(settings, 'local'), throwsArgumentError);
+    home.root.deleteSync(recursive: true);
+  });
 
   test(
     'defaults to original, updates via /api/layout/format and syncs independently',
@@ -170,4 +245,31 @@ void main() {
       expect(keepFormatFor(server.home.catalogue, srvUid), FormatProfile.cd);
     },
   );
+
+  test('Stream from first and On slow connections (5.3 R10)', () async {
+    final (mac, macUi) = await startComputer('Studio Mac');
+    final (server, _) = await startComputer(
+      'Home Server',
+      role: DeviceRole.server,
+    );
+    expect((mac.streamFirst, mac.streamSlow), ('server', 'small'));
+    expect(mac.streamPreferred, isNull, reason: 'no server paired yet');
+    await mac.peers.add('127.0.0.1:${server.port}', server.pin);
+    await mac.peers.syncAll();
+    await server.peers.syncAll();
+    await mac.peers.syncAll();
+    expect(mac.streamPreferred, server.home.sync.deviceUid);
+
+    final (bad, _) = await postUi(macUi.port, '/api/stream-prefs', {
+      'slow': 'tiny',
+    });
+    expect(bad, 400);
+    final (ok, r) = await postUi(macUi.port, '/api/stream-prefs', {
+      'first': 'best',
+      'slow': 'original',
+    });
+    expect((ok, r['first'], r['slow']), (200, 'best', 'original'));
+    expect(mac.streamPreferred, isNull);
+    expect(mac.streamSlow, 'original');
+  });
 }
