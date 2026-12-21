@@ -234,7 +234,9 @@ class _FriendsGroupState extends State<FriendsGroup> {
               "list or what you're playing. Music never leaves your "
               'household, and friends never learn your files, logins, '
               'downloads or where your devices are.',
-          footer: 'Friends see you as “$name”. ${_linkFooter(s)}',
+          footer: Theme.of(context).platform == TargetPlatform.iOS
+              ? 'Friends see you as “$name”. Keep Mai An open for invitations. Other deliveries wait for a connected household device.'
+              : 'Friends see you as “$name”. ${_linkFooter(s)}',
           children: [
             for (final x in [...asks, ...waiting, ...friends]) _friendTile(x),
             if (all.isEmpty)

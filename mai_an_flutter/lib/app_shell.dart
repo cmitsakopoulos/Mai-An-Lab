@@ -622,7 +622,13 @@ class AppShellState extends State<AppShell> {
             : (query, source) {
                 final sc = widget.searchController!;
                 switchTab(AppTab.search);
-                unawaited(sc.setSource(source).then((_) => sc.search(query)));
+                unawaited(
+                  sc.searchFromHistory(query, source).then((ok) {
+                    if (!ok && mounted) {
+                      _snack('Choose a connection in Search first.');
+                    }
+                  }),
+                );
               },
       ),
     );

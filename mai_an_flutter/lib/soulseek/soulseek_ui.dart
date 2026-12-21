@@ -1,3 +1,5 @@
+import 'iphone_sharing.dart' show iphoneSharingOf;
+import 'iphone_sharing_page.dart' show IPhoneSharingRow;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -465,7 +467,9 @@ class _SoulseekSheet extends StatelessWidget {
               ],
               const SizedBox(height: 10),
               if (s.isIPhone) ...[
-                Row(
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
                       'Downloads (${transfers.length})',
@@ -475,7 +479,6 @@ class _SoulseekSheet extends StatelessWidget {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const Spacer(),
                     if (transfers.any((t) => t.state.isFinished))
                       TextButton(
                         onPressed: s.clearFinished,
@@ -496,9 +499,20 @@ class _SoulseekSheet extends StatelessWidget {
                 for (final t in transfers)
                   SoulseekDownloadRow(transfer: t, session: s),
               ],
+              if (iphoneSharingOf[s] case final sharing?
+                  when s.supportsMode(IPhoneSoulseekMode.direct) &&
+                      sharing.pickFolder != null) ...[
+                const SizedBox(height: 6),
+                IPhoneSharingRow(
+                  sharing: sharing,
+                  pickFolder: sharing.pickFolder!,
+                  dense: true,
+                ),
+              ]
               // Only when someone is downloading from us: no empty
               // section for a feature most sessions never see.
-              if (s.uploads case final uploads when uploads.isNotEmpty) ...[
+              else if (s.uploads case final uploads
+                  when uploads.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -690,6 +704,10 @@ class SoulseekDownloadRow extends StatelessWidget {
                   : () => session.trySomeoneElse!(t),
             _ => null,
           };
+    final inline =
+        session.isIPhone &&
+        MediaQuery.textScalerOf(context).scale(14) > 18 &&
+        m.action != MessageAction.stop;
     final transferring = t.state == TransferState.transferring;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -740,7 +758,7 @@ class SoulseekDownloadRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 4),
-              if (run != null)
+              if (!inline && run != null && !t.hasOriginal && !t.switchingPeer)
                 m.action == MessageAction.stop
                     ? IconButton(
                         icon: const Icon(Icons.close_rounded, size: 18),
@@ -763,7 +781,9 @@ class SoulseekDownloadRow extends StatelessWidget {
                         onPressed: run,
                         child: Text(m.action.label),
                       ),
-              if (t.state.isFinished && m.action != MessageAction.dismiss)
+              if (!t.hasOriginal &&
+                  t.state.isFinished &&
+                  m.action != MessageAction.dismiss)
                 IconButton(
                   tooltip: 'Dismiss',
                   color: context.tones.dim,
@@ -777,7 +797,8 @@ class SoulseekDownloadRow extends StatelessWidget {
                   icon: const Icon(Icons.close_rounded, size: 18),
                 ),
               // Waiting rows can still be stopped while they offer another way.
-              if (m.action != MessageAction.stop &&
+              if (!t.hasOriginal &&
+                  m.action != MessageAction.stop &&
                   !t.state.isFinished &&
                   (t.state != TransferState.paused || session.isIPhone))
                 IconButton(
@@ -794,6 +815,24 @@ class SoulseekDownloadRow extends StatelessWidget {
                 ),
             ],
           ),
+          if (inline && run != null && !t.hasOriginal && !t.switchingPeer)
+            TextButton(onPressed: run, child: Text(m.action.label)),
+          if (session.isIPhone && t.sourceNote != null)
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                t.sourceNote!,
+                style: TextStyle(color: context.tones.text, fontSize: 14),
+              ),
+            ),
+          if (session.isIPhone &&
+              t.hasOriginal &&
+              session.connectedRoute != null)
+            TextButton.icon(
+              onPressed: () => session.cancel(t, by: 'restore'),
+              icon: const Icon(Icons.undo_rounded),
+              label: const Text('Return to original'),
+            ),
           if (transferring) ...[
             const SizedBox(height: 6),
             ClipRRect(

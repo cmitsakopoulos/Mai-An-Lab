@@ -47,6 +47,12 @@ interface INetView
     /// </summary>
     IPAddress? Source(IPAddress destination, uint index);
 
+    /// <summary>
+    /// Why the last <see cref="Source"/> on this thread gave no address:
+    /// the operation and the error, never an address.
+    /// </summary>
+    SourceFailure? LastSourceFailure => null;
+
     /// <summary>The system resolvers, in order.</summary>
     IReadOnlyList<IPEndPoint> Resolvers();
 
@@ -58,6 +64,65 @@ interface INetView
 
     /// <summary>Route probes for the simulator fixture; null uses the public probes.</summary>
     IPAddress[]? FixtureProbes => null;
+}
+
+/// <summary>Which step of a route lookup failed (socket, bind, connect, localEndpoint, wildcard) and the error.</summary>
+sealed record SourceFailure(string Op, string Error, int Errno)
+{
+    public static SourceFailure From(string op, SocketException e) => new(op, e.SocketErrorCode.ToString(), e.NativeErrorCode);
+    public JsonObject Json() => new() { ["op"] = Op, ["error"] = Error, ["errno"] = Errno };
+}
+
+/// <summary>
+/// This process's file descriptors: how many are open, and the soft and
+/// hard limits. Every socket is one, so a full table makes every new socket
+/// fail whatever the route is. Counts only; never what they are.
+/// </summary>
+static class Descriptors
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct RLimit { public ulong Cur, Max; }
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] static extern int getrlimit(int resource, out RLimit limit);
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] static extern int setrlimit(int resource, ref RLimit limit);
+
+    /// <summary>
+    /// Raises this process's soft descriptor limit to <paramref name="target"/>
+    /// (never above the hard limit, never lowers it). An iPhone app starts
+    /// at 256; one search answered by a few hundred peers holds a socket per
+    /// peer. Returns the soft limit before and after.
+    /// </summary>
+    public static (long Before, long After) EnsureSoftLimit(ulong target)
+    {
+        if (getrlimit(RlimitNofile, out var l) != 0) return (-1, -1);
+        var before = (long)Math.Min(l.Cur, long.MaxValue);
+        if (l.Cur >= target) return (before, before);
+        // The kernel refuses more than its per-process maximum: step down until accepted.
+        for (var want = Math.Min(target, l.Max); want > l.Cur; want /= 2)
+        {
+            var set = l with { Cur = want };
+            if (setrlimit(RlimitNofile, ref set) == 0) return (before, (long)want);
+        }
+        return (before, before);
+    }
+    [DllImport("/usr/lib/libSystem.B.dylib")] static extern int fcntl(int fd, int cmd);
+    const int RlimitNofile = 8, FGetfd = 1;
+
+    public static (long Open, long Soft, long Hard) Snapshot()
+    {
+        if (getrlimit(RlimitNofile, out var l) != 0) return (-1, -1, -1);
+        var soft = (long)Math.Min(l.Cur, long.MaxValue);
+        var hard = l.Max >= long.MaxValue ? -1 : (long)l.Max;
+        var open = 0L;
+        for (var fd = 0; fd < Math.Min(soft, 65536); fd++)
+            if (fcntl(fd, FGetfd) != -1) open++;
+        return (open, soft, hard);
+    }
+
+    public static JsonObject Json()
+    {
+        var (open, soft, hard) = Snapshot();
+        return new JsonObject { ["open"] = open, ["soft"] = soft, ["hard"] = hard };
+    }
 }
 
 /// <summary>
@@ -90,7 +155,17 @@ sealed record RouteEvidence(string Interface, uint Index, IPAddress Local, IPEnd
 /// <item>Changes: <see cref="Recheck"/> runs before every file, every two
 /// seconds while working and on every system path change. A different
 /// interface, index or address, or a route leaving the tunnel, fires
-/// <c>lost</c> once. Nothing re-binds by itself.</item>
+/// <c>lost</c> once. A result that proves nothing either way (no source
+/// address, a source no interface lists yet, a bound probe failing) is
+/// sampled again a few times, under a second in all, with new sockets
+/// refused meanwhile; it fires only if it persists. Existing sockets are
+/// bound to the tunnel and cannot leave it. Nothing re-binds by itself.</item>
+/// <item>Concurrency: one check runs at a time. A caller that arrives while
+/// one runs waits for it and takes its result only if it sampled after the
+/// caller asked. <c>lost</c> is called once, outside every lock, never after
+/// <see cref="Dispose"/>. <see cref="Recheck"/> may wait up to about a
+/// second: never call it under the session's lock or on the main thread;
+/// <see cref="CheckNow"/> answers at once.</item>
 /// </list>
 /// </summary>
 sealed class RouteGuard : IDisposable
@@ -102,35 +177,119 @@ sealed class RouteGuard : IDisposable
 
     readonly INetView view;
     readonly IPAddress[] probes;
-    readonly Action<string, string> lost;
+    readonly int probeCount;
+    readonly JsonObject fdsAtOpen = Descriptors.Json();
+    readonly Action<string, string, JsonObject?> lost;
     Timer? timer;
-    int fired;
 
-    RouteGuard(INetView view, IPAddress[] probes, RouteEvidence evidence, Action<string, string> lost)
+    // Check state, under checkLock. lost is called outside it.
+    readonly object checkLock = new();
+    readonly ManualResetEventSlim stopped = new(false);
+    bool checking;
+    long lastSampleAt;
+    int published;
+    volatile bool settling, disposed, starved;
+    long starvedSince;
+    int starvedSamples;
+    JsonObject? starvedFirst;
+    readonly Action<JsonObject>? note;
+    volatile string? lostWhy;
+
+    /// <summary>Extra samples of an indeterminate result before it counts, and the wait between them.</summary>
+    internal static int SettleSamples = 3;
+    internal static TimeSpan SettleDelay = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>Tests only: runs after each sample of a check, on the checking thread.</summary>
+    internal Action<int>? AfterSampleForTest;
+
+    RouteGuard(INetView view, IPAddress[] probes, int probeCount, RouteEvidence evidence, Action<string, string, JsonObject?> lost,
+        Action<JsonObject>? note = null)
     {
+        this.note = note;
         this.view = view;
         this.probes = probes;
+        this.probeCount = probeCount;
         Evidence = evidence;
         this.lost = lost;
     }
 
     public RouteEvidence Evidence { get; private set; }
-    public string? LostWhy { get; private set; }
+    public string? LostWhy => lostWhy;
+    public string LostCode { get; private set; } = AlbumQueue.Reasons.VpnLost;
+
+    /// <summary>Quiet diagnostics for the end: cause, samples and time. Never shown as the reason.</summary>
+    public JsonObject? LostCheck { get; private set; }
+
+    /// <summary>What every indeterminate failure tells the user: what is known, and what to do.</summary>
+    public const string CouldNotVerify =
+        "Mai-An could not verify the VPN route to Soulseek. Check that your VPN is connected, then start the session again.";
+
+    /// <summary>No socket could be made for the check: the iPhone's connections are all in use.</summary>
+    public const string Busy =
+        "Too many connections are open on this iPhone right now, so Mai-An cannot check the VPN route. Wait a moment and try again.";
 
     /// <summary>Picks the tunnel from the live route table. Null and a reason when unverified.</summary>
-    public static NetInterface? Tunnel(INetView view, IEnumerable<IPAddress> destinations, out IPAddress? local, out string? why)
+    public static NetInterface? Tunnel(INetView view, IEnumerable<IPAddress> destinations, out IPAddress? local, out string? why) =>
+        Tunnel(view, destinations, out local, out why, out _);
+
+    /// <summary>
+    /// As above; <paramref name="cause"/> is set when the failure proves
+    /// nothing about the tunnel: noSource (the system gave no source address,
+    /// or the lookup failed), unlistedSource (a source address no interface
+    /// lists) or boundProbe (the bound lookup failed), as while the system or
+    /// a VPN app reapplies its routes. The reason is then
+    /// <see cref="CouldNotVerify"/>.
+    /// </summary>
+    public static NetInterface? Tunnel(INetView view, IEnumerable<IPAddress> destinations, out IPAddress? local,
+        out string? why, out string? cause) =>
+        Tunnel(view, destinations, int.MaxValue, out local, out why, out cause, out _);
+
+    /// <summary>
+    /// As above, with what failed for the diagnostics: the destination's class
+    /// and ordinal (the first <paramref name="probeCount"/> are probes, the
+    /// rest the server's addresses), whether the lookup was bound, and the
+    /// failed operation and error. Never an address.
+    /// </summary>
+    public static NetInterface? Tunnel(INetView view, IEnumerable<IPAddress> destinations, int probeCount,
+        out IPAddress? local, out string? why, out string? cause, out JsonObject? detail)
     {
         local = null;
         why = null;
+        cause = null;
+        detail = null;
         var all = view.Interfaces();
         NetInterface? chosen = null;
-        foreach (var destination in destinations)
+        var list = destinations as IReadOnlyList<IPAddress> ?? destinations.ToList();
+        JsonObject Detail(int i, bool bound, SourceFailure? f)
         {
+            var d = new JsonObject
+            {
+                ["dest"] = i < probeCount ? $"probe{i}" : $"server{i - probeCount}",
+                ["bound"] = bound,
+            };
+            if (f != null) foreach (var (k, v) in f.Json()) d[k] = v?.DeepClone();
+            return d;
+        }
+        for (var i = 0; i < list.Count; i++)
+        {
+            var destination = list[i];
             var source = view.Source(destination, 0);
-            var owner = source == null ? null : all.FirstOrDefault(i => i.Owns(source));
+            if (source == null)
+            {
+                var failure = view.LastSourceFailure;
+                // No socket could be made at all: this says nothing about the route.
+                var busy = failure?.Error is nameof(SocketError.TooManyOpenSockets) or nameof(SocketError.NoBufferSpaceAvailable);
+                why = busy ? Busy : CouldNotVerify;
+                cause = busy ? "descriptors" : "noSource";
+                detail = Detail(i, false, failure);
+                return null;
+            }
+            var owner = all.FirstOrDefault(i => i.Owns(source));
             if (owner == null)
             {
-                why = "This iPhone has no route to the internet right now.";
+                why = CouldNotVerify;
+                cause = "unlistedSource";
+                detail = Detail(i, false, null);
                 return null;
             }
             if (chosen != null && chosen.Index != owner.Index)
@@ -154,10 +313,14 @@ sealed class RouteGuard : IDisposable
             return null;
         }
         // The bound route must lead to the same address as the default one.
-        foreach (var destination in destinations)
-            if (!Equals(view.Source(destination, chosen.Index), local))
+        for (var i = 0; i < list.Count; i++)
+            if (!Equals(view.Source(list[i], chosen.Index), local))
             {
-                why = "The VPN tunnel refused a bound connection.";
+                var failure = view.LastSourceFailure;
+                var busy = failure?.Error is nameof(SocketError.TooManyOpenSockets) or nameof(SocketError.NoBufferSpaceAvailable);
+                why = busy ? Busy : CouldNotVerify;
+                cause = busy ? "descriptors" : "boundProbe";
+                detail = Detail(i, true, failure);
                 return null;
             }
         return chosen;
@@ -177,7 +340,8 @@ sealed class RouteGuard : IDisposable
     /// is unverified: the caller must not connect.
     /// </summary>
     public static async Task<(RouteGuard? Guard, string? Why)> OpenAsync(INetView view, string host,
-        Action<string, string> lost, CancellationToken ct, IPAddress[]? probes = null, TimeSpan? every = null)
+        Action<string, string, JsonObject?> lost, CancellationToken ct, IPAddress[]? probes = null, TimeSpan? every = null,
+        Action<JsonObject>? note = null)
     {
         probes ??= Probes;
         var tunnel = Tunnel(view, probes, out var local, out var why);
@@ -201,63 +365,176 @@ sealed class RouteGuard : IDisposable
         if (check == null) return (null, why);
         if (check.Index != tunnel.Index || !Equals(again, local))
             return (null, "The VPN changed while connecting. Try again.");
-        var guard = new RouteGuard(view, [.. probes, .. server],
-            new RouteEvidence(tunnel.Name, tunnel.Index, local!, dns, server, DateTimeOffset.UtcNow), lost);
+        var guard = new RouteGuard(view, [.. probes, .. server], probes.Length,
+            new RouteEvidence(tunnel.Name, tunnel.Index, local!, dns, server, DateTimeOffset.UtcNow), lost, note);
         var period = every ?? TimeSpan.FromSeconds(2);
-        guard.timer = new Timer(_ => guard.Poke(), null, period, period);
+        // Timer callbacks run on pool threads, where waiting is allowed.
+        guard.timer = new Timer(_ => guard.Recheck(), null, period, period);
         return (guard, null);
     }
 
-    /// <summary>Null while the route is still the verified one.</summary>
+    /// <summary>
+    /// Null while the route is still the verified one. An indeterminate
+    /// result is sampled again, each time from a fresh interface snapshot,
+    /// before it ends the session; new sockets are refused meanwhile. Blocks
+    /// for up to about a second, and while another check runs: never call it
+    /// under the session's lock or on the main thread.
+    /// </summary>
     public string? Recheck()
     {
-        if (LostWhy != null) return LostWhy;
-        string? why;
-        var code = AlbumQueue.Reasons.VpnChanged;
+        var asked = System.Diagnostics.Stopwatch.GetTimestamp();
+        lock (checkLock)
+        {
+            while (true)
+            {
+                if (lostWhy != null || disposed) return lostWhy;
+                if (!checking) { checking = true; break; }
+                Monitor.Wait(checkLock);
+                // The check that just ended sampled after this call asked: its answer stands.
+                if (!checking && lastSampleAt >= asked) return lostWhy;
+            }
+        }
+        return Run(SettleSamples, decideIndeterminate: true);
+    }
+
+    /// <summary>
+    /// One sample now, without waiting: for callers holding the session's
+    /// lock or on the main thread. While another check is still deciding,
+    /// the route is not verified yet and this says so (it ends nothing).
+    /// </summary>
+    public string? CheckNow()
+    {
+        lock (checkLock)
+        {
+            if (lostWhy != null || disposed) return lostWhy;
+            if (checking || settling) return CouldNotVerify;
+            checking = true;
+        }
+        var why = Run(0, decideIndeterminate: false);
+        return why ?? (Settling ? CouldNotVerify : null);
+    }
+
+    string? Run(int settleSamples, bool decideIndeterminate)
+    {
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        long sampledAt = 0;
+        (string Code, string? Why, string? Cause, JsonObject? Detail) result = default;
+        var samples = 0;
+        var details = new JsonArray();
+        JsonObject? busyNote = null;
+        try
+        {
+            while (true)
+            {
+                sampledAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                samples++;
+                result = Evaluate();
+                if (result.Detail != null) details.Add(result.Detail);
+                AfterSampleForTest?.Invoke(samples);
+                if (result.Why == null || result.Cause is null or "descriptors" || samples > settleSamples || disposed) break;
+                settling = true;
+                if (stopped.Wait(SettleDelay)) break; // disposed: end quietly
+            }
+        }
+        finally
+        {
+            lock (checkLock)
+            {
+                // No socket for the check: no evidence about the route. New sockets
+                // stay refused (they would fail too) until a sample gets through.
+                if (result.Cause == "descriptors" && !disposed)
+                {
+                    starvedSamples++;
+                    if (!starved)
+                    {
+                        starved = true;
+                        starvedSince = System.Diagnostics.Stopwatch.GetTimestamp();
+                        busyNote = new JsonObject { ["state"] = "busy", ["detail"] = result.Detail?.DeepClone(),
+                            ["fds"] = Descriptors.Json(), ["fdsAtOpen"] = fdsAtOpen.DeepClone() };
+                        // The busy note may not reach disk (writing needs a descriptor
+                        // too): the "checked" note repeats it.
+                        starvedFirst = busyNote.DeepClone().AsObject();
+                    }
+                }
+                else if (starved && result.Cause != "descriptors")
+                {
+                    busyNote = new JsonObject { ["state"] = "checked", ["busySamples"] = starvedSamples,
+                        ["busyMs"] = (long)System.Diagnostics.Stopwatch.GetElapsedTime(starvedSince).TotalMilliseconds,
+                        ["first"] = starvedFirst?["detail"]?.DeepClone(), ["fdsAtBusy"] = starvedFirst?["fds"]?.DeepClone(),
+                        ["fds"] = Descriptors.Json() };
+                    starved = false;
+                    starvedSamples = 0;
+                }
+                // A late answer never replaces a decided loss.
+                if (result.Why != null && lostWhy == null && !disposed && result.Cause != "descriptors" &&
+                    (result.Cause == null || decideIndeterminate && samples > settleSamples))
+                {
+                    LostCode = result.Code;
+                    LostCheck = new JsonObject
+                    {
+                        ["cause"] = result.Cause ?? result.Code,
+                        ["samples"] = samples,
+                        ["ms"] = started.ElapsedMilliseconds,
+                        // What failed in each sample, and this process's descriptors
+                        // at login and now: counts and errors, never addresses.
+                        ["detail"] = details,
+                        ["fds"] = Descriptors.Json(),
+                        ["fdsAtOpen"] = fdsAtOpen.DeepClone(),
+                        ["busy"] = starved ? starvedFirst?.DeepClone() : null,
+                    };
+                    lostWhy = result.Why;
+                }
+                lastSampleAt = sampledAt;
+                checking = false;
+                settling = false;
+                Monitor.PulseAll(checkLock);
+            }
+        }
+        if (busyNote != null && !disposed) note?.Invoke(busyNote);
+        Publish();
+        return lostWhy ?? (result.Cause != null ? result.Why : null);
+    }
+
+    (string Code, string? Why, string? Cause, JsonObject? Detail) Evaluate()
+    {
         try
         {
             var now = view.Interfaces().FirstOrDefault(i => i.Index == Evidence.Index);
             if (now == null || now.Name != Evidence.Interface || !now.Owns(Evidence.Local))
-            {
-                code = AlbumQueue.Reasons.VpnLost;
-                why = "The VPN dropped, so Mai-An stopped the album at once.";
-            }
-            else
-            {
-                var tunnel = Tunnel(view, probes, out var local, out why);
-                if (tunnel != null && (tunnel.Index != Evidence.Index || !Equals(local, Evidence.Local)))
-                    why = "Your traffic stopped going through the verified VPN, so Mai-An stopped the album.";
-                else if (tunnel == null)
-                {
-                    code = AlbumQueue.Reasons.VpnUnverified;
-                    why = $"The VPN route could not be verified any more. {why}";
-                }
-            }
+                return (AlbumQueue.Reasons.VpnLost, "The VPN dropped, so Mai-An disconnected at once.", null, null);
+            var tunnel = Tunnel(view, probes, probeCount, out var local, out var why, out var cause, out var detail);
+            if (tunnel != null && (tunnel.Index != Evidence.Index || !Equals(local, Evidence.Local)))
+                return (AlbumQueue.Reasons.VpnChanged,
+                    "Your traffic stopped going through the verified VPN, so Mai-An disconnected.", null, null);
+            if (tunnel == null)
+                return (AlbumQueue.Reasons.VpnUnverified, why, cause, detail);
+            return (AlbumQueue.Reasons.VpnChanged, null, null, null);
         }
         catch (Exception e)
         {
-            code = AlbumQueue.Reasons.VpnUnverified;
-            why = $"The VPN route could not be checked: {e.Message}";
+            return (AlbumQueue.Reasons.VpnUnverified, CouldNotVerify, "checkError",
+                new JsonObject { ["op"] = "check", ["error"] = e.GetType().Name });
         }
-        if (why != null) Fire(code, why);
-        return why;
     }
 
-    /// <summary>Called by the timer and by the app's NWPathMonitor.</summary>
+    /// <summary>Calls lost once, outside every lock, never after Dispose.</summary>
+    void Publish()
+    {
+        if (lostWhy is not string why || disposed || Interlocked.Exchange(ref published, 1) != 0) return;
+        timer?.Dispose();
+        lost(LostCode, why, LostCheck);
+    }
+
+    /// <summary>True while an indeterminate result is being sampled again.</summary>
+    public bool Settling => settling;
+
+    /// <summary>True while no socket could be made for the check (all descriptors in use).</summary>
+    public bool Starved => starved;
+
+    /// <summary>The app's NWPathMonitor: check on a pool thread, never on the caller's.</summary>
     public void Poke()
     {
-        if (Volatile.Read(ref fired) == 0) Recheck();
-    }
-
-    public string LostCode { get; private set; } = AlbumQueue.Reasons.VpnLost;
-
-    void Fire(string code, string why)
-    {
-        if (Interlocked.Exchange(ref fired, 1) != 0) return;
-        LostCode = code;
-        LostWhy = why;
-        timer?.Dispose();
-        lost(code, why);
+        if (lostWhy == null && !disposed) ThreadPool.QueueUserWorkItem(_ => Recheck());
     }
 
     // Darwin netinet/in.h and netinet6/in6.h.
@@ -266,7 +543,7 @@ sealed class RouteGuard : IDisposable
     /// <summary>For Soulseek.NET's configureSocket. Throws so the connection is never attempted unbound.</summary>
     public void Bind(Socket socket)
     {
-        if (LostWhy != null) throw new SocketException((int)SocketError.NetworkUnreachable);
+        if (LostWhy != null || Settling || Starved) throw new SocketException((int)SocketError.NetworkUnreachable);
         if (socket.Connected) throw new SocketException((int)SocketError.NetworkUnreachable);
         BindTo(socket, Evidence.Index);
     }
@@ -343,7 +620,12 @@ sealed class RouteGuard : IDisposable
 
     public void Dispose()
     {
-        Interlocked.Exchange(ref fired, 1);
+        lock (checkLock)
+        {
+            disposed = true;
+            Monitor.PulseAll(checkLock);
+        }
+        stopped.Set();
         timer?.Dispose();
     }
 
@@ -474,17 +756,32 @@ sealed class SystemNetView : INetView
         return null;
     }
 
+    [ThreadStatic] static SourceFailure? lastFailure;
+    public SourceFailure? LastSourceFailure => lastFailure;
+
     public IPAddress? Source(IPAddress destination, uint index)
     {
-        try
+        lastFailure = null;
+        Socket socket;
+        try { socket = new Socket(destination.AddressFamily, SocketType.Dgram, ProtocolType.Udp); }
+        catch (SocketException e) { lastFailure = SourceFailure.From("socket", e); return null; }
+        using (socket)
         {
-            using var socket = new Socket(destination.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
-            if (index != 0) RouteGuard.BindTo(socket, index);
-            socket.Connect(destination, 9);
-            var local = ((IPEndPoint)socket.LocalEndPoint!).Address;
-            return local.Equals(IPAddress.Any) || local.Equals(IPAddress.IPv6Any) ? null : local;
+            if (index != 0)
+                try { RouteGuard.BindTo(socket, index); }
+                catch (SocketException e) { lastFailure = SourceFailure.From("bind", e); return null; }
+            try { socket.Connect(destination, 9); }
+            catch (SocketException e) { lastFailure = SourceFailure.From("connect", e); return null; }
+            IPAddress local;
+            try { local = ((IPEndPoint)socket.LocalEndPoint!).Address; }
+            catch (SocketException e) { lastFailure = SourceFailure.From("localEndpoint", e); return null; }
+            if (local.Equals(IPAddress.Any) || local.Equals(IPAddress.IPv6Any))
+            {
+                lastFailure = new SourceFailure("wildcard", "", 0);
+                return null;
+            }
+            return local;
         }
-        catch (SocketException) { return null; }
     }
 
     public IReadOnlyList<IPEndPoint> Resolvers()
@@ -550,15 +847,45 @@ sealed class FixtureNetView(IPEndPoint dns, string controlRoot) : INetView
     public IReadOnlyList<NetInterface> Interfaces()
     {
         var control = Control;
+        fresh = true;
         return system.Interfaces()
             .Where(i => !(control == "lost" && i.Name == "lo0"))
             .Select(i => i.Name == "lo0" ? i with { Flags = (i.Flags | NetInterface.PointToPoint) & ~NetInterface.Loopback } : i)
             .ToList();
     }
 
+    // "noroute-samples:N" / "unowned-samples:N": the next N route samples
+    // (one per interface snapshot) see no route, or a source address the
+    // interface list doesn't show. Each new control text starts a new count.
+    string seen = "";
+    int remaining;
+    string gapMode = "";
+    bool fresh, gapNow;
+
+    void NextSample(string control)
+    {
+        if (control != seen)
+        {
+            seen = control;
+            var parts = control.Split(':');
+            gapMode = parts.Length == 2 && parts[0].EndsWith("-samples") ? parts[0][..^8] : "";
+            remaining = gapMode.Length > 0 && int.TryParse(parts[1], out var n) ? n : 0;
+        }
+        gapNow = remaining > 0;
+        if (gapNow) remaining--;
+    }
+
     public IPAddress? Source(IPAddress destination, uint index)
     {
         var control = Control;
+        if (fresh)
+        {
+            fresh = false;
+            NextSample(control);
+        }
+        fixtureFailure = gapNow;
+        if (gapNow && gapMode == "noroute") return null;
+        if (gapNow && gapMode == "unowned" && index == 0) return IPAddress.Parse("127.0.0.9");
         if (control == "lost" && index != 0) return null;
         if (control == "wifi" && index == 0)
             return system.Interfaces().FirstOrDefault(i => i.Name == "en0")?.Addresses
@@ -566,6 +893,9 @@ sealed class FixtureNetView(IPEndPoint dns, string controlRoot) : INetView
         return system.Source(destination, index);
     }
 
+    [ThreadStatic] static bool fixtureFailure;
+    public SourceFailure? LastSourceFailure =>
+        fixtureFailure ? new SourceFailure("fixture", "", 0) : system.LastSourceFailure;
     public IReadOnlyList<IPEndPoint> Resolvers() => [dns];
     public bool LoopbackTunnel => true;
     public IPAddress[]? FixtureProbes => [IPAddress.Loopback];

@@ -117,6 +117,31 @@ enum DirectQueuePause {
   vpnChanged,
   vpnUnverified,
   sessionEnded,
+
+  /// The account signed in elsewhere: stays offline until the user acts.
+  kicked,
+
+  /// The engine's worker hit an unexpected error; progress is saved.
+  engineError,
+}
+
+/// What the album's active file is waiting for (iPhone engine snapshot).
+class DirectQueueWait {
+  const DirectQueueWait({required this.phase, this.since, this.placeInQueue});
+
+  /// connecting, requested, queuedRemotely or transferring.
+  final String phase;
+  final DateTime? since;
+  final int? placeInQueue;
+
+  static DirectQueueWait? fromJson(Object? json) {
+    if (json is! Map || json['phase'] is! String) return null;
+    return DirectQueueWait(
+      phase: json['phase'] as String,
+      since: DateTime.tryParse('${json['since']}')?.toLocal(),
+      placeInQueue: (json['placeInQueue'] as num?)?.toInt(),
+    );
+  }
 }
 
 /// The engine's proof that every socket and DNS query is bound to one
@@ -175,6 +200,9 @@ class DirectAlbumQueue {
     this.route,
     this.routeVerified = false,
     this.routeLost,
+    this.worker,
+    this.wait,
+    this.otherFiles = const {},
   });
 
   /// running, paused, finished or none.
@@ -189,12 +217,34 @@ class DirectAlbumQueue {
   final bool routeVerified;
   final String? routeLost;
 
+  /// Whether the engine has a live worker for this queue (null: an engine
+  /// that does not say). Running without a worker is a dead queue.
+  final bool? worker;
+
+  /// What the active file waits for, when the engine says.
+  final DirectQueueWait? wait;
+
+  /// Ids of confirmed files that are not audio (a cover image, a booklet).
+  final Set<String> otherFiles;
+
   bool get running => state == 'running';
   bool get paused => state == 'paused';
 
-  /// Tracks Resume album would still request.
+  /// Running, but nothing in the engine is working on it: not a wait.
+  bool get stalled => running && worker == false;
+
+  /// Files Resume album would still request.
   int get remaining => items
       .where((t) => t.queueState == 'pending' || t.queueState == 'active')
+      .length;
+
+  /// Of [remaining], how many are audio tracks (the rest are covers etc.).
+  int get remainingTracks => items
+      .where(
+        (t) =>
+            (t.queueState == 'pending' || t.queueState == 'active') &&
+            !otherFiles.contains(t.id),
+      )
       .length;
   SoulseekTransfer? get active =>
       items.where((t) => t.queueState == 'active').firstOrNull;
@@ -648,6 +698,28 @@ class SoulseekSession extends Notifier {
   bool _appVisible = true;
   bool get appVisible => _appVisible;
 
+  /// Session diagnostics for the link journal: each phase, each failed
+  /// login's gate and why a session ended, with whether the app was
+  /// visible. Codes only: no account, peer, query, file name or address.
+  void Function(String kind, Map<String, Object?> data)? onSessionEvent;
+
+  /// The engine's own end, kept until [_disconnect] records it.
+  EngineEnd? _endForJournal;
+
+  void _record(String kind, Map<String, Object?> data) {
+    final sink = onSessionEvent;
+    if (sink == null) return;
+    try {
+      sink(kind, {
+        if (_iphoneMode case final mode?) 'mode': mode.name,
+        'visible': _appVisible,
+        ...data,
+      });
+    } catch (e) {
+      soulseekLog('Soulseek journal: $e');
+    }
+  }
+
   DateTime? _stayOnlineUntil;
   DateTime? get stayOnlineUntil => _stayOnlineUntil;
   bool get stayOnline => _stayOnlineUntil != null;
@@ -846,6 +918,7 @@ class SoulseekSession extends Notifier {
       done.complete(true);
     } on SoulseekBlockedException catch (e) {
       _lastFailure = e;
+      _record('slsk.connect.failed', {'block': e.block.name});
       done.complete(false);
       rethrow;
     } catch (e) {
@@ -854,6 +927,7 @@ class SoulseekSession extends Notifier {
         'Could not connect: $e',
       );
       _lastFailure = failure;
+      _record('slsk.connect.failed', {'block': failure.block.name});
       done.complete(false);
       if (_phase != SoulseekPhase.offline) await _teardown();
       throw failure;
@@ -1185,6 +1259,27 @@ class SoulseekSession extends Notifier {
   Future<void> _disconnect(OfflineReason reason, {String? detail}) async {
     if (_phase == SoulseekPhase.offline) return;
     final wasConnected = isConnected;
+    final since = _onlineSince;
+    final end = _endForJournal;
+    _endForJournal = null;
+    _record('slsk.offline', {
+      'reason': reason.name,
+      'wasOnline': wasConnected,
+      'onlineMs': ?(since == null
+          ? null
+          : _now().difference(since).inMilliseconds),
+      if (end != null) ...{
+        'engine': end.reason.name,
+        'code': ?end.code,
+        'check': ?end.check,
+        // The engine's fixed wording (route guard, server end), never
+        // the server's or a user's text.
+        if (end.reason != EngineEndReason.kicked && end.message != null)
+          'engineMessage': end.message!.length > 200
+              ? end.message!.substring(0, 200)
+              : end.message,
+      },
+    });
     final paused = await (_closing ??= _teardown()).whenComplete(
       () => _closing = null,
     );
@@ -1251,10 +1346,10 @@ class SoulseekSession extends Notifier {
       if (!t.state.isFinished && !_filing.contains(t)) {
         t.state = TransferState.paused;
         if (_iphoneMode == IPhoneSoulseekMode.direct) {
-          t.message = 'Paused at ${t.bytes} bytes. Start a session to resume.';
+          t.message = '${pausedDownload(t)} Start a session to resume.';
         } else if (_iphoneMode == IPhoneSoulseekMode.companion) {
-          t.message =
-              'Interrupted at ${t.bytes} bytes. Retry to download this file again.';
+          final after = t.bytes > 0 ? ' after ${transferSize(t.bytes)}' : '';
+          t.message = 'Interrupted$after. Retry to download this file again.';
         }
         t.queuePosition = null;
         paused++;
@@ -1310,6 +1405,10 @@ class SoulseekSession extends Notifier {
   String _offlineText(OfflineReason reason, int paused, [String? detail]) {
     final lead = switch (reason) {
       OfflineReason.user => 'You went offline.',
+      OfflineReason.vpnLost
+          when _iphoneMode == IPhoneSoulseekMode.direct &&
+              (detail?.trim().isNotEmpty ?? false) =>
+        detail!.trim(),
       OfflineReason.vpnLost =>
         'Your VPN dropped, so Mai-An disconnected straight away.',
       OfflineReason.vpnChanged =>
@@ -1373,6 +1472,7 @@ class SoulseekSession extends Notifier {
   /// the VPN go, the server dropped it, or it drained.
   void _onEngineEnded(EngineEnd end) {
     if (_phase == SoulseekPhase.offline) return;
+    _endForJournal = end;
     if (_iphoneMode == IPhoneSoulseekMode.companion &&
         _publicCompanion &&
         _phase == SoulseekPhase.online &&
@@ -1390,6 +1490,9 @@ class SoulseekSession extends Notifier {
     }
     unawaited(
       goOffline(switch (end.reason) {
+        // The iPhone engine's route guard: the verified VPN route went.
+        EngineEndReason.network when _iphoneMode == IPhoneSoulseekMode.direct =>
+          OfflineReason.vpnLost,
         EngineEndReason.network =>
           _iphoneMode == IPhoneSoulseekMode.companion
               ? OfflineReason.error
@@ -1420,6 +1523,7 @@ class SoulseekSession extends Notifier {
       if (isIPhone) notifyListeners();
       return;
     }
+    if (_phase != SoulseekPhase.offline) _record('slsk.app', {});
     if (isIPhone) {
       if (retainsMacConnection) {
         notifyListeners();
@@ -1440,7 +1544,9 @@ class SoulseekSession extends Notifier {
   }
 
   Future<void> appShown() async {
+    final was = _appVisible;
     _appVisible = true;
+    if (!was && _phase != SoulseekPhase.offline) _record('slsk.app', {});
     if (isIPhone) {
       _scheduleMacReconnect();
       if (communityAvailable) chat.sessionOnline();
@@ -1561,6 +1667,7 @@ class SoulseekSession extends Notifier {
           ? 'Soulseek signed in somewhere else. Tap Start session to sign in here again.'
           : 'Wait for the session to close.',
     );
+    _record('slsk.connect.search', const {});
     await goOnline(explicitStart: true);
   }
 
@@ -1569,6 +1676,7 @@ class SoulseekSession extends Notifier {
   Future<Stream<SoulseekResponse>> search(
     String query, {
     bool Function()? stillCurrent,
+    DirectSearchControl? control,
   }) async {
     final route = connectedRoute;
     await goOnline(resume: true);
@@ -1589,19 +1697,23 @@ class SoulseekSession extends Notifier {
     final out = StreamController<SoulseekResponse>();
     _searchOuts.add(out);
     late final StreamSubscription<SoulseekResponse> sub;
-    sub = engine
-        .search(query)
-        .listen(
-          out.add,
-          onError: (Object e) {
-            if (!out.isClosed) out.addError(e);
-          },
-          onDone: () {
-            _searchSubs.remove(sub);
-            _searchOuts.remove(out);
-            out.close();
-          },
-        );
+    final responses =
+        control != null &&
+            _iphoneMode == IPhoneSoulseekMode.direct &&
+            engine is DirectSearchEngine
+        ? (engine as DirectSearchEngine).searchControlled(query, control)
+        : engine.search(query);
+    sub = responses.listen(
+      out.add,
+      onError: (Object e) {
+        if (!out.isClosed) out.addError(e);
+      },
+      onDone: () {
+        _searchSubs.remove(sub);
+        _searchOuts.remove(out);
+        out.close();
+      },
+    );
     _searchSubs.add(sub);
     out.onCancel = () {
       _searchSubs.remove(sub);
@@ -1712,6 +1824,147 @@ class SoulseekSession extends Notifier {
   /// at most once as that action moves through the same result group.
   final _retryingAlternatives = <SoulseekTransfer>{};
 
+  void rememberIPhoneSources(String id, List<SoulseekPeerFile> peers) {
+    if (isIPhone) _transfers[id]?.alternatives = peers;
+  }
+
+  /// One explicit iPhone action, bound to this transfer and session. A lookup
+  /// is a single track search, never a change to the user's Search tab.
+  Future<void> changeIPhoneSource(
+    SoulseekTransfer t,
+    Future<List<SoulseekPeerFile>> Function() lookup,
+  ) async {
+    final route = connectedRoute;
+    final engine = _engine;
+    bool eligible() =>
+        !_disposed &&
+        identical(_transfers[t.id], t) &&
+        t.queueState != 'pending' &&
+        !t.hasOriginal &&
+        !_filing.contains(t) &&
+        transferMessage(t, now: now(), lastBytesAt: t.lastBytesAt).action ==
+            MessageAction.trySomeoneElse;
+    if (!isIPhone || t.switchingPeer || !eligible()) return;
+    if (route == null || engine == null) {
+      t.sourceNote = 'Start a Soulseek session to find another copy.';
+      notifyListeners();
+      return;
+    }
+    final tried = {
+      ...t.triedPeers.map((name) => name.toLowerCase()),
+      t.username.toLowerCase(),
+    };
+    // Grouping ranks offers by title, format and approximate size. Do
+    // not silently switch to a different artist or a much longer version.
+    bool compatible(SoulseekFile file) {
+      final original = t.file.segments;
+      final candidate = file.segments;
+      if (original.length >= 3 &&
+          candidate.length >= 3 &&
+          original[original.length - 3].toLowerCase() !=
+              candidate[candidate.length - 3].toLowerCase()) {
+        return false;
+      }
+      final length = t.file.lengthSeconds;
+      final other = file.lengthSeconds;
+      return length == null || other == null || (length - other).abs() <= 2;
+    }
+
+    SoulseekPeerFile? pick() => t.alternatives
+        .where(
+          (offer) =>
+              offer.file.size > 0 &&
+              compatible(offer.file) &&
+              offer.username.trim().isNotEmpty &&
+              !tried.contains(offer.username.toLowerCase()) &&
+              !_transfers.containsKey(
+                '${offer.username}|${offer.file.filename}',
+              ) &&
+              !_staging.contains((
+                engine,
+                '${offer.username}|${offer.file.filename}',
+              )),
+        )
+        .firstOrNull;
+    t.switchingPeer = true;
+    try {
+      if (pick() == null) {
+        t.sourceNote = 'Looking for another copy of ${t.file.basename}…';
+        notifyListeners();
+        final offers = await lookup();
+        if (!eligible() || engine != _engine || route != connectedRoute) {
+          t.sourceNote = 'The session or download changed. No switch was made.';
+          return;
+        }
+        t.alternatives = offers;
+      }
+      final next = pick();
+      if (next == null) {
+        t.sourceNote = 'No new matching source. Try another search.';
+        return;
+      }
+      final replacement =
+          SoulseekTransfer(username: next.username, file: next.file)
+            ..requestedTier = t.requestedTier
+            ..alternatives = t.alternatives
+            ..triedPeers = {...t.triedPeers, t.username, next.username};
+      t.sourceNote = 'Trying ${next.username}…';
+      notifyListeners();
+      if (_iphoneMode == IPhoneSoulseekMode.direct) {
+        final key = t.queueKey;
+        if (key == null) {
+          t.sourceNote =
+              'Resume this saved download before changing its source.';
+          return;
+        }
+        final slot = (engine, replacement.id);
+        if (!_staging.add(slot)) return;
+        _confirmedFiles[slot] = next.file;
+        try {
+          final reply = await engine.call('queueReplace', {
+            'key': key,
+            'file': _directFile(replacement),
+          });
+          if (_engine != engine || connectedRoute != route) return;
+          _applyQueue(reply);
+          _transfers[replacement.id]?.alternatives = t.alternatives;
+          await _requestExecution(engine);
+        } finally {
+          _staging.remove(slot);
+          _confirmedFiles.remove(slot);
+        }
+      } else {
+        // The companion cannot resume partial bytes. Do not interrupt one.
+        if (!t.state.isFinished && t.bytes > 0) {
+          t.sourceNote =
+              'Via Mac would restart this file. Finish or stop it before changing source.';
+          return;
+        }
+        // Reserve the active slot before cancelling a waiter. A folder's
+        // pending requests must not overtake the user's new choice.
+        replacement.sourceNote =
+            'Trying ${next.username} instead of ${t.username}.';
+        _transfers[replacement.id] = replacement;
+        try {
+          _start(replacement);
+        } catch (_) {
+          _transfers.remove(replacement.id);
+          rethrow;
+        }
+        t.triedPeers = replacement.triedPeers;
+        t.sourceNote = 'Switched to ${next.username}.';
+        if (!t.state.isFinished) {
+          cancel(t, by: 'replaced', detail: next.username);
+        }
+      }
+    } catch (error) {
+      t.sourceNote = 'Could not change source. $error';
+    } finally {
+      t.switchingPeer = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   Future<String?> retryAlternative(SoulseekTransfer transfer) async {
     final message = transferMessage(
       transfer,
@@ -1739,7 +1992,9 @@ class SoulseekSession extends Notifier {
       );
       if (!queued) return null;
       transfer.triedPeers = {...transfer.triedPeers, next.username};
-      if (!transfer.state.isFinished) cancel(transfer);
+      if (!transfer.state.isFinished) {
+        cancel(transfer, by: 'replaced', detail: next.username);
+      }
       return next.username;
     } finally {
       _retryingAlternatives.remove(transfer);
@@ -1833,7 +2088,7 @@ class SoulseekSession extends Notifier {
   Future<void> cancelDirectQueue() async {
     final engine = _engine;
     if (_iphoneMode != IPhoneSoulseekMode.direct || engine == null) return;
-    final snapshot = await engine.call('queueCancelAll');
+    final snapshot = await engine.call('queueCancelAll', {'by': 'user'});
     if (identical(engine, _engine) && isConnected) _applyQueue(snapshot);
   }
 
@@ -1908,6 +2163,27 @@ class SoulseekSession extends Notifier {
     notifyListeners();
   }
 
+  /// What the album's active file is waiting for, in one line.
+  String? _waitText(
+    String user,
+    Object? transfer,
+    DirectQueueWait? wait, {
+    required bool album,
+  }) {
+    final since = wait?.since;
+    final at = since == null
+        ? ''
+        : ' since ${since.hour.toString().padLeft(2, '0')}:'
+              '${since.minute.toString().padLeft(2, '0')}';
+    return switch (transfer) {
+      'queuedRemotely' =>
+        "In $user's queue${wait?.placeInQueue == null ? '' : ', position ${wait!.placeInQueue}'}$at."
+            "${album ? ' The rest of the album waits for this file.' : ''}",
+      'transferring' => null,
+      _ => 'Asking $user for this file$at…',
+    };
+  }
+
   void _applyQueue(Map<String, Object?> json, {bool offline = false}) {
     // FFI replies and polled events can arrive in either order.
     if (json['snapshotId'] case final int id) {
@@ -1921,13 +2197,29 @@ class SoulseekSession extends Notifier {
       return;
     }
     final running = json['state'] == 'running' && !offline;
+    final worker = json['worker'] is bool ? json['worker'] as bool : null;
+    final stalled = running && worker == false;
     final items = <SoulseekTransfer>[];
+    final otherFiles = <String>{};
+    DirectQueueWait? wait;
+    // The active file's title, for the rows that wait behind it.
+    String? activeTitle;
+    for (final row in rows.whereType<Map<String, Object?>>()) {
+      if (row['queueState'] == 'active' && row['filename'] is String) {
+        // The file as the peer names it, without extension: titles alone
+        // repeat across an album, track numbers do not.
+        final name = (row['filename'] as String).split(RegExp(r'[\\\\/]')).last;
+        final dot = name.lastIndexOf('.');
+        activeTitle = dot > 0 ? name.substring(0, dot) : name;
+      }
+    }
     for (final row in rows.whereType<Map<String, Object?>>()) {
       final username = row['username'];
       final filename = row['filename'];
       final size = row['size'];
       if (username is! String || filename is! String || size is! num) continue;
       final id = '$username|$filename';
+      if (row['replaces'] case final String oldId) _transfers.remove(oldId);
       var t = _transfers[id];
       final confirmed = _engine == null
           ? null
@@ -1969,7 +2261,22 @@ class SoulseekSession extends Notifier {
       }
       final queueState = row['queueState'] as String?;
       final message = (row['queueMessage'] ?? row['failure']) as String?;
+      if (row['music'] == false ||
+          (indexesFile != null && !indexesFile!(t.file))) {
+        otherFiles.add(id);
+      }
+      if (row['triedPeers'] case final List tried) {
+        t.triedPeers = tried.whereType<String>().toSet();
+      }
+      if (row['sourceNote'] case final String note) {
+        t.sourceNote = note;
+      } else if (t.state == TransferState.paused && running ||
+          queueState == 'cancelled' ||
+          queueState == 'completed') {
+        t.sourceNote = null;
+      }
       t
+        ..hasOriginal = row['hasOriginal'] == true
         ..queueState = queueState
         ..bytes = (row['bytes'] as num?)?.toInt() ?? t.bytes
         ..queuePosition = null;
@@ -2011,46 +2318,74 @@ class SoulseekSession extends Notifier {
           t
             ..state = TransferState.cancelled
             ..message = message ?? 'Cancelled';
-        case 'active' when running:
+        case 'active' when running && !stalled:
+          final rowWait = DirectQueueWait.fromJson(row['wait']);
+          wait = rowWait;
           t
             ..state = switch (row['transfer']) {
               'transferring' => TransferState.transferring,
               'queuedRemotely' => TransferState.queuedRemotely,
               _ => TransferState.requested,
             }
-            ..message = message;
-        case _ when running:
+            ..queuePosition = rowWait?.placeInQueue
+            ..message =
+                message ??
+                _waitText(
+                  username,
+                  row['transfer'],
+                  rowWait,
+                  album: rows.length > 1,
+                );
+        case _ when running && !stalled:
           t
             ..state = TransferState.requested
-            ..message = 'Waiting in the album queue';
+            ..message = activeTitle == null
+                ? 'Waiting in the album queue'
+                : 'Waiting for “$activeTitle” first (one file at a time)';
         case _:
           t
             ..state = TransferState.paused
-            ..message = 'Paused at ${t.bytes} of ${t.file.size} bytes.';
+            ..message = pausedDownload(t);
       }
       items.add(t);
     }
     final route = json['route'];
+    final pauseJson = json['pause'] is Map<String, Object?>
+        ? json['pause'] as Map<String, Object?>
+        : null;
+    // Replacement and rollback both change a single slot's peer identity.
+    // Never leave the previous queue row active in Downloads.
+    final present = items.map((t) => t.id).toSet();
+    for (final prior in _directQueue?.items ?? const <SoulseekTransfer>[]) {
+      if (!present.contains(prior.id) &&
+          identical(_transfers[prior.id], prior) &&
+          !prior.state.isFinished &&
+          !_filing.contains(prior)) {
+        _transfers.remove(prior.id);
+      }
+    }
     _directQueue = DirectAlbumQueue(
-      state: offline && json['state'] == 'running'
+      // Running without a worker is a dead queue, not a wait: show it as
+      // paused so Resume album restarts it.
+      state: (offline && json['state'] == 'running') || stalled
           ? 'paused'
           : json['state'] as String,
+      worker: worker,
+      wait: wait,
+      otherFiles: otherFiles,
       items: items,
       policy: DirectLeavePolicy.values
           .where((p) => p.name == json['policy'])
           .firstOrNull,
-      pause: DirectQueuePause.values
-          .where(
-            (p) =>
-                p.name ==
-                (json['pause'] is Map<String, Object?>
-                    ? (json['pause'] as Map<String, Object?>)['reason']
-                    : null),
-          )
-          .firstOrNull,
-      message: json['pause'] is Map
-          ? (json['pause'] as Map)['message'] as String?
-          : null,
+      pause: stalled
+          ? DirectQueuePause.engineError
+          : DirectQueuePause.values
+                .where((p) => p.name == pauseJson?['reason'])
+                .firstOrNull,
+      message: stalled
+          ? 'The album stopped moving: nothing on this iPhone is working on '
+                'it. Progress is saved. Tap Resume album.'
+          : pauseJson?['message'] as String?,
       bytesDone: (json['bytesDone'] as num?)?.toInt() ?? 0,
       bytesTotal: (json['bytesTotal'] as num?)?.toInt() ?? 0,
       route: route is Map
@@ -2092,7 +2427,7 @@ class SoulseekSession extends Notifier {
         t.message = message;
       } else {
         t.state = TransferState.paused;
-        t.message = 'Paused at ${t.bytes} of ${t.file.size} bytes.';
+        t.message = pausedDownload(t);
       }
     }
   }
@@ -2123,7 +2458,11 @@ class SoulseekSession extends Notifier {
     }
   }
 
-  void cancel(SoulseekTransfer t) {
+  /// Stops one download. [by] says who asked, and is saved with an album
+  /// track so its row says so: `user` (this phone's Stop), `replaced`
+  /// (another source took over; [detail] is that peer) or `remote` (a
+  /// paired device; [detail] is its name).
+  void cancel(SoulseekTransfer t, {String by = 'user', String? detail}) {
     if (!identical(_transfers[t.id], t)) return;
     if (t.state.isFinished) return;
     if (_filing.contains(t)) {
@@ -2143,7 +2482,7 @@ class SoulseekSession extends Notifier {
       }
       unawaited(
         engine
-            .call('queueCancel', {'key': key})
+            .call('queueCancel', {'key': key, 'by': by, 'detail': ?detail})
             .then((snapshot) {
               if (identical(engine, _engine) && isConnected) {
                 _applyQueue(snapshot);
@@ -2483,6 +2822,88 @@ class SoulseekSession extends Notifier {
         notifyListeners();
         return;
       }
+      // Quiet: the route check could not make a socket (all descriptors in
+      // use) and later got through again. Counts and errors only.
+      if (e.type == 'routeCheck') {
+        _record('slsk.route', e.data);
+        return;
+      }
+      // Each search's counts: answers, peers turned away or reclaimed,
+      // peak sockets and its outcome. Never the query, a peer or a file.
+      if (e.type == 'searchStats') {
+        // Only phase and the terminal result describe this search. The window
+        // can also contain unrelated server, Browse, transfer or wishlist traffic.
+        final window = e.data['window'];
+        _record('slsk.search', {
+          if (const {
+            'pending',
+            'queued',
+            'writing',
+            'written',
+            'writeFailed',
+          }.contains(e.data['phase']))
+            'phase': e.data['phase'],
+          if (window is Map)
+            'window': {
+              if (window['overlap'] case final bool overlap) 'overlap': overlap,
+              for (final k in const [
+                'serverFrames',
+                'peerOffers',
+                'invalidOffers',
+                'preAdmissionFailed',
+                'offerReuse',
+                'connected',
+                'connectFailed',
+                'pierceWritten',
+                'pierceFailed',
+                'replyFrames',
+                'repeatFrames',
+                'decodeFailed',
+                'unmatched',
+                'filtered',
+                'delivered',
+              ])
+                if (window[k] case final int count
+                    when count >= 0 && count <= 0x7fffffff)
+                  k: count,
+            },
+          for (final k in const [
+            'responses',
+            'users',
+            'files',
+            'chunks',
+            'locked',
+            'lateReclaimed',
+            'refused',
+            'routeRefused',
+            'reclaimed',
+            'peak',
+            'live',
+            'bound',
+          ])
+            if (e.data[k] case final int count
+                when count >= 0 && count <= 0x7fffffff)
+              k: count,
+          if (const {
+            'cancelled',
+            'completed',
+            'failed',
+            'truncated',
+          }.contains(e.data['outcome']))
+            'outcome': e.data['outcome'],
+          if (const {
+            'stop',
+            'cap',
+            'replaced',
+            'failed',
+            'completed',
+            'cancelled',
+            'background',
+          }.contains(e.data['reason']))
+            'reason': e.data['reason'],
+        });
+        return;
+      }
     }
     // Messages the server replays at login may come before Mai-An sees
     // the login finish: stored now, acknowledged once online.
@@ -2501,9 +2922,47 @@ class SoulseekSession extends Notifier {
       known
         ..state = u.state
         ..bytes = u.bytes
-        ..message = u.message;
+        ..message = u.message
+        ..reason = u.reason;
     }
+    onUpload?.call(_uploads[u.id]!);
     notifyListeners();
+  }
+
+  /// Each upload change as the engine reports it (iPhone upload history).
+  void Function(SoulseekUpload upload)? onUpload;
+
+  /// Replaces what a connected iPhone Direct session shares, without ending
+  /// it. The engine swaps its index when the last part arrives and cancels
+  /// any queued or active upload of a file the new list no longer holds.
+  /// False when there is no Direct session to update.
+  Future<bool> publishDirectShares(List<Map<String, Object?>> parts) async {
+    final engine = _engine;
+    if (_iphoneMode != IPhoneSoulseekMode.direct ||
+        !isConnected ||
+        engine == null) {
+      return false;
+    }
+    for (final part in parts) {
+      await engine.call('setShares', part);
+    }
+    return true;
+  }
+
+  /// What the Direct engine offers peers right now: `files`, `folders`,
+  /// `bytes`, `paused`. Null without a connected Direct session.
+  Future<Map<String, Object?>?> directShareStatus() async {
+    final engine = _engine;
+    if (_iphoneMode != IPhoneSoulseekMode.direct ||
+        !isConnected ||
+        engine == null) {
+      return null;
+    }
+    try {
+      return await engine.call('shareStatus');
+    } on SoulseekEngineException {
+      return null;
+    }
   }
 
   /// Stops sending a file to another user.
@@ -2523,6 +2982,22 @@ class SoulseekSession extends Notifier {
     notifyListeners();
   }
 
+  /// One file at a time: say which one, and what it waits for.
+  String _albumLine(DirectAlbumQueue q) {
+    final left = q.remaining;
+    final active = q.active;
+    final what = switch (active?.state) {
+      TransferState.transferring => 'downloading',
+      TransferState.queuedRemotely =>
+        "in ${active!.username}'s queue"
+            "${active.queuePosition == null ? '' : ' (position ${active.queuePosition})'}",
+      TransferState.requested => 'asking ${active!.username}',
+      _ => 'starting',
+    };
+    return '$left file${left == 1 ? '' : 's'} left · 1 $what, '
+        '${left - 1} waiting for it';
+  }
+
   String get statusLine {
     final parts = <String>[];
     if (activeCount > 0) parts.add('$activeCount downloading');
@@ -2535,6 +3010,10 @@ class SoulseekSession extends Notifier {
       SoulseekPhase.offline => 'Offline',
       SoulseekPhase.connecting =>
         isIPhone ? 'Connecting…' : 'Connecting through VPN…',
+      SoulseekPhase.online
+          when _iphoneMode == IPhoneSoulseekMode.direct &&
+              _directQueue?.running == true =>
+        'Online on this iPhone · ${_albumLine(_directQueue!)}',
       SoulseekPhase.online when isIPhone =>
         _iphoneMode == IPhoneSoulseekMode.direct
             ? 'Online on this iPhone$counts'
@@ -2571,6 +3050,7 @@ class SoulseekSession extends Notifier {
     if (_phase == p) return;
     final was = _phase;
     _phase = p;
+    _record('slsk.phase', {'phase': p.name, 'was': was.name});
     _updateMacDownloadActivity();
     // Tell the engine to stop by itself once nothing moves: Android may
     // freeze Mai-An in the background and it can't say so then.

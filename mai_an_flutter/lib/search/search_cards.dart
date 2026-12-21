@@ -297,7 +297,8 @@ class SearchEmptyState extends StatelessWidget {
         fontWeight: compact ? FontWeight.w400 : FontWeight.w600,
       ),
     );
-    if (compact) {
+    if (compact &&
+        (action == null || MediaQuery.textScalerOf(context).scale(14) <= 20)) {
       return Container(
         margin: const EdgeInsets.only(bottom: 8),
         padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),

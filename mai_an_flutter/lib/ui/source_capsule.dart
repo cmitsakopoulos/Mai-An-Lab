@@ -211,7 +211,15 @@ class _SourceCapsuleState extends State<SourceCapsule> {
               src == 'soulseek' || (soulseekUp && !widget.onSearchTab);
           final ended = isSlsk && s != null && s.phase == SoulseekPhase.offline;
           final dotColor = ended ? context.tones.dim : context.source(src);
-          final leftTitle = isSlsk ? 'Soulseek' : sourceDisplayName(src);
+          final leftTitle = isSlsk && s?.isIPhone == true
+              ? switch (s!.iphoneMode) {
+                  IPhoneSoulseekMode.direct => 'Soulseek · Direct',
+                  IPhoneSoulseekMode.companion => 'Soulseek · Mac',
+                  null => 'Soulseek',
+                }
+              : isSlsk
+              ? 'Soulseek'
+              : sourceDisplayName(src);
           final leftStatus = isSlsk && s != null
               ? soulseekShortStatus(s)
               : (search?.sourceStatus(src).text ?? 'Ready');

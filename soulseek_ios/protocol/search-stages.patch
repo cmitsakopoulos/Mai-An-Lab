@@ -1,0 +1,221 @@
+--- a/src/Messaging/Handlers/PeerMessageHandler.cs
++++ b/src/Messaging/Handlers/PeerMessageHandler.cs
+@@ -97,12 +97,26 @@ namespace Soulseek.Messaging.Handlers
+                 {
+                     case MessageCode.Peer.SearchResponse:
+-                        var searchResponse = SearchResponseFactory.FromByteArray(message);
++                        SoulseekClient.ObserveSearch(SearchSignal.ReplyFrame);
++                        if (connection is MessageConnection peer && peer.RepeatReply())
++                        {
++                            SoulseekClient.ObserveSearch(SearchSignal.RepeatFrame);
++                        }
+
+-                        var active = SoulseekClient.Searches.TryGetValue(searchResponse.Token, out var search);
+-                        (connection as MessageConnection)?.ObservePeer(active);
+-                        if (active)
++                        SearchResponse searchResponse;
++                        try
+                         {
+-                            search.TryAddResponse(searchResponse);
++                            searchResponse = SearchResponseFactory.FromByteArray(message);
+                         }
++                        catch
++                        {
++                            SoulseekClient.ObserveSearch(SearchSignal.DecodeFailed);
++                            throw;
++                        }
++
++                        var active = SoulseekClient.Searches.TryGetValue(searchResponse.Token, out var search);
++                        (connection as MessageConnection)?.ObservePeer(active);
++                        SoulseekClient.ObserveSearch(active
++                            ? search.TryAddResponse(searchResponse)
++                            : SearchSignal.Unmatched);
+
+                         break;
+--- a/src/Messaging/Handlers/ServerMessageHandler.cs
++++ b/src/Messaging/Handlers/ServerMessageHandler.cs
+@@ -203,4 +203,5 @@ namespace Soulseek.Messaging.Handlers
+         public async void HandleMessageRead(object sender, byte[] message)
+         {
++            SoulseekClient.ObserveSearch(SearchSignal.ServerFrame);
+             var code = new MessageReader<MessageCode.Server>(message).ReadCode();
+
+@@ -368,5 +369,14 @@ namespace Soulseek.Messaging.Handlers
+
+                     case MessageCode.Server.ConnectToPeer:
+-                        var connectToPeerResponse = ConnectToPeerResponse.FromByteArray(message);
++                        ConnectToPeerResponse connectToPeerResponse;
++                        try
++                        {
++                            connectToPeerResponse = ConnectToPeerResponse.FromByteArray(message);
++                        }
++                        catch
++                        {
++                            SoulseekClient.ObserveSearch(SearchSignal.InvalidOffer);
++                            throw;
++                        }
+
+                         try
+@@ -402,4 +412,5 @@ namespace Soulseek.Messaging.Handlers
+                             {
+                                 Diagnostic.Debug($"Received message ConnectToPeer request from {connectToPeerResponse.Username} ({connectToPeerResponse.IPEndPoint})");
++                                SoulseekClient.ObserveSearch(SearchSignal.Offer);
+                                 await SoulseekClient.PeerConnectionManager.GetOrAddMessageConnectionAsync(connectToPeerResponse).ConfigureAwait(false);
+                             }
+--- a/src/Network/MessageConnection.cs
++++ b/src/Network/MessageConnection.cs
+@@ -188,4 +188,8 @@ namespace Soulseek.Network
+         }
+
++        private int sawReply;
++
++        internal bool RepeatReply() => Interlocked.Exchange(ref sawReply, 1) != 0;
++
+         internal void ObservePeer(bool? activeSearch)
+         {
+--- a/src/Network/PeerConnectionManager.cs
++++ b/src/Network/PeerConnectionManager.cs
+@@ -299,4 +299,5 @@ namespace Soulseek.Network
+                 if (cached)
+                 {
++                    SoulseekClient.ObserveSearch(SearchSignal.OfferReuse);
+                     Diagnostic.Debug($"Retrieved cached message connection to {r.Username} ({r.IPEndPoint}) (type: {connection.Type}, id: {connection.Id})");
+                 }
+@@ -362,13 +363,18 @@ namespace Soulseek.Network
+                     PendingInboundIndirectConnectionDictionary.AddOrUpdate(r.Username, cts, (username, existingCts) => cts);
+
++                    var connected = false;
+                     try
+                     {
+                         await connection.ConnectAsync(cts.Token).ConfigureAwait(false);
++                        connected = true;
++                        SoulseekClient.ObserveSearch(SearchSignal.Connected);
+
+                         var request = new PierceFirewall(r.Token);
+                         await connection.WriteAsync(request.ToByteArray(), cts.Token).ConfigureAwait(false);
++                        SoulseekClient.ObserveSearch(SearchSignal.PierceWritten);
+                     }
+                     catch
+                     {
++                        SoulseekClient.ObserveSearch(connected ? SearchSignal.PierceFailed : SearchSignal.ConnectFailed);
+                         connection.Dispose();
+                         throw;
+--- a/src/Network/Tcp/Connection.cs
++++ b/src/Network/Tcp/Connection.cs
+@@ -50,5 +50,14 @@ namespace Soulseek.Network.Tcp
+             Options = options ?? new ConnectionOptions();
+
+-            TcpClient = tcpClient ?? new TcpClientAdapter(new TcpClient());
++            try
++            {
++                TcpClient = tcpClient ?? new TcpClientAdapter(new TcpClient());
++            }
++            catch
++            {
++                // Only peer message options have this callback, before ConfigureSocket.
++                Options.SearchActivity?.Invoke(SearchSignal.PreAdmissionFailed);
++                throw;
++            }
+
+             // invoke the configuration delegate to allow implementing code to configure
+--- a/src/Options/ConnectionOptions.cs
++++ b/src/Options/ConnectionOptions.cs
+@@ -27,4 +27,12 @@ namespace Soulseek
+     using System.Net.Sockets;
+
++    // Mai-An Direct: fixed, payload-free observations. No network behavior changes.
++    public enum SearchSignal
++    {
++        ServerFrame, Offer, InvalidOffer, PreAdmissionFailed, OfferReuse,
++        Connected, ConnectFailed, PierceWritten, PierceFailed, ReplyFrame,
++        RepeatFrame, DecodeFailed, Unmatched, Filtered, Delivered
++    }
++
+     /// <summary>
+     ///     Options for connections.
+@@ -74,4 +82,5 @@ namespace Soulseek
+         // reply, null for other traffic that must not be reclaimed.
+         public Action<Socket, bool?> PeerActivity { get; set; }
++        public Action<SearchSignal> SearchActivity { get; set; }
+
+         /// <summary>
+--- a/src/Options/SearchOptions.cs
++++ b/src/Options/SearchOptions.cs
+@@ -139,4 +139,7 @@ namespace Soulseek
+         /// </summary>
+         public Action<(SearchStates PreviousState, Search Search)> StateChanged { get; }
++
++        // Per-request boundary between serialization and the local socket write.
++        public Action BeforeWrite { get; set; }
+     }
+ }
+\ No newline at end of file
+--- a/src/SearchInternal.cs
++++ b/src/SearchInternal.cs
+@@ -210,5 +210,5 @@ namespace Soulseek
+         /// </summary>
+         /// <param name="response">The response to add.</param>
+-        public void TryAddResponse(SearchResponse response)
++        public SearchSignal TryAddResponse(SearchResponse response)
+         {
+             if (response.Token != Token)
+@@ -219,5 +219,5 @@ namespace Soulseek
+             if (Disposed)
+             {
+-                return;
++                return SearchSignal.Unmatched;
+             }
+
+@@ -230,10 +230,10 @@ namespace Soulseek
+                     if (!State.HasFlag(SearchStates.InProgress))
+                     {
+-                        return;
++                        return SearchSignal.Unmatched;
+                     }
+
+                     if (!ResponseMeetsOptionCriteria(response))
+                     {
+-                        return;
++                        return SearchSignal.Filtered;
+                     }
+
+@@ -243,5 +243,5 @@ namespace Soulseek
+                         if (!(Options.ResponseFilter?.Invoke(response) ?? true))
+                         {
+-                            return;
++                            return SearchSignal.Filtered;
+                         }
+
+@@ -255,5 +255,5 @@ namespace Soulseek
+                         if (response.FileCount + response.LockedFileCount < Options.MinimumResponseFileCount)
+                         {
+-                            return;
++                            return SearchSignal.Filtered;
+                         }
+                     }
+@@ -282,6 +282,8 @@ namespace Soulseek
+             catch (ObjectDisposedException)
+             {
+-                // noop; response arrived too late and we don't care
++                return SearchSignal.Unmatched;
+             }
++
++            return SearchSignal.Delivered;
+         }
+
+--- a/src/SoulseekClient.cs
++++ b/src/SoulseekClient.cs
+@@ -597,4 +597,7 @@ namespace Soulseek
+         internal virtual ConcurrentDictionary<int, SearchInternal> Searches { get; set; } = new ConcurrentDictionary<int, SearchInternal>();
+         internal virtual ISearchResponder SearchResponder { get; }
++
++        internal void ObserveSearch(SearchSignal signal) =>
++            Options.PeerConnectionOptions.SearchActivity?.Invoke(signal);
+         internal virtual IMessageConnection ServerConnection { get; private set; }
+         internal virtual IServerMessageHandler ServerMessageHandler { get; }
+@@ -4142,4 +4145,5 @@ namespace Soulseek
+                     };
+
++                    options.BeforeWrite?.Invoke();
+                     await ServerConnection.WriteAsync(message, cancellationToken).ConfigureAwait(false);
+                     UpdateState(SearchStates.InProgress);

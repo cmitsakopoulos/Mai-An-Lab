@@ -108,6 +108,7 @@ Future<List<String>> companionDownload(
   DownloadProgress? progress,
   bool Function()? isCancelled,
   bool Function(String dir)? isAppPrivate,
+  Future<void> Function(String path)? onBeforeSave,
   Future<void> Function(String path)? onSaved,
   HttpClient Function()? httpClient,
 }) async {
@@ -264,6 +265,7 @@ Future<List<String>> companionDownload(
       }
       destPath = '$base ($n)$ext';
     }
+    if (onBeforeSave != null) await onBeforeSave(destPath);
     input.renameSync(destPath);
     piece = null;
   } catch (e) {

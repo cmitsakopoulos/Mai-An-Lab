@@ -53,6 +53,13 @@ extension SyncPaths on CompanionSyncManager {
     _net.settle = Timer(settle, () => unawaited(_reactToNetwork()));
   }
 
+  /// Display hint only. A private address alone does not identify USB.
+  bool get wiredIPhoneLan =>
+      Platform.isIOS &&
+      isConnected &&
+      !viaRemote() &&
+      _net.net?['transport'] == 'ethernet';
+
   bool get _onLanNow {
     final n = _net.net;
     if (n == null) return true; // not known: as before

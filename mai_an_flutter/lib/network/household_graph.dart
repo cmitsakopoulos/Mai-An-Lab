@@ -117,7 +117,7 @@ class HouseholdModel {
   /// The JSON it was read from (with looks): what cues are diffed on.
   final Map<String, Object?> raw;
 
-  static HouseholdModel? parse(Object? source) {
+  static HouseholdModel? parse(Object? source, {String? wiredPhone}) {
     if (source is! Map) return null;
     var json = source.cast<String, Object?>();
     // A Companion before 5.3 sends no looks: core gives them.
@@ -149,6 +149,31 @@ class HouseholdModel {
           ),
     ];
     if (nodes.isEmpty) return null;
+    // The Mac sees a LAN socket for USB Personal Hotspot. Use the local
+    // NWPath hint only for this phone's edge, never to select a route.
+    if (wiredPhone != null && wiredPhone.isNotEmpty) {
+      final matches = nodes.where((n) => n.isPhone && n.name == wiredPhone);
+      if (matches.length == 1) {
+        final uid = matches.single.uid;
+        json = {
+          ...json,
+          'edges': [
+            for (final edge in (json['edges'] as List?) ?? const [])
+              if (edge is Map &&
+                  edge['b'] == uid &&
+                  edge['a'] == json['here'] &&
+                  edge['path'] == 'lan')
+                {
+                  ...edge.cast<String, Object?>(),
+                  'path': 'cable',
+                  'look': 'cable',
+                }
+              else
+                edge,
+          ],
+        };
+      }
+    }
     final edges = [
       for (final x in (json['edges'] as List?) ?? const [])
         if (x is Map && x['a'] is String && x['b'] is String)

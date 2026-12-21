@@ -61,6 +61,23 @@ Map<String, Object?> sample({bool moving = false}) => {
 };
 
 void main() {
+  test('wired iPhone renders only its live LAN edge as a cable', () {
+    final data = sample();
+    HouseholdModel read([String? name]) =>
+        HouseholdModel.parse(data, wiredPhone: name)!;
+    expect(read('Pixel 8').edges.first.look, EdgeLook.relay);
+    final edges = data['edges'] as List;
+    edges[0] = {'a': 'mac', 'b': 'pix', 'path': 'lan', 'look': 'wifi'};
+    expect(read('Pixel 8').edges.first.look, EdgeLook.cable);
+    expect(read('another phone').edges.first.look, EdgeLook.wifi);
+    expect(read().edges.first.look, EdgeLook.wifi);
+    (data['nodes'] as List).add({
+      ...((data['nodes'] as List)[1] as Map).cast<String, Object>(),
+      'uid': 'second',
+    });
+    expect(read('Pixel 8').edges.first.look, EdgeLook.wifi);
+  });
+
   test('reads the model, and says each device and link in words', () {
     final g = HouseholdModel.parse(sample(moving: true))!;
     expect(g.here, 'mac');

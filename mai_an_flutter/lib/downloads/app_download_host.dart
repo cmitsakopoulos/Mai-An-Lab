@@ -43,6 +43,7 @@ class AppDownloadHost implements DownloadHost {
     this.isAppPrivateOverride,
     this.completion,
     this.deviceFormat,
+    this.onBeforeDownloadFile,
   });
 
   final String dataDir;
@@ -62,6 +63,9 @@ class AppDownloadHost implements DownloadHost {
   /// Current per-device storage format rule (C7 `KeepHere.format`).
   final FormatProfile Function()? deviceFormat;
 
+  /// Awaited before any downloaded file is placed in its destination folder.
+  final Future<void> Function(List<String> paths)? onBeforeDownloadFile;
+
   /// The Companion manager: it hears how each Mac transfer ended.
   CompanionSyncManager? sync;
 
@@ -73,6 +77,9 @@ class AppDownloadHost implements DownloadHost {
         catalogueInsert: library.catalogueTracks,
         mediaScan: Platform.isAndroid ? mediaScan : null,
         isAppPrivate: isPrivate,
+        onBeforeFile: onBeforeDownloadFile == null
+            ? null
+            : (path) => onBeforeDownloadFile!([path]),
       );
 
   FormatProfile _currentDeviceFormat() =>
@@ -290,6 +297,9 @@ class AppDownloadHost implements DownloadHost {
         },
         isCancelled: isCancelled,
         isAppPrivate: isPrivate,
+        onBeforeSave: onBeforeDownloadFile == null
+            ? null
+            : (path) => onBeforeDownloadFile!([path]),
         onSaved: (_) async {
           saved = true;
         },

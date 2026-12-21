@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../core/app_version.dart';
 
 import '../sync/app_update.dart';
 import '../sync/app_update_view.dart';
@@ -8,7 +10,44 @@ import '../sync/update_check.dart';
 import '../ui/tokens.dart';
 import 'config_controller.dart';
 import 'settings_kit.dart';
-import 'settings_page.dart' show GroupBody;
+import 'settings_page.dart' show GroupBody, notifySettings;
+
+/// iOS updates use the same sideloading method as the original install.
+class IPhoneUpdatesGroup extends StatelessWidget {
+  const IPhoneUpdatesGroup({super.key});
+
+  Future<void> _openReleases() async {
+    try {
+      if (await launchUrl(
+        Uri.parse('https://github.com/cmitsakopoulos/Mai-An-Lab/releases'),
+        mode: LaunchMode.externalApplication,
+      )) {
+        return;
+      }
+    } catch (_) {
+      // Some sideloaded builds may have no browser available.
+    }
+    notifySettings('Could not open GitHub releases.', problem: true);
+  }
+
+  @override
+  Widget build(BuildContext context) => GroupBody(
+    children: [
+      SettingsSection(
+        header: 'Mai An $kAppVersion · $kAppBuildNumber',
+        footer:
+            'Look for an iPhone IPA. Use the same signing account and installation method to update in place. Keep this app installed.',
+        children: [
+          SettingsTile.nav(
+            title: 'Open GitHub releases',
+            subtitle: 'Check for a newer iPhone build',
+            onTap: _openReleases,
+          ),
+        ],
+      ),
+    ],
+  );
+}
 
 /// Settings → System → Updates: new versions from GitHub (and the Mac's,
 /// when it offers one), Check now, the daily check, and the Soulseek

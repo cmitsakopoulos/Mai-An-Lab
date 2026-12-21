@@ -398,6 +398,7 @@ class LibraryController extends ChangeNotifier
   Future<bool> catalogueTracks(List<ScannedTrack> tracks) async {
     final repo = _repo;
     if (tracks.isEmpty || repo == null || !repo.writable) return false;
+    await onDownloadedFiles?.call([for (final t in tracks) t.path]);
     await repo.insertTracksBatch(tracks, const {});
     // The transaction committed. A view refresh error must not make the
     // caller roll back a file already referenced by the catalogue.
@@ -457,6 +458,9 @@ class LibraryController extends ChangeNotifier
         scanner = LibraryScanner(
           targetFolder: target,
           repo: repo,
+          onInsertedNew: onScannedNewFiles == null
+              ? null
+              : (paths) async => await onScannedNewFiles!(paths),
           onReport: (r) {
             if (quiet || _disposed) return;
             execution?.progress(((r.fraction ?? 0) * 100).round(), 100, r.line);
@@ -551,6 +555,7 @@ class LibraryController extends ChangeNotifier
       return readTagsBatch(batch, imported: true);
     });
     if (rows.isEmpty) throw const FormatException('Unreadable audio');
+    await onDownloadedFiles?.call(paths);
     await repo.insertTracksBatch(rows, await repo.artistAliases());
     await reload();
     onIndexed?.call();
@@ -564,6 +569,14 @@ class LibraryController extends ChangeNotifier
 
   /// A scan indexed something (main.py `schedule_metadata_enrichment`).
   void Function()? onIndexed;
+
+  /// Downloaded files about to be added to the library (awaited before the
+  /// catalogue insert so iPhone sharing classifies them before any refresh).
+  FutureOr<void> Function(List<String> paths)? onDownloadedFiles;
+
+  /// Truly new files discovered in the library folder by [LibraryScanner]
+  /// (iPhone sharing uses this to keep eligible post-opt-in additions shared).
+  FutureOr<void> Function(List<String> paths)? onScannedNewFiles;
 
   /// Bumped whenever a library scan completes so Jarvis can re-greet if
   /// needed (assistant.py `_init_greeted = False`).

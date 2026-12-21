@@ -1,3 +1,5 @@
+import 'soulseek_query.dart';
+import 'soulseek_query_ui.dart';
 import 'package:mai_an_core/formats.dart';
 import 'dart:async';
 
@@ -191,7 +193,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   String? _lastControllerQuery;
   void _syncQueryText() {
-    final active = _ctrl.activeQuery;
+    final active = _ctrl.typedQuery ?? _ctrl.activeQuery;
     if (_lastControllerQuery == active) return;
     _lastControllerQuery = active;
     if (!_ctrl.editingQuery &&
@@ -428,6 +430,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 bottom: [
                   GlassSearchBar(
                     controller: _queryController,
+                    autocorrect: ctrl.soulseek?.isIPhone != true,
                     leading: ctrl.remoteEnabled
                         ? SourcePickerChip(ctrl: ctrl, compact: true)
                         : null,
@@ -757,13 +760,43 @@ class _SearchScreenState extends State<SearchScreen> {
     }
 
     final children = <Widget>[];
+    if (iphone && !ctrl.editingQuery) {
+      if (ctrl.queryProblem case final problem?) {
+        children.add(Semantics(liveRegion: true, child: Text(problem)));
+      } else if (ctrl.remoteError == null) {
+        children.add(
+          SoulseekQueryNotes(
+            searched: ctrl.typedQuery == null ? null : ctrl.searchedText,
+            typed: ctrl.typedQuery,
+            onSearchAsTyped: ctrl.offersAsTyped ? ctrl.searchAsTyped : null,
+            choices: ctrl.didYouMean,
+            onChoose: ctrl.chooseSpelling,
+            hints: soulseekSearchHints(locked: ctrl.lockedHidden),
+          ),
+        );
+      }
+    }
     if (ctrl.searchSummary case final done?) {
       children.add(
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
           child: Text(
-            done.line,
+            ctrl.confirmedEmpty && ctrl.offerSearchRetry
+                ? soulseekQuietNote(ctrl.activeQuery)
+                : done.line,
             style: TextStyle(color: context.tones.dim, fontSize: 12),
+          ),
+        ),
+      );
+    }
+
+    if (ctrl.offerSearchRetry) {
+      children.add(
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: ctrl.retrySearch,
+            child: const Text('Try again'),
           ),
         ),
       );
@@ -856,12 +889,19 @@ class _SearchScreenState extends State<SearchScreen> {
     final animateStreamed =
         !noMotion && ctrl.isSoulseek && ctrl.soulseekSearching;
     final hadSeenBefore = _seenRowKeys.isNotEmpty;
-    return CustomScrollView(
+    final reserveHeader =
+        iphone && (ctrl.offerSearchRetry || ctrl.soulseekIncomplete);
+    final scroll = CustomScrollView(
       key: const ValueKey('search-results'),
       controller: _resultsScroll,
       slivers: [
         SliverPadding(
-          padding: EdgeInsets.fromLTRB(hPad, topPadding + 6, hPad, 0),
+          padding: EdgeInsets.fromLTRB(
+            hPad,
+            reserveHeader ? 6 : topPadding + 6,
+            hPad,
+            0,
+          ),
           sliver: SliverList.list(children: children),
         ),
         SliverPadding(
@@ -969,6 +1009,12 @@ class _SearchScreenState extends State<SearchScreen> {
         ),
       ],
     );
+    return reserveHeader
+        ? Padding(
+            padding: EdgeInsets.only(top: topPadding),
+            child: scroll,
+          )
+        : scroll;
   }
 
   /// Nothing to list: every result filtered out, or nothing found.
@@ -990,11 +1036,16 @@ class _SearchScreenState extends State<SearchScreen> {
       );
       return;
     }
-    if (ctrl.remoteError != null || ctrl.searchingLocal) return;
+    if (ctrl.remoteError != null ||
+        ctrl.searchingLocal ||
+        ctrl.queryProblem != null ||
+        (ctrl.offerSearchRetry && !ctrl.confirmedEmpty)) {
+      return;
+    }
     final q = ctrl.activeQuery;
     if (ctrl.isSoulseek && ctrl.soulseek != null) {
       // Nobody shared anything: tips, and the wishlist keeps looking (E7).
-      final m = noAnswersMessage(q);
+      final m = noAnswersMessage(q, direct: ctrl.offerSearchRetry);
       out.add(
         SearchEmptyState(
           icon: Icons.travel_explore_rounded,

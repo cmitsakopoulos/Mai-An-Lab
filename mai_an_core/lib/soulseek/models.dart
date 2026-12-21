@@ -199,6 +199,12 @@ class SoulseekTransfer {
   /// Peer bytes have arrived but local publication is still in progress.
   bool get filing => state == TransferState.transferring && localPath != null;
 
+  /// Inline feedback survives queue progress updates. A Direct replacement
+  /// temporarily holds the original receipt until it succeeds.
+  String? sourceNote;
+  bool switchingPeer = false;
+  bool hasOriginal = false;
+
   /// The peer declined this file. Never retried by Resume album.
   bool get refused => queueState == 'refused';
 
@@ -230,6 +236,7 @@ class SoulseekUpload {
     required this.state,
     this.bytes = 0,
     this.message,
+    this.reason,
   });
 
   final int id;
@@ -241,6 +248,9 @@ class SoulseekUpload {
   UploadState state;
   int bytes;
   String? message;
+
+  /// `revoked`: the file left the share while it was queued or moving.
+  String? reason;
 
   /// The last part of [filename].
   String get basename => filename.substring(filename.lastIndexOf('\\') + 1);
@@ -264,6 +274,7 @@ class SoulseekUpload {
       bytes: (m['bytes'] as num?)?.toInt() ?? 0,
       state: state,
       message: m['message'] as String?,
+      reason: m['reason'] == 'revoked' ? 'revoked' : null,
     );
   }
 }

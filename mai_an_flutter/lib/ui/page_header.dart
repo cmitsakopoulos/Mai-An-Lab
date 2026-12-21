@@ -463,7 +463,16 @@ class _Tappable extends StatelessWidget {
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: child,
+      child: Theme.of(context).platform == TargetPlatform.iOS
+          ? ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                heightFactor: 1,
+                child: child,
+              ),
+            )
+          : child,
     ),
   );
 }
