@@ -1,5 +1,6 @@
 // Playing songs on this Mac (Library 4.0 step 2.9): the best copy here,
 // a FLAC copy for formats the browser can't decode, byte ranges.
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -329,6 +330,88 @@ void main() {
       contains('Pixel'),
     );
   });
+
+  test(
+    'background copy is temporary, phone-specific and playable offline',
+    () async {
+      final bytes = Uint8List.fromList(List.generate(300000, (i) => i % 239));
+      final pb = phoneWith(bytes, asked: [], live: () => false);
+      const path = '/sdcard/Isobel.m4a';
+      expect(pb.backgroundCopy(path, 'someone-else', bytes.length), isNull);
+      final copy = pb.backgroundCopy(path, 'pixel', bytes.length)!;
+      expect(
+        await pb.acceptBackgroundCopy(
+          copy,
+          bytes.length,
+          Stream.value(bytes.sublist(0, 4096)),
+          () => true,
+        ),
+        isFalse,
+      );
+      expect(
+        await pb.acceptBackgroundCopy(
+          copy,
+          bytes.length,
+          Stream.value(bytes),
+          () => false,
+        ),
+        isFalse,
+      );
+      expect(
+        await pb.acceptBackgroundCopy(
+          copy,
+          bytes.length,
+          Stream.value(bytes),
+          () => true,
+        ),
+        isTrue,
+      );
+      final progress = pb.keepStatus['background']! as Map;
+      expect(progress['bytesReceived'], bytes.length + 4096);
+      expect(progress['completed'], 1);
+      expect(pb.backgroundCopy(path, 'pixel', bytes.length), isNull);
+      expect(pb.copies(pb.songOf(path)!), isEmpty);
+      expect((await pb.sourceOf(path))!.readAsBytesSync(), bytes);
+      expect((await pb.prepare(path, can: {'aac'}))['url'], isNotNull);
+    },
+  );
+
+  test(
+    'native upload answers a pending player range during screen lock',
+    () async {
+      final asked = Completer<void>();
+      final sleeping = Completer<RpcResult>();
+      final pb = MacPlayback(
+        home,
+        phoneName: () => 'Pixel',
+        phoneLive: () => true,
+        askPhone: (method, params, timeout) {
+          if (!asked.isCompleted) asked.complete();
+          return sleeping.future;
+        },
+        takeBlob: (_) => null,
+      );
+      const path = '/sdcard/Isobel.m4a';
+      final pending = pb.prepare(path, can: {'aac'});
+      await asked.future.timeout(const Duration(seconds: 2));
+      final data = Uint8List(500000);
+      final copy = pb.backgroundCopy(path, 'pixel', data.length)!;
+      expect(
+        await pb.acceptBackgroundCopy(
+          copy,
+          data.length,
+          Stream.value(data),
+          () => true,
+        ),
+        isTrue,
+      );
+      expect(
+        (await pending.timeout(const Duration(seconds: 2)))['url'],
+        isNotNull,
+      );
+      sleeping.completeError(StateError('late RPC failure'));
+    },
+  );
 
   test('a handed-over queue is kept whole here and plays on once the phone '
       'locks', () async {

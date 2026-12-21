@@ -88,6 +88,7 @@ import 'os/power_watch.dart';
 import 'p2p_host.dart';
 import 'page_player.dart';
 import 'phone_away.dart';
+import 'background_upload.dart';
 import 'multipart.dart';
 import 'notices.dart';
 import 'net.dart';
@@ -2941,6 +2942,10 @@ class CompanionServer {
           return await _stream(req);
         case 'POST /api/v1/bundle/upload':
           return await _bundleUpload(req);
+        case 'POST /api/v1/background/prepare':
+          return await _prepareUpload(req);
+        case 'POST /api/v1/background/upload':
+          return await _backgroundUpload(req);
         case 'POST /api/v1/tracks/receive':
           return await _receive(req);
         case 'GET /api/v1/transfers/pending':
@@ -3241,6 +3246,7 @@ class CompanionServer {
       // whether its token still works instead of on the next 401.
       'authorized': ok,
       'stream_destination': ?_pairedId(key),
+      if (key?['kind'] == 'phone') 'background_upload': 1,
       'companion_version': appVersion,
       // The link protocol this Mac speaks and the oldest phone it serves.
       'link': linkProtocol,
@@ -3862,8 +3868,109 @@ class CompanionServer {
     await _json(req, {'status': 'ok', 'saved_path': dest.path});
   }
 
-  Future<void> _receive(HttpRequest req) async {
-    if (!await _requireAuth(req)) return;
+  final _uploads = BackgroundUploads();
+
+  Future<void> _prepareUpload(HttpRequest req) async {
+    final owner = _keyOf(req);
+    if (owner == null || owner['kind'] != 'phone') {
+      return _fail(req, 401, 'Pair this phone first');
+    }
+    if (req.contentLength <= 0 || req.contentLength > 65536) {
+      return _fail(req, 400, 'Invalid reservation size');
+    }
+    final info = await _readJson(req);
+    final path = info?['path'],
+        size = info?['size'],
+        temporary = info?['cacheOnly'];
+    if (info == null ||
+        path is! String ||
+        !path.startsWith('/') ||
+        !_receivable.contains(_extOf(path).toLowerCase()) ||
+        size is! int ||
+        size <= 0 ||
+        size > UploadTicket.limit ||
+        temporary is! bool) {
+      return _fail(req, 400, 'Invalid track reservation');
+    }
+    if (temporary) {
+      if (role == DeviceRole.server)
+        return _fail(req, 409, 'No player on a server');
+      final uid = owner['uid'] as String? ?? '';
+      if (playback.backgroundCopy(path, uid, size) == null) {
+        return _json(req, {'skip': true});
+      }
+      owner['uid'] = uid;
+    }
+    final ticket = _uploads.issue(
+      owner,
+      req.headers.value('authorization')!.substring(7).trim(),
+      size,
+      path,
+      {
+        'phone_path': path,
+        'size': size,
+        for (final k in [
+          'artist',
+          'album',
+          'title',
+          'remaining',
+          'dsp_features',
+        ])
+          if (info.containsKey(k)) k: info[k],
+      },
+      temporary,
+    );
+    if (ticket == null) return _fail(req, 429, 'Too many pending uploads');
+    return _json(req, {'id': ticket.id});
+  }
+
+  bool _validTicket(UploadTicket ticket) => keys.list().any(
+    (d) => d['id'] == ticket.owner['id'] && d['kind'] == 'phone',
+  );
+
+  Future<void> _backgroundUpload(HttpRequest req) async {
+    final ticket = _uploads.take(req.headers.value('x-maian-ticket'));
+    if (ticket == null || !_validTicket(ticket))
+      return _fail(req, 403, 'Expired upload');
+    if (req.contentLength != ticket.wireLength)
+      return _fail(req, 400, 'Wrong upload size');
+    try {
+      if (!ticket.cacheOnly) return await _receive(req, ticket: ticket);
+      bool allowed() => role != DeviceRole.server && _validTicket(ticket);
+      final copy = playback.backgroundCopy(
+        ticket.path,
+        ticket.owner['uid']! as String,
+        ticket.size,
+      );
+      if (!allowed() ||
+          copy == null ||
+          !await playback.acceptBackgroundCopy(
+            copy,
+            ticket.size,
+            ticket.open(req),
+            allowed,
+          )) {
+        return _fail(req, 409, 'Copy no longer needed or invalid');
+      }
+      req.response.headers.set('x-maian-receipt', ticket.receipt);
+      await _json(req, {'status': 'ok'});
+    } catch (_) {
+      await _fail(req, 400, 'Upload could not be verified or saved');
+    }
+  }
+
+  Stream<FormPart> _sealedParts(HttpRequest req, UploadTicket ticket) async* {
+    yield FormPart(
+      'meta',
+      null,
+      Stream.value(utf8.encode(jsonEncode(ticket.meta))),
+    );
+    yield FormPart('file', _baseName(ticket.path), ticket.open(req));
+  }
+
+  Future<void> _receive(HttpRequest req, {UploadTicket? ticket}) async {
+    if (ticket == null && !await _requireAuth(req)) return;
+    final sender = ticket?.owner['name'] as String? ?? _deviceOf(req);
     // Taken now: connectionInfo is gone once the request body is read.
     final remote = _from(req);
     var meta = <String, Object?>{};
@@ -3882,7 +3989,10 @@ class CompanionServer {
     try {
       // The whole body is read, accepted or not: answering with upload data
       // still in flight would reset the connection under the phone.
-      await for (final p in multipartParts(req)) {
+      final parts = ticket == null
+          ? multipartParts(req)
+          : _sealedParts(req, ticket);
+      await for (final p in parts) {
         if (p.name == 'meta') {
           try {
             final v = jsonDecode(await p.text());
@@ -3913,7 +4023,7 @@ class CompanionServer {
           part = File('$dir/.maian_${pid}_${_seq++}.part');
           final live = incoming = {
             'name': name,
-            'from': _deviceOf(req),
+            'from': sender,
             'bytes': 0,
             'total': int.tryParse('${meta['size'] ?? ''}'),
             'at': DateTime.now().millisecondsSinceEpoch,
@@ -3993,6 +4103,8 @@ class CompanionServer {
         }
         dest = '$stem ($n)$ext';
       }
+      if (ticket != null && !_validTicket(ticket))
+        return _fail(req, 403, 'Pairing revoked');
       if (!duplicate) {
         renameFileRetrying(part, dest);
         part = null;
@@ -4008,8 +4120,7 @@ class CompanionServer {
             _ => null,
           };
       locations.fileLanded(dest, songUid: asked);
-      final sender = _deviceOf(req);
-      _seen(sender, remote, req: req);
+      if (ticket == null) _seen(sender, remote, req: req);
       if (!duplicate) {
         received.insert(0, {
           'name': _baseName(dest),
@@ -4038,6 +4149,11 @@ class CompanionServer {
       }
       _changed();
       if (conversionNote != null) _note('Received $name. $conversionNote');
+      if (ticket != null) {
+        req.response.headers.set('x-maian-receipt', ticket.receipt);
+        req.response.headers.set('x-maian-duplicate', duplicate.toString());
+        return _json(req, {'status': 'ok'});
+      }
       await _json(req, {
         'status': 'ok',
         'path': dest,
