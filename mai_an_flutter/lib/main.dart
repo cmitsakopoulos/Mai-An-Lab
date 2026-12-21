@@ -30,7 +30,6 @@ import 'core/progress_notify.dart';
 import 'data/library_repository.dart';
 import 'data/play_ledger.dart';
 import 'downloads/app_download_host.dart';
-import 'downloads/catalogue_journal.dart';
 import 'downloads/completion_pipeline.dart';
 import 'downloads/download_history.dart';
 import 'downloads/download_queue.dart';
@@ -277,15 +276,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     completion: downloadCompletion,
     deviceFormat: currentDeviceFormat,
   );
-  final downloads = DownloadQueue(
-    downloadHost,
-    journal: Platform.isIOS
-        ? CatalogueJournal(
-            dataDir,
-            cacheDir: (await getApplicationCacheDirectory()).path,
-          )
-        : null,
-  )..restoreCatalogue();
+  // Retired catalogue jobs cannot be retried. Leave old receipts on disk
+  // and keep local download history in its separate store.
+  final downloads = DownloadQueue(downloadHost);
   if (Platform.isIOS && writable) {
     browse.playlistUndo = PlaylistUndo(syncPrefs, libraryReady: loaded)
       ..expire();
@@ -1461,7 +1454,6 @@ class _MaiAnAppState extends State<MaiAnApp> with WidgetsBindingObserver {
         if (_iphone) didChangePlatformBrightness();
         if (Platform.isIOS) unawaited(AppNotifications.instance.check());
         ProgressNotifier.appInForeground = true;
-        widget.downloads?.restoreCatalogue();
         if (widget.syncHost case final h? when h.inBackground) {
           widget.player.value?.setForeground(true);
           h.inBackground = false;
