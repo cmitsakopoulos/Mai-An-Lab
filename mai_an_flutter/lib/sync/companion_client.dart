@@ -617,10 +617,14 @@ class CompanionClient {
   /// Tell the Mac how the offered build is doing on this phone
   /// (downloading, installing, installed, failed, declined). [target] is
   /// `app` or `engine` (the Soulseek engine). Best effort.
+  /// While downloading, [got] of [total] bytes is what has really
+  /// arrived here: over the relay the Mac's own count runs ahead of it.
   Future<void> postAppStatus(
     String state, {
     String? error,
     String target = 'app',
+    int? got,
+    int? total,
   }) async {
     try {
       await _request(
@@ -631,6 +635,8 @@ class CompanionClient {
           'state': state,
           'error': ?error,
           if (target != 'app') 'target': target,
+          'got': ?got,
+          'total': ?total,
         },
       );
     } catch (e) {

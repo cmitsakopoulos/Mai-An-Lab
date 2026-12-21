@@ -393,6 +393,39 @@ void main() {
       },
     );
 
+    test(
+      "the page shows what the phone has, and done only when it says so",
+      () async {
+        await srv.updates.publish(writeApk('${tmp.path}/p.apk').path);
+        final token = await pair();
+        Future<void> report(Map<String, Object?> j) =>
+            call('POST', '$base/api/v1/app/status', token: token, json: j);
+        Map served() => srv.updates.app.served!;
+        final r = await call('GET', '$base/api/v1/app/apk', token: token);
+        expect(r.status, 200);
+        // An older phone never reports: done when the last byte is sent.
+        expect(served()['done'], isNotNull);
+
+        // A phone that reports: progress is its count, done is its word.
+        srv.updates.app.served = {
+          'sent': 0,
+          'total': 100,
+          'at': 0,
+          'device': served()['device'],
+        };
+        await report({'state': 'downloading', 'got': 40, 'total': 100});
+        expect(served()['got'], 40);
+        expect(served()['done'], isNull);
+        expect(srv.updates.phoneStatus?['state'], 'downloading');
+        await report({'state': 'downloaded'});
+        expect(served()['done'], isNotNull);
+        // A late progress report doesn't undo it.
+        await report({'state': 'downloading', 'got': 90, 'total': 100});
+        expect(served()['got'], 40);
+        expect(srv.updates.phoneStatus?['state'], 'downloaded');
+      },
+    );
+
     test('status reports reach the page; installed notifies once', () async {
       await srv.updates.publish(writeApk('${tmp.path}/d.apk').path);
       final token = await pair();

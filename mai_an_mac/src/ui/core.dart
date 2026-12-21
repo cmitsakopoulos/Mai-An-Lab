@@ -660,7 +660,7 @@ export function movingItems(s) {
     if (p && !p.done) out.push(progressItem('out', 'up', t.title, 'The phone is downloading · ' + size(p.sent) + ' of ' + size(p.total), pctOf(p.sent, p.total)));
   }
   for (const [served, name] of [[s.update.served, 'Mai An'], [s.engine_update.served, 'the Soulseek engine']]) {
-    if (served && !served.done && !served.error) out.push(progressItem('ok', 'down', 'The phone is downloading ' + name, size(served.sent) + ' of ' + size(served.total), pctOf(served.sent, served.total)));
+    if (served && !served.done && !served.error) out.push(progressItem('ok', 'down', 'The phone is downloading ' + name, size(served.got ?? served.sent) + ' of ' + size(served.total), pctOf(served.got ?? served.sent, served.total)));
   }
   return out;
 }

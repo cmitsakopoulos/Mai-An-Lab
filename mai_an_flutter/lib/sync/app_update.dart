@@ -796,14 +796,59 @@ class AppUpdater extends ChangeNotifier {
           '${o['version_code'] ?? o['version_name']}'
           '${sha.length >= 8 ? '_${sha.substring(0, 8)}' : ''}.apk',
         );
+        // What has really arrived, told to the Mac every second or so:
+        // its count of bytes handed to the link runs megabytes ahead over
+        // the relay and calls it done before the phone has it all.
+        int? base;
+        var told = DateTime.fromMillisecondsSinceEpoch(0);
+        var telling = false;
+        int? lastOwed;
+        void tellMac(int got, int t) {
+          if (gh || t <= 0) return;
+          final last = got >= t;
+          if (telling) {
+            // The last count always goes, once the one in flight is back.
+            if (last) lastOwed = got;
+            return;
+          }
+          final now = DateTime.now();
+          if (!last && now.difference(told) < const Duration(seconds: 1)) {
+            return;
+          }
+          final cl = _client;
+          if (cl == null) return;
+          told = now;
+          telling = true;
+          unawaited(
+            cl
+                .postAppStatus(
+                  'downloading',
+                  target: _target,
+                  got: got,
+                  total: t,
+                )
+                .whenComplete(() {
+                  telling = false;
+                  final owed = lastOwed;
+                  lastOwed = null;
+                  if (owed != null) tellMac(owed, t);
+                }),
+          );
+        }
+
         void onProgress(int got, int total) {
           final t = total > 0 ? total : offerSize;
           progress = t > 0 ? got / t : null;
           notifyListeners();
+          tellMac(got, t);
           if (card != null && t > 0) {
+            // The rate counts this run only: a resumed download starts
+            // with the piece kept from before, which took no time now.
+            base ??= got;
             final secs = DateTime.now().difference(started).inMilliseconds;
-            final eta = got > 0 && secs > 2000
-                ? ((t - got) * secs / got / 1000).round()
+            final run = got - base!;
+            final eta = run > 0 && secs > 2000
+                ? ((t - got) * secs / run / 1000).round()
                 : null;
             card.update(
               got,

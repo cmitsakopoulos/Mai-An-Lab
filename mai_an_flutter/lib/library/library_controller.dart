@@ -17,6 +17,7 @@ import '../data/play_ledger.dart';
 import '../player/autoplay.dart';
 import '../player/dsp.dart';
 import '../scan/library_scanner.dart';
+import '../scan/scan_report.dart';
 import '../stations/station.dart';
 import '../sync/companion_client.dart' show FeatureRow;
 import '../sync/offload_library.dart';
@@ -128,11 +129,21 @@ class LibraryController extends ChangeNotifier
   Stream<String> get messages => _messages.stream;
   final _messages = StreamController<String>.broadcast();
 
-  // library.py's scan banner: a progress bar (indeterminate while the
-  // folder is walked) and a status line.
-  bool scanning = false;
-  double? scanProgress;
-  String scanStatus = '';
+  /// The scan banner (PLAN_SCAN_UI.md S1): where a scan the user sees is,
+  /// then its done line for a moment. Only the banner listens to this, so
+  /// a scan never rebuilds the rest of the Library.
+  final scanState = ValueNotifier<ScanReport?>(null);
+  Timer? _scanFold;
+
+  /// How long the done line stays before the banner folds away.
+  static const scanDoneFor = Duration(seconds: 3);
+
+  /// A scan the user sees is running (the header's Stop, the Mac's
+  /// rescan). Changes notify the controller; progress does not.
+  bool get scanning => _scanning;
+  bool _scanning = false;
+  double? get scanProgress => scanState.value?.fraction;
+  String get scanStatus => scanState.value?.line ?? '';
 
   /// The database is the port's own and may be written (a scan, the
   /// ledger drain); false for a LIBRARY_DB override.
@@ -414,15 +425,16 @@ class LibraryController extends ChangeNotifier
     if (_scanBusy || repo == null || folder == null || !repo.writable) return;
     _scanBusy = true;
     if (!quiet) {
-      scanning = true;
-      scanProgress = null;
-      scanStatus = 'Initializing active scan…';
+      _scanFold?.cancel();
+      _scanning = true;
+      scanState.value = const ScanReport(ScanStage.starting);
       notifyListeners();
     }
     int? count;
     FiniteJob? execution;
     LibraryScanner? scanner;
     String? pauseReason;
+    var failed = false;
     void stop(String reason) {
       pauseReason = reason;
       scanner?.stop();
@@ -445,17 +457,10 @@ class LibraryController extends ChangeNotifier
         scanner = LibraryScanner(
           targetFolder: target,
           repo: repo,
-          onProgress: (percent, message) {
-            if (quiet) return;
-            execution?.progress(percent.clamp(0, 100).toInt(), 100, message);
-            if (percent == -1) {
-              scanProgress = null;
-              scanStatus = 'Searching: $message';
-            } else {
-              scanProgress = percent / 100;
-              scanStatus = message;
-            }
-            notifyListeners();
+          onReport: (r) {
+            if (quiet || _disposed) return;
+            execution?.progress(((r.fraction ?? 0) * 100).round(), 100, r.line);
+            scanState.value = r;
           },
         );
         if (pauseReason == null) count = await scanner.run();
@@ -467,21 +472,37 @@ class LibraryController extends ChangeNotifier
     } catch (e) {
       // Flet's error boundary reports it; the banner must not stick.
       debugPrint('library scan failed: $e');
+      failed = true;
       _messages.add('Scan failed: ${e is DbWorkerException ? e.message : e}');
     } finally {
       _cancelScan = null;
       await execution?.end(success: count != null && pauseReason == null);
     }
     _scanBusy = false;
-    scanning = false;
+    _scanning = false;
     scanGeneration++;
-    notifyListeners();
-    if (pauseReason != null) return;
-    await reload();
+    if (pauseReason != null || _disposed) {
+      scanState.value = null;
+      notifyListeners();
+      return;
+    }
+    final outcome = scanner?.outcome ?? const ScanOutcome();
+    // Nothing changed: the list on screen is already right (S4).
+    if (failed || outcome.changedAnything) {
+      if (!quiet) {
+        scanState.value = const ScanReport(
+          ScanStage.tidying,
+          label: 'Updating your library…',
+        );
+      }
+      await reload();
+    } else {
+      notifyListeners();
+    }
     // library.py `_on_scan_complete`: a scan that indexed anything may have
     // brought new artists — the automatic metadata trigger.
     if ((count ?? 0) > 0) onIndexed?.call();
-    await refreshDspCoverage();
+    if (outcome.changedAnything) await refreshDspCoverage();
     if ((count ?? 0) > 0) {
       if ((autoAnalyseEnabled?.call() ?? false) &&
           dspMissing > 0 &&
@@ -492,14 +513,28 @@ class LibraryController extends ChangeNotifier
         await _announceUnanalysed(repo);
       }
     }
-    if (!quiet && count != null) {
-      _messages.add(
-        count > 0
-            ? 'Scan complete. Indexed $count items.'
-            : 'Library is up to date.',
-      );
+    if (quiet || _disposed) return;
+    if (failed) {
+      scanState.value = null;
+      return;
     }
+    final done = ScanReport(
+      ScanStage.done,
+      label: outcome.summary,
+      detail:
+          '${countLabel(total)} ${total == 1 ? 'song' : 'songs'} on this phone',
+    );
+    lastScan = done;
+    scanState.value = done;
+    _scanFold = Timer(scanDoneFor, () {
+      if (!_disposed && identical(scanState.value, done)) {
+        scanState.value = null;
+      }
+    });
   }
+
+  /// The last scan's done line ("Added 36 songs", "Nothing new").
+  ScanReport? lastScan;
 
   /// Index the exact completed iPhone transfer, including playable files without tags.
   Future<void> importDownloadedFile(String path) =>
@@ -992,6 +1027,8 @@ class LibraryController extends ChangeNotifier
   @override
   void dispose() {
     _disposed = true;
+    _scanFold?.cancel();
+    scanState.dispose();
     analysis.dispose();
     _messages.close();
     _repo?.close();

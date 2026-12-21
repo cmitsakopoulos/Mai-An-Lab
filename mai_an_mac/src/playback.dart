@@ -31,6 +31,7 @@ class MacPlayback {
     this.ffmpeg,
     this.askPhone,
     this.phoneLive,
+    this.phoneRemote,
     this.phoneName,
     this.takeBlob,
     this.computers,
@@ -63,6 +64,10 @@ class MacPlayback {
 
   /// Whether the phone is there to stream from.
   final bool Function()? phoneLive;
+
+  /// Whether the phone is reached over the remote link (a relay, mobile
+  /// data): slow and maybe costly, so little is fetched ahead.
+  final bool Function()? phoneRemote;
 
   /// The phone's name, for "only on the Pixel".
   final String? Function()? phoneName;
@@ -358,7 +363,9 @@ class MacPlayback {
                 return (bytes: _bytes(r.bytes), total: r.total);
               } on NeedsConfirm catch (q) {
                 asked?.call(q.question);
-                rethrow;
+                // A question, not a dropped link: not asked again (that
+                // held the question back by the retry pauses, ~4 s).
+                throw const StreamFailed('The phone asks first');
               }
             },
           ),
@@ -582,6 +589,31 @@ class MacPlayback {
   static const keepSongs = 40;
   static const keepBytes = 3 << 30;
 
+  /// Over the remote link: the song playing and the next. A relay gives a
+  /// few hundred KB/s; a whole queue copied through it starved the song
+  /// being heard, and cost far more than the question said.
+  static const keepSongsRemote = 2;
+
+  /// A player fetching within this long has the link to itself.
+  static const keepGivesWay = Duration(seconds: 2);
+
+  bool get _playerWaiting {
+    final now = DateTime.now();
+    return _streams.values.any(
+      (s) => s.demandAt != null && now.difference(s.demandAt!) < keepGivesWay,
+    );
+  }
+
+  /// Waits until no player has fetched for [keepGivesWay]; false when
+  /// [run] was replaced meanwhile.
+  Future<bool> _playerQuiet(int run) async {
+    while (_playerWaiting) {
+      if (run != _keepRun) return false;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    return run == _keepRun;
+  }
+
   int _keepRun = 0;
   List<String> _keepRefs = const [];
   bool _keepConfirmed = false;
@@ -610,7 +642,9 @@ class MacPlayback {
     Set<String> can = const {},
     bool confirmed = false,
   }) {
-    refs = refs.take(keepSongs).toList();
+    refs = refs
+        .take((phoneRemote?.call() ?? false) ? keepSongsRemote : keepSongs)
+        .toList();
     final same =
         refs.length == _keepRefs.length &&
         [
@@ -736,7 +770,15 @@ class MacPlayback {
           ));
           streamCache.busy.add(key);
           final before = st.fetched;
-          final whole = await st.fill(stop: () => run != _keepRun);
+          // The song being heard comes first: copying stops while the
+          // page's player waits on the link and carries on after.
+          var whole = false;
+          while (await _playerQuiet(run)) {
+            whole = await st.fill(
+              stop: () => run != _keepRun || _playerWaiting,
+            );
+            if (whole) break;
+          }
           streamed += st.fetched - before;
           if (run != _keepRun) return;
           if (!whole) {

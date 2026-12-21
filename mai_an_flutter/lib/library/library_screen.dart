@@ -14,7 +14,6 @@ import '../player/ui/mini_player.dart';
 import '../settings/settings_search.dart';
 import '../sync/send.dart';
 import '../sync/sync_manager.dart';
-import '../ui/progress_banner.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart';
@@ -22,6 +21,7 @@ import '../convert/transcoder.dart';
 import 'convert_copies.dart';
 import 'grey_actions.dart';
 import 'library_controller.dart';
+import 'scan_banner.dart';
 import 'library_dialogs.dart';
 import 'playlist_actions.dart';
 import 'selection.dart';
@@ -280,11 +280,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     grouped: true,
                   ),
                 ),
-              if (controller.scanning)
-                ProgressBanner(
-                  value: controller.scanProgress,
-                  status: controller.scanStatus,
-                ),
+              // Always there, folded to nothing between scans: a scan
+              // redraws the banner only (PLAN_SCAN_UI.md S1).
+              ScanBanner(state: controller.scanState),
             ],
             child: Builder(builder: _body),
           );

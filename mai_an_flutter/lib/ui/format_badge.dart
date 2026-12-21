@@ -78,18 +78,14 @@ class FormatBadge extends StatelessWidget {
           ? const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5)
           : null,
       alignment: compact ? null : Alignment.center,
+      // Outline style (5.3): no fill, a crisp border and solid letters in the
+      // same colour, so the badge reads as one shape. The playing row gets a
+      // faint fill so it still stands out.
       decoration: BoxDecoration(
-        color: color.withValues(
-          alpha: context.tones.isLight
-              ? (highlighted ? 0.17 : 0.10)
-              : (highlighted ? 0.32 : 0.20),
-        ),
-        border: Border.all(
-          color: highlighted
-              ? context.tones.solidEdge(color.withValues(alpha: 0.85))
-              : context.tones.tintEdge(color),
-          width: Tokens.edgeWidth,
-        ),
+        color: highlighted
+            ? color.withValues(alpha: context.tones.isLight ? 0.10 : 0.16)
+            : Colors.transparent,
+        border: Border.all(color: color, width: compact ? 1.0 : 1.25),
         borderRadius: BorderRadius.circular(compact ? 4 : 5),
       ),
       child: Text(

@@ -9,6 +9,7 @@ import 'package:mai_an_lab/core/haptics.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/browse_controller.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
+import 'package:mai_an_lab/scan/scan_report.dart';
 import 'package:mai_an_lab/library/library_screen.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
@@ -93,10 +94,13 @@ void main() {
 
   testWidgets('scan banner', (tester) async {
     final lib = await pumpLibrary(tester);
-    lib
-      ..scanning = true
-      ..scanProgress = 0.4
-      ..scanStatus = 'Reading tags: Tones / Blue Frequency.flac';
+    lib.scanState.value = const ScanReport(
+      ScanStage.reading,
+      done: 480,
+      total: 1200,
+      detail: '480 of 1,200 · Blue Frequency.flac',
+      eta: Duration(minutes: 2),
+    );
     await tester.pumpWidget(
       MaterialApp(
         debugShowCheckedModeBanner: false,

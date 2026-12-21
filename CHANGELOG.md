@@ -13,6 +13,11 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Added
 
+- **A library scan you can follow.** The Library's scan banner says what
+  it's doing at every stage (files found, what's new, the song being read,
+  saving, tidying up) with time left, and ends with what changed and how
+  many songs the phone holds. The page no longer redraws during a scan,
+  and scans are quicker.
 - **Live progress on Android.** Update downloads carry on in the
   background with their own card and an Install button when ready. Every
   long job's card shows where songs go (phone, computer, Soulseek), a
@@ -183,14 +188,11 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **Format badges are outlines** (phone): FLAC, MP3 and the rest are drawn
+  as a thin coloured outline with solid letters instead of a tinted pill.
 - Android no longer opens the "all files access" settings page on every
   start. It asks during the first run, and later explains why before
   opening it.
-- **Library song rows** (phone): the format pill (`FLAC`, `MP3`…) moved
-  from the left side to a compact borderless pill under the duration on
-  the right (inline beside playlist action buttons), giving song titles
-  and subtitles more horizontal space at slightly larger text sizes
-  (15 / 13 px). Search rows are unchanged.
 - **Now Playing fits landscape and large text** (Android, iPhone): the
   queue and lyrics reflow, Minimize and Queue stay in reach, and lyrics
   follow at once with Reduce Motion.
@@ -287,6 +289,15 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Playing a phone-only song on the computer over the remote link.**
+  The cost question now comes back straight away, the computer copies only
+  the song playing and the next one ahead (not the whole queue) and lets
+  playback go first, and a stall gets one retry before the song is skipped.
+- **Update progress over the remote link.** When a phone downloads an
+  update from the computer through the relay, the Companion's bar now
+  follows what has actually reached the phone (it used to race ahead and
+  call it finished while megabytes were still on their way), and the
+  phone's time left is right after a download resumes.
 - **No more ghost "Phone"** in the network: the Companion no longer lists
   local requests that don't say which device they come from.
 - **Network graph labels** ("cable · 3 ms") stay between the two devices

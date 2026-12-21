@@ -61,6 +61,9 @@ late HttpServer mac;
 late List<int> served;
 List<int> engineServed = utf8.encode('engine apk bytes' * 500);
 final statuses = <String>[];
+
+/// Progress reports (`got` of `total`), kept apart from the states.
+final reported = <List<Object?>>[];
 final seenHeaders = <String, String>{};
 
 Map<String, Object?> offerFor(
@@ -102,6 +105,7 @@ void main() {
     prefs = {};
     prompts = 0;
     statuses.clear();
+    reported.clear();
     seenHeaders.clear();
     served = utf8.encode('new apk bytes' * 1000);
     mac = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -121,6 +125,11 @@ void main() {
           ..add(engineServed);
       } else if (req.uri.path == '/api/v1/app/status') {
         final b = jsonDecode(await utf8.decodeStream(req)) as Map;
+        if (b['got'] != null) {
+          reported.add([b['state'], b['got'], b['total']]);
+          req.response.write('{"status":"ok"}');
+          return req.response.close();
+        }
         statuses.add(
           b['target'] == null
               ? '${b['state']}'
@@ -166,6 +175,9 @@ void main() {
     expect(File(platform.installs.single).readAsBytesSync(), served);
     await pumpEventQueue();
     expect(statuses, ['downloaded', 'installing']);
+    // The Mac hears what has really arrived, ending with all of it.
+    expect(reported.first, ['downloading', 0, served.length]);
+    expect(reported.last, ['downloading', served.length, served.length]);
 
     platform.emit('declined');
     await pumpEventQueue();

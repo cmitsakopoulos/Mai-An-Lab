@@ -8,6 +8,33 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Streaming phone songs on the Mac over the relay (2026-12-20)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| P1 | Playing a phone-only song on the Mac over a costly link: the phone's cost question was treated as a failed fetch and retried for ~4 s before the page saw it. It now comes back at once (asked once). | Mac `src/playback.dart` | Mac | none |
+| P2 | After the cost answer, "keep ahead" copied the whole queue (up to 40 songs) through the relay at the same time as playback, starving the player at ~150 KB/s; WebKit gave up, the page said it couldn't play and skipped. Over the remote link (`phoneRemote`) keep ahead now takes only the song playing and the next, and its copying pauses while the player is waiting on a piece (`SongStream.demandAt`, gives way for 2 s after). | Mac `src/playback.dart`, `src/server.dart`; core `lib/src/song_stream.dart` | Mac | shared core change (`demandAt` field) only; nothing to do |
+| P3 | The page retries a streamed song once, from where it was, after a stall error before calling it unplayable. | Mac `src/ui/mac_player.dart` | Mac | none |
+
+## Update progress over the relay (2026-12-20)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| R1 | The Mac counted an update as sent when it left for the link; over the relay up to ~10 MB sits in the QUIC send window, so its bar ran ahead and showed done early. The phone now reports what has arrived (`POST /api/v1/app/status` with `state: downloading, got, total`, about once a second, last count always sent). The Mac shows `served.got` when present and marks the download done only on the phone's `downloaded` (older phones: when the last byte is sent). Progress reports never change the phone's state; a resumed request keeps the last count. | `lib/sync/app_update.dart`, `lib/sync/companion_client.dart`; Mac `src/server.dart`, `src/ui/page_updates.dart`, `src/ui/core.dart` | Android, Mac | iOS doesn't take app updates from the Mac; shared code, no change needed |
+| R2 | Phone's time left after a resumed download counted the kept piece as just downloaded (too short); the rate now counts this run only. | `lib/sync/app_update.dart` | Android | none |
+
+## Library scan: progress that moves (S1–S5, 2026-12-20)
+
+Plan: `docs/PLAN_SCAN_UI.md`. All shared Dart, so it reaches iOS on merge.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| S1 | Scan progress lives in `LibraryController.scanState` (a `ValueNotifier<ScanReport?>`); only the banner listens. The controller notifies at start and end, not per tick, so the song list and header no longer rebuild during a scan. `scanning`, `scanProgress`, `scanStatus` are now getters. | `lib/scan/scan_report.dart` (new), `lib/library/library_controller.dart`, `lib/library/library_screen.dart`, `lib/sync/upkeep_rpc.dart` | all | `FiniteJob.progress` gets the new one-line text |
+| S2 | Stages in words with counts: "Looking through your music folder… · Found 800 files", "Comparing with your library… · 1,240 files · 36 new · 2 changed · 1 gone", "Reading tags · 12 of 36 · song.flac" with % and time left, "Saving to your library…", "Tidying up…", tag passes, then the done line "Added 36 songs · 1 removed" / "1,240 songs on this phone" for 3 s. The old "Scan complete. Indexed N items." snackbar is gone (N was files read this scan, not the library: the "365 songs" report). Errors and pauses still snack. `LibraryScanner.onProgress(percent, msg)` → `onReport(ScanReport)`; `outcome` (added/updated/removed/retagged) and `timings`. | `lib/scan/library_scanner.dart`, `library_controller.dart` | all | iOS scans through `IosFolders` report the same stages |
+| S3 | `ScanBanner`: slides in and folds away, the bar glides, the stage line cross-fades, a slow shimmer for stages that can't count; Reduce Motion keeps the words only. | `lib/library/scan_banner.dart` (new) | all | none |
+| S4 | Faster: one tag-reading isolate per scan (was one per 50 files), the next batch is read while the last is written, no full reload when nothing changed, time per stage in the debug log ("Library scan: walk … ms, read … ms"). | `library_scanner.dart`, `library_controller.dart` | all | iOS folder grants still read per chunk through `IosFolders.read` |
+| S5 | Tests: stage order and counts, controller not notified per tick, done lines, banner (counts, shimmer vs Reduce Motion, fold), golden `library_scanning.png` regenerated. | `test/scan_controller_test.dart`, `test/scan_banner_test.dart` (new), `test/library_look_test.dart` | — | — |
+
 ## Live notifications (L0–L9, H1–H8, 2026-12-20)
 
 Plan: `docs/PLAN_LIVE_NOTIFICATIONS.md`. Android's status bar cards and the
@@ -56,6 +83,16 @@ Plan: `docs/PLAN_ONBOARDING.md` (D1–D5). Not yet tried on a device.
 | O10 | Engine needs Android 10 (API 29, the engine's `SupportedOSPlatformVersion`). Older phones: no Soulseek step in the first run, no Install button; Settings and Search say "Soulseek needs Android 10 or newer…". API level read once at start from `MaianNative.deviceHealth()['sdk']`. | `lib/sync/update_check.dart` (`engineMinSdk`, `androidSdk`, `engineUnsupported`), `lib/main.dart`, `lib/soulseek/engine_setup.dart`, `lib/settings/updates_page.dart`, `lib/onboarding/first_run.dart`, `lib/search/search_screen.dart`, `mai_an_core/lib/soulseek/session.dart` (`engineUnavailable`) | Android | n/a |
 | O11 | Tests for the Mac fallback (GitHub's engine refused → Mac's copy installed; neither → failure shown) and the Android 10 check. | `test/github_update_test.dart` | Android | n/a |
 | C4 | Companion first run remembers its step across a page reload (`localStorage` `maian.welcome.step`, cleared when finished). | `mai_an_mac/src/ui/page_welcome.dart`, `test/first_run_test.dart` | macOS | n/a |
+
+## Round 12: Outline format badges (B1, 2026-12-20)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| B1 | **Format badges are outlines.** `FormatBadge` (FLAC, MP3…) no longer has a tinted fill: the inside is transparent, the border is the full format colour (1.25 px; 1 px for `compact`), and the letters stay solid in the same colour, so badge and letters read as one shape. The playing row's badge (`highlighted`) gets a faint fill (16 % dark, 10 % light) to stand out. Size, radius, label style, colours and tones are unchanged, so rows don't move. It shows in Library rows, Search rows, the track menu and the Search result menu. | `mai_an_flutter/lib/ui/format_badge.dart` | Android, iOS | none (shared Dart) |
+
+Checks run: analyze clean; 5 goldens updated (`library_look_test`,
+`search_look_test`); `shared_widgets_test`, `library_screen_test`,
+`grey_library_test` pass.
 
 ## Round 11: Network graph fixes (G1–G2, 2026-12-20)
 
@@ -241,17 +278,6 @@ opacity 0 and updating `soulseek_test` to scroll the target to mid-viewport;
 6 golden images updated in `test/goldens/` (`library_look_test`,
 `search_look_test`). The single baseline failure in `free_up_test.dart` is
 unrelated and pre-existing.
-
-## Round 5: Library song rows (2026-12-20)
-
-| ID | Change | Files | Platforms | iOS |
-|---|---|---|---|---|
-| L1 | **Format badge moves under the duration on library rows.** `RowLook.library` drops the leading 42 px `FormatBadge` so titles and subtitles start flush with the left gutter (58 px more room). The title bumps from 14 → 15 px and subtitle from 12 → 13 px (3 px gap). A compact borderless `FormatBadge` (8.5 px, `5 × 1.5` padding, softer dark-mode fill scoped to `compact`) sits under the trailing duration (or cloud-download icon). On playlist rows with tall action buttons (`more_vert` + drag handle), `TrackRow` passes `stackBadge: false` so the compact pill sits inline to the left of the buttons instead of overflowing the 64 px row. Selection mode still shows the checkbox on the left and hides the badge. `RowLook.search` is unchanged. | `mai_an_flutter/lib/ui/media_row.dart`, `mai_an_flutter/lib/ui/format_badge.dart`, `mai_an_flutter/lib/library/track_row.dart` | Android, iOS | none (shared Dart) |
-
-Checks run: `flutter analyze` clean on all 3 edited files; 3 golden images
-updated in `test/goldens/` (`library_look_test`); `search_look_test`,
-`shared_widgets_test`, `library_screen_test`, and `grey_library_test` all pass
-(15/15) with no Search golden changes.
 
 ## Round 1b: delivery speed and Hub layout (2026-12-19)
 

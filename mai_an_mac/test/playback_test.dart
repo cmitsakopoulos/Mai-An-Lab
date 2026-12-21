@@ -188,6 +188,8 @@ void main() {
     required List<Map<String, Object?>> asked,
     bool Function()? live,
     bool Function()? ask,
+    bool remote = false,
+    Duration delay = Duration.zero,
     List<StreamDevice> Function()? computers,
   }) {
     final blobs = RpcBlobStore();
@@ -195,10 +197,12 @@ void main() {
       home,
       phoneName: () => 'Pixel',
       phoneLive: live ?? () => true,
+      phoneRemote: () => remote,
       computers: computers,
       askPhone: (m, p, t) async {
         expect(m, 'file.range');
         asked.add(p);
+        if (delay > Duration.zero) await Future<void>.delayed(delay);
         final start = p['start']! as int, length = p['length']! as int;
         if (start == 0 && p['confirmed'] != true && (ask?.call() ?? false)) {
           return const RpcResult.ok({
@@ -259,8 +263,12 @@ void main() {
     expect(r['device'], 'Pixel');
 
     // A costly link asks first; the answer comes back with confirmed.
+    final sw = Stopwatch()..start();
     final q = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'});
     expect(q['needsConfirm'], isTrue);
+    // A question isn't a dropped link: asked once, back at once.
+    expect(asked, hasLength(1));
+    expect(sw.elapsed, lessThan(const Duration(seconds: 1)));
     expect(q['message'], contains('mobile data'));
     final y = await pb.prepare(
       '/sdcard/Isobel.m4a',
@@ -383,6 +391,71 @@ void main() {
     pb.keepNone();
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(pb.keepStatus['state'], 'idle');
+  });
+
+  test(
+    'over the remote link only the song playing and the next are kept',
+    () async {
+      final data = Uint8List.fromList(List.generate(600000, (i) => i % 233));
+      final queue = [
+        '/sdcard/gone1.m4a',
+        '/sdcard/gone2.m4a',
+        '/sdcard/Isobel.m4a',
+      ];
+      Future<Map<String, Object?>> keep(bool remote) async {
+        final pb = phoneWith(data, asked: [], remote: remote);
+        pb.keepAhead(queue, can: {'aac'}, confirmed: true);
+        for (var i = 0; i < 200 && pb.keepStatus['state'] != 'ready'; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        final st = pb.keepStatus;
+        await pb.clearStreams();
+        return st;
+      }
+
+      expect((await keep(true))['songs'], 0, reason: 'Isobel is third');
+      expect((await keep(false))['songs'], 1);
+    },
+  );
+
+  test('copying ahead gives way while the player waits on the link', () async {
+    final data = Uint8List.fromList(List.generate(1600000, (i) => i % 229));
+    final asked = <Map<String, Object?>>[];
+    final pb = phoneWith(
+      data,
+      asked: asked,
+      delay: const Duration(milliseconds: 300),
+    );
+    final y = await pb.prepare(
+      '/sdcard/Isobel.m4a',
+      can: {'aac'},
+      confirmed: true,
+    );
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen(
+      (req) => pb.serveStream(req, req.uri.queryParameters['k'] ?? ''),
+    );
+    final url = Uri.parse(y['url']! as String).replace(path: '/').toString();
+    // The player seeks far ahead; copying is asked for at the same time.
+    final playing = fetch(server, url, 'bytes=1200000-1200099');
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final keptFrom = asked.length;
+    pb.keepAhead(['/sdcard/Isobel.m4a'], can: {'aac'}, confirmed: true);
+    final (code, _, part) = await playing;
+    expect(code, 206);
+    expect(part, data.sublist(1200000, 1200100));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(
+      asked.skip(keptFrom).where((p) => p['keep'] != null),
+      isEmpty,
+      reason: 'nothing copied while the player was fetching, nor just after',
+    );
+    for (var i = 0; i < 100 && pb.keepStatus['state'] != 'ready'; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(pb.keepStatus['state'], 'ready', reason: 'it carries on after');
+    expect(asked.where((p) => p['keep'] != null), isNotEmpty);
+    await server.close(force: true);
   });
 
   test('keeping waits, and says so, while the phone is away', () async {

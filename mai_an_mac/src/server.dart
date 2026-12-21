@@ -914,6 +914,9 @@ class CompanionServer {
     askPhone: (m, p, t) => rpcCall(m, p, t),
     phoneLive: () =>
         live.up && live.peers.any((p) => p.can.containsKey('file.range')),
+    phoneRemote: () => live.peers.any(
+      (p) => p.ip == 'remote' && p.can.containsKey('file.range'),
+    ),
     phoneName: () => _activeDevice(),
     wakePhone: (why) async => await phoneBack(why) != null,
     takeBlob: (h) {
@@ -4124,11 +4127,18 @@ class CompanionServer {
       'device': who,
     }, target: isEngine ? 'engine' : 'app');
     final total = f.lengthSync();
+    // A resumed download keeps what the phone said it had, so the bar
+    // doesn't drop back while the next report is on its way.
+    final had = slot.served;
+    final kept = had != null && had['done'] == null && had['device'] == who
+        ? had['got']
+        : null;
     slot.served = {
       'sent': 0,
       'total': total,
       'at': DateTime.now().millisecondsSinceEpoch,
       'device': who,
+      'got': ?kept,
     };
     var n = 0, lastPush = 0;
     try {
@@ -4148,7 +4158,12 @@ class CompanionServer {
           }
         },
       );
-      slot.served?['done'] = DateTime.now().millisecondsSinceEpoch;
+      // Sent is not arrived: over the relay megabytes still sit in the
+      // link. A phone that reports what it has is done when it says so
+      // ([_appStatus]); an older one, when the last byte leaves here.
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final sv = slot.served;
+      if (sv != null) sv[sv['got'] == null ? 'done' : 'sent_all'] = now;
     } catch (e) {
       slot.served?['error'] = 'The download stopped at ${_size(n)}';
       _changed();
@@ -4179,6 +4194,22 @@ class CompanionServer {
     final who = _deviceOf(req);
     _seen(who, _from(req), req: req);
     final before = slot.phoneStatus?['state'];
+    final sv = slot.served;
+    if (state == 'downloading' && body['got'] is int) {
+      // Progress from the phone: what has really arrived there.
+      if (sv != null && sv['done'] == null) {
+        sv['got'] = body['got'];
+        if (body['total'] is int && (body['total'] as int) > 0) {
+          sv['total'] = body['total'];
+        }
+        sv.remove('error');
+        _changed();
+      }
+      // Never a change of state: a late one mustn't undo "downloaded".
+      return _json(req, {'status': 'ok'});
+    } else if (sv != null && sv['done'] == null && state != 'downloading') {
+      sv['done'] = DateTime.now().millisecondsSinceEpoch;
+    }
     updates.setPhoneStatus({
       'state': state,
       'device': who,

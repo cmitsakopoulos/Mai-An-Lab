@@ -10,4 +10,4 @@
 ///
 /// The build number is the Android versionCode: it only ever goes up.
 const String kAppVersion = '5.3.0';
-const int kAppBuildNumber = 49;
+const int kAppBuildNumber = 53;

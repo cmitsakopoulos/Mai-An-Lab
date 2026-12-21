@@ -14,6 +14,7 @@ import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/browse_controller.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
+import 'package:mai_an_lab/scan/scan_report.dart';
 
 class _Alerts implements NotificationBridge {
   final shown = <(String, String)>[];
@@ -140,17 +141,44 @@ void main() {
 
     final messages = <String>[];
     c.messages.listen(messages.add);
-    final states = <String>[];
-    c.addListener(() {
-      if (c.scanning) states.add(c.scanStatus);
+    final reports = <ScanReport>[];
+    c.scanState.addListener(() {
+      if (c.scanState.value case final r?) reports.add(r);
     });
+    // Progress goes to the banner's notifier only (PLAN_SCAN_UI.md S1):
+    // the controller (and so the page) hears the start, the reload, the
+    // coverage and graph refreshes; never a tick of progress.
+    var pageRebuilds = 0;
+    c.addListener(() => pageRebuilds++);
     final gen = c.dataGeneration;
     await c.scan();
 
     expect(c.scanning, isFalse);
-    expect(states.first, 'Initializing active scan…');
-    expect(states, contains('Searching: Calculating library size...'));
-    expect(states.last, startsWith('3/3 — '));
+    expect(pageRebuilds, lessThanOrEqualTo(4));
+    final stages = {for (final r in reports) r.stage}.toList();
+    expect(stages, [
+      ScanStage.starting,
+      ScanStage.walking,
+      ScanStage.comparing,
+      ScanStage.reading,
+      ScanStage.saving,
+      ScanStage.tidying,
+      ScanStage.done,
+    ]);
+    expect(
+      reports
+          .firstWhere(
+            (r) => r.stage == ScanStage.comparing && r.detail.contains('new'),
+          )
+          .detail,
+      '3 files · 3 new',
+    );
+    expect(
+      reports.lastWhere((r) => r.stage == ScanStage.reading).detail,
+      startsWith('3 of 3 · '),
+    );
+    expect(reports.last.title, 'Added 2 songs');
+    expect(reports.last.detail, '2 songs on this phone');
     expect(c.total, 2);
     expect(c.dataGeneration, gen + 1);
     expect({for (final t in c.allTracks) t.title}, {'Flac Title', 'Old Title'});
@@ -162,14 +190,14 @@ void main() {
     // Nothing changed on disk, but the untagged file never got a row, so
     // it is read (and counted) again, as in Flet.
     await c.scan();
-    File('${dir.path}/music/skip.mp3').deleteSync();
+    expect(c.lastScan?.title, 'Nothing new');
+    File('${dir.path}/music/a/two.mp3').deleteSync();
     await c.scan();
+    expect(c.lastScan?.title, '1 removed');
+    expect(c.lastScan?.detail, '1 song on this phone');
     await Future<void>.delayed(Duration.zero);
-    expect(messages, [
-      'Scan complete. Indexed 3 items.',
-      'Scan complete. Indexed 1 items.',
-      'Library is up to date.',
-    ]);
+    // The done line is the banner's; no snackbar repeats it.
+    expect(messages, isEmpty);
     browse.dispose();
     c.dispose();
     await _closed();

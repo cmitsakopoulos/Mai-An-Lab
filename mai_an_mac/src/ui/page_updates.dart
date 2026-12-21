@@ -47,8 +47,8 @@ function stepsFor(st) {
 
 function servedBar(sv_) {
   if (!sv_ || sv_.done || sv_.error) return sv_ && sv_.error ? notice('warn', 'alert', sv_.error) : null;
-  const b = el('div', {class: 'bar blue', style: 'margin-top:6px'}, el('i', {})); b.firstChild.style.width = pctOf(sv_.sent, sv_.total) + '%';
-  return el('div', {style: 'margin:4px 0 10px'}, el('div', {class: 'row between small'}, el('span', {}, 'Downloading to ' + (sv_.device || 'the phone')), el('span', {class: 'mute num'}, size(sv_.sent) + ' of ' + size(sv_.total))), b);
+  const b = el('div', {class: 'bar blue', style: 'margin-top:6px'}, el('i', {})); b.firstChild.style.width = pctOf(sv_.got ?? sv_.sent, sv_.total) + '%';
+  return el('div', {style: 'margin:4px 0 10px'}, el('div', {class: 'row between small'}, el('span', {}, 'Downloading to ' + (sv_.device || 'the phone')), el('span', {class: 'mute num'}, size(sv_.got ?? sv_.sent) + ' of ' + size(sv_.total))), b);
 }
 
 // Build a new version from the header: no need to open Advanced. Without a

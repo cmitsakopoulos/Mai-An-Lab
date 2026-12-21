@@ -159,6 +159,10 @@ class SongStream {
 
   int _demandFetches = 0;
 
+  /// When a player last waited on the network for this stream (a fetch
+  /// started or ended), so background copying can give way to it.
+  DateTime? demandAt;
+
   Future<void> _fillAhead(int at, int revision) async {
     final end = math.min(total, at + _aheadBytes);
     while (at < end && revision == _revision) {
@@ -264,6 +268,7 @@ class SongStream {
           ? _nextFetchEnd(at, total) - at
           : math.min(chunk, _e.nextHeld(at) - at);
       _demandFetches++;
+      demandAt = DateTime.now();
       try {
         final got = await _fetch(at, want);
         await _e.write(at, got.bytes);
@@ -274,6 +279,7 @@ class SongStream {
         );
       } finally {
         _demandFetches--;
+        demandAt = DateTime.now();
       }
     }
   }

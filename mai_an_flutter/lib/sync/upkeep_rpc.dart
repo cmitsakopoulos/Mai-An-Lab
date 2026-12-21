@@ -212,12 +212,12 @@ class RemoteUpkeepService {
       });
     }
 
-    library.addListener(onProgress);
+    library.scanState.addListener(onProgress);
     try {
       await library.scan(userInitiated: false);
       return await status();
     } finally {
-      library.removeListener(onProgress);
+      library.scanState.removeListener(onProgress);
     }
   }
 

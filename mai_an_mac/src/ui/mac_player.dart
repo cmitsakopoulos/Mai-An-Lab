@@ -218,6 +218,16 @@ function graph() {
   audio.addEventListener('error', () => {
     const it = MP.q[MP.i];
     if (!it || !audio.getAttribute('src') || silent()) return;
+    // A streamed song over a slow link can stall past the player's patience
+    // (a big index at the end of an M4A comes first): once, it picks up
+    // where it was instead of skipping. The parts already here are kept.
+    if (it.stream && it.url && !it.retried) {
+      it.retried = true;
+      MP.seekTo = audio.currentTime || null;
+      audio.src = it.url;
+      audio.play().catch(() => changed());
+      return;
+    }
     MP.fails++;
     notify('“' + (it.title || 'This track') + '” couldn\'t play here' + (MP.fails >= 3 ? '; stopped' : ''), {kind: 'problem'});
     if (MP.fails < 3) advance(1, true); else { audio.pause(); changed(); }
@@ -392,6 +402,7 @@ async function load(i, play = true, at = null) {
   const it = MP.q[i];
   // A copy chosen on the quality button held for that play only.
   if (it && it.was) { Object.assign(it, it.was); delete it.was; }
+  if (it) delete it.retried; // Each play may pick up once after a stall.
   MP.lastT = 0;
   MP.seekTo = at;
   MP.art = null;
