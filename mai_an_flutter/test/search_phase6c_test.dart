@@ -332,6 +332,10 @@ void main() {
 
         await tester.longPress(find.text('Archangel'));
         await tester.pumpAndSettle();
+        // Folded under On this phone until opened.
+        expect(find.text('Redownload (Different Quality)'), findsNothing);
+        await tester.tap(find.text('On this phone'));
+        await tester.pumpAndSettle();
         expect(find.text('Redownload (Different Quality)'), findsOneWidget);
 
         await tester.tap(find.text('Redownload (Different Quality)'));

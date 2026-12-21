@@ -167,26 +167,29 @@ void main() {
     // The full menu; queue actions wait for the player.
     await tester.longPress(find.text('First'));
     await settle();
+    // Quick buttons, then the groups (one entry shows as a plain row),
+    // then Delete from library on its own.
     for (final item in [
-      'Select…',
+      'Select',
       'Play Next',
-      'Add to Queue',
-      'Start Radio',
-      'Add to Playlist',
+      'Queue',
+      'Radio',
+      'Playlist',
       'Remove from this device',
       'Delete from library',
     ]) {
       expect(find.text(item), findsOneWidget, reason: item);
     }
-    expect(
-      tester
-          .widget<ListTile>(find.widgetWithText(ListTile, 'Play Next'))
-          .enabled,
-      isFalse,
+    expect(find.text('Share'), findsNothing); // nothing to share to here
+    // Queue actions wait for the player.
+    final next = find.ancestor(
+      of: find.text('Play Next'),
+      matching: find.byType(InkWell),
     );
+    expect(tester.widget<InkWell>(next.first).onTap, isNull);
 
     // Add to Playlist → New Playlist.
-    await tester.tap(find.text('Add to Playlist'));
+    await tester.tap(find.text('Playlist'));
     await settle();
     await tester.tap(find.text('New Playlist'));
     await settle();
@@ -198,7 +201,7 @@ void main() {
     // Select… → the bar; tapping rows ticks them.
     await tester.longPress(find.text('Second'));
     await settle();
-    await tester.tap(find.text('Select…'));
+    await tester.tap(find.text('Select'));
     await settle();
     expect(find.text('1 selected'), findsOneWidget);
     await tester.tap(find.text('First'));

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../data/library_repository.dart';
 import '../player/ui/artwork.dart';
 import '../ui/choice_menu.dart';
+import '../ui/expandable_tile.dart' show ExpandChevron;
 import '../ui/format_badge.dart';
 import '../ui/tokens.dart';
 import 'track_row.dart';
@@ -21,11 +22,12 @@ typedef TrackMenuActions = ({
   VoidCallback? deleteFromLibrary,
 });
 
-/// library.py `_open_track_context_menu`: the track card, then Select…,
-/// Play Next, Add to Queue, Start Radio, Add to Playlist, Redownload
-/// (Different Quality), Send to the Mac, Remove from this device and Delete
-/// from library. Each action runs
-/// after the sheet has closed.
+/// The long-press menu: the track card, a row of quick buttons (Select,
+/// Play Next, Queue, Radio, Playlist), then two groups that fold open,
+/// Share (to a computer or a friend) and On this phone (keep, convert,
+/// redownload, remove), and Delete from library on its own at the end. A
+/// group with one entry shows it as a plain row. Each action runs after
+/// the sheet has closed.
 Future<void> showTrackMenu(
   BuildContext context,
   Track t,
@@ -44,116 +46,298 @@ Future<void> showTrackMenu(
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheet) {
-      Widget item(
-        IconData icon,
-        String title,
-        VoidCallback? run, {
-        String? subtitle,
-        Color? iconColor,
-        Color? titleColor,
-      }) => MenuRow(
-        icon: icon,
-        title: title,
-        subtitle: subtitle,
-        iconColor: iconColor ?? sheet.palette.accent,
-        titleColor: titleColor,
-        onTap: run == null ? null : () => Navigator.pop(sheet, run),
-      );
+      VoidCallback? close(VoidCallback? run) =>
+          run == null ? null : () => Navigator.pop(sheet, run);
+      final dim = sheet.tones.dim;
+      final share = <_MenuEntry>[
+        if (send != null)
+          _MenuEntry(
+            Icons.computer_rounded,
+            sendLabel ?? 'Send to computer',
+            send,
+            iconColor: sheet.success,
+          ),
+        if (sendToFriend != null)
+          _MenuEntry(Icons.send_rounded, 'Send to a friend…', sendToFriend),
+        if (addToShared != null)
+          _MenuEntry(
+            Icons.playlist_add_rounded,
+            "Add to a friend's playlist…",
+            addToShared,
+          ),
+      ];
+      final here = <_MenuEntry>[
+        if (keep != null)
+          _MenuEntry(
+            kept ? Icons.push_pin_outlined : Icons.push_pin_rounded,
+            kept ? 'Stop keeping on this phone' : 'Keep on this phone',
+            keep,
+            iconColor: dim,
+          ),
+        if (convert != null)
+          _MenuEntry(
+            Icons.autorenew_rounded,
+            'Convert…',
+            convert,
+            iconColor: dim,
+          ),
+        if (redownload != null)
+          _MenuEntry(
+            Icons.download_rounded,
+            'Redownload (Different Quality)',
+            redownload,
+            iconColor: dim,
+          ),
+        _MenuEntry(
+          Icons.phonelink_erase_rounded,
+          'Remove from this device',
+          a.removeFromDevice,
+          subtitle: 'Frees space. The song stays in your library',
+          iconColor: dim,
+        ),
+      ];
+      final red = context.status(const Color(0xFFFF4444));
       return SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TrackMenuCard(track: t),
-              const SizedBox(height: 6),
-              item(
+          child: _TrackMenuBody(
+            card: TrackMenuCard(track: t),
+            quick: [
+              _QuickAction(
                 Icons.checklist_rounded,
-                'Select…',
-                a.select,
-                subtitle: 'Play, queue or send several tracks',
+                'Select',
+                close(a.select),
+                tooltip: 'Select several tracks',
               ),
-              item(Icons.queue_music_rounded, 'Play Next', a.playNext),
-              item(
+              _QuickAction(
+                Icons.queue_music_rounded,
+                'Play Next',
+                close(a.playNext),
+              ),
+              _QuickAction(
                 Icons.playlist_add_check_rounded,
-                'Add to Queue',
-                a.addToQueue,
+                'Queue',
+                close(a.addToQueue),
+                tooltip: 'Add to Queue',
               ),
-              item(
+              _QuickAction(
                 Icons.all_inclusive_rounded,
-                'Start Radio',
-                a.startRadio,
-                subtitle: 'Play similar tracks automatically',
+                'Radio',
+                close(a.startRadio),
+                tooltip: 'Start Radio: similar tracks play on',
               ),
-              item(
+              _QuickAction(
                 Icons.playlist_add_rounded,
-                'Add to Playlist',
-                a.addToPlaylist,
-                iconColor: CategoryPalette.of(context).playlist,
-              ),
-              if (sendToFriend != null)
-                item(
-                  Icons.send_rounded,
-                  'Send to a friend…',
-                  sendToFriend,
-                  subtitle: 'They play it from their own library',
-                ),
-              if (addToShared != null)
-                item(
-                  Icons.playlist_add_rounded,
-                  "Add to a friend's playlist…",
-                  addToShared,
-                  subtitle: 'One they shared with you to edit',
-                ),
-              if (redownload != null)
-                item(
-                  Icons.download_rounded,
-                  'Redownload (Different Quality)',
-                  redownload,
-                  subtitle: 'Select alternate quality tier',
-                  iconColor: sheet.tones.dim,
-                ),
-              if (convert != null)
-                item(Icons.autorenew_rounded, 'Convert…', convert),
-              if (send != null)
-                item(
-                  Icons.computer_rounded,
-                  sendLabel ?? 'Send to computer',
-                  send,
-                  iconColor: sheet.success,
-                ),
-              if (keep != null)
-                item(
-                  kept ? Icons.push_pin_outlined : Icons.push_pin_rounded,
-                  kept ? 'Stop keeping on this phone' : 'Keep on this phone',
-                  keep,
-                  subtitle: kept
-                      ? 'Free up space may remove it then'
-                      : 'It stays here, and comes back if it goes',
-                  iconColor: sheet.tones.dim,
-                ),
-              item(
-                Icons.phonelink_erase_rounded,
-                'Remove from this device',
-                a.removeFromDevice,
-                subtitle: 'Frees space. The song stays in your library',
-                iconColor: sheet.tones.dim,
-              ),
-              item(
-                Icons.delete_outline_rounded,
-                'Delete from library',
-                a.deleteFromLibrary,
-                subtitle: 'Removes the song on every device',
-                iconColor: context.status(const Color(0xFFFF4444)),
-                titleColor: context.status(const Color(0xFFFF4444)),
+                'Playlist',
+                close(a.addToPlaylist),
+                tooltip: 'Add to Playlist',
+                color: CategoryPalette.of(context).playlist,
               ),
             ],
+            groups: [
+              if (share.isNotEmpty)
+                _MenuGroup(Icons.ios_share_rounded, 'Share', share),
+              _MenuGroup(
+                Icons.smartphone_rounded,
+                'On this phone',
+                here,
+                summary: kept ? 'Kept here' : null,
+              ),
+            ],
+            close: close,
+            last: MenuRow(
+              icon: Icons.delete_outline_rounded,
+              title: 'Delete from library',
+              subtitle: 'Removes the song on every device',
+              iconColor: red,
+              titleColor: red,
+              onTap: close(a.deleteFromLibrary),
+            ),
           ),
         ),
       );
     },
   );
   picked?.call();
+}
+
+class _MenuEntry {
+  const _MenuEntry(
+    this.icon,
+    this.title,
+    this.run, {
+    this.subtitle,
+    this.iconColor,
+  });
+  final IconData icon;
+  final String title;
+  final VoidCallback? run;
+  final String? subtitle;
+  final Color? iconColor;
+}
+
+class _MenuGroup {
+  const _MenuGroup(this.icon, this.title, this.entries, {this.summary});
+  final IconData icon;
+  final String title;
+  final List<_MenuEntry> entries;
+
+  /// The folded row's line; null lists the entries' titles.
+  final String? summary;
+}
+
+class _QuickAction {
+  const _QuickAction(
+    this.icon,
+    this.label,
+    this.run, {
+    this.tooltip,
+    this.color,
+  });
+  final IconData icon;
+  final String label;
+  final VoidCallback? run;
+  final String? tooltip;
+  final Color? color;
+}
+
+/// The menu's body: one group open at a time.
+class _TrackMenuBody extends StatefulWidget {
+  const _TrackMenuBody({
+    required this.card,
+    required this.quick,
+    required this.groups,
+    required this.close,
+    required this.last,
+  });
+  final Widget card;
+  final List<_QuickAction> quick;
+  final List<_MenuGroup> groups;
+  final VoidCallback? Function(VoidCallback?) close;
+  final Widget last;
+
+  @override
+  State<_TrackMenuBody> createState() => _TrackMenuBodyState();
+}
+
+class _TrackMenuBodyState extends State<_TrackMenuBody> {
+  String? _open;
+
+  Widget _row(_MenuEntry e, {double indent = 0}) => Padding(
+    padding: EdgeInsets.only(left: indent),
+    child: MenuRow(
+      icon: e.icon,
+      title: e.title,
+      subtitle: e.subtitle,
+      iconColor: e.iconColor ?? context.palette.accent,
+      onTap: widget.close(e.run),
+    ),
+  );
+
+  Widget _group(_MenuGroup g) {
+    if (g.entries.length == 1) return _row(g.entries.single);
+    final open = _open == g.title;
+    final accent = context.palette.accent;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        MenuRow(
+          icon: g.icon,
+          title: g.title,
+          subtitle: open
+              ? null
+              : g.summary ??
+                    [
+                      for (final e in g.entries) e.title.replaceAll('…', ''),
+                    ].join(' · '),
+          iconColor: accent,
+          trailing: ExpandChevron(expanded: open, accent: accent),
+          onTap: () => setState(() => _open = open ? null : g.title),
+        ),
+        AnimatedSize(
+          duration: Tokens.motionBase,
+          curve: Curves.decelerate,
+          alignment: Alignment.topCenter,
+          child: open
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [for (final e in g.entries) _row(e, indent: 16)],
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      widget.card,
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          for (final (i, q) in widget.quick.indexed) ...[
+            if (i > 0) const SizedBox(width: 8),
+            Expanded(child: _QuickButton(q)),
+          ],
+        ],
+      ),
+      const SizedBox(height: 6),
+      for (final g in widget.groups) _group(g),
+      Divider(height: 9, color: context.tones.borderSubtle),
+      widget.last,
+    ],
+  );
+}
+
+/// One of the quick buttons: icon over a short label, in an outlined tile.
+class _QuickButton extends StatelessWidget {
+  const _QuickButton(this.q);
+  final _QuickAction q;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = q.run != null;
+    final color = q.color ?? context.palette.accent;
+    final button = Opacity(
+      opacity: on ? 1 : 0.38,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: q.run,
+          borderRadius: BorderRadius.circular(Tokens.radiusControl),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            decoration: BoxDecoration(
+              border: Border.all(color: context.tones.edge),
+              borderRadius: BorderRadius.circular(Tokens.radiusControl),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(q.icon, color: color, size: 22),
+                const SizedBox(height: 4),
+                Text(
+                  q.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: context.tones.text),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    return Semantics(
+      button: true,
+      enabled: on,
+      child: q.tooltip == null
+          ? button
+          : Tooltip(message: q.tooltip!, child: button),
+    );
+  }
 }
 
 /// library.py `_build_context_menu_track_card`: art, title, "artist ·

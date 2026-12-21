@@ -188,6 +188,12 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **A shorter song menu** (phone): long-pressing a song shows a row of
+  quick buttons (Select, Play Next, Queue, Radio, Playlist), then two
+  groups that fold open, **Share** (to your computer or a friend) and
+  **On this phone** (keep, convert, redownload, remove), with Delete from
+  library on its own at the end. A group with one action shows it as a
+  plain row.
 - **Format badges are outlines** (phone): FLAC, MP3 and the rest are drawn
   as a thin coloured outline with solid letters instead of a tinted pill.
 - Android no longer opens the "all files access" settings page on every
