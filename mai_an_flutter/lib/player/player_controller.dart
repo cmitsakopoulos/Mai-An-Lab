@@ -477,8 +477,14 @@ class PlayerController extends ChangeNotifier {
       final max = duration - const Duration(milliseconds: 500);
       if (t > max) t = max < Duration.zero ? Duration.zero : max;
     }
+    // A deferred seek has no backend op to advance the handoff generation.
+    // Count the intent even if repeated scrubs end at the original offset.
+    if (_needsPush || stopped) {
+      _gen++;
+      position.value = t;
+      return; // applied by the push on first play
+    }
     position.value = t;
-    if (_needsPush || stopped) return; // applied by the push on first play
     _op(() => backend.seek(t));
   }
 
@@ -840,8 +846,8 @@ class PlayerController extends ChangeNotifier {
     if (foreground) {
       // Nothing was ticked while hidden.
       _onBackendChange();
-      if (!playing && !_needsPush && !stopped) {
-        position.value = backend.position;
+      if (!playing) {
+        position.value = livePosition;
       }
     } else {
       // Nothing may refill auto-play while hidden for long: queue enough to
@@ -1024,6 +1030,10 @@ class PlayerController extends ChangeNotifier {
   // ── backend → state ──────────────────────────────────────────────────────
 
   void _onBackendChange() {
+    // A staged decoder can report play before the transfer is accepted.
+    // It must not clear a deferred queue or replace its saved seek. The
+    // committed playlist is reconciled once the op drains.
+    if (receivingFromComputer && _pending > 0 && _needsPush) return;
     final wasCompleted = processing == Processing.completed;
     final wasActive = processing != Processing.idle;
     playing = backend.playing;
@@ -1223,14 +1233,14 @@ class PlayerController extends ChangeNotifier {
   void _syncTicker() {
     final want = playing && _foreground;
     if (want && _ticker == null) {
-      position.value = backend.position;
+      position.value = livePosition;
       _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-        position.value = backend.position;
+        position.value = livePosition;
       });
     } else if (!want && _ticker != null) {
       _ticker!.cancel();
       _ticker = null;
-      if (!_needsPush) position.value = backend.position;
+      position.value = livePosition;
     }
   }
 
@@ -1276,7 +1286,7 @@ class PlayerController extends ChangeNotifier {
     String? lastPath;
     var lastPos = -10.0;
     _posLoop = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (queue.isEmpty || !playing) return;
+      if (queue.isEmpty || !playing || _pending > 0 || _needsPush) return;
       final pos = _s(backend.position);
       final path = queue.current?.path;
       if (path == lastPath && (pos - lastPos).abs() < 5.0) return;
