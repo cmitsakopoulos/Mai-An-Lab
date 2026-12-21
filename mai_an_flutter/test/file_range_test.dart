@@ -40,6 +40,40 @@ void main() {
 
   tearDown(() => dir.deleteSync(recursive: true));
 
+  test(
+    'each validated upload releases its hold and ignores late bytes',
+    () async {
+      var fail = true, current = true, finishes = 0, progress = 0;
+      final svc = FileRangeService(
+        find: ({sha, loc, path}) async => {'path': song.path},
+        beforeKeep: (_) => () {
+          finishes++;
+          return current;
+        },
+        onKeep: (_, _, _, _, _) => progress++,
+        upload: () => (_) async {
+          if (fail) throw const SocketException('disconnected');
+          return 'handle';
+        },
+      );
+      final req = {
+        'sha': 'abc',
+        'start': 1,
+        'length': 2,
+        'keep': {'i': 0, 'n': 1},
+      };
+      await expectLater(svc.range(req), throwsA(isA<SocketException>()));
+      expect((finishes, progress), (1, 0));
+      fail = false;
+      current = false;
+      await svc.range(req);
+      expect((finishes, progress), (2, 0));
+      current = true;
+      await svc.range(req);
+      expect((finishes, progress), (3, 1));
+    },
+  );
+
   test('a part of its own files, by hash or by name; nothing else', () async {
     final lib = LibraryController(
       () => LibraryRepository.open(path, writable: true),
@@ -73,7 +107,13 @@ void main() {
     final staged = <String, List<int>>{};
     var connected = true;
     final kept = <(Map<String, Object?>, String, int, int, int)>[];
+    final prepared = <String>[];
     final svc = FileRangeService(
+      beforeKeep: (path) {
+        expect(staged, hasLength(2), reason: 'before the first keep upload');
+        prepared.add(path);
+        return () => true;
+      },
       onKeep: (k, p, start, length, total) =>
           kept.add((k, p, start, length, total)),
       find: repo.ownFile,
@@ -112,6 +152,7 @@ void main() {
       'length': 2,
       'keep': {'i': 1, 'n': 3},
     });
+    expect(prepared, [song.path]);
     expect(kept.single.$1, {'i': 1, 'n': 3});
     expect(kept.single.$2, song.path);
     expect((kept.single.$3, kept.single.$4, kept.single.$5), (4, 2, 10));

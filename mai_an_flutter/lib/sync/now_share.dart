@@ -239,6 +239,9 @@ class NowShare {
     final e = player.nowPlaying;
     return [
       e?.path ?? '',
+      e?.title,
+      e?.album,
+      e?.artist,
       player.playing,
       player.shuffle,
       player.repeat.name,

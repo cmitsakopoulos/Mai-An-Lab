@@ -15,6 +15,16 @@ import Security
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
+  override func application(
+    _ application: UIApplication,
+    handleEventsForBackgroundURLSession identifier: String,
+    completionHandler: @escaping () -> Void
+  ) {
+    if BackgroundUploads.shared.handleEvents(identifier, completion: completionHandler) { return }
+    super.application(application, handleEventsForBackgroundURLSession: identifier,
+                      completionHandler: completionHandler)
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     TranscodeBridge.install(on: engineBridge.applicationRegistrar.messenger())
     DirectDownloads.shared.install(on: engineBridge.applicationRegistrar.messenger())

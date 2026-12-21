@@ -128,6 +128,12 @@ class ComputerRemote extends ChangeNotifier {
   bool _verifyingHandover = false;
   bool get reconnecting => active && _reconnecting;
 
+  /// A missed player-state request is not a failed transport. While iOS
+  /// still lets us run, retain the live link to the confirmed output.
+  /// A saved selection alone never holds a link to an unverified Mac.
+  bool get hasConfirmedLink =>
+      active && !_verifyingHandover && open == true && link()?.uid == _uid;
+
   void _invalidateReads() {
     _read++;
     _reading = false;
@@ -291,8 +297,10 @@ class ComputerRemote extends ChangeNotifier {
     _lostSince = null;
     unawaited(prefs?.set(key, {'on': l.name, 'uid': l.uid, 'start': i}));
     now = {
-      'title': q.current?.data['track_title'],
-      'artist': q.current?.data['artist_name'],
+      'path': q.current?.path,
+      'title': q.current?.title,
+      'artist': q.current?.artist,
+      'album': q.current?.album,
       'pos': pos.inMilliseconds,
       'dur': player.duration.inMilliseconds,
       'playing': wasPlaying,
@@ -306,8 +314,8 @@ class ComputerRemote extends ChangeNotifier {
   static String _say(Object e) =>
       e is ComputerPlayerRefused ? e.message : 'The computer didn\'t answer';
 
-  Future<void> _tick({bool force = false}) async {
-    if (!active || !_foreground || (_reading && !force)) return;
+  Future<void> _tick({bool force = false, bool system = false}) async {
+    if (!active || (!_foreground && !system) || (_reading && !force)) return;
     final l = link();
     if (l == null || l.uid != _uid) return _lost(closed: false);
     final read = ++_read;
@@ -315,10 +323,12 @@ class ComputerRemote extends ChangeNotifier {
     try {
       final s = await l.state();
       if (read != _read || link()?.uid != l.uid) return;
-      if (s['open'] != true) return _lost(closed: true);
+      if (s['open'] != true) return _lost(closed: _foreground);
       final reported = _now(s);
+      // The page briefly has no row while resolving a selection. Keep
+      // metadata for the usual grace interval, without inventing a song.
+      if (reported == null) return _lost(closed: _foreground);
       if (_verifyingHandover) {
-        if (reported == null) return _lost(closed: true);
         if (reported['i'] is! int) return _forget();
         _verifyingHandover = false;
       }
@@ -353,6 +363,32 @@ class ComputerRemote extends ChangeNotifier {
     }
   }
 
+  // Temporarily route system audio locally while the decoder starts. The
+  // remote selection remains intact if iOS refuses activation.
+  bool _activatingPhone = false;
+  bool get activatingPhone => _activatingPhone;
+  void activatePhone(bool value) {
+    if (_activatingPhone == value) return;
+    _activatingPhone = value;
+    notifyListeners();
+  }
+
+  /// The Companion requested local playback. It will stop its own player
+  /// after the acknowledgement. Do not send a second stop back over the link.
+  void acceptedPhoneOutput() {
+    _newSession();
+    _uid = null;
+    on = null;
+    now = null;
+    _reconnecting = false;
+    _verifyingHandover = false;
+    _awaitingSelection = null;
+    _activatingPhone = false;
+    unawaited(prefs?.set(key, null));
+    notifyListeners();
+    _applyPhoneNext();
+  }
+
   void _forget() {
     _newSession();
     _uid = null;
@@ -365,8 +401,33 @@ class ComputerRemote extends ChangeNotifier {
   }
 
   /// Works the computer's player: toggle, next, previous, seek (`ms`).
-  Future<void> cmd(String op, [Map<String, Object?> extra = const {}]) async {
-    if (!active || !_foreground) return;
+  Future<void> cmd(String op, [Map<String, Object?> extra = const {}]) =>
+      _command(op, extra, system: false);
+
+  /// Only an explicit system media action may send while the UI is hidden.
+  /// Never resume a saved handover or take over another device from here.
+  Future<void> systemCommand(String op, {int? ms}) async {
+    if (_verifyingHandover ||
+        !const {
+          'previous',
+          'next',
+          'pause',
+          'play',
+          'toggle',
+          'seek',
+        }.contains(op)) {
+      return;
+    }
+    if (op == 'seek' && (ms == null || ms < 0)) return;
+    await _command(op, {if (op == 'seek') 'ms': ms}, system: true);
+  }
+
+  Future<void> _command(
+    String op,
+    Map<String, Object?> extra, {
+    required bool system,
+  }) async {
+    if (!active || (!_foreground && !system)) return;
     final session = _session;
     final target = _uid;
     // Preserve tap order across separate HTTP requests. A slow state poll
@@ -400,7 +461,9 @@ class ComputerRemote extends ChangeNotifier {
       }
     });
     await sent;
-    if (session == _session && identical(sent, _sent)) await _tick(force: true);
+    if (session == _session && identical(sent, _sent)) {
+      await _tick(force: true, system: system);
+    }
   }
 
   // Listener requests for this phone while the Mac has the queue. Insert

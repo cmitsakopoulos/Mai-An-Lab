@@ -65,6 +65,7 @@ import 'stream/stream_converter.dart';
 import 'stream/stream_path.dart';
 import 'stream/streamer.dart';
 import 'player/computer_remote.dart';
+import 'player/computer_audio_handler.dart';
 import 'player/player_controller.dart';
 import 'player/queue_store.dart';
 import 'scan/library_folder.dart';
@@ -745,6 +746,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   FileRangeService(
     watch: streamWatch,
     route: () => sync.routeWords,
+    beforeKeep: Platform.isIOS ? macCopy.beginRange : null,
     onKeep: macCopy.served,
     // 5.3 stream quality: AAC for the computer's player on a metered or
     // relayed path, made here, kept for the parts that follow. Android
@@ -1187,7 +1189,32 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
         uid: uid,
         name: sync.macName(),
         state: c.getPlayer,
-        send: c.sendPlayer,
+        send: (cmd) {
+          if (cmd['paths'] case final List<Object?> paths
+              when Platform.isIOS && cmd['op'] == 'play_paths') {
+            for (final path in paths) {
+              if (path is String && path.startsWith('/')) {
+                macCopy.prepare(path);
+                break;
+              }
+            }
+          }
+          return c.sendPlayer(cmd).then((_) {
+            if (cmd['op'] == 'stop') sync.endPlaybackUploads();
+            if (cmd['paths'] case final List<Object?> paths
+                when Platform.isIOS && cmd['op'] == 'play_paths') {
+              final start = cmd['start'] as int? ?? 0;
+              unawaited(
+                sync.keepForPlayback(
+                  c,
+                  paths.skip(start).whereType<String>().toList(),
+                  (refs) async =>
+                      (await library.tracksBrief(refs)).keys.toSet(),
+                ),
+              );
+            }
+          });
+        },
       );
     },
   );
@@ -1214,6 +1241,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       await computer.bringBack();
       return null;
     };
+  if (p.backend case AudioPlayerHandler(systemOutput: final output?)) {
+    ComputerAudioHandler(computer).bind(output);
+  }
   // The Mac's live link stays up in the background while the media service
   // holds the process: playing, or paused since (the handler keeps its
   // foreground and wake lock until its idle release, or a stop). A pause
@@ -1221,7 +1251,10 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   var held = p.playing;
   sync.isPlaying = () => held;
   bool remoteInUse() =>
-      computer.active && (!syncHost.inBackground || !computer.reconnecting);
+      computer.active &&
+      (!syncHost.inBackground ||
+          !computer.reconnecting ||
+          (Platform.isIOS && computer.hasConfirmedLink));
   sync.isControllingComputer = remoteInUse;
   var controlling = remoteInUse();
   computer.addListener(() {
@@ -1247,9 +1280,19 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
         ..qualityMenu = (() async => p.qualityMenu?.call(p.currentPath))
         ..pickQuality = (f) async => p.pickQuality?.call(p.currentPath, f);
   // The play queue on the Mac, edited from there too.
-  sync.queueShare = QueueShare(PlayerQueue(p, library.tracksBrief));
+  sync.queueShare = QueueShare(
+    PlayerQueue(
+      p,
+      library.tracksBrief,
+      byUid: (uid) async => library.repository?.trackOfSong(uid),
+      onReturn: sync.endPlaybackUploads,
+    ),
+  );
   p.addListener(() {
-    final now = p.playing || (held && p.processing != Processing.idle);
+    final now =
+        p.receivingFromComputer ||
+        p.playing ||
+        (held && p.processing != Processing.idle);
     if (now == held) return;
     held = now;
     sync.playbackChanged();

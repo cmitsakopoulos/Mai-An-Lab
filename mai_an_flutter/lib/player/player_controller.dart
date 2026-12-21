@@ -504,6 +504,67 @@ class PlayerController extends ChangeNotifier {
   // Entry-level queue edits (`audio_engine.set_queue`, `queue_last`,
   // `queue_next`, `queue_last_many`, `remove_from_queue`), for callers
   // (e.g. AssistantPlayer) that already hold engine-shaped rows.
+  bool receivingFromComputer = false;
+
+  /// A Mac-initiated transfer must replace the system audio handler before
+  /// activating iOS audio. Keep the live link through the intervening pause.
+  Future<bool> takeFromComputer(
+    List<QueueEntry> rows,
+    Duration at, {
+    required bool paused,
+    required bool Function() cancelled,
+  }) async {
+    if (rows.isEmpty || receivingFromComputer || cancelled()) return false;
+    receivingFromComputer = true;
+    notifyListeners();
+    var accepted = false;
+    try {
+      _op(() async {
+        try {
+          await backend.setPlaylist(
+            rows,
+            0,
+            autoplay: false,
+            shuffle: queue.shuffle,
+          );
+          if (at > Duration.zero) await backend.seek(at);
+          if (_disposed || cancelled()) {
+            _needsPush = true;
+            return;
+          }
+          if (!paused) {
+            computer?.activatePhone(true);
+            await backend.play();
+            if (cancelled() || !backend.playing || _disposed) {
+              if (backend.playing) await backend.pause();
+              _needsPush = true;
+              return;
+            }
+          }
+          queue.set(rows, 0);
+          _needsPush = false;
+          _completedTerminal = false;
+          position.value = at;
+          _syncForCurrent(keepPosition: true);
+          computer?.acceptedPhoneOutput();
+          _queueMutated();
+          accepted = true;
+        } catch (_) {
+          // A failed load must not restart an unrelated queue behind the Mac.
+          _needsPush = true;
+        }
+      }, push: true);
+      await settled;
+      return accepted;
+    } finally {
+      receivingFromComputer = false;
+      if (!_disposed) {
+        computer?.activatePhone(false);
+        notifyListeners();
+      }
+    }
+  }
+
   void setQueueEntries(List<QueueEntry> rows, {int startIndex = 0}) =>
       _setQueue(rows, startIndex);
   void queueNextEntry(QueueEntry row) => _apply(queue.queueNext(row));
@@ -974,6 +1035,10 @@ class PlayerController extends ChangeNotifier {
   }
 
   void _onFailure(PlaybackFailure f) {
+    if (f.action == 'paused') {
+      _messages.add(f.message);
+      return;
+    }
     final name = f.title.isEmpty ? 'a track' : '“${f.title}”';
     _messages.add(
       f.action == 'skipped'

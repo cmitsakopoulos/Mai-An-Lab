@@ -43,7 +43,9 @@ abstract interface class RemoteQueue implements Listenable {
 
 /// [RemoteQueue] over the app's [PlayerController].
 class PlayerQueue implements RemoteQueue {
-  PlayerQueue(this.p, this.tracks);
+  PlayerQueue(this.p, this.tracks, {this.byUid, this.onReturn});
+  final Future<Track?> Function(String uid)? byUid;
+  final VoidCallback? onReturn;
   final PlayerController p;
   final Future<Map<String, Track>> Function(List<String> paths) tracks;
 
@@ -76,8 +78,75 @@ class PlayerQueue implements RemoteQueue {
   @override
   void removeIndices(List<int> indices) => p.removeIndices(indices);
   @override
-  void replaceWith(List<QueueEntry> rows, int start) =>
-      p.setQueueEntries(rows, startIndex: start);
+  void replaceWith(List<QueueEntry> rows, int start) {
+    p.setQueueEntries(rows, startIndex: start);
+    if (p.computer?.active == true) {
+      p.computer!.acceptedPhoneOutput();
+      onReturn?.call();
+    }
+  }
+
+  Future<void> takeOver(
+    List<String> paths,
+    Duration at,
+    bool paused,
+    RpcContext? ctx,
+  ) async {
+    void check() {
+      if (ctx?.cancelled == true) {
+        throw const RpcException(RpcException.cancelled, 'Handover cancelled');
+      }
+    }
+
+    final found = await lookup(
+      paths.where((s) => !s.startsWith('song:')).toList(),
+    );
+    final rows = <QueueEntry>[];
+    for (final path in paths) {
+      check();
+      var row = found[path];
+      if (path.startsWith('song:')) {
+        final uid = path.substring(5);
+        final track = await byUid?.call(uid);
+        if (track != null) {
+          row = QueueEntry.fromTrack(track);
+          if (track.path.isEmpty) {
+            final allow = p.computer?.allowReturnStream;
+            if (allow == null || !await allow(uid, track.title)) {
+              throw const RpcException(
+                RpcException.unavailable,
+                'Streaming was not approved',
+              );
+            }
+            row = row.withTags({'path': path});
+          }
+        }
+      }
+      if (row != null) {
+        rows.add(row);
+      } else {
+        // Accept the exact queue or leave playback where it is.
+        throw const RpcException(
+          RpcException.notFound,
+          'Sync the missing song with the phone first',
+        );
+      }
+    }
+    check();
+    if (!await p.takeFromComputer(
+      rows,
+      at,
+      paused: paused,
+      cancelled: () => ctx?.cancelled == true,
+    )) {
+      throw const RpcException(
+        RpcException.unavailable,
+        'The phone could not start this song',
+      );
+    }
+    onReturn?.call();
+  }
+
   @override
   Future<Map<String, QueueEntry>> lookup(List<String> paths) async => {
     for (final e in (await tracks(paths)).entries)
@@ -116,6 +185,7 @@ class QueueShare {
     'play_at',
     'clear_upcoming',
     'play_paths',
+    'take_over',
   };
 
   void Function(Map<String, Object?> frame)? _send;
@@ -216,6 +286,8 @@ class QueueShare {
     'queue.next',
     'queue.last',
     'queue.play_paths',
+    'queue.take_over',
+    'queue.hand_over',
     'queue.play_at',
     'queue.remove',
     'queue.move',
@@ -238,8 +310,8 @@ class QueueShare {
       version: 1,
       mutates: true,
       summarize: summarize,
-      handler: (p, _) async {
-        await _apply(op, p);
+      handler: (p, ctx) async {
+        await _apply(op, p, ctx);
         return {'rev': _rev};
       },
     );
@@ -248,6 +320,32 @@ class QueueShare {
       m('queue.next', 'queue_next', summarize: pathCount),
       m('queue.last', 'queue_last', summarize: pathCount),
       m('queue.play_paths', 'play_paths', summarize: pathCount),
+      if (queue case final PlayerQueue player) ...[
+        m('queue.take_over', 'take_over', summarize: pathCount),
+        RpcMethod(
+          name: 'queue.hand_over',
+          version: 1,
+          mutates: true,
+          handler: (params, ctx) async {
+            final remote = player.p.computer;
+            if (remote == null ||
+                remote.active ||
+                player.p.receivingFromComputer ||
+                params['path'] != player.p.currentPath ||
+                ctx.cancelled) {
+              throw const RpcException(
+                RpcException.conflict,
+                'The playback destination or song changed',
+              );
+            }
+            final reason = await remote.handOver();
+            if (reason != null) {
+              throw RpcException(RpcException.unavailable, reason);
+            }
+            return {'rev': _rev};
+          },
+        ),
+      ],
       m('queue.play_at', 'play_at', summarize: (p) => 'index=${p['index']}'),
       m('queue.remove', 'remove', summarize: (p) => 'index=${p['index']}'),
       m('queue.move', 'move', summarize: (p) => '${p['from']}->${p['to']}'),
@@ -256,7 +354,11 @@ class QueueShare {
   }
 
   /// Apply a queue operation; throws [RpcException] on failure.
-  Future<void> _apply(String op, Map<String, Object?> f) async {
+  Future<void> _apply(
+    String op,
+    Map<String, Object?> f, [
+    RpcContext? ctx,
+  ]) async {
     if (!ops.contains(op)) {
       throw RpcException(RpcException.notFound, 'Unknown command $op');
     }
@@ -283,6 +385,26 @@ class QueueShare {
       }
     }
     switch (op) {
+      case 'take_over':
+        final target = queue;
+        final values = f['paths'], ms = f['ms'], paused = f['paused'];
+        if (target is! PlayerQueue ||
+            values is! List ||
+            values.isEmpty ||
+            values.length > maxPaths ||
+            values.any((p) => p is! String || p.isEmpty) ||
+            ms is! int ||
+            ms < 0 ||
+            ms > 86400000 ||
+            paused is! bool) {
+          throw const RpcException(RpcException.badArgs, 'Incomplete handover');
+        }
+        await target.takeOver(
+          values.cast<String>(),
+          Duration(milliseconds: ms),
+          paused,
+          ctx,
+        );
       case 'queue_next' || 'queue_last' || 'play_paths':
         final paths = [
           for (final p in (f['paths'] is List ? f['paths'] as List : const []))

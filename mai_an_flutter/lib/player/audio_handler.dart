@@ -10,6 +10,7 @@ import 'package:maian_native/maian_native.dart';
 
 import '../stream/stream_path.dart';
 import 'dsp.dart';
+import 'ios_audio_activation.dart';
 import 'play_queue.dart';
 import 'playback_backend.dart';
 import 'queue_entry.dart';
@@ -27,26 +28,33 @@ Future<AudioPlayerHandler> startAudioService() async {
   return _initAudioService(stockEq);
 }
 
-Future<AudioPlayerHandler> _initAudioService(bool stockEq) => AudioService.init(
-  builder: () => AudioPlayerHandler(stockEq: stockEq),
-  config: const AudioServiceConfig(
-    // Same channel id as the Flet app: after cutover the user's notification
-    // settings for it carry over.
-    androidNotificationChannelId:
-        'com.example.flet_audio_service.channel.audio',
-    androidNotificationChannelName: 'Audio Playback',
-    // false: EVERY playing→paused edge would otherwise drop the foreground and
-    // the wakelock, including the ones nobody chose (a transient focus loss, a
-    // playlist reload). The backgrounded app was then frozen, and getting the
-    // foreground back from the background is refused on Android 12+. The
-    // handler's idle timer releases the service after a long pause instead.
-    androidStopForegroundOnPause: false,
-    // Monochrome, shipped by the shared Kotlin plugin (res/drawable).
-    androidNotificationIcon: 'drawable/ic_stat_playback',
-    artDownscaleWidth: 512,
-    artDownscaleHeight: 512,
-  ),
-);
+Future<AudioPlayerHandler> _initAudioService(bool stockEq) async {
+  late final AudioPlayerHandler local;
+  await AudioService.init<AudioHandler>(
+    builder: () {
+      local = AudioPlayerHandler(stockEq: stockEq);
+      return local.systemOutput ?? local;
+    },
+    config: const AudioServiceConfig(
+      // Same channel id as the Flet app: after cutover the user's notification
+      // settings for it carry over.
+      androidNotificationChannelId:
+          'com.example.flet_audio_service.channel.audio',
+      androidNotificationChannelName: 'Audio Playback',
+      // false: EVERY playing→paused edge would otherwise drop the foreground and
+      // the wakelock, including the ones nobody chose (a transient focus loss, a
+      // playlist reload). The backgrounded app was then frozen, and getting the
+      // foreground back from the background is refused on Android 12+. The
+      // handler's idle timer releases the service after a long pause instead.
+      androidStopForegroundOnPause: false,
+      // Monochrome, shipped by the shared Kotlin plugin (res/drawable).
+      androidNotificationIcon: 'drawable/ic_stat_playback',
+      artDownscaleWidth: 512,
+      artDownscaleHeight: 512,
+    ),
+  );
+  return local;
+}
 
 /// The Flet extension's AudioPlayerHandler (flet_audio_service.dart, from
 /// line 1122), lifted with the Flet bridge removed. Behaviour is unchanged:
@@ -57,6 +65,12 @@ Future<AudioPlayerHandler> _initAudioService(bool stockEq) => AudioService.init(
 class AudioPlayerHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler
     implements PlaybackBackend {
+  // The app always controls its own decoder directly. System commands
+  // follow the active output instead, even while the app is hidden.
+  late final SwitchAudioHandler? systemOutput = Platform.isIOS
+      ? SwitchAudioHandler(this)
+      : null;
+
   /// [stockEq]: build the stock Equalizer, the EQ's fallback on devices
   /// without DynamicsProcessing (see [startAudioService]).
   AudioPlayerHandler({this.stockEq = false}) {
@@ -83,6 +97,10 @@ class AudioPlayerHandler extends BaseAudioHandler
           });
     }
     _player = AudioPlayer(
+      // On iOS, use one interruption listener and one session activation.
+      // Otherwise just_audio can resume the phone behind the Mac remote.
+      handleInterruptions: !Platform.isIOS,
+      handleAudioSessionActivation: !Platform.isIOS,
       audioPipeline: AudioPipeline(androidAudioEffects: effects),
     );
     if (Platform.isAndroid) {
@@ -454,7 +472,13 @@ class AudioPlayerHandler extends BaseAudioHandler
   Future<void> _reloadAt(int index) async {
     final wasPlaying = _player.playing;
     await _player.setAudioSource(_playlist, preload: true, initialIndex: index);
-    if (wasPlaying && !_player.playing) unawaited(_player.play());
+    if (wasPlaying && !_player.playing) {
+      if (Platform.isIOS) {
+        await play();
+      } else {
+        unawaited(_player.play());
+      }
+    }
   }
 
   void _reportPlaybackError(
@@ -785,12 +809,33 @@ class AudioPlayerHandler extends BaseAudioHandler
     });
   }
 
+  final _iosActivation = IosAudioActivation();
   bool _wasPlayingBeforeInterruption = false;
 
   Future<void> _initAudioSession() async {
     final session = await AudioSession.instance;
     await session.configure(const AudioSessionConfiguration.music());
 
+    if (Platform.isIOS) {
+      session.becomingNoisyEventStream.listen((_) => unawaited(pause()));
+      session.interruptionEventStream.listen((event) {
+        if (event.begin) {
+          _iosActivation.interrupted(playing: _player.playing);
+          _transientPause = _player.playing;
+          unawaited(_player.pause());
+        } else {
+          _transientPause = false;
+          if (_iosActivation.resumeIfAllowed(
+            allowed: event.type == AudioInterruptionType.pause,
+          )) {
+            unawaited(play());
+          } else {
+            _syncIdleStop(_player.playerState);
+          }
+        }
+      });
+      return;
+    }
     session.interruptionEventStream.listen((event) {
       if (event.type == AudioInterruptionType.duck) {
         _player.setVolume(event.begin ? 0.5 : 1.0);
@@ -818,12 +863,13 @@ class AudioPlayerHandler extends BaseAudioHandler
         _player.pause();
       }
     });
-    // Headphones unplugged: just_audio pauses by itself (handleInterruptions
+    // On Android, just_audio still pauses on headphone removal (handleInterruptions
     // defaults to true), as in the Flet app.
   }
 
   /// A user play/pause supersedes any pending interruption.
   void _clearInterruption() {
+    _iosActivation.cancel();
     _transientPause = false;
     _wasPlayingBeforeInterruption = false;
   }
@@ -882,8 +928,30 @@ class AudioPlayerHandler extends BaseAudioHandler
   @override
   Future<void> play() async {
     _clearInterruption();
+    if (Platform.isIOS) {
+      await _iosActivation.start(
+        activate: () async => (await AudioSession.instance).setActive(true),
+        local: () => identical(systemOutput?.inner, this),
+        play: _playDecoder,
+        denied: () {
+          _syncIdleStop(_player.playerState);
+          _changed();
+          _failures.add((
+            message: 'Audio is in use. Tap Play to try again.',
+            title: '',
+            artist: '',
+            action: 'paused',
+          ));
+        },
+      );
+      return;
+    }
     final session = await AudioSession.instance;
     await session.setActive(true);
+    _playDecoder();
+  }
+
+  void _playDecoder() {
     // Not awaited: just_audio's play() completes only when playback pauses,
     // stops or finishes. Awaiting it here deadlocks PlayerController's
     // serialized _op chain (freezing seek/next/pause/track-change until an

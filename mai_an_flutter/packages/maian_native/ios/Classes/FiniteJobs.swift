@@ -1,5 +1,6 @@
 import BackgroundTasks
 import Flutter
+import OSLog
 import UIKit
 
 /// A lease on the foreground user's existing Dart operation. The provider,
@@ -137,11 +138,24 @@ private final class Lease {
     }
   }
 
+  // Only fixed lifecycle events. Never log a title, path or device name.
+  private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "mai_an",
+                                  category: "MacCopy")
+  private func recordCopy(_ state: String) {
+    if kind == "mac_copy" { Self.log.info("Copy task: \(state, privacy: .public)") }
+  }
+
   func start() {
     beginGrace()
-    guard #available(iOS 26.0, *) else { return }
+    guard #available(iOS 26.0, *) else {
+      recordCopy("short background time only")
+      return
+    }
     let permitted = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String]
-    guard let bundle = Bundle.main.bundleIdentifier, permitted?.contains(bundle + ".finite.*") == true else { return }
+    guard let bundle = Bundle.main.bundleIdentifier, permitted?.contains(bundle + ".finite.*") == true else {
+      recordCopy("task identifier unavailable")
+      return
+    }
     let scheduler = BGTaskScheduler.shared
     guard scheduler.register(forTaskWithIdentifier: identifier, using: .main, launchHandler: { [weak self] task in
       guard let self, !self.ended, let task = task as? BGContinuedProcessingTask else {
@@ -149,22 +163,32 @@ private final class Lease {
         return
       }
       self.task = task
+      self.recordCopy("running")
       task.expirationHandler = { [weak self] in
         DispatchQueue.main.async { self?.pause("iOS ended the background task.") }
       }
       self.report()
       self.endGrace()
-    }) else { return }
+    }) else {
+      recordCopy("registration failed")
+      return
+    }
     let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: title, subtitle: detail)
-    request.strategy = .fail
+    // Give this user-initiated transfer a chance to start during UIKit
+    // grace if iOS is busy at handover. finish() cancels pending requests.
+    request.strategy = kind == "mac_copy" ? .queue : .fail
     // A denied request leaves only the bounded UIKit assertion.
     let submitted: (Error?) -> Void = { error in
       DispatchQueue.main.async {
-        guard error == nil else { return }
+        guard error == nil else {
+          self.recordCopy("submission denied")
+          return
+        }
         if self.ended {
           scheduler.cancel(taskRequestWithIdentifier: self.identifier)
         } else {
           self.submitted = true
+          if self.task == nil { self.recordCopy("awaiting execution") }
         }
       }
     }
@@ -197,6 +221,7 @@ private final class Lease {
 
   func pause(_ reason: String) {
     guard !ended else { return }
+    recordCopy(reason)
     expired?(reason)
   }
 
@@ -219,6 +244,7 @@ private final class Lease {
   func finish(_ success: Bool) {
     guard !ended else { return }
     ended = true
+    recordCopy(success ? "finished" : "ended early")
     endGrace()
     if let task {
       task.expirationHandler = nil
