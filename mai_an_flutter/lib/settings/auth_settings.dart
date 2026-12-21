@@ -335,21 +335,20 @@ class _AuthGroupState extends State<AuthGroup> {
   }
 
   Widget _sharingSection() {
+    Widget anchored(Widget child) =>
+        SettingsAnchor(id: 'account.soulseek_sharing', child: child);
+
     final sharing = d.iphoneSharing;
     if (sharing != null) {
       sharing.pickFolder ??= _pickPhoneFolder;
-      return SettingsAnchor(
-        id: 'account.soulseek_sharing',
-        child: _phoneSharingSection(sharing),
-      );
+      return anchored(_phoneSharingSection(sharing));
     }
     final shares = d.soulseekShares!;
     final sk = _sk;
     final root = shares.folder();
     const slots = [1, 2, 3, 4, 5, 6, 8, 10];
-    return SettingsAnchor(
-      id: 'account.soulseek_sharing',
-      child: SettingsSection(
+    return anchored(
+      SettingsSection(
         header: Platform.isIOS ? 'Sharing on this iPhone' : 'Soulseek sharing',
         footer: Platform.isIOS
             ? 'The direct route shares audio from this folder. Changing folders ends the direct session. The Mac chooses its own share.'
