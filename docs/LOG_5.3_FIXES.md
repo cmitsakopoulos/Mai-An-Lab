@@ -8,7 +8,7 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
-## iPhone release builds: no personal build paths (IP1–IP3, 2026-12-22, local)
+## iPhone release builds: no personal build paths (IP1–IP4, 2026-12-22, local)
 
 iOS line (Raul), local commits on the candidate, not pushed. Release tooling
 only: `scripts/build_ios_unsigned_ipa.sh` exists only on the iOS line, and
@@ -22,9 +22,10 @@ only because it was built from a neutral `/private/tmp` layout.
 
 | ID | Change | Files | Platforms | iOS |
 |---|---|---|---|---|
-| IP1 (3cda2f2) | **The unsigned `.ipa` script fails closed on personal build paths.** New step 4f runs a read-only check on the staged `Payload/Runner.app`: `/Users/`, the account's real home and any `MAIAN_PRIVACY_TERMS`, as text, `%2F`/`\/` paths, UTF-16 and inside gzip/zlib files (`NOTICES.Z`), plus file names and symlink targets. Findings (exit 1) or anything it cannot inspect (exit 2) stop the run without printing the matching text. Packaging is atomic, so a failed run leaves an earlier `.ipa`/`.sha256` as they were. Nothing is stripped; flags unchanged. | `scripts/build_ios_unsigned_ipa.sh`, `scripts/ios_ipa_privacy_check.py`, `scripts/tests/` | iOS (release tooling) | this row is the iOS change |
-| IP2 | Docs: the neutral source, SDK and DerivedData layout (`git archive` into `/private/tmp`, APFS clone of the SDK, HOME, `CFFIXED_USER_HOME`, TMPDIR, `PUB_CACHE`, `CP_HOME_DIR` inside it) and the new check. | `docs/IOS_SIDELOADING.md`, `docs/RELEASING.md`, `CHANGELOG.md` | — | — |
-| IP3 (932f856) | **A FIFO in the built app no longer hangs the script.** `ditto` blocked on it while staging, before the check could run. A read-only `find` preflight (no symlink following, opens only folders) now stops the run if the built `Runner.app` holds a FIFO, socket or device, or cannot be fully traversed, before anything copies or reads it. Names and paths are not printed. Bundle symlinks are kept, and the staged scan (IP1) is unchanged. | `scripts/build_ios_unsigned_ipa.sh` (step 2b), `scripts/tests/test_ios_unsigned_ipa_privacy.py` | iOS (release tooling) | this row is the iOS change |
+| IP1 (3cda2f2) | **The unsigned `.ipa` script fails closed on personal build paths.** New step 4f runs a read-only check on the staged `Payload/Runner.app`: `/Users/`, the account's real home and any `MAIAN_PRIVACY_TERMS`, as text, `%2F`/`\/` paths, UTF-16 and inside gzip/zlib files (`NOTICES.Z`), plus file names and symlink targets. Findings (exit 1) or anything it cannot inspect (exit 2) stop the run without printing the matching text. The `.ipa` and `.sha256` are made in the staging folder and only then copied next to the destination and renamed, so a run that fails before that step leaves an earlier pair as it was. The two renames happen one after the other, not as a pair: after an interruption, check both with `shasum -a 256 -c` before distributing. Nothing is stripped; flags unchanged. | `scripts/build_ios_unsigned_ipa.sh`, `scripts/ios_ipa_privacy_check.py`, `scripts/tests/` | iOS (release tooling) | this row is the iOS change |
+| IP2 (aed479d) | Docs: the neutral source, SDK and DerivedData layout (`git archive` into `/private/tmp`, APFS clone of the SDK, HOME, `CFFIXED_USER_HOME`, TMPDIR, `PUB_CACHE`, `CP_HOME_DIR` inside it) and the new check. | `docs/IOS_SIDELOADING.md`, `docs/RELEASING.md`, `CHANGELOG.md` | — | — |
+| IP3 (932f856, docs 2c85502) | **A FIFO in the built app no longer hangs the script.** `ditto` blocked on it while staging, before the check could run. A read-only `find` preflight (no symlink following, opens only folders) now stops the run if the built `Runner.app` holds a FIFO, socket or device, or cannot be fully traversed, before anything copies or reads it. Names and paths are not printed. Bundle symlinks are kept, and the staged scan (IP1) is unchanged. | `scripts/build_ios_unsigned_ipa.sh` (step 2b), `scripts/tests/test_ios_unsigned_ipa_privacy.py` | iOS (release tooling) | this row is the iOS change |
+| IP4 (docs only, after 2c85502) | Docs: the neutral recipe now sets up Rust as the verified build did (rustup proxies in the sandbox `HOME/.cargo/bin` on `PATH`, `RUSTUP_HOME`/`CARGO_HOME` in the sandbox, `RUSTUP_TOOLCHAIN=1.100.1`, a one-time `rustup toolchain install` with the three iOS targets and `--no-self-update`, cloned crate and NuGet caches, `CARGO_NET_OFFLINE`); the copied recipe had no `cargo` on `PATH`. Step 5 says the `.ipa` and `.sha256` are replaced one after the other. Evidence below separated by who checked it. No script or app change. | `docs/IOS_SIDELOADING.md`, `docs/LOG_5.3_FIXES.md`, `CHANGELOG.md` | — | — |
 
 Checked (2026-12-22, synthetic only): `scripts/tests/run_ios_unsigned_ipa_privacy_tests.sh`,
 27 tests pass in a throwaway sandbox (HOME, `CFFIXED_USER_HOME` and TMPDIR
@@ -40,13 +41,31 @@ missing checker. For IP3, a FIFO and an unlistable folder planted in the
 built app the script stages, after a successful build: each run exits
 nonzero within the 60 s bound (in practice about a second), prints no
 planted name, leaves no staging folder or partial file, and the earlier
-`.ipa` and `.sha256` stay byte-identical. The IP1 tests fail against the
-script before IP1 (9 of 10 end to end); the FIFO test hangs the script
-before IP3 until its 60 s bound kills it. **Scope:** the check looks only
+`.ipa` and `.sha256` stay byte-identical. Seen by the author only,
+not independently re-run: the IP1 tests fail against the script before IP1
+(9 of 10 end to end), and the FIFO test hangs the script before IP3 until
+its 60 s bound kills it. **Scope:** the check looks only
 for the path forms listed in IP1 (home paths as text, `%2F`/`\/`, UTF-16,
-gzip/zlib); it does not decode other encodings or unpack archives inside
-the app, so the neutral build layout stays the main safeguard. **Not done:** a real Flutter build through the script (the
-next independent check), any device, signing or distribution.
+gzip/zlib, first gzip member only; `/Users/` is matched case-sensitively);
+it does not decode other encodings or unpack other compressed data or
+archives inside the app, so the neutral build layout stays the main
+safeguard.
+
+Independently verified (2026-12-22, a separate reviewer, candidate
+`2c85502`, which holds IP1–IP3; the IP4 commit after it changes docs
+only): the 27 focused tests pass from a `git archive` of that SHA. The
+unmodified script built a local unsigned arm64 `.ipa`, 5.3.0 (60), from
+the neutral layout, with the Rust setup IP4 documents. It built MaianP2P
+and MaianDirect fresh, and its privacy check said clean. The reviewer's own
+scans of the unzipped app found no personal paths, credentials or private
+settings, and all 30 required P2P/Direct exports. The only build paths left
+point at the deleted `/private/tmp` sandbox. No `_CodeSignature`,
+provisioning profile or entitlements, though Flutter's own `App`, `Flutter`,
+`objective_c` and `sqlite3` keep their embedded ad-hoc signatures
+(sideloaders re-sign). That `.ipa` is local evidence, not a release: it was
+not run, installed or signed anywhere, and a rebuild in another sandbox will
+not match its hash byte for byte. **Not done:** any device, simulator,
+signing or distribution; every app row keeps **UNTESTED on devices**.
 
 ## iPhone converts for the Mac too (Q2.7 on iOS, 2026-12-22, local)
 

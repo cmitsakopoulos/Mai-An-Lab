@@ -475,14 +475,16 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 - The household tunnel now refuses keys on a deny list, even while pairing
   is open, so a friend's key can never get in.
-- **iPhone release builds can't carry the builder's home folder.** The
+- **iPhone release builds stop on the builder's home folder.** The
   unsigned `.ipa` script checks the staged app for personal build paths
   (debug stabs, `App.framework`'s `file://` URL; also URL-encoded, UTF-16
-  or compressed) and stops before writing anything if it finds one or can't
+  or gzip/zlib-compressed) and stops before writing anything if it finds one or can't
   inspect a file (a FIFO or other special file in the built app is refused
   before staging, instead of hanging the copy); earlier outputs are left as
-  they were. Build from the
-  neutral layout in docs/IOS_SIDELOADING.md. iOS release tooling only.
+  they were (the `.ipa` and `.sha256` are replaced one after the other, so
+  check the pair with `shasum -c` after an interrupted run). Build from the
+  neutral layout in docs/IOS_SIDELOADING.md, which includes the Rust
+  toolchain setup. iOS release tooling only.
 
 ## [5.2.2] - 2026-12-16
 

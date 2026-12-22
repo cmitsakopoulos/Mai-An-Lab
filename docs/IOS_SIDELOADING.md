@@ -135,23 +135,44 @@ and stops if it finds a home path, so a normal run from a home checkout now
 fails on purpose. Stripping the binaries is not a fix: it leaves the
 `App.framework` URL.
 
-The neutral layout (the one the public build 47 came from) is a throwaway
-folder in `/private/tmp` that holds the source, the SDK and every cache:
+The neutral layout (the one the public build 47 came from, and the one the
+local 5.3 candidate `2c855020` was built and checked with) is a throwaway
+folder in `/private/tmp` that holds the source, the SDKs and every cache:
 
 ```sh
 S="$(mktemp -d /private/tmp/maian-ios-build.XXXXXX)"
-mkdir -p "$S"/{home,tmp,cp,src}
+H="$S/home"
+mkdir -p "$H/.cargo/bin" "$H/.nuget" "$S"/{tmp,cp,src,rustup}
 # Source: exactly the commit being released, no local or untracked files.
 git -C <repo> archive <commit> | tar -x -C "$S/src"
 # Flutter SDK: an APFS clone (instant, no extra disk), so its paths are neutral.
 cp -c -R <flutter-sdk>/3.44.8 "$S/flutter"
-# Dart packages for --offline (optional; without it pub get downloads them).
+# Caches for --offline, also APFS clones: Dart packages, crates, NuGet packages.
 cp -c -R <pub-cache> "$S/pub"
-env -i PATH="$S/flutter/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
-  HOME="$S/home" CFFIXED_USER_HOME="$S/home" TMPDIR="$S/tmp/" \
-  PUB_CACHE="$S/pub" CP_HOME_DIR="$S/cp" \
-  bash "$S/src/scripts/build_ios_unsigned_ipa.sh" --offline \
-    --build-number <BUILD> --output-dir /tmp/maian-ios-release
+cp -c -R <cargo-home>/registry "$H/.cargo/registry"
+cp -c -R <nuget-packages> "$H/.nuget/packages"
+# Rust: rustup's proxies under the sandbox HOME (maian_p2p/build.sh looks in
+# $HOME/.cargo/bin), pointing at your rustup binary.
+for t in rustup cargo rustc; do ln -s <cargo-home>/bin/rustup "$H/.cargo/bin/$t"; done
+
+nb() {
+  env -i \
+    PATH="$S/flutter/bin:$H/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    HOME="$H" CFFIXED_USER_HOME="$H" TMPDIR="$S/tmp/" \
+    PUB_CACHE="$S/pub" CP_HOME_DIR="$S/cp" \
+    RUSTUP_HOME="$S/rustup" CARGO_HOME="$H/.cargo" RUSTUP_TOOLCHAIN=1.100.1 \
+    CARGO_NET_OFFLINE=true \
+    NUGET_PACKAGES="$H/.nuget/packages" DOTNET_CLI_HOME="$H" "$@"
+}
+# One-time download into the sandbox: the pinned toolchain and the iOS targets.
+# --no-self-update keeps rustup from replacing your own rustup binary.
+nb env -u RUSTUP_TOOLCHAIN rustup toolchain install 1.100.1 --profile minimal \
+  --no-self-update --target aarch64-apple-ios --target aarch64-apple-ios-sim \
+  --target x86_64-apple-ios
+nb cargo --version          # expect: cargo 1.100.1
+nb rustup target list --installed
+(cd "$S/src" && nb bash scripts/build_ios_unsigned_ipa.sh \
+  --offline --build-number <BUILD> --output-dir /tmp/maian-ios-release)
 ```
 
 - `CFFIXED_USER_HOME` matters: Xcode ignores `$HOME` when it picks the
@@ -159,12 +180,18 @@ env -i PATH="$S/flutter/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
 - `env -i` drops chruby/rbenv `GEM_*`/`RUBY_*` variables and anything else
   from your shell; add back only what the build needs.
 - `git archive` does not include the built `MaianP2P.xcframework` and
-  `MaianDirect.xcframework`, so the script builds them inside `$S`. Keep
-  the Rust and .NET caches there too (`CARGO_HOME`, `RUSTUP_HOME`,
-  `NUGET_PACKAGES` and `DOTNET_CLI_HOME` under `$S`). A prebuilt framework
+  `MaianDirect.xcframework`, so the script builds them inside `$S`, which
+  is why `cargo` (rustup's, not Homebrew's rust) must be on `PATH`. Without
+  it the P2P build stops with "cargo not found", and the script's own
+  Cargo ≥ 1.85 check is skipped. The fresh `RUSTUP_HOME` starts empty, so
+  the toolchain install above is needed once per sandbox (it needs the
+  network). `RUSTUP_TOOLCHAIN` pins the version the candidate was built
+  with. `CARGO_NET_OFFLINE` makes cargo use the cloned registry only; drop
+  it if crates are missing. A prebuilt framework
   passed with `--p2p-xcframework`/`--direct-xcframework` is checked like
   everything else, so one built in a home folder fails the check.
-- Delete `$S` when the `.ipa` and `.sha256` are safely in the output folder.
+- Run `shasum -a 256 -c <ipa>.sha256` in the output folder (see step 5),
+  then delete `$S`.
 
 If you know other text that identifies you (a user name that also appears
 outside `/Users/`, say), put it in `MAIAN_PRIVACY_TERMS`, one term per line,
@@ -181,7 +208,7 @@ What the script does automatically:
    - `MaianP2P.framework` (device `arm64` + all `maian_friends_*` C FFI exports)
    - `MaianDirect.framework` (device `arm64`, when `MAIAN_IOS_DIRECT=1`)
    - No personal build paths (`scripts/ios_ipa_privacy_check.py`, read-only): every file, file name and symlink in the staged app, nested frameworks and `App.framework` included, is searched for `/Users/`, your account's home folder and any `MAIAN_PRIVACY_TERMS`, as plain text, as percent-encoded (`%2F`) or JSON-escaped (`\/`) paths such as `file://` URLs, as UTF-16, and inside compressed files such as `flutter_assets/NOTICES.Z`. A finding, or any file it cannot inspect, stops the build before the output folder is touched. It names only the file and the kind of match, never the text found. It looks only for these path forms; it does not decode other encodings or unpack archives inside the app, so building from the neutral layout above remains the main safeguard.
-5. Writes `Mai-An-<version>-<build>-ios-arm64-unsigned.ipa` and `Mai-An-<version>-<build>-ios-arm64-unsigned.ipa.sha256` (both are made in the temporary folder and moved into the output folder only when complete, so a failed run leaves an earlier `.ipa` and `.sha256` as they were), prints the exact byte size and SHA-256, and restores any temporarily stashed local `ios/Flutter/Signing.xcconfig` as well as tracked `Podfile.lock` / macOS Flutter xcconfig files so personal signing settings never leak and `git status` stays clean.
+5. Writes `Mai-An-<version>-<build>-ios-arm64-unsigned.ipa` and `Mai-An-<version>-<build>-ios-arm64-unsigned.ipa.sha256` (both are made in the temporary folder and copied into the output folder only when complete, so a run that fails before this step leaves an earlier `.ipa` and `.sha256` as they were). The two files are renamed into place one after the other, not as a pair: if the run is interrupted between the two renames, a new `.ipa` can sit next to the previous `.sha256`. Before distributing, check both together with `shasum -a 256 -c <ipa>.sha256` in the output folder, and rebuild if it does not say OK, prints the exact byte size and SHA-256, and restores any temporarily stashed local `ios/Flutter/Signing.xcconfig` as well as tracked `Podfile.lock` / macOS Flutter xcconfig files so personal signing settings never leak and `git status` stays clean.
 
 ### Step 2: Upload to GitHub Releases
 

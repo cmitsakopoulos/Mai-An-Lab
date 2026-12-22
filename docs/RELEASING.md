@@ -128,9 +128,11 @@ two places that mirror each other:
      push, multicast, or iCloud — so free Apple IDs in SideStore, AltStore,
      or Sideloadly can re-sign it cleanly). Before writing anything it
      also refuses an app that holds a personal build path (a home folder in
-     debug stabs or in `App.framework`'s `file://` URL, also encoded or
-     compressed), or that it cannot fully inspect, so build from the
-     neutral `/private/tmp` layout, not from a home checkout. See
+     debug stabs or in `App.framework`'s `file://` URL, also URL-encoded,
+     UTF-16 or gzip/zlib-compressed; it does not decode other forms), or
+     that it cannot fully inspect, so build from the neutral `/private/tmp`
+     layout, not from a home checkout. After an interrupted run, check the
+     `.ipa` and `.sha256` together with `shasum -a 256 -c`. See
      [IOS_SIDELOADING.md](IOS_SIDELOADING.md).
 5. **Check it on the Pixel and the Mac:** install over the previous
    release, and check that pairing, sync, the USB cable and the update
