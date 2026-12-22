@@ -1513,6 +1513,7 @@ dependencies = [
  "futures-core",
  "iroh",
  "jni 0.21.1",
+ "portmapper",
  "qrcode",
  "rqrr",
  "serde_json",

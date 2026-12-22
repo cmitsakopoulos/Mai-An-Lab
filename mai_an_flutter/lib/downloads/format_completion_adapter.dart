@@ -177,11 +177,11 @@ class FormatCompletionAdapter {
     TranscodeCapabilities? capabilities,
     this.playabilityCheck,
     this.onConversionNote,
-  }) : _transcoder = transcoder ?? Transcoder(),
+  }) : _transcoder = transcoder ?? Transcoder.shared,
        _deviceFormat = deviceFormat ?? _defaultDeviceFormat,
        _capabilities = capabilities ?? TranscodeCapabilities.forPlatform(),
        pipeline = DownloadCompletionPipeline(
-         transcoder: transcoder ?? Transcoder(),
+         transcoder: transcoder ?? Transcoder.shared,
          tagWriter: tagWriter,
          catalogueInsert: catalogueInsert,
          mediaScan: mediaScan,

@@ -33,9 +33,10 @@ class MacPlayback {
     this.phoneLive,
     this.phoneRemote,
     this.phoneSleeps,
-    this.phoneThin,
+    this.phoneCap,
+    this.phoneConverts,
+    this.onConverted,
     this.prefer,
-    this.original,
     this.phoneName,
     this.takeBlob,
     this.computers,
@@ -94,17 +95,23 @@ class MacPlayback {
   /// Null: copied ahead.
   final bool Function()? phoneSleeps;
 
-  /// Whether the remote link to the phone is relayed (5.3 R4, R8): a copy
-  /// on a computer comes first, else the phone's smallest (it can't
-  /// convert).
-  final bool Function()? phoneThin;
+  /// The highest quality streamed from the phone (5.3 stream quality):
+  /// null for originals, the chosen tier on a metered path, Optimised
+  /// when only the relay is left. Above it, a copy on a computer comes
+  /// first, else the phone's converted to AAC ([phoneConverts]), else its
+  /// smallest.
+  final FormatProfile? Function()? phoneCap;
+
+  /// The phone converts parts to AAC (its `file.range` version 2, 5.3).
+  final bool Function()? phoneConverts;
+
+  /// A song the page's player hears streams converted ([StreamPlan.variant])
+  /// from the device holding it (5.3: the relay notice).
+  final void Function(StreamPlan plan)? onConverted;
 
   /// Stream from first (5.3 R10): the device asked first, or null for
   /// the best copy.
   final String? Function()? prefer;
-
-  /// On slow connections: Original quality (5.3 R10), never converted.
-  final bool Function()? original;
 
   /// The phone's name, for "only on the Pixel".
   final String? Function()? phoneName;
@@ -146,6 +153,7 @@ class MacPlayback {
     required int length,
     Map<String, Object?>? keep,
     bool background = false,
+    String? as,
   }) async {
     final ask = askPhone, take = takeBlob;
     if (ask == null || take == null) {
@@ -163,7 +171,9 @@ class MacPlayback {
       // 5.3 H3: a fill, not a song being heard: the phone sends it only on
       // Wi-Fi or the cable, whatever its Stream songs setting says.
       if (background) 'bg': true,
-    }, const Duration(seconds: 30));
+      // 5.3: the part of the phone's AAC copy, made whole first.
+      'as': ?as,
+    }, Duration(seconds: as != null && start == 0 ? 120 : 30));
     final d = r.data;
     if (!r.ok || d is! Map) {
       throw StateError(r.error ?? 'The phone couldn\'t send it');
@@ -406,11 +416,27 @@ class MacPlayback {
             uid: uid,
             name: phoneName?.call() ?? 'the phone',
             connected: true,
-            // Relayed: another device on a fast path first, else the
-            // smallest copy (5.3 R4, R8).
-            slow: phoneThin?.call() ?? false,
+            // Limited: a copy at the cap elsewhere first, else the
+            // smallest (5.3 R4, R8, stream quality).
+            cap: phoneCap?.call(),
             fetch: (c, start, length) =>
                 _phoneOrUpload(c, start, length, background: background),
+            // For the song being heard only: a fill is on Wi-Fi or the
+            // cable, and this computer converts what it keeps itself.
+            fetchConverted: !background && (phoneConverts?.call() ?? false)
+                ? (c, start, length, as) async {
+                    final r = await phoneRange(
+                      sha: c.sha,
+                      loc: c.locationUid,
+                      path: c.path,
+                      start: start,
+                      length: length,
+                      as: as,
+                      background: background,
+                    );
+                    return (bytes: _bytes(r.bytes), total: r.total);
+                  }
+                : null,
           ),
         );
       }
@@ -462,20 +488,23 @@ class MacPlayback {
   static Uint8List _bytes(List<int> b) =>
       b is Uint8List ? b : Uint8List.fromList(b);
 
-  StreamPlan _plan(List<SongCopy> all, Set<String> can, {SongCopy? pin}) =>
-      planStream(
-        [
-          for (final c in all)
-            if (!c.here) c,
-        ],
-        devices: _devices(all),
-        metered: false,
-        exists: (_) => false,
-        can: ffmpeg == null ? can : null,
-        pin: pin,
-        prefer: prefer?.call(),
-        original: original?.call() ?? false,
-      );
+  StreamPlan _plan(
+    List<SongCopy> all,
+    Set<String> can, {
+    SongCopy? pin,
+    bool original = false,
+  }) => planStream(
+    [
+      for (final c in all)
+        if (!c.here) c,
+    ],
+    devices: _devices(all),
+    exists: (_) => false,
+    can: ffmpeg == null ? can : null,
+    pin: pin,
+    original: original,
+    prefer: prefer?.call(),
+  );
 
   /// The copies of [ref] the page's quality button offers (5.0 D2.7):
   /// this computer's own that are there, and those on devices it reaches
@@ -504,10 +533,11 @@ class MacPlayback {
       pick,
       playing: _named(all, loc, path),
       here: 'This computer',
-      // 5.3 R8: the route, when it is slow.
+      // 5.3 R8: the route, when it limits what streams.
       routes: {
         for (final d in devs)
-          if (d.connected && d.slow) d.uid: 'relayed',
+          if (d.cap case final c? when d.connected)
+            d.uid: 'up to ${c.transferLabel}',
       },
     );
   }
@@ -605,32 +635,52 @@ class MacPlayback {
       }
     }
     await _wakeIfOnlyOnPhone(all, pin);
-    final StreamPlan plan;
+    StreamPlan plan;
     try {
       plan = _plan(all, can, pin: pin);
     } on StreamFailed catch (e) {
       return {'error': e.message};
     }
-    final c = plan.copy!, key = plan.key;
     final songRow = _cat.song(sid);
     final rawTitle = (songRow?['title'] as String?)?.trim();
     final title = (rawTitle != null && rawTitle.isNotEmpty)
         ? rawTitle
-        : c.path.split(RegExp(r'[/\\]')).last;
+        : plan.copy!.path.split(RegExp(r'[/\\]')).last;
     final artist = songRow?['artist'] as String?;
-    final SongStream st;
+    SongStream st;
     try {
-      st = await (_opening[key] ??= _open(
-        key,
-        c,
+      st = await (_opening[plan.key] ??= _open(
+        plan.key,
+        plan.copy!,
         plan.sources,
         title: title,
         artist: artist,
+        plan: plan,
       ));
+      if (plan.variant != null) onConverted?.call(plan);
     } catch (e) {
-      return {'error': '$e'};
+      if (plan.variant == null || StreamNotNow.by(e)) return {'error': '$e'};
+      // The holder couldn't convert it now (the phone's battery is low):
+      // the file as it is (5.3).
+      log?.call('Converted stream failed, playing the original: $e');
+      try {
+        plan = _plan(all, can, pin: pin, original: true);
+        st = await (_opening[plan.key] ??= _open(
+          plan.key,
+          plan.copy!,
+          plan.sources,
+          title: title,
+          artist: artist,
+          plan: plan,
+        ));
+      } catch (e) {
+        return {'error': e is StreamFailed ? e.message : '$e'};
+      }
     }
-    final fmt = c.format;
+    final c = plan.copy!, key = plan.key;
+    // A converted copy is AAC (or CD's FLAC) whatever the file was (5.3).
+    final as = variantFormat(plan.variant);
+    final fmt = as == null ? c.format : (as.isLossy ? 'aac' : 'flac');
     if (can.isNotEmpty && !can.contains(fmt)) {
       try {
         await st.fill();
@@ -650,6 +700,12 @@ class MacPlayback {
       'url': '/api/play/stream?k=$key',
       'from': st.from?.name,
       ..._about(c),
+      // What crosses is the converted copy, not the file (5.3).
+      if (as != null) ...{
+        'format': fmt,
+        'lossless': !as.isLossy,
+        'label': plan.label,
+      },
     };
   }
 
@@ -1148,7 +1204,7 @@ class MacPlayback {
         artist: artist,
         from: from.name,
         to: _deviceName,
-        format: c.label,
+        format: plan?.variant == null ? c.label : plan!.label,
         bytes: bytes,
         total: total,
         durationMs: durMs,

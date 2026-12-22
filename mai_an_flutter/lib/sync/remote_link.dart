@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -171,6 +172,100 @@ class RemoteLink extends ChangeNotifier {
     await useRelay(p['relay'], restart: restart);
   }
 
+  /// 5.3 direct first: each computer's own addresses (LAN and public, v4
+  /// and v6, with its tunnel port), as it last reported them over the link:
+  /// `{"<p2p id>": {"addrs": ["ip:port", …], "at": ms}}`. Every dial carries
+  /// them, so the first packet can go straight to the computer and the
+  /// relay is only the fallback. Kept on this phone alone, never sent
+  /// anywhere public.
+  static const addrsPref = 'p2p_addrs';
+
+  /// At most this many addresses per computer.
+  static const maxAddrs = 16;
+
+  Map<String, Object?> _addrBook() {
+    final v = _pref(addrsPref);
+    if (v is! String || v.isEmpty) return {};
+    try {
+      final m = jsonDecode(v);
+      return m is Map<String, Object?> ? m : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// The addresses known for the computer [mac] (default: the one dialled).
+  List<String> knownAddrs([String? mac]) {
+    final id = mac ?? macId;
+    if (id == null) return const [];
+    final e = _addrBook()[id];
+    final list = e is Map ? e['addrs'] : null;
+    return [
+      for (final a in list is List ? list : const [])
+        if (a is String && p2pAddr(a) != null) a,
+    ];
+  }
+
+  /// Computer [mac] says its addresses are [addrs] (from its ping or the
+  /// live link). Stored for its next dial; a running tunnel to it learns
+  /// them at once. Anything that isn't an "ip:port" is dropped.
+  Future<void> useAddrs(Object? mac, Object? addrs) async {
+    if (!available || mac is! String || mac.isEmpty || addrs is! List) return;
+    final clean = <String>[];
+    for (final a in addrs) {
+      final n = a is String ? p2pAddr(a) : null;
+      if (n != null && !clean.contains(n)) clean.add(n);
+      if (clean.length >= maxAddrs) break;
+    }
+    final before = knownAddrs(mac);
+    if (listEquals(before, clean)) return;
+    final book = _addrBook()
+      ..[mac] = {'addrs': clean, 'at': _now().millisecondsSinceEpoch};
+    // Computers this phone no longer pairs with fall out after a while.
+    _prune(book);
+    await _savePref(addrsPref, jsonEncode(book));
+    if (mac == macId) {
+      try {
+        _tunnel?.setKnown(clean);
+      } on P2pError catch (e) {
+        debugPrint('Remote link: set addresses: $e');
+      }
+    }
+  }
+
+  /// The addresses in a computer's ping (`p2p.addrs`, 5.3), and what its
+  /// network lets through.
+  Future<void> addrsFromPing(Map<String, Object?> ping) async {
+    final p = ping['p2p'];
+    if (p is! Map || !p.containsKey('addrs')) return;
+    useReach(p['reach']);
+    await useAddrs(p['id'], p['addrs']);
+  }
+
+  /// What the computer's network lets through (`p2pReach`: facts, no
+  /// address), for the status line (5.3 direct first). Null until it
+  /// says; kept for this run only.
+  Map<String, Object?>? macReach;
+
+  void useReach(Object? r) {
+    if (r is Map) macReach = Map.of(r).cast();
+  }
+
+  /// Keeps the book small: entries older than 90 days go, newest 8 stay.
+  void _prune(Map<String, Object?> book) {
+    final now = _now().millisecondsSinceEpoch;
+    const keep = 8, maxAge = Duration(days: 90);
+    int at(Object? e) => e is Map && e['at'] is int ? e['at'] as int : 0;
+    book.removeWhere((_, e) => now - at(e) > maxAge.inMilliseconds);
+    if (book.length > keep) {
+      final ids = book.keys.toList()
+        ..sort((a, b) => at(book[b]).compareTo(at(book[a])));
+      for (final id in ids.skip(keep)) {
+        book.remove(id);
+      }
+    }
+  }
+
   String? get myId {
     final v = _pref('companion_p2p_id');
     return v is String && v.isNotEmpty ? v : null;
@@ -192,14 +287,6 @@ class RemoteLink extends ChangeNotifier {
   String? get pathLabel {
     if (_tunnel == null) return null;
     return p2pPathLabel(status()) ?? 'connecting';
-  }
-
-  /// Why this phone's network keeps the link on a relay (5.3 R2), while it
-  /// is relayed; null when direct or nothing here stands in the way.
-  String? get whyRelayed {
-    if (_tunnel == null) return null;
-    final s = status();
-    return p2pRelayed(s) == true ? p2pWhyRelayed(s) : null;
   }
 
   /// Whether direct paths worked, per network (5.3 R2).
@@ -372,6 +459,8 @@ class RemoteLink extends ChangeNotifier {
         'dial': macId,
         'listen': '127.0.0.1:0',
         'relay': ?relay,
+        // 5.3 direct first: dial the computer where it last said it is.
+        'addrs': knownAddrs(),
       });
       if (gen != _gen) {
         // stop() was called while starting: tear it down rather than leak it.

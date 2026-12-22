@@ -153,7 +153,7 @@ class DownloadCompletionPipeline {
     this.mediaScan,
     this.isAppPrivate,
     this.isPhone = true,
-  }) : _transcoder = transcoder ?? Transcoder();
+  }) : _transcoder = transcoder ?? Transcoder.shared;
 
   final Transcoder _transcoder;
   final TrackTagWriter tagWriter;

@@ -165,6 +165,10 @@ void main() {
     expect(bad.status, 401);
     final ping = await call('GET', '$base/api/v1/ping', token: srv.token);
     expect((ping.json['p2p'] as Map)['id'], srv.remote.id);
+    // 5.3 direct first: where to dial it, for authorised phones only.
+    expect((ping.json['p2p'] as Map)['addrs'], isA<List>());
+    final stranger = await call('GET', '$base/api/v1/ping', token: 'nope');
+    expect(stranger.json['p2p'], isNull);
   });
 
   test(

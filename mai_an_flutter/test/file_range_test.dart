@@ -2,9 +2,11 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mai_an_core/catalogue.dart' show StreamWatch;
+import 'package:mai_an_core/catalogue.dart' show FormatProfile, StreamWatch;
+import 'package:mai_an_lab/convert/transcoder.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
+import 'package:mai_an_lab/stream/stream_converter.dart';
 import 'package:mai_an_lab/sync/file_range_rpc.dart';
 import 'package:mai_an_lab/sync/rpc.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -239,5 +241,171 @@ void main() {
     );
     expect(said['stream.start']?['for'], 'fill');
     lib.dispose();
+  });
+
+  group('converted for the computer (5.3 stream quality)', () {
+    late List<(String, int)> made;
+    late TranscodeBatteryStatus? power;
+    late bool fails;
+
+    StreamConverter converter() => StreamConverter(
+      dir: Directory('${dir.path}/conv'),
+      keep: 2,
+      battery: () async => power,
+      toAac: (src, dst, kbps) async {
+        made.add((src, kbps));
+        if (fails) {
+          return const TranscodeOutcome.failure(reason: 'no encoder');
+        }
+        File(dst).writeAsStringSync('aac$kbps');
+        return const TranscodeOutcome.success(
+          outputPath: '',
+          durationMs: 1,
+          inputDurationMs: 1,
+        );
+      },
+    );
+
+    setUp(() {
+      made = [];
+      power = null;
+      fails = false;
+    });
+
+    FileRangeService service({StreamConverter? conv}) => FileRangeService(
+      find: ({sha, loc, path}) async => {
+        'path': song.path,
+        'sha': 'aa',
+        'size': 10,
+      },
+      upload: () =>
+          (bytes) async => String.fromCharCodes(bytes),
+      convert: conv?.convert,
+    );
+
+    Future<String?> code(FileRangeService svc, Map<String, Object?> p) async {
+      try {
+        await svc.range(p);
+        return null;
+      } on RpcException catch (e) {
+        return e.code;
+      }
+    }
+
+    test('parts of the AAC, made once; version 2 says so', () async {
+      final svc = service(conv: converter());
+      final rpc = RpcRegistry();
+      svc.registerRpc(rpc);
+      expect(rpc.can['file.range'], 2);
+      final a = await svc.range({
+        'sha': 'aa',
+        'start': 0,
+        'length': 3,
+        'as': 'aac_256k',
+      });
+      expect(a, {'handle': 'aac', 'start': 0, 'length': 3, 'total': 6});
+      final b = await svc.range({
+        'sha': 'aa',
+        'start': 3,
+        'length': 9,
+        'as': 'aac256',
+      });
+      expect((b['handle'], b['total']), ('256', 6));
+      expect(made, [(song.path, 256)], reason: 'made once');
+      // As it is: the file, with its hash.
+      final c = await svc.range({'sha': 'aa', 'start': 0, 'length': 2});
+      expect((c['handle'], c['sha']), ('01', 'aa'));
+    });
+
+    test('refused when it can\'t: no converter, a CD, a low battery, a '
+        'failure, nonsense', () async {
+      final old = service();
+      final rpc = RpcRegistry();
+      old.registerRpc(rpc);
+      expect(rpc.can['file.range'], 1);
+      expect(
+        await code(old, {
+          'sha': 'aa',
+          'start': 0,
+          'length': 1,
+          'as': 'aac_192k',
+        }),
+        RpcException.unavailable,
+      );
+      final svc = service(conv: converter());
+      expect(
+        await code(svc, {
+          'sha': 'aa',
+          'start': 0,
+          'length': 1,
+          'as': 'flac_16',
+        }),
+        RpcException.unavailable,
+        reason: 'AAC only',
+      );
+      expect(
+        await code(svc, {'sha': 'aa', 'start': 0, 'length': 1, 'as': 'tiny'}),
+        RpcException.badArgs,
+      );
+      expect(
+        await code(svc, {
+          'sha': 'aa',
+          'start': 0,
+          'length': 1,
+          'as': 'original',
+        }),
+        RpcException.badArgs,
+      );
+      power = const TranscodeBatteryStatus(
+        percent: 9,
+        plugged: false,
+        powerSave: false,
+        isLow: true,
+      );
+      expect(
+        await code(svc, {
+          'sha': 'aa',
+          'start': 0,
+          'length': 1,
+          'as': 'aac_192k',
+        }),
+        RpcException.unavailable,
+      );
+      expect(made, isEmpty);
+      power = const TranscodeBatteryStatus(
+        percent: 9,
+        plugged: true,
+        powerSave: false,
+        isLow: true,
+      );
+      fails = true;
+      expect(
+        await code(svc, {
+          'sha': 'aa',
+          'start': 0,
+          'length': 1,
+          'as': 'aac_192k',
+        }),
+        RpcException.unavailable,
+        reason: 'on the charger it tries; the encoder failed',
+      );
+      expect(made, hasLength(1));
+      expect(
+        Directory('${dir.path}/conv').listSync().whereType<File>(),
+        isEmpty,
+        reason: 'no half file left',
+      );
+    });
+
+    test('keeps the newest few', () async {
+      final conv = converter();
+      for (final kbps in ['aac_320k', 'aac_256k', 'aac_192k']) {
+        await conv.convert(song.path, FormatProfile.tryParse(kbps)!);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      final left = Directory('${dir.path}/conv').listSync().map((e) => e.path);
+      expect(left, hasLength(2));
+      expect(left.any((p) => p.endsWith('-320.m4a')), isFalse);
+    });
   });
 }

@@ -425,7 +425,6 @@ void main() {
             ),
           ),
         ],
-        metered: false,
       );
       final s = await SongStream.open(
         cache,

@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:mai_an_core/catalogue.dart' show StreamWatch, maxRangeBytes;
+import 'package:mai_an_core/catalogue.dart'
+    show FormatProfile, StreamWatch, maxRangeBytes, variantFormat;
 
 import 'rpc.dart';
 
@@ -27,6 +28,10 @@ typedef BlobUpload = Future<String> Function(List<int> bytes);
 ///   for the songs this phone streams (5.3): unless it says Always, the
 ///   first part (`start: 0`) answers `{refused: true, message}` and the
 ///   computer stops there. A relay alone never refuses or asks.
+/// - `as: aac_320k | aac_256k | aac_192k` (version 2, 5.3 stream quality):
+///   the parts are of the file converted to that AAC ([convert]); `total`
+///   is the converted size. Refused as unavailable when the phone can't
+///   convert now: the computer then asks for the file as it is.
 class FileRangeService {
   FileRangeService({
     required this.find,
@@ -36,7 +41,12 @@ class FileRangeService {
     this.onKeep,
     this.watch,
     this.route,
+    this.convert,
   });
+
+  /// [path] converted to [as] (an AAC), its path; throws [RpcException]
+  /// when it can't now. Null: this phone doesn't convert (version 1).
+  final Future<String> Function(String path, FormatProfile as)? convert;
 
   /// Reports each song the computer streams from this phone, for the
   /// link journal (5.3): when it starts, the question asked, how fast the
@@ -78,6 +88,7 @@ class FileRangeService {
     rpc.register(
       RpcMethod(
         name: 'file.range',
+        version: convert == null ? 1 : 2,
         summarize: (p) => 'start=${p['start']} length=${p['length']}',
         handler: (p, _) => range(p),
       ),
@@ -99,7 +110,19 @@ class FileRangeService {
         'sha or loc and path, start, length',
       );
     }
-    final key = 'serve:${sha ?? '$loc/$path'}';
+    final asWire = _str(p['as']);
+    final as = variantFormat(asWire);
+    if (asWire != null && as == null) {
+      throw const RpcException(RpcException.badArgs, 'as: an AAC');
+    }
+    final make = convert;
+    if (as != null && make == null) {
+      throw const RpcException(
+        RpcException.unavailable,
+        'This phone sends songs only as they are',
+      );
+    }
+    final key = 'serve:${sha ?? '$loc/$path'}${as == null ? '' : ':$asWire'}';
     Map<String, Object?> about([String? at]) => {
       'song': (at ?? path ?? sha ?? '?').split(RegExp(r'[/\\]')).last,
       'from': 'this phone',
@@ -123,7 +146,25 @@ class FileRangeService {
         'The phone has no such file now',
       );
     }
-    final raf = await File(at).open();
+    final fill = p['bg'] == true;
+    final no = fill ? refuseFill ?? refuse : refuse;
+    if (start == 0 && no != null) {
+      final why = await no();
+      if (why != null) {
+        watch?.fail(key, why, about(at));
+        return {'refused': true, 'message': why};
+      }
+    }
+    var serve = at;
+    if (as != null) {
+      try {
+        serve = await make!(at, as);
+      } catch (e) {
+        if (start == 0) watch?.fail(key, 'not converted: $e', about(at));
+        rethrow;
+      }
+    }
+    final raf = await File(serve).open();
     try {
       final total = await raf.length();
       if (start >= total) {
@@ -132,19 +173,12 @@ class FileRangeService {
           'That part is past the end of the file',
         );
       }
-      final fill = p['bg'] == true;
-      final no = fill ? refuseFill ?? refuse : refuse;
-      if (start == 0 && no != null) {
-        final why = await no();
-        if (why != null) {
-          watch?.fail(key, why, about(at));
-          return {'refused': true, 'message': why};
-        }
-      }
       if (start == 0) {
         watch?.start(key, {
           ...about(at),
-          'quality': at.split('.').last.toUpperCase(),
+          'quality': as == null
+              ? at.split('.').last.toUpperCase()
+              : as.transferLabel,
           if (p['keep'] != null) 'for': 'queue' else if (fill) 'for': 'fill',
         });
       }
@@ -181,7 +215,7 @@ class FileRangeService {
         'length': bytes.length,
         'total': total,
         // Said only while the size still agrees, as the computer does.
-        if (known is String && f['size'] == total) 'sha': known,
+        if (as == null && known is String && f['size'] == total) 'sha': known,
       };
     } finally {
       await raf.close();

@@ -23,7 +23,9 @@ export '../../mai_an_flutter/lib/sync/p2p_link.dart'
         P2pPairCode,
         p2pPair,
         p2pOutsideAddr,
+        p2pDialLine,
         p2pPathLabel,
+        p2pReach,
         p2pRelayUrl,
         p2pRelayed,
         p2pWhyRelayed;

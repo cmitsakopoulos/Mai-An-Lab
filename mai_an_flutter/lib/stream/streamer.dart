@@ -8,6 +8,7 @@ import 'package:mai_an_core/catalogue.dart'
     show
         CopyChoice,
         CopyRule,
+        formatTier,
         StreamActivity,
         SongCopy,
         SongStream,
@@ -16,6 +17,8 @@ import 'package:mai_an_core/catalogue.dart'
         StreamFailed,
         StreamNotNow,
         StreamPlan,
+        QualityMenu,
+        StreamQuality,
         StreamWatch,
         cachedCopy,
         convertedCopy,
@@ -49,41 +52,16 @@ enum StreamMode {
       values.firstWhere((m) => m.wire == v, orElse: () => StreamMode.wifi);
 }
 
-/// What streams over a slow path (5.3 R10, "On slow connections"): a
-/// smaller copy (AAC 256, or the smallest file) or the file as it is.
-enum StreamSlow {
-  small(
-    'small',
-    'Smaller copies',
-    'AAC 256 or the smallest file: plays without pauses.',
-  ),
-  original(
-    'original',
-    'Original quality',
-    'Never converted: it may pause on a slow link.',
-  );
-
-  const StreamSlow(this.wire, this.label, this.line);
-  final String wire;
-  final String label;
-  final String line;
-
-  static const pref = 'stream_slow';
-
-  static StreamSlow parse(Object? v) =>
-      values.firstWhere((m) => m.wire == v, orElse: () => StreamSlow.small);
-}
-
 /// How each device's copies reach this phone, for the quality menu (5.3
-/// R8): "via Studio · slow link" when another computer fetches them,
-/// "slow link" over the relay or mobile data.
+/// R8): "via Studio" when another computer fetches them, "up to AAC 320"
+/// when the network or the relay limits what streams (5.3 stream quality).
 Map<String, String> streamRoutes(List<StreamDevice> devices) => {
   for (final d in devices)
-    if (d.connected && (d.slow || d.name.contains(' via ')))
+    if (d.connected && (d.cap != null || d.name.contains(' via ')))
       d.uid: [
         if (d.name.contains(' via '))
           'via ${d.name.substring(d.name.indexOf(' via ') + 5)}',
-        if (d.slow) 'slow link',
+        if (d.cap case final c?) 'up to ${c.transferLabel}',
       ].join(' · '),
 };
 
@@ -151,12 +129,124 @@ class SongStreamer extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// On slow connections (5.3 R10).
-  StreamSlow get slow => StreamSlow.parse(_pref(StreamSlow.pref));
+  /// Stream quality (5.3): the switch, the dropdown and the player's
+  /// pick. It replaces On slow connections (`stream_slow`), read once
+  /// for the switch.
+  StreamQuality get quality => StreamQuality.read(_pref);
 
-  Future<void> setSlow(StreamSlow v) async {
-    await _savePref(StreamSlow.pref, v.wire);
+  /// Switch: Stream originals on metered networks. Changing the setting
+  /// clears the player's pick.
+  Future<void> setOriginalsMetered(bool on) async {
+    await _savePref(StreamQuality.originalsPref, '$on');
+    await _savePref(StreamQuality.pickPref, '');
     notifyListeners();
+  }
+
+  /// Dropdown: Quality on metered networks, one of [StreamQuality.tiers].
+  Future<void> setMeteredQuality(FormatProfile f) async {
+    await _savePref(StreamQuality.meteredPref, f.wire);
+    await _savePref(StreamQuality.pickPref, '');
+    notifyListeners();
+  }
+
+  /// Where the phone streams over now: relayed or direct, metered or not.
+  /// Set by main; null counts as the home network.
+  ({bool relayed, bool metered})? Function()? network;
+
+  /// Says the player's pick was cleared, and why (an OS notification).
+  /// Set by main.
+  void Function(String message)? onPickCleared;
+
+  /// Says songs stream at Optimised because only the relay connects (an
+  /// OS notification), once each time the path falls back to it. Set by
+  /// main.
+  void Function(String message)? onRelayOnly;
+  bool _relaySaid = false;
+
+  /// The path to the computer is direct again, or the link is gone: the
+  /// next relay-only stretch is said again.
+  void relayIs(bool relayed) {
+    if (!relayed) _relaySaid = false;
+  }
+
+  /// [p] streams smaller than the setting alone would, because only the
+  /// relay connects: said once per stretch (5.3).
+  void _sayRelayOnly(StreamPlan p) {
+    final n = _net;
+    if (_relaySaid || !n.relayed || p.variant == null || quality.pick != null) {
+      return;
+    }
+    final set = quality.setting(metered: n.metered);
+    if (set != null && formatTier(set) <= formatTier(StreamQuality.optimised)) {
+      return;
+    }
+    _relaySaid = true;
+    onRelayOnly?.call(
+      'Only the relay reaches the computer now, so songs stream at '
+      'Optimised (${StreamQuality.words(StreamQuality.optimised)}). They go '
+      'back to your setting once a direct connection forms.',
+    );
+  }
+
+  static const _pickMeteredPref = 'stream_quality_override_metered';
+
+  ({bool relayed, bool metered}) get _net =>
+      network?.call() ?? (relayed: false, metered: false);
+
+  /// What the setting alone gives here now: null for originals.
+  FormatProfile? get settingNow {
+    final q = quality;
+    return StreamQuality(
+      originalsMetered: q.originalsMetered,
+      metered: q.metered,
+    ).capFor(relayed: _net.relayed, metered: _net.metered);
+  }
+
+  /// The quality songs stream at here now: the player's pick, else
+  /// [settingNow]. Null: originals.
+  FormatProfile? get qualityNow {
+    final n = _net;
+    return quality.capFor(relayed: n.relayed, metered: n.metered);
+  }
+
+  /// The player's quality list (5.3): Original and each tier, the one in
+  /// use ticked; the pick, when there is one, says so.
+  /// While a copy is pinned for this play ([uid]'s), none is ticked: the
+  /// pinned copy plays as it is.
+  QualityMenu qualityMenu({String? uid}) => quality.menu(
+    relayed: _net.relayed,
+    metered: _net.metered,
+    pinned: uid != null && pinned(uid) != null,
+  );
+
+  /// Picks the quality in the player (5.3): kept for the songs that
+  /// follow, until it is picked again, the setting changes, or the phone
+  /// moves between a metered network and an unmetered one. Null, or what
+  /// the setting gives here: back to the setting.
+  Future<void> pickQuality(FormatProfile? f) async {
+    final back = f == null || f == (settingNow ?? FormatProfile.original);
+    await _savePref(StreamQuality.pickPref, back ? '' : f.wire);
+    await _savePref(_pickMeteredPref, back ? '' : '${_net.metered}');
+    notifyListeners();
+  }
+
+  /// The network changed: a pick made on a metered network ends on an
+  /// unmetered one, and the other way round, with a notification.
+  Future<void> networkIs({required bool metered}) async {
+    if (quality.pick == null) return;
+    final was = '${_pref(_pickMeteredPref) ?? ''}';
+    if (was.isEmpty || was == '$metered') return;
+    await _savePref(StreamQuality.pickPref, '');
+    await _savePref(_pickMeteredPref, '');
+    notifyListeners();
+    final set = settingNow;
+    onPickCleared?.call(
+      metered
+          ? 'Back to your streaming setting: you\'re on a metered network '
+                'now, songs stream as ${StreamQuality.words(set)}.'
+          : 'Back to your streaming setting: you\'re on Wi-Fi now, songs '
+                'stream as ${set == null ? 'originals' : StreamQuality.words(set)}.',
+    );
   }
 
   /// The device a stream asks first: the household's server when there is
@@ -422,13 +512,13 @@ class SongStreamer extends ChangeNotifier {
   /// The copy each song streamed last played from.
   final Map<String, SongCopy> _from = {};
 
-  /// Songs streaming as a converted copy now (5.3 R7).
-  final Set<String> _converted = {};
+  /// Songs streaming as a converted copy now (5.3 R7), with its label.
+  final Map<String, String> _converted = {};
 
   void _playsFrom(String uid, StreamPlan p) {
     _from[uid] = p.copy!;
     if (p.variant != null) {
-      _converted.add(uid);
+      _converted[uid] = p.label;
     } else {
       _converted.remove(uid);
     }
@@ -439,7 +529,6 @@ class SongStreamer extends ChangeNotifier {
   /// can't play greyed with why.
   Future<List<CopyChoice>> choices(String uid, {String? path}) async {
     final list = await copies(uid);
-    final metered = await _metered();
     final devs = devices();
     final pick = pickCopy(
       list,
@@ -448,7 +537,7 @@ class SongStreamer extends ChangeNotifier {
           if (d.connected) d.uid,
       },
       present: (c) => File(c.path).existsSync(),
-      rule: metered ? CopyRule.smallest : CopyRule.here,
+      rule: CopyRule.here,
     );
     // The copy picked first: a row of this phone's file keeps its path
     // while it streams another copy.
@@ -476,15 +565,16 @@ class SongStreamer extends ChangeNotifier {
             ch.why != null &&
             await cache.finished(streamKey(ch.copy)) != null)
           CopyChoice(ch.copy, ch.title, '${ch.detail} · saved', ch.chosen, null)
-        else if (ch.chosen && _converted.contains(uid) && pinned(uid) == null)
-          // Playing as a converted copy: not ticked, so tapping it plays
-          // the file as it is (which may pause on this link).
+        else if (ch.chosen &&
+            _converted.containsKey(uid) &&
+            pinned(uid) == null)
+          // Playing as a converted copy: ticked, saying so. The file as
+          // it is comes from Stream at > Original (5.3: one way there).
           CopyChoice(
             ch.copy,
             ch.title,
-            '${ch.detail}\nPlaying as AAC 256 on this link · tap for the '
-            'original (may pause)',
-            false,
+            '${ch.detail}\nPlaying as ${_converted[uid]}',
+            true,
             ch.why,
           )
         else
@@ -498,9 +588,8 @@ class SongStreamer extends ChangeNotifier {
       planStream(
         await copies(uid),
         devices: devices(),
-        metered: await _metered(),
         pin: pinned(uid),
-        original: original || slow == StreamSlow.original,
+        original: original,
         prefer: preferred,
       );
 
@@ -545,9 +634,8 @@ class SongStreamer extends ChangeNotifier {
       p = planStream(
         list,
         devices: devices(),
-        metered: await _metered(),
         pin: pinned(uid),
-        original: original || slow == StreamSlow.original,
+        original: original,
         prefer: preferred,
       );
     } on StreamFailed catch (e) {
@@ -599,10 +687,11 @@ class SongStreamer extends ChangeNotifier {
   /// Opens the song [uid] to stream. Throws [StreamFailed] with the reason
   /// when it can't.
   Future<(StreamPlan, SongStream?)> open(String uid) async {
-    final (:plan, cached: _) = await prepare(uid);
+    final (:plan, :cached) = await prepare(uid);
     var p = plan;
     _playsFrom(uid, p);
     if (p.localPath != null) return (p, null);
+    if (!cached) _sayRelayOnly(p);
     var key = p.key;
     cache.busy.add(key);
     _streams[_playing]?.stopReadAhead();

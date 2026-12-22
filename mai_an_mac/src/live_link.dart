@@ -24,6 +24,7 @@ class LiveLink {
   LiveLink({
     this.onChange,
     this.onFrame,
+    this.onNet,
     this.log,
     this.pingInterval = const Duration(seconds: 20),
     this.handoff = const Duration(seconds: 5),
@@ -36,6 +37,9 @@ class LiveLink {
 
   /// A frame from a phone, other than hello and ping (steps 3 and 4).
   final void Function(LivePeer peer, Map<String, Object?> frame)? onFrame;
+
+  /// A phone said whether its network is metered (hello or `net`, 5.3).
+  final void Function(LivePeer peer)? onNet;
   final void Function(String)? log;
 
   /// WebSocket pings: a phone that stops answering is dropped after one
@@ -89,7 +93,9 @@ class LiveLink {
       peer
         ..version = old.version
         ..can = old.can
-        ..sleeps = old.sleeps;
+        ..sleeps = old.sleeps
+        ..metered = old.metered
+        ..reach = old.reach;
       old._retire = Timer(handoff, () {
         _failPendingFor(device, only: old);
         unawaited(old._ws.close(4000, 'Replaced by a newer connection'));
@@ -124,6 +130,9 @@ class LiveLink {
       case 'hello':
         peer.version = (f['v'] as num?)?.toInt() ?? 0;
         peer.sleeps = f['sleeps'] == true;
+        peer.metered = f['metered'] == true;
+        if (f['reach'] case final Map r) peer.reach = Map.of(r).cast();
+        onNet?.call(peer);
         final caps = _parseCan(f['can']);
         if (caps != null) {
           peer.can = caps;
@@ -135,6 +144,10 @@ class LiveLink {
           peer.can = caps;
           onChange?.call();
         }
+      case 'net':
+        peer.metered = f['metered'] == true;
+        if (f['reach'] case final Map r) peer.reach = Map.of(r).cast();
+        onNet?.call(peer);
       case 'ping':
         peer.send({'t': 'pong'});
       case 'ack':
@@ -396,6 +409,14 @@ class LivePeer {
   /// The phone stops answering soon after its screen locks (an iPhone, by
   /// its hello): songs played from it are copied ahead, whole.
   bool sleeps = false;
+
+  /// The phone's network is metered (mobile data, or Wi-Fi marked so), by
+  /// its hello and `net` frames (5.3 stream quality).
+  bool metered = false;
+
+  /// What the phone's network lets through ([p2pReach]: facts, no
+  /// address), by its hello and `net` frames (5.3 direct first).
+  Map<String, Object?>? reach;
 
   /// The close frame, once the socket has closed.
   int? get closeCode => _ws.closeCode;

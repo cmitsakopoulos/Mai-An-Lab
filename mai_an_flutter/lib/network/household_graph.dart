@@ -85,6 +85,7 @@ class GEdge {
     required this.path,
     this.rttMs,
     this.relay,
+    this.how,
     this.flows = const [],
     this.rate,
     this.shared,
@@ -99,6 +100,9 @@ class GEdge {
   final String? was;
   final double? rttMs, rate;
   final String? relay;
+
+  /// How the tunnel reached it, in one plain line (5.3 direct first).
+  final String? how;
   final List<GFlow> flows;
   final int? shared;
 }
@@ -154,6 +158,7 @@ class HouseholdModel {
             path: '${x['path'] ?? 'none'}',
             rttMs: d(x['rtt_ms']),
             relay: x['relay'] as String?,
+            how: x['how'] as String?,
             rate: d(x['rate']),
             shared: n(x['shared']),
             look: EdgeLook.parse(x['look']),
@@ -218,6 +223,7 @@ class HouseholdModel {
             path: e.path,
             rttMs: e.rttMs,
             relay: e.relay,
+            how: e.how,
             rate: e.rate,
             shared: e.shared,
             look: e.look,
@@ -788,6 +794,7 @@ class _HouseholdGraphState extends State<HouseholdGraph>
           (Icons.power_off_rounded, 'The cable was unplugged'),
         if (e.relay != null)
           (Icons.cloud_outlined, 'Relay: ${relayPlace(e.relay)} (${e.relay})'),
+        if (e.how case final how?) (Icons.route_rounded, how),
         if (e.rate != null && e.rate! > 0)
           (Icons.speed_rounded, rateText(e.rate)),
         for (final f in e.flows) (_flowIcon(f), _flowLine(f, n)),

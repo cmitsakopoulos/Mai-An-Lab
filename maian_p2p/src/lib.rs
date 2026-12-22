@@ -1,6 +1,6 @@
 //! maian_p2p: the phone ↔ Mac link over iroh, for Dart through `dart:ffi`.
 //!
-//! The tunnel's C surface is eleven calls; the friend endpoint adds eight. Every string crosses as UTF-8 JSON; every
+//! The tunnel's C surface is twelve calls; the friend endpoint adds eight. Every string crosses as UTF-8 JSON; every
 //! string this library returns is freed with `maian_p2p_free`. A panic
 //! inside a call comes back as `{"error"}` (or -2), never as a crash.
 //!
@@ -12,6 +12,8 @@
 //! char* maian_p2p_events(int64_t handle, int64_t since, int32_t wait_ms);
 //!                                               // {"events", "next", "missed"?, "stopped"?}
 //! int32_t maian_p2p_network_change(int64_t handle); // 0, -1 unknown
+//! char* maian_p2p_set_known(int64_t handle, const char* addrs);
+//!                                               // ["ip:port", …] → {"ok"} | {"error"}
 //! int32_t maian_p2p_stop(int64_t handle);       // 0, -1 for an unknown handle
 //! int32_t maian_p2p_stop_all(void);             // how many tunnels were running
 //!                                               // (both -2 if they failed);
@@ -36,7 +38,9 @@
 //! while pairing is open (friends' device keys).
 //!
 //! `config` for the phone: `{"secret": hex, "dial": "<mac id>", "listen":
-//! "127.0.0.1:0"}`. For the Mac: `{"secret": hex, "serve": "127.0.0.1:<port>"}`
+//! "127.0.0.1:0", "addrs": ["ip:port", …]}`: `addrs` are the Mac's own
+//! addresses as it last reported them over the link (5.3 direct first);
+//! every dial carries them, so the connection can start direct. For the Mac: `{"secret": hex, "serve": "127.0.0.1:<port>"}`
 //! plus a gate: `"allow": ["<phone id>"]` (empty admits no one) and, while
 //! pairing is open, `"pairing": "127.0.0.1:<port>"`. `maian_p2p_set` takes
 //! a gate alone. Either side may add `"relay": "https://…"`, a self-hosted
@@ -46,6 +50,8 @@
 mod android;
 pub mod friends;
 pub mod paths;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod portmap;
 pub mod qr;
 pub mod tunnel;
 
@@ -207,6 +213,14 @@ pub fn parse_config(v: &Value) -> Result<(SecretKey, Role, Option<RelayUrl>), St
     Ok((secret, role, parse_relay(v)?))
 }
 
+/// A list of `"ip:port"` strings; entries that aren't one are skipped (an
+/// address the other side reported wrongly must not stop the dial).
+pub fn parse_addrs(v: &Value) -> Vec<SocketAddr> {
+    v.as_array()
+        .map(|a| a.iter().filter_map(|x| x.as_str()?.trim().parse().ok()).collect())
+        .unwrap_or_default()
+}
+
 /// Who a serving tunnel lets in: `{"allow": [ids], "pairing": addr|null}`.
 /// "*" in `allow` admits any key (the CLI's tests only); an empty list
 /// admits none.
@@ -260,6 +274,29 @@ pub extern "C" fn maian_p2p_keygen() -> *mut c_char {
     })
 }
 
+/// The peer's addresses changed: the next dial carries `addrs` (a JSON
+/// list of "ip:port").
+///
+/// # Safety
+/// `addrs` is a NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn maian_p2p_set_known(handle: i64, addrs: *const c_char) -> *mut c_char {
+    guard(|| {
+        let r = (|| {
+            let v: Value = serde_json::from_str(unsafe { arg(addrs) }?).map_err(|e| e.to_string())?;
+            let _rt = runtime().enter();
+            match tunnels().get(&handle) {
+                Some(t) => t.set_known(parse_addrs(&v)),
+                None => Err("unknown handle".into()),
+            }
+        })();
+        match r {
+            Ok(()) => out(json!({ "ok": true })),
+            Err(e) => err(e),
+        }
+    })
+}
+
 /// # Safety
 /// `config` is a NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
@@ -269,7 +306,8 @@ pub unsafe extern "C" fn maian_p2p_start(config: *const c_char) -> *mut c_char {
             let v: Value = serde_json::from_str(unsafe { arg(config) }?).map_err(|e| e.to_string())?;
             let (secret, role, relay) = parse_config(&v)?;
             let port = v["port"].as_u64().and_then(|p| u16::try_from(p).ok());
-            let t = runtime().block_on(Tunnel::start(secret, role, relay, port))?;
+            let known = parse_addrs(&v["addrs"]);
+            let t = runtime().block_on(Tunnel::start(secret, role, relay, port, known))?;
             let mut reply = json!({
                 "id": t.id().to_string(),
                 "local": t.local.map(|a| a.to_string()),

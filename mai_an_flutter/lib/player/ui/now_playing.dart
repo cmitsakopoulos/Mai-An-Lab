@@ -8,7 +8,8 @@ import '../../library/playlist_actions.dart';
 import '../../settings/friend_cards_ui.dart' show cardFriends, sendToFriend;
 import '../../stream/stream_path.dart' show streamedSong;
 import '../../sync/friends_phone.dart' show PhoneFriends;
-import 'package:mai_an_core/catalogue.dart' show CopyChoice;
+import 'package:mai_an_core/catalogue.dart'
+    show CopyChoice, FormatProfile, QualityMenu;
 
 import '../../ui/app_switch.dart';
 import '../../ui/choice_menu.dart';
@@ -867,7 +868,9 @@ class _ControlLabel extends StatelessWidget {
 /// Quality (5.0 D2.7): which copy of the song plays, "FLAC 24/96" above
 /// the icon. Opens the copies: on this phone, or streamed from a device
 /// that has one, each with its size and where it is; one that can't play
-/// greyed with why. A choice holds for this play only.
+/// greyed with why. A copy holds for this play only. A streamed song also
+/// lists the streaming quality (5.3): a pick there holds for the songs
+/// that follow, "AAC 320 · YOUR CHOICE" above the icon.
 class _QualityButton extends StatefulWidget {
   const _QualityButton({required this.player, required this.accent});
   final PlayerController player;
@@ -877,33 +880,85 @@ class _QualityButton extends StatefulWidget {
   State<_QualityButton> createState() => _QualityButtonState();
 }
 
+typedef _QualityPick = ({
+  FormatProfile quality,
+  String title,
+  String? detail,
+  bool chosen,
+});
+
+typedef _Menus = ({List<CopyChoice> copies, QualityMenu? quality});
+
 class _QualityButtonState extends State<_QualityButton> {
   String? _path;
-  Future<List<CopyChoice>>? _choices;
+  Future<_Menus>? _menus;
 
-  Future<List<CopyChoice>> _load({bool again = false}) {
+  Future<_Menus> _load({bool again = false}) {
     final p = widget.player, path = p.currentPath;
-    if (again || path != _path || _choices == null) {
+    if (again || path != _path || _menus == null) {
       _path = path;
-      final ask = p.copyChoices;
-      _choices = path.isEmpty || ask == null
-          ? Future.value(const <CopyChoice>[])
-          : ask(path).catchError((_) => const <CopyChoice>[]);
+      final ask = p.copyChoices, quality = p.qualityMenu;
+      _menus = path.isEmpty
+          ? Future.value((copies: const <CopyChoice>[], quality: null))
+          : () async {
+              final copies = ask == null
+                  ? const <CopyChoice>[]
+                  : await ask(path).catchError((_) => const <CopyChoice>[]);
+              final menu = quality == null
+                  ? null
+                  : await quality(path).catchError((_) => null);
+              return (copies: copies, quality: menu);
+            }();
     }
-    return _choices!;
+    return _menus!;
   }
 
   Future<void> _open() async {
     final p = widget.player, path = p.currentPath;
-    final list = await _load(again: true);
+    final menus = await _load(again: true);
     if (!mounted) return;
     setState(() {});
+    final q = menus.quality;
+    final pick = p.pickQuality;
     await showChoiceMenu(
       context,
+      leadTitle: 'Stream at',
+      lead: [
+        if (q != null) ...[
+          for (final e in q.picks)
+            ChoiceEntry(
+              title: e.title,
+              detail: e.detail,
+              icon: Icons.graphic_eq_rounded,
+              chosen: e.chosen,
+              onChoose: pick == null
+                  ? null
+                  : () async {
+                      await pick(path, e.quality);
+                      if (mounted) setState(() => _menus = null);
+                    },
+            ),
+          if (q.yours)
+            ChoiceEntry(
+              title: 'Back to the setting',
+              detail: q.setting,
+              icon: Icons.settings_backup_restore_rounded,
+              onChoose: pick == null
+                  ? null
+                  : () async {
+                      await pick(path, null);
+                      if (mounted) setState(() => _menus = null);
+                    },
+            ),
+        ],
+      ],
+      leadNote:
+          'Holds for the songs after this too, until you change '
+          'networks between Wi-Fi and mobile data.',
       title: 'Play from',
       note: 'For this play only.',
       entries: [
-        for (final c in list)
+        for (final c in menus.copies)
           ChoiceEntry(
             title: c.title,
             detail: c.detail,
@@ -916,7 +971,7 @@ class _QualityButtonState extends State<_QualityButton> {
                 ? null
                 : () async {
                     await p.chooseCopy!(path, c);
-                    if (mounted) setState(() => _choices = null);
+                    if (mounted) setState(() => _menus = null);
                   },
           ),
       ],
@@ -924,25 +979,33 @@ class _QualityButtonState extends State<_QualityButton> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<List<CopyChoice>>(
+  Widget build(BuildContext context) => FutureBuilder<_Menus>(
     future: _load(),
     builder: (context, snap) {
-      final list = snap.data ?? const <CopyChoice>[];
+      final list = snap.data?.copies ?? const <CopyChoice>[];
+      final q = snap.data?.quality;
       CopyChoice? now;
       for (final c in list) {
         if (c.chosen) now = c;
       }
-      final choice = list.where((c) => c.playable).length > 1;
+      String? streamsAt;
+      for (final e in q?.picks ?? const <_QualityPick>[]) {
+        if (e.chosen) streamsAt = e.title;
+      }
+      final label = q != null && q.yours && streamsAt != null
+          ? '$streamsAt · your choice'
+          : now?.title ?? streamsAt ?? 'Quality';
+      final choice = q != null || list.where((c) => c.playable).length > 1;
       final color = choice ? widget.accent : context.tones.dim;
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _ControlLabel((now?.title ?? 'QUALITY').toUpperCase(), color: color),
+          _ControlLabel(label.toUpperCase(), color: color),
           IconButton(
             icon: const Icon(Icons.high_quality_outlined),
             iconSize: 20,
             color: color,
-            tooltip: 'Quality: which copy plays',
+            tooltip: 'Quality: which copy plays, and at what quality',
             onPressed: widget.player.copyChoices == null ? null : _open,
           ),
         ],

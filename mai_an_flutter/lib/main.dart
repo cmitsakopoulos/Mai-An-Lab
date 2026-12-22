@@ -51,11 +51,19 @@ import 'player/audio_handler.dart';
 import 'player/autoplay.dart';
 import 'player/punch.dart';
 import 'player/playback_backend.dart' show Processing;
+import 'convert/transcoder.dart' show Transcoder;
 import 'stream/song_audio_source.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show FormatProfile, StreamWatch, effectiveDownloadFormat, StreamCache;
+    show
+        FormatProfile,
+        StreamFailed,
+        StreamWatch,
+        effectiveDownloadFormat,
+        StreamCache;
 import 'library/grey_actions.dart' show allowGreyStream, playCopy, songOfRow;
 import 'player/lyrics_source.dart';
+import 'stream/stream_converter.dart';
+import 'stream/stream_path.dart';
 import 'stream/streamer.dart';
 import 'player/computer_remote.dart';
 import 'player/player_controller.dart';
@@ -745,6 +753,18 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     watch: streamWatch,
     route: () => sync.routeWords,
     onKeep: macCopy.served,
+    // 5.3 stream quality: AAC for the computer's player on a metered or
+    // relayed path, made here, kept for the parts that follow. Android
+    // only: iOS has no encoder bridge yet, so it offers file.range v1 and
+    // the computer asks for the file as it is.
+    convert: Platform.isAndroid
+        ? StreamConverter(
+            dir: Directory('${Directory.systemTemp.path}/stream_converted'),
+            toAac: (src, dst, kbps) =>
+                Transcoder.shared.toAac(src, dst, kbps: kbps),
+            battery: () => Transcoder.shared.batteryStatus(),
+          ).convert
+        : null,
     find: ({sha, loc, path}) async =>
         library.repository?.ownFile(sha: sha, loc: loc, path: path),
     upload: () {
@@ -788,6 +808,13 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   );
   streamer
     ..watch = streamWatch
+    ..network = (() => switch (sync.linkCost) {
+      final c? => (relayed: c.relayed, metered: c.metered),
+      null => null,
+    })
+    ..onPickCleared = ((m) => notify('Streaming', m))
+    ..onRelayOnly = ((m) =>
+        notify('Streaming', m, kind: NoticeKind.done, key: 'streaming:relay'))
     ..route = (() => sync.routeWords)
     ..waitLink = sync.whenConnected
     ..onLinkWait = _snackAs('Sync');
@@ -1110,6 +1137,25 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     final uid = await songOfRow(library.repository, path);
     if (uid != null) await playCopy(sync, p, uid, c, say: p.say);
   };
+  // The streaming quality pick (5.3): kept for the songs that follow; a
+  // streamed row plays again at it, from the same place.
+  p.qualityMenu = (path) async {
+    final uid = streamedSong(path);
+    return uid == null ? null : streamer.qualityMenu(uid: uid);
+  };
+  p.pickQuality = (path, f) async {
+    await streamer.pickQuality(f);
+    final uid = streamedSong(path);
+    if (uid == null || p.currentPath != path) return;
+    streamer.unpin();
+    try {
+      await streamer.prepare(uid);
+    } on StreamFailed catch (e) {
+      p.say(e.message);
+      return;
+    }
+    p.playCurrentFrom(uid);
+  };
   // Lyrics (5.1): kept in the library; the Companion looks them up.
   final lyrics = LyricsSource(
     () => library.repository,
@@ -1203,7 +1249,10 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
         // The page's quality button on the phone's player (5.0 D2.7).
         ..copies = (() =>
             p.copyChoices?.call(p.currentPath) ?? Future.value([]))
-        ..chooseCopy = (c) async => p.chooseCopy?.call(p.currentPath, c);
+        ..chooseCopy = ((c) async => p.chooseCopy?.call(p.currentPath, c))
+        // The streaming quality pick, from the page too (5.3).
+        ..qualityMenu = (() async => p.qualityMenu?.call(p.currentPath))
+        ..pickQuality = (f) async => p.pickQuality?.call(p.currentPath, f);
   // The play queue on the Mac, edited from there too.
   sync.queueShare = QueueShare(PlayerQueue(p, library.tracksBrief));
   p.addListener(() {

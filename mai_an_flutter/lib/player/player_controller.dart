@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:mai_an_core/catalogue.dart' show CopyChoice, SongLyrics;
+import 'package:mai_an_core/catalogue.dart'
+    show CopyChoice, FormatProfile, QualityMenu, SongLyrics;
 
 import '../data/library_repository.dart';
 import 'autoplay.dart';
@@ -81,6 +82,14 @@ class PlayerController extends ChangeNotifier {
 
   /// Plays the row at [path] from the copy chosen, for this play only.
   Future<void> Function(String path, CopyChoice choice)? chooseCopy;
+
+  /// The streaming quality list for the row at [path] (5.3); null when
+  /// the row doesn't stream.
+  Future<QualityMenu?> Function(String path)? qualityMenu;
+
+  /// Picks the streaming quality (5.3), kept for the songs that follow;
+  /// null goes back to the setting. The row at [path] plays again at it.
+  Future<void> Function(String path, FormatProfile? quality)? pickQuality;
 
   /// Where songs may play: this phone first, then each Companion.
   List<PlayPlace> Function()? playPlaces;

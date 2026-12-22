@@ -42,6 +42,7 @@ extension SyncPaths on CompanionSyncManager {
   void networkChanged(Map<String, Object?> net) {
     final was = _net.net;
     _net.net = net;
+    if (net['transport'] != 'none') meteredNow(net['metered'] == true);
     if (was != null &&
         was['transport'] == net['transport'] &&
         was['iface'] == net['iface'] &&

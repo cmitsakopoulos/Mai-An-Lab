@@ -13,7 +13,7 @@ import {mountLyrics, showLyrics, tickLyrics} from '/js/lyrics.js';
 import {
   MAC_OPS, macNow, macQueue, macCmd, macPlay, macEnqueue, macTakeOver, macActive,
   chosenOutput, setOutput, onMacChange, onServer, SERVER_NO_PLAY, stopMac,
-  macCopy, canPlay as browserPlays,
+  macCopy, macReplan, canPlay as browserPlays,
 } from '/js/macplayer.js';
 
 let npBase = 0, npAt = 0, npScrub = false, npWant = null, npArt;
@@ -98,13 +98,16 @@ export function renderMini(s) {
   // Quality and Plays on, as the phone's player row has them: a word over
   // the icon. Plays on opens out to name the device on hover, and when it
   // changes.
-  const canQ = mac || rpcCan(app.S, 'player.copies'), qWord = n.label ? String(n.label).toUpperCase() : 'QUALITY';
+  // While the player's streaming pick holds (5.3), the label says so, as
+  // the phone's does; a song from this computer's own disk isn't streamed.
+  const sp = app.S && app.S.stream_prefs, yours = mac && sp && sp.pick_label && (n.from === 'phone' || n.from === 'computer');
+  const canQ = mac || rpcCan(app.S, 'player.copies'), qWord = yours ? (sp.pick_label + ' · your choice').toUpperCase() : n.label ? String(n.label).toUpperCase() : 'QUALITY';
   const qb = $('miniQual');
   qb.hidden = !canQ;
   if (canQ && qb.dataset.k !== qWord) {
     qb.dataset.k = qWord;
     qb.replaceChildren(el('small', {}, qWord), icon('hq'));
-    qb.title = 'Which copy plays' + (n.label ? ': ' + n.label : '');
+    qb.title = yours ? 'Streaming at ' + sp.pick_label + ', your choice: which copy plays, and at what quality' : 'Which copy plays' + (n.label ? ': ' + n.label : '');
     qb.setAttribute('aria-label', qb.title);
   }
   const onTitle = (mac ? fromSays(n) + ' · ' : '') + 'Choose where it plays';
@@ -178,17 +181,24 @@ function otherCompanions() {
   return (h.devices || []).filter(d => d.uid !== h.me && d.kind === 'computer' && d.role === 'companion');
 }
 
-// ── Quality: which copy plays, for this play only (5.0 D2.7) ──
+// ── Quality: which copy plays, for this play only (5.0 D2.7), and the
+// streaming quality for the songs after (5.3) ──
 async function openQuality(b, n) {
-  let list;
+  let list, quality;
   try {
     if (n.mac) {
       const c = n.copy || {};
-      const q = new URLSearchParams({ref: n.path, loc: c.loc || '', path: c.path || '', can: browserPlays().join(',')});
-      list = (await get('/api/play/copies?' + q)).copies || [];
-    } else list = ((await rpcCall('player.copies')) || {}).copies || [];
+      const q = new URLSearchParams({ref: n.path, loc: c.loc || '', path: c.path || '', can: browserPlays().join(','), from: n.from || '', chosen: n.chosen ? '1' : ''});
+      const r = await get('/api/play/copies?' + q);
+      list = r.copies || [];
+      quality = r.quality;
+    } else {
+      const r = (await rpcCall('player.copies')) || {};
+      list = r.copies || [];
+      quality = r.quality;
+    }
   } catch (e) { notify('The copies couldn\'t be listed: ' + (e.message || e), {kind: 'problem'}); return; }
-  if (!list.length) { notify('No copy of it is known'); return; }
+  if (!list.length && !quality) { notify('No copy of it is known'); return; }
   const where = c => c.here ? (n.mac ? 'this computer' : 'the phone') : (c.device_name || 'another device');
   const pick = async c => {
     if (n.mac) {
@@ -200,7 +210,30 @@ async function openQuality(b, n) {
       notify('Playing ' + c.title + ' from ' + where(c));
     } catch (e) { notify(e.message || String(e), {kind: 'problem'}); }
   };
+  const stream = async (value, title) => {
+    if (n.mac) {
+      const r = await post('/api/play/quality', {quality: value});
+      if (!r._ok) return;
+      if (await macReplan()) notify(value == null ? 'Back to your streaming setting' : 'Streaming at ' + title + ', for the songs after this too');
+      return;
+    }
+    try {
+      await rpcCall('player.quality', {quality: value}, {timeoutMs: 60000});
+      notify(value == null ? 'Back to your streaming setting' : 'Streaming at ' + title + ', for the songs after this too');
+    } catch (e) { notify(e.message || String(e), {kind: 'problem'}); }
+  };
   openMenu(b, [
+    ...(quality ? [
+      {note: 'Stream at'},
+      ...quality.picks.map(e => ({
+        label: e.title, sub: e.detail || null, icon: e.chosen ? 'check' : 'hq',
+        run: e.chosen ? () => {} : () => stream(e.value, e.title),
+      })),
+      quality.yours ? {label: 'Back to the setting', sub: quality.setting, icon: 'refresh', run: () => stream(null)} : null,
+      {note: 'Holds for the songs after this too, until the network changes between Wi-Fi and mobile data.'},
+      '-',
+      {note: 'Play from'},
+    ] : []),
     ...list.map(c => ({
       label: c.title, sub: c.why ? c.detail + ' · ' + c.why : c.detail, disabled: !!c.why, title: c.why || null,
       icon: c.chosen ? 'check' : c.kind === 'phone' ? 'phone' : 'mac', run: () => pick(c),

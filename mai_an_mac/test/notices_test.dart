@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:mai_an_core/catalogue.dart' show DeviceRole;
+import 'package:mai_an_core/catalogue.dart'
+    show DeviceRole, FormatProfile, SongCopy, StreamPlan;
 import 'package:test/test.dart';
 
 import '../src/home.dart';
 import '../src/notices.dart';
+import '../src/os/net_watch.dart';
 import '../src/os/os.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
@@ -169,6 +171,85 @@ done
       noticeEvents.add((id: 'confirm', route: '', button: b.id));
       noticeEvents.add((id: 'confirm', route: '', button: b.id));
       expect(undone, 1);
+    });
+
+    test('the player\'s pick ends between metered and unmetered, said '
+        'in a notification (5.3)', () {
+      final s = make();
+      final shown = <String>[];
+      s.notifier = (t, b) => shown.add('$t: $b');
+      s.setStreamPick(FormatProfile.aac192);
+      expect(s.streamQuality.pick, FormatProfile.aac192);
+      s.meteredChanged();
+      expect((s.streamQuality.pick, shown.length), (FormatProfile.aac192, 0));
+      s.macMetered = true;
+      s.meteredChanged();
+      expect(s.streamQuality.pick, isNull);
+      expect(shown.single, startsWith('Streaming: Back to your streaming'));
+      expect(shown.single, contains('stream as AAC 320'));
+      // Picked on the metered network, then off it: originals again.
+      s.setStreamPick(FormatProfile.cd);
+      s.macMetered = false;
+      s.meteredChanged();
+      expect(s.streamQuality.pick, isNull);
+      expect(shown.last, contains('stream as originals'));
+      // No pick: nothing to say.
+      s.macMetered = true;
+      s.meteredChanged();
+      expect(shown, hasLength(2));
+    });
+
+    test('only the relay: Optimised, said once per stretch (5.3)', () {
+      final s = make();
+      final shown = <String>[];
+      s.notifier = (t, b) => shown.add('$t: $b');
+      final phone = StreamPlan(
+        copy: SongCopy(
+          fileId: 1,
+          songId: 1,
+          path: '/sdcard/a.flac',
+          locationUid: 'l',
+          locationKind: 'phone',
+          location: 'Pixel',
+          device: 'p',
+          deviceName: 'Pixel',
+        ),
+        variant: 'aac256',
+      );
+      s.phoneNetForTests = (relayed: false, metered: false);
+      s.sayRelayOnly(phone);
+      expect(shown, isEmpty, reason: 'direct');
+      s.phoneNetForTests = (relayed: true, metered: false);
+      s.sayRelayOnly(phone);
+      s.sayRelayOnly(phone);
+      expect(shown.single, contains('Optimised (AAC 256)'));
+      // Direct again (seen as the next song is planned), then the relay.
+      s.phoneNetForTests = (relayed: false, metered: false);
+      s.playback.phoneCap!();
+      s.phoneNetForTests = (relayed: true, metered: false);
+      s.sayRelayOnly(phone);
+      expect(shown, hasLength(2));
+      // AAC 192 on a metered path: the relay lowers nothing.
+      s.phoneNetForTests = (relayed: false, metered: false);
+      s.playback.phoneCap!();
+      s.setStreamQuality(metered: FormatProfile.aac192);
+      s.phoneNetForTests = (relayed: true, metered: true);
+      s.sayRelayOnly(phone);
+      expect(shown, hasLength(2));
+    });
+
+    test('MaiAnNet\'s lines', () async {
+      expect(NetWatch.parse('{"event":"net","metered":true}'), isTrue);
+      expect(NetWatch.parse('{"event":"net","metered":false}'), isFalse);
+      expect(NetWatch.parse('{"event":"sleep"}'), isNull);
+      expect(NetWatch.parse('nonsense'), isNull);
+      final out = Stream<List<int>>.value(
+        utf8.encode(
+          '{"event":"net","metered":true}\nx\n'
+          '{"event":"net","metered":false}\n',
+        ),
+      );
+      expect(await NetWatch.read(out).toList(), [true, false]);
     });
 
     test('a server sends none, nor does the notify setting off', () {

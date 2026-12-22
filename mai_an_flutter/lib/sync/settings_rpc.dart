@@ -7,7 +7,7 @@ import '../settings/config_controller.dart';
 import '../core/haptics.dart' show HapticsConfig;
 import '../settings/groups.dart' show HapticsGroup;
 import '../ui/tokens.dart';
-import 'package:mai_an_core/catalogue.dart' show FormatProfile;
+import 'package:mai_an_core/catalogue.dart' show FormatProfile, StreamQuality;
 
 import '../stream/streamer.dart' show StreamMode;
 import 'keep_here.dart' show SyncChoice;
@@ -272,6 +272,27 @@ class RemoteSettingsService {
                 'options': [
                   for (final m in StreamMode.values)
                     {'value': m.wire, 'label': m.label},
+                ],
+              },
+            if (s.streamer case final st?)
+              {
+                'key': 'companion.stream_originals_metered',
+                'type': 'bool',
+                'label': 'Stream originals on metered networks',
+                'help':
+                    'Off: mobile data and metered Wi-Fi get the quality below.',
+                'value': st.quality.originalsMetered,
+              },
+            if (s.streamer case final st? when !st.quality.originalsMetered)
+              {
+                'key': 'companion.stream_quality_metered',
+                'type': 'enum',
+                'label': 'Quality on metered networks',
+                'help': 'The highest streamed on mobile data or metered Wi-Fi.',
+                'value': st.quality.metered.wire,
+                'options': [
+                  for (final f in StreamQuality.tiers)
+                    {'value': f.wire, 'label': StreamQuality.words(f)},
                 ],
               },
             if (!isIPhone && reach != null)
@@ -1008,6 +1029,15 @@ class RemoteSettingsService {
     }
     if (key == 'companion.stream_songs') {
       await sync!.streamer!.setMode(StreamMode.parse(value));
+      return;
+    }
+    if (key == 'companion.stream_originals_metered') {
+      await sync!.streamer!.setOriginalsMetered(value == true);
+      return;
+    }
+    if (key == 'companion.stream_quality_metered') {
+      final f = StreamQuality.tier(value);
+      if (f != null) await sync!.streamer!.setMeteredQuality(f);
       return;
     }
     if (key == 'companion.reachable_timer') {

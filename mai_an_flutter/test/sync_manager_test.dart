@@ -11,7 +11,14 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show StreamCache, CacheEntry, SongCopy, StreamDevice, StreamNotNow;
+    show
+        StreamCache,
+        CacheEntry,
+        SongCopy,
+        StreamDevice,
+        StreamNotNow,
+        StreamQuality,
+        planStream;
 import 'package:maian_native/maian_native.dart' show NotificationAction;
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/library/grey_actions.dart' show allowGreyStream;
@@ -919,6 +926,7 @@ void main() {
         location: 'Music',
         locationKind: 'folder',
         sha: 'abc',
+        codec: 'flac',
       );
       late Duration wait;
       setUp(() => wait = CompanionSyncManager.streamLinkWait);
@@ -956,6 +964,54 @@ void main() {
           expect(got?.total, 1000);
           expect(m.client!.host, mac.host);
           expect(mac.ranges, ['127.0.0.1:0', '${mac.host}:10']);
+          m.stop();
+          async.flushTimers();
+        });
+      });
+
+      test('the stream quality setting reaches the computer as `as` '
+          '(5.3 stream quality)', () {
+        fakeAsync((async) {
+          pair();
+          mac.uid = 'mac-1';
+          final m = make(async)..start();
+          async.flushMicrotasks();
+          final prefs = <String, Object?>{};
+          m.streamer = SongStreamer(
+            cache: _EmptyCache(),
+            copies: (_) async => const [copy],
+            devices: m.streamDevices,
+            metered: () async => false,
+            pref: (k) => prefs[k],
+            savePref: (k, v) async => prefs[k] = v,
+          );
+          String? asked(LinkCost? cost) {
+            m.debugLinkCost = cost;
+            mac.ranges.clear();
+            final p = planStream(const [copy], devices: m.streamDevices());
+            p.sources.first.fetch(0, 10);
+            async.flushMicrotasks();
+            final r = mac.ranges.single.split(':');
+            return r.length > 2 ? r.last : null;
+          }
+
+          const wifi = LinkCost(relayed: false, metered: false);
+          const data = LinkCost(relayed: false, metered: true);
+          const relay = LinkCost(relayed: true, metered: false);
+          // Home, an unmetered direct path: the original.
+          expect(asked(null), isNull);
+          expect(asked(wifi), isNull);
+          // Metered: the dropdown, AAC 320 at first; the relay: Optimised.
+          expect(asked(data), 'aac_320k');
+          expect(asked(relay), 'aac256');
+          prefs[StreamQuality.meteredPref] = 'flac_16';
+          expect(asked(data), 'flac_16');
+          prefs[StreamQuality.originalsPref] = 'true';
+          expect(asked(data), isNull);
+          expect(asked(relay), 'aac256');
+          // The player's pick, wherever the phone is.
+          prefs[StreamQuality.pickPref] = 'aac_192k';
+          expect(asked(null), 'aac_192k');
           m.stop();
           async.flushTimers();
         });

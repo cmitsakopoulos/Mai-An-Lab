@@ -116,6 +116,16 @@ const kSettingMeta = <String, SettingMeta>{
     keywords: ['stream', 'mobile data', 'cellular', 'wifi'],
     def: 'wifi',
   ),
+  'companion.stream_originals_metered': SettingMeta(
+    'sync',
+    keywords: ['stream', 'quality', 'metered', 'mobile data', 'original'],
+    def: false,
+  ),
+  'companion.stream_quality_metered': SettingMeta(
+    'sync',
+    keywords: ['stream', 'quality', 'metered', 'aac', 'cd', 'mobile data'],
+    def: 'aac_320k',
+  ),
   'companion.reachable_timer': SettingMeta(
     'sync',
     keywords: ['remote', 'away', 'auto off', 'timeout'],

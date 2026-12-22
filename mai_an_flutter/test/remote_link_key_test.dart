@@ -151,4 +151,84 @@ void main() {
       expect(r.relay, 'https://relay.example.com');
     }, skip: skip);
   });
+
+  group('known addresses (5.3 direct first)', () {
+    final mac = 'b' * 64;
+
+    test('a ping stores each computer\'s addresses, cleaned', () async {
+      final r = link();
+      await r.addrsFromPing({
+        'p2p': {
+          'id': mac,
+          'addrs': [
+            '46.193.1.23:48945',
+            '192.168.1.20:48945',
+            '[2a01:e0a:0:0::5]:48945',
+            '2a01:e0a::5:48945', // v6 without brackets: ambiguous
+            'example.com:48945',
+            '0.0.0.0:48945',
+            '10.0.0.2:0',
+            '46.193.1.23:48945',
+            42,
+          ],
+          'reach': {'v4': true, 'opened': true},
+        },
+      });
+      expect(r.knownAddrs(mac), [
+        '46.193.1.23:48945',
+        '192.168.1.20:48945',
+        '[2a01:e0a::5]:48945',
+      ]);
+      // What its network lets through, for the status line (5.3).
+      expect(r.macReach, {'v4': true, 'opened': true});
+      // Another computer keeps its own; a Mac without the field changes
+      // nothing.
+      await r.useAddrs('c' * 64, ['10.0.0.9:48945']);
+      await r.addrsFromPing({
+        'p2p': {'id': mac},
+      });
+      expect(r.knownAddrs(mac), hasLength(3));
+      expect(r.knownAddrs('c' * 64), ['10.0.0.9:48945']);
+      expect(r.knownAddrs(), isEmpty, reason: 'no computer enrolled yet');
+    }, skip: skip);
+
+    test(
+      'the dial carries them, and a change reaches the running tunnel',
+      () async {
+        final k = P2pLib.open([p2pTestLibrary])!.keygen();
+        prefs['companion_p2p_mac'] = k['id'];
+        // A relay nobody runs: nothing here touches the network.
+        prefs['companion_p2p_relay'] = 'http://127.0.0.1:9';
+        final r = link();
+        await r.useAddrs(k['id'], ['127.0.0.1:9', '192.168.1.20:48945']);
+        expect(await r.ensureRunning(), isNotNull);
+        try {
+          expect(r.status()['known_addrs'], [
+            '127.0.0.1:9',
+            '192.168.1.20:48945',
+          ]);
+          await r.useAddrs(k['id'], ['46.193.1.23:48945']);
+          expect(r.status()['known_addrs'], ['46.193.1.23:48945']);
+        } finally {
+          await r.stop();
+        }
+      },
+      skip: skip,
+    );
+
+    test('old computers fall out of the book', () async {
+      var now = DateTime(2026, 1, 1);
+      final r = RemoteLink(
+        lib: P2pLib.open([p2pTestLibrary]),
+        pref: (k) => prefs[k],
+        savePref: (k, v) async => prefs[k] = v,
+        clock: () => now,
+      );
+      await r.useAddrs('d' * 64, ['10.0.0.1:1']);
+      now = now.add(const Duration(days: 91));
+      await r.useAddrs(mac, ['10.0.0.2:2']);
+      expect(r.knownAddrs('d' * 64), isEmpty);
+      expect(r.knownAddrs(mac), ['10.0.0.2:2']);
+    }, skip: skip);
+  });
 }

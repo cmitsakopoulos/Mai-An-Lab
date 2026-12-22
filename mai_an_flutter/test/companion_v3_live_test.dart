@@ -164,6 +164,7 @@ void main() {
   group('LiveLink', () {
     late HttpServer server;
     late List<WebSocket> sockets;
+    late List<Map<String, Object?>> got;
 
     Future<void> serve() async {
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -176,12 +177,15 @@ void main() {
         final ws = await WebSocketTransformer.upgrade(req);
         sockets.add(ws);
         ws.add(jsonEncode({'t': 'hello', 'v': 1}));
-        ws.listen((_) {});
+        ws.listen((d) {
+          if (d is String) got.add(jsonDecode(d) as Map<String, Object?>);
+        });
       });
     }
 
     setUp(() async {
       sockets = [];
+      got = [];
       await serve();
     });
     tearDown(() => server.close(force: true));
@@ -213,6 +217,34 @@ void main() {
       expect(l.up, isFalse);
       expect(l.retryPending, isFalse);
       expect(states.last, 'down');
+    });
+
+    test('says whether the network is metered: in its hello, then on '
+        'change (5.3)', () async {
+      var metered = true;
+      final l = LiveLink(
+        url: 'ws://127.0.0.1:${server.port}/api/v1/live',
+        headers: {'Authorization': 'Bearer tok'},
+        metered: () => metered,
+        reach: () => const {'v4': true, 'strict': false},
+        onFrame: (_) {},
+        backoff: _fast,
+      )..start();
+      await _until(() => got.any((f) => f['t'] == 'hello'));
+      final hello = got.firstWhere((f) => f['t'] == 'hello');
+      expect(hello['metered'], isTrue);
+      // What the network lets through, for the computer's status line
+      // (5.3 direct first): facts, no address.
+      expect(hello['reach'], {'v4': true, 'strict': false});
+      metered = false;
+      l.sendNet(metered: false);
+      await _until(() => got.any((f) => f['t'] == 'net'));
+      expect(got.lastWhere((f) => f['t'] == 'net'), {
+        't': 'net',
+        'metered': false,
+        'reach': {'v4': true, 'strict': false},
+      });
+      await l.stop();
     });
 
     test('stop tells the Mac why, in the close frame (A7)', () async {

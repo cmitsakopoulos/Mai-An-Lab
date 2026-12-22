@@ -75,6 +75,13 @@ class P2pLib {
         () => lib.lookupFunction<Int32 Function(Int64), int Function(int)>(
           'maian_p2p_network_change',
         ),
+      ),
+      _setKnown = _optional(
+        () =>
+            lib.lookupFunction<
+              Pointer<Utf8> Function(Int64, Pointer<Utf8>),
+              Pointer<Utf8> Function(int, Pointer<Utf8>)
+            >('maian_p2p_set_known'),
       );
 
   /// A call a library built before 5.1 doesn't have: null, and the link
@@ -101,6 +108,7 @@ class P2pLib {
   final void Function(Pointer<Utf8>) _free;
   final Pointer<Utf8> Function(int, int, int)? _events;
   final int Function(int)? _netChange;
+  final Pointer<Utf8> Function(int, Pointer<Utf8>)? _setKnown;
 
   /// Whether this build reports path events (5.1 N1).
   bool get hasEvents => _events != null;
@@ -257,9 +265,26 @@ class P2pTunnel {
     }
   }
 
+  /// Dial side (5.3 direct first): the Mac's addresses changed; the next
+  /// dial carries [addrs] ("ip:port"). Does nothing with an older library.
+  void setKnown(List<String> addrs) {
+    final f = _lib._setKnown;
+    if (_stopped || f == null) return;
+    final c = jsonEncode(addrs).toNativeUtf8();
+    try {
+      final r = _lib._call(f(handle, c));
+      if (r['error'] case final e?) throw P2pError('$e');
+    } finally {
+      malloc.free(c);
+    }
+  }
+
   /// The tunnel's path events as they happen (5.1 N1): `{seq, at (epoch
   /// ms), kind, ...}` with kind `conn.up`, `conn.down`, `path.open`,
-  /// `path.closed`, `path.selected`, `path.lagged` or `net.change`; path
+  /// `path.closed`, `path.selected`, `path.lagged`, `net.change`, and
+  /// since 5.3 `dial.done` (`known`, `ms`), `path.direct` (`after_ms`,
+  /// `from`: connect/net.change, `addr`), `path.relayed` (`waited_ms`),
+  /// `own.addrs` and `known.addrs` (`addrs`); path
   /// events carry `path` (direct/relay), `addr`, `rtt_ms` and `peer`. A
   /// helper isolate waits on the library, so nothing polls; the stream
   /// ends when the tunnel stops. Empty with a library older than 5.1.
@@ -331,6 +356,29 @@ class P2pTunnel {
   }
 }
 
+/// [s] as a canonical "ip:port" ("[v6]:port" for IPv6), or null when it
+/// isn't one: a host name, port 0, or the unspecified address.
+String? p2pAddr(String s) {
+  final t = s.trim();
+  final i = t.lastIndexOf(':');
+  if (i <= 0) return null;
+  final port = int.tryParse(t.substring(i + 1));
+  if (port == null || port <= 0 || port > 65535) return null;
+  var host = t.substring(0, i);
+  final v6 = host.startsWith('[') && host.endsWith(']');
+  if (v6) host = host.substring(1, host.length - 1);
+  final parsed = InternetAddress.tryParse(host);
+  if (parsed == null) return null;
+  // The canonical spelling, so one address is stored once.
+  final ip = InternetAddress.fromRawAddress(parsed.rawAddress);
+  if (ip.address == '0.0.0.0' || ip.address == '::') return null;
+  if (ip.type == InternetAddressType.IPv6) {
+    if (!v6) return null;
+    return '[${ip.address}]:$port';
+  }
+  return '${ip.address}:$port';
+}
+
 class P2pError implements Exception {
   P2pError(this.message);
   final String message;
@@ -379,6 +427,85 @@ String? p2pWhyRelayed(Map<String, Object?> status) {
         'NAT), so direct links rarely work';
   }
   return null;
+}
+
+/// What this end's network lets through, for the other end's status line
+/// (5.3 direct first): facts only, never an address, so it can ride the
+/// household's own link. Null before iroh's first network check.
+Map<String, Object?>? p2pReach(Map<String, Object?> status) {
+  final net = status['net'];
+  if (net is! Map) return null;
+  final pm = status['portmap'];
+  return {
+    'v4': net['udp_v4'] == true,
+    'v6': net['udp_v6'] == true,
+    'strict': net['symmetric'] == true,
+    if (pm is Map && pm['probed'] != false) 'opened': pm['mapped'] == true,
+  };
+}
+
+/// "router opened its port, IPv4 and IPv6" from a [p2pReach].
+String p2pReachWords(Map<Object?, Object?> r) {
+  final v4 = r['v4'] == true, v6 = r['v6'] == true;
+  if (!v4 && !v6) return 'UDP blocked';
+  final nat = r['opened'] == true
+      ? 'router opened its port'
+      : r['strict'] == true
+      ? 'strict NAT'
+      : 'NAT';
+  final ip = v4 && v6
+      ? 'IPv4 and IPv6'
+      : v6
+      ? 'IPv6 only'
+      : 'IPv4 only';
+  return '$nat, $ip';
+}
+
+/// One plain line on how the link reached [name] (5.3 direct first):
+/// "Reached Studio Mac directly at its home address", or "Through the
+/// relay: Studio Mac's router didn't let us in (this phone: NAT, IPv4
+/// only; Studio Mac: NAT, IPv4 and IPv6)". [peer] is the other end's
+/// [p2pReach], when it said; [here] names this end; [far] says where a
+/// direct path from outside reached it. Null while not connected.
+String? p2pDialLine(
+  Map<String, Object?> status, {
+  required String name,
+  Map<Object?, Object?>? peer,
+  String here = 'this phone',
+  String far = 'at its home address',
+}) {
+  final relayed = p2pRelayed(status);
+  if (relayed == null) return null;
+  if (!relayed) {
+    final sel = (status['path'] as Map?)?['selected'];
+    final addr = sel is Map ? '${sel['addr'] ?? ''}' : '';
+    final v6 = addr.startsWith('[') || ':'.allMatches(addr).length > 1;
+    final where = p2pOutsideAddr(status) != null
+        ? far
+        : 'on the same network';
+    return 'Reached $name directly $where${v6 ? ' over IPv6' : ''}';
+  }
+  final mine = p2pReach(status);
+  final strict = mine?['strict'] == true && peer?['strict'] == true;
+  final blocked = peer != null && peer['v4'] != true && peer['v6'] != true;
+  final why = blocked
+      ? "$name's network blocks UDP"
+      : strict
+      ? 'both sides are behind strict NAT'
+      : switch (p2pWhyRelayed(status)) {
+          final w? => '${w[0].toLowerCase()}${w.substring(1)}',
+          null when peer?['strict'] == true =>
+            "$name's router gives every connection a new port (strict NAT)",
+          null when peer != null && peer['opened'] != true =>
+            "$name's router didn't let us in",
+          null => 'no direct path yet',
+        };
+  final facts = [
+    if (mine != null) '$here: ${p2pReachWords(mine)}',
+    if (peer != null) '$name: ${p2pReachWords(peer)}',
+  ];
+  return 'Through the relay: $why'
+      '${facts.isEmpty ? '' : ' (${facts.join('; ')})'}';
 }
 
 /// Whether the peer is seen at our own public IPv4 address: both behind

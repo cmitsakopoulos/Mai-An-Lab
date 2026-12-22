@@ -579,6 +579,27 @@ export async function macCopy(c) {
   return true;
 }
 
+/// Plays the song playing again as streaming now plans it, from the same
+/// second (5.3: a streaming quality picked). A copy chosen for this play
+/// is let go.
+export async function macReplan() {
+  const it = MP.q[MP.i];
+  if (!it || !it.stream) return false;
+  const r = await post('/api/play/prepare', {ref: it.ref, can: canPlay()});
+  if (!r.url) { if (r._ok || !r.error) notify('It couldn\'t be streamed', {kind: 'problem'}); return false; }
+  if (MP.q[MP.i] !== it) return false;
+  if (it.was) { Object.assign(it, it.was); delete it.was; }
+  it.url = r.url;
+  const at = audio.currentTime, playing = !audio.paused;
+  MP.seekTo = at;
+  audio.src = r.url;
+  flushPunch();
+  trackSound(it);
+  if (playing) audio.play().catch(() => changed());
+  changed();
+  return true;
+}
+
 export const macActive = () => MP.i >= 0 && !!MP.q[MP.i];
 
 /// The song playing here, as the phone's `now` frame says it.
@@ -592,7 +613,7 @@ export function macNow() {
     playing: !!(audio && !audio.paused), loading: !!MP.loading, device: 'This computer',
     shuffle: MP.shuffle, repeat: MP.repeat, autoplay: false, mac: true,
     from: it.from, holder: it.device, format: it.format, location: it.location, lossless: it.lossless,
-    copy: it.loc != null ? {loc: it.loc, path: it.path} : null, label: it.label,
+    copy: it.loc != null ? {loc: it.loc, path: it.path} : null, label: it.label, chosen: !!it.was,
     i: MP.handed ? it.n : null,
   };
 }

@@ -634,6 +634,11 @@ class Transcoder {
     this.verifyInputOnDisk = true,
   }) : _backend = backend ?? MethodChannelTranscodeBackend();
 
+  /// The one the app uses: one native handler and one job queue, shared by
+  /// downloads and the computer's streams (two would take each other's
+  /// progress calls).
+  static final shared = Transcoder();
+
   final TranscodeBackend _backend;
   final bool defaultPauseOnLowBattery;
   final int defaultLowBatteryFloor;

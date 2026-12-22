@@ -113,7 +113,8 @@ const CHOICES = [
   ['independent', 'Independent', 'What you add here and the songs you mark “Keep on this computer”. The rest is grey and streams.'],
 ];
 
-// Stream from first and On slow connections (5.3 R10).
+// Stream from first (5.3 R10) and stream quality (5.3): the same switch and
+// dropdown as the phone's.
 function streamPrefs(sp) {
   const options = [['server', 'The server'], ['best', 'Best copy'], ...(sp.devices || []).map(d => [d.uid, d.name || 'A computer'])];
   if (!options.some(o => o[0] === sp.first)) options.push([sp.first, 'A device not here now']);
@@ -121,17 +122,27 @@ function streamPrefs(sp) {
     const r = await post('/api/stream-prefs', {first: first.value});
     if (!r._ok) first.value = sp.first;
   }}, ...options.map(([v, label]) => el('option', {value: v, selected: v === sp.first}, label)));
-  const slowSeg = el('div', {class: 'seg', role: 'group', 'aria-label': 'On slow connections'},
-    ...[['small', 'Smaller copies'], ['original', 'Original quality']].map(([k, label]) =>
-      el('button', {class: sp.slow === k ? 'on' : '', 'aria-pressed': String(sp.slow === k), onclick: () => post('/api/stream-prefs', {slow: k})}, label)));
   const firstText = sp.first === 'best' ? 'Whichever device has the best file.'
     : sp.first === 'server' ? (sp.has_server ? 'The server, when it has the song.' : 'The server, when there is one; else the best copy.')
     : 'That computer, when it has the song.';
+  const on = !!sp.originals_metered;
+  const input = el('input', {type: 'checkbox', checked: on, 'aria-label': 'Stream originals on metered networks'});
+  input.addEventListener('change', async () => {
+    const r = await post('/api/stream-prefs', {originals_metered: input.checked});
+    if (!r._ok) input.checked = on;
+  });
+  const tier = el('select', {'aria-label': 'Quality on metered networks', onchange: async () => {
+    const r = await post('/api/stream-prefs', {metered: tier.value});
+    if (!r._ok) tier.value = sp.metered;
+  }}, ...(sp.tiers || []).map(t => el('option', {value: t.value, selected: t.value === sp.metered}, t.label)));
   return [
     el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'Stream from first'),
-      el('div', {class: 'x'}, firstText + ' A slow link gives way to a fast one.')), first),
-    el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'On slow connections'),
-      el('div', {class: 'x'}, sp.slow === 'original' ? 'Never converted: it may pause on a slow link such as the relay.' : 'AAC 256 or the smallest file, so it plays without pauses.')), slowSeg),
+      el('div', {class: 'x'}, firstText + ' A device whose file is above the quality allowed gives way to one at it.')), first),
+    el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'Stream originals on metered networks'),
+      el('div', {class: 'x'}, 'Metered: the phone on mobile data or a Wi-Fi marked metered, or this Mac on a hotspot or Low Data Mode. Other networks always stream the original; when only the relay connects, songs play at Optimised (AAC 256).')),
+      el('label', {class: 'switch'}, input, el('span', {}))),
+    on ? null : el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'Quality on metered networks'),
+      el('div', {class: 'x'}, 'The highest streamed there. A file already at or below it plays as it is.')), tier),
   ];
 }
 const LOWER_FORMATS = [

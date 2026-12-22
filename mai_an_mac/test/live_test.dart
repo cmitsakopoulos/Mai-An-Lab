@@ -240,6 +240,37 @@ void main() {
     await b.ws.close();
   });
 
+  test('a phone says its network is metered: in its hello and in net '
+      'frames, carried to a new socket (5.3)', () async {
+    final token = await pair();
+    final a = await Phone.connect(token);
+    await a.next();
+    a.send({
+      't': 'hello',
+      'v': 2,
+      'metered': true,
+      'reach': {'v4': true, 'strict': true},
+    });
+    await until(() => srv.live.peers.single.metered);
+    expect(srv.phoneNet.metered, isTrue);
+    expect(srv.live.peers.single.reach, {'v4': true, 'strict': true});
+    a.send({
+      't': 'net',
+      'metered': false,
+      'reach': {'v4': true, 'v6': true},
+    });
+    await until(() => !srv.live.peers.single.metered);
+    expect(srv.live.peers.single.reach, {'v4': true, 'v6': true});
+    a.send({'t': 'net', 'metered': true});
+    await until(() => srv.live.peers.single.metered);
+    final b = await Phone.connect(token);
+    await b.next();
+    expect(srv.live.peers.single.metered, isTrue);
+    expect(srv.live.peers.single.reach, isNotNull);
+    await a.ws.close();
+    await b.ws.close();
+  });
+
   test('a phone moving to another path: a call asked over the old socket '
       'is still answered there, and the page never sees it leave', () async {
     final token = await pair();

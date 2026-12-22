@@ -13,10 +13,13 @@ import 'package:mai_an_core/hub_lines.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
+        StreamPlan,
+        formatTier,
         withLayout,
         canFor,
         LyricsLookupError,
         StreamActivity,
+        StreamQuality,
         StreamWatch,
         streamKey,
         worthConverting,
@@ -90,6 +93,7 @@ import 'link_watch.dart';
 import 'live_link.dart';
 import 'locations.dart';
 import 'os/os.dart';
+import 'os/net_watch.dart';
 import 'os/power_watch.dart';
 import 'p2p_host.dart';
 import 'page_player.dart';
@@ -273,19 +277,25 @@ class CompanionServer {
     library = LibraryLink(home, where: () => where)
       ..onQueued = (() => live.poke('library'));
     away = PhoneAway(settings);
-    live = LiveLink(onChange: _changed, log: _note, onFrame: _liveFrame)
-      ..onUp = ((p, {required bool replaced}) {
-        linkWatch.liveUp(p.device, p.ip, replaced: replaced);
-        phoneReturned(p.device);
-      })
-      ..onDown = (p) {
-        linkWatch.liveDown(p.device, p.ip, p.closeCode, p.closeReason);
-        phoneWentAway(p.device);
-        away.left(p.device, p.ip, code: p.closeCode, reason: p.closeReason);
-        if (nowPlaying?['device'] == p.device) nowPlaying = null;
-        if (nowQueue?['device'] == p.device) nowQueue = null;
-        nowCan = const [];
-      };
+    live =
+        LiveLink(
+            onChange: _changed,
+            log: _note,
+            onFrame: _liveFrame,
+            onNet: (_) => meteredChanged(),
+          )
+          ..onUp = ((p, {required bool replaced}) {
+            linkWatch.liveUp(p.device, p.ip, replaced: replaced);
+            phoneReturned(p.device);
+          })
+          ..onDown = (p) {
+            linkWatch.liveDown(p.device, p.ip, p.closeCode, p.closeReason);
+            phoneWentAway(p.device);
+            away.left(p.device, p.ip, code: p.closeCode, reason: p.closeReason);
+            if (nowPlaying?['device'] == p.device) nowPlaying = null;
+            if (nowQueue?['device'] == p.device) nowQueue = null;
+            nowCan = const [];
+          };
   }
 
   /// What the phone is playing (v3), from its last `now` frame: null when
@@ -949,11 +959,14 @@ class CompanionServer {
       (p) => p.ip == 'remote' && p.can.containsKey('file.range'),
     ),
     phoneSleeps: () => live.peers.any((p) => p.sleeps),
-    phoneThin: () =>
-        live.peers.any((p) => p.ip == 'remote') &&
-        p2pRelayed(remote.status()) == true,
+    phoneCap: () {
+      final n = phoneNet;
+      if (!n.relayed) _relaySaid = false;
+      return streamQuality.capFor(relayed: n.relayed, metered: n.metered);
+    },
+    onConverted: sayRelayOnly,
+    phoneConverts: () => live.peers.any((p) => (p.can['file.range'] ?? 0) >= 2),
     prefer: () => streamPreferred,
-    original: () => streamSlow == 'original',
     phoneName: () => _activeDevice(),
     wakePhone: (why) async => await phoneBack(why) != null,
     takeBlob: (h) {
@@ -1123,9 +1136,167 @@ class CompanionServer {
     return v is String && v.isNotEmpty ? v : 'server';
   }
 
-  /// On slow connections (5.3 R10): `small` (default) or `original`.
-  String get streamSlow =>
-      settings.get('stream_slow') == 'original' ? 'original' : 'small';
+  /// Stream quality (5.3): the switch, the dropdown and the player's pick,
+  /// as on the phone. Replaces On slow connections (`stream_slow`).
+  StreamQuality get streamQuality => StreamQuality.read(settings.get);
+
+  /// [streamQuality] for the page: the switch, the dropdown, the tiers.
+  Map<String, Object?> streamQualityJson() {
+    final q = streamQuality;
+    return {
+      'originals_metered': q.originalsMetered,
+      'metered': q.metered.wire,
+      'pick': q.pick?.wire,
+      // The player's label while the pick holds: "AAC 320 · YOUR CHOICE".
+      'pick_label': q.pick == null ? null : StreamQuality.words(q.pick),
+      'tiers': [
+        for (final f in StreamQuality.tiers)
+          {'value': f.wire, 'label': StreamQuality.words(f)},
+      ],
+    };
+  }
+
+  /// The path to the phone now (5.3): relayed when it is away and only
+  /// the relay connects; metered when either end's network is.
+  ({bool relayed, bool metered}) get phoneNet {
+    if (phoneNetForTests case final n?) return n;
+    final away = live.peers.any((p) => p.ip == 'remote');
+    return (
+      relayed: away && p2pRelayed(remote.status()) == true,
+      metered: macMetered || live.peers.any((p) => p.metered),
+    );
+  }
+
+  /// Tests set the path to the phone here.
+  ({bool relayed, bool metered})? phoneNetForTests;
+
+  /// This Mac's own network is metered (a Personal Hotspot, or marked
+  /// expensive or Low Data), by the `MaiAnNet` helper; false without it
+  /// and on Linux.
+  bool macMetered = false;
+
+  /// Metered or not, as it changes; null: the app bundle's `MaiAnNet`
+  /// helper on a Mac (tests pass their own).
+  Stream<bool> Function()? netEvents;
+  NetWatch? _netWatch;
+  StreamSubscription<bool>? _netSub;
+
+  static const _pickMeteredPref = 'stream_quality_override_metered';
+
+  bool _relaySaid = false;
+
+  /// A song from the phone streams at Optimised because only the relay
+  /// reaches it: said once each time the path falls back to the relay
+  /// (5.3, the same as on the phone).
+  void sayRelayOnly(StreamPlan p) {
+    if (_relaySaid || p.copy?.locationKind != 'phone') return;
+    final n = phoneNet;
+    final q = streamQuality;
+    if (!n.relayed || q.pick != null) return;
+    final set = q.setting(metered: n.metered);
+    if (set != null && formatTier(set) <= formatTier(StreamQuality.optimised)) {
+      return;
+    }
+    _relaySaid = true;
+    post(
+      Notice(
+        'Streaming',
+        'Only the relay reaches the phone now, so its songs stream at '
+            'Optimised (${StreamQuality.words(StreamQuality.optimised)}). '
+            'They go back to your setting once a direct connection forms.',
+        kind: NoticeKind.done,
+        key: 'streaming:relay',
+      ),
+    );
+  }
+
+  void _watchNet() {
+    if (_netSub != null) return;
+    Stream<bool>? events = netEvents?.call();
+    if (events == null && Platform.isMacOS) {
+      final w = _netWatch = NetWatch.find();
+      if (w != null) {
+        unawaited(w.start());
+        events = w.metered;
+      }
+    }
+    _netSub = events?.listen((m) {
+      macMetered = m;
+      meteredChanged();
+    });
+  }
+
+  /// Either end's network turned metered or unmetered: the player's pick
+  /// ends when that differs from when it was made, with a notification
+  /// (5.3, the same as on the phone).
+  void meteredChanged() {
+    final pick = '${settings.get(StreamQuality.pickPref) ?? ''}';
+    if (pick.isEmpty) return;
+    final metered = phoneNet.metered;
+    final was = '${settings.get(_pickMeteredPref) ?? ''}';
+    if (was.isEmpty || was == '$metered') return;
+    settings.set(StreamQuality.pickPref, '');
+    settings.set(_pickMeteredPref, '');
+    final set = StreamQuality.read(settings.get).setting(metered: metered);
+    _notify(
+      'Streaming',
+      metered
+          ? 'Back to your streaming setting: a metered network is in the way '
+                'now, songs from the phone stream as '
+                '${StreamQuality.words(set)}.'
+          : 'Back to your streaming setting: no metered network in the way '
+                'now, songs from the phone stream as '
+                '${set == null ? 'originals' : StreamQuality.words(set)}.',
+    );
+    _changed();
+  }
+
+  /// The page player's streaming quality list (5.3) for songs streamed
+  /// from the phone; [pinned] while a copy is chosen for this play.
+  Map<String, Object?> streamQualityMenu({bool pinned = false}) {
+    final n = phoneNet;
+    final q = streamQuality.menu(
+      relayed: n.relayed,
+      metered: n.metered,
+      pinned: pinned,
+    );
+    return {
+      'yours': q.yours,
+      'setting': q.setting,
+      'picks': [
+        for (final e in q.picks)
+          {
+            'value': e.quality.wire,
+            'title': e.title,
+            'detail': e.detail,
+            'chosen': e.chosen,
+          },
+      ],
+    };
+  }
+
+  /// The page player's pick (5.3), kept for the songs that follow; null,
+  /// or what the setting gives, goes back to the setting.
+  void setStreamPick(FormatProfile? f) {
+    final n = phoneNet;
+    final set =
+        StreamQuality.read(
+          (k) => k == StreamQuality.pickPref ? null : settings.get(k),
+        ).capFor(relayed: n.relayed, metered: n.metered) ??
+        FormatProfile.original;
+    final keep = f != null && f != set;
+    settings.set(StreamQuality.pickPref, keep ? f.wire : '');
+    settings.set(_pickMeteredPref, keep ? '${n.metered}' : '');
+  }
+
+  /// Sets the switch and/or the dropdown; either clears the player's pick.
+  void setStreamQuality({bool? originalsMetered, FormatProfile? metered}) {
+    if (originalsMetered != null) {
+      settings.set(StreamQuality.originalsPref, originalsMetered);
+    }
+    if (metered != null) settings.set(StreamQuality.meteredPref, metered.wire);
+    settings.set(StreamQuality.pickPref, '');
+  }
 
   /// The device [streamFirst] names; for `server`, the household's server
   /// (not this computer); null for the best copy.
@@ -2176,6 +2347,7 @@ class CompanionServer {
       }
       _pokeOwnChanges();
       _peersWatch();
+      _sayReach();
       _tickDownloads();
       final ended = health.tick();
       if (ended || changes.hasListener) _changed();
@@ -2192,10 +2364,27 @@ class CompanionServer {
     downloadCredentials.onReseal = (from, to) =>
         unawaited(friends.reseal(from, to));
     unawaited(friends.tick());
-    remote.onEvent = linkWatch.tunnelEvent;
+    remote.onEvent = (e) {
+      linkWatch.tunnelEvent(e);
+      // 5.3 direct first: this computer's addresses changed (new public
+      // address, other network): tell connected phones now, so a dial
+      // after a drop goes straight to the new one. A type of its own, so
+      // an older phone ignores it.
+      if (e['kind'] == 'own.addrs') {
+        for (final p in live.peers) {
+          p.send({
+            't': 'p2p.addrs',
+            'id': remote.id,
+            'addrs': e['addrs'],
+            'reach': ?p2pReach(remote.status()),
+          });
+        }
+      }
+    };
     linkWatch.onNetwork = ({required online}) =>
         unawaited(friends.networkChanged(online: online));
     linkWatch.start();
+    _watchNet();
     return port;
   }
 
@@ -2284,6 +2473,8 @@ class CompanionServer {
     _windowGone?.cancel();
     await _powerSub?.cancel();
     await _power?.close();
+    await _netSub?.cancel();
+    await _netWatch?.close();
     if (_soulseekMade) await _soulseek.close();
     linkWatch.stop();
     _unwatch?.cancel();
@@ -2491,6 +2682,14 @@ class CompanionServer {
   Future<void> _fileRange(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
     final q = req.uri.queryParameters;
+    // A quality this computer doesn't know is refused, not answered with
+    // the original: the asker would take it for what it asked (5.3 Q2.1).
+    final asked = q['as'];
+    if (asked != null && asked.isNotEmpty && variantFormat(asked) == null) {
+      return _json(req, {
+        'error': "This computer doesn't know the quality \"$asked\"",
+      }, 400);
+    }
     final c = home.catalogueOpen
         ? ownFile(
             home.catalogue,
@@ -2940,6 +3139,7 @@ class CompanionServer {
                       : tunnel['home_relay'] as String?,
                 )
               : null,
+          how: ip == 'remote' ? remoteDialLine : null,
           seen: c.lastSeen,
         ),
       );
@@ -3581,6 +3781,12 @@ class CompanionServer {
           'id': remote.id,
           'phone': remote.phone,
           'relay': remote.relay,
+          // 5.3 direct first: where to dial this computer straight away.
+          // Only ever answered to an authorised phone (see `ok`).
+          'addrs': remote.shareAddrs,
+          // What its network lets through, for the phone's status line:
+          // facts, no address.
+          'reach': ?p2pReach(remote.status()),
         },
     });
   }
@@ -4859,6 +5065,48 @@ class CompanionServer {
   /// Any change in the catalogue (this computer's own, or a phone's that
   /// arrived) goes on to the other computers; and a round every few
   /// minutes regardless.
+  /// What this computer's network lets through changed (the router
+  /// opened the port, a new network check), or a phone came that hasn't
+  /// heard it: told over the live link, for the phone's status line (5.3
+  /// direct first). Facts only, no address.
+  void _sayReach() {
+    final r = p2pReach(remote.status());
+    if (r == null) return;
+    final k = jsonEncode(r);
+    if (k != _reachSaid) {
+      _reachSaid = k;
+      _reachTold = Expando();
+    }
+    for (final p in live.peers) {
+      if (_reachTold[p] == true) continue;
+      _reachTold[p] = true;
+      p.send({
+        't': 'p2p.addrs',
+        'id': remote.id,
+        'addrs': remote.shareAddrs,
+        'reach': r,
+      });
+    }
+  }
+
+  /// How the link reached the phone, in one plain line (5.3 direct
+  /// first): direct or through the relay, and why, with both ends'
+  /// network facts. Null while no phone is on the tunnel.
+  String? get remoteDialLine {
+    final phone = live.peers.where((p) => p.ip == 'remote').firstOrNull;
+    if (phone == null) return null;
+    return p2pDialLine(
+      remote.status(),
+      name: phone.device,
+      peer: phone.reach,
+      here: 'this computer',
+      far: 'across the internet',
+    );
+  }
+
+  String? _reachSaid;
+  Expando<bool> _reachTold = Expando();
+
   void _peersWatch() {
     if (peers.all.isEmpty) return;
     peers.tick();
@@ -5259,7 +5507,7 @@ class CompanionServer {
       ],
       'port': port,
       'pin': pin,
-      'remote': remote.toJson(),
+      'remote': {...remote.toJson(), 'dial': ?remoteDialLine},
       'ffmpeg': ffmpeg?.path,
       'cached_tracks': cache.length,
       'receive_dir': receiveDir,
@@ -5433,7 +5681,7 @@ class CompanionServer {
       // 5.3 R10: Stream from first and On slow connections.
       'stream_prefs': {
         'first': streamFirst,
-        'slow': streamSlow,
+        ...streamQualityJson(),
         'devices': [
           for (final p in peers.all)
             if (deviceRecord(home.catalogue, p.uid)?.role != DeviceRole.server)

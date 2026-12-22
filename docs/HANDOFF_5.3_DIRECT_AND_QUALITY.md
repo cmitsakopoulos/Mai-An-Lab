@@ -1,7 +1,13 @@
 # Handoff: direct connections first, and stream quality you choose (5.3)
 
 Written 2026-12-22 for an agent starting with no context. Branch
-`ios/5.3`, last commit `b2ab23f`. Nothing in this handoff is built yet.
+`ios/5.3`, last commit `b2ab23f`.
+
+**Status (2026-12-22, later):** features 1 and 2 are built and committed,
+but **untested on devices**. They wait for the user's device test. What landed, row by row, is in
+`docs/LOG_5.3_FIXES.md` (D1.1–D1.4, Q2.1–Q2.9). One gap remains: the
+phone converts for the Mac on Android only. iOS needs a Swift `toAac`
+bridge.
 
 **This is the only active plan.** Every earlier plan and handoff is in
 `docs/archive/`, kept as history. Read them for background only. Where
@@ -225,10 +231,10 @@ plainly in the status.
    - If a session stays relayed, keep retrying direct in the background:
      check iroh's hole-punch retry interval and shorten it if needed.
      Don't wait for the next reconnect.
-5. **Streaming when only the relay is left.** Proposed, to confirm with
-   the user: songs still play, rather than failing. They play at the
-   metered quality (feature 2), whatever the network, because the relay
-   carries ~1 Mbit/s. The status says "Through the relay: no direct path
+5. **Streaming when only the relay is left.** Confirmed: songs still
+   play, at the fixed **Optimised** quality (AAC 256), whatever the
+   network or the dropdown, because the relay carries ~1 Mbit/s. An OS
+   notification says so. The status says "Through the relay: no direct path
    (reason)". When direct forms, the next song goes back to the normal
    quality. Background copies never use the relay.
 6. **Say it plainly.** The phone's Sync status and the Network graph
@@ -308,7 +314,7 @@ Keep it simple. One switch, one dropdown, and the player's choice
 | Control | What it does | Default |
 |---|---|---|
 | Switch: **Stream originals on metered networks** | On: metered networks get originals too. Off: they get the quality below. | Off |
-| Dropdown: **Quality on metered networks** (shown while the switch is off) | The highest encoding streamed on a metered network: CD (FLAC 16/44.1) · AAC 320 · AAC 256 · AAC 192 | AAC 256 (proposed; confirm) |
+| Dropdown: **Quality on metered networks** (shown while the switch is off) | The highest encoding streamed on a metered network: CD (FLAC 16/44.1) · AAC 320 · AAC 256 · AAC 192 | AAC 320 |
 
 - **Metered** means mobile data **or** a Wi-Fi the system marks as metered
   or limited (a hotspot, a capped plan).
@@ -324,12 +330,13 @@ Keep it simple. One switch, one dropdown, and the player's choice
 - **Unmetered networks always stream the original.** No setting for that.
 - **Never upscale:** a copy already at or below the chosen quality streams
   as it is.
-- **Relay only** (no direct path): use the dropdown quality even on an
-  unmetered network (see feature 1, point 5).
+- **Relay only** (no direct path): play at **Optimised** (AAC 256, fixed),
+  even on an unmetered network, with an OS notification (see feature 1,
+  point 5).
 - This **replaces** *On slow connections* (`StreamSlow`, `stream_slow`)
   and the "slow" notion in `planStream`. **No Automatic tier, no
   measured-rate picking.** Migration: `stream_slow=original` → switch on;
-  `small` → switch off, AAC 256.
+  `small` → switch off, AAC 320.
 
 **Sticky choice from the player:**
 
@@ -338,9 +345,8 @@ Keep it simple. One switch, one dropdown, and the player's choice
   quality for the songs that follow** (the rest of the queue, skips, the
   next album), not just this song.
 - It lasts until the user picks again in the player or changes the
-  setting. Proposed (confirm): also clear it when the network switches
-  between metered and unmetered, because the switch's question then has a
-  different answer.
+  setting, and it clears when the network switches between metered and
+  unmetered, with an OS notification (confirmed).
 - Show it plainly: the player's quality chip reads "AAC 320 · your
   choice", with a one-tap "Back to the setting".
 - Store it as a pref (e.g. `stream_quality_override`) so it survives the
@@ -389,20 +395,20 @@ Keep it simple. One switch, one dropdown, and the player's choice
   - metered + switch off → the dropdown tier;
   - never upscales;
   - an existing smaller copy is preferred over converting;
-  - relay-only → the dropdown tier;
+  - relay-only → Optimised (AAC 256), whatever the dropdown;
   - the sticky override wins over the setting.
 - Mac `lite_copies_test` and `server_test`: `as=aac320` / `aac192` / `cd`
   convert and cache per variant; an unknown `as` answers 400.
 - Phone `streaming_test`:
   - the setting reaches `fileRange(as:)`;
   - a player pick carries over to the next song;
-  - a metered ↔ unmetered change clears it (if confirmed);
+  - a metered ↔ unmetered change clears it and notifies;
   - a 409 falls back correctly.
 - Phone `file_range_test`: `as` converts once, serves ranges, and refuses
   on low battery.
 - Migration test from `stream_slow`.
 - Device tests with the user:
-  - mobile data → AAC 256 by default;
+  - mobile data → AAC 320 by default;
   - pick AAC 320 in the player → the next three songs stay AAC 320;
   - home Wi-Fi → original;
   - metered hotspot Wi-Fi → treated as metered;
@@ -460,9 +466,15 @@ From `docs/archive/PLAN_5.3_REMOTE.md` (read it for detail):
    Device-test with the user using the matrix in
    `docs/archive/PLAN_5.3_REMOTE.md`, plus the network cases in section 3.
 
-Still to confirm with the user, the small ones:
+Confirmed by the user (2026-12-22, second round):
 
-- the dropdown's default (AAC 256 proposed);
-- whether the sticky choice clears on a metered ↔ unmetered change;
-- whether relay-only streaming plays at the metered quality, or not at
-  all.
+- **Dropdown default: AAC 320.** Migration `stream_slow=small` → switch
+  off, AAC 320.
+- **The sticky choice clears on a metered ↔ unmetered change**, and an OS
+  notification says so ("Back to your streaming setting: you're on Wi-Fi
+  now, songs stream as originals").
+- **Relay only:** songs play at a fixed **Optimised** quality (AAC 256),
+  whatever the dropdown or the switch says, and an OS notification says
+  why ("Through the relay: playing Optimised (AAC 256) until a direct path
+  forms"). The user's words: "let's ensure that doesn't happen", so
+  feature 1 is what keeps this rare.

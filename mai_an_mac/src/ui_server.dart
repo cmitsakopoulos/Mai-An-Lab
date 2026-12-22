@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
+        StreamQuality,
         FormatProfile,
         KeepMode,
         LyricsLookupError,
@@ -510,23 +511,27 @@ class UiServer {
           case '/api/play/copies':
             // The quality button on the page's player (5.0 D2.7).
             final q = req.uri.queryParameters;
+            final copies = server.playback.choices(
+              q['ref'] ?? '',
+              {
+                for (final f in (q['can'] ?? '').split(','))
+                  if (f.isNotEmpty) f,
+              },
+              loc: q['loc'],
+              path: q['path'],
+            );
+            // A song streamed from the phone: the streaming quality too
+            // (5.3); a copy chosen for this play ticks none.
+            final phone = q['from'] == 'phone';
             return await _send(
               req,
               200,
               'application/json',
               jsonEncode({
-                'copies': [
-                  for (final c in server.playback.choices(
-                    q['ref'] ?? '',
-                    {
-                      for (final f in (q['can'] ?? '').split(','))
-                        if (f.isNotEmpty) f,
-                    },
-                    loc: q['loc'],
-                    path: q['path'],
-                  ))
-                    c.toJson(),
-                ],
+                'copies': [for (final c in copies) c.toJson()],
+                'quality': phone
+                    ? server.streamQualityMenu(pinned: q['chosen'] == '1')
+                    : null,
               }),
             );
           case '/api/play/cached':
@@ -1282,8 +1287,9 @@ class UiServer {
       case '/api/stream-prefs':
         final b = await _body(req);
         final first = b['first'];
-        final slow = b['slow'];
-        if (first == null && slow == null) {
+        final orig = b['originals_metered'];
+        final metered = b['metered'];
+        if (first == null && orig == null && metered == null) {
           return _bad(req, 'Pick how songs stream here');
         }
         if (first != null) {
@@ -1292,16 +1298,35 @@ class UiServer {
           }
           server.settings.set('stream_first', first);
         }
-        if (slow != null) {
-          if (slow != 'small' && slow != 'original') {
-            return _bad(req, 'Pick Smaller copies or Original quality');
-          }
-          server.settings.set('stream_slow', slow);
+        if (orig != null && orig is! bool) {
+          return _bad(
+            req,
+            'Turn Stream originals on metered networks on or off',
+          );
+        }
+        final tier = metered == null ? null : StreamQuality.tier(metered);
+        if (metered != null && tier == null) {
+          return _bad(req, 'Pick CD, AAC 320, AAC 256 or AAC 192');
+        }
+        if (orig != null || tier != null) {
+          server.setStreamQuality(
+            originalsMetered: orig as bool?,
+            metered: tier,
+          );
         }
         return _ok(req, {
           'first': server.streamFirst,
-          'slow': server.streamSlow,
+          ...server.streamQualityJson(),
         });
+      case '/api/play/quality':
+        // The page player's streaming quality pick (5.3).
+        final v = (await _body(req))['quality'];
+        final f = v == null ? null : StreamQuality.pickOf(v);
+        if (v != null && f == null) {
+          return _bad(req, 'Pick Original, CD, AAC 320, AAC 256 or AAC 192');
+        }
+        server.setStreamPick(f);
+        return _ok(req, server.streamQualityMenu());
       case '/api/stream-cache/clear':
         final freed = await server.clearStreamCache();
         return _ok(req, {

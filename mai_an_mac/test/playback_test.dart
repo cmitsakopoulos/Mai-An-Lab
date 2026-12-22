@@ -5,7 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart'
-    show StreamDevice, StreamNotNow, StreamRefused;
+    show StreamDevice, StreamNotNow, StreamPlan, StreamRefused;
 import 'package:mai_an_core/metadata_objects.dart';
 import 'package:mai_an_core/tagger.dart';
 import 'package:test/test.dart';
@@ -45,6 +45,7 @@ void main() {
           'p': '/sdcard/Isobel.m4a',
           't': 'Isobel',
           'f': 'aac',
+          'br': 320,
           'a': 'Björk',
           'd': 0,
           'u': 's2',
@@ -194,10 +195,17 @@ void main() {
     bool? sleeps,
     Duration delay = Duration.zero,
     List<StreamDevice> Function()? computers,
+    FormatProfile? cap,
+    bool converts = false,
+    bool convertFails = false,
+    void Function(StreamPlan)? onConverted,
   }) {
     final blobs = RpcBlobStore();
     return MacPlayback(
       home,
+      phoneCap: () => cap,
+      phoneConverts: () => converts,
+      onConverted: onConverted,
       phoneName: () => 'Pixel',
       phoneLive: live ?? () => true,
       phoneRemote: () => remote,
@@ -207,6 +215,9 @@ void main() {
         expect(m, 'file.range');
         asked.add(p);
         if (delay > Duration.zero) await Future<void>.delayed(delay);
+        if (convertFails && p['as'] != null) {
+          return const RpcResult.err('unavailable', 'The battery is low');
+        }
         final start = p['start']! as int, length = p['length']! as int;
         if (start == 0 && refuse != null) {
           return RpcResult.ok({'refused': true, 'message': refuse});
@@ -301,6 +312,51 @@ void main() {
     expect(asked, hasLength(1), reason: 'final: not tried again');
     expect(sw.elapsed, lessThan(const Duration(seconds: 1)));
   });
+
+  test('on a metered or relayed path the phone sends its AAC copy, when '
+      'it can make one (5.3 stream quality)', () async {
+    final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
+    final asked = <Map<String, Object?>>[];
+    final pb = phoneWith(
+      data,
+      asked: asked,
+      cap: FormatProfile.aac192,
+      converts: true,
+    );
+    final y = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'});
+    expect(y['url'], startsWith('/api/play/stream?k='));
+    expect(asked.last['as'], 'aac_192k');
+    // The player names what crosses, not the file.
+    expect(y['label'], 'AAC 192');
+    expect(y['lossless'], isFalse);
+    // A phone that can't convert: the file as it is.
+    final older = <Map<String, Object?>>[];
+    final pb2 = phoneWith(data, asked: older, cap: FormatProfile.aac192);
+    await pb2.prepare('/sdcard/Isobel.m4a', can: {'aac'});
+    expect(older.last.containsKey('as'), isFalse);
+  });
+
+  test(
+    'a phone that says no to converting (its battery is low): the file as it is (5.3 stream quality)',
+    () async {
+      final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
+      final low = <Map<String, Object?>>[];
+      final told = <StreamPlan>[];
+      final pb3 = phoneWith(
+        data,
+        asked: low,
+        cap: FormatProfile.aac192,
+        converts: true,
+        convertFails: true,
+        onConverted: told.add,
+      );
+      final y3 = await pb3.prepare('/sdcard/Isobel.m4a', can: {'aac'});
+      expect(y3['url'], startsWith('/api/play/stream?k='));
+      expect(low.first['as'], 'aac_192k');
+      expect(low.last.containsKey('as'), isFalse);
+      expect(told, isEmpty, reason: 'nothing converted to tell of');
+    },
+  );
 
   test('a song only the phone holds streams through here (5.0 D2.6)', () async {
     final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
@@ -886,11 +942,7 @@ void main() {
     final r = await pb.phoneRange(sha: 'ab', start: 5, length: 3);
     expect(r.bytes, [1, 2, 3]);
     expect((r.total, r.sha), (40, 'ab'));
-    expect(asked.single, {
-      'sha': 'ab',
-      'start': 5,
-      'length': 3,
-    });
+    expect(asked.single, {'sha': 'ab', 'start': 5, 'length': 3});
     expect(blobs.count, 0, reason: 'taken, not kept');
     fail = true;
     await expectLater(

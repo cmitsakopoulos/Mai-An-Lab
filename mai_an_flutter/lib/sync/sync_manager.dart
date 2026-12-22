@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -13,6 +14,7 @@ import 'package:mai_an_core/catalogue.dart'
         SongCopy,
         StreamDevice,
         StreamNotNow,
+        StreamQuality,
         parseDeviceKeepFormat;
 
 import '../data/library_repository.dart' show LibraryRepository;
@@ -33,7 +35,8 @@ import 'library_sync.dart';
 import 'problem_reports.dart';
 import 'discovery.dart';
 import 'link_cost.dart';
-import 'p2p_link.dart' show P2pError, P2pPairCode, p2pRelayed;
+import 'p2p_link.dart'
+    show P2pError, P2pPairCode, p2pDialLine, p2pReach, p2pRelayed;
 import 'reachability.dart';
 import 'remote_link.dart';
 import 'dsp_offload.dart';
@@ -1153,8 +1156,14 @@ class CompanionSyncManager extends ChangeNotifier {
         rethrow;
       }
     };
+    // The highest quality streamed (5.3 stream quality): originals on the
+    // home network and on an unmetered direct path; the chosen tier on a
+    // metered one; Optimised at most when only the relay is left.
     final cost = linkCost;
-    final thin = cost != null && cost.costly;
+    final quality = streamer?.quality ?? const StreamQuality();
+    final cap = cost == null
+        ? quality.capFor(relayed: false, metered: false)
+        : quality.capFor(relayed: cost.relayed, metered: cost.metered);
     final out = <StreamDevice>[];
 
     if (c != null && isConnected && curUid.isNotEmpty) {
@@ -1164,7 +1173,7 @@ class CompanionSyncManager extends ChangeNotifier {
           name: cur?.name ?? 'The computer',
           connected: true,
           fetch: via(live),
-          slow: thin,
+          cap: cap,
           fetchConverted: _noConvert.contains(curUid)
               ? null
               : converted(live, curUid),
@@ -1172,8 +1181,7 @@ class CompanionSyncManager extends ChangeNotifier {
       );
     }
     // Away from home only the linked computer answers: it fetches the
-    // other computers' songs for the phone (5.3 R6). Two hops, so slow:
-    // the linked computer's own copy comes first.
+    // other computers' songs for the phone (5.3 R6), at the same cap.
     if (c != null && isConnected && curUid.isNotEmpty && viaRemote()) {
       for (final k in known.all) {
         if (k.uid.isEmpty || k.uid == curUid) continue;
@@ -1182,7 +1190,7 @@ class CompanionSyncManager extends ChangeNotifier {
             uid: k.uid,
             name: '${k.name} via ${cur?.name ?? 'the computer'}',
             connected: true,
-            slow: true,
+            cap: cap,
             fetch: via(live, holder: k.uid),
             fetchConverted: _noConvert.contains(k.uid)
                 ? null
@@ -1236,21 +1244,32 @@ class CompanionSyncManager extends ChangeNotifier {
     ].join(', ');
   }
 
-  /// Why the remote link is relayed (5.3 R2): this network's own reason,
-  /// else mobile data's usual one. Null when direct or not remote.
-  String? get whyRelayed {
+  /// How the tunnel reached the computer, in one plain line (5.3 direct
+  /// first): "Reached Studio Mac directly at its home address", or
+  /// "Through the relay: …" with why and both ends' network facts, then
+  /// what the path history says (5.3 R2). Null when not on the tunnel or
+  /// not connected yet.
+  String? get dialLine {
     final r = remote;
     if (r == null || !viaRemote()) return null;
-    final history = r.historyLine;
-    String? why = r.whyRelayed;
+    final name = '${discoveredServer?['name'] ?? 'the computer'}';
+    var line = p2pDialLine(r.status(), name: name, peer: r.macReach);
+    if (line == null) return null;
+    // An older computer says nothing of its network: mobile data's usual
+    // reason, as before.
     final cost = linkCost;
-    if (why == null && cost != null && cost.relayed && cost.metered) {
-      why =
-          'mobile data networks usually keep devices from reaching each '
-          'other directly';
+    if (r.macReach == null &&
+        line.startsWith('Through the relay: no direct path yet') &&
+        cost != null &&
+        cost.metered) {
+      line = line.replaceFirst(
+        'no direct path yet',
+        'mobile data networks usually keep devices from reaching each '
+            'other directly',
+      );
     }
-    if (why == null) return history;
-    return history == null ? why : '$why; $history';
+    final history = r.historyLine;
+    return history == null ? line : '$line; $history';
   }
 
   /// Computers that said they can't convert songs (no ffmpeg), this run.
@@ -1268,11 +1287,12 @@ class CompanionSyncManager extends ChangeNotifier {
   /// phone's network (metered or not).
   Future<LinkCost?> refreshLinkCost() async {
     LinkCost? now;
+    var metered = phoneMetered;
+    try {
+      metered = await meteredProbe?.call() ?? false;
+    } catch (_) {}
+    meteredNow(metered);
     if (viaRemote()) {
-      var metered = false;
-      try {
-        metered = await meteredProbe?.call() ?? false;
-      } catch (_) {}
       // A path not settled yet counts as relayed: iroh starts there.
       final relayed = p2pRelayed(remote?.status() ?? const {}) ?? true;
       now = LinkCost(relayed: relayed, metered: metered);
@@ -1281,7 +1301,27 @@ class CompanionSyncManager extends ChangeNotifier {
       _cost = now;
       notifyListeners();
     }
+    streamer?.relayIs(now?.relayed ?? false);
     return now;
+  }
+
+  /// This phone's network is metered (the last probe or network callback),
+  /// whatever path the computer is on.
+  bool phoneMetered = false;
+
+  /// The network facts last told to the computer ([p2pReach], as JSON).
+  String? _reachSaid;
+
+  /// The phone's network is metered or not now (a probe, or Android's
+  /// network callback): the computer hears of a change, and the player's
+  /// quality pick ends between metered and unmetered (5.3).
+  void meteredNow(bool metered) {
+    final reach = jsonEncode(p2pReach(remote?.status() ?? const {}));
+    final changed = metered != phoneMetered || reach != _reachSaid;
+    phoneMetered = metered;
+    _reachSaid = reach;
+    if (changed) _live?.sendNet(metered: metered);
+    unawaited(streamer?.networkIs(metered: metered));
   }
 
   /// What a heavy job should do on the path in use now ([heavyVerdict]).
@@ -1776,6 +1816,8 @@ class CompanionSyncManager extends ChangeNotifier {
       // Over the tunnel, a tunnel that works is kept; elsewhere it's
       // restarted on the relay the Mac names.
       final carried = viaRemote(c);
+      // 5.3 direct first: where this computer says it is, for the next dial.
+      unawaited(r.addrsFromPing(info));
       unawaited(
         r
             .relayFromPing(info, restart: !carried)
@@ -2630,6 +2672,8 @@ class CompanionSyncManager extends ChangeNotifier {
       device: c.deviceName,
       capabilities: () => rpc.can,
       sleeps: Platform.isIOS,
+      metered: () => phoneMetered,
+      reach: () => p2pReach(remote?.status() ?? const {}),
       onFrame: (f) => _onLiveFrame(f, link),
       onState: (up, {required reconnected}) =>
           _onLinkState(link, up, reconnected: reconnected),
@@ -2738,6 +2782,11 @@ class CompanionSyncManager extends ChangeNotifier {
             }),
           );
         }
+      // 5.3 direct first: the computer's addresses changed (a new public
+      // address): the next dial goes straight there.
+      case 'p2p.addrs':
+        remote?.useReach(f['reach']);
+        unawaited(remote?.useAddrs(f['id'], f['addrs']));
       case 'cmd' when QueueShare.ops.contains(f['op']):
         touch();
         final q = _queueShare;

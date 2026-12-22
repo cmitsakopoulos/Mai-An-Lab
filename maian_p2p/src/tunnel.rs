@@ -20,7 +20,7 @@
 
 use std::{
     collections::HashSet,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -38,6 +38,7 @@ use crate::paths::{self, Log};
 use tokio::{
     io::AsyncWriteExt,
     net::{TcpListener, TcpStream},
+    sync::Notify,
     task::JoinHandle,
 };
 
@@ -51,6 +52,13 @@ pub const ALPN: &[u8] = b"maian/tunnel/1";
 const KIND_TCP: u8 = 1;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long after a connect or a network change a direct path is waited
+/// for before the wait is logged as "still relayed".
+const DIRECT_WAIT: Duration = Duration::from_secs(60);
+
+/// The most known addresses a dial carries (5.3 direct first).
+pub const MAX_KNOWN: usize = 16;
 
 /// How long a key that isn't paired may stay connected for pairing.
 const PAIRING_WINDOW: Duration = Duration::from_secs(120);
@@ -105,6 +113,21 @@ struct Shared {
     /// our public address but the path stays relayed, the network keeps
     /// devices apart (client isolation).
     peer_addrs: Mutex<Vec<String>>,
+    /// Dial side (5.3 direct first): the peer's addresses as the app last
+    /// heard them from the peer itself, over the encrypted link. Every dial
+    /// carries them, so the first packet can go straight to the peer and the
+    /// relay is only the fallback. Never published anywhere.
+    known: Mutex<Vec<SocketAddr>>,
+    /// Wakes the dial loop at once (network change): no backoff wait.
+    kick: Notify,
+    /// When the OS last said the network changed.
+    changed_at: Mutex<Option<Instant>>,
+    /// The last time-to-direct measurement: `{after_ms, from, addr}` or
+    /// `{relayed: true, from, waited_ms}`.
+    direct: Mutex<Option<Value>>,
+    /// Bumped on every connect and network change: a measurement only
+    /// reports for the round it started in.
+    round: AtomicU64,
     /// Path events (plan 5.1 N1), read through `maian_p2p_events`.
     log: Arc<Log>,
 }
@@ -125,6 +148,9 @@ pub struct Tunnel {
     pub port_error: Option<String>,
     shared: Arc<Shared>,
     tasks: Vec<JoinHandle<()>>,
+    /// Serve side on a desktop: the router port mapping ([crate::portmap]).
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    portmap: Option<crate::portmap::Portmap>,
 }
 
 impl Tunnel {
@@ -137,11 +163,16 @@ impl Tunnel {
     /// `port`: a fixed UDP port for the endpoint (5.3 R3), so a router can
     /// forward it; None or 0 lets the system choose. When it is taken the
     /// endpoint starts on a free one and [Tunnel::port_error] says why.
+    ///
+    /// `known`: dial side, the peer's addresses the app already knows (its
+    /// LAN and public ones, as the peer itself reported them). Each dial
+    /// carries them next to the key, so the connection can start direct.
     pub async fn start(
         secret: SecretKey,
         role: Role,
         relay: Option<RelayUrl>,
         port: Option<u16>,
+        known: Vec<SocketAddr>,
     ) -> Result<Tunnel, String> {
         let builder = || {
             let mut b = match &relay {
@@ -152,6 +183,12 @@ impl Tunnel {
             .secret_key(secret.clone());
             if matches!(role, Role::Serve { .. }) {
                 b = b.alpns(vec![ALPN.to_vec()]);
+                // Our own mapper runs instead, so the status can say
+                // whether the router opened a port ([crate::portmap]).
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                {
+                    b = b.portmapper_config(iroh::endpoint::PortmapperConfig::Disabled);
+                }
             }
             b
         };
@@ -176,27 +213,43 @@ impl Tunnel {
             }
         };
         let shared = Arc::new(Shared::default());
-        let mut tasks = Vec::new();
+        *shared.known.lock().unwrap() = clean_known(known);
+        let mut tasks = vec![tokio::spawn(watch_own_addrs(endpoint.clone(), shared.log.clone()))];
         let mut local = None;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let mut portmap = None;
         match &role {
             Role::Dial { peer, listen } => {
                 let l = TcpListener::bind(listen)
                     .await
                     .map_err(|e| format!("listen on {listen}: {e}"))?;
                 local = l.local_addr().ok();
-                let mut to = EndpointAddr::new(*peer);
-                if let Some(u) = &relay {
-                    to = to.with_relay_url(u.clone());
-                }
-                tasks.push(tokio::spawn(hold(endpoint.clone(), to, shared.clone())));
+                let peer = Peer { id: *peer, relay: relay.clone() };
+                tasks.push(tokio::spawn(hold(endpoint.clone(), peer, shared.clone())));
                 tasks.push(tokio::spawn(dial_accept(l, shared.clone())));
             }
             Role::Serve { gate, target } => {
                 *shared.gate.lock().unwrap() = gate.clone();
                 tasks.push(tokio::spawn(serve(endpoint.clone(), *target, shared.clone())));
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                {
+                    let (pm, task) = crate::portmap::Portmap::start(endpoint.clone(), shared.log.clone());
+                    portmap = Some(pm);
+                    tasks.push(task);
+                }
             }
         }
-        Ok(Tunnel { endpoint, role, relay, local, port_error, shared, tasks })
+        Ok(Tunnel {
+            endpoint,
+            role,
+            relay,
+            local,
+            port_error,
+            shared,
+            tasks,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            portmap,
+        })
     }
 
     pub fn id(&self) -> EndpointId {
@@ -210,9 +263,41 @@ impl Tunnel {
 
     /// The OS says the network changed (Wi-Fi joined or lost, mobile data):
     /// iroh re-checks its addresses and paths now rather than on its timer.
+    ///
+    /// The dial side also stops any backoff wait and dials again with the
+    /// known addresses, and the time to a direct path is measured from now.
     pub async fn network_change(&self) {
-        self.shared.log.push("net.change", json!({}));
+        let s = &self.shared;
+        s.log.push("net.change", json!({}));
+        *s.changed_at.lock().unwrap() = Some(Instant::now());
         self.endpoint.network_change().await;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(pm) = &self.portmap {
+            pm.network_change();
+        }
+        let conn = s.conn.lock().unwrap().clone();
+        match conn {
+            Some(c) => {
+                tokio::spawn(measure_direct(c, Instant::now(), "net.change", s.clone()));
+            }
+            None => s.kick.notify_one(),
+        }
+    }
+
+    /// Dial side: the peer's addresses changed (it told us over the link).
+    /// The next dial carries them; a working connection is left alone, since
+    /// iroh swaps candidates inside it by itself.
+    pub fn set_known(&self, addrs: Vec<SocketAddr>) -> Result<(), String> {
+        if !matches!(self.role, Role::Dial { .. }) {
+            return Err("only a dialling tunnel knows its peer's addresses".into());
+        }
+        let next = clean_known(addrs);
+        let mut cur = self.shared.known.lock().unwrap();
+        if *cur != next {
+            self.shared.log.push("known.addrs", json!({ "addrs": next.iter().map(|a| a.to_string()).collect::<Vec<_>>() }));
+            *cur = next;
+        }
+        Ok(())
     }
 
     /// Serve side: change who is let in. The connection of a key no longer
@@ -252,6 +337,9 @@ impl Tunnel {
             "relay": self.relay.as_ref().map(|u| u.to_string()),
             "home_relay": addr.relay_urls().next().map(|u| u.to_string()),
             "my_addrs": addr.ip_addrs().map(|a| a.to_string()).collect::<Vec<_>>(),
+            "share_addrs": shareable(addr.ip_addrs().copied()).iter().map(|a| a.to_string()).collect::<Vec<_>>(),
+            "known_addrs": s.known.lock().unwrap().iter().map(|a| a.to_string()).collect::<Vec<_>>(),
+            "direct": s.direct.lock().unwrap().clone(),
             "connected": conn.is_some(),
             "peer": conn.as_ref().map(|c| c.remote_id().to_string()),
             "connected_secs": s.connected_since.lock().unwrap().map(|t| t.elapsed().as_secs()),
@@ -266,7 +354,17 @@ impl Tunnel {
             "udp_ports": self.endpoint.bound_sockets().iter().map(|a| a.port()).collect::<Vec<_>>(),
             "port_error": self.port_error,
             "net": net_summary(&self.endpoint),
+            "portmap": self.portmap_status(),
         })
+    }
+
+    /// Null where no mapping is tried (phones, the dial side).
+    fn portmap_status(&self) -> Value {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(pm) = &self.portmap {
+            return pm.status();
+        }
+        Value::Null
     }
 
     pub async fn stop(self) {
@@ -340,19 +438,50 @@ fn path_summary(conn: &Connection) -> Value {
     json!({ "selected": selected, "all": all })
 }
 
+/// Who the dial side calls: the key, and the self-hosted relay if any.
+struct Peer {
+    id: EndpointId,
+    relay: Option<RelayUrl>,
+}
+
+impl Peer {
+    /// The key, the relay when self-hosted, and every address the app knows
+    /// (5.3 direct first). iroh still looks the key up on n0's DNS for the
+    /// home relay alongside: a stale address costs nothing.
+    fn addr(&self, known: &[SocketAddr]) -> EndpointAddr {
+        let mut to = EndpointAddr::new(self.id);
+        if let Some(u) = &self.relay {
+            to = to.with_relay_url(u.clone());
+        }
+        for a in known {
+            to = to.with_ip_addr(*a);
+        }
+        to
+    }
+}
+
 /// Dial side: keep one connection to the peer, reconnecting with backoff.
 /// Holding it is what makes the phone reachable ("Live"); stopping the
-/// tunnel is how the phone stops being reachable.
-async fn hold(endpoint: Endpoint, peer: EndpointAddr, s: Arc<Shared>) {
+/// tunnel is how the phone stops being reachable. A network change ends a
+/// backoff wait at once.
+async fn hold(endpoint: Endpoint, peer: Peer, s: Arc<Shared>) {
     let mut backoff = Duration::from_secs(1);
     loop {
-        match tokio::time::timeout(CONNECT_TIMEOUT, endpoint.connect(peer.clone(), ALPN)).await {
+        let to = peer.addr(&s.known.lock().unwrap());
+        let known = to.ip_addrs().count();
+        let dialled = Instant::now();
+        match tokio::time::timeout(CONNECT_TIMEOUT, endpoint.connect(to, ALPN)).await {
             Ok(Ok(conn)) => {
                 let since = Instant::now();
                 s.connects.fetch_add(1, Ordering::Relaxed);
                 *s.connected_since.lock().unwrap() = Some(Instant::now());
                 *s.conn.lock().unwrap() = Some(conn.clone());
                 up(&s, &conn);
+                s.log.push(
+                    "dial.done",
+                    json!({ "known": known, "ms": dialled.elapsed().as_millis() as u64 }),
+                );
+                tokio::spawn(measure_direct(conn.clone(), dialled, "connect", s.clone()));
                 {
                     let (ep, s2, id) = (endpoint.clone(), s.clone(), conn.remote_id());
                     tokio::spawn(async move {
@@ -383,8 +512,108 @@ async fn hold(endpoint: Endpoint, peer: EndpointAddr, s: Arc<Shared>) {
             Ok(Err(e)) => s.error(format!("connect: {e}")),
             Err(_) => s.error("connect: timed out"),
         }
-        tokio::time::sleep(backoff).await;
-        backoff = (backoff * 2).min(Duration::from_secs(30));
+        tokio::select! {
+            _ = tokio::time::sleep(backoff) => {
+                backoff = (backoff * 2).min(Duration::from_secs(30));
+            }
+            _ = s.kick.notified() => {
+                backoff = Duration::from_secs(1);
+            }
+        }
+    }
+}
+
+/// Whether the connection's selected path is direct now, and to where.
+fn selected_direct(conn: &Connection) -> Option<String> {
+    conn.paths().iter().find(|p| p.is_selected() && p.is_ip()).map(|p| paths::addr(p.remote_addr()).1)
+}
+
+/// Time to direct (5.3 direct first): from `t0` (the dial, or a network
+/// change) until the selected path is direct, logged as `path.direct`.
+/// After [DIRECT_WAIT] still relayed, `path.relayed` is logged and the
+/// watch goes on, slower: iroh keeps trying to punch through every few
+/// seconds while a connection is relayed, and a late success is logged
+/// too (with `late: true`). A later round (another connect or network
+/// change) supersedes this one.
+async fn measure_direct(conn: Connection, t0: Instant, from: &'static str, s: Arc<Shared>) {
+    let round = s.round.fetch_add(1, Ordering::Relaxed) + 1;
+    let current = |s: &Shared| s.round.load(Ordering::Relaxed) == round;
+    let mut relayed_logged = false;
+    loop {
+        if !current(&s) || conn.close_reason().is_some() {
+            return;
+        }
+        if let Some(a) = selected_direct(&conn) {
+            let mut v = json!({ "after_ms": t0.elapsed().as_millis() as u64, "from": from, "addr": a });
+            if relayed_logged {
+                v["late"] = json!(true);
+            }
+            s.log.push("path.direct", v.clone());
+            *s.direct.lock().unwrap() = Some(v);
+            return;
+        }
+        if !relayed_logged && t0.elapsed() >= DIRECT_WAIT {
+            let v = json!({ "relayed": true, "from": from, "waited_ms": t0.elapsed().as_millis() as u64 });
+            s.log.push("path.relayed", v.clone());
+            *s.direct.lock().unwrap() = Some(v);
+            relayed_logged = true;
+        }
+        let step = if relayed_logged { 1000 } else { 50 };
+        tokio::time::sleep(Duration::from_millis(step)).await;
+    }
+}
+
+/// Addresses worth telling the other device about: not loopback, not
+/// unspecified, not link-local (useless without the interface). LAN and
+/// public ones stay. Only ever sent to the household's own devices.
+pub fn shareable(addrs: impl IntoIterator<Item = SocketAddr>) -> Vec<SocketAddr> {
+    let mut out: Vec<SocketAddr> = addrs
+        .into_iter()
+        .filter(|a| a.port() != 0)
+        .filter(|a| match a.ip() {
+            IpAddr::V4(ip) => !(ip.is_loopback() || ip.is_unspecified() || ip.is_link_local() || ip.is_broadcast()),
+            IpAddr::V6(ip) => {
+                !(ip.is_loopback() || ip.is_unspecified() || ip.is_unicast_link_local() || ip.is_multicast())
+            }
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The known addresses a dial uses: no port 0 or unspecified address, no
+/// duplicates, at most [MAX_KNOWN]. Loopback is allowed (tests, and a
+/// computer that is this machine).
+fn clean_known(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let mut out = Vec::new();
+    for a in addrs {
+        if a.port() != 0 && !a.ip().is_unspecified() && !out.contains(&a) {
+            out.push(a);
+        }
+        if out.len() >= MAX_KNOWN {
+            break;
+        }
+    }
+    out
+}
+
+/// Logs `own.addrs` whenever this endpoint's shareable addresses change
+/// (a new public address, Wi-Fi joined), so the app can tell the paired
+/// device over the link at once.
+async fn watch_own_addrs(endpoint: Endpoint, log: Arc<Log>) {
+    use iroh::Watcher as _;
+    let mut w = endpoint.watch_addr();
+    let mut last: Vec<SocketAddr> = Vec::new();
+    loop {
+        let now = shareable(w.get().ip_addrs().copied());
+        if now != last {
+            log.push("own.addrs", json!({ "addrs": now.iter().map(|a| a.to_string()).collect::<Vec<_>>() }));
+            last = now;
+        }
+        if w.updated().await.is_err() {
+            return;
+        }
     }
 }
 
@@ -436,7 +665,7 @@ async fn serve(endpoint: Endpoint, target: SocketAddr, s: Arc<Shared>) {
                 return;
             }
             if admitted {
-                current(&s, &conn);
+                current_measured(&s, &conn);
             } else {
                 // A pairing caller gets a while to pair, not a standing line.
                 let c = conn.clone();
@@ -456,7 +685,7 @@ async fn serve(endpoint: Endpoint, target: SocketAddr, s: Arc<Shared>) {
                             (g.admits(&peer), if g.may_pair(&peer) { g.pairing } else { None })
                         };
                         if admitted {
-                            current(&s, &conn);
+                            current_measured(&s, &conn);
                         }
                         let (to, header) = match (admitted, pairing) {
                             (true, _) => (target, None),
@@ -517,6 +746,16 @@ fn current(s: &Shared, conn: &Connection) {
     }
 }
 
+/// Serve side: as [current], and measure the new connection's time to a
+/// direct path.
+fn current_measured(s: &Arc<Shared>, conn: &Connection) {
+    let fresh = s.conn.lock().unwrap().as_ref().map(|c| c.stable_id()) != Some(conn.stable_id());
+    current(s, conn);
+    if fresh {
+        tokio::spawn(measure_direct(conn.clone(), Instant::now(), "connect", s.clone()));
+    }
+}
+
 /// A connection is up: say so, with its path, and log its path changes.
 fn up(s: &Shared, conn: &Connection) {
     let sel = conn.paths().iter().find(|p| p.is_selected()).map(|p| {
@@ -572,5 +811,184 @@ mod tests {
         assert!(!g.may_pair(&friend));
         assert!(g.admits(&other));
         assert!(g.may_pair(&other));
+    }
+
+    // A relay nobody runs: with it the endpoint uses no n0 service at all
+    // (no DNS lookup, no publishing), so only a known address can connect.
+    const DEAD_RELAY: &str = "http://127.0.0.1:9";
+
+    /// Echoes whatever it reads, once per connection.
+    async fn echo_server() -> SocketAddr {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut t, _)) = l.accept().await {
+                tokio::spawn(async move {
+                    let (mut r, mut w) = t.split();
+                    let _ = tokio::io::copy(&mut r, &mut w).await;
+                });
+            }
+        });
+        a
+    }
+
+    /// A serving tunnel that admits `phone`, and its loopback UDP address.
+    async fn mac(phone: EndpointId) -> (Tunnel, SocketAddr) {
+        let target = echo_server().await;
+        let gate = Gate { allow: [phone].into_iter().collect(), ..Gate::default() };
+        let relay: RelayUrl = DEAD_RELAY.parse().unwrap();
+        let t = Tunnel::start(SecretKey::generate(), Role::Serve { gate, target }, Some(relay), None, vec![])
+            .await
+            .unwrap();
+        let port = t.endpoint.bound_sockets().iter().find(|a| a.is_ipv4()).unwrap().port();
+        (t, SocketAddr::from(([127, 0, 0, 1], port)))
+    }
+
+    async fn phone(secret: SecretKey, mac: EndpointId, known: Vec<SocketAddr>) -> Tunnel {
+        let relay: RelayUrl = DEAD_RELAY.parse().unwrap();
+        let role = Role::Dial { peer: mac, listen: "127.0.0.1:0".parse().unwrap() };
+        Tunnel::start(secret, role, Some(relay), None, known).await.unwrap()
+    }
+
+    async fn wait_connected(t: &Tunnel, within: Duration) -> bool {
+        let t0 = Instant::now();
+        while t0.elapsed() < within {
+            if t.status()["connected"] == true {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    /// 5.3 direct first: the key plus a known address is enough. The relay
+    /// is dead, so the connection can only be the direct one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dials_by_key_and_known_address_without_a_relay() {
+        use tokio::io::AsyncReadExt;
+        let key = SecretKey::generate();
+        let (m, at) = mac(key.public()).await;
+        let p = phone(key, m.id(), vec![at]).await;
+        assert!(wait_connected(&p, Duration::from_secs(10)).await, "{}", p.status());
+        assert_eq!(p.status()["path"]["selected"]["kind"], "direct", "{}", p.status());
+        assert_eq!(p.status()["known_addrs"][0], at.to_string());
+
+        let mut tcp = TcpStream::connect(p.local.unwrap()).await.unwrap();
+        tcp.write_all(b"hello").await.unwrap();
+        let mut buf = [0u8; 5];
+        tokio::time::timeout(Duration::from_secs(5), tcp.read_exact(&mut buf)).await.unwrap().unwrap();
+        assert_eq!(&buf, b"hello");
+
+        // Time to direct is measured and logged: no relay phase at all.
+        let t0 = Instant::now();
+        while p.status()["direct"].is_null() && t0.elapsed() < Duration::from_secs(5) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let d = p.status()["direct"].clone();
+        assert_eq!(d["from"], "connect", "{d}");
+        assert!(d["after_ms"].as_u64().unwrap() < 5000, "{d}");
+        let ev = p.log().read(0, Duration::ZERO);
+        let kinds: Vec<_> = ev["events"].as_array().unwrap().iter().map(|e| e["kind"].clone()).collect();
+        assert!(kinds.contains(&json!("dial.done")), "{kinds:?}");
+        assert!(kinds.contains(&json!("path.direct")), "{kinds:?}");
+        p.stop().await;
+        m.stop().await;
+    }
+
+    /// Without an address (and no relay that answers) there is nothing to
+    /// dial: the address is what made the test above connect.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn no_known_address_and_no_relay_means_no_connection() {
+        let key = SecretKey::generate();
+        let (m, _) = mac(key.public()).await;
+        let p = phone(key, m.id(), vec![]).await;
+        assert!(!wait_connected(&p, Duration::from_secs(3)).await);
+        p.stop().await;
+        m.stop().await;
+    }
+
+    /// Addresses learned later reach the next dial, and a network change
+    /// skips the backoff wait.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn known_addresses_set_later_are_dialled_after_a_network_change() {
+        let key = SecretKey::generate();
+        let (m, at) = mac(key.public()).await;
+        let p = phone(key, m.id(), vec![]).await;
+        // Let the first dial fail and the loop back off.
+        assert!(!wait_connected(&p, Duration::from_secs(2)).await);
+        p.set_known(vec![at, "0.0.0.0:1".parse().unwrap(), at]).unwrap();
+        assert_eq!(p.status()["known_addrs"], json!([at.to_string()]));
+        p.network_change().await;
+        assert!(wait_connected(&p, Duration::from_secs(25)).await, "{}", p.status());
+        assert!(m.set_known(vec![at]).is_err(), "a serving tunnel dials no one");
+        p.stop().await;
+        m.stop().await;
+    }
+
+    /// 5.3 direct first, point 2: the serving side on a desktop says
+    /// whether the router mapped its port; the dialling side tries nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_serving_side_reports_its_port_mapping() {
+        let key = SecretKey::generate();
+        let (m, at) = mac(key.public()).await;
+        let pm = m.status()["portmap"].clone();
+        assert!(pm.is_object(), "{pm}");
+        assert_eq!(pm["local_port"], at.port(), "{pm}");
+        assert!(pm["mapped"].is_boolean(), "{pm}");
+        assert!(pm["external"].is_null() || pm["mapped"] == true, "{pm}");
+        let p = phone(key, m.id(), vec![]).await;
+        assert!(p.status()["portmap"].is_null());
+    }
+
+    /// By hand, on a real network: what this router says about mapping.
+    /// `cargo test this_routers_port_mapping -- --ignored --nocapture`
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore]
+    async fn this_routers_port_mapping() {
+        let gate = Gate::default();
+        let target = echo_server().await;
+        let t = Tunnel::start(SecretKey::generate(), Role::Serve { gate, target }, None, None, vec![])
+            .await
+            .unwrap();
+        let t0 = Instant::now();
+        while t.status()["portmap"]["mapped"] != true && t0.elapsed() < Duration::from_secs(20) {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        println!("after {:?}: {}", t0.elapsed(), t.status()["portmap"]);
+        println!("share_addrs: {}", t.status()["share_addrs"]);
+        t.stop().await;
+    }
+
+    #[test]
+    fn only_useful_addresses_are_shared() {
+        let a = |s: &str| s.parse::<SocketAddr>().unwrap();
+        let got = shareable([
+            a("127.0.0.1:48945"),
+            a("0.0.0.0:48945"),
+            a("169.254.3.4:48945"),
+            a("[fe80::1]:48945"),
+            a("[::1]:48945"),
+            a("192.168.1.20:48945"),
+            a("46.193.1.23:48945"),
+            a("[2a01:e0a::5]:48945"),
+            a("46.193.1.23:48945"),
+            a("46.193.1.23:0"),
+        ]);
+        assert_eq!(got, vec![a("46.193.1.23:48945"), a("192.168.1.20:48945"), a("[2a01:e0a::5]:48945")]);
+    }
+
+    /// The user's rule: never publish anyone's address. iroh's N0 preset
+    /// publishes with `AddrFilter::relay_only()`; this trips if the link's
+    /// code ever changes the filter or adds a publisher of its own.
+    #[test]
+    fn nothing_here_publishes_addresses() {
+        for (name, src) in [("tunnel.rs", include_str!("tunnel.rs")), ("friends.rs", include_str!("friends.rs")), ("lib.rs", include_str!("lib.rs"))] {
+            let code: String = src.split("#[cfg(test)]").next().unwrap().to_string();
+            // Resolvers (PkarrResolver, DnsAddressLookup) only look others
+            // up; what publishes is a publisher or a changed filter.
+            for bad in [".addr_filter(", "clear_addr_filter", "ip_only", "PkarrPublisher", "publish("] {
+                assert!(!code.contains(bad), "{name} uses {bad}: addresses must stay unpublished");
+            }
+        }
     }
 }

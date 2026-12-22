@@ -5,7 +5,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mai_an_core/catalogue.dart' show CopyChoice, SongCopy;
+import 'package:mai_an_core/catalogue.dart'
+    show CopyChoice, FormatProfile, SongCopy, StreamQuality;
 import 'package:mai_an_lab/player/playback_backend.dart' show Repeat;
 import 'package:mai_an_lab/player/queue_entry.dart';
 import 'package:mai_an_lab/sync/now_share.dart';
@@ -399,6 +400,52 @@ void main() {
       final missing = await call('player.copy', {'loc': 'nope', 'path': '/z'});
       expect((missing['err'] as Map)['code'], RpcException.notFound);
       expect(chose, ['/x/a.mp3']);
+
+      // A streamed song: the streaming quality too, and the pick (5.3).
+      expect(data['quality'], isNull);
+      expect(
+        ((await call('player.quality', {'quality': 'aac_192k'}))['err']
+            as Map)['code'],
+        RpcException.notFound,
+      );
+      FormatProfile? picked = FormatProfile.high;
+      share
+        ..qualityMenu = (() async => (
+          picks: [
+            for (final f in [FormatProfile.original, ...StreamQuality.tiers])
+              (
+                quality: f,
+                title: StreamQuality.words(f),
+                detail: null,
+                chosen: f == (picked ?? FormatProfile.high),
+              ),
+          ],
+          yours: picked != FormatProfile.high,
+          setting: 'AAC 320',
+        ))
+        ..pickQuality = (f) async => picked = f;
+      final q =
+          ((await call('player.copies'))['data'] as Map)['quality'] as Map;
+      expect(q['yours'], isFalse);
+      expect((q['picks'] as List).map((e) => (e as Map)['value']), [
+        'original',
+        'flac_16',
+        'aac_320k',
+        'aac_256k',
+        'aac_192k',
+      ]);
+      expect(
+        (await call('player.quality', {'quality': 'aac_192k'}))['ok'],
+        isTrue,
+      );
+      expect(picked, FormatProfile.aac192);
+      final q2 =
+          ((await call('player.copies'))['data'] as Map)['quality'] as Map;
+      expect(q2['yours'], isTrue);
+      expect((await call('player.quality', {'quality': null}))['ok'], isTrue);
+      expect(picked, isNull);
+      final bad = await call('player.quality', {'quality': 'opus_96k'});
+      expect((bad['err'] as Map)['code'], RpcException.notFound);
 
       p.nowPlaying = null;
       final empty = await call('player.copies');

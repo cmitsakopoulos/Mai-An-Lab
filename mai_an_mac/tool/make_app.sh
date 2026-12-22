@@ -185,6 +185,19 @@ elif ((release)); then
 else
   echo "Note: MaiAnPower did not build: Soulseek won't log out on sleep or lock" >&2
 fi
+# MaiAnNet (tool/net): whether this Mac's network is metered, for the
+# stream quality on metered networks (5.3). Without it the Mac counts as
+# unmetered and only the phone's network decides.
+if clang -fobjc-arc -O2 -mmacosx-version-min=11.0 -framework Foundation \
+    -framework Network tool/net/MaiAnNet.m \
+    -o "$APP/Contents/MacOS/MaiAnNet" 2>/dev/null; then
+  codesign --force "${SIGN[@]}" "$APP/Contents/MacOS/MaiAnNet" >/dev/null 2>&1 || true
+elif ((release)); then
+  echo "MaiAnNet did not build (xcode-select --install): a release needs it" >&2
+  exit 1
+else
+  echo "Note: MaiAnNet did not build: the Mac's own metered network isn't seen" >&2
+fi
 cp ../LICENSE "$APP/Contents/Resources/LICENSE.txt"
 
 cat > "$APP/Contents/Info.plist" <<PLIST

@@ -87,12 +87,17 @@ class ChoiceEntry {
 
 /// The menu behind Now playing's quality and plays-on buttons (5.0 D2.7),
 /// built on the long-press menu's sheet and rows. The entry chosen runs
-/// after the sheet has closed; the one ticked does nothing.
+/// after the sheet has closed; the one ticked does nothing. [lead] rows,
+/// under [leadTitle] with [leadNote], come first (5.3: the streaming
+/// quality above the copies, which then sit under [title]).
 Future<void> showChoiceMenu(
   BuildContext context, {
   required String title,
   required List<ChoiceEntry> entries,
   String? note,
+  String? leadTitle,
+  List<ChoiceEntry> lead = const [],
+  String? leadNote,
 }) async {
   final picked = await showFrostedSheet<VoidCallback>(
     context: context,
@@ -100,6 +105,36 @@ Future<void> showChoiceMenu(
     isScrollControlled: true,
     builder: (sheet) {
       final accent = Theme.of(sheet).colorScheme.primary;
+      Widget heading(String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+        child: Text(
+          text,
+          style: TextStyle(
+            color: sheet.tones.text,
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      );
+      Widget small(String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+        child: Text(
+          text,
+          style: TextStyle(color: sheet.tones.dim, fontSize: 12),
+        ),
+      );
+      Widget row(ChoiceEntry e) => MenuRow(
+        icon: e.icon,
+        title: e.title,
+        subtitle: [?e.detail, ?e.why].join('\n'),
+        iconColor: e.enabled || e.chosen ? accent : sheet.tones.dim,
+        trailing: e.chosen ? Icon(Icons.check_rounded, color: accent) : null,
+        onTap: e.chosen
+            ? () => Navigator.pop(sheet)
+            : e.enabled
+            ? () => Navigator.pop(sheet, e.onChoose)
+            : null,
+      );
       return SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
@@ -107,48 +142,23 @@ Future<void> showChoiceMenu(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                child: Text(
-                  title,
-                  style: TextStyle(
-                    color: sheet.tones.text,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
+              if (lead.isNotEmpty) ...[
+                heading(leadTitle ?? ''),
+                for (final e in lead) row(e),
+                if (leadNote != null) small(leadNote),
+                const SizedBox(height: 18),
+              ],
+              heading(title),
               if (entries.isEmpty)
                 Padding(
-                  padding: EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(16),
                   child: Text(
                     'Nothing to choose from',
                     style: TextStyle(color: sheet.tones.dim),
                   ),
                 ),
-              for (final e in entries)
-                MenuRow(
-                  icon: e.icon,
-                  title: e.title,
-                  subtitle: [?e.detail, ?e.why].join('\n'),
-                  iconColor: e.enabled || e.chosen ? accent : sheet.tones.dim,
-                  trailing: e.chosen
-                      ? Icon(Icons.check_rounded, color: accent)
-                      : null,
-                  onTap: e.chosen
-                      ? () => Navigator.pop(sheet)
-                      : e.enabled
-                      ? () => Navigator.pop(sheet, e.onChoose)
-                      : null,
-                ),
-              if (note != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                  child: Text(
-                    note,
-                    style: TextStyle(color: sheet.tones.dim, fontSize: 12),
-                  ),
-                ),
+              for (final e in entries) row(e),
+              if (note != null) small(note),
             ],
           ),
         ),

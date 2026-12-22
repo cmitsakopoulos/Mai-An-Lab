@@ -498,6 +498,15 @@ class P2pHost {
 
   Map<String, Object?> status() => _tunnel?.status() ?? const {};
 
+  /// This computer's addresses worth giving its own phones (5.3 direct
+  /// first): LAN and public, v4 and v6, with the tunnel's UDP port. They
+  /// travel only inside the household's own link (ping, live), never to a
+  /// public service, so the phone's next dial can start direct.
+  List<String> get shareAddrs => [
+    for (final a in (status()['share_addrs'] as List?) ?? const [])
+      if (a is String && a.isNotEmpty) a,
+  ];
+
   /// Whether the relay the phone would come through answers (A7), checked
   /// at most every [relayCheckEvery] while the paired phone isn't
   /// connected. Gives the last result: `{ok, url, at, error}`, or null.
@@ -592,6 +601,7 @@ class P2pHost {
       'udp_ports': s['udp_ports'],
       'port_error': s['port_error'],
       'net': s['net'],
+      'portmap': s['portmap'],
       'why_relayed': p2pWhyRelayed(s),
       'outside_seen': settings.get('p2p_outside_seen'),
       'bytes_up': s['bytes_up'],

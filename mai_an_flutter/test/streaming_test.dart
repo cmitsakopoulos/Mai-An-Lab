@@ -14,6 +14,7 @@ import 'package:mai_an_core/catalogue.dart'
         StreamCache,
         StreamDevice,
         StreamFailed,
+        StreamQuality,
         planStream,
         StreamWatch,
         streamKey;
@@ -78,6 +79,14 @@ SongCopy copy({
 Future<List<int>> collect(Stream<List<int>> s) async => [
   for (final c in await s.toList()) ...c,
 ];
+
+/// The cap the phone gives a device ([SyncManager.streamDevices]).
+FormatProfile? st0(
+  ({bool relayed, bool metered}) n,
+  Map<String, Object?> prefs,
+) => StreamQuality.read(
+  (k) => prefs[k],
+).capFor(relayed: n.relayed, metered: n.metered);
 
 void main() {
   late Directory dir;
@@ -179,8 +188,8 @@ void main() {
       expect(await collect(r.stream), lite);
       expect(st.activity.active().single.format, 'AAC 256');
       final menu = await st.choices('song-1');
-      expect(menu.single.chosen, isFalse, reason: 'tap for the original');
-      expect(menu.single.detail, contains('AAC 256'));
+      expect(menu.single.chosen, isTrue);
+      expect(menu.single.detail, endsWith('Playing as AAC 256'));
 
       refuse = true;
       final fresh = StreamCache(Directory('${dir.path}/fresh'));
@@ -322,21 +331,20 @@ void main() {
       sha: 'aa',
     );
 
-    test('the best copy on Wi-Fi, the smallest on mobile data; the same '
-        'file on another computer is kept to carry on', () {
-      final wifi = planStream(
-        [hi, hiOnBox, mp3],
-        devices: [mac, box],
-        metered: false,
-      );
+    test('the best copy with no cap, the copy at the cap on mobile data; '
+        'the same file on another computer is kept to carry on', () {
+      final wifi = planStream([hi, hiOnBox, mp3], devices: [mac, box]);
       expect(wifi.copy, hi);
       expect(wifi.key, 'aa');
       expect([for (final s in wifi.sources) s.device], ['mac', 'box']);
-      final mobile = planStream(
-        [hi, hiOnBox, mp3],
-        devices: [mac, box],
-        metered: true,
+      final capped = StreamDevice(
+        uid: 'mac',
+        name: 'Studio Mac',
+        connected: true,
+        cap: FormatProfile.high,
+        fetch: mac.fetch,
       );
+      final mobile = planStream([hi, hiOnBox, mp3], devices: [capped, box]);
       expect(mobile.copy, mp3);
       expect([for (final s in mobile.sources) s.device], ['mac']);
     });
@@ -344,7 +352,7 @@ void main() {
     test('a copy only an unconnected computer holds isn\'t chosen, with '
         'the reason; the phone\'s own file plays from disk', () {
       expect(
-        () => planStream([hiOnBox], devices: [mac, box], metered: false),
+        () => planStream([hiOnBox], devices: [mac, box]),
         throwsA(
           isA<StreamFailed>().having(
             (e) => e.message,
@@ -354,7 +362,7 @@ void main() {
         ),
       );
       expect(
-        () => planStream([], devices: [mac], metered: false),
+        () => planStream([], devices: [mac]),
         throwsA(isA<StreamFailed>()),
       );
       final mine = copy(
@@ -367,16 +375,10 @@ void main() {
       final p = planStream(
         [hi, mine],
         devices: [mac],
-        metered: false,
         exists: (c) => c.path == '/sdcard/Music/a.flac',
       );
       expect(p.localPath, '/sdcard/Music/a.flac');
-      final gone = planStream(
-        [hi, mine],
-        devices: [mac],
-        metered: false,
-        exists: (_) => false,
-      );
+      final gone = planStream([hi, mine], devices: [mac], exists: (_) => false);
       expect(gone.copy, hi, reason: 'its file isn\'t there now');
     });
 
@@ -543,7 +545,7 @@ void main() {
     expect((await st.plan('u1')).localPath, own.path);
   });
 
-  test('the server first, and On slow connections (5.3 R10, C6)', () async {
+  test('the server first, and the stream quality setting (5.3 C6)', () async {
     final cache = StreamCache(await Directory.systemTemp.createTemp('r10'));
     final mac = copy(
       file: 1,
@@ -583,16 +585,161 @@ void main() {
     expect(st.preferred, isNull);
     expect((await st.plan('u1')).copy, mac);
 
-    // On slow connections: converted by default, as is when asked.
+    // A device with a cap: the file converted to it.
     devices = [dev('mac', slow: true)];
-    expect(st.slow, StreamSlow.small);
     expect((await st.plan('u1')).variant, 'aac256');
-    await st.setSlow(StreamSlow.original);
-    expect(prefs[StreamSlow.pref], 'original');
-    expect((await st.plan('u1')).variant, isNull);
+    final p = await st.plan('u1', original: true);
+    expect(p.variant, isNull);
+
+    // The setting: carried over from On slow connections, then its own;
+    // changing it clears the player's pick.
+    prefs[StreamQuality.legacyPref] = 'original';
+    expect(st.quality.originalsMetered, isTrue);
+    prefs[StreamQuality.pickPref] = 'aac_192k';
+    expect(st.quality.pick, FormatProfile.aac192);
+    await st.setOriginalsMetered(false);
+    expect((st.quality.originalsMetered, st.quality.pick), (false, null));
+    expect(st.quality.metered, FormatProfile.high);
+    await st.setMeteredQuality(FormatProfile.cd);
+    expect(prefs[StreamQuality.meteredPref], 'flac_16');
+    expect(st.quality.capFor(relayed: false, metered: true), FormatProfile.cd);
   });
 
-  test('the quality menu names a slow route (5.3 R8)', () {
+  test('the player\'s quality pick holds for the songs after, and ends '
+      'between metered and unmetered networks (5.3 Q2.3)', () async {
+    final cache = StreamCache(await Directory.systemTemp.createTemp('q23'));
+    final mac = copy(file: 1, device: 'mac', name: 'Studio', sha: 'aa');
+    final prefs = <String, Object?>{};
+    var net = (relayed: false, metered: true);
+    final told = <String>[];
+    final st =
+        SongStreamer(
+            cache: cache,
+            copies: (uid) async => [mac],
+            devices: () => const [],
+            metered: () async => net.metered,
+            pref: (k) => prefs[k],
+            savePref: (k, v) async => prefs[k] = v,
+          )
+          ..network = (() => net)
+          ..onPickCleared = told.add;
+    String? ticked() => [
+      for (final e in st.qualityMenu().picks)
+        if (e.chosen) e.title,
+    ].singleOrNull;
+
+    // The setting on mobile data: AAC 320, said so.
+    var menu = st.qualityMenu();
+    expect(menu.yours, isFalse);
+    expect(ticked(), 'AAC 320');
+    expect(
+      menu.picks.firstWhere((e) => e.chosen).detail,
+      'Your setting on this network',
+    );
+    expect(menu.picks.map((e) => e.title), [
+      'Original',
+      'CD (FLAC 16/44.1)',
+      'AAC 320',
+      'AAC 256',
+      'AAC 192',
+    ]);
+
+    // A pick holds: every song after asks for it.
+    await st.pickQuality(FormatProfile.original);
+    expect(st.quality.pick, FormatProfile.original);
+    expect(st.qualityNow, isNull);
+    menu = st.qualityMenu();
+    expect((menu.yours, ticked(), menu.setting), (true, 'Original', 'AAC 320'));
+    await st.pickQuality(FormatProfile.aac192);
+    expect(st.qualityNow, FormatProfile.aac192);
+    // A copy pinned for this play: nothing ticked.
+    st.pin('u1', mac);
+    expect(st.qualityMenu(uid: 'u1').picks.where((e) => e.chosen), isEmpty);
+    st.unpin();
+
+    // Picking what the setting gives is going back to it.
+    await st.pickQuality(FormatProfile.high);
+    expect(st.quality.pick, isNull);
+    await st.pickQuality(FormatProfile.aac192);
+
+    // Another metered network keeps it; Wi-Fi ends it, with a notice.
+    await st.networkIs(metered: true);
+    expect(st.quality.pick, FormatProfile.aac192);
+    expect(told, isEmpty);
+    net = (relayed: false, metered: false);
+    await st.networkIs(metered: false);
+    expect(st.quality.pick, isNull);
+    expect(told.single, contains('on Wi-Fi now'));
+    expect(told.single, contains('originals'));
+
+    // Picked on Wi-Fi, ended on mobile data.
+    await st.pickQuality(FormatProfile.aac256);
+    net = (relayed: false, metered: true);
+    await st.networkIs(metered: true);
+    expect(st.quality.pick, isNull);
+    expect(told.last, contains('AAC 320'));
+
+    // Only the relay: Optimised, said so.
+    net = (relayed: true, metered: false);
+    expect(st.qualityNow, StreamQuality.optimised);
+    expect(
+      st.qualityMenu().picks.firstWhere((e) => e.chosen).detail,
+      'Optimised: only the relay connects now',
+    );
+  });
+
+  test('only the relay: Optimised, said once per stretch, not for what '
+      'the setting already streams smaller (5.3)', () async {
+    final cache = StreamCache(await Directory.systemTemp.createTemp('relay'));
+    final file = bytesOf(3000, 5);
+    final lite = bytesOf(900, 6);
+    final prefs = <String, Object?>{StreamMode.pref: 'always'};
+    var net = (relayed: true, metered: false);
+    final told = <String>[];
+    final st =
+        SongStreamer(
+            cache: cache,
+            copies: (uid) async => [
+              copy(
+                file: uid == 'a' ? 1 : (uid == 'b' ? 2 : 3),
+                device: 'mac',
+                size: 3000,
+                sha: shaOf(bytesOf(3000, uid.codeUnitAt(0))),
+              ),
+            ],
+            devices: () => [
+              StreamDevice(
+                uid: 'mac',
+                name: 'Studio Mac',
+                connected: true,
+                cap: st0(net, prefs),
+                fetch: (c, s, n) => FakeHolder(file).fetch(s, n),
+                fetchConverted: (c, s, n, as) => FakeHolder(lite).fetch(s, n),
+              ),
+            ],
+            metered: () async => net.metered,
+            pref: (k) => prefs[k],
+            savePref: (k, v) async => prefs[k] = v,
+          )
+          ..network = (() => net)
+          ..onRelayOnly = told.add;
+    await st.open('a');
+    expect(told.single, contains('Optimised (AAC 256)'));
+    await st.open('b');
+    expect(told, hasLength(1), reason: 'once per stretch');
+    st.relayIs(false);
+    st.relayIs(true);
+    await st.open('c');
+    expect(told, hasLength(2), reason: 'a new stretch');
+    // Mobile data at AAC 192: the relay lowers nothing, so nothing said.
+    st.relayIs(false);
+    prefs[StreamQuality.meteredPref] = 'aac_192k';
+    net = (relayed: true, metered: true);
+    await st.open('d');
+    expect(told, hasLength(2));
+  });
+
+  test('the quality menu names a limited route (5.3 R8)', () {
     StreamDevice dev(String uid, String name, {bool slow = false}) =>
         StreamDevice(
           uid: uid,
@@ -607,7 +754,7 @@ void main() {
         dev('srv', 'Box', slow: true),
         dev('old', 'Attic via Box', slow: true),
       ]),
-      {'srv': 'slow link', 'old': 'via Box · slow link'},
+      {'srv': 'up to AAC 256', 'old': 'via Box · up to AAC 256'},
     );
   });
 

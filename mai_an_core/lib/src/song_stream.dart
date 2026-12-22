@@ -9,6 +9,7 @@ import 'package:crypto/crypto.dart';
 import 'catalogue.dart';
 import 'copies.dart';
 import 'fill.dart';
+import 'formats.dart';
 import 'stream_cache.dart';
 
 /// The cache's name for a copy's file (5.0 D2.5): its hash, else its
@@ -397,19 +398,25 @@ class StreamDevice {
     required this.name,
     required this.fetch,
     this.connected = false,
-    this.slow = false,
+    bool slow = false,
+    FormatProfile? cap,
     this.fetchConverted,
-  });
+  }) : cap = cap ?? (slow ? FormatProfile.aac256 : null);
   final String uid;
   final String name;
 
-  /// The way to it is thin (relayed or on mobile data, 5.3 R7): a big file
-  /// would pause, so a smaller converted copy is asked for when it can make
-  /// one ([fetchConverted]).
-  final bool slow;
+  /// The highest quality streamed from it (5.3 stream quality): the
+  /// chosen tier on a metered network, Optimised (AAC 256) when only the
+  /// relay is left. Null: the original. A copy above it streams converted
+  /// when the device can make one ([fetchConverted]). `slow: true` is
+  /// shorthand for AAC 256.
+  final FormatProfile? cap;
 
-  /// Asks for a part of [copy] converted to [as] (`aac256`) by the device
-  /// holding it. Null: it can't convert.
+  /// The way to it is limited ([cap] set): the quality menu says so.
+  bool get slow => cap != null;
+
+  /// Asks for a part of [copy] converted to [as] (a format's [streamAs])
+  /// by the device holding it. Null: it can't convert.
   final Future<({Uint8List bytes, int total})> Function(
     SongCopy copy,
     int start,
@@ -463,8 +470,6 @@ class StreamPlan {
   /// The quality shown: "AAC 256" for a converted copy.
   String get label => variant == null
       ? copy!.label
-      : variant == 'aac256'
-      ? 'AAC 256'
       : variantFormat(variant)?.transferLabel ?? 'Converted';
 
   /// The hash to check the whole file against (none for a converted copy:
@@ -473,24 +478,182 @@ class StreamPlan {
 }
 
 /// Whether a copy is worth converting before it streams over a thin link:
-/// lossless, or lossy above 320 kbps (5.3 R7).
+/// lossless, or lossy above 320 kbps (5.3 R7). Kept for `as=aac256` from
+/// phones before the 5.3 quality choice.
 bool worthConverting(SongCopy c) => c.lossless || (c.bitrate ?? 0) > 320;
 
-/// Chooses the copy a streamed song plays from (D2.3's rule): the device's
-/// own file when it is there ([exists]), else the best one a connected
-/// device holds, the smallest on mobile data ([metered]). [can]: the
-/// formats the player decodes (null: any). [pin]: the copy the listener
-/// chose in the quality menu (5.0 D2.7), for this play only; copies with
-/// its hash still carry on when its device drops. [original]: never a
-/// converted copy, even over a thin link. [prefer]: the device to stream
-/// from first when it is connected and holds a playable copy ("Stream from
-/// first", 5.3 R10); a slow path to it still gives way to a fast one.
-/// Throws [StreamFailed]
-/// with the reason when none can play.
+/// Whether copy [c] is clearly above what [f] makes: streaming it within
+/// [f] means converting it. Never true for the original (no limit).
+bool copyAbove(SongCopy c, FormatProfile f) => aboveFormat({
+  'codec': c.codec,
+  'bitrate': c.bitrate,
+  'sample_rate': c.sampleRate,
+  'bit_depth': c.bitDepth,
+}, f);
+
+/// The `as=` a stream asks for to get [f]: `aac256` stays as 5.3 R7 sent
+/// it (every computer since then knows it), the others are the format's
+/// wire (known since 5.3 H3).
+String streamAs(FormatProfile f) =>
+    f == FormatProfile.aac256 ? 'aac256' : f.wire;
+
+/// What the person chose for streaming (5.3 stream quality), the same on
+/// the phone and the computer: unmetered networks stream originals;
+/// metered ones the chosen tier unless [originalsMetered]; a path left
+/// with only the relay plays Optimised (AAC 256) at most. A quality picked
+/// in the player ([pick]) is used instead until it is cleared.
+/// The player's streaming quality list (5.3): Original and each tier, the
+/// one in use [chosen]; [yours] when the player's pick holds, [setting]
+/// in words what the setting gives here.
+typedef QualityMenu = ({
+  List<({FormatProfile quality, String title, String? detail, bool chosen})>
+  picks,
+  bool yours,
+  String setting,
+});
+
+class StreamQuality {
+  const StreamQuality({
+    this.originalsMetered = false,
+    this.metered = FormatProfile.high,
+    this.pick,
+  });
+
+  /// Switch: Stream originals on metered networks.
+  final bool originalsMetered;
+
+  /// Dropdown: Quality on metered networks, one of [tiers].
+  final FormatProfile metered;
+
+  /// The player's choice, kept for the songs that follow:
+  /// [FormatProfile.original] or one of [tiers]. Null: the setting.
+  final FormatProfile? pick;
+
+  /// The tiers offered, highest first.
+  static const tiers = [
+    FormatProfile.cd,
+    FormatProfile.high,
+    FormatProfile.aac256,
+    FormatProfile.aac192,
+  ];
+
+  /// Played when only the relay is left.
+  static const optimised = FormatProfile.aac256;
+
+  static const originalsPref = 'stream_originals_metered';
+  static const meteredPref = 'stream_quality_metered';
+  static const pickPref = 'stream_quality_override';
+
+  /// Before 5.3: On slow connections, `small` or `original`.
+  static const legacyPref = 'stream_slow';
+
+  /// Read from settings, [pref] giving a stored value or null. Without the
+  /// switch stored, `stream_slow=original` turns it on.
+  factory StreamQuality.read(Object? Function(String key) pref) {
+    final on = '${pref(originalsPref) ?? ''}';
+    return StreamQuality(
+      originalsMetered: on.isEmpty
+          ? pref(legacyPref) == 'original'
+          : on == 'true' || on == '1',
+      metered: tier(pref(meteredPref)) ?? FormatProfile.high,
+      pick: pickOf(pref(pickPref)),
+    );
+  }
+
+  /// One of [tiers] from its wire (or an alias), else null.
+  static FormatProfile? tier(Object? v) {
+    final f = v is String ? FormatProfile.tryParse(v) : null;
+    return tiers.contains(f) ? f : null;
+  }
+
+  /// A player pick from its stored wire: `original` or a tier.
+  static FormatProfile? pickOf(Object? v) =>
+      FormatProfile.tryParse(v) == FormatProfile.original
+      ? FormatProfile.original
+      : tier(v);
+
+  /// What the setting alone gives on a network: null for originals.
+  FormatProfile? setting({required bool metered}) =>
+      metered && !originalsMetered ? this.metered : null;
+
+  /// The cap for a path ([StreamDevice.cap]): null streams originals.
+  FormatProfile? capFor({required bool relayed, required bool metered}) {
+    final p = pick;
+    if (p != null) return p.transcodes ? p : null;
+    final s = setting(metered: metered);
+    if (!relayed) return s;
+    return s != null && formatTier(s) < formatTier(optimised) ? s : optimised;
+  }
+
+  /// The player's list (5.3) on a network: Original and each tier, the one
+  /// in use ticked (none while a copy is [pinned]), what the setting gives
+  /// and the pick said so.
+  QualityMenu menu({
+    required bool relayed,
+    required bool metered,
+    bool pinned = false,
+  }) {
+    final set =
+        StreamQuality(
+          originalsMetered: originalsMetered,
+          metered: this.metered,
+        ).capFor(relayed: relayed, metered: metered) ??
+        FormatProfile.original;
+    final now =
+        capFor(relayed: relayed, metered: metered) ?? FormatProfile.original;
+    return (
+      picks: [
+        for (final f in [FormatProfile.original, ...tiers])
+          (
+            quality: f,
+            title: words(f),
+            detail: f == pick
+                ? 'Your choice, for the songs after this too'
+                : f == set
+                ? (relayed && f == optimised
+                      ? 'Optimised: only the relay connects now'
+                      : 'Your setting on this network')
+                : null,
+            chosen: !pinned && f == now,
+          ),
+      ],
+      yours: pick != null,
+      setting: words(set),
+    );
+  }
+
+  /// A quality in words, for menus: "Original", "CD (FLAC 16/44.1)",
+  /// "AAC 320".
+  static String words(FormatProfile? f) => switch (f) {
+    null || FormatProfile.original => 'Original',
+    FormatProfile.cd => 'CD (FLAC 16/44.1)',
+    _ => f.transferLabel,
+  };
+}
+
+/// Chooses the copy a streamed song plays from (D2.3's rule, with the 5.3
+/// stream quality): the device's own file when it is there ([exists]),
+/// else, from the connected devices, in this order:
+///
+/// 1. the best copy that fits the quality its device streams at
+///    ([StreamDevice.cap]) and isn't clearly below it: no conversion;
+/// 2. else the best copy converted down to that quality by the device
+///    holding it;
+/// 3. else the best copy that fits, however far below;
+/// 4. else the fewest bytes (it may pause).
+///
+/// A device with no cap fits every copy, so a device on a free path beats
+/// a better copy behind a limited one (5.3 R8). [can]: the formats the
+/// player decodes (null: any). [pin]: the copy the listener chose in the
+/// quality menu (5.0 D2.7), for this play only, as it is; copies with its
+/// hash still carry on when its device drops. [original]: no cap at all
+/// (the listener asked for the original). [prefer]: the device to stream
+/// from first when it is connected and holds a copy that fits ("Stream
+/// from first", 5.3 R10). Throws [StreamFailed] with the reason when none
+/// can play.
 StreamPlan planStream(
   List<SongCopy> copies, {
   required List<StreamDevice> devices,
-  required bool metered,
   bool Function(SongCopy)? exists,
   Set<String>? can,
   SongCopy? pin,
@@ -505,53 +668,78 @@ StreamPlan planStream(
             if (sameFile(c, pin)) c,
         ];
   final from = pinned != null && pinned.isNotEmpty ? pinned : copies;
+  final byUid = {for (final d in devices) d.uid: d};
   final connected = {
     for (final d in devices)
       if (d.connected) d.uid,
   };
-  final slowUids = {
-    for (final d in devices)
-      if (d.connected && d.slow) d.uid,
-  };
-  CopyPick choose(Set<String> reachable, CopyRule rule) =>
-      pickCopy(from, reachable: reachable, can: can, present: on, rule: rule);
-  // The phone's own file first: it needs no network. Then the best on
-  // Wi-Fi, the smallest on mobile data.
-  final rule = metered ? CopyRule.smallest : CopyRule.here;
-  var pick = choose(connected, rule);
-  // "Stream from first" (5.3 R10): the preferred device's copy, unless the
-  // phone has its own file.
+  CopyPick choose(Iterable<SongCopy> list, CopyRule rule, [Set<String>? r]) =>
+      pickCopy(
+        list.toList(),
+        reachable: r ?? connected,
+        can: can,
+        present: on,
+        rule: rule,
+      );
+  FormatProfile? capOf(SongCopy c) =>
+      original || pin != null || c.here ? null : byUid[c.device]?.cap;
+  bool fits(SongCopy c) {
+    final f = capOf(c);
+    return f == null || !copyAbove(c, f);
+  }
+
+  bool near(SongCopy c) {
+    final f = capOf(c);
+    return f == null || !clearlyAbove(formatTier(f), copyTier(c));
+  }
+
+  bool decodes(FormatProfile f) =>
+      can == null ||
+      (f.isLossy
+          ? can.contains('m4a') || can.contains('aac')
+          : can.contains('flac'));
+  // Only a copy above the cap converts: never up from one below it.
+  bool converts(SongCopy c) {
+    final f = capOf(c);
+    return f != null &&
+        copyAbove(c, f) &&
+        byUid[c.device]?.fetchConverted != null &&
+        decodes(f);
+  }
+
+  // 1. Fits and isn't far below (the phone's own file always does); the
+  // preferred device first unless the phone has its own file.
+  final good = from.where((c) => fits(c) && near(c));
+  var pick = choose(good, CopyRule.here);
   if (prefer != null &&
       pin == null &&
       connected.contains(prefer) &&
       pick.copy != null &&
       !pick.copy!.here &&
       pick.copy!.device != prefer) {
-    final p = choose({prefer}, rule);
+    final p = choose(good, CopyRule.here, {prefer});
     if (p.copy != null) pick = p;
   }
-  final first = pick.copy;
-  if (!metered &&
-      pin == null &&
-      first != null &&
-      !first.here &&
-      slowUids.contains(first.device)) {
-    final byUid = {for (final d in devices) d.uid: d};
-    final holder = byUid[first.device]!;
-    final converts =
-        !original &&
-        holder.fetchConverted != null &&
-        worthConverting(first) &&
-        (can == null || can.contains('m4a') || can.contains('aac'));
-    // Over a slow path: a device on a fast one first (5.3 R8), else the
-    // holder converts (R7), else the fewest bytes (R4).
-    final fast = choose(connected.difference(slowUids), CopyRule.here);
-    if (fast.copy != null) {
-      pick = fast;
-    } else if (!converts && !original) {
-      pick = choose(connected, CopyRule.smallest);
+  // 2. Converted down by the device holding it (5.3 R7).
+  if (pick.copy == null) {
+    final conv = choose(from.where(converts), CopyRule.here).copy;
+    if (conv != null) {
+      final holder = byUid[conv.device]!;
+      final f = capOf(conv)!;
+      final as = streamAs(f);
+      final fetch = holder.fetchConverted!;
+      return StreamPlan(
+        copy: conv,
+        variant: as,
+        sources: [
+          RangeSource(holder.uid, holder.name, (s, n) => fetch(conv, s, n, as)),
+        ],
+      );
     }
   }
+  // 3. Fits, however far below; 4. the fewest bytes.
+  if (pick.copy == null) pick = choose(from.where(fits), CopyRule.here);
+  if (pick.copy == null) pick = choose(from, CopyRule.smallest);
   final c = pick.copy;
   if (c == null) {
     throw StreamFailed(
@@ -559,27 +747,6 @@ StreamPlan planStream(
     );
   }
   if (c.here) return StreamPlan(copy: c, localPath: c.path);
-  final byUid = {for (final d in devices) d.uid: d};
-  // A thin way to the device holding it: stream a converted copy from that
-  // device alone (other encoders' bytes differ), unless the listener chose
-  // this copy or the original (5.3 R7).
-  final holder = byUid[c.device];
-  if (!original &&
-      pin == null &&
-      holder != null &&
-      holder.slow &&
-      holder.fetchConverted != null &&
-      worthConverting(c) &&
-      (can == null || can.contains('m4a') || can.contains('aac'))) {
-    final conv = holder.fetchConverted!;
-    return StreamPlan(
-      copy: c,
-      variant: 'aac256',
-      sources: [
-        RangeSource(holder.uid, holder.name, (s, n) => conv(c, s, n, 'aac256')),
-      ],
-    );
-  }
   final same = [
     c,
     if (c.sha case final sha? when sha.isNotEmpty)

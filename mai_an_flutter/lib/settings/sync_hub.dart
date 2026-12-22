@@ -5,7 +5,8 @@ import '../convert/transcoder.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:mai_an_core/catalogue.dart' show DeviceRole, FormatProfile;
+import 'package:mai_an_core/catalogue.dart'
+    show DeviceRole, FormatProfile, StreamQuality;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/notify.dart';
@@ -433,10 +434,12 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       final s = m.discoveredServer;
       final name = '${s?['name'] ?? 'Mai An Companion'}';
       final ip = '${s?['ip'] ?? ''}';
-      final why = m.viaRemote() ? m.whyRelayed : null;
+      // Over the tunnel: one plain line on how it got there (5.3 direct
+      // first), with the round trip.
+      final dial = m.dialLine;
+      final ms = m.remote?.pathLabel?.split(' · ').skip(1).firstOrNull;
       final via = m.viaRemote()
-          ? 'remote, ${m.remote?.pathLabel ?? 'connecting'}'
-                '${why == null ? '' : ': ${why[0].toLowerCase()}${why.substring(1)}'}'
+          ? null
           : (ip == '127.0.0.1' || ip == '::1')
           ? 'USB'
           : ip;
@@ -444,7 +447,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       final server = m.computerRole == DeviceRole.server;
       status =
           'Connected · $name${server ? ', the server' : ''}'
-          '${os == null ? '' : ', $os'} ($via)';
+          '${os == null ? '' : ', $os'}'
+          '${via != null ? ' ($via)' : dial == null ? ' (connecting)' : '\n$dial${ms == null ? '' : ' · $ms'}'}';
       if (m.linkProblem case final p?) {
         dot = context.warning;
         status = 'Paired with $name, not syncing: $p';
@@ -834,78 +838,94 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     if (st == null || (m.known.all.isEmpty && !m.isConnected)) return null;
     return ListenableBuilder(
       listenable: st,
-      builder: (context, _) => SettingsSection(
-        header: 'Streaming',
-        info:
-            'A song this phone hasn\'t got can play from the computer that '
-            'has it: tap a grey song, then Play. It plays as it arrives, the '
-            'best copy on Wi-Fi and the smallest on mobile data, and is kept '
-            'here so the next play needs no network. The household\'s '
-            'server is asked first when it has the song, else the device '
-            'with the best copy; pin a computer under Computers to prefer '
-            'it. On slow connections, such as the relay, a smaller copy '
-            'plays without pauses; Original quality keeps the file as it '
-            'is. Stream songs alone decides whether '
-            'songs stream over mobile data, to this phone and from it to '
-            'a computer: Always streams there without asking, Wi-Fi only '
-            'never does. A song kept whole plays even '
-            'when streaming is off.',
-        children: [
-          SettingsPickerTile<StreamSlow>(
-            leading: const SettingsIcon(Icons.speed_rounded),
-            title: 'On slow connections',
-            subtitle: st.slow.line,
-            value: st.slow,
-            options: [
-              for (final x in StreamSlow.values)
-                SettingsOption(x, x.label, subtitle: x.line),
-            ],
-            onChanged: (x) => unawaited(st.setSlow(x)),
-          ),
-          SettingsPickerTile<int>(
-            leading: const SettingsIcon(Icons.sd_storage_rounded),
-            title: 'Keep at most',
-            subtitle: 'What played longest ago goes first',
-            value: st.limit,
-            options: [
-              for (final b in streamCacheLimits)
-                SettingsOption(b, sizeLabel(b)),
-            ],
-            onChanged: (b) => unawaited(st.setLimit(b)),
-          ),
-          FutureBuilder<int>(
-            future: st.usage(),
-            builder: (context, snap) {
-              final used = snap.data;
-              return SettingsTile(
-                leading: const SettingsIcon(Icons.delete_sweep_rounded),
-                title: 'Clear streamed songs',
-                subtitle: switch (used) {
-                  null when snap.hasError => 'Usage unavailable',
-                  null => 'Checking cache usage…',
-                  0 => 'Nothing kept',
-                  _ => '${sizeLabel(used)} kept on this phone',
-                },
-                onTap: used == null || used == 0
-                    ? null
-                    : () async {
-                        final ok = await confirmDelete(
-                          context,
-                          title: 'Clear streamed songs?',
-                          message:
-                              'They play from the computer again next time. '
-                              'Your library is not touched.',
-                          confirmLabel: 'Clear',
-                        );
-                        if (ok) await st.clear();
-                      },
-              );
-            },
-          ),
-        ],
-      ),
+      builder: (context, _) => _streamSettings(st, st.quality),
     );
   }
+
+  Widget _streamSettings(SongStreamer st, StreamQuality q) => SettingsSection(
+    header: 'Streaming',
+    info:
+        'A song this phone hasn\'t got can play from the computer that '
+        'has it: tap a grey song, then Play. It plays as it arrives and '
+        'is kept here so the next play needs no network. The '
+        'household\'s server is asked first when it has the song, else '
+        'the device with the best copy; pin a computer under Computers '
+        'to prefer it.\n\n'
+        'A metered network is mobile data, or a Wi-Fi the phone marks '
+        'as metered (a hotspot, a capped plan). On other networks songs '
+        'stream as the original. On a metered one they stream at the '
+        'quality chosen here, made smaller by the computer when the file '
+        'is above it; a file already at or below it plays as it is. '
+        'When only the relay connects the two, songs play at Optimised '
+        '(AAC 256) so they don\'t pause. A quality picked in the player '
+        'stays for the songs after it, until the network changes.\n\n'
+        'Stream songs alone decides whether songs stream over mobile '
+        'data, to this phone and from it to a computer: Always streams '
+        'there without asking, Wi-Fi only never does. A song kept whole '
+        'plays even when streaming is off.',
+    children: [
+      SettingsTile.toggle(
+        leading: const SettingsIcon(Icons.signal_cellular_alt_rounded),
+        title: 'Stream originals on metered networks',
+        subtitle: q.originalsMetered
+            ? 'Files as they are, on mobile data too'
+            : 'Smaller copies on mobile data and metered Wi-Fi',
+        value: q.originalsMetered,
+        onChanged: (on) => unawaited(st.setOriginalsMetered(on)),
+      ),
+      if (!q.originalsMetered)
+        SettingsPickerTile<FormatProfile>(
+          leading: const SettingsIcon(Icons.speed_rounded),
+          title: 'Quality on metered networks',
+          subtitle: 'The highest streamed there',
+          value: q.metered,
+          options: [
+            for (final f in StreamQuality.tiers)
+              SettingsOption(f, StreamQuality.words(f)),
+          ],
+          onChanged: (f) => unawaited(st.setMeteredQuality(f)),
+        ),
+      SettingsPickerTile<int>(
+        leading: const SettingsIcon(Icons.sd_storage_rounded),
+        title: 'Keep at most',
+        subtitle: 'What played longest ago goes first',
+        value: st.limit,
+        options: [
+          for (final b in streamCacheLimits) SettingsOption(b, sizeLabel(b)),
+        ],
+        onChanged: (b) => unawaited(st.setLimit(b)),
+      ),
+      FutureBuilder<int>(
+        future: st.usage(),
+        builder: (context, snap) {
+          final used = snap.data;
+          return SettingsTile(
+            leading: const SettingsIcon(Icons.delete_sweep_rounded),
+            title: 'Clear streamed songs',
+            subtitle: switch (used) {
+              null when snap.hasError => 'Usage unavailable',
+              null => 'Checking cache usage…',
+              0 => 'Nothing kept',
+              _ => '${sizeLabel(used)} kept on this phone',
+            },
+            onTap: used == null || used == 0
+                ? null
+                : () async {
+                    final ok = await confirmDelete(
+                      context,
+                      title: 'Clear streamed songs?',
+                      message:
+                          'They play from the computer again next time. '
+                          'Your library is not touched.',
+                      confirmLabel: 'Clear',
+                    );
+                    if (ok) await st.clear();
+                  },
+          );
+        },
+      ),
+    ],
+  );
 
   /// The computers this phone is paired with (5.0 C.4), when there are
   /// several: which is in use, moving to another, forgetting one.

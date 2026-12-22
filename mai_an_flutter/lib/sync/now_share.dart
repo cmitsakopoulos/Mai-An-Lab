@@ -4,7 +4,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:mai_an_core/catalogue.dart' show CopyChoice;
+import 'package:mai_an_core/catalogue.dart'
+    show CopyChoice, FormatProfile, QualityMenu, StreamQuality;
 
 import '../data/library_repository.dart' show Track;
 import '../player/playback_backend.dart' show Repeat;
@@ -165,6 +166,12 @@ class NowShare {
   /// on the phone's player.
   Future<List<CopyChoice>> Function()? copies;
   Future<void> Function(CopyChoice choice)? chooseCopy;
+
+  /// The streaming quality for the row playing (5.3), null when it doesn't
+  /// stream, and the pick that holds for the songs after (null: back to
+  /// the setting): the page's quality button on the phone's player.
+  Future<QualityMenu?> Function()? qualityMenu;
+  Future<void> Function(FormatProfile? quality)? pickQuality;
 
   /// Sends a cover to the Mac (CompanionClient.postNowArt).
   Future<void> Function(String key, List<int> bytes)? uploadArt;
@@ -349,6 +356,7 @@ class NowShare {
     'player.start_radio',
     'player.copies',
     'player.copy',
+    'player.quality',
   ];
 
   /// Register playback RPC methods on [rpc].
@@ -383,6 +391,48 @@ class NowShare {
         handler: (p, _) async => {
           'path': player.nowPlaying?.path,
           'copies': [for (final c in await list()) c.toJson()],
+          'quality': switch (await qualityMenu?.call()) {
+            final q? => {
+              'yours': q.yours,
+              'setting': q.setting,
+              'picks': [
+                for (final e in q.picks)
+                  {
+                    'value': e.quality.wire,
+                    'title': e.title,
+                    'detail': e.detail,
+                    'chosen': e.chosen,
+                  },
+              ],
+            },
+            null => null,
+          },
+        },
+      ),
+      RpcMethod(
+        name: 'player.quality',
+        version: 1,
+        mutates: true,
+        summarize: (p) => 'quality=${p['quality']}',
+        handler: (p, _) async {
+          final pick = pickQuality;
+          final v = p['quality'];
+          final f = v == null ? null : StreamQuality.pickOf(v);
+          if (pick == null || (v != null && f == null)) {
+            throw const RpcException(
+              RpcException.notFound,
+              'That isn\'t a streaming quality',
+            );
+          }
+          if (await qualityMenu?.call() == null) {
+            throw const RpcException(
+              RpcException.unavailable,
+              'The song playing doesn\'t stream',
+            );
+          }
+          await pick(f);
+          _soon();
+          return {'ok': true};
         },
       ),
       RpcMethod(

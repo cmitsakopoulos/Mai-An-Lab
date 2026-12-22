@@ -43,6 +43,7 @@ class LinkFact {
     this.rttMs,
     this.relay,
     this.seen,
+    this.how,
   });
 
   final String uid;
@@ -51,6 +52,9 @@ class LinkFact {
 
   /// The relay in use, for a [LinkPath.relay] edge (its host).
   final String? relay;
+
+  /// How the tunnel reached it, in one plain line (5.3 direct first).
+  final String? how;
 
   /// When it was last heard from.
   final DateTime? seen;
@@ -226,6 +230,7 @@ class GraphEdge {
     required this.path,
     this.rttMs,
     this.relay,
+    this.how,
     this.flows = const [],
     this.shared,
   });
@@ -235,6 +240,9 @@ class GraphEdge {
   final LinkPath path;
   final double? rttMs;
   final String? relay;
+
+  /// How the tunnel reached [b], in one plain line (5.3 direct first).
+  final String? how;
 
   /// Activity lens: what moves now.
   final List<Flow> flows;
@@ -251,6 +259,7 @@ class GraphEdge {
     'path': path.name,
     'rtt_ms': ?rttMs,
     'relay': ?relay,
+    'how': ?how,
     if (flows.isNotEmpty) 'flows': [for (final f in flows) f.toJson()],
     if (flows.isNotEmpty) 'rate': rate,
     'shared': ?shared,
@@ -337,6 +346,7 @@ NetworkGraph buildGraph({
         path: path,
         rttMs: path.up ? l?.rttMs : null,
         relay: path == LinkPath.relay ? l?.relay : null,
+        how: path.up ? l?.how : null,
         flows: [
           for (final f in flows)
             if (f.uid == d.uid) f,

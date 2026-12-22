@@ -126,7 +126,27 @@ class LinkWatch {
     final peer = e['peer'];
     journal.add('p2p.$kind', {
       if (peer is String && peer.length > 10) 'peer': peer.substring(0, 10),
-      for (final k in const ['path', 'addr', 'rtt_ms', 'why', 'connects'])
+      for (final k in const [
+        'path',
+        'addr',
+        'rtt_ms',
+        'why',
+        'connects',
+        // 5.3 direct first: time to direct, and the dial's known addresses.
+        'after_ms',
+        'from',
+        'waited_ms',
+        'late',
+        'known',
+        'ms',
+        // Router port mapping (no address: the journal never holds the
+        // public one).
+        'mapped',
+        'protocol',
+        'upnp',
+        'pcp',
+        'nat_pmp',
+      ])
         if (e[k] != null) k: e[k],
     });
   }

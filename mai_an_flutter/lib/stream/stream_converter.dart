@@ -1,0 +1,103 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:mai_an_core/catalogue.dart' show FormatProfile;
+
+import '../convert/transcoder.dart';
+import '../sync/rpc.dart';
+
+/// The phone's smaller copies for the computer's player (5.3 stream
+/// quality): one of its own files converted whole to AAC 320, 256 or 192,
+/// kept for the parts that follow, the last [keep] of them. Throws
+/// [RpcException] when it can't now (a CD copy, a low battery off the
+/// charger, the conversion failed): the computer then plays the file as it
+/// is.
+class StreamConverter {
+  StreamConverter({
+    required this.dir,
+    required this.toAac,
+    this.battery,
+    this.keep = 4,
+  });
+
+  final Directory dir;
+
+  /// Converts [src] to AAC at [kbps] into [dst].
+  final Future<TranscodeOutcome> Function(String src, String dst, int kbps)
+  toAac;
+
+  /// The battery now; null: never refuses for it.
+  final Future<TranscodeBatteryStatus?> Function()? battery;
+  final int keep;
+
+  final _making = <String, Future<String>>{};
+
+  /// The path of [path] converted to [as].
+  Future<String> convert(String path, FormatProfile as) async {
+    final kbps = switch (as) {
+      FormatProfile.high ||
+      FormatProfile.aac256 ||
+      FormatProfile.aac192 => as.bitrateKbps!,
+      _ => throw const RpcException(
+        RpcException.unavailable,
+        'The phone converts to AAC only',
+      ),
+    };
+    final f = File(path);
+    final st = f.statSync();
+    final name = sha1
+        .convert(
+          utf8.encode('$path|${st.size}|${st.modified.toIso8601String()}'),
+        )
+        .toString()
+        .substring(0, 20);
+    final out = File('${dir.path}/$name-$kbps.m4a');
+    if (out.existsSync()) {
+      out.setLastModifiedSync(DateTime.now());
+      return out.path;
+    }
+    final k = out.path;
+    return _making[k] ??= _make(path, out, kbps).whenComplete(() {
+      _making.remove(k);
+    });
+  }
+
+  Future<String> _make(String path, File out, int kbps) async {
+    final b = await battery?.call();
+    if (b != null && b.isLow && !b.plugged) {
+      throw const RpcException(
+        RpcException.unavailable,
+        'The phone\'s battery is low: it sends songs as they are',
+      );
+    }
+    await dir.create(recursive: true);
+    final part = '${out.path}.part';
+    final r = await toAac(path, part, kbps);
+    if (!r.ok) {
+      try {
+        File(part).deleteSync();
+      } catch (_) {}
+      throw RpcException(
+        RpcException.unavailable,
+        r.reason ?? 'The phone couldn\'t convert it',
+      );
+    }
+    await File(part).rename(out.path);
+    _trim();
+    return out.path;
+  }
+
+  /// Keeps the newest [keep] copies.
+  void _trim() {
+    final all = [
+      for (final e in dir.listSync())
+        if (e is File && e.path.endsWith('.m4a')) e,
+    ]..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
+    for (final f in all.skip(keep)) {
+      try {
+        f.deleteSync();
+      } catch (_) {}
+    }
+  }
+}

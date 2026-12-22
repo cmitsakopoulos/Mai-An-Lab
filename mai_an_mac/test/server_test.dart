@@ -487,6 +487,38 @@ void main() {
         headers: {'range': 'bytes=0-3'},
       );
       expect(String.fromCharCodes(plain.bytes), 'fLaC');
+      // Every tier the player can pick, each its own copy (5.3 Q2.1).
+      Future<(String?, String, int)> asked(String as) async {
+        final r = await call(
+          'GET',
+          '/api/v1/file?loc=music&path=noise.flac&as=$as',
+          token: token,
+          headers: {'range': 'bytes=0-15'},
+        );
+        expect(r.status, 206, reason: as);
+        return (
+          r.headers.value('x-converted'),
+          String.fromCharCodes(r.bytes.sublist(0, 8)),
+          int.parse(r.headers.value('content-range')!.split('/').last),
+        );
+      }
+
+      final (c320, h320, n320) = await asked('aac_320k');
+      final (c192, h192, n192) = await asked('aac_192k');
+      final (cCd, hCd, nCd) = await asked('flac_16');
+      expect((c320, h320.substring(4)), ('aac_320k', 'ftyp'));
+      expect((c192, h192.substring(4)), ('aac_192k', 'ftyp'));
+      expect(n192, lessThan(n320));
+      expect((cCd, hCd.substring(0, 4)), ('flac_16', 'fLaC'));
+      expect(nCd, lessThan(size));
+      // A quality it doesn't know: refused, never the original instead.
+      final bogus = await call(
+        'GET',
+        '/api/v1/file?loc=music&path=noise.flac&as=opus_96k',
+        token: token,
+        headers: {'range': 'bytes=0-3'},
+      );
+      expect(bogus.status, 400);
     });
 
     test('a stream to a phone is in the link journal (5.3)', () async {

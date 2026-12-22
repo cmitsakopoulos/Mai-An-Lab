@@ -220,7 +220,6 @@ void main() {
     final own = planStream(
       copies,
       devices: [dev],
-      metered: false,
       exists: (_) => true,
       pin: mp3,
     );
@@ -228,7 +227,6 @@ void main() {
     final far = planStream(
       copies,
       devices: [dev],
-      metered: false,
       exists: (_) => true,
       pin: studio,
     );
@@ -251,7 +249,6 @@ void main() {
     final lite = planStream(
       copies,
       devices: [thin],
-      metered: false,
       exists: (_) => false,
     );
     expect(lite.copy?.path, '/b/1.flac');
@@ -268,7 +265,6 @@ void main() {
     final asIs = planStream(
       copies,
       devices: [thin],
-      metered: false,
       exists: (_) => false,
       original: true,
     );
@@ -276,7 +272,6 @@ void main() {
     final chosen = planStream(
       copies,
       devices: [thin],
-      metered: false,
       exists: (_) => false,
       pin: studio,
     );
@@ -286,7 +281,6 @@ void main() {
       planStream(
         copies,
         devices: [dev],
-        metered: false,
         exists: (_) => false,
       ).variant,
       isNull,
@@ -307,14 +301,12 @@ void main() {
     final small = planStream(
       more,
       devices: [slowOnly],
-      metered: false,
       exists: (_) => false,
     );
     expect((small.copy?.path, small.variant), ('/b/1.mp3', null));
     final full = planStream(
       more,
       devices: [dev],
-      metered: false,
       exists: (_) => false,
     );
     expect(full.copy?.path, '/b/1.flac');
@@ -329,7 +321,6 @@ void main() {
     final route = planStream(
       more,
       devices: [thin, box],
-      metered: false,
       exists: (_) => false,
     );
     expect((route.copy?.path, route.variant), ('/c/1.flac', null));
@@ -338,7 +329,6 @@ void main() {
       planStream(
         more,
         devices: [thin, box],
-        metered: false,
         exists: (_) => false,
         pin: studio,
       ).copy?.path,
@@ -355,7 +345,6 @@ void main() {
       final p = planStream(
         more,
         devices: [studioFast, box],
-        metered: false,
         exists: (_) => false,
         prefer: uid,
       );
@@ -366,7 +355,6 @@ void main() {
       planStream(
         more,
         devices: [thin, box],
-        metered: false,
         exists: (_) => false,
         prefer: b.uid,
       ).copy?.path,
@@ -376,7 +364,6 @@ void main() {
       planStream(
         more,
         devices: [dev],
-        metered: false,
         exists: (_) => false,
         prefer: 'nobody',
       ).copy?.path,

@@ -18,6 +18,8 @@ class LiveLink {
     this.capabilities,
     this.device = '',
     this.sleeps = false,
+    this.metered,
+    this.reach,
     Future<WebSocket> Function(String url, Map<String, String> headers)?
     connect,
     this.backoff = defaultBackoff,
@@ -46,6 +48,16 @@ class LiveLink {
   /// here whole, ahead, while the phone answers. An Android phone keeps
   /// serving, so the computer just streams.
   final bool sleeps;
+
+  /// This phone's network is metered (mobile data, or Wi-Fi the system
+  /// marks metered), said in `hello` and in `net` frames ([sendNet]): the
+  /// computer counts a stream as metered when either end is (5.3).
+  final bool Function()? metered;
+
+  /// What this phone's network lets through (`p2pReach`: facts, no
+  /// address), said in `hello` and `net` frames for the computer's status
+  /// line (5.3 direct first).
+  final Map<String, Object?>? Function()? reach;
 
   /// A frame from the Mac other than hello and pong. [reconnected] is true
   /// for the hello of every connection after the first, when a poke may
@@ -122,6 +134,13 @@ class LiveLink {
     } catch (_) {}
   }
 
+  /// Says whether this phone's network is metered now (5.3).
+  /// [reach] too, when known.
+  void sendNet({required bool metered}) {
+    if (!up) return;
+    send({'t': 'net', 'metered': metered, 'reach': ?reach?.call()});
+  }
+
   /// Push an updated versioned method map while the socket is open.
   void sendCapabilities(Map<String, int> methods) {
     if (!up) return;
@@ -152,6 +171,8 @@ class LiveLink {
       'device': device,
       if (caps != null && caps.isNotEmpty) 'can': caps,
       if (sleeps) 'sleeps': true,
+      if (metered?.call() == true) 'metered': true,
+      'reach': ?reach?.call(),
     });
     ws.listen(
       (data) {

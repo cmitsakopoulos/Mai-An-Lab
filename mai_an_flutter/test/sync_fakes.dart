@@ -106,7 +106,7 @@ class FakeCompanionClient extends CompanionClient {
     Duration timeout = const Duration(seconds: 20),
   }) async {
     _reach();
-    mac.ranges.add('$host:$start');
+    mac.ranges.add(['$host:$start', ?as].join(':'));
     return (bytes: Uint8List(length), total: 1000);
   }
 

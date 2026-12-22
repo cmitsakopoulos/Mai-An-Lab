@@ -705,6 +705,8 @@ function renderInspector(s) {
         insKv('clock', 'Latency', e.rtt_ms != null ? msText(e.rtt_ms) : '—'),
         e.relay ? insKv('server', 'Relay', relayName, null, null, e.relay) : null,
         e.shared != null ? insKv('note', 'Shared library', compact(e.shared) + ' tracks') : null));
+    // 5.3 direct first: how the tunnel reached it, in one plain line.
+    if (e.how) kids.push(el('div', {class: 'small mute', style: 'margin-top:8px'}, e.how));
     if ((e.flows || []).length) {
       kids.push(el('div', {class: 'net-ins-list'},
         ...(e.flows || []).map(f => item('acc', f.what === 'stream' ? 'play' : 'send',
