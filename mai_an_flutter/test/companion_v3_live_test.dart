@@ -440,6 +440,21 @@ void main() {
         }
         expect(((await _state(uiPort))['live'] as Map)['up'], isTrue);
 
+        // Low power switched on the page: the phone's switch follows at once;
+        // the phone turns it off again.
+        expect(m.computerLowPower, isFalse);
+        await _post(uiPort, '/api/service', {'name': 'low_power', 'on': true});
+        await _until(
+          () => m.computerLowPower == true,
+          within: const Duration(seconds: 3),
+          reason: 'low power was not followed',
+        );
+        expect(await m.setComputerLowPower(false), isNull);
+        expect(
+          ((await _state(uiPort))['services'] as Map)['low_power'],
+          isFalse,
+        );
+
         // A track dropped on the Mac: the phone starts on it at once.
         final f = File('${dir.path}/song.flac')..writeAsBytesSync([1, 2, 3]);
         var sw = Stopwatch()..start();

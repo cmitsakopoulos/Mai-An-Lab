@@ -379,12 +379,13 @@ echo so > ../app/android/app/src/main/jniLibs/arm64-v8a/libmaian_p2p.so
       expect(r.json['reason'], 'offload_off');
     });
 
-    test('low-power analysis runs one job at a time', () async {
-      await srv.setService('gentle', true);
-      expect(srv.pool.size, 1);
-      await srv.setService('gentle', false);
-      expect(srv.pool.size, greaterThanOrEqualTo(1));
-      expect(srv.settings.get('dsp_gentle'), false);
+    test('low power is remembered; the old name is gone', () async {
+      await srv.setService('low_power', true);
+      expect(srv.lowPower, isTrue);
+      expect(Settings.load(srv.home).get('low_power'), true);
+      await srv.setService('low_power', false);
+      expect(srv.lowPower, isFalse);
+      await expectLater(srv.setService('gentle', true), throwsFormatException);
     });
 
     test('switches are remembered across restarts', () async {

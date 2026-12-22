@@ -823,6 +823,43 @@ void main() {
     });
   });
 
+  testWidgets('low power on the computer: switched here, followed from there', (
+    tester,
+  ) async {
+    final low = find.byKey(const ValueKey('low-power-switch'));
+    make(tester, enabled: true);
+    pair();
+    await pumpHub(tester);
+    await connect(tester);
+    expect(m.computerLowPower, isNull);
+    expect(low, findsNothing, reason: 'a computer without the switch');
+
+    // Updated there: the next ping says so.
+    mac.lowPower = false;
+    m.handleAppResume();
+    await tester.pumpAndSettle();
+    expect(low, findsOneWidget);
+    await tester.ensureVisible(low);
+    await tester.tap(low);
+    await tester.pumpAndSettle();
+    expect(mac.lowPower, isTrue);
+    expect(m.computerLowPower, isTrue);
+    expect(find.text('Only syncs and sends songs; the rest waits'), findsOne);
+
+    mac.lowPower = false;
+    m.handleAppResume();
+    await tester.pumpAndSettle();
+    expect(find.text('Off: everything runs'), findsOne);
+
+    // Out of reach: it says so and stays as it was.
+    mac.up = false;
+    await tester.tap(low);
+    await tester.pumpAndSettle();
+    expect(snacks.last, contains('Could not reach Test Mac'));
+    expect(m.computerLowPower, isNot(isTrue));
+    await drain(tester);
+  });
+
   testWidgets('in the app: the sync notification target, Keep in the menu', (
     tester,
   ) async {

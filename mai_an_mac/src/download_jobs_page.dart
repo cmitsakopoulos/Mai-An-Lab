@@ -6,6 +6,7 @@ Map<String, Object?> downloadJobPage(
   DownloadJob job,
   String deviceName, {
   bool resumed = false,
+  bool waits = false,
 }) {
   final items = job.progress.items;
   final done = items
@@ -25,6 +26,11 @@ Map<String, Object?> downloadJobPage(
   final progress = job.progress;
   final phase = job.phase;
   final (line, tone) = switch (phase) {
+    _ when waits && !phase.terminal => (
+      'Waiting: low power is on for $deviceName'
+          '${done > 0 ? ' — $done of $total done' : ''}',
+      'waiting',
+    ),
     DownloadJobPhase.queued => ('Queued on $deviceName', 'waiting'),
     DownloadJobPhase.waitingForHandover => (
       'Waiting for the phone to hand over to $deviceName',

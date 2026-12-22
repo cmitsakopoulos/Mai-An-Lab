@@ -16,12 +16,16 @@ class LibraryConversion {
     this.catalogue,
     this.locations,
     this.ffmpeg,
-    this.deviceName,
-  );
+    this.deviceName, {
+    this.hold,
+  });
   final Catalogue catalogue;
   final MacLocations locations;
   final Ffmpeg ffmpeg;
   final String deviceName;
+
+  /// While low power is on (5.3): what the next song waits for.
+  final Future<void>? Function()? hold;
   final _approved = <String, Map<String, _ApprovedCopy>>{};
 
   void clear(String uid) => _approved.remove(uid);
@@ -95,6 +99,11 @@ class LibraryConversion {
       );
     final profile = FormatProfile.tryParse(job.tier)!;
     for (final (i, item) in job.items.indexed) {
+      while (!work.stopped) {
+        final wait = hold?.call();
+        if (wait == null) break;
+        await Future.any([wait, work.whenStopped]);
+      }
       if (work.stopped) return;
       final spec = files[item.id]!;
       final src = File(spec.path);

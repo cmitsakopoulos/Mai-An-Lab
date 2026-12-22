@@ -1640,6 +1640,25 @@ class UiServer {
           'application/json',
           jsonEncode(await _household()),
         );
+      // Low power on this computer or another (5.3).
+      case '/api/household/low-power':
+        final b = await _body(req);
+        final uid = b['uid'], on = b['on'];
+        if (on is! bool) return _bad(req, 'Say on or off');
+        if (uid == null ||
+            (server.home.catalogueOpen && uid == server.home.sync.deviceUid)) {
+          await server.setService('low_power', on);
+        } else {
+          final p = server.peers.byUid('$uid');
+          if (p == null) return _bad(req, 'No such computer', 404);
+          try {
+            await server.peers.setLowPower(p, on);
+          } on PeerError catch (e) {
+            return _bad(req, e.message);
+          }
+          server.changed();
+        }
+        return _ok(req);
       // The household's logins (5.2 F11): one per service, set here and
       // the same on every phone and Companion.
       case '/api/logins/set':

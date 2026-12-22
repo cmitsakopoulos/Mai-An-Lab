@@ -19,24 +19,41 @@ class AddressedDownloadRunner {
     required this.device,
     required this.workers,
     required this.onChange,
+    this.held,
   });
 
   final DownloadJobs jobs;
   final String device;
   final Map<String, AddressedDownloadWork> workers;
   final void Function(DownloadJob? finished) onChange;
-  ActiveDownload? _active;
-  Future<void>? _running;
+
+  /// Whether jobs of a source wait (low power, 5.3: Convert copies). One
+  /// already running waits between its own songs, set aside in [_parked] so
+  /// the other downloads don't wait behind it.
+  final bool Function(String source)? held;
+  ActiveDownload? _active, _parked;
+  final _running = <ActiveDownload, Future<void>>{};
   bool _checkedInterrupted = false;
   bool _closed = false;
 
   void tick() {
     if (_closed) return;
-    if (_active case final active?) {
+    for (final active in [?_active, ?_parked]) {
       if (jobs.get(active.request.uid)?.cancelRequested == true) active.stop();
       if (jobs.pauseRequested(active.request)) active.pause();
-      return;
     }
+    bool waits(String source) => held?.call(source) ?? false;
+    if (_active case final active?
+        when _parked == null && waits(active.request.source)) {
+      _parked = active;
+      _active = null;
+    } else if (_active == null &&
+        _parked != null &&
+        !waits(_parked!.request.source)) {
+      _active = _parked;
+      _parked = null;
+    }
+    if (_active != null) return;
     final own = jobs.list(targetDevice: device).reversed;
     if (!_checkedInterrupted) {
       _checkedInterrupted = true;
@@ -57,6 +74,7 @@ class AddressedDownloadRunner {
     for (final job in own) {
       final resuming = job.phase == DownloadJobPhase.pausedInUse;
       if (job.phase != DownloadJobPhase.queued && !resuming) continue;
+      if (waits(job.source) && !job.cancelRequested) continue;
       final work = workers[job.source];
       if (resuming && job.cancelRequested) {
         ActiveDownload(jobs, job, onChange)
@@ -94,7 +112,7 @@ class AddressedDownloadRunner {
           ))
         continue;
       final active = _active = ActiveDownload(jobs, job, onChange);
-      _running = _run(active, work);
+      _running[active] = _run(active, work);
       break;
     }
   }
@@ -112,7 +130,9 @@ class AddressedDownloadRunner {
       try {
         active.finish(failure: failure);
       } finally {
-        _active = null;
+        if (identical(_active, active)) _active = null;
+        if (identical(_parked, active)) _parked = null;
+        unawaited(_running.remove(active));
       }
     }
   }
@@ -120,16 +140,16 @@ class AddressedDownloadRunner {
   /// Stops the running job, if its source is one of [sources], and records
   /// [failure] as the reason: it is failed loudly, never resumed.
   void stopActive(DownloadFailure failure, {required Set<String> sources}) {
-    final active = _active;
-    if (active != null && sources.contains(active.request.source)) {
-      active.stopWith(failure);
+    for (final active in [?_active, ?_parked]) {
+      if (sources.contains(active.request.source)) active.stopWith(failure);
     }
   }
 
   Future<void> close() async {
     _closed = true;
     _active?.stop();
-    await _running;
+    _parked?.stop();
+    await Future.wait(_running.values.toList());
   }
 }
 

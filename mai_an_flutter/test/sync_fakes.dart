@@ -73,6 +73,9 @@ class FakeMac {
   String? keeps;
   final kept = <String>[];
 
+  /// Low power there (5.3); null: a computer from before the switch.
+  bool? lowPower;
+
   bool reachable(String h, int p) =>
       up && ((h == host && p == port) || also.contains((h, p)));
 }
@@ -125,6 +128,7 @@ class FakeCompanionClient extends CompanionClient {
       'uid': ?mac.uid,
       'p2p': ?mac.p2p,
       'keeps': ?mac.keeps,
+      'low_power': ?mac.lowPower,
     };
   }
 
@@ -141,6 +145,12 @@ class FakeCompanionClient extends CompanionClient {
       'unknown': const [],
       'choice': mac.keeps ?? 'independent',
     };
+  }
+
+  @override
+  Future<bool> setLowPower(bool on) async {
+    _reach();
+    return mac.lowPower = on;
   }
 
   @override

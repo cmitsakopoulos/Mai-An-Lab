@@ -37,6 +37,7 @@ class SelfUpdate {
     required this.version,
     required this.bundle,
     this.devBuild = false,
+    this.endsWithPage = false,
     GithubReleases? github,
     this.log,
     this.onChange,
@@ -79,6 +80,10 @@ class SelfUpdate {
 
   /// Started with `--default-watch-apk` (make_app.sh without --release).
   final bool devBuild;
+
+  /// Opened from its app icon (`maian open`): the new version ends with its
+  /// page too, instead of staying in the background.
+  final bool endsWithPage;
   final GithubReleases github;
   final void Function(String)? log;
   final void Function()? onChange;
@@ -318,7 +323,10 @@ class SelfUpdate {
         bundle!.path,
         '${dir.path}/swap.log',
         // systemd sets INVOCATION_ID for a service's processes.
-        if (linux) _env.containsKey('INVOCATION_ID') ? linuxUnit : '',
+        // An app opened from the desktop inherits the desktop's.
+        if (linux)
+          _env.containsKey('INVOCATION_ID') && !endsWithPage ? linuxUnit : '',
+        if (linux && endsWithPage) 'page',
       ]);
       // Let the page hear "restarting" before the server goes.
       await Future<void>.delayed(const Duration(milliseconds: 600));
@@ -361,11 +369,11 @@ class SelfUpdate {
     return '$e';
   }
 
-  /// The script, detached; under systemd (the last argument names the
+  /// The script, detached; under systemd (the fifth argument names the
   /// unit) in a transient unit of its own, so stopping the service doesn't
   /// stop it too.
   static Future<void> _spawn(String script, List<String> args) =>
-      args.length > 4 && args.last.isNotEmpty
+      args.length > 4 && args[4].isNotEmpty
       ? Process.run('systemd-run', [
           '--user',
           '--collect',
@@ -455,10 +463,13 @@ echo "$(date): done"
 /// The Linux swap: waits for the old Companion to end, swaps the
 /// `mai-an-companion` folder (the old one set aside as `.old`, put back if
 /// the swap fails), then starts it again: the systemd unit when one is
-/// named, else `maian serve --headless` in the background.
-/// Arguments: pid, new folder, installed folder, log file, unit or ''.
+/// named, else `maian serve --headless` in the background, or until its page
+/// is closed when the last argument is `page`.
+/// Arguments: pid, new folder, installed folder, log file, unit or '', page.
 const linuxSwapScript = r'''#!/bin/bash
-PID="$1"; NEW="$2"; DEST="$3"; LOG="$4"; UNIT="$5"
+PID="$1"; NEW="$2"; DEST="$3"; LOG="$4"; UNIT="$5"; MODE="${6:-}"
+HOW=(--headless)
+[[ $MODE == page ]] && HOW=(--no-open --quit-with-page)
 exec >>"$LOG" 2>&1
 echo "$(date): updating $DEST"
 start() {
@@ -466,7 +477,7 @@ start() {
     systemctl --user start "$UNIT"
   else
     # setsid where there is one (Linux), so it outlives this script's group.
-    $(command -v setsid || true) nohup "$DEST/bin/maian" serve --headless >/dev/null 2>&1 </dev/null &
+    $(command -v setsid || true) nohup "$DEST/bin/maian" serve "${HOW[@]}" >/dev/null 2>&1 </dev/null &
   fi
 }
 for _ in $(seq 1 150); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done

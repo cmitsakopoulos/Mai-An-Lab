@@ -167,6 +167,7 @@ function computerSpoke(c) {
 
 const hubItems = s => [
   roleItem(null, s.name, s.role),
+  lowPowerItem(null, s.name, s.services.low_power),
   '-',
   {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/household')},
   {label: 'Services on this computer', icon: 'wrench', run: () => go('settings/mac')},
@@ -244,7 +245,7 @@ async function pullEdgeJournal(n) {
 function netSigOf(s) {
   if (!s) return '';
   const cls = (s.clients || []).map(c => `${c.name}:${c.via}:${c.rtt == null ? '' : Math.round(c.rtt)}:${c.ago < 90 ? 1 : 0}:${c.cache || 0}`).join(',');
-  const comps = ((s.household && s.household.computers) || []).map(c => `${c.uid}:${c.role}:${!!c.running}:${c.rtt == null ? '' : Math.round(c.rtt)}:${c.error || ''}:${c.synced || 0}`).join(',');
+  const comps = ((s.household && s.household.computers) || []).map(c => `${c.uid}:${c.role}:${!!c.running}:${c.rtt == null ? '' : Math.round(c.rtt)}:${c.error || ''}:${c.synced || 0}:${!!c.low_power}`).join(',');
   const st = (s.streams || []).map(x => `${x.id || x.key || ''}:${x.rate || 0}`).join(',');
   const off = s.offload ? `${!!s.offload.active}:${s.offload.done || 0}:${s.offload.total || 0}` : '';
   return `${s.role || ''}|${s.songs || 0}|${cls}|${comps}|${st}|${off}|${s.remote ? s.remote.state || '' : ''}`;
@@ -441,6 +442,18 @@ function elsewhere(s, phones, computers) {
   });
 }
 
+/// Low power (5.3) on this computer ([uid] null) or another, on or off.
+function lowPowerItem(uid, name, on) {
+  return {
+    label: on ? 'Turn low power off' : 'Turn low power on', icon: 'battery',
+    title: on ? 'Analysis, conversions and file checks carry on' : 'It only syncs the library and sends and receives songs',
+    run: async () => {
+      const r = await post('/api/household/low-power', {uid, on: !on});
+      if (r._ok) notify('Low power is ' + (on ? 'off' : 'on') + ' for ' + name);
+    },
+  };
+}
+
 /// "Make it the server" / "Make it a Companion", for this computer
 /// ([uid] null) or another (5.0 D2.2).
 function roleItem(uid, name, role) {
@@ -467,6 +480,7 @@ function computerItems(c) {
     c.error ? {note: c.error} : null,
     '-',
     roleItem(c.uid, c.name, c.role),
+    c.low_power == null ? null : lowPowerItem(c.uid, c.name, c.low_power),
     '-',
     {label: 'Remove from the household', icon: 'trash', danger: true, run: () => removeDevice(null, c.name, c.uid)},
   ];
@@ -642,10 +656,10 @@ function renderInspector(s) {
       ? (linked(s) ? 'Live · ' : '') + viaOf(live) + (live.rtt != null ? ' · ' + ms(live.rtt) : '') + ' · ' + ago(live.ago)
       : c ? 'Last seen ' + ago(c.ago) : (target.node && target.node.state === 'asleep' ? 'Asleep · wakeable' : s.away ? s.away.title : 'Not connected');
   } else if (target.kind === 'mac') {
-    subText = ['This computer', roleOf(s.role), m.os ? (m.os_name || 'macOS') + ' ' + m.os : null, s.ips.length ? s.ips[0] + ':' + s.port : 'no network'].filter(Boolean).join(' · ');
+    subText = ['This computer', roleOf(s.role), s.services.low_power ? 'Low power' : null, m.os ? (m.os_name || 'macOS') + ' ' + m.os : null, s.ips.length ? s.ips[0] + ':' + s.port : 'no network'].filter(Boolean).join(' · ');
   } else if (target.kind === 'computer') {
     const c = target.computer;
-    subText = roleOf(c.role) + ' · ' + (c.running ? 'Syncing…' : c.error ? c.error : c.synced ? 'Synced ' + agoMs(c.synced) : 'Not synced yet');
+    subText = roleOf(c.role) + (c.low_power ? ' · Low power' : '') + ' · ' + (c.running ? 'Syncing…' : c.error ? c.error : c.synced ? 'Synced ' + agoMs(c.synced) : 'Not synced yet');
   } else {
     const d = target.device || target.node || {role: 'companion'};
     subText = roleOf(d.role) + ' · Reached through another device';
@@ -667,11 +681,11 @@ function renderInspector(s) {
       ov && b && [b.level, !!b.charging], ov && st && [st.free, st.total], ov && ap && ap.version,
     ] : null,
     target.kind === 'mac' ? [
-      s.name, s.role, !!macAsk, on, CORE_SVCS.length,
+      s.name, s.role, !!s.services.low_power, !!macAsk, on, CORE_SVCS.length,
       ov && [m.free, m.total, s.ffmpeg, s.services.offload, s.offload && [!!s.offload.active, s.offload.done, s.offload.total], s.stream_cache?.used, s.version, cuOut && cu.latest],
     ] : null,
     target.kind === 'computer' ? [
-      target.computer.name, target.computer.role, target.computer.running, target.computer.error,
+      target.computer.name, target.computer.role, target.computer.low_power, target.computer.running, target.computer.error,
       target.computer.songs, target.computer.free, target.computer.cache,
       target.node && [target.node.keep_format, target.node.behind],
     ] : null,
@@ -764,7 +778,7 @@ function renderInspector(s) {
     }
   } else if (target.kind === 'mac') {
     const o = s.offload || {};
-    const offloadLabel = !s.ffmpeg ? 'ffmpeg missing' : o.active && o.total ? Math.round(o.done / o.total * 100) + '% analysing' : s.services.offload ? 'Ready' : 'Off';
+    const offloadLabel = !s.ffmpeg ? 'ffmpeg missing' : s.services.low_power ? 'Waits: low power' : o.active && o.total ? Math.round(o.done / o.total * 100) + '% analysing' : s.services.offload ? 'Ready' : 'Off';
     kids.push(
       el('div', {class: 'net-ins-head'},
         el('div', {class: 'dev-ico on mac'}, icon('chip')),

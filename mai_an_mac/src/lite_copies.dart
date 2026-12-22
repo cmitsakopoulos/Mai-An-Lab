@@ -7,10 +7,14 @@ import 'ffmpeg.dart';
 /// file converted to AAC 256 once, kept in [dir] and served in parts like
 /// the original. The oldest are removed past [capBytes].
 class LiteCopies {
-  LiteCopies(this.dir, {this.capBytes = 1024 * 1024 * 1024});
+  LiteCopies(this.dir, {this.capBytes = 1024 * 1024 * 1024, this.limit});
 
   final Directory dir;
   final int capBytes;
+
+  /// Runs each conversion when its turn comes (low power, 5.3: one at a
+  /// time); a copy already made never waits.
+  final Future<String> Function(Future<String> Function() job)? limit;
   final _making = <String, Future<File>>{};
 
   /// The converted file for [key], made from [src] the first time. Two
@@ -37,12 +41,9 @@ class LiteCopies {
     return _making[key] ??= () async {
       try {
         dir.createSync(recursive: true);
-        await ffmpeg.convert(
-          src,
-          format,
-          out.path,
-          verify: false,
-        );
+        Future<String> convert() =>
+            ffmpeg.convert(src, format, out.path, verify: false);
+        await (limit?.call(convert) ?? convert());
         _trim(keep: out.path);
         return out;
       } finally {

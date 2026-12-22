@@ -12,6 +12,7 @@
 #                                package's own build) and libmaian_p2p.so,
 #                                the remote link. libusb is the system's.
 #   share/70-maian-phone.rules   the udev rule for the phone over USB
+#   share/mai-an-companion.*     the app icon and its launcher
 #   VERSION, LICENSE.txt, *-LICENSES.txt
 #
 # install.sh unpacks it into ~/.local/share/mai-an-companion and links
@@ -50,7 +51,8 @@ rsync -a --exclude build --exclude .dart_tool ../mai_an_core/ "$SRC/mai_an_core/
 rsync -a ../mai_an_flutter/lib "$SRC/mai_an_flutter/"
 sh tool/stage_engine.sh key "$SRC/mai_an_mac/src/host_engine_key.dart"
 (cd "$SRC/mai_an_mac" && dart pub get >/dev/null &&
-  dart build cli -t bin/maian.dart -o build/cli >/dev/null)
+  dart build cli -t bin/maian.dart -o build/cli >/dev/null &&
+  dart run tool/make_icon.dart build/icon.png 256 >/dev/null)
 
 rm -rf build/linux && mkdir -p "$OUT/bin" "$OUT/lib" "$OUT/share"
 # `dart build cli` lays out bin/ and lib/ and points the binary at ../lib.
@@ -58,7 +60,9 @@ cp "$SRC/mai_an_mac/build/cli/bundle/bin/maian" "$OUT/bin/maian"
 if [[ -d "$SRC/mai_an_mac/build/cli/bundle/lib" ]]; then
   cp -R "$SRC/mai_an_mac/build/cli/bundle/lib/." "$OUT/lib/"
 fi
+cp "$SRC/mai_an_mac/build/icon.png" "$OUT/share/mai-an-companion.png"
 rm -rf /tmp/maian-release
+cp tool/linux/mai-an-companion.desktop "$OUT/share/"
 cp "$P2P" "$OUT/lib/libmaian_p2p.so"
 strip --strip-unneeded "$OUT/lib/libmaian_p2p.so" 2>/dev/null || true
 cp tool/linux/70-maian-phone.rules "$OUT/share/"

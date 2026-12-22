@@ -304,6 +304,9 @@ void main() {
   test('Quit skips second confirmation, offline phone notice lives in topbar, and Home search bar is large', () {
     final appJs = uiModules['/js/app.js']!;
     final homeJs = uiModules['/js/pages/home.js']!;
+    // The pairing card redraws when a QR code comes or goes, not only with
+    // a new PIN or address.
+    expect(homeJs, contains('qr.expires_at'));
     expect(appJs, isNot(contains('Stop Mai An Companion?')));
     expect(appJs, isNot(contains('confirmPrompt')));
     expect(appJs, contains("s.last_client + ' not connected'"));

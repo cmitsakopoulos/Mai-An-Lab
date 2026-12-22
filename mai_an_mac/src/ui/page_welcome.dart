@@ -47,7 +47,7 @@ export function renderWelcome(s) {
   }
   const c = s.catalogue || {};
   const sig = [W.step, list.length, at === 'music' ? c.folders : '',
-    at === 'sync' ? (s.layout || {}).choice : '',
+    at === 'sync' ? (s.layout || {}).choice + '|' + !!s.services.low_power : '',
     at === 'phone' ? [s.pin, (s.ips || []).join(','), phonePaired(s), JSON.stringify((s.remote || {}).pairing || null), (s.remote || {}).available] : '',
   ].join('|');
   if (sig === W.sig && W.root) return;
@@ -130,12 +130,22 @@ const PAGES = {
     };
     const choice = (k, title, text) => el('button', {class: 'wl-choice' + (now === k ? ' on' : ''), 'aria-pressed': String(now === k), onclick: () => pick(k)},
       el('div', {class: 't'}, title), el('div', {class: 'x'}, text));
+    // Low power (5.3) is offered where it matters most: on the server.
+    const low = el('input', {type: 'checkbox', checked: !!s.services.low_power, 'aria-label': 'Low power', onchange: async e => {
+      const r = await post('/api/service', {name: 'low_power', on: e.target.checked});
+      if (!r._ok) e.target.checked = !e.target.checked;
+    }});
+    const power = server ? el('label', {class: 'opt', style: 'cursor:pointer;border-top:0;text-align:left'},
+      el('div', {}, el('div', {class: 't'}, 'Low power'),
+        el('div', {class: 'x'}, 'For a small or battery-run computer. It only syncs the library and sends and receives songs; analysis, conversions and file checks wait. Switch it later here or from the phone.')),
+      el('span', {class: 'switch'}, low, el('span', {}))) : null;
     return {
       main: server ? 'Decide later' : null,
       content: frame('refresh', server ? 'How the server syncs' : 'How this computer syncs',
         server
           ? 'A server usually mirrors every song, so the other devices can stream any of them from it. Pick what fits; Settings can change it later.'
           : 'Every device sees every song. Pick which files this Mac holds; Settings can change it later.',
+        power,
         el('div', {class: 'wl-choices', role: 'group', 'aria-label': 'Sync this computer'},
           choice('mirror', 'Mirror', 'Every song, as the original file.'),
           choice('lower', 'Mirror at lower res', 'Every song, converted smaller (AAC 256 at first).'),

@@ -13,6 +13,17 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Added
 
+- **The Companion on a Linux desktop is an app now.** The installer adds its
+  icon instead of a service that starts at login. It runs while its page is
+  open and stops when you close it. Servers without a desktop still get the
+  service; `maian service on` makes any computer an always-on server.
+- **Low power** for a computer, mostly a server: it only syncs the library
+  and sends and receives songs. Analysis, Convert copies, file checks and
+  Mirror at lower res wait until it is off; a song you stream is still
+  converted when it needs to be, one at a time. Switch it from the phone
+  (Devices & Sync), another Companion, the server's page or
+  `maian serve --low-power on|off`; a new server offers it during set-up.
+  It replaces *Low-power analysis*.
 - **Sync this device** (phone, Companion, server): one choice per device,
   **Mirror** (every song, original files), **Mirror at lower res** (every
   song, converted: CD, High, AAC 256 or AAC 192) or **Independent** (songs
@@ -364,6 +375,8 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Pair with QR code** on the Companion's Home page shows the code; before,
+  it appeared only in Settings.
 - **Moving playback between the phone and the computer is confirmed.**
   *(Untested on devices.)* The one playing stops only once the other has
   taken the queue, so a refused or failed switch leaves the music where it

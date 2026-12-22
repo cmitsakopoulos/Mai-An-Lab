@@ -93,7 +93,12 @@ remembered:
 - discovery;
 - the USB cable;
 - analysis for the phone (the phone stops its run when it's off);
-- low-power analysis (one core);
+- low power: the computer only syncs the library and sends and receives
+  songs. Analysis, converting copies, file checks and Mirror at lower res
+  wait until it is off; a song being streamed is still converted when it
+  needs to be, one at a time. The phone (Devices & Sync), another Companion
+  (the Hub's menu for that computer) and `maian serve --low-power on|off`
+  switch it too;
 - keeping the Mac awake during jobs;
 - the build-folder watcher;
 - stopping Gradle after builds, which frees 1–2 GB.

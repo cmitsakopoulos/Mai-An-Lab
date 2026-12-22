@@ -8,6 +8,23 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Low power, for a server that only syncs and sends songs (2026-12-22)
+
+**UNTESTED on phones.** Replaces *Low-power analysis* (one track at a time).
+The old setting is not carried over: low power starts off everywhere.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| LP1 | **Low power on any computer** (`low_power`). It syncs the library and sends and receives songs. Analysis, Convert copies, hashing files and Mirror at lower res wait until it is off; Mirror keeps collecting originals. Conversions a device asks for (streaming, sending, receiving at lower res) still run, one at a time. A running Convert copies stops after its current song and carries on later; other downloads don't wait behind it. Scans still fingerprint new files where `fpcalc` is installed, because that is what joins the same song from two devices. Backups still run. | `mai_an_mac/src/server.dart`, `addressed_download_runner.dart`, `library_conversion.dart`, `layout_here.dart`, `lite_copies.dart` | macOS, Linux | none |
+| LP2 | **Switched from anywhere**: the page's Background services and the Hub's menu for a computer, a paired phone or another Companion (`POST /api/v1/low-power`), `maian serve --low-power on\|off`. A new server offers it with the sync question, on the page and in the terminal. The ping says `low_power`; the live link pokes `status` when it changes. | `server.dart`, `peers.dart`, `ui_server.dart`, `src/ui/`, `cli/maian.dart` | macOS, Linux | none |
+| LP3 | **Low power on (computer)** in Devices & Sync, for the connected computer. The phone sends no analysis while it is on. Hidden with a Companion from before this. | `lib/settings/sync_hub.dart`, `lib/sync/sync_manager.dart`, `companion_client.dart`, `dsp_offload.dart` | Android, iOS | shared Dart: check on an iPhone |
+| LP4 | A computer on Mirror at lower res that fills from one in low power gets the original and converts it itself (`bg=1` on `/api/v1/file`; refused with 409, `reason: low_power`, and asked again next time). A phone filling itself is still converted for, one song at a time. | `peers.dart`, `playback.dart`, `server.dart` | macOS, Linux | none |
+| APP1 | **On a Linux desktop the Companion is an app, not a start-up service.** The installer adds an app icon (with *Quit* on right-click). It runs `maian open`, which opens the page or starts a Companion that stops 10 s after its last page closes (2 min if none opens). An update started there comes back the same way. Without a desktop the installer still sets up the service, and a computer that already has the service keeps it; `maian service on` makes a desktop an always-on server. `install.sh --from FILE` installs a local build. | `cli/maian.dart`, `src/server.dart` (`endWithPages`), `src/self_update.dart`, `install.sh`, `tool/make_linux.sh`, `tool/linux/mai-an-companion.desktop` | Linux | none |
+| QR1 | **Pair with QR code works on Home.** The code was made but the card never redrew, so nothing showed; it did in Settings. | `mai_an_mac/src/ui/page_home.dart` | macOS, Linux | none |
+
+Known limit: songs added while it is on have no hash yet, so Free up space
+may not count this computer's copy until it is off.
+
 ## Raul's shared branch merged, and Soulseek's search-text help on Android (2026-12-22)
 
 **UNTESTED on devices.** Merged `proposal/ios53-iphone` (`b648c68`) and

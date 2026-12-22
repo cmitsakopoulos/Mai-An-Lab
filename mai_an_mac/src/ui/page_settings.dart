@@ -471,7 +471,7 @@ function renderMacBlocks(s) {
     if (document.activeElement !== input) input.checked = v;
     const [cls, text] = status(s);
     const st = tile.querySelector('.s'); st.className = 's ' + cls; st.lastChild.textContent = text;
-    tile.classList.toggle('dis', ((id === 'beacon' || id === 'usb') && !s.services.phone) || (id === 'gentle' && !s.services.offload));
+    tile.classList.toggle('dis', ((id === 'beacon' || id === 'usb') && !s.services.phone) || (id === 'offload' && s.services.low_power));
   });
   fill('svcRight', badge(on + ' of ' + SVCS.length + ' on'));
   // A server: nobody sees notifications there, and "login" means the

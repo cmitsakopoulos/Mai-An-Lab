@@ -22,6 +22,9 @@ maian: Mai An Companion
 
   maian [serve]            Pair the phone, offload analysis, move files.
                            Opens the control page in your browser.
+  maian open               Open the page, starting the Companion if needed.
+                           Started this way it stops when the page is
+                           closed (what the app icon on Linux runs).
   maian send FILE...       Queue audio files for the phone (while serve runs).
   maian status             What serve is doing right now.
   maian publish APP.apk    Offer this build of the phone app (or its Soulseek
@@ -53,6 +56,11 @@ serve options
                     otherwise its control page asks
   --sync-quality Q  The quality for lower: flac_16 | aac_320k | aac_256k
                     (default) | aac_192k
+  --low-power on|off
+                    Only sync the library and send and receive songs:
+                    analysis, conversions and file checks wait. The page
+                    and the phone switch it too
+  --quit-with-page  Stop once the last open page is closed
   --headless        Run as a server: no browser, no desktop notifications,
                     no file-manager buttons (on by default without a desktop)
   --no-announce     Don't broadcast to the network (still answers queries)
@@ -114,6 +122,8 @@ Future<void> main(List<String> args) async {
           ..writeln(st);
         exit(255);
       });
+    case 'open':
+      exit(await _open(rest));
     case 'send':
       exit(await _send(_Args(rest)));
     case 'status':
@@ -178,6 +188,7 @@ class _Args {
     'bump',
     'no-bump',
     'no-wait',
+    'quit-with-page',
   };
   final opts = <String, String>{};
   final flags = <String>{};
@@ -242,7 +253,34 @@ Choose 1, 2 or 3 (Enter for Mirror): ''');
   }
   LibraryLayout.store(settings, pick);
   _log('Sync this computer: $pick');
+  if (settings.get('low_power') == null) {
+    stdout.write('''
+Low power: only sync the library and send and receive songs; analysis,
+conversions and file checks wait. The page and the phone can switch it later.
+Turn it on? (y/N): ''');
+    final on = stdin.readLineSync()?.trim().toLowerCase().startsWith('y');
+    settings.set('low_power', on ?? false);
+  }
   return true;
+}
+
+/// Opens the page of the Companion running here, or starts one that ends
+/// with its page (5.3: the app icon on Linux).
+Future<int> _open(List<String> rest) async {
+  if (!HostOs.current.hasDesktop) {
+    stderr.writeln('No desktop here: use maian serve.');
+    return 1;
+  }
+  final a = _Args(rest);
+  try {
+    await _call(a, 'GET', '/api/state');
+  } on StateError {
+    return _serve(_Args([...rest, '--quit-with-page']));
+  }
+  final home = MaiAnHome.resolve(a.opts['home']);
+  final port = a.intOpt('ui-port') ?? home.uiPortFile.readAsStringSync().trim();
+  await openBrowser('http://localhost:$port/');
+  return 0;
 }
 
 Future<int> _serve(_Args a) async {
@@ -261,6 +299,15 @@ Future<int> _serve(_Args a) async {
   final role = settings.get('role');
   final asServer =
       Platform.isLinux || role == 'server' || (role != 'companion' && headless);
+  switch (a.opts['low-power']) {
+    case null:
+      break;
+    case 'on' || 'off':
+      settings.set('low_power', a.opts['low-power'] == 'on');
+    case final given:
+      stderr.writeln('Unknown --low-power "$given": on or off.');
+      return 64;
+  }
   if (!_syncChoice(a, settings, server: asServer)) return 64;
   final server = CompanionServer(
     headless: headless,
@@ -336,6 +383,7 @@ Future<int> _serve(_Args a) async {
     version: appVersion,
     bundle: SelfUpdate.bundleOf(Platform.resolvedExecutable),
     devBuild: a.opts['default-watch-apk'] != null,
+    endsWithPage: a.flags.contains('quit-with-page'),
     log: _log,
     onChange: server.changed,
     onAvailable: (v) => server.post(
@@ -380,6 +428,11 @@ Future<int> _serve(_Args a) async {
     _log('Port $wanted was busy: the phone needs $port');
   }
   _log('Waiting for the phone. Ctrl-C to stop.');
+  if (a.flags.contains('quit-with-page')) {
+    server.endWithPages(() {
+      if (!quit.isCompleted) quit.complete();
+    });
+  }
   if (!headless && !a.flags.contains('no-open')) {
     unawaited(openBrowser(ui.url));
   }
@@ -621,6 +674,9 @@ Future<int> _status(_Args a) async {
           : 'Offload: ${o['done']}/${o['total']}'
                 '${o['active'] == true ? ' (running)' : ''}, ${o['failed']} failed',
     );
+    if ((s['services'] as Map?)?['low_power'] == true) {
+      stdout.writeln('Low power: on (analysis and conversions wait)');
+    }
     stdout.writeln(
       'Waiting for the phone: ${(s['pending'] as List).length} tracks',
     );

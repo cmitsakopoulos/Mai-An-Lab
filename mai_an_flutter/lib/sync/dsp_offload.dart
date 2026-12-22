@@ -125,6 +125,8 @@ class DspOffload extends ChangeNotifier {
   /// it looks at most every [autoEvery] unless [force]d.
   Future<bool> maybeAuto({bool force = false}) async {
     if (!autoEnabled || running || !_live) return false;
+    // In low power (5.3) the computer analyses nothing until it is off.
+    if (manager.computerLowPower ?? false) return false;
     // Away from home on a relay or mobile data: only when the setting
     // says always.
     if (manager.heavy(automatic: true) != HeavyVerdict.go) return false;
@@ -296,7 +298,10 @@ class DspOffload extends ChangeNotifier {
         } catch (e) {
           if (e is CompanionHttpError && e.status == 503) {
             summary =
-                'Analysis is turned off in Mai An Companion on the computer.';
+                (manager.computerLowPower ?? false) ||
+                    e.message.startsWith('Low power')
+                ? 'Low power is on for $mac: analysis waits until it is off.'
+                : 'Analysis is turned off in Mai An Companion on the computer.';
             result = out(OffloadEnd.macOff, summary);
           } else if (isNetworkError(e)) {
             summary =

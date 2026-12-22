@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Mai An Companion
+Comment=Your music on this computer, linked with your phone
+Exec="@BIN@" open
+Icon=mai-an-companion
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=music;server;maian;
+StartupNotify=false
+Actions=stop;
+
+[Desktop Action stop]
+Name=Quit
+Exec="@BIN@" quit

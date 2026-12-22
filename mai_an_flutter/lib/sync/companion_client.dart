@@ -520,6 +520,19 @@ class CompanionClient {
     return r.json();
   }
 
+  /// Low power on the computer, on or off (5.3): it then only syncs the
+  /// library and sends and receives songs. Returns what it is now.
+  Future<bool> setLowPower(bool on) async {
+    final r = await _request(
+      'POST',
+      '/api/v1/low-power',
+      total: const Duration(seconds: 10),
+      json: {'on': on},
+    );
+    _check(r, 'Low power');
+    return r.json()['low_power'] == true;
+  }
+
   Future<Map<String, Object?>> convertLibrary(
     List<String> songs,
     String format, {

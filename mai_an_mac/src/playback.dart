@@ -120,7 +120,8 @@ class MacPlayback {
   final RpcBlob? Function(String handle)? takeBlob;
 
   /// The other computers in the household, to stream from (5.0 D2.6).
-  final List<StreamDevice> Function()? computers;
+  /// `background`: for a fill, not for a song being heard.
+  final List<StreamDevice> Function({bool background})? computers;
 
   /// Wakes a sleeping phone and waits for it (5.1 N3); whether it came.
   final Future<bool> Function(String why)? wakePhone;
@@ -402,7 +403,7 @@ class MacPlayback {
   /// and the phone while it is linked. The phone decides by its own Stream
   /// songs setting (5.3 H0): it answers or refuses, it never asks.
   List<StreamDevice> _devices(List<SongCopy> all, {bool background = false}) {
-    final out = [...?computers?.call()];
+    final out = [...?computers?.call(background: background)];
     if (askPhone != null && (phoneLive?.call() ?? false)) {
       // The link says only the phone's name: each phone's copies are asked
       // of the phone linked now (one phone a computer, as today).

@@ -543,6 +543,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           ),
         ),
         ?_awayTile(),
+        ?_lowPowerTile(),
         if (widget.openSoulseekLab != null)
           SettingsTile(
             leading: const SettingsIcon(Icons.library_music),
@@ -1037,6 +1038,40 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       confirmLabel: 'Forget',
     );
     if (ok && mounted) unawaited(m.forgetComputer(k));
+  }
+
+  /// Low power on the connected computer (5.3), when it has the switch.
+  Widget? _lowPowerTile() {
+    final on = m.computerLowPower;
+    if (on == null) return null;
+    final name = m.macName();
+    return SettingsTile.toggle(
+      switchKey: const ValueKey('low-power-switch'),
+      leading: const SettingsIcon(Icons.battery_saver_rounded),
+      title: 'Low power on $name',
+      subtitle: on
+          ? 'Only syncs and sends songs; the rest waits'
+          : 'Off: everything runs',
+      info:
+          'In low power, $name only syncs the library and sends and receives '
+          'songs. Analysis, converting copies, file checks and Mirror at '
+          'lower res wait until you turn it off. A song you stream is still '
+          'converted when it needs to be, one at a time.\n\n'
+          'While it is on, Free up space may not count songs newly added '
+          'there, because the computer has not checked those files yet.',
+      value: on,
+      onChanged: _settingLowPower ? null : _setLowPower,
+    );
+  }
+
+  bool _settingLowPower = false;
+
+  Future<void> _setLowPower(bool on) async {
+    setState(() => _settingLowPower = true);
+    final wrong = await m.setComputerLowPower(on);
+    if (!mounted) return;
+    setState(() => _settingLowPower = false);
+    if (wrong != null) m.host.snack(wrong, icon: SyncIcon.error);
   }
 
   /// While the Mac can't be reached (A7): why, when it last was, and what

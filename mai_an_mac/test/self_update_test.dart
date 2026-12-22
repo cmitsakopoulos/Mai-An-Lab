@@ -86,7 +86,9 @@ void main() {
     bool linux = false,
     Abi abi = Abi.linuxX64,
     Map<String, String> env = const {},
+    bool endsWithPage = false,
   }) => SelfUpdate(
+    endsWithPage: endsWithPage,
     linux: linux,
     abi: abi,
     environment: env,
@@ -277,6 +279,22 @@ void main() {
       await u.check();
       await u.install();
       expect(spawned.single.last, '');
+    });
+
+    test('opened from its app icon: the new one ends with its page too, '
+        'even though the desktop has a unit id', () async {
+      final spawned = <List<String>>[];
+      final u = make(
+        linux: true,
+        bundle: Directory(installed),
+        spawned: spawned,
+        env: {'INVOCATION_ID': 'gnome'},
+        endsWithPage: true,
+      );
+      await u.check();
+      await u.install();
+      expect(spawned.single.sublist(spawned.single.length - 2), ['', 'page']);
+      expect(linuxSwapScript, contains('--no-open --quit-with-page'));
     });
 
     test('the Linux swap script parses', () async {

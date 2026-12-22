@@ -57,7 +57,9 @@ function pairHero(s) {
   // Once a phone has paired, "not connected" status lives in the topbar device
   // pill (#who), never as a banner under the Home search bar.
   if (live || s.last_client) { hero.hidden = true; HM.sigs.hero = ''; return; }
-  if (!changed('hero', 'pair|' + s.pin + '|' + s.ips.join(','))) return;
+  // The QR code too: shown, withdrawn or expired, and its minutes left.
+  const r = s.remote || {}, qr = r.pairing;
+  if (!changed('hero', ['pair', s.pin, s.ips.join(','), !!r.available, qr ? qr.expires_at + ':' + Math.ceil((qr.expires_at - Date.now()) / 60000) : ''].join('|'))) return;
   hero.hidden = false;
   hero.replaceChildren(el('div', {class: 'row', style: 'gap:18px;align-items:flex-start;flex-wrap:wrap'},
     el('div', {class: 'phone off'}, icon('phone')),

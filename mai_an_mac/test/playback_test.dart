@@ -210,7 +210,9 @@ void main() {
       phoneLive: live ?? () => true,
       phoneRemote: () => remote,
       phoneSleeps: sleeps == null ? null : () => sleeps,
-      computers: computers,
+      computers: computers == null
+          ? null
+          : ({background = false}) => computers(),
       askPhone: (m, p, t) async {
         expect(m, 'file.range');
         asked.add(p);

@@ -15,8 +15,11 @@
 #      with apt or dnf (sudo asks for your password).
 #   4. Offers to add the udev rule that lets it open a phone on a USB
 #      cable (sudo again), and adds you to the plugdev group.
-#   5. Starts it as a systemd user service, and asks systemd to keep it
-#      running when you're not logged in ("lingering").
+#   5. With a desktop: adds Mai An Companion to your apps. It runs while its
+#      page is open and stops when you close it; nothing starts by itself.
+#      Without one (a server): starts it as a systemd user service, and asks
+#      systemd to keep it running when you're not logged in ("lingering").
+#      A computer that already has the service keeps it.
 # Nothing else runs as root, and only when you say yes.
 #
 # On a Mac, in order (read it first; it's short):
@@ -38,6 +41,8 @@
 # repository.
 #
 #   bash install.sh --uninstall   remove the app (your data stays)
+#   bash install.sh --from F      Linux: install the archive F (built with
+#                                 tool/make_linux.sh; its .sha256 beside it)
 set -euo pipefail
 
 REPO="cmitsakopoulos/Mai-An-Lab"
@@ -85,7 +90,10 @@ linux_main() {
     fi
   }
 
+  local app="$data/applications/mai-an-companion.desktop"
+  local png="$data/icons/hicolor/256x256/apps/mai-an-companion.png"
   if [[ ${1:-} == --uninstall ]]; then
+    rm -f "$app" "$png"
     [[ -x $dest/bin/maian ]] && "$dest/bin/maian" service off >/dev/null 2>&1 || true
     stop_linux
     rm -rf "$dest"
@@ -104,24 +112,29 @@ linux_main() {
     *) fail "No Linux build for $(uname -m) yet (x86-64 and arm64 only)." ;;
   esac
   command -v curl >/dev/null || fail "curl is needed."
-  say "Finding the latest release…"
-  local json url tag
-  json=$(curl -fsSL -H 'Accept: application/vnd.github+json' \
-    "https://api.github.com/repos/$REPO/releases/latest") ||
-    fail "Couldn't reach GitHub."
-  url=$(printf '%s' "$json" |
-    grep -oE "\"browser_download_url\": *\"[^\"]*-linux-$arch\\.tar\\.gz\"" | head -1 |
-    sed -E 's/.*"(https[^"]+)"$/\1/')
-  [[ -n $url ]] || fail "The latest release has no Linux $arch build."
-  tag=$(printf '%s' "$json" | grep -oE '"tag_name": *"[^"]+"' | head -1 |
-    sed -E 's/.*"([^"]+)"$/\1/')
+  local json url tag want got
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  say "Downloading Mai An Companion ${tag}…"
-  curl -fL --progress-bar -o "$tmp/c.tar.gz" "$url" || fail "Download failed."
-  local want got
-  want=$(curl -fsSL "$url.sha256" | awk '{print $1}') ||
-    fail "The release has no checksum; not installing."
+  if [[ ${1:-} == --from ]]; then
+    [[ -f ${2:-} && -f $2.sha256 ]] || fail "--from needs an archive with its .sha256 beside it."
+    cp "$2" "$tmp/c.tar.gz"
+    want=$(awk '{print $1}' "$2.sha256")
+  else
+    say "Finding the latest release…"
+    json=$(curl -fsSL -H 'Accept: application/vnd.github+json' \
+      "https://api.github.com/repos/$REPO/releases/latest") ||
+      fail "Couldn't reach GitHub."
+    url=$(printf '%s' "$json" |
+      grep -oE "\"browser_download_url\": *\"[^\"]*-linux-$arch\\.tar\\.gz\"" | head -1 |
+      sed -E 's/.*"(https[^"]+)"$/\1/')
+    [[ -n $url ]] || fail "The latest release has no Linux $arch build."
+    tag=$(printf '%s' "$json" | grep -oE '"tag_name": *"[^"]+"' | head -1 |
+      sed -E 's/.*"([^"]+)"$/\1/')
+    say "Downloading Mai An Companion ${tag}…"
+    curl -fL --progress-bar -o "$tmp/c.tar.gz" "$url" || fail "Download failed."
+    want=$(curl -fsSL "$url.sha256" | awk '{print $1}') ||
+      fail "The release has no checksum; not installing."
+  fi
   got=$(sha256sum "$tmp/c.tar.gz" | awk '{print $1}')
   [[ -n $want && $want == "$got" ]] || fail "Checksum mismatch; not installing."
   echo "Checksum OK."
@@ -178,6 +191,22 @@ linux_main() {
 
   # ── 5. run ──
   echo
+  local desktop=0 service=0
+  [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} && -f $dest/share/mai-an-companion.desktop ]] && desktop=1
+  [[ -e ${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/default.target.wants/$unit ]] && service=1
+  if ((desktop)); then
+    mkdir -p "${app%/*}" "${png%/*}"
+    sed "s|@BIN@|$dest/bin/maian|" "$dest/share/mai-an-companion.desktop" >"$app"
+    cp "$dest/share/mai-an-companion.png" "$png"
+    update-desktop-database "${app%/*}" 2>/dev/null || true
+  fi
+  if ((desktop && !service)); then
+    say "Mai An Companion is in your apps."
+    echo "It runs while its page is open and stops when you close it."
+    echo "To have it always on, as a server: $dest/bin/maian service on"
+    echo "On the phone: Hub → Devices & Sync."
+    return 0
+  fi
   if ((has_systemd)); then
     "$dest/bin/maian" service on >/dev/null
     systemctl --user restart $unit

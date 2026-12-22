@@ -189,7 +189,7 @@ function renderLayout(s) {
   const lower = L.lower || 'aac_256k';
   const formats = Array.isArray(L.lower_formats) && L.lower_formats.length ? L.lower_formats : LOWER_FORMATS;
   const sp = s.stream_prefs;
-  const key = [s.stream_cache?.used, s.stream_cache?.limit, JSON.stringify(sp || null), s.role, choice, lower, L.kept, L.missing, (s.fetch || {}).left].join('|');
+  const key = [s.stream_cache?.used, s.stream_cache?.limit, JSON.stringify(sp || null), s.role, choice, lower, L.low_power, L.kept, L.missing, (s.fetch || {}).left].join('|');
   if (key === layoutKey) return;
   layoutKey = key;
   const cur = CHOICES.find(c => c[0] === choice) || CHOICES[2];
@@ -219,7 +219,7 @@ function renderLayout(s) {
     choice === 'independent' ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
       (L.kept ? L.kept + ' song' + (L.kept === 1 ? '' : 's') + ' marked' : 'No song is marked yet') + '. Mark songs in the Library: their ⋯ menu, Keep on this computer.') : null,
     L.missing ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
-      left ? 'Getting them now.' : 'They come when a device that has them is reachable.') : null,
+      L.low_power ? 'They wait: low power is on for this computer.' : left ? 'Getting them now.' : 'They come when a device that has them is reachable.') : null,
     el('div', {class: 'opt'},
       el('div', {}, el('div', {class: 't'}, 'Free up space'), el('div', {class: 'x'}, mirrors
         ? 'Not while this computer mirrors the library: what went would come back.'

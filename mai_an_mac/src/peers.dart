@@ -47,6 +47,10 @@ class Peer {
   int? rtt, songs, free, cache;
   String? os;
 
+  /// Whether low power is on there (5.3), as its last ping said; null from
+  /// one that has no such switch.
+  bool? lowPower;
+
   /// How the last round went (not saved).
   DateTime? lastSync;
   String? lastError;
@@ -76,6 +80,7 @@ class Peer {
     'free': free,
     'cache': cache,
     'os': os,
+    'low_power': ?lowPower,
     if (last != null) 'in': last!.pulled,
     if (last != null) 'out': last!.pushed,
   };
@@ -392,6 +397,26 @@ class Peers {
     _save();
   }
 
+  /// Turns low power on [p] on or off from here (5.3). Throws [PeerError]
+  /// when it can't be reached or refuses.
+  Future<void> setLowPower(Peer p, bool on) async {
+    final (status, json) = await _post(
+      p.host,
+      p.port,
+      '/api/v1/low-power',
+      p.key,
+      {'on': on},
+    );
+    if (status == 401) {
+      throw const PeerError('Not paired any more: pair again');
+    }
+    if (status == 404) {
+      throw PeerError('${p.name} is too old: update its Companion');
+    }
+    if (status != 200) throw PeerError('${json['error'] ?? 'HTTP $status'}');
+    p.lowPower = json['low_power'] == true;
+  }
+
   /// Times a ping to [p] and keeps what it says (5.0 C2.1).
   Future<void> _ping(Peer p) async {
     final t = Stopwatch()..start();
@@ -412,7 +437,8 @@ class Peers {
       ..songs = (json['songs'] as num?)?.toInt()
       ..free = (json['free'] as num?)?.toInt()
       ..cache = (json['stream_cache'] as num?)?.toInt()
-      ..os = json['device'] as String?;
+      ..os = json['device'] as String?
+      ..lowPower = json['low_power'] as bool?;
     final name = json['name'];
     final role = DeviceRole.parse(json['role']);
     if ((name is String && name.isNotEmpty && name != p.name) ||
@@ -459,6 +485,7 @@ class Peers {
     required int start,
     required int end,
     String? as,
+    bool background = false,
   }) async {
     final c = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
@@ -474,6 +501,7 @@ class Peers {
                 'loc': ?loc,
                 'path': ?path,
                 'as': ?as,
+                if (background) 'bg': '1',
               },
             ),
           )
@@ -502,6 +530,12 @@ class Peers {
         throw PeerError('That part is past the end of the file');
       }
       if (resp.statusCode == 409) {
+        // Low power (5.3) is a "not now", not a "can't".
+        if (utf8
+            .decode(out.takeBytes(), allowMalformed: true)
+            .contains('"low_power"')) {
+          throw PeerError('Low power is on for ${p.name}', status: 503);
+        }
         throw PeerError("${p.name} can't convert songs", status: 409);
       }
       if (resp.statusCode != 206 && resp.statusCode != 200) {
@@ -783,7 +817,8 @@ class PeerError implements Exception {
   const PeerError(this.message, {this.linkLost = false, this.status});
   final String message;
 
-  /// The HTTP status behind a "no", when it says more (409: can't convert).
+  /// The HTTP status behind a "no", when it says more (409: can't convert;
+  /// 503: not in low power).
   final int? status;
 
   /// The link went (no answer, cut short), not a "no" (5.1 N2).
