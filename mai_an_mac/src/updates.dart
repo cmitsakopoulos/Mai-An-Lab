@@ -108,6 +108,15 @@ class AppUpdates {
     this.onPublish,
   }) {
     dir.createSync(recursive: true);
+    // Copies a killed Companion left half made.
+    for (final f in dir.listSync()) {
+      final name = f.path.split('/').last;
+      if (f is File && name.startsWith('incoming_') && name.endsWith('.tmp')) {
+        try {
+          f.deleteSync();
+        } on FileSystemException catch (_) {}
+      }
+    }
     app = OfferSlot(dir, 'current', '/api/v1/app/apk');
     engine = OfferSlot(dir, 'engine', '/api/v1/app/engine.apk');
     final store = home.store;
@@ -215,9 +224,18 @@ class AppUpdates {
     final tmp = File(
       '${dir.path}/incoming_${s.name}_${DateTime.now().microsecondsSinceEpoch}.apk.tmp',
     );
-    await File(path).copy(tmp.path);
-    final digest = await sha256.bind(tmp.openRead()).first;
-    renameFileRetrying(tmp, s.apk.path);
+    final Digest digest;
+    try {
+      await File(path).copy(tmp.path);
+      digest = await sha256.bind(tmp.openRead()).first;
+      renameFileRetrying(tmp, s.apk.path);
+    } catch (_) {
+      // A full disk most likely: don't keep half an APK on it.
+      try {
+        tmp.deleteSync();
+      } on FileSystemException catch (_) {}
+      rethrow;
+    }
     final meta = <String, Object?>{
       'package': info.package,
       'version_code': info.versionCode,

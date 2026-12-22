@@ -1045,7 +1045,15 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       u
         ..notify = true
         ..inForeground = (() => ProgressNotifier.appInForeground)
-        ..sourceName = (() => sync.macName('your computer'));
+        ..sourceName = (() => sync.macName('your computer'))
+        // The best path there is, also one that turns up on the way.
+        ..liveClient = (() => sync.isConnected ? sync.client : null)
+        ..holdLink = sync.activity
+        ..findDirect = sync.settleDirect
+        ..lookForBetter = sync.lookForHome
+        ..linkBack = sync.linkBackAfterLoss
+        ..pathGuard = (() =>
+            sync.pathGuard(automatic: false, what: 'the update'));
     }
     // Android 15+ stops background work after 6 hours a day (H5).
     ProgressNotifier.onDailyLimit = () => notify(

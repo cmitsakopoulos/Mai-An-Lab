@@ -202,7 +202,7 @@ function renderBuild(s) {
   fill('buildRight', running ? badge(b.phase === 'publishing' ? 'Offering' : 'Building', 'acc') : b.phase === 'done' ? badge('Built', 'ok') : b.phase === 'failed' ? badge('Failed', 'bad') : null);
   tickBuild();
   const took = b.ended_at && b.started_at ? ' in ' + clock(b.ended_at - b.started_at) : '';
-  fill('buildResult', b.phase === 'done' ? notice('acc', 'check', 'Built ' + b.built + took + ' and offered to the phone.') : b.phase === 'failed' ? notice('bad', 'alert', b.error || 'The build failed') : b.phase === 'cancelled' ? el('div', {class: 'small mute'}, 'Build cancelled.') : null);
+  fill('buildResult', b.phase === 'done' ? notice('acc', 'check', 'Built ' + b.built + took + ' and offered to the phone.') : b.phase === 'failed' ? notice('bad', 'alert', b.error || 'The build failed') : b.phase === 'cancelled' ? el('div', {class: 'small mute'}, 'Build cancelled.') : null, b.key_missing ? notice('warn', 'alert', b.key_missing) : null);
   const first = b.lines[0] || '';
   if (b.lines.length !== buildLines || first !== buildFirst) {
     const L = $('buildLog'), stick = L.scrollTop + L.clientHeight >= L.scrollHeight - 8;

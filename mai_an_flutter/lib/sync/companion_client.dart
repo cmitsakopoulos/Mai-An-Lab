@@ -579,10 +579,13 @@ class CompanionClient {
     String? sha256,
     void Function(int received, int total)? progress,
     bool Function()? cancelled,
+    Future<void>? abort,
   }) async {
     final http = HttpClient()..connectionTimeout = _transferConnect;
     final part = File('${dest.path}.part');
     IOSink? out;
+    // Ends it at once, also on a link that went silent.
+    unawaited(abort?.then((_) => http.close(force: true)));
     try {
       final req = await http.getUrl(Uri.parse('$baseUrl$path'));
       headers().forEach(req.headers.set);

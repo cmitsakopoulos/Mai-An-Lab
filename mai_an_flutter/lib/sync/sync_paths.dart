@@ -237,6 +237,32 @@ extension SyncPaths on CompanionSyncManager {
     return whenConnected(max);
   }
 
+  /// Before a big download: a connection starts on a relay and usually
+  /// turns direct within seconds, so a relayed one gets [max] to do so, and
+  /// the computer's home addresses are tried now. Back as soon as the path
+  /// is direct (or Wi-Fi, or the cable), or [stop] says so.
+  Future<void> settleDirect(
+    bool Function() stop, {
+    Duration max = const Duration(seconds: 8),
+  }) async {
+    final until = _clock.elapsed + max;
+    await refreshLinkCost();
+    if (!(linkCost?.relayed ?? false)) return;
+    unawaited(lookForHome());
+    while (!stop() && _clock.elapsed < until) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await refreshLinkCost();
+      if (!(linkCost?.relayed ?? false)) return;
+    }
+  }
+
+  /// Tries the computer's home addresses now, not at the next minute's turn.
+  Future<void> lookForHome() async {
+    if (!viaRemote()) return;
+    _homeCheckedAt = null;
+    await _tryHomePath(_net.lastPing ?? const {});
+  }
+
   /// For a heavy job starting now (5.1, from N2): after a drop, whether
   /// to carry on on the path the link came back on. A path no costlier
   /// than the one the job started on goes on; on a costlier one (a relay,

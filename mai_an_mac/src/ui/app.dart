@@ -499,6 +499,12 @@ initSettings();
 initPlayer();
 
 window.addEventListener('hashchange', route);
+// Closing the last page ends the Companion here, and a build with it: the
+// browser asks first.
+window.addEventListener('beforeunload', e => {
+  const s = app.S;
+  if (s && s.ends_with_page && !document.body.classList.contains('stopped') && s.build && (s.build.phase === 'running' || s.build.phase === 'publishing')) e.preventDefault();
+});
 // A sticky toolbar gets its hairline only once it is actually stuck.
 window.addEventListener('scroll', () => {
   const t = document.querySelector('section.page:not([hidden]) .toolbar');

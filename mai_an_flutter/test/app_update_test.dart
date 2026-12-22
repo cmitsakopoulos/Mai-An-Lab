@@ -267,6 +267,158 @@ void main() {
     });
   });
 
+  group('the path a download takes', () {
+    late HttpServer home;
+    late CompanionClient atHome;
+    late List<String?> homeRanges;
+    late List<int> big;
+
+    // The computer at its relayed address sends a part, then nothing; at
+    // its home address it serves ranges, as the Companion does.
+    setUp(() async {
+      AppUpdater.pathCheckEvery = const Duration(milliseconds: 20);
+      big = List.generate(200000, (i) => i % 251);
+      homeRanges = [];
+      home = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      home.listen((req) async {
+        if (req.uri.path != '/api/v1/app/apk') {
+          req.response.write('{"status":"ok"}');
+          return req.response.close();
+        }
+        final r = req.headers.value('range');
+        homeRanges.add(r);
+        final from = r == null
+            ? 0
+            : int.parse(RegExp(r'bytes=(\d+)-').firstMatch(r)![1]!);
+        if (r != null) {
+          req.response
+            ..statusCode = 206
+            ..headers.set(
+              'content-range',
+              'bytes $from-${big.length - 1}/${big.length}',
+            );
+        }
+        req.response
+          ..contentLength = big.length - from
+          ..add(big.sublist(from));
+        await req.response.close();
+      });
+      atHome = CompanionClient('127.0.0.1', port: home.port, authToken: 't');
+    });
+    tearDown(() async {
+      AppUpdater.pathCheckEvery = const Duration(seconds: 2);
+      await home.close(force: true);
+    });
+
+    Future<(HttpServer, CompanionClient, Completer<void>)> relayed({
+      bool drop = false,
+    }) async {
+      final s = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => s.close(force: true));
+      final began = Completer<void>();
+      s.listen((req) async {
+        if (req.uri.path != '/api/v1/app/apk') {
+          req.response.write('{"status":"ok"}');
+          return req.response.close();
+        }
+        final sock = await req.response.detachSocket(writeHeaders: false);
+        sock.write('HTTP/1.1 200 OK\r\ncontent-length: ${big.length}\r\n\r\n');
+        sock.add(big.sublist(0, 50000));
+        await sock.flush();
+        if (!began.isCompleted) began.complete();
+        if (drop) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          sock.destroy();
+        }
+      });
+      return (
+        s,
+        CompanionClient('127.0.0.1', port: s.port, authToken: 't'),
+        began,
+      );
+    }
+
+    Map<String, Object?> build() => {...offerFor(big)};
+
+    test('home Wi-Fi turns up on the way: it carries on there', () async {
+      final (_, slow, began) = await relayed();
+      var live = slow;
+      u.liveClient = () => live;
+      await u.handleOffer(slow, build());
+      final done = u.update();
+      await began.future;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      live = atHome;
+      await done.timeout(const Duration(seconds: 5));
+      expect(u.state, AppUpdateState.installing);
+      expect(homeRanges, ['bytes=50000-']);
+      expect(File(platform.installs.single).readAsBytesSync(), big);
+    });
+
+    test('the link drops: waits for it, then carries on', () async {
+      final (_, slow, _) = await relayed(drop: true);
+      var live = slow, waited = 0;
+      u
+        ..liveClient = (() => live)
+        ..linkBack = (_) async {
+          waited++;
+          live = atHome;
+          return true;
+        };
+      await u.handleOffer(slow, build());
+      await u.update().timeout(const Duration(seconds: 5));
+      expect(u.state, AppUpdateState.installing);
+      expect((waited, homeRanges.length), (1, 1));
+    });
+
+    test('the user says no to a costlier path: it stops, resumable', () async {
+      final (_, slow, _) = await relayed(drop: true);
+      u
+        ..liveClient = (() => slow)
+        ..linkBack = ((_) async => true)
+        ..pathGuard = () =>
+            () async => false;
+      await u.handleOffer(slow, build());
+      await u.update().timeout(const Duration(seconds: 5));
+      expect(u.state, AppUpdateState.failed);
+      expect(homeRanges, isEmpty);
+    });
+
+    test('another computer took over: not its build', () async {
+      final (_, slow, began) = await relayed();
+      final other = CompanionClient(
+        '127.0.0.1',
+        port: home.port,
+        authToken: 'other',
+      );
+      u.liveClient = () => other;
+      await u.handleOffer(slow, build());
+      final done = u.update();
+      await began.future;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(homeRanges, isEmpty);
+      // Cancel ends one on a silent link at once.
+      u.cancel();
+      await done.timeout(const Duration(seconds: 2));
+      expect(u.state, AppUpdateState.available);
+    });
+
+    test('looks for a direct path first, and holds the link', () async {
+      final log = <String>[];
+      u
+        ..liveClient = (() => atHome)
+        ..findDirect = ((_) async => log.add('direct'))
+        ..holdLink = (job) async {
+          log.add('hold');
+          await job();
+          log.add('let go');
+        };
+      await u.handleOffer(atHome, build());
+      await u.update();
+      expect(log, ['hold', 'direct', 'let go']);
+    });
+  });
+
   test('a damaged download is refused and never installed', () async {
     final offer = offerFor(served);
     served = utf8.encode('tampered' * 1000);

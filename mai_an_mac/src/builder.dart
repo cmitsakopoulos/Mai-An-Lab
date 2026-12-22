@@ -83,6 +83,42 @@ class AppBuilder {
     }
   }
 
+  /// Whether [project] wants Mai An's signing key (`android/key.properties`,
+  /// not in git) and this computer lacks it, or the keystore it names. The
+  /// build then gets this computer's own test key, and Android refuses to
+  /// put it over an app signed with another.
+  static bool keyMissing(String project) {
+    try {
+      if (!File(
+        '$project/android/app/build.gradle.kts',
+      ).readAsStringSync().contains('key.properties')) {
+        return false;
+      }
+    } on FileSystemException {
+      return false;
+    }
+    try {
+      final m = RegExp(
+        r'^\s*storeFile\s*[=:]\s*(.+?)\s*$',
+        multiLine: true,
+      ).firstMatch(File('$project/android/key.properties').readAsStringSync());
+      if (m == null) return true;
+      // As Gradle's file() reads it: from the app module's folder.
+      final path = m.group(1)!;
+      return !File(
+        path.startsWith('/') ? path : '$project/android/app/$path',
+      ).existsSync();
+    } on FileSystemException {
+      return true;
+    }
+  }
+
+  static const keyMissingSays =
+      'This computer doesn\'t have Mai An\'s signing key, so a phone that '
+      'already runs Mai An refuses builds made here. Copy '
+      'android/key.properties and the keystore it names from the computer '
+      'that has them.';
+
   static final _versionLine = RegExp(r'^version:\s*(\S+)\s*$', multiLine: true);
 
   // ── state ─────────────────────────────────────────────────────────────────
@@ -117,6 +153,7 @@ class AppBuilder {
     'rust': rust,
     'rust_stale': project == null ? null : rustStale(project!),
     'stop_gradle': stopGradle,
+    if (project case final p? when keyMissing(p)) 'key_missing': keyMissingSays,
     'lines': lines.length > 150 ? lines.sublist(lines.length - 150) : lines,
     // All lines this build so far: a follower prints the new ones.
     'line_count': lines.length,
@@ -153,9 +190,15 @@ class AppBuilder {
 
   /// Build, then offer. Returns when done; check [phase]. [bumpNow]
   /// overrides the Raise build number option for this build.
-  Future<void> build({bool? bumpNow}) async {
-    if (running) return;
+  Future<void> build({bool? bumpNow}) =>
+      running ? Future.value() : _building = _build(bumpNow);
+
+  Future<void>? _building;
+
+  Future<void> _build(bool? bumpNow) async {
     final dir = project;
+    // Puts the build number back when nothing was offered under it.
+    void Function() unbump = () {};
     phase = 'running';
     error = '';
     built = null;
@@ -173,6 +216,9 @@ class AppBuilder {
         );
       }
       env = await shellEnv();
+      // The last build's `gradlew --stop` would end this build's Gradle.
+      await _gradleStop;
+      _checkCancelled();
       final flutter = findExecutable('flutter', env);
       if (flutter == null) {
         throw const _BuildError(
@@ -180,7 +226,8 @@ class AppBuilder {
           '~/.zshrc)',
         );
       }
-      if (bumpNow ?? bump) bumpBuildNumber(dir, say: _line);
+      if (keyMissing(dir)) _line(keyMissingSays);
+      if (bumpNow ?? bump) unbump = _bumpUndoable(dir);
       if (rust && rustStale(dir) == true) await _buildRust(dir, env);
       final args = [
         'build',
@@ -207,6 +254,7 @@ class AppBuilder {
       phase = 'publishing';
       _emit(now: true);
       final meta = await updates.publish(apk.path, source: 'built here');
+      unbump = () {};
       built = '${meta['version_name']} (${meta['version_code']})';
       // Where the next build's "From git" notes start.
       final head = await _git(dir, ['rev-parse', 'HEAD']);
@@ -218,10 +266,12 @@ class AppBuilder {
         'Built $built in ${_took(endedAt! - startedAt!)}: offered to the phone',
       );
     } on _Cancelled {
+      unbump();
       phase = 'cancelled';
       endedAt = DateTime.now().millisecondsSinceEpoch;
       log?.call('Build cancelled');
     } catch (e) {
+      unbump();
       phase = 'failed';
       error = e is _BuildError ? e.message : '$e';
       endedAt = DateTime.now().millisecondsSinceEpoch;
@@ -231,15 +281,50 @@ class AppBuilder {
       updates.hold = false;
       _emit(now: true);
       if (stopGradle && dir != null && env.isNotEmpty) {
-        unawaited(_stopGradle(dir, env));
+        final stop = _gradleStop = _stopGradle(dir, env);
+        unawaited(
+          stop.whenComplete(() {
+            if (identical(_gradleStop, stop)) _gradleStop = null;
+          }),
+        );
       }
     }
+  }
+
+  Future<void>? _gradleStop;
+
+  void _checkCancelled() {
+    if (_cancel) throw const _Cancelled();
+  }
+
+  /// Raises the build number; the returned call puts the files back as they
+  /// were, unless someone changed them meanwhile.
+  void Function() _bumpUndoable(String dir) {
+    final files = [
+      File('$dir/pubspec.yaml'),
+      File('$dir/lib/core/app_version.dart'),
+    ].where((f) => f.existsSync()).toList();
+    final before = [for (final f in files) f.readAsStringSync()];
+    if (bumpBuildNumber(dir, say: _line) == null) return () {};
+    final after = [for (final f in files) f.readAsStringSync()];
+    return () {
+      try {
+        for (final (i, f) in files.indexed) {
+          if (f.readAsStringSync() == after[i]) f.writeAsStringSync(before[i]);
+        }
+        _line('Nothing was offered: the build number is back as it was');
+      } on FileSystemException catch (e) {
+        _line('The build number stays raised: ${e.message}');
+      }
+    };
   }
 
   /// Every line [p] prints, to its end; its exit code. Throws when the
   /// build was cancelled meanwhile.
   Future<int> _follow(Process p) async {
     _proc = p;
+    // Cancelled while it was starting.
+    if (_cancel) _end(p);
     unawaited(p.stdin.close());
     // Both outputs, read to the end (their futures made before either
     // can finish).
@@ -353,20 +438,34 @@ class AppBuilder {
     if (!running) return;
     _cancel = true;
     final p = _proc;
-    if (p != null) unawaited(_killTree(p.pid));
+    if (p != null) _end(p);
+  }
+
+  /// Ends [p] and what it started; what is still there after 5 s, the hard
+  /// way.
+  void _end(Process p) {
+    unawaited(_killTree(p.pid));
+    final hard = Timer(
+      const Duration(seconds: 5),
+      () => unawaited(_killTree(p.pid, ProcessSignal.sigkill)),
+    );
+    unawaited(p.exitCode.whenComplete(hard.cancel));
   }
 
   /// flutter starts Gradle (and Gradle its workers): stop the children
   /// first, then flutter itself.
-  static Future<void> _killTree(int pid) async {
+  static Future<void> _killTree(
+    int pid, [
+    ProcessSignal signal = ProcessSignal.sigterm,
+  ]) async {
     try {
       final r = await Process.run('pgrep', ['-P', '$pid']);
       for (final c in '${r.stdout}'.split('\n')) {
         final child = int.tryParse(c.trim());
-        if (child != null) await _killTree(child);
+        if (child != null) await _killTree(child, signal);
       }
     } catch (_) {}
-    Process.killPid(pid);
+    Process.killPid(pid, signal);
   }
 
   /// The most telling line of a failed build: Gradle's "What went wrong"
@@ -423,19 +522,42 @@ class AppBuilder {
     final gradlew = File('$dir/android/gradlew');
     if (!gradlew.existsSync()) return;
     try {
-      await Process.run(
+      final p = await Process.start(
         gradlew.path,
         ['--stop'],
         workingDirectory: '$dir/android',
         environment: env,
         includeParentEnvironment: false,
-      ).timeout(const Duration(seconds: 30));
-      log?.call('Gradle stopped (frees its memory until the next build)');
+      );
+      unawaited(p.stdin.close());
+      unawaited(p.stdout.drain<void>());
+      unawaited(p.stderr.drain<void>());
+      final code = await p.exitCode.timeout(
+        const Duration(seconds: 30),
+        onTimeout: () {
+          _end(p);
+          return -1;
+        },
+      );
+      log?.call(
+        code == 0
+            ? 'Gradle stopped (frees its memory until the next build)'
+            : 'Gradle did not stop (exit $code): it ends by itself after a '
+                  'few hours',
+      );
     } catch (_) {}
   }
 
-  void dispose() {
+  /// The Companion is stopping: a build under way ends with it, Gradle and
+  /// the raised build number included. Bounded, as quitting is.
+  Future<void> close() async {
     cancel();
+    Future<void> ended() async {
+      await _building;
+      await _gradleStop;
+    }
+
+    await ended().timeout(const Duration(seconds: 7), onTimeout: () {});
     _emitTimer?.cancel();
   }
 }

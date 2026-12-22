@@ -378,6 +378,14 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **App updates from the computer take the direct path.** A download that
+  starts on a relay first looks for a direct one, follows the phone to Wi-Fi
+  or the cable, and carries on by itself after a drop, also with the app in
+  the background. Before, moving to a better path ended it.
+- **Building the phone app cleans up after itself.** A cancelled or failed
+  build puts the build number back; quitting ends the build and Gradle; and
+  half-made copies are deleted. The page says when this computer lacks Mai
+  An's signing key, since phones refuse builds made without it.
 - **No Companion left running (Linux).** It ends about 10 seconds after its
   last page closes, however it was started, unless you started it from a
   terminal or as a service. One that hangs while stopping ends after 10

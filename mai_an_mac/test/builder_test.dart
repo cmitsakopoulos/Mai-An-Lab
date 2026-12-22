@@ -4,10 +4,12 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../src/builder.dart';
 import '../src/home.dart';
 import '../src/reports.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
+import '../src/updates.dart';
 import 'updates_test.dart' show writeApk;
 
 /// Building the phone app from the page (with a fake `flutter`), and the
@@ -288,6 +290,100 @@ echo so > ../app/android/app/src/main/jniLibs/arm64-v8a/libmaian_p2p.so
       await post('$uiBase/api/build/cancel');
       await done.timeout(const Duration(seconds: 5));
       expect(srv.builder.phase, 'cancelled');
+    });
+
+    test('says when this computer lacks the signing key', () {
+      final g = File('$project/android/app/build.gradle.kts');
+      expect(AppBuilder.keyMissing(project), isFalse, reason: 'another app');
+      g
+        ..createSync(recursive: true)
+        ..writeAsStringSync('rootProject.file("key.properties")');
+      expect(AppBuilder.keyMissing(project), isTrue);
+      expect(srv.builder.toJson()['key_missing'], contains('signing key'));
+      final k = File('$project/android/key.properties')
+        ..writeAsStringSync('storeFile=../our.jks\nkeyAlias=a\n');
+      expect(AppBuilder.keyMissing(project), isTrue);
+      File('$project/android/our.jks').writeAsStringSync('k');
+      expect(AppBuilder.keyMissing(project), isFalse);
+      k.writeAsStringSync('storeFile=$project/android/our.jks\n');
+      expect(srv.builder.toJson().containsKey('key_missing'), isFalse);
+    });
+
+    test('cancelled or failed: the build number goes back', () async {
+      final v = File('$project/lib/core/app_version.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('const int kAppBuildNumber = 7;\n');
+      srv.builder.setOption('bump', true);
+      final was = File('$project/pubspec.yaml').readAsStringSync();
+      fakeFlutter('echo "Error: no"; exit 1');
+      await srv.builder.build();
+      expect(srv.builder.phase, 'failed');
+      expect(File('$project/pubspec.yaml').readAsStringSync(), was);
+      expect(v.readAsStringSync(), contains('= 7;'));
+      // Edited meanwhile: the edit stays.
+      fakeFlutter('echo "# mine" >> pubspec.yaml; exit 1');
+      await srv.builder.build();
+      expect(
+        File('$project/pubspec.yaml').readAsStringSync(),
+        allOf(contains('0.4.0+8'), contains('# mine')),
+      );
+    });
+
+    test('cancelled before flutter starts: it never does', () async {
+      fakeFlutter('sleep 20');
+      final env = Completer<Map<String, String>>();
+      srv.builder.shellEnv = () => env.future;
+      final done = srv.builder.build();
+      srv.builder.cancel();
+      env.complete({'PATH': '$fakeBin:/usr/bin:/bin'});
+      await done.timeout(const Duration(seconds: 3));
+      expect(srv.builder.phase, 'cancelled');
+      expect(File('$project/args.txt').existsSync(), isFalse);
+    });
+
+    test('one that ignores the stop is ended, with what it started', () async {
+      fakeFlutter('''
+trap "" TERM
+(trap "" TERM; echo \$BASHPID > child.txt; while true; do sleep 1; done) &
+while true; do sleep 1; done''');
+      final done = srv.builder.build();
+      final child = File('$project/child.txt');
+      for (var i = 0; i < 200 && !child.existsSync(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      srv.builder.cancel();
+      await done.timeout(const Duration(seconds: 9));
+      expect(srv.builder.phase, 'cancelled');
+      final pid = child.readAsStringSync().trim();
+      expect(Process.runSync('kill', ['-0', pid]).exitCode, isNot(0));
+    });
+
+    test('quitting ends the build, stops Gradle and waits for both', () async {
+      fakeFlutter('sleep 20');
+      final w = File('$project/android/gradlew')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          '#!/bin/bash\nsleep 0.3\necho "\$@" > ../stopped.txt\n',
+        );
+      Process.runSync('chmod', ['+x', w.path]);
+      unawaited(srv.builder.build());
+      for (var i = 0; i < 100 && !File('$project/args.txt').existsSync(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      await srv.builder.close();
+      expect(srv.builder.phase, 'cancelled');
+      expect(File('$project/stopped.txt').readAsStringSync().trim(), '--stop');
+    });
+
+    test('half-made copies go: a full disk, or a Companion killed', () async {
+      final dir = srv.updates.dir;
+      final half = File('${dir.path}/incoming_current_1.apk.tmp')
+        ..writeAsStringSync('half');
+      final kept = File('${dir.path}/current.apk')..writeAsStringSync('x');
+      AppUpdates(srv.home, srv.settings);
+      expect(half.existsSync(), isFalse);
+      expect(kept.existsSync(), isTrue);
     });
   });
 

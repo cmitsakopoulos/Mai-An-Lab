@@ -2532,7 +2532,7 @@ class CompanionServer {
     _unwatch?.cancel();
     updates.stop();
     locations.stop();
-    builder.dispose();
+    await builder.close();
     await _unlisten();
     _sleepHolders = 0;
     _caffeinate?.kill();
@@ -5744,6 +5744,8 @@ class CompanionServer {
         'stop_gradle': builder.stopGradle,
       },
       'build': builder.toJson(),
+      // Closing the last page ends the Companion, and a build with it.
+      'ends_with_page': _endWithPages != null,
       'reports': {
         'items': reports.items.take(40).toList(),
         'total': reports.items.length,

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' show max;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -238,6 +239,29 @@ class AppUpdater extends ChangeNotifier {
   /// Why an install can't start right now (the engine is in use), or null.
   final String? Function()? installBlocked;
 
+  /// The computer's client on the path in use now: a download follows it
+  /// when the phone moves (the remote link to Wi-Fi or the cable).
+  CompanionClient? Function()? liveClient;
+
+  /// Looks for a direct path before a download starts on a relay
+  /// ([SyncPaths.settleDirect]); ends early once [stop] says so.
+  Future<void> Function(bool Function() stop)? findDirect;
+
+  /// While a download runs over a relay: is there a better path now?
+  Future<void> Function()? lookForBetter;
+
+  /// Keeps the link while the job runs, also with the app in the
+  /// background ([CompanionSyncManager.activity]): over the remote link the
+  /// tunnel would close under the download otherwise.
+  Future<void> Function(Future<void> Function() job)? holdLink;
+
+  /// Waits for a dropped link to come back ([SyncPaths.linkBackAfterLoss]).
+  Future<bool> Function(Duration max)? linkBack;
+
+  /// Whether to carry on on the path the link came back on
+  /// ([SyncPaths.pathGuard]), asked for as the download starts.
+  Future<bool> Function() Function()? pathGuard;
+
   /// What the download costs on the path in use (A5), shown before it
   /// starts; null or free: nothing to say.
   LinkCost? Function()? linkCost;
@@ -417,7 +441,6 @@ class AppUpdater extends ChangeNotifier {
       };
     }
     _sub = platform.results.listen(_onResult);
-    // A previous run's download is useless once we've moved on.
     if (!isEngine) unawaited(_cleanup());
   }
 
@@ -442,16 +465,42 @@ class AppUpdater extends ChangeNotifier {
         was?.lastUpdateTime != b?.lastUpdateTime;
   }
 
+  /// How long the piece of a download that was cut short is kept, for the
+  /// next try to carry on from.
+  static const keepPiece = Duration(days: 1);
+
+  /// At the start: a finished download of an earlier run was installed or
+  /// given up; a piece is kept for [keepPiece].
   Future<void> _cleanup() async {
     try {
       final d = await platform.downloadDir();
-      if (state == AppUpdateState.none || state == AppUpdateState.upToDate) {
-        for (final f in d.listSync()) {
+      if (state != AppUpdateState.none && state != AppUpdateState.upToDate) {
+        return;
+      }
+      final old = DateTime.now().subtract(keepPiece);
+      for (final f in d.listSync().whereType<File>()) {
+        if (!f.path.endsWith('.part') || f.lastModifiedSync().isBefore(old)) {
           f.deleteSync();
         }
       }
     } catch (_) {}
   }
+
+  /// This updater's downloads other than [keep] (another build's, or all
+  /// once the phone runs the offer): each is as big as the app.
+  Future<void> _dropDownloads({String? keep}) async {
+    try {
+      final d = await platform.downloadDir();
+      for (final f in d.listSync().whereType<File>()) {
+        final name = f.path.split('/').last;
+        if (!name.startsWith('${_filePrefix}_')) continue;
+        if (keep != null && f.path.startsWith(keep)) continue;
+        f.deleteSync();
+      }
+    } catch (_) {}
+  }
+
+  String get _filePrefix => isEngine ? 'soulseek_engine' : 'mai_an';
 
   Future<String?> _ownHash() async {
     final b = build;
@@ -574,7 +623,10 @@ class AppUpdater extends ChangeNotifier {
     final wasGithub = fromGithub;
     offer = o;
     var next = await _judge(b, o);
-    if (next == AppUpdateState.upToDate) await _reportInstalled();
+    if (next == AppUpdateState.upToDate) {
+      if (!busy) unawaited(_dropDownloads());
+      await _reportInstalled();
+    }
     if (next == AppUpdateState.available && keyMismatch) {
       next = AppUpdateState.failed;
     }
@@ -731,6 +783,7 @@ class AppUpdater extends ChangeNotifier {
 
   void cancel() {
     _cancel = true;
+    _endAttempt();
     if (_chaining) engine?.cancel();
   }
 
@@ -792,10 +845,11 @@ class AppUpdater extends ChangeNotifier {
         // download is only ever continued with the same build.
         final sha = o['sha256'] is String ? o['sha256'] as String : '';
         f = File(
-          '${dir.path}/${isEngine ? 'soulseek_engine' : 'mai_an'}_'
+          '${dir.path}/${_filePrefix}_'
           '${o['version_code'] ?? o['version_name']}'
           '${sha.length >= 8 ? '_${sha.substring(0, 8)}' : ''}.apk',
         );
+        await _dropDownloads(keep: f.path);
         // What has really arrived, told to the Mac every second or so:
         // its count of bytes handed to the link runs megabytes ahead over
         // the relay and calls it done before the phone has it all.
@@ -853,7 +907,8 @@ class AppUpdater extends ChangeNotifier {
             card.update(
               got,
               t,
-              '${_mb(got)} of ${_mb(t)} · from $from',
+              '${_mb(got)} of ${_mb(t)} · from $from'
+              '${!gh && (linkCost?.call()?.relayed ?? false) ? ' through a relay' : ''}',
               phase: 0,
               eta: eta,
             );
@@ -876,13 +931,18 @@ class AppUpdater extends ChangeNotifier {
             progress: onProgress,
           );
         } else {
-          await c!.downloadAppUpdate(
+          if (linkCost?.call()?.relayed ?? false) {
+            card?.stage('Looking for a direct connection…', phase: 0);
+          }
+          final to = f;
+          Future<void> job() => _fromComputer(
+            c!,
             '${o['path'] ?? '/api/v1/app/apk'}',
-            f,
-            sha256: sha.isEmpty ? null : sha,
-            cancelled: () => _cancel,
-            progress: onProgress,
+            to,
+            sha.isEmpty ? null : sha,
+            onProgress,
           );
+          await (holdLink?.call(job) ?? job());
         }
         state = AppUpdateState.verifying;
         progress = null;
@@ -942,6 +1002,85 @@ class AppUpdater extends ChangeNotifier {
           'Try again',
           'update:install',
         ), "Couldn't download the update");
+      }
+    }
+  }
+
+  Completer<void>? _attempt;
+
+  void _endAttempt() {
+    final a = _attempt;
+    if (a != null && !a.isCompleted) a.complete();
+  }
+
+  /// How often a running download checks its path.
+  @visibleForTesting
+  static Duration pathCheckEvery = const Duration(seconds: 2);
+
+  /// The computer's build over the best path there is. A relay is where a
+  /// connection starts, not where the download has to stay: it first gives
+  /// a direct path a moment. Inside the remote link iroh moves the bytes to
+  /// a direct path by itself; when the phone moves to another address (home
+  /// Wi-Fi, the cable), or the link drops, the download carries on there
+  /// from the byte it had.
+  Future<void> _fromComputer(
+    CompanionClient first,
+    String path,
+    File dest,
+    String? sha,
+    void Function(int got, int total) onProgress,
+  ) async {
+    await findDirect?.call(() => _cancel);
+    final carryOn = pathGuard?.call();
+    var got = 0, best = 0, tries = 0;
+    // Another computer (the preferred one came back) has its own offer.
+    CompanionClient here(CompanionClient was) {
+      final now = liveClient?.call();
+      return now != null && now.authToken == was.authToken ? now : was;
+    }
+
+    var c = here(first);
+    while (true) {
+      if (_cancel) throw const CompanionHttpError('Cancelled');
+      final attempt = _attempt = Completer<void>();
+      var moved = false, ticks = 0;
+      final watch = Timer.periodic(pathCheckEvery, (_) {
+        if (here(c).baseUrl != c.baseUrl) {
+          moved = true;
+          if (!attempt.isCompleted) attempt.complete();
+        } else if (++ticks % 10 == 0 && (linkCost?.call()?.relayed ?? false)) {
+          unawaited(lookForBetter?.call());
+        }
+      });
+      try {
+        await c.downloadAppUpdate(
+          path,
+          dest,
+          sha256: sha,
+          cancelled: () => _cancel || moved,
+          abort: attempt.future,
+          progress: (g, t) {
+            got = g;
+            onProgress(g, t);
+          },
+        );
+        return;
+      } catch (e) {
+        if (_cancel) rethrow;
+        if (!moved) {
+          if (!isNetworkError(e) || linkBack == null) rethrow;
+          // Three drops in a row without a new byte: say so.
+          if (got > best) tries = 0;
+          if (++tries > 3) rethrow;
+          best = max(best, got);
+          if (!await linkBack!(const Duration(seconds: 30))) rethrow;
+          if (_cancel) rethrow;
+          if (!(await carryOn?.call() ?? true)) rethrow;
+        }
+        c = here(c);
+      } finally {
+        watch.cancel();
+        _attempt = null;
       }
     }
   }

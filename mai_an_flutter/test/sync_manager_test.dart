@@ -146,6 +146,18 @@ class _FakeRemote extends RemoteLink {
     return _port;
   }
 
+  /// The tunnel's selected path: "relay", "direct", or null (none yet).
+  String? kind;
+  @override
+  Map<String, Object?> status() => kind == null
+      ? const {}
+      : {
+          'connected': true,
+          'path': {
+            'selected': {'kind': kind, 'rtt_ms': 10},
+          },
+        };
+
   @override
   Future<void> stop() async {
     if (!running && !starting) return;
@@ -367,6 +379,48 @@ void main() {
         });
       },
     );
+
+    test('a big download first gives a relayed link a moment to turn direct, '
+        'and tries the home address', () {
+      fakeAsync((async) {
+        final remote = _FakeRemote(45555);
+        host.prefs['companion_paired_token'] = 'tok';
+        mac
+          ..host = '127.0.0.1'
+          ..port = 45555;
+        final m = make(async)..remote = remote;
+        m.start();
+        async.flushMicrotasks();
+        expect(m.viaRemote(), isTrue);
+        int? wait({bool Function()? stop, void Function()? at2s}) {
+          int? took;
+          final t0 = async.elapsed;
+          m
+              .settleDirect(stop ?? () => false)
+              .then((_) => took = (async.elapsed - t0).inMilliseconds);
+          async.elapse(const Duration(seconds: 2));
+          at2s?.call();
+          async.elapse(const Duration(seconds: 10));
+          return took;
+        }
+
+        // Relayed all along: it doesn't wait for ever.
+        remote.kind = 'relay';
+        expect(wait(), inInclusiveRange(8000, 8600));
+        // iroh finds the direct path after 2 s.
+        expect(
+          wait(at2s: () => remote.kind = 'direct'),
+          inInclusiveRange(2000, 2600),
+        );
+        // Direct already: no wait.
+        expect(wait(), 0);
+        // Cancelled.
+        remote.kind = 'relay';
+        expect(wait(stop: () => true), lessThan(600));
+        m.stop();
+        async.flushTimers();
+      });
+    });
 
     test('moving from remote to the cable stops the remote tunnel', () {
       fakeAsync((async) {
