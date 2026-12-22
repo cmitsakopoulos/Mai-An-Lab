@@ -8,6 +8,21 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Raul's shared branch merged, and Soulseek's search-text help on Android (2026-12-22)
+
+**UNTESTED on devices.** Merged `proposal/ios53-iphone` (`b648c68`) and
+`proposal/ios53-shared-review` (`18f5c62`), and picked `d7adb20` from
+`proposal/ios53-cache-trim`. The rows marked *Held* in the iPhone section
+below are in now, reviewed for Android, macOS and Linux; the iPhone-only
+parts were left to Raul.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| M1 | The phone half of PR #3: queue handoffs confirmed in both directions (`queue.take_over`, `queue.hand_over`), playback copies over the LAN on iPhone, clearer Soulseek sizes and pause lines. The 6 known `companion_transport_test` failures are fixed. | see `51d212b`, `3a2e73f`, `a2540a0`, `0df60c2`, `fa9786d` below | all | from Raul |
+| M2 | The phone's cache of converted songs no longer counts or deletes a conversion still being written. | `lib/stream/stream_converter.dart` | Android, iOS | shared Dart |
+| M3 | **"This phone" works when the computer is gone.** With the link down or the computer's page closed, M1's return did nothing and said nothing. The phone now takes over from the last song and second it heard of, sends a stop if it still can, and says when the computer may still be playing. | `lib/player/computer_remote.dart` (`_leaveUnreachable`) | Android, iOS | shared Dart: check on an iPhone |
+| M4 | **The search-text help on Android**, while Soulseek is on: tidied text, *Searched for …*, *Search as typed*, *Did you mean*, no autocorrect in the box. Text Soulseek can't search ("M") says why, and on Android still searches the library. With Soulseek off nothing changes. The iPhone's locked and incomplete reply counts need the Android engine to report them; not done. | `lib/search/search_controller.dart` (`tidiesQuery`), `search_screen.dart` | Android | *Try again* and *Go online* now repeat the search as it was typed |
+
 ## iPhone release builds: no personal build paths (IP1–IP4, 2026-12-22, local)
 
 iOS line (Raul), local commits on the candidate, not pushed. Release tooling

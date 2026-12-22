@@ -234,6 +234,11 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   looking, plus one Strength slider. Each choice plays a sample. Selecting
   rows, shuffle and Auto-Play, playlist changes and finished downloads now
   have their own settings. The Companion can set them too.
+- **Soulseek search helps with the text, on Android too.** *(Untested on
+  devices.)* Pasted text is tidied (stray dashes, *(Official Video)*) and the
+  page says what it searched for, with *Search as typed* to undo it. *Did you
+  mean* offers names from your own library for a slip; nothing is searched
+  until you tap it.
 
 ### Changed
 
@@ -359,6 +364,11 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Moving playback between the phone and the computer is confirmed.**
+  *(Untested on devices.)* The one playing stops only once the other has
+  taken the queue, so a refused or failed switch leaves the music where it
+  was. If the computer can't be reached, *This phone* still brings the music
+  back.
 - **iPhone: the Connection and Streaming ⓘ say what is there.** The
   Connection sheet points at More › Manual IP connection (it named a row
   that had moved) and says the Mac is reached from anywhere once paired by
