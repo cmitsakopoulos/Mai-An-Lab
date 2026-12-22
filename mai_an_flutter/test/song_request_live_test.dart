@@ -1,8 +1,8 @@
-// 4.5 D2: a song the phone lacks, asked of the real Mac program by its uid.
-// The Mac holds one FLAC in a folder; the phone syncs the catalogue (so it
-// knows the song and what the Mac holds), asks for the song, downloads the
-// tagged copy, and the scan joins the file to the song it already has. The
-// Mac's own file stays; nothing is analysed on the phone.
+// 4.5 D2, 5.3 H4: a song the phone lacks, kept from the real Mac program by
+// its uid. The Mac holds one FLAC in a folder; the phone syncs the catalogue
+// (so it knows the song and what the Mac holds), marks it kept, and the fill
+// streams it and joins the file to the song it already has. The Mac's own
+// file stays; nothing is analysed on the phone.
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,8 +10,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart'
     show KeepMode, FormatProfile, StreamCache;
 import 'package:mai_an_lab/data/library_repository.dart';
-import 'package:mai_an_lab/downloads/companion_download.dart';
-import 'package:mai_an_lab/scan/library_scanner.dart' show readTagsBatch;
 import 'package:mai_an_lab/stream/streamer.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/sync/companion_library.dart';
@@ -261,39 +259,25 @@ void main() {
           '${keptRows.single.first}'.toUpperCase(),
           format == FormatProfile.high ? 'AAC' : 'FLAC',
         );
-        // Gone again, for the request below.
+        // Gone again, for Keep on this phone below.
         await repo.deleteTracksByPaths([keptFiles.single.path]);
         keptFiles.single.deleteSync();
+        await m.keepHere.setMode(KeepMode.picked);
+        await m.keepHere.mark([uid], on: false);
+        expect(await m.fillKeep(), 0, reason: 'not marked');
 
-        // Ask for it.
-        final got = await m.requestSongs([uid]);
-        expect(got.error, isNull, reason: '$out');
-        expect(got.queued, 1);
-        expect(got.missing, 0);
-        expect(got.bytes, greaterThan(0));
-        final item = host.q.items.last;
-        final phoneDir = Directory('${dir.path}/phone_music');
-        final saved = await companionDownload(
-          item['url']! as String,
-          phoneDir.path,
+        // 5.3 H4: Keep on this phone marks it, and the fill brings it on the
+        // stream path, now (the cable counts as free).
+        expect(await m.keepSongs([uid]), KeepWhen.now);
+        expect(m.keepHere.isKept(uid), isTrue);
+        await _until(
+          () =>
+              kept.existsSync() &&
+              kept.listSync(recursive: true).whereType<File>().isNotEmpty,
+          reason: 'Keep on this phone brought nothing:\n$out',
         );
-        expect(saved, hasLength(1));
-        expect(
-          saved.single,
-          endsWith(format == FormatProfile.high ? '.m4a' : '.flac'),
-        );
-        // The copy is the song's file with its uid in it; the Mac's own is
-        // untouched.
-        expect(File(saved.single).lengthSync(), greaterThan(0));
-        expect(onMac.readAsBytesSync(), macBytes);
-
-        // The scan reads the tag and joins the file to the song the phone has.
-        final read = readTagsBatch([(saved.single, 1.0)]);
-        expect(read, hasLength(1));
-        expect(read.single.songUid, uid);
-        await repo.insertTracksBatch(read, const {});
-        expect(await count('SELECT COUNT(*) FROM songs'), 1);
-        expect(await count('SELECT COUNT(*) FROM tracks'), 1);
+        await m.fillKeep();
+        expect(host.q.items, isEmpty, reason: 'still no transfer');
         expect(
           await count(
             'SELECT COUNT(*) FROM files f JOIN songs s ON s.id = f.song_id '
@@ -301,18 +285,9 @@ void main() {
           ),
           1,
         );
-        // No analysis ran on the phone for it.
+        // No analysis ran on the phone for it, and the Mac's own is untouched.
         expect(await count('SELECT COUNT(*) FROM song_features'), 0);
-
-        // Saved and acked: the Mac drops its temporary copy, keeps the original.
-        m.onTransferFinished('${item['id']}', ok: true);
-        final outbox = Directory('${dir.path}/mac/outbox');
-        await _until(
-          () => outbox.existsSync()
-              ? outbox.listSync(recursive: true).whereType<File>().isEmpty
-              : true,
-          reason: 'the Mac kept its temporary copy:\n$out',
-        );
+        expect(onMac.readAsBytesSync(), macBytes);
         expect(onMac.existsSync(), isTrue);
       },
       skip: canRun && (format == FormatProfile.original || hasFfmpeg)

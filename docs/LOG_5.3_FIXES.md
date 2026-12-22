@@ -8,6 +8,30 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## One way in: Keep (H4, 2026-12-22)
+
+Plan: `docs/PLAN_5.3_HYBRID.md` H4. Phone parts are shared Dart, so iOS
+gets them on merge; the Mac parts need the Companion (`mai_an_mac`).
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| H4.1 | **Download** on a grey song is now **Keep on this phone**: it marks the song (`keepHere.mark`) and the fill brings it on the stream path, now on Wi-Fi or the cable (or when Stream songs says always), else when a free path comes; it streams meanwhile. The sheet says when it comes (`keepWhenLabel`). Kept but not here yet: *Stop keeping on this phone*. Albums, artists, playlists and the selection bar say *Keep N songs on this phone*. `requestSongs` and `SongRequestResult` are gone. | `lib/sync/sync_manager.dart` (`keepSongs`, `keepWhen`, `KeepWhen`), `lib/library/grey_actions.dart` (`keepGrey`, `showGreySheet`), `library_screen.dart`, `playlist_page.dart`, `companion_client.dart` | all | shared Dart |
+| H4.2 | **Send to (computer)** is now **Keep on (computer)**: it marks the songs on the computer (`POST /api/v1/library/keep`, by uid), and that computer gets them itself from whichever device has them. A computer set to Mirror or Mirror at lower res (its ping's new `keeps`) shows no button. The phone's upload of the files is no longer used from the menus. | `lib/sync/send.dart` (`keepOnComputer`), `sync_manager.dart` (`keepOnComputer`, `computerKeepsAll`), `library_screen.dart`; Mac `src/server.dart` (`_keepRequest`, ping `keeps`) | all | shared Dart; needs a Companion with H4 (an older one answers 404: "Update Mai An Companion first") |
+| H4.3 | The phone's fill shows a progress card (*Keeping songs on this phone*, `n of N`, Cancel) while it streams songs in; it goes away when nothing came. | `sync_manager.dart` (`_fillRound`) | all | shared Dart |
+| H4.4 | `play.send` is gone: the Mac streams a phone song by ranges, as it already could. | `lib/sync/play_rpc.dart` and `test/play_rpc_test.dart` deleted, `lib/main.dart`, `companion_client.dart` (`uploadForPlay`) | all | shared Dart; iOS loses the same RPC |
+| H4.5 | Mac Library: *Download to this computer*, *Download album here* and *Get it here* fold into **Keep on this computer** (and *Keep album “…” on this computer*); the selection bar's button is *Keep on this computer*. Marked songs come from the phone or another computer on the fill. The progress line reads *Getting N here*. | Mac `src/ui/page_library.dart`, `src/ui_page.dart` | Mac | none |
+
+Still on the transfer queue, on purpose: the Mac's *Send to phone* and
+*Choose files to send* (any file, not only catalogue songs) and Soulseek
+deliveries from the host. The phone's upload worker (`sendTracks`, RPC
+`library.send_to_mac`) and the Mac's `/api/v1/songs/request` stay until
+H5 removes them.
+
+Checked: `flutter analyze` (two known `onReorder` infos), `dart analyze`
+on the Mac clean; tests updated (`grey_library_test`, `sync_hub_test`,
+`song_request_live_test` now keeps through the real Mac program); new
+Mac test for `/api/v1/library/keep`. Not checked on devices yet.
+
 ## Connection settings and fluidity (C1–C6, 2026-12-22)
 
 Plan and audit: `docs/PLAN_5.3_CONNECT.md`. All shared Dart (phone UI and

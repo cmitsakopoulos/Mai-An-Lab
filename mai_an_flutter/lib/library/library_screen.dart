@@ -70,7 +70,7 @@ class LibraryScreen extends StatefulWidget {
   /// (main.py `switch_to_settings`); null leaves them out.
   final void Function([SettingsPage?])? onOpenSettings;
 
-  /// The Companion manager: Send to the Mac in the menus and the selection
+  /// The Companion manager: Keep on the computer in the menus and the selection
   /// bar. Null leaves them out.
   final CompanionSyncManager? sync;
 
@@ -374,18 +374,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onAddToPlaylist: () =>
                   _addToPlaylist(selection.tracks, fromSelection: true),
               canWritePlaylists: controller.canWrite,
-              sendTarget: widget.sync == null
-                  ? null
-                  : companionTarget(widget.sync!),
+              sendTarget: _keepTarget,
               onSend: () => _send(selection.tracks),
               onConvert: _canConvert
                   ? () => _convert([...selection.tracks, ...selection.grey])
                   : null,
               greyCount: selection.grey.length,
-              onDownload: () {
+              onKeep: () {
                 final songs = selection.grey;
                 selection.exit();
-                unawaited(_downloadGrey(songs));
+                unawaited(_keepGrey(songs));
               },
             ),
           ),
@@ -525,13 +523,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
     };
   }
 
+  /// Keep on (computer) (5.3 H4): offered unless the computer keeps every
+  /// song already.
+  CompanionTarget? get _keepTarget => switch (widget.sync) {
+    final s? when !s.computerKeepsAll => companionTarget(s),
+    _ => null,
+  };
+
   /// library.py `_open_album_context_menu`: Play Album, Add Album to
-  /// Queue, Send Album to the Mac.
+  /// Queue, Keep Album on the computer.
   void _albumMenu(AlbumRow a) {
     widget.haptics.trigger('long_press');
     final player = widget.player.value;
     final sync = widget.sync;
-    final target = sync == null ? null : companionTarget(sync);
+    final target = _keepTarget;
     final grey = controller.greyOfAlbum(a.id);
     showFrostedSheet<void>(
       context: context,
@@ -578,12 +583,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ListTile(
                 leading: const Icon(Icons.download_rounded),
                 title: Text(
-                  'Download ${downloadLabel([for (final t in grey)
-                    if (t.canGet) t])}',
+                  'Keep ${songsLabel([for (final t in grey)
+                    if (t.canGet) t])} on this phone',
                 ),
                 onTap: () {
                   Navigator.pop(sheet);
-                  unawaited(_downloadGrey(grey));
+                  unawaited(_keepGrey(grey));
                 },
               ),
             ListTile(
@@ -603,14 +608,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
             if (target != null)
               ListTile(
                 leading: Icon(target.icon, color: sheet.success),
-                title: Text('Send Album to ${target.name}'),
+                title: Text('Keep Album on ${target.name}'),
                 onTap: () async {
                   Navigator.pop(sheet);
                   final tracks = await browse.albumTracks(a);
                   if (tracks.isEmpty) {
                     _snack('No tracks found for this album.');
                   } else {
-                    await sendTracks(sync!, tracks);
+                    await keepOnComputer(sync!, tracks);
                   }
                 },
               ),
@@ -630,7 +635,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  /// An artist with songs this phone lacks: Download them.
+  /// An artist with songs this phone lacks: Keep them on this phone.
   void _artistMenu(ArtistRow a) {
     widget.haptics.trigger('long_press');
     final grey = controller.greyOfArtist(a.id);
@@ -638,26 +643,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
       context,
       title: a.displayName,
       songs: grey,
-      download: () => _downloadGrey(grey),
+      keep: () => _keepGrey(grey),
       convert: _canConvert
           ? () => _convert([...controller.localOfArtist(a.id), ...grey])
           : null,
     );
   }
 
-  /// A song this phone lacks: where it is, what it costs, Download.
+  /// A song this phone lacks: where it is, what it weighs, Keep.
   void _greySheet(Track t) {
     widget.haptics.trigger('long_press');
+    final sync = widget.sync;
+    final kept = sync?.keepHere.isKept(t.songUid) ?? false;
     showGreySheet(
       context,
       t,
-      download: () => _downloadGrey([t]),
       select: () => selection.enable(t),
       delete: controller.canWrite && t.songUid != null
           ? () => _deleteGrey(t)
           : null,
-      kept: widget.sync?.keepHere.isKept(t.songUid) ?? false,
-      keep: _keepAction(t),
+      kept: kept,
+      keep: sync == null || t.songUid == null
+          ? null
+          : kept
+          ? _keepAction(t)
+          : () => _keepGrey([t]),
+      keepWhen: sync == null ? null : keepWhenLabel(sync.keepWhen),
       playsOn: widget.player.value?.computer?.on,
       play: _streamAction(t),
       playNext: _streamAction(t, next: true),
@@ -711,8 +722,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _snack(await controller.deleteGreyFromLibrary(t.songUid!));
   }
 
-  Future<void> _downloadGrey(List<Track> songs) =>
-      downloadGrey(widget.sync, songs, say: _snack);
+  Future<void> _keepGrey(List<Track> songs) =>
+      keepGrey(widget.sync, songs, say: _snack);
 
   void _trackMenu(Track t) {
     widget.haptics.trigger('long_press');
@@ -752,10 +763,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       redownload: widget.onRedownloadTrack == null
           ? null
           : () => widget.onRedownloadTrack!(t),
-      sendLabel: widget.sync == null
-          ? null
-          : companionTarget(widget.sync!).label,
-      send: widget.sync == null ? null : () => _send([t]),
+      sendLabel: _keepTarget?.label,
+      send: _keepTarget == null ? null : () => _send([t]),
       kept: widget.sync?.keepHere.isKept(t.songUid) ?? false,
       keep: _keepAction(t),
       convert: _canConvert ? () => _convert([t]) : null,
@@ -782,14 +791,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  /// library.py `_send_tracks`: no dialog, the result is a snackbar; a
+  /// Keep on (computer) (5.3 H4): no dialog, the result is a snackbar; a
   /// selection ends.
   void _send(List<Track> tracks) {
     final sync = widget.sync;
     if (sync == null) return;
-    // The Send button is off with nothing selected.
+    // The button is off with nothing selected.
     if (tracks.isEmpty) return;
-    unawaited(sendTracks(sync, tracks));
+    unawaited(keepOnComputer(sync, tracks));
     if (selection.active) selection.exit();
   }
 
@@ -879,7 +888,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 }
 
 /// library.py `_selection_bar`: cancel, the count, Play, Add to Queue, Add
-/// to Playlist and Send (when [sendTarget] is set). The actions are
+/// to Playlist and Keep on the computer (when [sendTarget] is set). The actions are
 /// disabled while nothing is ticked.
 class _SelectionBar extends StatelessWidget {
   const _SelectionBar({
@@ -890,7 +899,7 @@ class _SelectionBar extends StatelessWidget {
     required this.canWritePlaylists,
     required this.onSend,
     required this.greyCount,
-    required this.onDownload,
+    required this.onKeep,
     this.onConvert,
     this.sendTarget,
   });
@@ -902,10 +911,10 @@ class _SelectionBar extends StatelessWidget {
   final bool canWritePlaylists;
   final VoidCallback onSend;
 
-  /// Songs ticked that this phone has no file of; they can only be
-  /// downloaded.
+  /// Songs ticked that this phone has no file of; they can only be kept
+  /// here.
   final int greyCount;
-  final VoidCallback onDownload;
+  final VoidCallback onKeep;
   final VoidCallback? onConvert;
   final CompanionTarget? sendTarget;
 
@@ -947,8 +956,8 @@ class _SelectionBar extends StatelessWidget {
           IconButton(
             icon: const Icon(Icons.download_rounded),
             color: accent,
-            tooltip: 'Download $greyCount not on this phone',
-            onPressed: onDownload,
+            tooltip: 'Keep $greyCount on this phone',
+            onPressed: onKeep,
           ),
         if (compact)
           PopupMenuButton<VoidCallback>(
@@ -963,8 +972,8 @@ class _SelectionBar extends StatelessWidget {
                 ),
               if (greyCount > 0)
                 PopupMenuItem(
-                  value: onDownload,
-                  child: Text('Download $greyCount not on this phone'),
+                  value: onKeep,
+                  child: Text('Keep $greyCount on this phone'),
                 ),
               PopupMenuItem(
                 value: onConvert,

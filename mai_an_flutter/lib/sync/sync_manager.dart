@@ -272,49 +272,10 @@ class PinPrompt {
   Future<String?> submit(String pin) => _manager._pairWithPin(this, pin);
 }
 
-/// How a request for songs from the Mac went ([requestSongs]).
-class SongRequestResult {
-  const SongRequestResult({
-    this.queued = 0,
-    this.missing = 0,
-    this.bytes = 0,
-    this.declined = false,
-    this.error,
-  });
-  const SongRequestResult.failed(String this.error)
-    : queued = 0,
-      missing = 0,
-      bytes = 0,
-      declined = false;
-
-  /// Songs handed to the download queue.
-  final int queued;
-
-  /// Songs the Mac had no file for now.
-  final int missing;
-
-  /// What the Mac sends, in bytes.
-  final int bytes;
-
-  /// The person said no to the cost.
-  final bool declined;
-
-  /// Why nothing was asked, in words for the person.
-  final String? error;
-
-  /// One line for a snack bar.
-  String get summary {
-    if (error != null) return error!;
-    if (declined) return '';
-    final parts = [
-      if (queued > 0)
-        'Downloading ${_plural(queued, 'song')} from the computer',
-      if (missing > 0)
-        '${_plural(missing, 'song')} no longer on the computer, not downloaded',
-    ];
-    return parts.isEmpty ? 'Nothing to download' : parts.join(' · ');
-  }
-}
+/// When songs kept on this phone come ([CompanionSyncManager.keepSongs],
+/// 5.3 H4): now (Wi-Fi, the cable, or the setting says always), once a free
+/// path comes, or once a device that has them is in reach.
+enum KeepWhen { now, freePath, inReach }
 
 /// The transfer dialog's contents and its actions.
 class TransferPrompt {
@@ -793,19 +754,40 @@ class CompanionSyncManager extends ChangeNotifier {
     if (!isConnected) return kept;
     await refreshLinkCost();
     if (heavy(automatic: true) != HeavyVerdict.go) return kept;
-    var tried = 0;
-    for (final w in want) {
+    final stream = [
+      for (final w in want)
+        if (!fromCache.contains(w['uid'])) w,
+    ];
+    final total = stream.length < fillBatch ? stream.length : fillBatch;
+    // What comes over the link shows as it comes (5.3 H4): Keep on this
+    // phone is what Download was, and a Mirror filling is no secret.
+    ProgressNotifier? card;
+    var streamed = 0, tried = 0;
+    _fillCancelled = false;
+    for (final w in stream) {
       final uid = w['uid']! as String;
-      if (fromCache.contains(uid)) continue;
       if (tried++ >= fillBatch ||
+          _fillCancelled ||
           !isConnected ||
           keepHere.mode == KeepMode.own) {
         break;
       }
+      card ??= ProgressNotifier(
+        'fill',
+        'Keeping songs on this phone',
+        onCancel: () => _fillCancelled = true,
+        look: transferLook(
+          'fill',
+          toComputer: false,
+          live: total >= liveSongs,
+        ),
+      );
+      card.update(tried - 1, total, '$tried of $total');
       final again = w['why'] == FillWhy.better.name;
       try {
         if (!await st.fill(uid, format: format, again: again)) continue;
         kept++;
+        streamed++;
         final replaces = [for (final i in w['replaces']! as List) i as int];
         if (replaces.isNotEmpty) await _dropReplaced(repo, replaces, format);
       } on StreamNotNow catch (e) {
@@ -817,9 +799,35 @@ class CompanionSyncManager extends ChangeNotifier {
         debugPrint('Fill: $uid failed: $e');
       }
     }
+    card?.finish(
+      streamed == 0 ? '' : 'Kept ${_plural(streamed, 'song')} on this phone',
+    );
     // A full batch: more may be waiting.
-    if (tried > fillBatch) _fillAgain = true;
+    if (tried > fillBatch && !_fillCancelled) _fillAgain = true;
     return kept;
+  }
+
+  /// Cancel on the fill's card: this call stops; the next one starts over.
+  bool _fillCancelled = false;
+
+  /// When songs kept on this phone would come now (5.3 H4).
+  KeepWhen get keepWhen => !isConnected
+      ? KeepWhen.inReach
+      : heavy(automatic: true) == HeavyVerdict.go
+      ? KeepWhen.now
+      : KeepWhen.freePath;
+
+  /// Keep on this phone (5.3 H4), what Download on a grey song became:
+  /// marks [uids] and starts the fill, which brings them now over Wi-Fi or
+  /// the cable, else when one comes; until then they play by streaming.
+  /// Returns when they come.
+  Future<KeepWhen> keepSongs(List<String> uids) async {
+    if (uids.isEmpty) return keepWhen;
+    await keepHere.mark(uids, on: true);
+    if (isConnected) await refreshLinkCost();
+    final when = keepWhen;
+    unawaited(fillKeep());
+    return when;
   }
 
   /// Deletes this phone's kept files [ids] a better copy replaced, those
@@ -1752,6 +1760,9 @@ class CompanionSyncManager extends ChangeNotifier {
       'os': info['device'],
       // Companion or the server (5.0 D2.1); older computers say nothing.
       'role': ?info['role'],
+      // What it keeps (5.3 H4): mirror, lower or independent. Not "sync":
+      // the ping's sync is the library sync's protocol.
+      'keeps': ?info['keeps'],
     };
     // A USB session's 127.0.0.1 is useless for reconnecting over Wi-Fi
     // later; keep the last LAN address.
@@ -3001,60 +3012,6 @@ class CompanionSyncManager extends ChangeNotifier {
     return items.length;
   }
 
-  /// Download songs this phone lacks from the Mac (4.5): [uids] are the
-  /// songs' uids, [bytes] what they come to (the catalogue knows the Mac's
-  /// file sizes). Over a relay or mobile data it says what it costs and asks
-  /// first. The Mac makes a tagged copy of its best file for each; they go
-  /// to the download queue and, once saved, the scan joins each file to its
-  /// song. Returns what happened.
-  Future<SongRequestResult> requestSongs(
-    List<String> uids, {
-    int? bytes,
-    String? what,
-  }) async {
-    final c = client;
-    final mac = _macName();
-    if (c == null || !isConnected) {
-      return SongRequestResult.failed('$mac isn\'t connected');
-    }
-    if (uids.isEmpty) return const SongRequestResult();
-    final label = what ?? _plural(uids.length, 'song');
-    if (!await okToMove(
-      'Download $label from $mac?',
-      () => bytes,
-      go: 'Download',
-    )) {
-      return const SongRequestResult(declined: true);
-    }
-    try {
-      final reply = await c.requestSongs(uids, format: keepHere.format.wire);
-      final ids = {for (final i in (reply['ids'] as List? ?? const [])) '$i'};
-      final missing = [
-        for (final m in (reply['missing'] as List? ?? const [])) '$m',
-      ];
-      var queued = 0;
-      if (ids.isNotEmpty) {
-        final pending = await c.getPendingTransfers();
-        queued = downloadTransfers([
-          for (final t in pending)
-            if (ids.contains('${t['id']}')) t,
-        ]);
-      }
-      return SongRequestResult(
-        queued: queued,
-        missing: missing.length,
-        bytes: (reply['bytes'] as num?)?.toInt() ?? 0,
-      );
-    } on CompanionAuthError {
-      await _dropCurrent();
-      _setDisconnected('Pairing was revoked on the computer');
-      return SongRequestResult.failed('Pairing was revoked on the computer');
-    } catch (e) {
-      debugPrint('Song request failed: $e');
-      return SongRequestResult.failed('Could not reach $mac');
-    }
-  }
-
   /// The download queue reports how a companion job ended.
   void onTransferFinished(String transferId, {required bool ok}) {
     _inFlightIds.remove(transferId);
@@ -3093,6 +3050,57 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Whether the connected computer is a Companion or the server (5.0
   /// D2.1). A computer before 5.0 says nothing: it is a Companion.
   DeviceRole get computerRole => DeviceRole.parse(discoveredServer?['role']);
+
+  /// Whether the connected computer keeps every song (Mirror, or Mirror at
+  /// lower res; 5.3 H4): then Keep on it needs no button.
+  bool get computerKeepsAll => switch (discoveredServer?['keeps']) {
+    'mirror' || 'lower' => true,
+    _ => false,
+  };
+
+  /// Keep on (computer) (5.3 H4), what Send to the computer became: marks
+  /// the songs of this phone's files [paths] on the connected computer,
+  /// which gets them itself, by streaming them from this phone (or any
+  /// device that has them) over Wi-Fi or the cable. Says how it went.
+  Future<String> keepOnComputer(List<String> paths) async {
+    final mac = _macName();
+    final c = client;
+    final repo = librarySync?.repository();
+    if (c == null || !isConnected) return '$mac isn\'t connected';
+    if (repo == null) return 'The library isn\'t open yet';
+    final uids = (await repo.songUidsAt(paths)).values.toSet().toList();
+    final notListed = paths.length - uids.length;
+    if (uids.isEmpty) {
+      return 'Not in the shared library yet: try again after the next sync';
+    }
+    try {
+      final r = await c.keepSongs(uids);
+      if (r['choice'] case final String choice) {
+        discoveredServer = {...?discoveredServer, 'keeps': choice};
+      }
+      final unknown = (r['unknown'] as List?)?.length ?? 0;
+      final marked = uids.length - unknown;
+      final skipped = notListed + unknown;
+      final tail = skipped > 0 ? ' · $skipped not listed there yet' : '';
+      if (marked == 0) return '$mac doesn\'t list these songs yet';
+      if (computerKeepsAll) {
+        return '$mac keeps every song: ${marked == 1 ? 'it comes' : 'they come'} '
+            'on its own$tail';
+      }
+      return 'Keeping ${_plural(marked, 'song')} on $mac · it gets '
+          '${marked == 1 ? 'it' : 'them'} over Wi-Fi or the cable$tail';
+    } on CompanionAuthError {
+      await _dropCurrent();
+      _setDisconnected('Pairing was revoked on the computer');
+      return 'Pairing was revoked on the computer';
+    } on CompanionHttpError catch (e) {
+      if (e.status == 404) return 'Update Mai An Companion on $mac first';
+      return 'Could not reach $mac';
+    } catch (e) {
+      debugPrint('Keep on computer failed: $e');
+      return 'Could not reach $mac';
+    }
+  }
 
   /// The connected computer as a progress bar's end (L2).
   ProgressEnd get computerEnd =>

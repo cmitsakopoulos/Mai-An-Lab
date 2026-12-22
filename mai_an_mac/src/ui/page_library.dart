@@ -663,9 +663,8 @@ function drawSelbar() {
     $('selTags').title = canTag ? 'Edit track tags on the phone' : 'Connect the phone (live link) to edit tags';
   }
   if ($('selPull')) {
-    const canPull = rpcCan(app.S, 'library.send_to_mac');
-    $('selPull').disabled = !canPull;
-    $('selPull').title = canPull ? 'Download the selected songs this computer does not have from the phone' : 'Connect the phone (live link) to download songs';
+    const L = (app.S && app.S.layout) || {};
+    $('selPull').title = L.mode === 'all' ? 'This computer keeps every song; a mark keeps it if you switch to Independent' : 'Keep the selected songs on this computer: they come from a device that has them, over Wi-Fi or the cable';
   }
   if ($('selDel')) {
     const canDel = rpcCan(app.S, 'library.delete_tracks');
@@ -677,65 +676,34 @@ function drawSelbar() {
 /// Whether this Mac holds a file of the song in [row] (a copy in one of its
 /// folders or drives, not only the phone's).
 const macHas = row => (row.w || []).some(c => c.k !== 'phone' && c.k !== 'computer');
-/// Whether another computer in the household holds a file of it (5.0 D.2).
-const awayHas = row => (row.w || []).some(c => c.k === 'computer');
-const awayNames = rows => [...new Set(rows.flatMap(r => (r.w || []).filter(c => c.k === 'computer').map(c => c.n)))];
 
-/// "Keep on this computer" (5.0 D.3): marked songs come here on their own
-/// when this computer keeps what is marked.
+/// "Keep on this computer" (5.0 D.3, 5.3 H4): marked songs come here on
+/// their own, from whichever device has them (the phone, another computer),
+/// over Wi-Fi or the cable. What "Download to this computer" and "Get it
+/// here" became: one way in.
 function keepItem(paths, many) {
   const rows = paths.map(p => LB.rows.find(x => x.p === p)).filter(Boolean);
   const on = rows.length && rows.every(r => r.kp);
   const L = (app.S && app.S.layout) || {};
   return {label: on ? 'Stop keeping on this computer' : many ? 'Keep ' + nTracks(rows.length) + ' on this computer' : 'Keep on this computer', icon: on ? 'undo' : 'pin',
-    title: L.mode === 'all' ? 'This computer mirrors every song; a mark keeps it if you switch to Independent' : 'Marked songs come here on their own',
-    run: async () => {
-      const r = await post('/api/library/keep', {paths, on: !on});
-      if (!r._ok) return;
-      notify(on ? 'No longer kept here' : 'Kept here: ' + (r.missing ? 'it comes when a device that has it is reachable' : 'it is here'));
-      libraryChanged();
-    }};
+    title: L.mode === 'all' ? 'This computer mirrors every song; a mark keeps it if you switch to Independent' : 'Marked songs come here on their own, from a device that has them',
+    run: () => keepHere(paths, !on, many ? null : rows[0])};
 }
 
-/// Gets songs here from the other computers that hold them (5.0 D.2).
-async function getHere(paths, label) {
-  const r = await post('/api/library/get_here', {paths});
+/// Marks [paths] kept here ([on]) or not, and says what happens next.
+async function keepHere(paths, on, row) {
+  const r = await post('/api/library/keep', {paths, on});
   if (!r._ok) return;
-  if (!r.queued) { notify('Nothing to get: ' + (r.asked === 1 ? 'it is here already, or no computer holds it' : 'they are here already, or no computer holds them'), {kind: 'problem'}); return; }
-  notify('Getting ' + (label || nTracks(r.queued)) + ' from ' + (r.queued === 1 ? 'another computer' : 'the other computers'));
+  const here = row ? macHas(row) : false;
+  notify(!on ? 'No longer kept here'
+    : r.mode === 'all' ? 'This computer keeps every song: it comes on its own'
+    : here ? 'Kept here: it is here'
+    : 'Keeping on this computer: it comes over Wi-Fi or the cable, from a device that has it');
+  libraryChanged();
 }
 
-/// The line under the filters while songs come from other computers.
-function drawFetch(s) {
-  const f = s.fetch || {};
-  fill('libFetch', f.left ? notice('acc', 'down', 'Getting ' + nTracks(f.left) + ' from the other computers' + (f.current ? ': ' + f.current : '') + '…',
-      btn('Stop', () => post('/api/library/get_here/cancel'), 'ghost small'))
-    : null);
-  // A song that couldn't be got is a notification from the server.
-}
-
-/// The paths among [paths] whose song this Mac has no file of: what a
-/// download would add.
-const missingHere = paths => paths.filter(p => {
-  const r = LB.rows.find(x => x.p === p);
-  return !(r && macHas(r));
-});
-
-async function pullToMac(paths, label) {
-  if (!paths || !paths.length) return;
-  if (!rpcCan(app.S, 'library.send_to_mac')) {
-    notify('Connect the phone (live link) to download songs to this computer', {kind: 'problem'});
-    return;
-  }
-  try {
-    const res = await rpcCall('library.send_to_mac', {paths}, {timeoutMs: 20000});
-    notify('Downloading ' + (label || nTracks(res.queued || paths.length)) + ' to this computer, from the phone — see Transfers');
-  } catch (e) {
-    notify(e.message || 'Could not download the songs from the phone', {kind: 'problem'});
-  }
-}
-
-async function pullAlbumToMac(album, artist) {
+/// Keeps every song of [album] on this computer (5.3 H4).
+async function keepAlbumHere(album, artist) {
   if (!album) return;
   const qs = new URLSearchParams({album, artist: artist || '', limit: '200'});
   const d = await get('/api/library/tracks?' + qs).catch(() => null);
@@ -743,7 +711,31 @@ async function pullAlbumToMac(album, artist) {
   if (!rows.length) { notify('No tracks found for that album', {kind: 'problem'}); return; }
   const paths = rows.filter(r => !macHas(r)).map(r => r.p);
   if (!paths.length) { notify('This computer already has every song of “' + album + '”'); return; }
-  await pullToMac(paths, 'album “' + album + '” (' + nTracks(paths.length) + ')');
+  await keepHere(paths, true, null);
+}
+
+/// The line under the filters while kept songs come here (from the phone
+/// or another computer).
+function drawFetch(s) {
+  const f = s.fetch || {};
+  fill('libFetch', f.left ? notice('acc', 'down', 'Getting ' + nTracks(f.left) + ' here' + (f.current ? ': ' + f.current : '') + '…',
+      btn('Stop', () => post('/api/library/get_here/cancel'), 'ghost small'))
+    : null);
+  // A song that couldn't be got is a notification from the server.
+}
+
+/// The paths among [paths] whose song this Mac has no file of: what a
+/// keep would bring.
+const missingHere = paths => paths.filter(p => {
+  const r = LB.rows.find(x => x.p === p);
+  return !(r && macHas(r));
+});
+
+/// The selection bar's Keep: the selected songs this computer lacks.
+function keepSelection() {
+  const paths = missingHere(selPaths());
+  if (!paths.length) { notify('This computer has every selected song already'); return; }
+  keepHere(paths, true, null);
 }
 
 /// An album's folder; CD1/Disc 2 subfolders count as the album's folder.
@@ -951,11 +943,9 @@ function rowMenu(b, i) {
   // Songs only this Mac holds: what needs the phone's file is off.
   const onPhone = many ? paths.filter(p => !p.startsWith('song:')) : t.mac ? [] : paths;
   const off = onPhone.length ? null : 'Not on the phone';
-  const needHere = missingHere(onPhone);
   const rowsOf = ps => ps.map(p => LB.rows.find(x => x.p === p)).filter(Boolean);
   const hasMac = rowsOf(paths).some(macHas);
-  const away = rowsOf(paths).filter(r => !macHas(r) && awayHas(r));
-  const names = awayNames(away);
+  const L = (app.S && app.S.layout) || {};
   const mainGenre = !many && t.g ? t.g.split(/[,;/]/)[0].trim() : '';
 
   return [
@@ -1000,9 +990,7 @@ function rowMenu(b, i) {
       icon: 'folder',
       children: [
         keepItem(paths, many),
-        away.length ? {label: (many ? 'Get ' + nTracks(away.length) + ' here' : 'Get it here') + (names.length === 1 ? ' from ' + names[0] : ''), icon: 'down', title: 'Copy it from another computer in the household; this one does not have a file of it', run: () => getHere(away.map(r => r.p), many ? null : what)} : null,
-        needHere.length ? {label: many ? 'Download ' + nTracks(needHere.length) + ' to this computer' : 'Download to this computer', icon: 'down', disabled: !rpcCan(app.S, 'library.send_to_mac'), title: 'Copy it from the phone; this computer does not have a file of it', run: () => pullToMac(needHere, what)} : null,
-        !many && t.al && !t.mac ? {label: 'Download album “' + t.al + '” here', icon: 'folder', disabled: !rpcCan(app.S, 'library.send_to_mac'), run: () => pullAlbumToMac(t.al, t.a)} : null,
+        !many && t.al && L.mode !== 'all' ? {label: 'Keep album “' + t.al + '” on this computer', icon: 'folder', title: 'Its songs come here from a device that has them, over Wi-Fi or the cable', run: () => keepAlbumHere(t.al, t.a)} : null,
         '-',
         hasMac ? {label: 'Convert…', icon: 'file', run: () => convertCopies(b, paths)} : null,
         !many && t.al ? {label: 'Convert album…', icon: 'disc', run: () => convertGroup(b, {album: t.al, artist: t.a})} : null,
@@ -1123,7 +1111,7 @@ export function initLibrary() {
   $('selLast').addEventListener('click', () => app.enqueue('queue_last', selPaths()));
   popper($('selPl'), b => app.addToPlaylist(b, selPhone()));
   if ($('selTags')) $('selTags').addEventListener('click', () => app.openTrackTagEditor(selPhone()));
-  if ($('selPull')) $('selPull').addEventListener('click', () => pullToMac(missingHere(selPhone())));
+  if ($('selPull')) $('selPull').addEventListener('click', keepSelection);
   if ($('selDel')) $('selDel').addEventListener('click', () => deleteTracksFromPhone(selPhone()));
   document.addEventListener('keydown', e => {
     if (document.body.dataset.page !== 'library' || LB.view !== 'tracks' || getMenuOpen() || app.qdOpen || hasOpenOverlay()) return;

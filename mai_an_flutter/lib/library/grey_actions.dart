@@ -11,10 +11,10 @@ import '../ui/tokens.dart';
 import 'track_menu.dart';
 import '../ui/choice_menu.dart';
 
-/// Songs this phone lacks (4.5): what a tap on a grey row offers, and the
-/// download it starts. The sheet says where the song is and what it costs;
-/// the Mac says no more than the song's best file, so the size is the one
-/// the catalogue knows.
+/// Songs this phone lacks (4.5): what a tap on a grey row offers, and
+/// Keep on this phone (5.3 H4), which marks them and lets the fill bring
+/// them. The sheet says where the song is and what it weighs: the size of
+/// its best file, as the catalogue knows it.
 
 /// "480 MB", "1.2 GB" or "12 kB".
 String sizeLabel(int bytes) => bytes >= 1 << 30
@@ -24,7 +24,7 @@ String sizeLabel(int bytes) => bytes >= 1 << 30
     : '${(bytes / 1024).toStringAsFixed(0)} kB';
 
 /// "12 songs, 480 MB" (the size left out when the catalogue has none).
-String downloadLabel(List<Track> songs) {
+String songsLabel(List<Track> songs) {
   final bytes = _bytes(songs);
   final n = songs.length;
   return '$n song${n == 1 ? '' : 's'}${bytes > 0 ? ', ${sizeLabel(bytes)}' : ''}';
@@ -33,82 +33,64 @@ String downloadLabel(List<Track> songs) {
 int _bytes(List<Track> songs) =>
     [for (final t in songs) t.size ?? 0].fold(0, (a, b) => a + b);
 
-/// Why a grey song can't come, in words for the person; null when it can.
+/// Why a grey song can't be kept here now, in words for the person; null
+/// when it can (a connected computer holds it).
 String? cannotGet(Track t) {
   if (t.canGet) return null;
   final place = t.place ?? '';
   if (place == 'Nowhere') {
-    return 'No device has a file of this song, so there is nothing to download.';
+    return 'No device has a file of this song, so there is nothing to keep.';
   }
   if (place.endsWith('(not connected)')) {
     return 'It is on a drive that is not connected. Connect it to the computer, '
-        'then download it.';
+        'then keep it here.';
   }
-  return 'Only another phone has it, and a computer can only send what it holds.';
+  return 'Only another phone has it, and this phone gets songs from a computer.';
 }
 
-/// Ask the Mac for [songs] (grey rows). Those no Mac can send are left out
-/// and said so. [say] shows the outcome.
-Future<void> downloadGrey(
+/// When a song kept now comes, for the Keep row and the snack.
+String keepWhenLabel(KeepWhen w) => switch (w) {
+  KeepWhen.now => 'Comes now',
+  KeepWhen.freePath => 'Comes on Wi-Fi or the cable, streams until then',
+  KeepWhen.inReach => 'Comes when the computer is in reach',
+};
+
+/// Keep [songs] (grey rows) on this phone (5.3 H4): marks those a
+/// connected computer holds and starts the fill. Those that can't come are
+/// left out and said so. [say] shows the outcome.
+Future<void> keepGrey(
   CompanionSyncManager? sync,
   List<Track> songs, {
   required void Function(String) say,
-  String? what,
 }) async {
   final missing = [
     for (final t in songs)
       if (!t.onPhone) t,
   ];
   if (missing.isEmpty) return;
-  // Streamed whole already: kept from the cache, nothing fetched (5.0 D2.8).
-  final kept =
-      await sync?.streamer?.keep([for (final t in missing) ?t.songUid]) ??
-      const <String>{};
-  final grey = [
-    for (final t in missing)
-      if (!kept.contains(t.songUid)) t,
-  ];
-  final keptSays = kept.isEmpty
-      ? ''
-      : kept.length == 1
-      ? 'Kept on this phone from what was streamed'
-      : 'Kept ${kept.length} songs on this phone from what was streamed';
-  if (grey.isEmpty) {
-    say(keptSays);
+  if (sync == null) {
+    say('Pair with your computer to keep songs on this phone.');
     return;
   }
-  if (keptSays.isNotEmpty) {
-    final inner = say;
-    say = (s) => inner('$keptSays · $s');
-  }
   final can = [
-    for (final t in grey)
+    for (final t in missing)
       if (t.canGet && t.songUid != null) t,
   ];
   if (can.isEmpty) {
     say(
-      grey.length == 1
-          ? (cannotGet(grey.single) ?? 'It can not be downloaded now.')
+      missing.length == 1
+          ? (cannotGet(missing.single) ?? 'It can not be kept here now.')
           : 'None of these are on a computer that is connected.',
     );
     return;
   }
-  if (sync == null) {
-    say('Pair with your computer to download songs.');
-    return;
-  }
-  final bytes = _bytes(can);
-  final r = await sync.requestSongs(
-    [for (final t in can) t.songUid!],
-    bytes: bytes > 0 ? bytes : null,
-    what: what ?? downloadLabel(can),
+  final when = await sync.keepSongs([for (final t in can) t.songUid!]);
+  final left = missing.length - can.length;
+  final what = can.length == 1 ? "'${can.single.title}'" : songsLabel(can);
+  say(
+    'Keeping $what on this phone · ${keepWhenLabel(when)}'
+    '${left > 0 ? ' · $left can not come now' : ''}',
   );
-  if (r.declined) return;
-  final left = grey.length - can.length;
-  final tail = left > 0 && r.error == null
-      ? ' · $left can not be downloaded now'
-      : '';
-  say('${r.summary}$tail');
 }
 
 /// Plays the grey song [t] from the device that has it (5.0 D2.5), now or
@@ -212,17 +194,18 @@ Future<void> playCopy(
   if (!c.copy.here) say('Playing ${c.title} from ${c.copy.deviceName}');
 }
 
-/// What a tap or long press on a grey row opens: where the song is, what
-/// downloading costs, Download, Select and (when [delete] is given) Delete
+/// What a tap or long press on a grey row opens: where the song is, Play,
+/// Keep on this phone (with what it weighs and [keepWhen], when it comes;
+/// Stop keeping when [kept]), Select and (when [delete] is given) Delete
 /// from library. Each action runs after the sheet has closed.
 Future<void> showGreySheet(
   BuildContext context,
   Track t, {
-  required VoidCallback? download,
   required VoidCallback? select,
   VoidCallback? delete,
   bool kept = false,
   VoidCallback? keep,
+  String? keepWhen,
   VoidCallback? play,
   String? playsOn,
   VoidCallback? playNext,
@@ -286,27 +269,10 @@ Future<void> showGreySheet(
                 ),
                 onTap: () => Navigator.pop(sheet, playNext),
               ),
-            ListTile(
-              leading: Icon(
-                Icons.download_rounded,
-                color: sheet.palette.accent,
-              ),
-              title: const Text('Download'),
-              subtitle: facts.isEmpty
-                  ? null
-                  : Text(
-                      facts,
-                      style: TextStyle(color: sheet.tones.dim, fontSize: 12),
-                    ),
-              enabled: download != null && why == null,
-              onTap: download == null || why != null
-                  ? null
-                  : () => Navigator.pop(sheet, download),
-            ),
             if (keep != null)
               ListTile(
                 leading: Icon(
-                  kept ? Icons.push_pin_outlined : Icons.push_pin_rounded,
+                  kept ? Icons.push_pin_outlined : Icons.download_rounded,
                   color: sheet.palette.accent,
                 ),
                 title: Text(
@@ -314,11 +280,17 @@ Future<void> showGreySheet(
                 ),
                 subtitle: Text(
                   kept
-                      ? 'It no longer comes on its own'
-                      : 'It comes on its own over Wi-Fi or the cable',
+                      ? 'Waiting for it · ${keepWhen ?? 'it comes on its own'}'
+                      : [
+                          if (facts.isNotEmpty) facts,
+                          ?keepWhen,
+                        ].join(' · '),
                   style: TextStyle(color: sheet.tones.dim, fontSize: 12),
                 ),
-                onTap: () => Navigator.pop(sheet, keep),
+                enabled: kept || why == null,
+                onTap: kept || why == null
+                    ? () => Navigator.pop(sheet, keep)
+                    : null,
               ),
             ListTile(
               leading: Icon(
@@ -327,7 +299,7 @@ Future<void> showGreySheet(
               ),
               title: const Text('Select…'),
               subtitle: Text(
-                'Download several songs',
+                'Keep several songs on this phone',
                 style: TextStyle(color: sheet.tones.dim, fontSize: 12),
               ),
               enabled: select != null,
@@ -355,13 +327,13 @@ Future<void> showGreySheet(
 }
 
 /// An album, an artist or a playlist with songs this phone lacks: how many,
-/// what downloading them costs, and Download. [songs] are the grey rows;
-/// [download] runs after the sheet has closed.
+/// what they weigh, and Keep on this phone. [songs] are the grey rows;
+/// [keep] runs after the sheet has closed.
 Future<void> showGreyGroupSheet(
   BuildContext context, {
   required String title,
   required List<Track> songs,
-  required VoidCallback? download,
+  required VoidCallback? keep,
   VoidCallback? convert,
 }) async {
   final can = [
@@ -385,7 +357,7 @@ Future<void> showGreyGroupSheet(
             ),
             subtitle: Text(
               '${songs.length} not on this phone'
-              '${left > 0 ? ' · $left can not be downloaded now' : ''}',
+              '${left > 0 ? ' · $left can not come now' : ''}',
               style: TextStyle(color: sheet.tones.dim, fontSize: 12),
             ),
           ),
@@ -400,13 +372,13 @@ Future<void> showGreyGroupSheet(
             leading: Icon(Icons.download_rounded, color: sheet.palette.accent),
             title: Text(
               can.isEmpty
-                  ? 'Nothing to download now'
-                  : 'Download ${downloadLabel(can)}',
+                  ? 'Nothing can come now'
+                  : 'Keep ${songsLabel(can)} on this phone',
             ),
-            enabled: download != null && can.isNotEmpty,
-            onTap: download == null || can.isEmpty
+            enabled: keep != null && can.isNotEmpty,
+            onTap: keep == null || can.isEmpty
                 ? null
-                : () => Navigator.pop(sheet, download),
+                : () => Navigator.pop(sheet, keep),
           ),
         ],
       ),

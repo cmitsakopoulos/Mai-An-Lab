@@ -103,7 +103,6 @@ import 'sync/library_sync.dart';
 import 'sync/dsp_offload.dart';
 import 'sync/maintenance_rpc.dart';
 import 'sync/file_range_rpc.dart';
-import 'sync/play_rpc.dart';
 import 'sync/dsp_rpc.dart';
 import 'sync/catalogue_rpc.dart';
 import 'sync/metadata_rpc.dart';
@@ -718,21 +717,6 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   RemoteCatalogueService(
     repository: () => library.repository,
     afterChange: () => unawaited(library.scan(quiet: true)),
-  ).registerRpc(sync.rpc);
-  // Songs only the phone holds, played on the Mac (4.0 step 2.9b).
-  RemotePlayService(
-    hasTrack: (p) async {
-      final r = library.repository;
-      return r != null && await r.hasTrack(p);
-    },
-    upload: () {
-      final c = sync.client;
-      return c == null || !sync.isConnected ? null : c.uploadForPlay;
-    },
-    cost: () async {
-      await sync.refreshLinkCost();
-      return (sync.linkCost, sync.heavy(automatic: false));
-    },
   ).registerRpc(sync.rpc);
   // The Mac copying the songs only this phone holds for its queue, so they
   // play on when this phone locks: the link stays, and on iOS a background

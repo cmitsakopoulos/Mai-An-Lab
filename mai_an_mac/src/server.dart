@@ -3249,6 +3249,8 @@ class CompanionServer {
           return await _queueRequest(req);
         case 'POST /api/v1/songs/request':
           return await _songsRequest(req);
+        case 'POST /api/v1/library/keep':
+          return await _keepRequest(req);
         case 'POST /api/v1/transfers/ack':
           return await _ack(req);
         case 'GET /api/v1/app/apk':
@@ -3567,6 +3569,9 @@ class CompanionServer {
       // phone (POST /api/v1/sync/hello, pull, accept).
       if (ok)
         'sync': {'protocol': kSyncProtocol, 'device': home.sync.deviceUid},
+      // What it keeps (5.3 H4): mirror, lower or independent. A phone
+      // offers Keep on (this computer) only when it is independent.
+      if (ok) 'keeps': layout.choice,
       'lan': ?lan,
       // Companion v3: the phone may open the live link (GET /api/v1/live).
       if (ok) 'live': LiveLink.version,
@@ -4960,6 +4965,33 @@ class CompanionServer {
       'ids': [for (final t in r.queued) t['id']],
       'bytes': r.bytes,
       'missing': r.missing,
+    });
+  }
+
+  /// Keep on (computer) from a phone (5.3 H4), what Send to the computer
+  /// became: marks songs (by uid) to keep here, or unmarks them (`on`
+  /// false). The fill gets them on the stream path, from whichever device
+  /// has them. Songs the catalogue doesn't list yet come back in `unknown`;
+  /// `choice` is what this computer keeps (mirror, lower, independent).
+  Future<void> _keepRequest(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final body = await _readJson(req);
+    if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
+    if (!home.catalogueOpen) {
+      return _json(req, {'error': 'The library is not open yet'}, 503);
+    }
+    final known = <String>[], unknown = <String>[];
+    for (final u in {
+      for (final u in (body['songs'] as List? ?? const [])) '$u',
+    }) {
+      (home.catalogue.songIdByUid(u) == null ? unknown : known).add(u);
+    }
+    final changed = layout.mark(known, on: body['on'] != false);
+    await _json(req, {
+      'status': 'ok',
+      'changed': changed,
+      'unknown': unknown,
+      'choice': layout.choice,
     });
   }
 

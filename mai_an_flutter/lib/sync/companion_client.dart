@@ -481,26 +481,21 @@ class CompanionClient {
     return [for (final t in list) Map<String, Object?>.from(t as Map)];
   }
 
-  /// Ask the Mac for songs this phone lacks, by song uid (4.5): it makes a
-  /// tagged copy of its best file for each and queues them as transfers.
-  /// Returns `ids` (the transfers made), `missing` (songs it has no file
-  /// for now) and `bytes`.
-  Future<Map<String, Object?>> requestSongs(
+  /// Keep [uids] (songs) on the computer, or stop ([on] false) (5.3 H4):
+  /// it marks them and gets them itself, by streaming them from a device
+  /// that has them. Returns `changed`, `unknown` (songs it doesn't list
+  /// yet) and `choice` (its sync choice: mirror, lower or independent).
+  Future<Map<String, Object?>> keepSongs(
     List<String> uids, {
-    String? format,
+    bool on = true,
   }) async {
     final r = await _request(
       'POST',
-      '/api/v1/songs/request',
-      // The Mac copies and tags each file before it answers.
-      total: Duration(
-        seconds:
-            30 +
-            uids.length * (format == null || format == 'original' ? 4 : 30),
-      ),
-      json: {'songs': uids, 'format': ?format},
+      '/api/v1/library/keep',
+      total: const Duration(seconds: 10),
+      json: {'songs': uids, 'on': on},
     );
-    _check(r, 'Song request');
+    _check(r, 'Keep songs');
     return r.json();
   }
 
@@ -895,40 +890,6 @@ class CompanionClient {
       );
       _check(r, 'RPC payload upload');
       return r.json();
-    } finally {
-      http.close(force: true);
-    }
-  }
-
-  /// Play anywhere (4.0 step 2.9): sends a library file the Mac asked to
-  /// play, under the one-time [token] it gave. [error] (no file) says why
-  /// it can't come.
-  Future<void> uploadForPlay(String token, {File? file, String? error}) async {
-    _gate('/api/v1/play/upload');
-    final q =
-        'token=${Uri.encodeQueryComponent(token)}'
-        '${error == null ? '' : '&error=${Uri.encodeQueryComponent(error)}'}';
-    final http = HttpClient()..connectionTimeout = _transferConnect;
-    try {
-      final req = await http.postUrl(
-        Uri.parse('$baseUrl/api/v1/play/upload?$q'),
-      );
-      headers().forEach(req.headers.set);
-      req.headers.set(
-        HttpHeaders.contentTypeHeader,
-        'application/octet-stream',
-      );
-      if (file != null) {
-        req.contentLength = await file.length();
-        await req.addStream(file.openRead());
-      } else {
-        req.contentLength = 0;
-      }
-      final r = await _Reply.read(
-        await req.close().timeout(_transferRead),
-        _transferRead,
-      );
-      _check(r, 'Sending a song to play');
     } finally {
       http.close(force: true);
     }

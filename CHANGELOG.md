@@ -28,6 +28,13 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   replaced automatically once a better copy is reachable; making copies
   smaller stays a manual Convert copies. Every song that moves shows in the
   stream log.
+- **Keep, one way in.** *Download* on a song that isn't on the phone is
+  now *Keep on this phone*: it comes on its own over Wi-Fi or the cable
+  (or on mobile data when Stream songs says Always) and plays by streaming
+  until then; a card shows the songs coming in. *Send to the computer* is
+  now *Keep on (computer)*: the computer gets the songs itself, and a
+  computer set to Mirror shows no button. On the Companion, *Download to
+  this computer* and *Get it here* became *Keep on this computer*.
 - **Away from home** (remote link): the relay is chosen again after sleep
   and network changes, the connection says which path it took and why,
   the Mac listens on a fixed port (48945) with a port-forward hint, the

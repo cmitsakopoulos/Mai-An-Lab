@@ -374,11 +374,20 @@ class _PlaylistPageState extends State<PlaylistPage> {
                 if (_grey.isNotEmpty)
                   _GreySection(
                     songs: _grey,
-                    onDownload: _downloadGrey,
+                    onKeep: _keepGrey,
                     onSong: (t) => showGreySheet(
                       context,
                       t,
-                      download: () => _downloadGrey([t]),
+                      kept: actions.sync?.keepHere.isKept(t.songUid) ?? false,
+                      keep: switch (actions.sync) {
+                        null => null,
+                        final s when s.keepHere.isKept(t.songUid) => () =>
+                            s.keepHere.mark([t.songUid!], on: false),
+                        _ => () => _keepGrey([t]),
+                      },
+                      keepWhen: actions.sync == null
+                          ? null
+                          : keepWhenLabel(actions.sync!.keepWhen),
                       select: null,
                       playsOn: actions.player.value?.computer?.on,
                       play: _streamAction(t),
@@ -433,12 +442,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (_grey.isNotEmpty) say(PlaylistActions.notOnPhone(_grey.length));
   }
 
-  Future<void> _downloadGrey(List<Track> songs) => downloadGrey(
-    actions.sync,
-    songs,
-    say: PlaylistActions.sayer(context),
-    what: '${downloadLabel(songs)} of ${_p?.displayName ?? 'this playlist'}',
-  );
+  Future<void> _keepGrey(List<Track> songs) =>
+      keepGrey(actions.sync, songs, say: PlaylistActions.sayer(context));
 
   /// Play or Play next on a grey song: it streams (5.0 D2.5).
   VoidCallback? _streamAction(Track t, {bool next = false}) {
@@ -1290,11 +1295,11 @@ class _EmptyPlaylist extends StatelessWidget {
 class _GreySection extends StatelessWidget {
   const _GreySection({
     required this.songs,
-    required this.onDownload,
+    required this.onKeep,
     required this.onSong,
   });
   final List<Track> songs;
-  final Future<void> Function(List<Track>) onDownload;
+  final Future<void> Function(List<Track>) onKeep;
   final void Function(Track) onSong;
 
   @override
@@ -1325,9 +1330,9 @@ class _GreySection extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.only(left: 8),
                 child: TextButton.icon(
-                  onPressed: () => onDownload(can),
+                  onPressed: () => onKeep(can),
                   icon: const Icon(Icons.download_rounded, size: 18),
-                  label: Text('Download ${downloadLabel(can)}'),
+                  label: Text('Keep ${songsLabel(can)} on this phone'),
                 ),
               ),
             ),

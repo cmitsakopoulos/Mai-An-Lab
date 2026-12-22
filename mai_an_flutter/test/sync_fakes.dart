@@ -68,6 +68,11 @@ class FakeMac {
   /// The stream parts it sent, as "host:start" (5.3 C2).
   final ranges = <String>[];
 
+  /// What it keeps, as its ping says (5.3 H4: mirror, lower, independent),
+  /// and the songs phones marked on it with Keep on (computer).
+  String? keeps;
+  final kept = <String>[];
+
   bool reachable(String h, int p) =>
       up && ((h == host && p == port) || also.contains((h, p)));
 }
@@ -119,6 +124,22 @@ class FakeCompanionClient extends CompanionClient {
       'lan': ?mac.lan,
       'uid': ?mac.uid,
       'p2p': ?mac.p2p,
+      'keeps': ?mac.keeps,
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> keepSongs(
+    List<String> uids, {
+    bool on = true,
+  }) async {
+    _reach();
+    mac.kept.addAll(uids);
+    return {
+      'status': 'ok',
+      'changed': uids.length,
+      'unknown': const [],
+      'choice': mac.keeps ?? 'independent',
     };
   }
 

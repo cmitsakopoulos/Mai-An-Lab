@@ -1,7 +1,8 @@
 # 5.3: three sync modes, one way to move songs
 
 Written 2026-12-21. Branch: `ios/5.3`. Status: H0–H3 built and
-committed 2026-12-22 (device test pending); H4–H5 next.
+committed 2026-12-22 (device test pending); H4 built 2026-12-22 (log:
+`LOG_5.3_FIXES.md`, "One way in: Keep"); H5 next.
 
 ## Why
 
@@ -246,6 +247,11 @@ Plan as written:
   offload.
 - Done when: every file that moves between devices shows in the stream
   log.
+- Built: Keep on this phone (`keepSongs`), Keep on (computer)
+  (`POST /api/v1/library/keep`, ping `keeps`), fill progress card,
+  `play.send` deleted, Mac Download/Get it here folded into Keep. Left on
+  the transfer queue on purpose: the Mac's Send to phone / Choose files
+  (any file, not only catalogue songs) and Soulseek deliveries.
 
 ### H5: clean up
 

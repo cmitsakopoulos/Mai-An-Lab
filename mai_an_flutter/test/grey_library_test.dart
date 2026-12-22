@@ -1,5 +1,5 @@
 // 4.5 D3: the Library lists every song; the ones this phone has no file of
-// are grey, say where they are, and can be downloaded from the Mac.
+// are grey, say where they are, and can be kept on this phone (5.3 H4).
 import 'dart:io';
 
 import 'notice_log.dart';
@@ -45,16 +45,12 @@ class _Host implements SyncHost {
 /// A manager that records what the Library asks of the Mac.
 class _Spy extends CompanionSyncManager {
   _Spy() : super(_Host(), listenerFactory: (f) => FakeListener(f, []));
-  final asked = <({List<String> uids, int? bytes, String? what})>[];
+  final asked = <({List<String> uids})>[];
 
   @override
-  Future<SongRequestResult> requestSongs(
-    List<String> uids, {
-    int? bytes,
-    String? what,
-  }) async {
-    asked.add((uids: uids, bytes: bytes, what: what));
-    return SongRequestResult(queued: uids.length);
+  Future<KeepWhen> keepSongs(List<String> uids) async {
+    asked.add((uids: uids));
+    return KeepWhen.freePath;
   }
 }
 
@@ -143,131 +139,133 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  testWidgets(
-    'grey songs: listed, filtered, and downloaded from the computer',
-    (tester) async {
-      tester.view.physicalSize = const Size(360 * 3, 760 * 3);
-      tester.view.devicePixelRatio = 3;
-      addTearDown(tester.view.reset);
+  testWidgets('grey songs: listed, filtered, and kept on this phone', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360 * 3, 760 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
 
-      final lib = LibraryController(() async => repo);
-      final browse = BrowseController(lib, views: const [LibraryView.tracks]);
-      final spy = _Spy();
-      addTearDown(spy.dispose);
-      final player = ValueNotifier<PlayerController?>(null);
-      await tester.runAsync(lib.load);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: Tokens.theme(),
-          home: LibraryScreen(
-            controller: lib,
-            browse: browse,
-            player: player,
-            sync: spy,
-            haptics: Haptics(const HapticsConfig(enabled: false)),
-          ),
+    final lib = LibraryController(() async => repo);
+    final browse = BrowseController(lib, views: const [LibraryView.tracks]);
+    final spy = _Spy();
+    addTearDown(spy.dispose);
+    final player = ValueNotifier<PlayerController?>(null);
+    await tester.runAsync(lib.load);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: LibraryScreen(
+          controller: lib,
+          browse: browse,
+          player: player,
+          sync: spy,
+          haptics: Haptics(const HapticsConfig(enabled: false)),
         ),
-      );
-      await tester.pump();
+      ),
+    );
+    await tester.pump();
 
-      Future<void> settle() async {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 50)),
-        );
-        await tester.pumpAndSettle();
-      }
-
-      // Every song of the library, here or not.
-      expect(find.text('Here'), findsOneWidget);
-      expect(find.text('On the computer'), findsOneWidget);
-      expect(find.text('Drive'), findsOneWidget);
-      expect(find.text('Only Mac'), findsOneWidget);
-      expect(find.text('4 tracks'), findsOneWidget);
-      expect(
-        find.textContaining('On Studio computer · Music'),
-        findsNWidgets(2),
-      );
-      expect(
-        find.textContaining(
-          'On Studio computer · Archive drive (not connected)',
-        ),
-        findsOneWidget,
-      );
-      // What a play can use is only what is here.
-      expect(lib.visible.map((t) => t.title), ['Here']);
-
-      // The tick in the Sort menu: off lists only what is here, and it stays
-      // off whatever the sort.
-      Future<void> tick() async {
-        await tester.tap(find.byTooltip('Sort'));
-        await settle();
-        await tester.tap(find.text('Show tracks not on this phone'));
-        await settle();
-      }
-
-      await tick();
-      expect(lib.showAll, isFalse);
-      expect(find.text('Here'), findsOneWidget);
-      expect(find.text('On the computer'), findsNothing);
-      expect(find.text('1 of 4 tracks'), findsOneWidget);
-      await tester.tap(find.byTooltip('Sort'));
-      await settle();
-      await tester.tap(find.text(LibrarySort.values.last.label));
-      await settle();
-      expect(lib.showAll, isFalse);
-      expect(find.text('1 of 4 tracks'), findsOneWidget);
-      await tick();
-      expect(lib.showAll, isTrue);
-      expect(find.text('On the computer'), findsOneWidget);
-      expect(find.text('4 tracks'), findsOneWidget);
-
-      // A tap on a grey row: where it is, what it costs, Download.
-      await tester.tap(find.text('On the computer'));
-      await settle();
-      expect(find.text('On Studio computer · Music'), findsOneWidget);
-      expect(find.textContaining('FLAC · 29.6 MB'), findsOneWidget);
-      await tester.tap(find.text('Download'));
-      await settle();
-      expect(spy.asked, hasLength(1));
-      expect(spy.asked.single.uids, ['u-flac']);
-      expect(spy.asked.single.bytes, 31000000);
-      expect(spy.asked.single.what, '1 song, 29.6 MB');
-      expect(notices, noticed('Downloading 1 song', containing: true));
-
-      // A song on a drive that is not connected says why, and can't be asked.
-      await tester.tap(find.text('Drive'));
-      await settle();
-      expect(find.textContaining('not connected'), findsWidgets);
-      expect(find.textContaining('Connect it to the computer'), findsOneWidget);
-      await tester.tap(find.text('Download'), warnIfMissed: false);
-      await settle();
-      expect(spy.asked, hasLength(1));
-      await tester.tapAt(const Offset(10, 20)); // out of the sheet
-      await settle();
-
-      // Select, then download the ticked ones.
-      await tester.longPress(find.text('On the computer'));
-      await settle();
-      await tester.tap(find.text('Select…'));
-      await settle();
-      expect(find.text('1 selected'), findsOneWidget);
-      await tester.tap(find.text('Drive'));
-      await tester.pump();
-      expect(find.text('2 selected'), findsOneWidget);
-      await tester.tap(find.byTooltip('Download 2 not on this phone'));
-      await settle();
-      expect(spy.asked, hasLength(2));
-      // The drive is offline: only the song the Mac can send is asked for.
-      expect(spy.asked.last.uids, ['u-flac']);
-      expect(notices, noticed('1 can not be downloaded now', containing: true));
-
-      browse.dispose();
-      lib.dispose();
+    Future<void> settle() async {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );
-    },
-  );
+      await tester.pumpAndSettle();
+    }
+
+    // Every song of the library, here or not.
+    expect(find.text('Here'), findsOneWidget);
+    expect(find.text('On the computer'), findsOneWidget);
+    expect(find.text('Drive'), findsOneWidget);
+    expect(find.text('Only Mac'), findsOneWidget);
+    expect(find.text('4 tracks'), findsOneWidget);
+    expect(find.textContaining('On Studio computer · Music'), findsNWidgets(2));
+    expect(
+      find.textContaining('On Studio computer · Archive drive (not connected)'),
+      findsOneWidget,
+    );
+    // What a play can use is only what is here.
+    expect(lib.visible.map((t) => t.title), ['Here']);
+
+    // The tick in the Sort menu: off lists only what is here, and it stays
+    // off whatever the sort.
+    Future<void> tick() async {
+      await tester.tap(find.byTooltip('Sort'));
+      await settle();
+      await tester.tap(find.text('Show tracks not on this phone'));
+      await settle();
+    }
+
+    await tick();
+    expect(lib.showAll, isFalse);
+    expect(find.text('Here'), findsOneWidget);
+    expect(find.text('On the computer'), findsNothing);
+    expect(find.text('1 of 4 tracks'), findsOneWidget);
+    await tester.tap(find.byTooltip('Sort'));
+    await settle();
+    await tester.tap(find.text(LibrarySort.values.last.label));
+    await settle();
+    expect(lib.showAll, isFalse);
+    expect(find.text('1 of 4 tracks'), findsOneWidget);
+    await tick();
+    expect(lib.showAll, isTrue);
+    expect(find.text('On the computer'), findsOneWidget);
+    expect(find.text('4 tracks'), findsOneWidget);
+
+    // A tap on a grey row: where it is, what it costs, Keep.
+    await tester.tap(find.text('On the computer'));
+    await settle();
+    expect(find.text('On Studio computer · Music'), findsOneWidget);
+    expect(find.textContaining('FLAC · 29.6 MB'), findsOneWidget);
+    expect(
+      find.textContaining('Comes when the computer is in reach'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Keep on this phone'));
+    await settle();
+    expect(spy.asked, hasLength(1));
+    expect(spy.asked.single.uids, ['u-flac']);
+    expect(
+      notices,
+      noticed(
+        "Keeping 'On the computer' on this phone · Comes on Wi-Fi or the "
+        'cable, streams until then',
+      ),
+    );
+
+    // A song on a drive that is not connected says why, and can't be asked.
+    await tester.tap(find.text('Drive'));
+    await settle();
+    expect(find.textContaining('not connected'), findsWidgets);
+    expect(find.textContaining('Connect it to the computer'), findsOneWidget);
+    await tester.tap(find.text('Keep on this phone'), warnIfMissed: false);
+    await settle();
+    expect(spy.asked, hasLength(1));
+    await tester.tapAt(const Offset(10, 20)); // out of the sheet
+    await settle();
+
+    // Select, then keep the ticked ones.
+    await tester.longPress(find.text('On the computer'));
+    await settle();
+    await tester.tap(find.text('Select…'));
+    await settle();
+    expect(find.text('1 selected'), findsOneWidget);
+    await tester.tap(find.text('Drive'));
+    await tester.pump();
+    expect(find.text('2 selected'), findsOneWidget);
+    await tester.tap(find.byTooltip('Keep 2 on this phone'));
+    await settle();
+    expect(spy.asked, hasLength(2));
+    // The drive is offline: only the song the Mac can send is asked for.
+    expect(spy.asked.last.uids, ['u-flac']);
+    expect(notices, noticed('1 can not come now', containing: true));
+
+    browse.dispose();
+    lib.dispose();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+  });
 
   testWidgets('a grey song can be deleted from the library', (tester) async {
     tester.view.physicalSize = const Size(360 * 3, 760 * 3);
@@ -358,7 +356,7 @@ void main() {
   });
 
   testWidgets('albums and artists count the songs that are not here, list '
-      'them grey, and download them', (tester) async {
+      'them grey, and keep them', (tester) async {
     tester.view.physicalSize = const Size(360 * 3, 760 * 3);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -410,11 +408,11 @@ void main() {
     await tester.tapAt(const Offset(10, 20));
     await settle();
 
-    // Download the whole album: only what a Mac can send is asked.
+    // Keep the whole album: only what a Mac can send is marked.
     await tester.longPress(find.text('One'));
     await settle();
-    expect(find.text('Download 1 song, 29.6 MB'), findsOneWidget);
-    await tester.tap(find.text('Download 1 song, 29.6 MB'));
+    expect(find.text('Keep 1 song, 29.6 MB on this phone'), findsOneWidget);
+    await tester.tap(find.text('Keep 1 song, 29.6 MB on this phone'));
     await settle();
     expect(spy.asked.single.uids, ['u-flac']);
 
@@ -428,7 +426,7 @@ void main() {
     await tester.longPress(find.text('Bea'));
     await settle();
     expect(find.text('1 not on this phone'), findsOneWidget);
-    await tester.tap(find.text('Download 1 song, 11.4 MB'));
+    await tester.tap(find.text('Keep 1 song, 11.4 MB on this phone'));
     await settle();
     expect(spy.asked.last.uids, ['u-bea']);
 
@@ -440,7 +438,7 @@ void main() {
   });
 
   testWidgets('a playlist keeps its songs from elsewhere in their own '
-      'section, and downloads them', (tester) async {
+      'section, and keeps them', (tester) async {
     tester.view.physicalSize = const Size(360 * 3, 760 * 3);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -507,20 +505,25 @@ void main() {
     expect(find.text('Only Mac'), findsOneWidget);
     expect(find.text('Drive'), findsOneWidget);
 
-    // Download all: the Mac is asked, in playlist order, for what it can send.
-    await tester.ensureVisible(find.text('Download 2 songs, 41.0 MB'));
-    await tester.tap(find.text('Download 2 songs, 41.0 MB'));
+    // Keep all: marked in playlist order, what a computer can send.
+    await tester.ensureVisible(
+      find.text('Keep 2 songs, 41.0 MB on this phone'),
+    );
+    await tester.tap(find.text('Keep 2 songs, 41.0 MB on this phone'));
     await settle();
     expect(spy.asked, hasLength(1));
     expect(spy.asked.single.uids, ['u-flac', 'u-bea']);
-    expect(spy.asked.single.what, '2 songs, 41.0 MB of Mix');
+    expect(
+      notices,
+      noticed('Keeping 2 songs, 41.0 MB on this phone', containing: true),
+    );
 
     // One song of the section: where it is.
     await tester.ensureVisible(find.text('Only Mac'));
     await tester.tap(find.text('Only Mac'));
     await settle();
     expect(find.text('On Studio computer · Music'), findsWidgets);
-    expect(find.text('Download'), findsOneWidget);
+    expect(find.text('Keep on this phone'), findsOneWidget);
 
     browse.dispose();
     lib.dispose();

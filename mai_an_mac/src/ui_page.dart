@@ -171,7 +171,7 @@ const uiHtml = r'''<!doctype html>
       <button id="selLast">Add to queue</button>
       <button id="selPl" aria-haspopup="listbox">Add to playlist…</button>
       <button id="selTags" title="Edit tags on the phone">Edit tags…</button>
-      <button id="selPull" title="Download the selected songs this computer does not have from the phone">Download to the computer</button>
+      <button id="selPull" title="Keep the selected songs on this computer">Keep on this computer</button>
       <button class="danger" id="selDel" title="Delete selected tracks from the phone">Delete…</button>
       <button class="ghost icon" id="selX" title="Clear the selection (Esc)" aria-label="Clear the selection"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>

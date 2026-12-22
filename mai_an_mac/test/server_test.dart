@@ -1592,6 +1592,59 @@ void main() {
       },
     );
 
+    test(
+      'Keep on this computer from the phone marks songs by uid (5.3 H4)',
+      () async {
+        final token = await pair();
+        final cat = srv.home.catalogue;
+        final r = cat.addFile(
+          cat.ensureLocation(uid: 'pixel', kind: 'phone', name: 'Pixel'),
+          '/storage/Music/x.flac',
+          tags: {'title': 'Phone only', 'artist': 'Someone'},
+        );
+        final uid = cat.song(r.songId)!['uid'] as String;
+        final ping = await call('GET', '/api/v1/ping', token: token);
+        expect(ping.json['keeps'], srv.layout.choice);
+
+        final k = await call(
+          'POST',
+          '/api/v1/library/keep',
+          token: token,
+          json: {
+            'songs': [uid, 'nonesuch'],
+          },
+        );
+        expect(k.status, 200);
+        expect(k.json['changed'], 1);
+        expect(k.json['unknown'], ['nonesuch']);
+        expect(k.json['choice'], srv.layout.choice);
+        expect(srv.layout.keep, {uid});
+        // Nothing is sent: this computer gets it itself on the stream path.
+        expect(srv.queue.items, isEmpty);
+
+        final off = await call(
+          'POST',
+          '/api/v1/library/keep',
+          token: token,
+          json: {
+            'songs': [uid],
+            'on': false,
+          },
+        );
+        expect(off.json['changed'], 1);
+        expect(srv.layout.keep, isEmpty);
+
+        final anon = await call(
+          'POST',
+          '/api/v1/library/keep',
+          json: {
+            'songs': [uid],
+          },
+        );
+        expect(anon.status, 401);
+      },
+    );
+
     test('a dropped download resumes with Range (A5)', () async {
       final token = await pair();
       await srv.queueTracks(

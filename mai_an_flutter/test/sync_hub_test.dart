@@ -34,6 +34,7 @@ import 'package:mai_an_lab/sync/app_sync_host.dart';
 import 'package:mai_an_lab/sync/companion_client.dart'
     show CompanionAuthError, CompanionHttpError, FeatureRow;
 import 'package:mai_an_lab/sync/keep_here.dart';
+import 'package:mai_an_lab/sync/library_sync.dart';
 import 'package:mai_an_lab/sync/offload_library.dart';
 import 'package:mai_an_lab/sync/send.dart';
 import 'package:mai_an_lab/sync/state_bundles.dart';
@@ -702,11 +703,43 @@ void main() {
     await drain(tester);
   });
 
-  group('Send to computer', () {
+  /// A library with [_track] in it, open for the manager (its song has a
+  /// uid, as the adoption gives every file).
+  Future<LibraryRepository> library(WidgetTester tester) async {
+    late LibraryRepository repo;
+    await tester.runAsync(() async {
+      repo = await LibraryRepository.open(
+        '${dir.path}/keep.db',
+        writable: true,
+        fletSeed: [
+          ("INSERT INTO artists (id, name) VALUES (1, 'An Artist')", const []),
+          (
+            "INSERT INTO albums (id, artist_id, title) VALUES (1, 1, 'An Album')",
+            const [],
+          ),
+          (
+            'INSERT INTO tracks (album_id, title, track_num, path, duration) '
+                "VALUES (1, 'A Song', 1, '/music/a.flac', 200)",
+            const [],
+          ),
+        ],
+      );
+    });
+    m.librarySync = LibrarySyncer(
+      repository: () => repo,
+      deviceName: () async => 'Pixel',
+      onChanged: () async {},
+    );
+    addTearDown(() => tester.runAsync(repo.close));
+    return repo;
+  }
+
+  // 5.3 H4: Send to the computer became Keep on (computer).
+  group('Keep on the computer', () {
     testWidgets('not paired: says what to do', (tester) async {
       make(tester);
       await pumpHub(tester);
-      expect(await sendTracks(m, [_track]), 0);
+      expect(await keepOnComputer(m, [_track]), isFalse);
       expect(snacks.last, startsWith('RED Not paired with a computer yet.'));
     });
 
@@ -717,20 +750,24 @@ void main() {
       pair();
       mac.up = false;
       await pumpHub(tester);
-      expect(await sendTracks(m, [_track]), 0);
+      expect(await keepOnComputer(m, [_track]), isFalse);
       expect(snacks, [startsWith("RED Can't reach Test Mac.")]);
       expect(m.enabled, isTrue);
       await drain(tester);
     });
 
-    testWidgets('from the track menu, named for the computer', (tester) async {
+    testWidgets('from the track menu: marks the song, nothing is sent', (
+      tester,
+    ) async {
       make(tester, enabled: true);
       pair();
+      await library(tester);
       await pumpHub(tester);
       await connect(tester);
       final target = companionTarget(m);
-      expect(target.label, 'Send to Test Mac');
+      expect(target.label, 'Keep on Test Mac');
       expect(target.paired, isTrue);
+      expect(m.computerKeepsAll, isFalse);
 
       final ctx = tester.element(find.byType(SyncHubGroup));
       showTrackMenu(
@@ -746,23 +783,47 @@ void main() {
           deleteFromLibrary: null,
         ),
         sendLabel: target.label,
-        send: () => sendTracks(m, [_track]),
+        send: () => keepOnComputer(m, [_track]),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Send to Test Mac'));
+      await tester.tap(find.text('Keep on Test Mac'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
       await tester.pumpAndSettle();
-      expect(mac.pushed, ['/music/a.flac|0|null']);
-      expect(snacks, contains('Sending 1 track to Test Mac'));
-      // How it went is said by the send's own notification.
-      expect(snacks.last, 'Sending 1 track to Test Mac');
+      expect(mac.kept, hasLength(1));
+      expect(mac.pushed, isEmpty, reason: 'the computer gets it itself');
       expect(
-        (NotificationBridge.instance as RecordingBridge).calls.last['content'],
-        'Sent 1 track to Test Mac',
+        snacks.last,
+        'Keeping 1 song on Test Mac · it gets it over Wi-Fi or the cable',
       );
+      await drain(tester);
+    });
+
+    testWidgets('a computer that keeps every song: no button, says so', (
+      tester,
+    ) async {
+      mac.keeps = 'lower';
+      make(tester, enabled: true);
+      pair();
+      await library(tester);
+      await pumpHub(tester);
+      await connect(tester);
+      expect(m.computerKeepsAll, isTrue);
+      expect(
+        await tester.runAsync(() => m.keepOnComputer(['/music/a.flac'])),
+        'Test Mac keeps every song: it comes on its own',
+      );
+      // A file the shared library doesn't list yet.
+      expect(
+        await tester.runAsync(() => m.keepOnComputer(['/music/none.flac'])),
+        'Not in the shared library yet: try again after the next sync',
+      );
+      await drain(tester);
     });
   });
 
-  testWidgets('in the app: the sync notification target, Send in the menu', (
+  testWidgets('in the app: the sync notification target, Keep in the menu', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390 * 3, 844 * 3);
@@ -770,6 +831,7 @@ void main() {
     addTearDown(tester.view.reset);
     make(tester, enabled: true);
     pair();
+    await library(tester);
     final dbPath = '${dir.path}/library.db';
     late ConfigController config;
     late LibraryController lib;
@@ -834,10 +896,14 @@ void main() {
 
     await tester.longPress(find.text('A Song'));
     await tester.pumpAndSettle();
-    expect(find.text('Send to Test Mac'), findsOneWidget);
-    await tester.tap(find.text('Send to Test Mac'));
+    expect(find.text('Keep on Test Mac'), findsOneWidget);
+    await tester.tap(find.text('Keep on Test Mac'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
     await tester.pumpAndSettle();
-    expect(mac.pushed, ['/music/a.flac|0|null']);
+    expect(mac.kept, hasLength(1));
+    expect(mac.pushed, isEmpty);
 
     // The background card's tap: Companion & Sync, and the tracks come
     // (5.3 C4: no dialog on a free path).
