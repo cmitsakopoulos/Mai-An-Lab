@@ -16,7 +16,7 @@ import 'package:mai_an_lab/ui/tokens.dart';
 import 'support/fake_soulseek_platform.dart';
 import 'support/simulated_soulseek_engine.dart';
 
-/// The 5.3 first run (docs/PLAN_ONBOARDING.md): the marker, what finishing
+/// The 5.3 first run (docs/archive/PLAN_ONBOARDING.md): the marker, what finishing
 /// saves, and the flow walked through on a phone-sized screen.
 
 const _android = StoragePaths(

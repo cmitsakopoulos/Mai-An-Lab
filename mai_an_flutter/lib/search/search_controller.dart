@@ -42,7 +42,7 @@ export 'search_sources.dart'
 ///
 /// What stays here is running a search (local half and the Soulseek
 /// stream), ownership stamps, opening rows and Soulseek downloads.
-/// Qobuz and Deezer were removed in 5.3 (docs/PLAN_REMOVE_STREAMING.md).
+/// Qobuz and Deezer were removed in 5.3 (docs/archive/PLAN_REMOVE_STREAMING.md).
 /// The getters below forward to the pieces so the page reads one object.
 
 const kProgressSearching = 'Searching…';

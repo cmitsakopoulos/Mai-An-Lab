@@ -1,8 +1,8 @@
 # Soulseek engine on a computer (host build, API version 2)
 
-> **Note (2026-12-14, `docs/PLAN_5.2_SEARCH.md` D13):** only a Companion starts this engine, never a computer in the server role. A Linux machine running as the server never starts the Linux builds; they wait for a Linux Companion (docs/CROSS_PLATFORM_PLAN.md).
+> **Note (2026-12-14, `docs/archive/PLAN_5.2_SEARCH.md` D13):** only a Companion starts this engine, never a computer in the server role. A Linux machine running as the server never starts the Linux builds; they wait for a Linux Companion (docs/CROSS_PLATFORM_PLAN.md).
 
-Plan 5.2, stage O9 (`docs/PLAN_5.2_SEARCH.md`). The protocol half of the
+Plan 5.2, stage O9 (`docs/archive/PLAN_5.2_SEARCH.md`). The protocol half of the
 engine (`src/Core`) is shared by the Android app and a host build for
 `linux-x64`, `linux-arm64` and `osx-arm64`. The Companion starts the host
 build for one delegated job (D10), drives it over a local socket with the

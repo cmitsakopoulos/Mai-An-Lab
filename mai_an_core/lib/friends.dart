@@ -1,5 +1,5 @@
 /// Friends: features between households, without sending music (5.3,
-/// docs/PLAN_FRIENDS.md). Identity, signed rosters, the friend protocol,
+/// docs/archive/PLAN_FRIENDS.md). Identity, signed rosters, the friend protocol,
 /// matching a friend's song, and the household-only cells friend data
 /// lives in.
 library;

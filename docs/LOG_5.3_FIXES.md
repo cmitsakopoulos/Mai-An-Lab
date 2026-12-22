@@ -1,6 +1,6 @@
 # 5.3 fixes: change log
 
-What changed for `docs/PLAN_5.3_FIXES.md`, one row per change, so the iOS
+What changed for `docs/archive/PLAN_5.3_FIXES.md`, one row per change, so the iOS
 line (Raul) can mirror it. Newest round on top.
 
 **How to read "iOS":** the phone UI (`mai_an_flutter/lib`) and the friends
@@ -10,7 +10,7 @@ Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
 ## Clean up after Keep (H5, 2026-12-22)
 
-Plan: `docs/PLAN_5.3_HYBRID.md` H5. Removals only, nothing new to see.
+Plan: `docs/archive/PLAN_5.3_HYBRID.md` H5. Removals only, nothing new to see.
 Phone parts are shared Dart; the Mac parts need the Companion.
 
 | ID | Change | Files | Platforms | iOS |
@@ -29,7 +29,7 @@ on the Mac clean, full Mac `dart test` (one known failure,
 
 ## One way in: Keep (H4, 2026-12-22)
 
-Plan: `docs/PLAN_5.3_HYBRID.md` H4. Phone parts are shared Dart, so iOS
+Plan: `docs/archive/PLAN_5.3_HYBRID.md` H4. Phone parts are shared Dart, so iOS
 gets them on merge; the Mac parts need the Companion (`mai_an_mac`).
 
 | ID | Change | Files | Platforms | iOS |
@@ -52,7 +52,7 @@ Mac test for `/api/v1/library/keep`. Not checked on devices yet.
 
 ## Connection settings and fluidity (C1–C6, 2026-12-22)
 
-Plan and audit: `docs/PLAN_5.3_CONNECT.md`. All shared Dart (phone UI and
+Plan and audit: `docs/archive/PLAN_5.3_CONNECT.md`. All shared Dart (phone UI and
 sync manager), so iOS gets it on merge; nothing native. The Companion
 draws these settings from the phone's manifest, so removed rows vanish
 there too with no Mac change.
@@ -74,7 +74,7 @@ rule. Not checked on devices (no APK built tonight).
 
 ## Away from home + sync modes (R1–R10, H0–H3, 2026-12-21/22)
 
-Plans: `docs/PLAN_5.3_REMOTE.md` (R), `docs/PLAN_5.3_HYBRID.md` (H). The
+Plans: `docs/archive/PLAN_5.3_REMOTE.md` (R), `docs/archive/PLAN_5.3_HYBRID.md` (H). The
 Dart reaches iOS on merge; the Rust (`maian_p2p`) needs a rebuild of the
 iOS framework too.
 
@@ -105,7 +105,7 @@ iOS framework too.
 
 ## Library scan: progress that moves (S1–S5, 2026-12-20)
 
-Plan: `docs/PLAN_SCAN_UI.md`. All shared Dart, so it reaches iOS on merge.
+Plan: `docs/archive/PLAN_SCAN_UI.md`. All shared Dart, so it reaches iOS on merge.
 
 | ID | Change | Files | Platforms | iOS |
 |---|---|---|---|---|
@@ -117,7 +117,7 @@ Plan: `docs/PLAN_SCAN_UI.md`. All shared Dart, so it reaches iOS on merge.
 
 ## Live notifications (L0–L9, H1–H8, 2026-12-20)
 
-Plan: `docs/PLAN_LIVE_NOTIFICATIONS.md`. Android's status bar cards and the
+Plan: `docs/archive/PLAN_LIVE_NOTIFICATIONS.md`. Android's status bar cards and the
 connection card; iOS has no ongoing cards (Live Activities would be the
 counterpart, Raul's call). The Dart changes reach iOS on merge; where a row
 changes a signature an iOS implementation uses, it says so.
@@ -144,7 +144,7 @@ changes a signature an iOS implementation uses, it says so.
 
 ## Onboarding: first run + one-download Soulseek (O0–O9, C1–C3, 2026-12-20)
 
-Plan: `docs/PLAN_ONBOARDING.md` (D1–D5). Not yet tried on a device.
+Plan: `docs/archive/PLAN_ONBOARDING.md` (D1–D5). Not yet tried on a device.
 
 | ID | Change | Files | Platforms | iOS |
 |---|---|---|---|---|
@@ -236,7 +236,7 @@ Checks: `mai_an_flutter` analyze (2 old infos), `flutter test` 1637 pass;
 
 ## Round 8: Qobuz and Deezer removed (X1–X10, 2026-12-19)
 
-Plan: `docs/PLAN_REMOVE_STREAMING.md`. Why: those integrations used private
+Plan: `docs/archive/PLAN_REMOVE_STREAMING.md`. Why: those integrations used private
 APIs against the services' terms, and Deezer's streams were decrypted. Search
 is the library plus Soulseek on every platform. Nothing is hidden behind a
 flag; the code is deleted (old code is in git history before this commit).

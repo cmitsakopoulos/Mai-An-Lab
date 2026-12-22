@@ -1,6 +1,6 @@
 # Soulseek in Mai-An: Plan and Evidence
 
-> **Superseded in part (2026-12-14):** D1 (phone only) is replaced by `docs/PLAN_5.2_SEARCH.md` D1–D7 and D13: a Companion may run the engine for searches and downloads, online only while working (F10); the server never does.
+> **Superseded in part (2026-12-14):** D1 (phone only) is replaced by `docs/archive/PLAN_5.2_SEARCH.md` D1–D7 and D13: a Companion may run the engine for searches and downloads, online only while working (F10); the server never does.
 
 Status: plan, no code yet. Researched 2026-11-28. Evidence IDs (R…, P…, A…) refer to the [evidence log](#evidence-log) at the end.
 

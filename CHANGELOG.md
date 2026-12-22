@@ -9,7 +9,7 @@ engine, which ship together under one version. The format follows
 ## [Unreleased]
 
 Friends (5.3): households that know each other, without audio ever leaving
-the household. Plan: docs/PLAN_FRIENDS.md.
+the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Added
 
@@ -430,7 +430,7 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   download history keeps its rows. New releases and artist pictures still
   use Deezer's free public API, which needs no account. Older releases stay
   on GitHub as history but are unsupported. Plan:
-  docs/PLAN_REMOVE_STREAMING.md.
+  docs/archive/PLAN_REMOVE_STREAMING.md.
 - The "Streamrip Downloader" feature card in onboarding (now "Soulseek Downloader").
 - **The old ways of moving songs, now that Keep does it.** The phone no
   longer uploads songs to the computer (*Send to Mac* and its *Sending to…*
@@ -449,7 +449,7 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 Downloads you can always find, a calmer Search, and a redesigned
 Companion: a top bar instead of the sidebar, a new Library, metadata and
 lyrics editors, and a simpler Network page. Search and downloads plan:
-docs/PLAN_SEARCH_DOWNLOADS.md.
+docs/archive/PLAN_SEARCH_DOWNLOADS.md.
 
 ### Added
 
@@ -516,7 +516,7 @@ docs/PLAN_SEARCH_DOWNLOADS.md.
 5.2 is Search: one list that looks like the Library, one quality choice
 for every source, and downloads that can run on a Companion instead of the
 phone, Soulseek included. 5.2.0 was never published; 5.2.1 is the first
-5.2 release. Plan and step log: docs/PLAN_5.2_SEARCH.md.
+5.2 release. Plan and step log: docs/archive/PLAN_5.2_SEARCH.md.
 
 ### Added
 
@@ -639,7 +639,7 @@ step log: docs/archive/PLAN_NOTIFICATIONS.md.
 
 5.1 is the Network: the household drawn as a graph, a link that follows
 the network as it changes, and a phone the Companion can wake. Plan and
-step log: docs/PLAN_5.1_NETWORK.md.
+step log: docs/archive/PLAN_5.1_NETWORK.md.
 
 ### Added
 
@@ -749,7 +749,7 @@ step log: docs/PLAN_5.1_NETWORK.md.
 
 5.0 is the home server: the phone and any number of computers share one
 library as equals, and a computer can run headless as the household's
-always-on server. Plan and step log: docs/PLAN_5.0.md.
+always-on server. Plan and step log: docs/archive/PLAN_5.0.md.
 
 ### Added
 

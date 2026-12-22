@@ -8,7 +8,7 @@ import '../settings/config_controller.dart';
 
 /// The first run's state and its finish, without the UI: the `.onboarded`
 /// marker, the config.toml update, the folder prefs and the tab to land on.
-/// The flow itself is `first_run.dart` (docs/PLAN_ONBOARDING.md).
+/// The flow itself is `first_run.dart` (docs/archive/PLAN_ONBOARDING.md).
 
 /// `ACCENT_OPTIONS`.
 const kOnboardingAccents = [

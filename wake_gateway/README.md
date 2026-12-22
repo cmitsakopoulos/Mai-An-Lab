@@ -1,7 +1,7 @@
 # Mai An wake gateway
 
 Wakes a sleeping phone so a computer in its household can reach it
-(docs/PLAN_5.1_NETWORK.md, N3). A Cloudflare Worker: it holds the Firebase
+(docs/archive/PLAN_5.1_NETWORK.md, N3). A Cloudflare Worker: it holds the Firebase
 key that the public app must not contain, keeps nothing, and sends only an
 empty high-priority "wake up". Everything else goes over iroh.
 
