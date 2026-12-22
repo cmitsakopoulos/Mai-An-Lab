@@ -29,12 +29,28 @@ as acceptance on a phone.
   `b44855d`): the paragraph below. The host harness ran on the Mac's own
   AudioToolbox, not on a simulator or a phone. RunnerTests were only
   type-checked against the iOS Simulator SDK; they did not run.
-- *Integrated* (`cc38958`/`0e56ef0`, the same patches, in the local
+- *Integrated, host* (`cc38958`/`0e56ef0`, the same patches, in the local
   candidate): the focused sandboxed Flutter tests in the reconciliation
-  note under the integration section below. The harness and RunnerTests
-  were not run again.
-- *On a device:* none yet. The device checks at the end of this section
-  are still pending.
+  note under the integration section below.
+- *Integrated, iOS Simulator* (candidate `7160c08d`, iPhone 17 simulator
+  on iOS 27.2, a task-owned device that was deleted afterwards; P2P and
+  Direct were off):
+  - The full Runner built. RunnerTests `TranscodeBridgeTests` passed 9/9,
+    including the converter's part path.
+  - An ephemeral integration test ran inside the app. It built
+    `StreamConverter` as `main.dart` does and exercised `file.range` v2
+    through the real channel and `TranscodeBridge.swift`. It passed 9/9
+    cases: each AAC tier, the output decoding, sequential and offset
+    ranges, concurrent asks deduplicated, refusals before conversion, a
+    real cancellation, and no original bytes on the conversion path.
+  - Not real in that test: the receiver was an in-process stand-in for
+    the Mac's upload over the link, the song lookup and the metered
+    refusal were stubs, and the handler was called directly.
+  - The host harness (298/298) passed again.
+- *Still pending:* the live Mac and its fallback, a real link or relay,
+  the production metered check, low battery or Low Power Mode on a phone,
+  background suspension, and every device check at the end of this
+  section. Q2.7's status above is unchanged.
 
 Checked before integration (2026-12-22, synthetic only, isolated HOME and TMPDIR):
 `stream_converter_ios_test` (4) with `file_range_test`, `streaming_test`,
