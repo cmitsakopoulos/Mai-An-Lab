@@ -3119,10 +3119,12 @@ class CompanionServer {
       // household, keys never among it.
       if (home.catalogueOpen)
         'devices': [
-          for (final d in householdDevices(home.catalogue)) d.toJson(),
+          for (final d in householdDevices(home.catalogue))
+            if (!_isHidden(d)) d.toJson(),
         ],
       // 5.1 N4: the same household as a graph.
       'graph': ?networkGraph(),
+      if (key?['kind'] == 'phone') 'can_hide': true,
     });
   }
 
@@ -3150,11 +3152,21 @@ class CompanionServer {
   /// The catalogue id of the phone called [name], from its record.
   String? _phoneUid(String name) {
     if (!home.catalogueOpen) return null;
-    for (final d in householdDevices(home.catalogue)) {
-      if (d.isPhone && d.name == name) return d.uid;
-    }
-    return null;
+    return _phonesByName(householdDevices(home.catalogue))[name];
   }
+
+  /// Phones by name, for what only knows a name (a QR pairing, a stream).
+  /// Of several with one name the one seen last: a phone set up again
+  /// leaves its old record behind.
+  static Map<String, String> _phonesByName(List<DeviceRecord> devices) => {
+    for (final d
+        in devices.where((d) => d.isPhone).toList()..sort(
+          (a, b) => (a.seen?.millisecondsSinceEpoch ?? 0).compareTo(
+            b.seen?.millisecondsSinceEpoch ?? 0,
+          ),
+        ))
+      d.name: d.uid,
+  };
 
   MusicSpread? _music;
   DateTime _musicAt = DateTime(0);
@@ -3172,19 +3184,30 @@ class CompanionServer {
     final here = home.sync.deviceUid;
     final now = DateTime.now();
     final devices = householdDevices(cat);
-    final byName = {
-      for (final d in devices)
-        if (d.isPhone) d.name: d.uid,
-    };
+    final byName = _phonesByName(devices);
     final links = <LinkFact>[];
     final extra = <DeviceRecord>[];
     final tunnel = remote.status();
     final sel = (tunnel['path'] is Map
         ? tunnel['path'] as Map
         : null)?['selected'];
+    final phoneIds = {
+      for (final d in devices)
+        if (d.isPhone) 'uid:${d.uid}': d.uid,
+    };
+    // In use, so never hidden. A name alone means the phone seen last.
+    final busy = <String>{};
+    void protect(String? id, String name) {
+      if (phoneIds[id] ?? byName[name] case final uid?) busy.add(uid);
+    }
+
+    for (final p in live.peers) {
+      protect(p.deviceId, p.device);
+    }
     for (final c in clients.values) {
-      final uid = byName[c.name] ?? 'phone:${c.name}';
-      if (!byName.containsKey(c.name)) {
+      final bound = phoneIds[c.id];
+      final uid = bound ?? byName[c.name] ?? 'phone:${c.name}';
+      if (bound == null && !byName.containsKey(c.name)) {
         extra.add(
           DeviceRecord(
             uid: uid,
@@ -3194,9 +3217,16 @@ class CompanionServer {
           ),
         );
       }
-      final livePeer = live.peers.where((p) => p.device == c.name).firstOrNull;
+      final livePeer = live.peers
+          .where(
+            (p) =>
+                p.deviceId == c.id ||
+                (p.deviceId == null && p.device == c.name),
+          )
+          .firstOrNull;
       final ago = now.difference(c.lastSeen);
       final up = livePeer != null || ago < const Duration(seconds: 90);
+      if (up || ago < _quiet) protect(c.id, c.name);
       final ip = livePeer?.ip ?? c.ip;
       final LinkPath path;
       if (!up) {
@@ -3248,8 +3278,21 @@ class CompanionServer {
     }
     // Who can be woken: phones whose key holds a ticket, and the phone on
     // the shared key (the last one that connected).
+    final paired = keys.list();
+    for (final key in paired) {
+      final at = DateTime.tryParse('${key['seen']}');
+      if (key['kind'] != 'phone' ||
+          key['wakeable'] == true ||
+          at == null ||
+          now.difference(at) < _quiet) {
+        protect(_pairedId(key), '${key['name']}');
+      }
+    }
+    if (keys.wakeOf(DeviceKeys.sharedId) != null) {
+      protect(null, settings.lastClient);
+    }
     final wakeable = <String>{
-      for (final d in keys.list())
+      for (final d in paired)
         if (d['wakeable'] == true && d['uid'] is String) d['uid'] as String,
       if (keys.wakeOf(DeviceKeys.sharedId) != null)
         ?byName[settings.lastClient],
@@ -3309,25 +3352,106 @@ class CompanionServer {
         flows.add(Flow(e.key, what: 'sync', toThem: e.value.$2));
       }
     }
-    return withLayout(
-      _graphTimeline.feed(
-        buildGraph(
-          here: here,
-          devices: devices,
-          extra: extra,
-          links: links,
-          flows: flows,
-          wakeable: wakeable,
-          music: _music,
-          sync: {
-            for (final e in _pulled.entries)
-              e.key: (behind: changesNotSeen(cat, e.value.$1), at: e.value.$2),
-          },
-        ).toJson(),
-      ),
-      w: w,
-      h: h,
-    );
+    for (final flow in flows) {
+      busy.add(flow.uid);
+    }
+    for (final e in _pulled.entries) {
+      if (now.difference(e.value.$2) < _quiet) busy.add(e.key);
+    }
+    // Only this computer's graph changes. A fresh announcement has a new
+    // seen time, so even a copy relayed by another computer brings it back.
+    final offers = <String, int>{};
+    final hidden = <String>{};
+    for (final d in devices) {
+      final uid = d.uid, seen = d.seen;
+      if (!d.isPhone ||
+          d.kind != 'phone' ||
+          uid == here ||
+          !_catalogueId.hasMatch(uid) ||
+          d.name.trim().isEmpty ||
+          seen == null ||
+          seen.millisecondsSinceEpoch <= 0 ||
+          now.difference(seen) < _quiet ||
+          busy.contains(uid) ||
+          peers.byUid(uid) != null) {
+        continue;
+      }
+      final stamp = seen.millisecondsSinceEpoch;
+      if (_isHidden(d)) {
+        hidden.add(uid);
+      } else {
+        offers[uid] = stamp;
+      }
+    }
+    final graph = buildGraph(
+      here: here,
+      devices: devices.where((d) => !hidden.contains(d.uid)).toList(),
+      extra: extra,
+      links: links,
+      flows: flows,
+      wakeable: wakeable,
+      music: _music,
+      sync: {
+        for (final e in _pulled.entries)
+          e.key: (behind: changesNotSeen(cat, e.value.$1), at: e.value.$2),
+      },
+    ).toJson();
+    for (final node in graph['nodes'] as List) {
+      if (offers[node['uid']] case final stamp?) node['hide_seen'] = stamp;
+    }
+    return withLayout(_graphTimeline.feed(graph), w: w, h: h);
+  }
+
+  /// Hidden from the Hub here, and not heard of since.
+  bool _isHidden(DeviceRecord d) =>
+      d.seen != null &&
+      settings.get('hub_hidden_${d.uid}') == d.seen!.millisecondsSinceEpoch;
+
+  static const _quiet = Duration(days: 7);
+  static final _catalogueId = RegExp(r'^[0-9a-f]{32}$');
+
+  /// Both Hub menus submit the exact record they showed. Rebuild without
+  /// the 30-second music cache and check again synchronously before saving.
+  bool hideHubPhone(Map<String, Object?> body) {
+    final uid = body['uid'], seen = body['seen'];
+    if (!home.catalogueOpen ||
+        body['here'] != home.sync.deviceUid ||
+        uid is! String ||
+        seen is! int) {
+      return false;
+    }
+    _music = null;
+    final nodes = networkGraph()!['nodes'] as List;
+    if (!nodes.any(
+      (n) =>
+          n['uid'] == uid &&
+          n['name'] == body['name'] &&
+          n['songs'] == body['songs'] &&
+          n['hide_seen'] == seen,
+    )) {
+      return false;
+    }
+    settings.set('hub_hidden_$uid', seen);
+    _changed();
+    return true;
+  }
+
+  Future<void> _hideHubPhone(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final body = await _readJson(req);
+    final key = _keyOf(req);
+    if (key?['kind'] != 'phone') {
+      return _json(req, {'error': 'Pair this phone first'}, 403);
+    }
+    if (body == null ||
+        body['uid'] == key?['uid'] ||
+        body['self'] is! String ||
+        !_catalogueId.hasMatch(body['self'] as String) ||
+        body['uid'] == body['self'] ||
+        !hideHubPhone(body)) {
+      return _json(req, {'error': 'Device changed. Check the Hub again.'}, 409);
+    }
+    await _json(req, {'graph': networkGraph()});
   }
 
   /// `Relay(https://euc1-1.relay.n0.iroh.link./)` → `euc1-1.relay.n0.iroh.link`.
@@ -3339,6 +3463,8 @@ class CompanionServer {
   }
 
   static String? _uidNamed(List<DeviceRecord> devices, String name) {
+    final phone = _phonesByName(devices)[name];
+    if (phone != null) return phone;
     for (final d in devices) {
       if (d.name == name) return d.uid;
     }
@@ -3570,6 +3696,8 @@ class CompanionServer {
           return await _sync(req, 'accept');
         case 'GET /api/v1/network':
           return await _network(req);
+        case 'POST /api/v1/network/hide':
+          return await _hideHubPhone(req);
         case 'GET /api/v1/lyrics':
           return await _lyricsForPhone(req);
         case 'POST /api/v1/soulseek':
@@ -5692,7 +5820,10 @@ class CompanionServer {
         'computers': [for (final p in peers.all) p.toPage()],
         // Every device's record (5.0 D2.2), including those paired only
         // with another member: the catalogue keeps them all.
-        'devices': [for (final d in devices) d.toJson()],
+        'devices': [
+          for (final d in devices)
+            if (!_isHidden(d)) d.toJson(),
+        ],
         'me': home.catalogueOpen ? home.sync.deviceUid : null,
         'phones': [
           for (final d in keys.list())

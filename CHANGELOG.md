@@ -13,6 +13,10 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Added
 
+- **Hide from Hub.** A phone not seen for a week can be hidden from that
+  computer's Hub and the phones viewing it, such as the old record of a
+  phone you set up again. Pairing and music stay, and it comes back when it
+  checks in. (Raul, #4)
 - **The Companion on a Linux desktop is an app now.** The installer adds its
   icon instead of a service that starts at login. It runs while its page is
   open and stops when you close it. Servers without a desktop still get the

@@ -1566,6 +1566,11 @@ class UiServer {
         server.library.dismissFailures();
         server.changed();
         return _ok(req);
+      case '/api/network/hide':
+        if (!server.hideHubPhone(await _body(req))) {
+          return _bad(req, 'Device changed. Check the Hub again.', 409);
+        }
+        return _ok(req);
       // Remove one paired device (5.0 C.1): its key stops working here.
       case '/api/household/remove':
         final b = await _body(req);

@@ -18,6 +18,7 @@ import 'package:mai_an_core/formats.dart'
     show FormatProfile, parseDeviceKeepFormat;
 
 import '../library/grey_actions.dart' show sizeLabel;
+import '../library/library_dialogs.dart' show confirmDelete;
 import '../ui/frost.dart' show showFrostedSheet;
 import '../ui/tokens.dart';
 
@@ -68,12 +69,14 @@ class GNode {
     this.onlyHere,
     this.behind,
     this.syncedAt,
+    this.hideSeen,
     this.keepFormat = FormatProfile.original,
   });
   final String uid, name, role, state;
   final bool here, wakeable;
   final DateTime? seen, syncedAt;
   final int? songs, onlyHere, behind;
+  final int? hideSeen;
   final FormatProfile keepFormat;
   bool get isPhone => role == 'phone';
 }
@@ -145,6 +148,7 @@ class HouseholdModel {
             onlyHere: n(x['only_here']),
             behind: n(x['behind']),
             syncedAt: at(x['synced_at']),
+            hideSeen: n(x['hide_seen']),
             keepFormat: parseDeviceKeepFormat(x['keep_format']),
           ),
     ];
@@ -465,6 +469,8 @@ class HouseholdGraph extends StatefulWidget {
     super.key,
     required this.model,
     this.selfName,
+    this.selfUid,
+    this.onHide,
     this.useComputer,
     this.height,
     this.stale = false,
@@ -477,6 +483,8 @@ class HouseholdGraph extends StatefulWidget {
 
   /// This phone's name: its node is marked.
   final String? selfName;
+  final String? selfUid;
+  final ValueChanged<GNode>? onHide;
 
   /// Moving to the computer [uid], when this phone may (null: it can't).
   final VoidCallback? Function(String uid)? useComputer;
@@ -552,9 +560,7 @@ class _HouseholdGraphState extends State<HouseholdGraph>
   HouseholdModel get _shown {
     final m = widget.model;
     if (!_syncingNow) return m;
-    final me = m.nodes
-        .where((n) => n.isPhone && !n.here && n.name == widget.selfName)
-        .firstOrNull;
+    final me = m.nodes.where((n) => !n.here && _isSelf(n)).firstOrNull;
     return me == null ? m : m.syncingWith(me.uid);
   }
 
@@ -682,6 +688,7 @@ class _HouseholdGraphState extends State<HouseholdGraph>
                       model: model,
                       lens: lens,
                       selfName: widget.selfName,
+                      selfUid: widget.selfUid,
                       colors: colors,
                       time: _time,
                       cues: _cues,
@@ -700,7 +707,11 @@ class _HouseholdGraphState extends State<HouseholdGraph>
     );
   }
 
-  bool _isSelf(GNode n) => n.isPhone && n.name == widget.selfName;
+  bool _isSelf(GNode n) =>
+      n.isPhone &&
+      (widget.selfUid == null
+          ? n.name == widget.selfName
+          : n.uid == widget.selfUid);
 
   String _describe() => [
     if (widget.stale) 'As last seen',
@@ -759,6 +770,21 @@ class _HouseholdGraphState extends State<HouseholdGraph>
   void _nodeSheet(GNode n, GEdge? e) {
     final (status, tone) = _statusOf(n);
     final use = n.isPhone || n.here ? null : widget.useComputer?.call(n.uid);
+    final hide = widget.onHide;
+    final stamp = n.hideSeen;
+    final canHide =
+        hide != null &&
+        stamp != null &&
+        !widget.stale &&
+        widget.selfUid?.isNotEmpty == true &&
+        !_isSelf(n) &&
+        n.isPhone &&
+        !n.here &&
+        n.state == 'away' &&
+        !n.wakeable &&
+        e != null &&
+        e.path == 'none' &&
+        e.flows.isEmpty;
     _sheet(
       pick: n.uid,
       icon: n.isPhone
@@ -802,7 +828,31 @@ class _HouseholdGraphState extends State<HouseholdGraph>
         for (final f in e?.flows ?? const <GFlow>[])
           (_flowIcon(f), _flowLine(f, n)),
       ],
-      action: use == null
+      action: canHide
+          ? (
+              'Hide from Hub',
+              Icons.visibility_off_outlined,
+              () async {
+                final day = MaterialLocalizations.of(
+                  context,
+                ).formatMediumDate(DateTime.fromMillisecondsSinceEpoch(stamp));
+                final ok = await confirmDelete(
+                  context,
+                  title: 'Hide ${n.name}?',
+                  message:
+                      'Last seen $day · ID ${n.uid}'
+                      '${(n.songs ?? 0) > 0 ? ' · ${n.songs} songs on it' : ''}'
+                      '\n\n'
+                      'It leaves the connected computer’s Hub and phones viewing '
+                      'it. Pairing and music stay as they are, and it comes back '
+                      'when it checks in again. If you lost it, remove it from '
+                      'the household on the computer instead.',
+                  confirmLabel: 'Hide from Hub',
+                );
+                if (ok && mounted) hide(n);
+              },
+            )
+          : use == null
           ? null
           : ('Use this computer', Icons.swap_horiz_rounded, use),
     );
@@ -967,6 +1017,7 @@ class HouseholdPainter extends CustomPainter {
     required this.time,
     this.cues = const [],
     this.selfName,
+    this.selfUid,
     this.stale = false,
     this.still = false,
     this.picked,
@@ -976,6 +1027,7 @@ class HouseholdPainter extends CustomPainter {
   final HouseholdModel model;
   final GraphLens lens;
   final String? selfName;
+  final String? selfUid;
   final GraphColors colors;
   final ValueListenable<double> time;
   final List<LiveCue> cues;
@@ -1468,7 +1520,9 @@ class HouseholdPainter extends CustomPainter {
       final p = pos[n.uid];
       if (p == null) continue;
       final r = radius(n.uid);
-      final self = n.name == selfName && n.isPhone;
+      final self =
+          n.isPhone &&
+          (selfUid == null ? n.name == selfName : n.uid == selfUid);
       final away = n.state == 'away';
       final link = model.edgeTo(n.uid);
       final busy = link?.flows.any((f) => f.sync) ?? false;
@@ -1804,6 +1858,7 @@ class HouseholdPainter extends CustomPainter {
       old.model != model ||
       old.lens != lens ||
       old.selfName != selfName ||
+      old.selfUid != selfUid ||
       old.stale != stale ||
       old.still != still ||
       old.picked != picked;

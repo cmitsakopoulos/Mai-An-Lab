@@ -8,6 +8,14 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Hide from Hub (Raul, PR #4; 2026-12-23)
+
+**UNTESTED on devices.** Synthetic graph, sync, restart and phone widget tests only.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| HUB2 | **Hide from Hub** in the phone sheet and the Companion's phone menu (PR #4, there "Forget device"). For a phone unreachable and unseen for at least a week. The computer checks the ID, last announcement, song count and links again, then hides that record on its own Hub and phones viewing it. A fresh announcement brings it back. No key, file or synced record changes. Remembered graphs are read-only for this. Changed on merging: a phone with songs can be hidden too (the confirmation says how many); Remove from the household stays beside it; a phone paired by QR code (no catalogue ID) is found by its name again, so it keeps Remove and its details; of phones with one name, the one seen last is the one in use; the device lists leave hidden phones out. | `mai_an_mac/src/server.dart`, `ui_server.dart`, `ui/page_devices.dart`, `mai_an_flutter/lib/network/`, `sync/companion_client.dart` | all | shared Dart, needs an updated Companion and a paired phone |
+
 ## Low power, for a server that only syncs and sends songs (2026-12-22)
 
 **UNTESTED on phones.** Replaces *Low-power analysis* (one track at a time).

@@ -88,6 +88,19 @@ void main() {
     }
   });
 
+  test('a phone in the Hub graph is matched to its own key', () async {
+    final which = await Process.run('which', ['node']);
+    if (which.exitCode != 0) return;
+    final src = uiModules['/js/pages/devices.js']!;
+    final from = src.indexOf('function graphPhone');
+    final fn = src.substring(from, src.indexOf('\n}\n', from) + 3);
+    final r = await Process.run('node', [
+      '-e',
+      "const A=require('assert');\n$fn$_graphPhoneChecks",
+    ]);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+  });
+
   test(
     'UiServer serves HTML entry and all ES modules with JS content-type',
     () async {
@@ -315,3 +328,17 @@ void main() {
     expect(uiCss, contains('min-height:54px'));
   });
 }
+
+const _graphPhoneChecks = r'''
+const N=(uid,name,state,seen)=>({uid,name,role:'phone',state,seen});
+const qr={name:'Pixel 8',live:true,key:{id:1,device_id:'pair:1'},client:{device_id:'pair:1'}};
+const n1=N('a','Pixel 8','up',9), old=N('b','Pixel 8','away',2);
+A.equal(graphPhone([qr],n1,[n1]),qr);            // QR phone keeps its key
+A.equal(graphPhone([qr],n1,[old,n1]),qr);        // and with an old twin
+A.equal(graphPhone([qr],old,[old,n1]).key,undefined);
+const u={name:'Pixel 8',live:false,key:{id:2,device_id:'uid:b'}};
+A.equal(graphPhone([qr,u],old,[old,n1]),u); A.equal(graphPhone([qr,u],n1,[old,n1]),qr);
+const q2={name:'Pixel 8',live:false,key:{id:3,device_id:'pair:3'}};
+A.equal(graphPhone([q2,qr],n1,[n1]),qr);
+A.equal(graphPhone([q2,{...q2}],n1,[n1]).key,undefined); // can't tell: no Remove
+''';
