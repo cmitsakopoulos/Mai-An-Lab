@@ -16,6 +16,12 @@
 #   --no-direct                  Build with MAIAN_IOS_DIRECT=0 (omit MaianDirect.framework)
 #   --no-p2p                     Build with MAIAN_IOS_P2P=0 (omit MaianP2P.framework)
 #   -h, --help                   Show this help message
+#
+# Before anything is written to the output directory, the staged app is checked
+# by scripts/ios_ipa_privacy_check.py for personal build paths (home folders,
+# also URL-encoded, UTF-16 or compressed). A finding or a failed inspection stops
+# the run and leaves any earlier .ipa/.sha256 untouched. Build from a neutral
+# location (see docs/IOS_SIDELOADING.md) so the check passes.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -34,7 +40,7 @@ MAIAN_IOS_P2P="${MAIAN_IOS_P2P:-1}"
 MAIAN_IOS_DIRECT="${MAIAN_IOS_DIRECT:-1}"
 
 usage() {
-  sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -204,6 +210,9 @@ cleanup() {
   done
   if [[ "$REMOVE_MACOS_PODFILE" -eq 1 && -f "$MACOS_PODFILE" ]]; then
     rm -f "$MACOS_PODFILE"
+  fi
+  if [[ -n "${IPA_PATH:-}" ]]; then
+    rm -f "$IPA_PATH.partial.$$" "$SHA_PATH.partial.$$"
   fi
   rm -rf "$STAGING_ROOT"
 }
@@ -376,18 +385,43 @@ if [[ "$MAIAN_IOS_DIRECT" == "1" ]]; then
   log "Verified MaianDirect.framework (device arm64)"
 fi
 
+# 4f. Fail closed on personal build paths (debug stabs, App.framework file:// URLs,
+#     SDK / pub cache / DerivedData / checkout paths). Read-only: nothing is
+#     stripped or rewritten. Exit 1 = findings, 2 = inspection failed; both stop
+#     the run before the output directory is touched. Findings never print the
+#     matching text.
+PYTHON3="$(xcrun --find python3 2>/dev/null || command -v python3 || true)"
+[[ -n "$PYTHON3" && -x "$PYTHON3" ]] || die "python3 not found (needed for the privacy check)"
+PRIVACY_CHECK="$SCRIPT_DIR/ios_ipa_privacy_check.py"
+[[ -f "$PRIVACY_CHECK" ]] || die "Missing $PRIVACY_CHECK"
+log "Checking Payload/Runner.app for personal build paths"
+PRIVACY_STATUS=0
+"$PYTHON3" -I "$PRIVACY_CHECK" "$STAGED_APP" || PRIVACY_STATUS=$?
+if [[ "$PRIVACY_STATUS" -ne 0 ]]; then
+  die "Privacy check failed (status $PRIVACY_STATUS); nothing was written. Rebuild from a neutral location as described in docs/IOS_SIDELOADING.md."
+fi
+
 # 5. Package .ipa and write matching .sha256 checksum file.
+#    Both are built inside the staging folder first and only moved into the
+#    output directory once complete, so a failure never leaves a partial file
+#    or removes an earlier output.
+IPA_NAME="Mai-An-${BUILD_NAME}-${BUILD_NUMBER}-ios-arm64-unsigned.ipa"
+STAGED_IPA="$STAGING_ROOT/out/$IPA_NAME"
+mkdir -p "$STAGING_ROOT/out"
+log "Packaging $IPA_NAME"
+(cd "$STAGING_ROOT" && zip -qry "$STAGED_IPA" Payload)
+(cd "$STAGING_ROOT/out" && shasum -a 256 "$IPA_NAME" > "${IPA_NAME}.sha256")
+
 mkdir -p "$OUTPUT_DIR"
 OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
-IPA_NAME="Mai-An-${BUILD_NAME}-${BUILD_NUMBER}-ios-arm64-unsigned.ipa"
 IPA_PATH="$OUTPUT_DIR/$IPA_NAME"
 SHA_PATH="${IPA_PATH}.sha256"
-
-rm -f "$IPA_PATH" "$SHA_PATH"
-log "Packaging $IPA_PATH"
-(cd "$STAGING_ROOT" && zip -qry "$IPA_PATH" Payload)
-
-(cd "$OUTPUT_DIR" && shasum -a 256 "$IPA_NAME" > "${IPA_NAME}.sha256")
+# Copy next to the destination (same file system), then rename into place.
+cp "$STAGED_IPA" "$IPA_PATH.partial.$$"
+cp "$STAGED_IPA.sha256" "$SHA_PATH.partial.$$"
+mv -f "$IPA_PATH.partial.$$" "$IPA_PATH"
+mv -f "$SHA_PATH.partial.$$" "$SHA_PATH"
+log "Wrote $IPA_PATH"
 
 IPA_BYTES="$(stat -f%z "$IPA_PATH")"
 IPA_SHA256="$(awk '{print $1}' "$SHA_PATH")"
