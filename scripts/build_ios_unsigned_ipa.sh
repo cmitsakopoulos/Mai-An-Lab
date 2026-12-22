@@ -291,7 +291,18 @@ log "Building Release arm64 iOS app (--no-codesign)"
 )
 
 RUNNER_APP="$APP_DIR/build/ios/iphoneos/Runner.app"
-[[ -d "$RUNNER_APP" ]] || die "Expected built app at $RUNNER_APP"
+[[ -d "$RUNNER_APP" && ! -L "$RUNNER_APP" ]] || die "Expected built app folder at $RUNNER_APP"
+
+# 2b. Read-only file-type preflight before anything copies or reads the app.
+#     find uses lstat and opens only folders: symlinks are not followed (they
+#     are kept as bundle links and their targets are checked in step 4f), and
+#     special files (FIFOs, sockets, devices) are rejected without opening
+#     them, since ditto would block on a FIFO. Names and paths are not printed
+#     (find errors are silenced; its failure status still stops the run).
+SPECIAL_COUNT="$(find "$RUNNER_APP" ! -type f ! -type d ! -type l -print0 2>/dev/null | tr -cd '\000' | wc -c | tr -d ' ')" \
+  || die "Could not inspect file types in the built app; nothing was written."
+[[ "$SPECIAL_COUNT" == "0" ]] \
+  || die "The built app holds $SPECIAL_COUNT unsupported special file(s) (FIFO, socket or device); nothing was written."
 
 # 3. Copy Runner.app into a clean Payload/ staging folder and strip any signing artifacts.
 PAYLOAD_DIR="$STAGING_ROOT/Payload"

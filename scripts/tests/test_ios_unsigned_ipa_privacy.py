@@ -136,6 +136,8 @@ class Fixtures:
             f.write(zlib.compress(b"Third-party notices for a synthetic fixture.\n" * 50))
         with open(os.path.join(app, "Info.plist"), "w") as f:
             f.write(INFO_PLIST)
+        # A bundle-relative link, which packaging must keep as a link.
+        os.symlink("App", os.path.join(app, "Frameworks", "App.framework", "AppAlias"))
         return app
 
 
@@ -162,6 +164,13 @@ case "${1:-}" in
     rm -rf build/ios/iphoneos/Runner.app
     mkdir -p build/ios/iphoneos
     /usr/bin/ditto "$MAIAN_FIXTURE_APP" build/ios/iphoneos/Runner.app
+    # Special entries are planted in the built app here, after the stub's
+    # own copy, so they sit in the app the script itself has to stage.
+    case "${MAIAN_FIXTURE_SPECIAL:-}" in
+      fifo) mkfifo "build/ios/iphoneos/Runner.app/Frameworks/$MAIAN_FIXTURE_NAME" ;;
+      unlistable) mkdir "build/ios/iphoneos/Runner.app/$MAIAN_FIXTURE_NAME"
+                  chmod 000 "build/ios/iphoneos/Runner.app/$MAIAN_FIXTURE_NAME" ;;
+    esac
     exit 0 ;;
 esac
 echo "stub flutter: unexpected $*" >&2; exit 64
@@ -385,7 +394,8 @@ class BuildScriptTests(Base):
         os.makedirs(self.fixture_parent)
         self.fixture_app = self.fx.make_app(self.fixture_parent)
 
-    def build(self, env_terms: str | None = None) -> subprocess.CompletedProcess:
+    def build(self, env_terms: str | None = None, extra_env: dict[str, str] | None = None,
+              timeout: float = 120) -> subprocess.CompletedProcess:
         env = {
             "PATH": f"{self.stubs}:/usr/bin:/bin:/usr/sbin:/sbin",
             "HOME": os.environ["HOME"],
@@ -396,8 +406,19 @@ class BuildScriptTests(Base):
         }
         if env_terms is not None:
             env["MAIAN_PRIVACY_TERMS"] = env_terms
-        r = run(["/bin/bash", os.path.join(self.repo, "scripts", "build_ios_unsigned_ipa.sh"),
-                 "--no-p2p", "--no-direct", "--offline", "--output-dir", self.out], env=env)
+        env.update(extra_env or {})
+        cmd = ["/bin/bash", os.path.join(self.repo, "scripts", "build_ios_unsigned_ipa.sh"),
+               "--no-p2p", "--no-direct", "--offline", "--output-dir", self.out]
+        # Own process group, so a hang is bounded and nothing outlives the test.
+        p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, start_new_session=True)
+        try:
+            out, err = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, 9)
+            p.communicate()
+            self.fail(f"build script hung for more than {timeout:.0f} s")
+        r = subprocess.CompletedProcess(cmd, p.returncode, out, err)
         self.assertNoMarker(r.stdout + r.stderr)
         return r
 
@@ -438,6 +459,9 @@ class BuildScriptTests(Base):
         self.assertIn("_" + EXPORT_SYMBOL, nm.stdout)
         nm2 = run(["xcrun", "nm", "-gU", os.path.join(app, "Frameworks", "App.framework", "App")])
         self.assertIn("_maian_fixture_lib", nm2.stdout)
+        alias = os.path.join(app, "Frameworks", "App.framework", "AppAlias")
+        self.assertTrue(os.path.islink(alias), "bundle link was not kept as a link")
+        self.assertEqual(os.readlink(alias), "App")
         self.assertStagingRemoved()
 
     def contaminate_and_expect(self, mutate, expected_status: int, expect_text: str) -> None:
@@ -486,6 +510,30 @@ class BuildScriptTests(Base):
             with open(os.path.join(app, "Frameworks", "App.framework", "flutter_assets", "NOTICES.Z"), "wb") as f:
                 f.write(b"\x78\x9c truncated")
         self.contaminate_and_expect(m, 2, "NOTICES.Z: cannot decompress")
+
+    def special_file_blocks(self, kind: str, expect_text: str) -> None:
+        # First a successful build, whose .ipa and .sha256 must survive.
+        ok = self.build()
+        self.assertEqual(ok.returncode, 0, ok.stderr[-2000:])
+        before = {}
+        for n in os.listdir(self.out):
+            with open(os.path.join(self.out, n), "rb") as f:
+                before[n] = f.read()
+        self.assertEqual(sorted(before), sorted([IPA_NAME, IPA_NAME + ".sha256"]))
+        r = self.build(extra_env={"MAIAN_FIXTURE_SPECIAL": kind,
+                                  "MAIAN_FIXTURE_NAME": f"{MARKER}-{kind}"}, timeout=60)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(expect_text, r.stderr)
+        self.assertNotIn("Staging Payload", r.stdout)
+        self.assertNotIn("Packaging", r.stdout)
+        self.assertOutputsUnchanged(before)
+        self.assertStagingRemoved()
+
+    def test_fifo_in_built_app_fails_without_hanging(self):
+        self.special_file_blocks("fifo", "1 unsupported special file(s)")
+
+    def test_unlistable_folder_in_built_app_fails_closed(self):
+        self.special_file_blocks("unlistable", "Could not inspect file types in the built app")
 
     def test_missing_scanner_fails_closed(self):
         os.remove(os.path.join(self.repo, "scripts", "ios_ipa_privacy_check.py"))
