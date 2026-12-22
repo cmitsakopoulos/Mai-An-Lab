@@ -114,6 +114,21 @@ analysis clean. 416 passed and 6 failed, all on Keychain `-25307` from the
 separate HOME. The Mac code is the same as the base. Rust is unchanged; we
 didn't run `cargo` here. No simulator, iOS build, phone or Mac was used.
 
+**Reconciled (2026-12-22, later):** the candidate now holds X2, IQ1–IQ3
+(`c3bafb2`, `8188a6c`) and Q2.7 on iOS (`cc38958`, `0e56ef0`, `4e33735`), in
+that order, all behind the existing `Platform.isIOS` seams. Android's
+strings and its `StreamConverter` construction are unchanged, and nothing
+under `mai_an_mac` changed. Left out: the held shared commits, the
+review-only `9e1b724` and the shared trim draft `d7adb20`. No row ID or
+status above changed. Checked in a fail-closed sandbox, where an
+in-process probe confirmed HOME and TMPDIR were empty temp folders before
+any test ran. `flutter analyze` showed the two known infos. Focused tests
+(`ios_sync_words`, `stream_converter_ios`, `file_range`, `streaming`,
+`settings_rpc`, `sync_hub`, `p2p_why_relayed`, `app_version`,
+`download_queue`, `settings`, `now_playing_layout`) passed 138. The same
+shared files on `85956ba` passed 131 and failed 1: the flaky *keeps the
+newest few*. Device checks for X2, IQ and Q2.7 on iOS are still open.
+
 ## Direct first, and stream quality you choose (2026-12-22)
 
 **UNTESTED on devices.** Committed for review. Unit tests pass, but no row
