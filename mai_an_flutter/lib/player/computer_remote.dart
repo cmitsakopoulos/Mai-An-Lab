@@ -622,6 +622,50 @@ class ComputerRemote extends ChangeNotifier {
         playing == now?['playing'];
   }
 
+  /// The computer can't be reached or its page closed: this phone still
+  /// takes over, from the last song and second it heard of. The stop is
+  /// best effort, inside the lease so it can't reach a newer handover.
+  Future<bool> _leaveUnreachable(int session) async {
+    final sent = _sent, target = _uid, name = on ?? 'The computer';
+    final index = currentQueueIndex;
+    final last = now;
+    var ok = true;
+    if (index == null) {
+      acceptedPhoneOutput(); // nothing known to play: only let go of it
+    } else {
+      final row = player.queue.entries[index];
+      final uid = streamedSong(row.path);
+      if (uid != null) {
+        final allow = allowReturnStream;
+        if (allow == null || !await allow(uid, row.title)) return false;
+      }
+      ok = await player.takeFromComputer(
+        List.of(player.queue.entries),
+        Duration(milliseconds: (last?['pos'] as num?)?.round() ?? 0),
+        start: index,
+        paused: last?['playing'] != true,
+        returningFrom: this,
+        cancelled: () => session != _session || !identical(sent, _sent),
+      );
+    }
+    if (!ok) {
+      if (session == _session) player.say('Couldn’t start playing here');
+      return false;
+    }
+    var stopped = false;
+    final l = link();
+    if (l != null && l.uid == target) {
+      try {
+        await l.send({'op': 'stop'}).timeout(const Duration(seconds: 3));
+        stopped = true;
+      } catch (_) {}
+    }
+    if (!stopped) {
+      player.say('$name didn’t answer: it may still be playing there');
+    }
+    return true;
+  }
+
   /// Back to this phone: it stops there, and plays here from the song and
   /// second it reached (playing or paused as it was there).
   Future<void> bringBack() async {
@@ -636,11 +680,11 @@ class ComputerRemote extends ChangeNotifier {
       if (!current() ||
           !active ||
           session != _session ||
-          !identical(sent, _sent) ||
-          reconnecting ||
-          l == null ||
-          l.uid != _uid) {
+          !identical(sent, _sent)) {
         return false;
+      }
+      if (reconnecting || l == null || l.uid != _uid) {
+        return _leaveUnreachable(session);
       }
       final unchanged = selectionGuard();
       final index = currentQueueIndex;

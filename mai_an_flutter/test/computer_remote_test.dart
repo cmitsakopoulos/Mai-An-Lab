@@ -1040,6 +1040,69 @@ void main() {
       expect(prefs[ComputerRemote.key], isNull);
     });
 
+    group('back to this phone when the computer is gone', () {
+      late List<String> said;
+      setUp(() {
+        said = [];
+        p.messages.listen(said.add);
+      });
+
+      test('no link: plays here from the last second heard of', () async {
+        expect(await remote.handOver(), isNull);
+        mac.now = {'path': track(2).path, 'i': 1, 'playing': true, 'pos': 9000};
+        await remote.refresh();
+        await remote.linkChanged();
+        linkUp = false;
+        await remote.bringBack();
+        await p.settled;
+        expect(remote.active, false);
+        expect(p.playing, true);
+        expect(p.queue.currentIndex, 2);
+        expect(p.backend.position, const Duration(seconds: 9));
+        expect(prefs[ComputerRemote.key], isNull);
+        expect(mac.sent.map((e) => e['op']), isNot(contains('stop')));
+        expect(said.single, contains('may still be playing there'));
+      });
+
+      test('paused there stays paused here', () async {
+        p.pause();
+        await p.settled;
+        expect(await remote.handOver(), isNull);
+        linkUp = false;
+        await remote.bringBack();
+        await p.settled;
+        expect(remote.active, false);
+        expect(p.playing, false);
+        expect(p.livePosition, const Duration(seconds: 30));
+      });
+
+      test('its page closed: plays here and still says stop', () async {
+        expect(await remote.handOver(), isNull);
+        await p.settled;
+        mac.open = false;
+        await remote.bringBack();
+        await p.settled;
+        expect(remote.active, false);
+        expect(p.playing, true);
+        expect(mac.sent.last, {'op': 'stop'});
+        expect(said, isEmpty);
+      });
+
+      test('nothing heard since a restart: only lets go of it', () async {
+        expect(await remote.handOver(), isNull);
+        await prefs.flush();
+        remote.dispose();
+        remote = newRemote();
+        linkUp = false;
+        await remote.resume();
+        expect(remote.active, true);
+        await remote.bringBack();
+        await p.settled;
+        expect(remote.active, false);
+        expect(p.playing, false);
+      });
+    });
+
     test(
       'cold unlock restores the output while discovery is still offline',
       () async {
