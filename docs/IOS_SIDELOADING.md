@@ -125,13 +125,50 @@ This section covers building the unsigned `.ipa`, publishing it to GitHub Releas
 
 ### Step 1: Build the unsigned `.ipa` and `.sha256`
 
-From the repository root, run:
+Build from a neutral location, not from your own checkout. A Release build
+records where it was built: the debug stabs in `Runner` and the plugin
+frameworks name the Flutter SDK, pub cache, Xcode DerivedData and checkout
+folders, and `App.framework` holds a `file://` URL of the checkout's plugin
+registrant. Run from a folder under your home, those paths carry your user
+name. The script checks for this before it writes anything (step 4f below)
+and stops if it finds a home path, so a normal run from a home checkout now
+fails on purpose. Stripping the binaries is not a fix: it leaves the
+`App.framework` URL.
+
+The neutral layout (the one the public build 47 came from) is a throwaway
+folder in `/private/tmp` that holds the source, the SDK and every cache:
 
 ```sh
-./scripts/build_ios_unsigned_ipa.sh \
-  --build-number <BUILD> \
-  --output-dir /tmp/maian-ios-release
+S="$(mktemp -d /private/tmp/maian-ios-build.XXXXXX)"
+mkdir -p "$S"/{home,tmp,cp,src}
+# Source: exactly the commit being released, no local or untracked files.
+git -C <repo> archive <commit> | tar -x -C "$S/src"
+# Flutter SDK: an APFS clone (instant, no extra disk), so its paths are neutral.
+cp -c -R <flutter-sdk>/3.44.8 "$S/flutter"
+# Dart packages for --offline (optional; without it pub get downloads them).
+cp -c -R <pub-cache> "$S/pub"
+env -i PATH="$S/flutter/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+  HOME="$S/home" CFFIXED_USER_HOME="$S/home" TMPDIR="$S/tmp/" \
+  PUB_CACHE="$S/pub" CP_HOME_DIR="$S/cp" \
+  bash "$S/src/scripts/build_ios_unsigned_ipa.sh" --offline \
+    --build-number <BUILD> --output-dir /tmp/maian-ios-release
 ```
+
+- `CFFIXED_USER_HOME` matters: Xcode ignores `$HOME` when it picks the
+  DerivedData folder, so without it DerivedData stays under your real home.
+- `env -i` drops chruby/rbenv `GEM_*`/`RUBY_*` variables and anything else
+  from your shell; add back only what the build needs.
+- `git archive` does not include the built `MaianP2P.xcframework` and
+  `MaianDirect.xcframework`, so the script builds them inside `$S`. Keep
+  the Rust and .NET caches there too (`CARGO_HOME`, `RUSTUP_HOME`,
+  `NUGET_PACKAGES` and `DOTNET_CLI_HOME` under `$S`). A prebuilt framework
+  passed with `--p2p-xcframework`/`--direct-xcframework` is checked like
+  everything else, so one built in a home folder fails the check.
+- Delete `$S` when the `.ipa` and `.sha256` are safely in the output folder.
+
+If you know other text that identifies you (a user name that also appears
+outside `/Users/`, say), put it in `MAIAN_PRIVACY_TERMS`, one term per line,
+and the check looks for it too.
 
 What the script does automatically:
 1. Builds `MaianP2P.xcframework` (`MAIAN_IOS_P2P=1`) and `MaianDirect.xcframework` (`MAIAN_IOS_DIRECT=1`) if missing (pass `--rebuild-frameworks` to force a fresh rebuild).
@@ -143,7 +180,8 @@ What the script does automatically:
    - `Info.plist` `CFBundleShortVersionString`, `CFBundleVersion`, `CFBundleIdentifier`, and `maian` URL scheme
    - `MaianP2P.framework` (device `arm64` + all `maian_friends_*` C FFI exports)
    - `MaianDirect.framework` (device `arm64`, when `MAIAN_IOS_DIRECT=1`)
-5. Writes `Mai-An-<version>-<build>-ios-arm64-unsigned.ipa` and `Mai-An-<version>-<build>-ios-arm64-unsigned.ipa.sha256`, prints the exact byte size and SHA-256, and restores any temporarily stashed local `ios/Flutter/Signing.xcconfig` as well as tracked `Podfile.lock` / macOS Flutter xcconfig files so personal signing settings never leak and `git status` stays clean.
+   - No personal build paths (`scripts/ios_ipa_privacy_check.py`, read-only): every file, file name and symlink in the staged app, nested frameworks and `App.framework` included, is searched for `/Users/`, your account's home folder and any `MAIAN_PRIVACY_TERMS`, as plain text, as percent-encoded (`%2F`) or JSON-escaped (`\/`) paths such as `file://` URLs, as UTF-16, and inside compressed files such as `flutter_assets/NOTICES.Z`. A finding, or any file it cannot inspect, stops the build before the output folder is touched. It names only the file and the kind of match, never the text found.
+5. Writes `Mai-An-<version>-<build>-ios-arm64-unsigned.ipa` and `Mai-An-<version>-<build>-ios-arm64-unsigned.ipa.sha256` (both are made in the temporary folder and moved into the output folder only when complete, so a failed run leaves an earlier `.ipa` and `.sha256` as they were), prints the exact byte size and SHA-256, and restores any temporarily stashed local `ios/Flutter/Signing.xcconfig` as well as tracked `Podfile.lock` / macOS Flutter xcconfig files so personal signing settings never leak and `git status` stays clean.
 
 ### Step 2: Upload to GitHub Releases
 

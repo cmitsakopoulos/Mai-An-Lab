@@ -126,7 +126,11 @@ two places that mirror each other:
      `maian_friends_*` exports, the `maian` URL scheme, zero `_CodeSignature`
      remnants, and zero paid-only entitlements (no `CODE_SIGN_ENTITLEMENTS`,
      push, multicast, or iCloud — so free Apple IDs in SideStore, AltStore,
-     or Sideloadly can re-sign it cleanly). See
+     or Sideloadly can re-sign it cleanly). Before writing anything it
+     also refuses an app that holds a personal build path (a home folder in
+     debug stabs or in `App.framework`'s `file://` URL, also encoded or
+     compressed), or that it cannot fully inspect, so build from the
+     neutral `/private/tmp` layout, not from a home checkout. See
      [IOS_SIDELOADING.md](IOS_SIDELOADING.md).
 5. **Check it on the Pixel and the Mac:** install over the previous
    release, and check that pairing, sync, the USB cable and the update

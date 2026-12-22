@@ -8,6 +8,36 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## iPhone release builds: no personal build paths (IP1–IP2, 2026-12-22, local)
+
+iOS line (Raul), local commit on the candidate, not pushed. Release tooling
+only: `scripts/build_ios_unsigned_ipa.sh` exists only on the iOS line, and
+no app code, Android, Mac Companion, pubspec or dependency changes. The app
+version and every row below keep their status (**UNTESTED on devices**).
+Why: an independent staging check of candidate `28cebb8` found that a
+normal run from a home checkout puts the builder's home folder in the
+`.ipa` (debug stabs in `Runner` and `maian_native`, and the plugin
+registrant's `file://` URL in `App.framework`). Public build 47 was clean
+only because it was built from a neutral `/private/tmp` layout.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| IP1 (3cda2f2) | **The unsigned `.ipa` script fails closed on personal build paths.** New step 4f runs a read-only check on the staged `Payload/Runner.app`: `/Users/`, the account's real home and any `MAIAN_PRIVACY_TERMS`, as text, `%2F`/`\/` paths, UTF-16 and inside gzip/zlib files (`NOTICES.Z`), plus file names and symlink targets. Findings (exit 1) or anything it cannot inspect (exit 2) stop the run without printing the matching text. Packaging is atomic, so a failed run leaves an earlier `.ipa`/`.sha256` as they were. Nothing is stripped; flags unchanged. | `scripts/build_ios_unsigned_ipa.sh`, `scripts/ios_ipa_privacy_check.py`, `scripts/tests/` | iOS (release tooling) | this row is the iOS change |
+| IP2 | Docs: the neutral source, SDK and DerivedData layout (`git archive` into `/private/tmp`, APFS clone of the SDK, HOME, `CFFIXED_USER_HOME`, TMPDIR, `PUB_CACHE`, `CP_HOME_DIR` inside it) and the new check. | `docs/IOS_SIDELOADING.md`, `docs/RELEASING.md`, `CHANGELOG.md` | — | — |
+
+Checked (2026-12-22, synthetic only): `scripts/tests/run_ios_unsigned_ipa_privacy_tests.sh`,
+25 tests pass in a throwaway sandbox (HOME, `CFFIXED_USER_HOME` and TMPDIR
+checked inside the test), with stub `flutter`/`pod` and small arm64 iOS
+Mach-O fixtures. A clean app packages, with `Runner` and `App.framework`
+byte-identical and their exports present. Contaminated apps all stop with
+earlier outputs unchanged and no planted text echoed: a home-SDK path in a
+nested framework's debug stabs, the `App.framework` `file://` URL, a
+`%2F` URL, UTF-16 and `NOTICES.Z`. So do inspection errors: an unreadable
+file or folder, a corrupt `.Z`, a FIFO, a missing or empty app, and a
+missing checker. The same tests fail against the previous script (9 of 10
+end to end). **Not done:** a real Flutter build through the script (the
+next independent check), any device, signing or distribution.
+
 ## iPhone converts for the Mac too (Q2.7 on iOS, 2026-12-22, local)
 
 **UNTESTED on devices.** Local commits on `ios/5.3` at `85956ba`, not pushed.
