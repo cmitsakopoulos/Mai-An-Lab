@@ -1,5 +1,5 @@
-/// iPhone Soulseek search text: one on-device policy for both the general
-/// Search and the dedicated Public Search.
+/// Soulseek search text: one on-device policy for Search on both phones and
+/// the iPhone's dedicated Public Search.
 ///
 /// [tidySoulseekQuery] cleans pasted text on submit. It only collapses
 /// spacing, drops invisible characters and standalone separators, and removes
@@ -8,7 +8,7 @@
 /// editions, live or remix labels, quotes, `-exclusions` or `*wildcards`.
 ///
 /// [spellingChoices] offers "Did you mean?" choices from words already on
-/// this iPhone (library artists, albums and songs) and from corrections the
+/// this phone (library artists, albums and songs) and from corrections the
 /// user chose before that found files. Nothing here touches the network, and
 /// nothing runs a corrected search: only an explicit tap does.
 library;
@@ -237,7 +237,7 @@ bool _substantial(List<String> words) {
       2;
 }
 
-/// The search for [raw] under the one iPhone policy. Idempotent: tidying
+/// The search for [raw] under the one policy. Idempotent: tidying
 /// the result again changes nothing.
 QueryTidy tidySoulseekQuery(String raw) {
   final original = raw.trim();
@@ -416,7 +416,7 @@ class _Name {
   final SpellingEvidence evidence;
 }
 
-/// The words of names already on this iPhone, folded for comparison.
+/// The words of names already on this phone, folded for comparison.
 class SpellingVocabulary {
   SpellingVocabulary._(this._words, this._names);
 
@@ -488,7 +488,7 @@ class SpellingVocabulary {
 final _wordBreak = RegExp(r'''[\s,;:!?()\[\]{}"“”«»]+''');
 
 /// Up to three "Did you mean?" choices for [query], each with its evidence.
-/// Words already known on this iPhone, short words, exclusions, wildcards,
+/// Words already known on this phone, short words, exclusions, wildcards,
 /// quoted words and words with digits are never corrected, and a word with
 /// several equally close candidates is left alone rather than guessed. A
 /// whole known name typed with small slips ("Pinc Floid") is corrected as

@@ -1,4 +1,4 @@
-/// What both iPhone Soulseek search screens show about the search text:
+/// What the Soulseek search screens show about the search text:
 /// what was actually searched, "Search as typed", "Did you mean?" choices
 /// and short evidence-based hints. Every action here is an explicit tap that
 /// runs one search; showing it sends nothing.

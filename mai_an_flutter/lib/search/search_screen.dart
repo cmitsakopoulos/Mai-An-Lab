@@ -430,7 +430,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 bottom: [
                   GlassSearchBar(
                     controller: _queryController,
-                    autocorrect: ctrl.soulseek?.isIPhone != true,
+                    autocorrect: !ctrl.tidiesQuery,
                     leading: ctrl.remoteEnabled
                         ? SourcePickerChip(ctrl: ctrl, compact: true)
                         : null,
@@ -760,7 +760,7 @@ class _SearchScreenState extends State<SearchScreen> {
     }
 
     final children = <Widget>[];
-    if (iphone && !ctrl.editingQuery) {
+    if (ctrl.tidiesQuery && !ctrl.editingQuery) {
       if (ctrl.queryProblem case final problem?) {
         children.add(Semantics(liveRegion: true, child: Text(problem)));
       } else if (ctrl.remoteError == null) {
@@ -1102,8 +1102,8 @@ class _SearchScreenState extends State<SearchScreen> {
               soulseek != null &&
               !soulseek.isConnected &&
               block != SoulseekBlock.noVpn =>
-        ('Go online', () => unawaited(ctrl.search(ctrl.activeQuery))),
-      _ => ('Try again', () => unawaited(ctrl.search(ctrl.activeQuery))),
+        ('Go online', () => unawaited(ctrl.retrySearch())),
+      _ => ('Try again', () => unawaited(ctrl.retrySearch())),
     };
     return SearchEmptyState(
       icon: block == SoulseekBlock.noVpn

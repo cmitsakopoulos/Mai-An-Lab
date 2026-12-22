@@ -136,11 +136,18 @@ class SearchTabController extends ChangeNotifier {
       sources.status(source);
 
   /// "Search as typed" texts and chosen corrections, shared with the Public
-  /// Search screen for this app run (iPhone only).
+  /// Search screen for this app run.
   final SoulseekQueryMemory queryMemory;
   late final _spellingCache = SpellingVocabularyCache(memory: queryMemory);
 
-  /// iPhone: the text as typed when the search tidied it, else null. The
+  /// Soulseek searches tidy the text and offer spellings: every search on
+  /// iPhone, and on Android while Soulseek is the source and turned on (a
+  /// library-only search keeps the text as it is).
+  bool get tidiesQuery =>
+      soulseek != null &&
+      (soulseek!.isIPhone || (isSoulseek && soulseekAvailable));
+
+  /// The text as typed when the search tidied it, else null. The
   /// field keeps showing it; [activeQuery] is what went to Soulseek.
   String? _typedQuery;
   String? get typedQuery => _typedQuery;
@@ -152,13 +159,13 @@ class SearchTabController extends ChangeNotifier {
   bool _offersAsTyped = false;
   bool get offersAsTyped => _offersAsTyped;
 
-  /// iPhone: "Did you mean?" choices for the search on screen, from names
-  /// on this iPhone. Showing them sends nothing.
+  /// "Did you mean?" choices for the search on screen, from names
+  /// on this phone. Showing them sends nothing.
   List<SpellingChoice> _spelling = const [];
   List<SpellingChoice> get didYouMean => _spelling;
   SpellingChoice? _chosen;
 
-  /// iPhone: why the submitted text could not be searched (no word to look
+  /// Why the submitted text could not be searched (no word to look
   /// for). Nothing was sent.
   String? _queryProblem;
   String? get queryProblem => _queryProblem;
@@ -544,9 +551,10 @@ class SearchTabController extends ChangeNotifier {
     _lockedHidden = 0;
   }
 
-  /// Text with nothing to search for: say so and send nothing.
-  void _refuseQuery(String text, String problem) {
-    _searchId++;
+  /// Text with nothing to search for: say so and send nothing. Android
+  /// still looks in the library, where "M" can be a whole name.
+  Future<void> _refuseQuery(String text, String problem) async {
+    final id = ++_searchId;
     _cancelSoulseekSearch();
     _soulseekResults = null;
     _resetQueryNotes();
@@ -563,6 +571,12 @@ class SearchTabController extends ChangeNotifier {
     _localMatches = LocalMatches.empty;
     exitSelection();
     results.clearAll();
+    _notify();
+    if (soulseek?.isIPhone == true) return;
+    _searchingLocal = true;
+    await _runLocalSearch(text, id);
+    if (_disposed || _searchId != id || !_localMatches.isNotEmpty) return;
+    _localExpanded = true;
     _notify();
   }
 
@@ -584,7 +598,7 @@ class SearchTabController extends ChangeNotifier {
     SpellingChoice? choice,
   }) async {
     var query = rawQuery.trim();
-    final tidyHere = soulseek?.isIPhone == true;
+    final tidyHere = tidiesQuery;
     String? typed;
     var wire = '';
     var asTypedOffered = false;
@@ -595,7 +609,7 @@ class SearchTabController extends ChangeNotifier {
           ? verbatimSoulseekQuery(query)
           : tidySoulseekQuery(query);
       if (t.problem case final problem?) {
-        _refuseQuery(query, problem);
+        await _refuseQuery(query, problem);
         return;
       }
       if (t.showsChange) typed = t.original;
