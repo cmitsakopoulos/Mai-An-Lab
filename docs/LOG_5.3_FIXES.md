@@ -25,10 +25,18 @@ this section.
 
 **Evidence levels.** Each kind of check is listed separately; none counts
 as acceptance on a phone.
-- *Before integration* (`e67b533`/`2d2cac8` on the AAC branch, logged in
-  `b44855d`): the paragraph below. The host harness ran on the Mac's own
-  AudioToolbox, not on a simulator or a phone. RunnerTests were only
-  type-checked against the iOS Simulator SDK; they did not run.
+- *Before integration, host* (`e67b533`/`2d2cac8` on the AAC branch,
+  logged in `b44855d`): the paragraph below. The host harness ran on the
+  Mac's own AudioToolbox, not on a simulator or a phone.
+- *Before integration, iOS Simulator* (`b44855d`, iPhone 17 simulator on
+  iOS 27.2, a task-owned device that was deleted afterwards; P2P and Direct
+  were off):
+  - The full Runner built. CocoaPods worked once the shell's chruby Ruby
+    variables were cleared for that process; nothing on the Mac changed.
+  - RunnerTests `TranscodeBridgeTests` ran. The first run, in a fresh
+    parallel clone under build load, passed 4: five older 5.2 bridge tests
+    timed out at their 30 s waits, while the new part-path test passed.
+    Three later runs passed 9/9, one of them on a freshly erased device.
 - *Integrated, host* (`cc38958`/`0e56ef0`, the same patches, in the local
   candidate): the focused sandboxed Flutter tests in the reconciliation
   note under the integration section below.
@@ -47,7 +55,9 @@ as acceptance on a phone.
     the Mac's upload over the link, the song lookup and the metered
     refusal were stubs, and the handler was called directly.
   - The host harness (298/298) passed again.
-- *Still pending:* the live Mac and its fallback, a real link or relay,
+- *Still pending:* a device build (the simulator builds had P2P off and
+  no signing; D1 needs a rebuilt `MaianP2P`), the live Mac and its
+  fallback, a real link or relay,
   the production metered check, low battery or Low Power Mode on a phone,
   background suspension, and every device check at the end of this
   section. Q2.7's status above is unchanged.
@@ -69,9 +79,10 @@ thread's longest gap was 14 ms. 60 s of 24/96 converted in about 1.7 s
 on the Mac.
 RunnerTests: the new test and the bridge tests typecheck against the iOS
 Simulator SDK with Flutter's `Flutter.xcframework` (a negative control
-fails as it should). They did **not run**: `pod install` is broken on the
-build Mac (Homebrew Ruby/gem mismatch), so no Runner build or simulator
-run. No simulator was created or used.
+fails as it should). They later ran on an iOS Simulator; see the evidence
+levels above. (An earlier note here said they couldn't run because
+CocoaPods was broken. That is superseded: clearing chruby's variables for
+the command was enough.)
 The full `flutter test` run had 25 failures, the same 25 with upstream
 `main.dart` (`companion_transport` 6, the live and interop suites, and the
 look goldens). `file_range_test` *keeps the newest few* is flaky: Dart
@@ -141,7 +152,8 @@ have. The held branch passed 1847 and failed 18: the base's failures without
 the 6 transport ones. Core: analysis clean, 614 passed (base and held). Mac:
 analysis clean. 416 passed and 6 failed, all on Keychain `-25307` from the
 separate HOME. The Mac code is the same as the base. Rust is unchanged; we
-didn't run `cargo` here. No simulator, iOS build, phone or Mac was used.
+didn't run `cargo` here. These checks used no simulator, iOS build, phone
+or Mac; the later simulator runs are in the Q2.7-on-iOS section above.
 
 **Reconciled (2026-12-22, later):** the candidate now holds X2, IQ1–IQ3
 (`c3bafb2`, `8188a6c`) and Q2.7 on iOS (`cc38958`, `0e56ef0`, `4e33735`), in
