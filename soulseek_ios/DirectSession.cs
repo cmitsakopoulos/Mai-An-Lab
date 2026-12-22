@@ -142,7 +142,7 @@ sealed class DirectSession
                 while (batch.Count < 128 && events.TryDequeue(out var e))
                 {
                     if ((string?)e["kind"] == "searchResponse") Interlocked.Decrement(ref pendingChunks);
-                    batch.Add(e);
+                    batch.Add((JsonNode)e);
                 }
                 return batch;
             case "setup":

@@ -429,7 +429,7 @@ sealed class RouteGuard : IDisposable
                 sampledAt = System.Diagnostics.Stopwatch.GetTimestamp();
                 samples++;
                 result = Evaluate();
-                if (result.Detail != null) details.Add(result.Detail);
+                if (result.Detail != null) details.Add((JsonNode)result.Detail);
                 AfterSampleForTest?.Invoke(samples);
                 if (result.Why == null || result.Cause is null or "descriptors" || samples > settleSamples || disposed) break;
                 settling = true;
