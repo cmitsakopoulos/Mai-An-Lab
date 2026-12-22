@@ -15,7 +15,8 @@ import '../downloads/companion_download.dart' show DownloadError, JobCancelled;
 /// fails too, and the computer offers the track again when it is back.
 
 /// A job stopped after a drop because the link came back on a costlier
-/// path and *Heavy jobs away from home* holds it (or the user said no).
+/// path: an automatic job waits for a free one, or the user said no
+/// (5.3 C5).
 class HeldForPath implements Exception {
   const HeldForPath();
   @override

@@ -8,6 +8,28 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Connection settings and fluidity (C1–C6, 2026-12-22)
+
+Plan and audit: `docs/PLAN_5.3_CONNECT.md`. All shared Dart (phone UI and
+sync manager), so iOS gets it on merge; nothing native. The Companion
+draws these settings from the phone's manifest, so removed rows vanish
+there too with no Mac change.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| C1 | Opening the app always brings a paused link back (`handleAppResume` → `start()` when asleep; it used to wait for the next probe and could stay off). The idle pause applies only in the background, and its 15 minutes count from leaving the app (`handleAppBackground` → `touch()`). The cable plugged in connects even in the background when nothing is connected (a working link stays; the cable takes over on return, as before). | `lib/sync/sync_manager.dart` (`_idleExpired`, `handleAppResume`, `handleAppBackground`, `_cableChanged`), `sync_hub.dart` (status + ⓘ text) | all | shared Dart. iOS suspends the app in the background anyway, so the idle pause rarely matters there; resume behaves the same |
+| C2 | A streamed song rides a change of path: each part asks the client in use *now* instead of the one the stream began on. A part lost on the link pings at once (`linkBackAfterLoss`) and waits up to 20 s (`streamLinkWait`) for the link on any path; moving to another computer leaves that source (`StreamNotNow`). Away holder sources (R6) ride it too. | `lib/sync/sync_manager.dart` (`streamDevices`, `_computerUidNow`) | all | shared Dart |
+| C3 | A song asked for while the link is coming back waits up to 8 s (`SongStreamer.waitLink`, `linkWait`) and says "Waiting for the computer…" (`onLinkWait`), instead of failing at once. Not when streaming is off or Wi-Fi only on mobile data. `whenConnected` wakes a paused link and counts as attending, so it also looks in the background (headset button, notification) until its wait ends. | `lib/stream/streamer.dart` (`_prepare`), `lib/sync/sync_paths.dart` (`whenConnected`), `sync_manager.dart` (`_waiting`), `lib/main.dart` | all | shared Dart; iOS: the background part only while iOS keeps the app running (playing) |
+| C4 | **Ask before receiving** removed: tracks the computer sends download on their own on a free path; on a costly one they're held and the Sync screen's Download offers them with the cost (`promptTransfers`). The background card for new transfers is gone (they queue). | `sync_manager.dart` (`_autoAccept`), `sync_hub.dart`, `settings_rpc.dart`, `settings_meta.dart`, `settings_search.dart` | all | shared Dart; the toggle disappears on iOS too |
+| C5 | **Heavy jobs away from home** removed; one rule (`heavyVerdict(cost, automatic:)`): a free path goes; on a relay or mobile data an automatic job waits, one the user started asks. `HeavyAway` enum gone. | `lib/sync/link_cost.dart`, `sync_manager.dart`, `sync_paths.dart` (`pathGuard`), `sync_dialogs.dart`, `play_rpc.dart`, `network/ride_through.dart` (comments) | all | shared Dart |
+| C6 | **Stream from first** removed: the server first (`SongStreamer.preferred` = the server's uid), else the best copy; the remote link tries the pinned computer first (`_pickRemote`). | `lib/stream/streamer.dart`, `sync_manager.dart`, `sync_hub.dart` | all | shared Dart; the picker disappears on iOS too |
+
+Checked: `flutter analyze` (only the two known `onReorder` infos); full
+`flutter test` 1647 pass, only the 6 known `companion_transport_test`
+failures; new tests: idle/resume, a waiter in the background, the cable
+pulled mid-song, the link not back in time, the streamer's wait, one
+rule. Not checked on devices (no APK built tonight).
+
 ## Away from home + sync modes (R1–R10, H0–H3, 2026-12-21/22)
 
 Plans: `docs/PLAN_5.3_REMOTE.md` (R), `docs/PLAN_5.3_HYBRID.md` (H). The

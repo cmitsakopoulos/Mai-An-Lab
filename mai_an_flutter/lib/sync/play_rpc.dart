@@ -15,10 +15,10 @@ typedef PlayUpload =
 ///   Mac's `POST /api/v1/play/upload?token=` and answers at once
 ///   `{started, bytes}`; a failure on the way is sent there too
 ///   (`&error=`). Only library tracks are sent.
-/// - On a costly link (relay, mobile data) the "Heavy jobs away from home"
-///   setting applies as to every heavy job: unless it says Always, the
-///   answer is `{needsConfirm, title, message, confirm, cancel}` and the
-///   Mac asks before calling again with `confirmed: true`.
+/// - On a costly link (relay, mobile data) it is a job someone started,
+///   so it asks, as every such job does (5.3 C5): the answer is
+///   `{needsConfirm, title, message, confirm, cancel}` and the Mac asks
+///   before calling again with `confirmed: true`.
 class RemotePlayService {
   RemotePlayService({
     required this.hasTrack,

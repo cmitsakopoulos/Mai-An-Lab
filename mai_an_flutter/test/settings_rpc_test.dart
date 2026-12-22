@@ -8,7 +8,6 @@ import 'package:mai_an_lab/assistant/personality_presets.dart';
 import 'package:mai_an_lab/core/config_file.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/sync/keep_here.dart';
-import 'package:mai_an_lab/sync/link_cost.dart';
 import 'package:mai_an_lab/sync/rpc.dart';
 import 'package:mai_an_lab/sync/settings_meta.dart';
 import 'package:mai_an_lab/sync/settings_rpc.dart';
@@ -373,23 +372,14 @@ research_mode = "hybrid"
       expect(badPort['ok'], isFalse);
       expect((badPort['err'] as Map)['code'], RpcException.badArgs);
 
-      // Companion prefs write cleanly through CompanionSyncManager.
-      final askRes = await callRpc('settings.set', {
-        'key': 'companion.ask_before_download',
-        'value': true,
-        'baseRev': rev,
-      });
-      expect(askRes['ok'], isTrue);
-      expect(sync.askBeforeDownload, isTrue);
-      rev = (askRes['data'] as Map)['rev'] as int;
-
-      final heavyRes = await callRpc('settings.set', {
-        'key': 'companion.heavy_away',
-        'value': 'home',
-        'baseRev': rev,
-      });
-      expect(heavyRes['ok'], isTrue);
-      expect(sync.heavyAway, HeavyAway.homeOnly);
+      // Settings removed in 5.3 (C4, C5) are no longer offered.
+      final man = await callRpc('settings.manifest');
+      final keys = [
+        for (final sec in (man['data'] as Map)['sections'] as List)
+          for (final f in (sec as Map)['fields'] as List) (f as Map)['key'],
+      ];
+      expect(keys, isNot(contains('companion.ask_before_download')));
+      expect(keys, isNot(contains('companion.heavy_away')));
     },
   );
 
@@ -402,11 +392,10 @@ research_mode = "hybrid"
     ];
     final choice = fields.firstWhere((f) => f['key'] == 'companion.sync');
     expect(choice['value'], 'independent');
-    expect([for (final o in choice['options'] as List) (o as Map)['value']], [
-      'mirror',
-      'lower',
-      'independent',
-    ]);
+    expect(
+      [for (final o in choice['options'] as List) (o as Map)['value']],
+      ['mirror', 'lower', 'independent'],
+    );
     var rev = data['rev'] as int;
 
     Future<void> set(String key, Object value) async {

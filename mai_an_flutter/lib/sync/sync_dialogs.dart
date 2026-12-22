@@ -179,10 +179,9 @@ class TransferDialog extends StatelessWidget {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      p.heldForHome
-                          ? '$cost Your setting keeps these for when the '
-                                'phone is home; Download fetches them now.'
-                          : cost,
+                      '$cost Left alone they wait for a free connection '
+                      '(home, the cable, or a direct path on Wi-Fi); '
+                      'Download fetches them now.',
                       style: TextStyle(color: context.warning, fontSize: 13),
                     ),
                   ),

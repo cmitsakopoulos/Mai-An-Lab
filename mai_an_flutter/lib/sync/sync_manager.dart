@@ -87,8 +87,9 @@ const _homeCheckEvery = Duration(seconds: 60);
 const _pinSnooze = Duration(seconds: 120);
 const _loopback = {'127.0.0.1', '::1', 'localhost'};
 
-/// Idle auto-off: no pairing, transfer, offload or user tap for this long
-/// and discovery, probing and heartbeats stop until asked again.
+/// Idle auto-off: in the background, with nothing playing or moving and no
+/// use for this long, discovery, probing and heartbeats stop. Opening the
+/// app brings them back (5.3 C1).
 const idleTimeout = Duration(minutes: 15);
 
 /// Transfers handed to the download queue keep the link up, but a job the
@@ -97,9 +98,6 @@ const _inFlightGrace = Duration(hours: 1);
 
 /// How long Find Mac waits for a query reply before sweeping.
 const _findQueryWait = Duration(seconds: 3);
-
-/// Off (the default): tracks the Mac sends download without a prompt.
-const askBeforeDownloadPref = 'companion_ask_before_download';
 
 /// Failed downloads of one transfer before auto-accept leaves it to the
 /// dialog.
@@ -352,10 +350,6 @@ class TransferPrompt {
     return c == null || !c.costly ? null : c.notice(transfersSize(transfers));
   }
 
-  /// The setting holds these until the phone is home; Download still
-  /// fetches them.
-  bool get heldForHome => _manager.heavyAway == HeavyAway.homeOnly;
-
   /// Download: hand them to the queue.
   void download() {
     _manager.host.dismissTransferPrompt(this);
@@ -603,7 +597,6 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// Asleep because the wake card's Disconnect was tapped (L4): opening
   /// the app brings the link back.
-  bool _userDisconnected = false;
   late Duration _lastActivity;
   int _busy = 0;
 
@@ -1085,58 +1078,106 @@ class CompanionSyncManager extends ChangeNotifier {
   /// (connected) first, then the other paired computers at their last
   /// address, tried only when it stops answering.
   List<StreamDevice> streamDevices() {
+    final c = client, cur = currentComputer;
+    final curUid = _computerUidNow();
+    final curName = cur?.name ?? 'the computer';
+    // 5.3 C2: each part asks the client in use now, so a stream rides a
+    // change of path (the cable pulled, Wi-Fi giving way to the relay).
+    // A part lost on the link asks the computer at once, so a gone path
+    // is noticed in seconds, and waits for the link to come back on any
+    // path; a phone that moved to another computer leaves this source.
+    CompanionClient? lostOn;
+    Future<CompanionClient> live() async {
+      var now = client;
+      final ok = now != null && isConnected && _computerUidNow() == curUid;
+      if (ok && !identical(now, lostOn)) return now;
+      final back = ok
+          ? await linkBackAfterLoss(streamLinkWait)
+          : await whenConnected(streamLinkWait);
+      lostOn = null;
+      if (!back) throw StreamNotNow('Lost the link to $curName');
+      now = client;
+      if (now == null || _computerUidNow() != curUid) {
+        throw const StreamNotNow('Now connected to another computer');
+      }
+      return now;
+    }
+
+    // One part from [to]: a failure that isn't the computer's answer (an
+    // HTTP status) is the link's, noted for [live].
+    Future<({Uint8List bytes, int total})> part(
+      Future<CompanionClient> Function() to,
+      Future<({Uint8List bytes, int total})> Function(CompanionClient) ask,
+    ) async {
+      final client = await to();
+      try {
+        return await ask(client);
+      } on CompanionHttpError {
+        rethrow;
+      } catch (_) {
+        lostOn = client;
+        rethrow;
+      }
+    }
+
     Future<({Uint8List bytes, int total})> Function(SongCopy, int, int) via(
-      CompanionClient c, {
+      Future<CompanionClient> Function() to, {
       String? holder,
     }) =>
-        (copy, start, length) => c.fileRange(
-          sha: copy.sha,
-          loc: copy.locationUid,
-          path: copy.path,
-          start: start,
-          length: length,
-          holder: holder,
-          timeout: Duration(seconds: holder != null ? 45 : 20),
+        (copy, start, length) => part(
+          to,
+          (c) => c.fileRange(
+            sha: copy.sha,
+            loc: copy.locationUid,
+            path: copy.path,
+            start: start,
+            length: length,
+            holder: holder,
+            timeout: Duration(seconds: holder != null ? 45 : 20),
+          ),
         );
     // A smaller copy over a thin link (5.3 R7). The first part waits for
     // the computer to convert the song, so it gets longer.
     Future<({Uint8List bytes, int total})> Function(SongCopy, int, int, String)
-    converted(CompanionClient c, String uid, {String? holder}) =>
-        (copy, start, length, as) async {
-          try {
-            return await c.fileRange(
-              sha: copy.sha,
-              loc: copy.locationUid,
-              path: copy.path,
-              start: start,
-              length: length,
-              as: as,
-              holder: holder,
-              timeout: Duration(seconds: start == 0 ? 120 : 20),
-            );
-          } on CompanionHttpError catch (e) {
-            if (e.status == 409) _noConvert.add(uid);
-            rethrow;
-          }
-        };
+    converted(
+      Future<CompanionClient> Function() to,
+      String uid, {
+      String? holder,
+    }) => (copy, start, length, as) async {
+      try {
+        return await part(
+          to,
+          (c) => c.fileRange(
+            sha: copy.sha,
+            loc: copy.locationUid,
+            path: copy.path,
+            start: start,
+            length: length,
+            as: as,
+            holder: holder,
+            timeout: Duration(seconds: start == 0 ? 120 : 20),
+          ),
+        );
+      } on CompanionHttpError catch (e) {
+        if (e.status == 409) _noConvert.add(uid);
+        rethrow;
+      }
+    };
     final cost = linkCost;
     final thin = cost != null && cost.costly;
     final out = <StreamDevice>[];
-    final c = client, cur = currentComputer;
-    final curUid = cur != null && cur.uid.isNotEmpty
-        ? cur.uid
-        : '${discoveredServer?['uid'] ?? ''}';
+
     if (c != null && isConnected && curUid.isNotEmpty) {
       out.add(
         StreamDevice(
           uid: curUid,
           name: cur?.name ?? 'The computer',
           connected: true,
-          fetch: via(c),
+          fetch: via(live),
           slow: thin,
           fetchConverted: _noConvert.contains(curUid)
               ? null
-              : converted(c, curUid),
+              : converted(live, curUid),
         ),
       );
     }
@@ -1152,10 +1193,10 @@ class CompanionSyncManager extends ChangeNotifier {
             name: '${k.name} via ${cur?.name ?? 'the computer'}',
             connected: true,
             slow: true,
-            fetch: via(c, holder: k.uid),
+            fetch: via(live, holder: k.uid),
             fetchConverted: _noConvert.contains(k.uid)
                 ? null
-                : converted(c, k.uid, holder: k.uid),
+                : converted(live, k.uid, holder: k.uid),
           ),
         );
       }
@@ -1163,22 +1204,30 @@ class CompanionSyncManager extends ChangeNotifier {
     }
     for (final k in known.all) {
       if (k.uid.isEmpty || k.uid == curUid || k.host.isEmpty) continue;
+      final other = _newClient(
+        k.host,
+        k.port,
+        k.token,
+        _deviceName ?? CompanionClient.defaultDeviceName,
+      );
       out.add(
-        StreamDevice(
-          uid: k.uid,
-          name: k.name,
-          fetch: via(
-            _newClient(
-              k.host,
-              k.port,
-              k.token,
-              _deviceName ?? CompanionClient.defaultDeviceName,
-            ),
-          ),
-        ),
+        StreamDevice(uid: k.uid, name: k.name, fetch: via(() async => other)),
       );
     }
     return out;
+  }
+
+  /// How long a stream's part waits for a dropped link to come back before
+  /// its device is given up (5.3 C2).
+  @visibleForTesting
+  static Duration streamLinkWait = const Duration(seconds: 20);
+
+  /// The uid of the computer in use, or ''.
+  String _computerUidNow() {
+    final k = currentComputer;
+    return k != null && k.uid.isNotEmpty
+        ? k.uid
+        : '${discoveredServer?['uid'] ?? ''}';
   }
 
   LinkCost? _cost;
@@ -1245,19 +1294,11 @@ class CompanionSyncManager extends ChangeNotifier {
     return now;
   }
 
-  /// The "Heavy jobs away from home" setting.
-  HeavyAway get heavyAway => HeavyAway.parse(_pref(HeavyAway.pref, 'ask'));
-
-  Future<void> setHeavyAway(HeavyAway h) async {
-    await _savePref(HeavyAway.pref, h.wire);
-    notifyListeners();
-  }
-
-  /// What a heavy job should do on the path in use now.
+  /// What a heavy job should do on the path in use now ([heavyVerdict]).
   HeavyVerdict heavy({required bool automatic}) =>
-      heavyVerdict(linkCost, heavyAway, automatic: automatic);
+      heavyVerdict(linkCost, automatic: automatic);
 
-  /// Tracks the Mac has waiting that the setting holds until home.
+  /// Tracks the Mac has waiting that wait for a free path.
   int heldForHome = 0;
 
   /// Ids the Mac had waiting at the last check, pokes included.
@@ -1277,8 +1318,8 @@ class CompanionSyncManager extends ChangeNotifier {
   confirmCost;
 
   /// A heavy job the user just asked for ([title], e.g. "Send 12 tracks to
-  /// the Mac?"): true to go ahead. Over a relay or mobile data, and unless
-  /// the setting says always, it says what it moves and asks first.
+  /// the Mac?"): true to go ahead. Over a relay or mobile data it says
+  /// what it moves and asks first.
   /// [bytes] is only worked out when it asks.
   Future<bool> okToMove(
     String title,
@@ -1441,6 +1482,9 @@ class CompanionSyncManager extends ChangeNotifier {
 
   bool _idleExpired() {
     if (!_enabled || isAsleep || _busy > 0) return false;
+    // On screen the link stays (5.3 C1): the app open is use, and the
+    // computer may be its remote control with nothing playing.
+    if (!host.inBackground) return false;
     // Music playing is use: the Mac may be the remote control. Stay
     // reachable is the user asking for the link.
     if (_keepUp) return false;
@@ -1485,7 +1529,6 @@ class CompanionSyncManager extends ChangeNotifier {
   Future<void> start() async {
     _enabled = true;
     isAsleep = false;
-    _userDisconnected = false;
     touch();
     await _savePref('companion_sync_enabled', true);
     lastError = '';
@@ -1517,6 +1560,9 @@ class CompanionSyncManager extends ChangeNotifier {
   /// The UDP query broadcasts every 2 s: never with the screen off. The
   /// loops idle themselves while in the background.
   void handleAppBackground() {
+    // The 15 idle minutes count from leaving the app: on screen was use
+    // (5.3 C1).
+    touch();
     _stopListener();
     _syncLive(why: 'background');
     _syncRemote();
@@ -1570,7 +1616,12 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// In the foreground, playing, or reachable: the Mac is looked for and
   /// kept, not just polled.
-  bool get _attending => !host.inBackground || _keepUp;
+  bool get _attending => !host.inBackground || _keepUp || _waiting > 0;
+
+  /// Callers of [whenConnected] still waiting: a song asked for in the
+  /// background (a headset button, the notification) looks for the link
+  /// like the app on screen does (5.3 C3).
+  int _waiting = 0;
 
   /// A Mac is paired and reachable over the remote link, so Stay
   /// reachable has someone to be reachable for.
@@ -1627,12 +1678,10 @@ class CompanionSyncManager extends ChangeNotifier {
     _lookAfresh();
     if (updater case final u?) unawaited(u.resumed());
     if (!_enabled) return;
+    // Opening the app brings a paused link back, whatever paused it: an
+    // idle pause or Disconnect (5.3 C1).
     if (isAsleep) {
-      if (_controllingComputer || _userDisconnected) unawaited(start());
-      return;
-    }
-    if (_idleExpired()) {
-      unawaited(_maybeSleep());
+      unawaited(start());
       return;
     }
     if (isConnected) {
@@ -1879,15 +1928,15 @@ class CompanionSyncManager extends ChangeNotifier {
       return;
     }
     touch();
-    if (isAsleep) {
-      unawaited(start());
-    } else if (_attending) {
-      // Waits for a probe in flight rather than being dropped by it: that
-      // probe may be connecting over the relay right now.
-      unawaited(
-        handleDiscoveredServer({'ip': '127.0.0.1', 'port': p}, wait: true),
-      );
-    }
+    // The cable plugged in is someone asking for the link, on screen or
+    // not (5.3 C1); out of sight a working link stays, and the cable takes
+    // over on return. Waits for a probe in flight rather than being
+    // dropped by it: that probe may be connecting over the relay right now.
+    if (isAsleep) unawaited(start());
+    if (isConnected && !_attending) return;
+    unawaited(
+      handleDiscoveredServer({'ip': '127.0.0.1', 'port': p}, wait: true),
+    );
   }
 
   Future<void> probeOnce() async {
@@ -1976,12 +2025,12 @@ class CompanionSyncManager extends ChangeNotifier {
         if (k.p2pMac.isNotEmpty && k.token.isNotEmpty) k,
     ];
     if (list.isEmpty) return;
-    // "Stream from first" (5.3 R10) names the computer tried first; by
-    // default that is the server.
-    final first = streamer?.preferred;
+    // The pinned computer first (Computers → Pin, 5.3 C6: it used to be
+    // Stream from first), then the server, then the rest.
+    final pin = pinnedToken;
     final named = [
       for (final k in list)
-        if (first != null && k.uid == first) k,
+        if (pin.isNotEmpty && k.token == pin) k,
     ];
     final server = [
       ...named,
@@ -3027,13 +3076,6 @@ class CompanionSyncManager extends ChangeNotifier {
 
   // ── auto-accept ────────────────────────────────────────────────────────────
 
-  bool get askBeforeDownload => _pref(askBeforeDownloadPref, false) == true;
-
-  Future<void> setAskBeforeDownload(bool ask) async {
-    await _savePref(askBeforeDownloadPref, ask);
-    notifyListeners();
-  }
-
   String _macName([String fallback = 'your computer']) => _firstNonEmpty([
     discoveredServer?['name'],
     _pref('companion_paired_name', ''),
@@ -3079,10 +3121,10 @@ class CompanionSyncManager extends ChangeNotifier {
   bool get isPaired => _truthy(_pref('companion_paired_token', ''));
 
   /// Download what the paired Mac sent without asking: sending it was the
-  /// decision. A transfer that keeps failing drops back to the dialog.
+  /// decision (5.3 C4: the Ask before receiving setting is gone). A
+  /// transfer that keeps failing drops back to the dialog.
   int _autoAccept(List<Map<String, Object?>> transfers) {
-    if (askBeforeDownload) return 0;
-    // Over a relay or mobile data: offered with what it costs instead.
+    // Over a relay or mobile data they wait for a free path.
     if (heavy(automatic: true) != HeavyVerdict.go) return 0;
     final auto = [
       for (final t in transfers)

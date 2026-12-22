@@ -5,8 +5,7 @@ import '../convert/transcoder.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:mai_an_core/catalogue.dart'
-    show DeviceRole, FormatProfile;
+import 'package:mai_an_core/catalogue.dart' show DeviceRole, FormatProfile;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/notify.dart';
@@ -425,7 +424,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     var status = 'Off · turn on Companion Sync to reach your computer';
     var linked = false;
     if (enabled && asleep) {
-      status = 'Paused after 15 min idle · tap Find computer to resume';
+      status = 'Paused · comes back when Mai An opens';
     } else if (!enabled) {
       // Off
     } else if (connected) {
@@ -485,9 +484,12 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       header: 'Connection',
       info: Platform.isIOS
           ? 'Connect over Wi-Fi, or enable Personal Hotspot over USB and enter the Mac’s iPhone USB address under Manual IP Connection.'
-          : 'Automatically discovers your Mai An Companion over Wi-Fi, hotspot, '
-                'or USB to sync tracks and offload acoustic analysis. Pauses after '
-                '15 minutes without use to save battery.',
+          : 'Finds your computer by itself: over USB, Wi-Fi or a hotspot at '
+                'home, and from anywhere when you are away. While Mai '
+                'An is open the link stays. In the background it stays while '
+                'music plays, something moves or Stay reachable is on; '
+                'otherwise it pauses after 15 minutes to save battery, and '
+                'opening Mai An brings it back.',
       children: [
         SettingsAnchor(
           id: 'companion.sync',
@@ -593,45 +595,12 @@ class SyncHubGroupState extends State<SyncHubGroup> {
               : 'Download from the computer',
           subtitle: m.heldForHome > 0
               ? '${m.heldForHome} track${m.heldForHome != 1 ? 's' : ''} '
-                    'waiting for your home network or USB.'
+                    'waiting for a free connection: home, the cable, or a '
+                    'direct path on Wi-Fi.'
               : _transfersText,
           // With nothing known to wait, a tap asks the Mac again (it used
           // to be a separate Check Pending row).
           onTap: linked ? _downloadTransfers : null,
-        ),
-        SettingsAnchor(
-          id: 'companion.ask',
-          child: SettingsTile.toggle(
-            switchKey: const ValueKey('ask-switch'),
-            title: 'Ask before receiving from the computer',
-            subtitle: 'Off: tracks it sends download on their own',
-            value: m.askBeforeDownload,
-            onChanged: (v) => unawaited(m.setAskBeforeDownload(v)),
-          ),
-        ),
-        SettingsAnchor(
-          id: 'companion.heavy',
-          child: SettingsPickerTile<HeavyAway>(
-            leading: const SettingsIcon(Icons.network_check_rounded),
-            title: 'Heavy jobs away from home',
-            info:
-                'Away from home the remote link may run through a relay '
-                '(slower) or over mobile data. Tracks, app updates, Send to '
-                'the computer and analysis on the computer move a lot of data.\n\n'
-                'Ask each time: they say how much and wait for your OK. '
-                'Tracks the computer sends are offered instead of downloaded.\n\n'
-                'Always: they go ahead.\n\n'
-                'Only on home network or USB: tracks the computer sends and '
-                'automatic analysis wait until the phone is home. What you '
-                'start yourself still asks.\n\n'
-                'At home, over USB, or on a direct path over Wi-Fi, nothing '
-                'is asked.',
-            value: m.heavyAway,
-            options: [
-              for (final h in HeavyAway.values) SettingsOption(h, h.label),
-            ],
-            onChanged: (h) => unawaited(m.setHeavyAway(h)),
-          ),
         ),
       ],
     );
@@ -871,28 +840,17 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             'A song this phone hasn\'t got can play from the computer that '
             'has it: tap a grey song, then Play. It plays as it arrives, the '
             'best copy on Wi-Fi and the smallest on mobile data, and is kept '
-            'here so the next play needs no network. Stream from first says '
-            'which device to ask first. On slow connections, such as the '
-            'relay, a smaller copy plays without pauses; Original quality '
-            'keeps the file as it is. Stream songs alone decides whether '
+            'here so the next play needs no network. The household\'s '
+            'server is asked first when it has the song, else the device '
+            'with the best copy; pin a computer under Computers to prefer '
+            'it. On slow connections, such as the relay, a smaller copy '
+            'plays without pauses; Original quality keeps the file as it '
+            'is. Stream songs alone decides whether '
             'songs stream over mobile data, to this phone and from it to '
             'a computer: Always streams there without asking, Wi-Fi only '
             'never does. A song kept whole plays even '
             'when streaming is off.',
         children: [
-          SettingsPickerTile<String>(
-            leading: const SettingsIcon(Icons.low_priority_rounded),
-            title: 'Stream from first',
-            subtitle: _firstLine(st),
-            value: _firstOptions(st).any((o) => o.$1 == st.first)
-                ? st.first
-                : 'server',
-            options: [
-              for (final (v, label, line) in _firstOptions(st))
-                SettingsOption(v, label, subtitle: line),
-            ],
-            onChanged: (v) => unawaited(st.setFirst(v)),
-          ),
           SettingsPickerTile<StreamSlow>(
             leading: const SettingsIcon(Icons.speed_rounded),
             title: 'On slow connections',
@@ -947,31 +905,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         ],
       ),
     );
-  }
-
-  /// The choices for Stream from first (5.3 R10): the server, the best
-  /// copy, and each paired computer by name.
-  List<(String, String, String)> _firstOptions(SongStreamer st) => [
-    ('server', 'The server', 'The computer that holds the household\'s music'),
-    ('best', 'Best copy', 'Whichever device has the best file'),
-    for (final k in m.known.all)
-      if (k.uid.isNotEmpty && !k.isServer)
-        (
-          k.uid,
-          k.name.isEmpty ? 'Mai An Companion' : k.name,
-          'When it has the song',
-        ),
-  ];
-
-  String _firstLine(SongStreamer st) {
-    final o = _firstOptions(st).where((o) => o.$1 == st.first).firstOrNull;
-    if (o == null || o.$1 == 'server') {
-      return m.serverUid == null
-          ? 'The server, when there is one; else the best copy'
-          : 'The server, when it has the song. A slow link gives way to a '
-                'fast one.';
-    }
-    return '${o.$2}. A slow link gives way to a fast one.';
   }
 
   /// The computers this phone is paired with (5.0 C.4), when there are

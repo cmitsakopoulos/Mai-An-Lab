@@ -16,38 +16,18 @@ void main() {
     expect(direct.costly, isFalse);
   });
 
-  test('the verdicts', () {
+  test('one rule (5.3 C5): what runs by itself waits, what you start asks', () {
     for (final a in [true, false]) {
-      expect(
-        heavyVerdict(null, HeavyAway.homeOnly, automatic: a),
-        HeavyVerdict.go,
-      );
-      expect(
-        heavyVerdict(direct, HeavyAway.ask, automatic: a),
-        HeavyVerdict.go,
-      );
-      expect(
-        heavyVerdict(relayed, HeavyAway.always, automatic: a),
-        HeavyVerdict.go,
-      );
-      expect(
-        heavyVerdict(relayed, HeavyAway.ask, automatic: a),
-        HeavyVerdict.ask,
-      );
+      expect(heavyVerdict(null, automatic: a), HeavyVerdict.go);
+      expect(heavyVerdict(direct, automatic: a), HeavyVerdict.go);
     }
-    expect(
-      heavyVerdict(mobile, HeavyAway.homeOnly, automatic: true),
-      HeavyVerdict.wait,
-    );
-    expect(
-      heavyVerdict(mobile, HeavyAway.homeOnly, automatic: false),
-      HeavyVerdict.ask,
-    );
+    for (final c in [relayed, mobile]) {
+      expect(heavyVerdict(c, automatic: true), HeavyVerdict.wait);
+      expect(heavyVerdict(c, automatic: false), HeavyVerdict.ask);
+    }
   });
 
-  test('the setting, and sizes from the Mac', () {
-    expect(HeavyAway.parse(null), HeavyAway.ask);
-    expect(HeavyAway.parse('home'), HeavyAway.homeOnly);
+  test('sizes from the Mac', () {
     expect(
       transfersSize([
         {'size': 3},

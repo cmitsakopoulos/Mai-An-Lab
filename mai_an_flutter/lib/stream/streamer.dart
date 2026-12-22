@@ -115,7 +115,7 @@ class SongStreamer extends ChangeNotifier {
   final String Function()? myName;
   final String? Function()? myId;
 
-  /// The household's server, for "Stream from first: The server".
+  /// The household's server, asked first when it has the song.
   final String? Function()? serverUid;
   final activity = StreamActivity();
 
@@ -125,6 +125,19 @@ class SongStreamer extends ChangeNotifier {
 
   /// How this phone reaches the computer now, in the log's words.
   String Function()? route;
+
+  /// Waits up to the time given for the link to a computer, true once it
+  /// is up: a song opened while it comes back waits for it (5.3 C3). Set
+  /// by main.
+  Future<bool> Function(Duration)? waitLink;
+
+  /// Says the song waits for the link ([waitLink]), so the tap isn't
+  /// silent for those seconds. Set by main.
+  void Function(String message)? onLinkWait;
+
+  @visibleForTesting
+  static Duration linkWait = const Duration(seconds: 8);
+
   final Future<List<SongCopy>> Function(String uid) copies;
   final List<StreamDevice> Function() devices;
   final Future<bool> Function() metered;
@@ -146,25 +159,11 @@ class SongStreamer extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Stream from first (5.3 R10): `server` (the default), `best`, or a
-  /// device's uid.
-  static const firstPref = 'stream_first';
-  String get first {
-    final v = _pref(firstPref);
-    return v is String && v.isNotEmpty ? v : 'server';
-  }
-
-  Future<void> setFirst(String v) async {
-    await _savePref(firstPref, v);
-    notifyListeners();
-  }
-
-  /// The device [first] names, or null for the best copy.
-  String? get preferred => switch (first) {
-    'best' => null,
-    'server' => serverUid?.call(),
-    final u => u,
-  };
+  /// The device a stream asks first: the household's server when there is
+  /// one, else none (the best copy). A slow link gives way to a fast one.
+  /// (5.3 C6: this was the Stream from first setting; pinning a computer
+  /// covers the rest.)
+  String? get preferred => serverUid?.call();
 
   /// The cache's size limit, in bytes.
   int get limit => int.tryParse('${_pref(_limitPref) ?? ''}') ?? _defaultLimit;
@@ -537,6 +536,7 @@ class SongStreamer extends ChangeNotifier {
   Future<({StreamPlan plan, bool cached})> _prepare(
     String uid, {
     bool original = false,
+    bool waited = false,
   }) async {
     final list = await copies(uid);
     StreamPlan? p;
@@ -575,6 +575,20 @@ class SongStreamer extends ChangeNotifier {
     // The converted copy, whole from an earlier play (5.3 R7).
     if (p != null && p.variant != null && await cache.finished(p.key) != null) {
       return (plan: p, cached: true);
+    }
+    // The link is on its way back (the app just opened, the path
+    // changed): the song waits for it a moment instead of failing (5.3 C3).
+    final wait = waitLink;
+    if (failed != null &&
+        !waited &&
+        wait != null &&
+        mode != StreamMode.off &&
+        !devices().any((d) => d.connected) &&
+        !(mode == StreamMode.wifi && await _metered())) {
+      onLinkWait?.call('Waiting for the computer…');
+      if (await wait(linkWait)) {
+        return _prepare(uid, original: original, waited: true);
+      }
     }
     if (failed != null) throw failed;
     final why = await whyNot();

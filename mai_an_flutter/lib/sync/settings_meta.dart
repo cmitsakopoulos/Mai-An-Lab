@@ -116,16 +116,6 @@ const kSettingMeta = <String, SettingMeta>{
     keywords: ['stream', 'mobile data', 'cellular', 'wifi'],
     def: 'wifi',
   ),
-  'companion.ask_before_download': SettingMeta(
-    'sync',
-    keywords: ['confirm', 'prompt', 'auto download', 'send', 'mac'],
-    def: false,
-  ),
-  'companion.heavy_away': SettingMeta(
-    'sync',
-    keywords: ['mobile data', 'cellular', 'metered', 'relay', 'away', 'cost'],
-    def: 'ask',
-  ),
   'companion.reachable_timer': SettingMeta(
     'sync',
     keywords: ['remote', 'away', 'auto off', 'timeout'],

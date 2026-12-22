@@ -208,6 +208,17 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **Fewer connection settings, one rule** (phone; the Companion shows the
+  same). Big jobs over a relay or mobile data: what runs by itself (songs
+  the computer sends, background copies) waits for a free connection
+  (home, the cable, or a direct path on Wi-Fi); what you start yourself
+  says what it costs and asks. "Ask before receiving" and "Heavy jobs away
+  from home" are gone; tracks the computer sends download on their own
+  (the Sync screen's Download still fetches held ones now, after the cost
+  question). "Stream from first" is gone too: the household's server is
+  asked first, else the best copy; pin a computer under Computers to
+  prefer it.
+
 - **Now playing has one set of controls** while you play on a computer:
   the extra computer card is gone; "Playing on Studio Mac" under the title
   opens Plays on.
@@ -318,6 +329,19 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   and About drops its feature list. Log: docs/LOG_5.3_FIXES.md (M1–M8).
 
 ### Fixed
+
+- **The link comes back when you open Mai An.** After it paused to save
+  battery (15 minutes in the background with nothing playing), opening the
+  app reconnects at once; it no longer pauses while the app is on screen,
+  and the 15 minutes count from leaving the app.
+- **A song keeps playing when the path changes.** Pulling the cable, or Wi-Fi
+  giving way to the relay, no longer stops a streamed song after a few
+  seconds: its next piece comes over whichever path the link is back on
+  (up to 20 seconds).
+- **A song tapped while the link comes back waits for it** (up to 8
+  seconds, "Waiting for the computer…") instead of saying "Not connected"
+  straight away. That works from the notification or a headset button too,
+  and plugging in the cable connects even with Mai An in the background.
 
 - **Stream songs "Always" no longer turns itself back to Wi-Fi only.** Two
   parts of the app saved settings at the same time and one dropped the

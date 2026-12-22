@@ -11,7 +11,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show StreamCache, CacheEntry, SongCopy, StreamDevice;
+    show StreamCache, CacheEntry, SongCopy, StreamDevice, StreamNotNow;
 import 'package:maian_native/maian_native.dart' show NotificationAction;
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/library/grey_actions.dart' show allowGreyStream;
@@ -565,6 +565,7 @@ void main() {
         // (mai_an_mac/test/aoa_mux_test.dart).
         host.prefs['companion_paired_token'] = 'tok';
         final m = make(async, cable: cable)..start();
+        host.background = true;
         async.elapse(const Duration(minutes: 16));
         expect(m.isAsleep, isTrue);
         cable.value = 41234;
@@ -880,11 +881,18 @@ void main() {
       }
     });
 
-    test('idle for 15 minutes: asleep, loops stopped', () {
+    test('on screen the link stays; 15 idle minutes in the background: '
+        'asleep, loops stopped; opening the app brings it back (5.3 C1)', () {
       fakeAsync((async) {
         pair();
         final m = make(async)..start();
         async.flushMicrotasks();
+        async.elapse(const Duration(minutes: 30));
+        expect(m.isAsleep, isFalse);
+        expect(m.isConnected, isTrue);
+        // The idle minutes count from leaving the app.
+        host.background = true;
+        m.handleAppBackground();
         async.elapse(const Duration(minutes: 14));
         expect(m.isAsleep, isFalse);
         async.elapse(const Duration(minutes: 1, seconds: 15));
@@ -894,6 +902,123 @@ void main() {
         final pings = mac.pings;
         async.elapse(const Duration(minutes: 5));
         expect(mac.pings, pings);
+        host.background = false;
+        m.handleAppResume();
+        async.flushMicrotasks();
+        expect(m.isAsleep, isFalse);
+        expect(m.isConnected, isTrue);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    group('a stream rides the link (5.3 C2)', () {
+      const copy = SongCopy(
+        fileId: 1,
+        songId: 1,
+        device: 'mac-1',
+        deviceName: 'Test Mac',
+        path: '/m/a.flac',
+        location: 'Music',
+        locationKind: 'folder',
+        sha: 'abc',
+      );
+      late Duration wait;
+      setUp(() => wait = CompanionSyncManager.streamLinkWait);
+      tearDown(() => CompanionSyncManager.streamLinkWait = wait);
+
+      test('the cable pulled mid-song: the next part comes over Wi-Fi', () {
+        fakeAsync((async) {
+          pair();
+          mac
+            ..uid = 'mac-1'
+            ..also.add(('127.0.0.1', 41234));
+          final cable = ValueNotifier<int?>(41234);
+          final m = make(async, cable: cable)..start();
+          async.flushMicrotasks();
+          expect(m.client!.host, '127.0.0.1');
+          final dev = m.streamDevices().single;
+          expect(dev.connected, isTrue);
+          dev.fetch(copy, 0, 10);
+          async.flushMicrotasks();
+          // The cable stops carrying anything; the stream's next part
+          // fails on it.
+          mac.also.clear();
+          Object? failed;
+          dev.fetch(copy, 10, 10).catchError((Object e) {
+            failed = e;
+            return (bytes: Uint8List(0), total: 0);
+          });
+          async.flushMicrotasks();
+          expect(failed, isA<SocketException>());
+          // Its retry asks the computer at once and waits for the link,
+          // which comes back over Wi-Fi.
+          ({Uint8List bytes, int total})? got;
+          dev.fetch(copy, 10, 10).then((v) => got = v);
+          async.elapse(const Duration(seconds: 10));
+          expect(got?.total, 1000);
+          expect(m.client!.host, mac.host);
+          expect(mac.ranges, ['127.0.0.1:0', '${mac.host}:10']);
+          m.stop();
+          async.flushTimers();
+        });
+      });
+
+      test('no link back in time: the device is given up', () {
+        fakeAsync((async) {
+          CompanionSyncManager.streamLinkWait = const Duration(seconds: 5);
+          pair();
+          mac.uid = 'mac-1';
+          final m = make(async)..start();
+          async.flushMicrotasks();
+          final dev = m.streamDevices().single;
+          mac.up = false;
+          Object? failed;
+          dev.fetch(copy, 0, 10).catchError((Object e) {
+            failed = e;
+            return (bytes: Uint8List(0), total: 0);
+          });
+          async.flushMicrotasks();
+          expect(failed, isA<SocketException>());
+          dev.fetch(copy, 0, 10).catchError((Object e) {
+            failed = e;
+            return (bytes: Uint8List(0), total: 0);
+          });
+          async.elapse(const Duration(seconds: 6));
+          expect(failed, isA<StreamNotNow>());
+          m.stop();
+          async.flushTimers();
+        });
+      });
+    });
+
+    test('a song that waits for the link wakes a paused one (5.3 C3)', () {
+      fakeAsync((async) {
+        pair();
+        final m = make(async)..start();
+        async.flushMicrotasks();
+        host.background = true;
+        m.handleAppBackground();
+        async.elapse(const Duration(minutes: 16));
+        expect(m.isAsleep, isTrue);
+        bool? up;
+        m.whenConnected(const Duration(seconds: 8)).then((v) => up = v);
+        async.elapse(const Duration(seconds: 1));
+        expect(up, isTrue);
+        expect(m.isAsleep, isFalse);
+        expect(m.isConnected, isTrue);
+        // Paused again, and the computer off: given up after its wait,
+        // and the background stops looking again.
+        async.elapse(const Duration(minutes: 16));
+        expect(m.isAsleep, isTrue);
+        mac.up = false;
+        m.whenConnected(const Duration(seconds: 3)).then((v) => up = v);
+        async.elapse(const Duration(seconds: 4));
+        expect(up, isFalse);
+        final pings = mac.pings;
+        async.elapse(const Duration(minutes: 2));
+        expect(mac.pings, pings);
+        m.stop();
         async.flushTimers();
       });
     });
@@ -1257,14 +1382,28 @@ void main() {
       });
     });
 
-    test('ask first: the dialog, once per set of transfers', () {
+    /// The Sync screen's Download on a costly path: the dialog.
+    List<Map<String, Object?>> offer(FakeAsync async, CompanionSyncManager m) {
+      late List<Map<String, Object?>> ts;
+      m.checkPendingTransfers().then((v) => ts = v);
+      async.flushMicrotasks();
+      m.promptTransfers(ts);
+      return ts;
+    }
+
+    test('a costly path: they wait, and Download offers them in the dialog '
+        '(5.3 C4, C5)', () {
       fakeAsync((async) {
         pair();
-        host.prefs[askBeforeDownloadPref] = true;
         mac.pending = [_t('a', dsp: true), _t('b', q: 'aac_320k')];
-        final m = make(async)..start();
+        final m = make(async)
+          ..debugLinkCost = const LinkCost(relayed: true, metered: false);
+        m.start();
         async.flushMicrotasks();
         expect(host.q!.items, isEmpty);
+        expect(host.transferPrompts, isEmpty);
+        expect(m.heldForHome, 2);
+        offer(async, m);
         final p = host.transferPrompts.single;
         expect(p.macName, 'Test Mac');
         expect(p.summary, '2 tracks · AAC 320, AAC VBR · features for 1');
@@ -1272,12 +1411,10 @@ void main() {
         host.dismissTransferPrompt(p); // "Later"
         async.elapse(const Duration(seconds: 15));
         expect(host.transferPrompts, hasLength(1)); // not asked again
-        mac.pending.add(_t('c'));
-        async.elapse(const Duration(seconds: 15));
-        expect(host.transferPrompts, hasLength(2));
+        offer(async, m);
         host.transferPrompts.last.download();
-        expect(host.q!.items.map((i) => i['id']), ['a', 'b', 'c']);
-        expect(host.snacks.last, 'Queued 3 tracks in Download Dock');
+        expect(host.q!.items.map((i) => i['id']), ['a', 'b']);
+        expect(host.snacks.last, 'Queued 2 tracks in Download Dock');
         m.stop();
         async.flushTimers();
       });
@@ -1286,10 +1423,12 @@ void main() {
     test('the link drops under the dialog: closed, offered again later', () {
       fakeAsync((async) {
         pair();
-        host.prefs[askBeforeDownloadPref] = true;
         mac.pending = [_t('a')];
-        final m = make(async)..start();
+        final m = make(async)
+          ..debugLinkCost = const LinkCost(relayed: false, metered: true);
+        m.start();
         async.flushMicrotasks();
+        offer(async, m);
         final p = host.transferPrompts.single;
         mac.up = false;
         async.elapse(const Duration(seconds: 30)); // two missed heartbeats
@@ -1299,10 +1438,12 @@ void main() {
         p.download();
         expect(host.q!.items, isEmpty);
         expect(host.snacks.last, startsWith('Lost the connection to Test Mac'));
+        // Back on a free path: they download on their own.
+        m.debugLinkCost = null;
         mac.up = true;
         async.elapse(const Duration(seconds: 4)); // the probe reconnects
         expect(m.isConnected, isTrue);
-        expect(host.transferPrompts, hasLength(2));
+        expect(host.q!.items.map((i) => i['id']), ['a']);
         m.stop();
         async.flushTimers();
       });
@@ -1313,11 +1454,13 @@ void main() {
       () {
         fakeAsync((async) {
           pair();
-          host.prefs[askBeforeDownloadPref] = true;
           mac.pending = [_t('a'), _t('b')];
-          final m = make(async)..start();
+          final m = make(async)
+            ..debugLinkCost = const LinkCost(relayed: true, metered: false);
+          m.start();
           async.flushMicrotasks();
           expect(m.pendingFromMac, 2);
+          offer(async, m);
           host.transferPrompts.single.download();
           expect(m.pendingFromMac, 0); // both downloading
           m.onTransferFinished('a', ok: false);
@@ -1338,7 +1481,7 @@ void main() {
       const relayed = LinkCost(relayed: true, metered: true);
       const home = LinkCost(relayed: false, metered: false);
 
-      test('ask (the default): offered with what they cost', () {
+      test('Download offers them with what they cost', () {
         fakeAsync((async) {
           pair();
           mac.pending = [_t('a'), _t('b')];
@@ -1346,9 +1489,10 @@ void main() {
           m.start();
           async.flushMicrotasks();
           expect(host.q!.items, isEmpty);
+          expect(host.transferPrompts, isEmpty);
+          offer(async, m);
           final p = host.transferPrompts.single;
           expect(p.cost, 'About 6.0 MB, through a relay, on mobile data.');
-          expect(p.heldForHome, isFalse);
           p.download();
           expect(host.q!.items, hasLength(2));
           m.stop();
@@ -1356,10 +1500,9 @@ void main() {
         });
       });
 
-      test('only at home: held, then fetched once home', () {
+      test('held, then fetched once home', () {
         fakeAsync((async) {
           pair();
-          host.prefs[HeavyAway.pref] = 'home';
           mac.pending = [_t('a'), _t('b')];
           final m = make(async)..debugLinkCost = relayed;
           m.start();
@@ -1371,20 +1514,6 @@ void main() {
           async.elapse(const Duration(seconds: 15));
           expect(host.q!.items.map((i) => i['id']), ['a', 'b']);
           expect(m.heldForHome, 0);
-          m.stop();
-          async.flushTimers();
-        });
-      });
-
-      test('always: downloaded as at home', () {
-        fakeAsync((async) {
-          pair();
-          host.prefs[HeavyAway.pref] = 'always';
-          mac.pending = [_t('a')];
-          final m = make(async)..debugLinkCost = relayed;
-          m.start();
-          async.flushMicrotasks();
-          expect(host.q!.items, hasLength(1));
           m.stop();
           async.flushTimers();
         });
@@ -1433,15 +1562,23 @@ void main() {
           final said = <String>[];
           bool? ok;
           // Wi-Fi only (the default) refuses on mobile data, and says how.
-          allowGreyStream(m, 'song-1', 'Isobel', say: said.add)
-              .then((v) => ok = v);
+          allowGreyStream(
+            m,
+            'song-1',
+            'Isobel',
+            say: said.add,
+          ).then((v) => ok = v);
           async.flushMicrotasks();
           expect(ok, isFalse);
           expect(said.single, contains('set Stream songs to Always'));
           // Always: it streams, with no second question.
           prefs[StreamMode.pref] = StreamMode.always.wire;
-          allowGreyStream(m, 'song-1', 'Isobel', say: said.add)
-              .then((v) => ok = v);
+          allowGreyStream(
+            m,
+            'song-1',
+            'Isobel',
+            say: said.add,
+          ).then((v) => ok = v);
           async.flushMicrotasks();
           expect(ok, isTrue);
           expect(asked, isEmpty);
@@ -1470,8 +1607,8 @@ void main() {
         });
       });
 
-      test('a job that started at home and came back on a costlier path '
-          'follows the setting (5.1)', () {
+      test('a job that started at home and came back on a costlier path: '
+          'yours asks, an automatic one waits (5.1, 5.3 C5)', () {
         fakeAsync((async) {
           pair();
           final m = make(async)..debugLinkCost = home;
@@ -1501,43 +1638,34 @@ void main() {
             startsWith('Carry on sending? | The link moved'),
           );
           answer = true;
-          check(download);
+          check(sending);
           expect(ok, isTrue);
+          expect(asked, hasLength(2));
+          // An automatic job waits for a free path, asking nothing.
+          check(download);
+          expect(ok, isFalse);
+          expect(asked, hasLength(2));
           // A job that started on that path already: nothing to ask.
           final already = m.pathGuard(automatic: true, what: 'x');
           check(already);
-          expect(asked, hasLength(2));
-          // Home only: an automatic job waits; always: it goes.
-          host.prefs[HeavyAway.pref] = 'home';
-          check(download);
-          expect(ok, isFalse);
-          host.prefs[HeavyAway.pref] = 'always';
-          check(download);
           expect(ok, isTrue);
           expect(asked, hasLength(2));
         });
       });
     });
 
-    test('in the background: one card, then the queue', () {
+    test('in the background: straight to the queue, no card (5.3 C4)', () {
       fakeAsync((async) {
         pair();
-        host.prefs[askBeforeDownloadPref] = true;
         final m = make(async)..start();
         async.flushMicrotasks();
         host.background = true;
         m.handleAppBackground();
         mac.pending = [_t('a'), _t('b')];
         async.elapse(const Duration(seconds: 15));
-        expect(bridge.calls.where((c) => c['alert'] == 'transfers').toList(), [
-          {
-            'alert': 'transfers',
-            'title': 'Test Mac has 2 tracks for you',
-            'navigate_to': 'sync:transfers',
-          },
-        ]);
+        expect(host.q!.items.map((i) => i['id']), ['a', 'b']);
         async.elapse(const Duration(seconds: 120));
-        expect(bridge.calls.where((c) => c['alert'] != null), hasLength(1));
+        expect(bridge.calls.where((c) => c['alert'] == 'transfers'), isEmpty);
         expect(host.transferPrompts, isEmpty);
         m.stop();
         async.flushTimers();

@@ -231,9 +231,9 @@ extension SyncPaths on CompanionSyncManager {
 
   /// For a heavy job starting now (5.1, from N2): after a drop, whether
   /// to carry on on the path the link came back on. A path no costlier
-  /// than the one the job started on goes on; a costlier one (a relay,
-  /// mobile data) follows *Heavy jobs away from home*: always goes, home
-  /// only holds an [automatic] job, ask says what it costs and asks.
+  /// than the one the job started on goes on; on a costlier one (a relay,
+  /// mobile data) an [automatic] job waits and one the user started says
+  /// what it costs and asks ([heavyVerdict]).
   Future<bool> Function() pathGuard({
     required bool automatic,
     required String what,
@@ -270,18 +270,29 @@ extension SyncPaths on CompanionSyncManager {
     // Sync turned off: nothing will bring the link back.
     if (!_enabled) return Future.value(false);
     _lookAfresh();
-    if (_attending && _enabled && !isAsleep) unawaited(probeOnce());
+    // Someone waiting looks for the link even in the background (5.3 C3),
+    // and a link paused for idleness comes back for them.
+    _waiting++;
+    if (isAsleep) {
+      unawaited(start());
+    } else {
+      unawaited(probeOnce());
+    }
     final done = Completer<bool>();
     late final void Function() listen;
-    final timer = Timer(max, () {
-      removeListener(listen);
-      if (!done.isCompleted) done.complete(false);
-    });
-    listen = () {
-      if (!isConnected && _enabled) return;
+    late final Timer timer;
+    void finish(bool up) {
+      if (done.isCompleted) return;
       timer.cancel();
       removeListener(listen);
-      if (!done.isCompleted) done.complete(isConnected);
+      _waiting--;
+      done.complete(up);
+    }
+
+    timer = Timer(max, () => finish(false));
+    listen = () {
+      if (!isConnected && _enabled) return;
+      finish(isConnected);
     };
     addListener(listen);
     return done.future;
@@ -325,7 +336,6 @@ extension SyncWake on CompanionSyncManager {
       ProgressNotifier.cancelJob(j.job);
     }
     _sleep(why: 'user');
-    _userDisconnected = true;
     _syncLive(why: 'user-disconnect');
   }
 

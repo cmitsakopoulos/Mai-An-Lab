@@ -53,11 +53,7 @@ import 'player/punch.dart';
 import 'player/playback_backend.dart' show Processing;
 import 'stream/song_audio_source.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show
-        FormatProfile,
-        StreamWatch,
-        effectiveDownloadFormat,
-        StreamCache;
+    show FormatProfile, StreamWatch, effectiveDownloadFormat, StreamCache;
 import 'library/grey_actions.dart' show allowGreyStream, playCopy, songOfRow;
 import 'player/lyrics_source.dart';
 import 'stream/streamer.dart';
@@ -561,7 +557,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   );
   householdLogins.onReseal = friends.reseal;
   friends.begin();
-  // Heavy jobs away from home (A5): what a transfer costs, and asking.
+  // What a transfer costs away from home (A5, 5.3 C5).
   if (Platform.isAndroid || Platform.isIOS) {
     const ch = MethodChannel('mai_an/app');
     sync.meteredProbe = () async =>
@@ -808,7 +804,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   );
   streamer
     ..watch = streamWatch
-    ..route = (() => sync.routeWords);
+    ..route = (() => sync.routeWords)
+    ..waitLink = sync.whenConnected
+    ..onLinkWait = _snackAs('Sync');
   // Keep on this phone from the cache (5.0 D2.8).
   streamer
     ..receiveDir = downloadHost.downloadDir

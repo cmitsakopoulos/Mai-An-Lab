@@ -37,6 +37,7 @@ import 'package:mai_an_lab/sync/keep_here.dart';
 import 'package:mai_an_lab/sync/offload_library.dart';
 import 'package:mai_an_lab/sync/send.dart';
 import 'package:mai_an_lab/sync/state_bundles.dart';
+import 'package:mai_an_lab/sync/link_cost.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
@@ -272,7 +273,8 @@ void main() {
   ) async {
     make(tester, enabled: true);
     pair();
-    host.prefs.set(askBeforeDownloadPref, true).ignore();
+    // A costly path (5.3 C5): the tracks wait, and Download asks.
+    m.debugLinkCost = const LinkCost(relayed: true, metered: false);
     mac.pending = [_t('1', dsp: true), _t('2', dsp: true)];
     await pumpHub(tester);
     await connect(tester);
@@ -283,12 +285,18 @@ void main() {
     );
     expect(find.text('Test Connection'), findsOneWidget);
     expect(find.text('Unpair device'), findsNothing);
+    expect(queue.items, isEmpty);
     expect(
-      find.text('2 tracks ready to download from the computer.'),
+      find.text(
+        '2 tracks waiting for a free connection: home, the cable, or a '
+        'direct path on Wi-Fi.',
+      ),
       findsOneWidget,
     );
 
-    // Ask first: the transfer dialog, once for this set.
+    // Download on a costly path: the transfer dialog, with what it moves.
+    await tester.tap(find.text('Download (2) from the computer'));
+    await tester.pumpAndSettle();
     expect(find.text('Transfers from Test Mac'), findsOneWidget);
     expect(
       find.text('2 tracks · AAC VBR · acoustic features included'),
@@ -308,6 +316,8 @@ void main() {
     await tester.tapAt(const Offset(4, 4));
     await tester.pumpAndSettle();
 
+    // Home again: Download fetches them at once.
+    m.debugLinkCost = null;
     await tester.tap(find.text('Download (2) from the computer'));
     await tester.pumpAndSettle();
     expect([for (final i in queue.items) i['id']], ['1', '2']);
@@ -420,10 +430,12 @@ void main() {
   ) async {
     make(tester, enabled: true);
     pair();
-    host.prefs.set(askBeforeDownloadPref, true).ignore();
+    m.debugLinkCost = const LinkCost(relayed: false, metered: true);
     mac.pending = [_t('7')];
     await pumpHub(tester);
     await connect(tester);
+    await tester.tap(find.text('Download (1) from the computer'));
+    await tester.pumpAndSettle();
     expect(find.text('1 track · AAC VBR'), findsOneWidget);
     await tester.tap(find.text('Download (1)'));
     await tester.pumpAndSettle();
@@ -432,7 +444,9 @@ void main() {
     expect(snacks.last, 'Queued 1 track in Download Dock');
   });
 
-  testWidgets('auto-accept (the default) skips the dialog', (tester) async {
+  testWidgets('tracks the computer sends download on their own (5.3 C4)', (
+    tester,
+  ) async {
     make(tester, enabled: true);
     pair();
     mac.pending = [_t('1')];
@@ -446,9 +460,9 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.tap(find.byKey(const ValueKey('ask-switch')));
-    await tester.pumpAndSettle();
-    expect(host.prefs[askBeforeDownloadPref], isTrue);
+    // The setting that asked first is gone, on the phone and the Mac.
+    expect(find.byKey(const ValueKey('ask-switch')), findsNothing);
+    expect(find.text('Heavy jobs away from home'), findsNothing);
   });
 
   testWidgets('Sync this phone: Mirror, lower res, Independent (5.3 H2)', (
@@ -756,7 +770,6 @@ void main() {
     addTearDown(tester.view.reset);
     make(tester, enabled: true);
     pair();
-    host.savePref(askBeforeDownloadPref, true);
     final dbPath = '${dir.path}/library.db';
     late ConfigController config;
     late LibraryController lib;
@@ -826,14 +839,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(mac.pushed, ['/music/a.flac|0|null']);
 
-    // The background card's tap: Companion & Sync, then the dialog.
+    // The background card's tap: Companion & Sync, and the tracks come
+    // (5.3 C4: no dialog on a free path).
     mac.pending = [_t('9')];
     router.route('sync:transfers');
     await tester.pumpAndSettle();
     expect(find.byType(SyncHubGroup), findsOneWidget);
-    expect(find.text('Transfers from Test Mac'), findsOneWidget);
-    await tester.tap(find.text('Later'));
-    await tester.pumpAndSettle();
+    expect(find.text('Transfers from Test Mac'), findsNothing);
+    expect([for (final i in queue.items) i['id']], contains('9'));
     expect(find.text('Devices & Sync'), findsOneWidget);
     lib.dispose();
     await tester.runAsync(

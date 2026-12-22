@@ -64,6 +64,10 @@ class FakeMac {
   /// What phones sent to `POST /api/v1/household-key`, and its answer.
   final householdKeys = <String?>[];
   String? householdKey;
+
+  /// The stream parts it sent, as "host:start" (5.3 C2).
+  final ranges = <String>[];
+
   bool reachable(String h, int p) =>
       up && ((h == host && p == port) || also.contains((h, p)));
 }
@@ -83,6 +87,22 @@ class FakeCompanionClient extends CompanionClient {
         osError: OSError('Connection refused', 61),
       );
     }
+  }
+
+  @override
+  Future<({Uint8List bytes, int total})> fileRange({
+    String? sha,
+    String? loc,
+    String? path,
+    required int start,
+    required int length,
+    String? as,
+    String? holder,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    _reach();
+    mac.ranges.add('$host:$start');
+    return (bytes: Uint8List(length), total: 1000);
   }
 
   @override

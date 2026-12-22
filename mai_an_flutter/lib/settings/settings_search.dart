@@ -528,18 +528,6 @@ const kSettingRows = [
     'Manual IP connection',
     ['ip', 'manual', 'connect', 'address'],
   ),
-  SettingRow(
-    SettingsPage.companion,
-    'companion.ask',
-    'Ask before receiving from the computer',
-    ['transfers', 'ask', 'download', 'mac', 'receive'],
-  ),
-  SettingRow(
-    SettingsPage.companion,
-    'companion.heavy',
-    'Heavy jobs away from home',
-    ['mobile data', 'relay', 'metered', 'remote', 'away', 'cellular'],
-  ),
   SettingRow(SettingsPage.companion, 'companion.reachable', 'Stay reachable', [
     'remote',
     'reachable',

@@ -6,8 +6,8 @@ import 'app_update.dart' show formatBytes;
 /// Over USB or the home network nothing: no notice. Over the remote link
 /// it can cost two things: a **relay** (slower, and the relay carries every
 /// byte) and **mobile data**. A direct remote path on Wi-Fi costs neither.
-/// Nothing is forbidden; heavy jobs on a costly path say what they'll move
-/// and follow the "Heavy jobs away from home" setting ([HeavyAway]).
+/// Nothing is forbidden: jobs that run by themselves wait for a free path,
+/// and jobs you start on a costly one say what they'll move ([heavyVerdict]).
 class LinkCost {
   const LinkCost({required this.relayed, required this.metered});
   final bool relayed;
@@ -39,54 +39,28 @@ class LinkCost {
   int get hashCode => Object.hash(relayed, metered);
 }
 
-/// The "Heavy jobs away from home" setting.
-enum HeavyAway {
-  /// Say what it costs and ask (the default). Automatic jobs wait for a
-  /// yes: tracks the Mac sent are offered, not downloaded.
-  ask('ask', 'Ask each time'),
-
-  /// Go ahead, always.
-  always('always', 'Always'),
-
-  /// Automatic jobs wait until the phone is home (USB, home network). Jobs
-  /// you start yourself still say what they cost and ask.
-  homeOnly('home', 'Only on home network or USB');
-
-  const HeavyAway(this.wire, this.label);
-  final String wire;
-  final String label;
-
-  static const pref = 'companion_heavy_away';
-
-  static HeavyAway parse(Object? v) =>
-      values.firstWhere((h) => h.wire == v, orElse: () => ask);
-}
-
 /// What a heavy job should do now.
 enum HeavyVerdict {
-  /// Free path, or the setting says always.
+  /// A free path: USB, the home network, or a direct path that isn't on
+  /// mobile data.
   go,
 
-  /// Say what it costs and wait for a yes.
+  /// A job the user started, on a costly path: say what it moves and wait
+  /// for a yes.
   ask,
 
-  /// An automatic job: wait for home. (One the user starts asks.)
+  /// An automatic job on a costly path: wait for a free one.
   wait,
 }
 
-/// The verdict for a job on [cost] (null: USB or home network) under
-/// [policy]. [automatic]: nobody asked for it just now.
-HeavyVerdict heavyVerdict(
-  LinkCost? cost,
-  HeavyAway policy, {
-  required bool automatic,
-}) {
-  if (cost == null || !cost.costly || policy == HeavyAway.always) {
-    return HeavyVerdict.go;
-  }
-  return automatic && policy == HeavyAway.homeOnly
-      ? HeavyVerdict.wait
-      : HeavyVerdict.ask;
+/// The verdict for a job on [cost] (null: USB or home network).
+/// [automatic]: nobody asked for it just now. One rule, no setting (5.3
+/// C5, which replaced "Heavy jobs away from home"): what runs by itself
+/// waits for a free path; what you start yourself says what it moves and
+/// asks. Playing is Stream songs alone.
+HeavyVerdict heavyVerdict(LinkCost? cost, {required bool automatic}) {
+  if (cost == null || !cost.costly) return HeavyVerdict.go;
+  return automatic ? HeavyVerdict.wait : HeavyVerdict.ask;
 }
 
 /// The sum of the transfers' `size` (the Mac sends it from 3.1), or null

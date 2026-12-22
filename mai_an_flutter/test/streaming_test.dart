@@ -435,6 +435,52 @@ void main() {
     });
   });
 
+  test('a song tapped while the link comes back waits for it; one that '
+      'can\'t come back, or may not stream, says why (5.3 C3)', () async {
+    final prefs = <String, Object?>{'stream_mode': 'always'};
+    final mac = StreamDevice(
+      uid: 'mac',
+      name: 'Studio Mac',
+      connected: true,
+      fetch: (c, s, n) async => (bytes: Uint8List(0), total: 0),
+    );
+    var devices = <StreamDevice>[];
+    final waits = <Duration>[];
+    final said = <String>[];
+    var comesBack = true;
+    final st =
+        SongStreamer(
+            cache: cache,
+            copies: (uid) async => [
+              copy(file: 1, device: 'mac', size: 2000, sha: 'aa'),
+            ],
+            devices: () => devices,
+            metered: () async => false,
+            pref: (k) => prefs[k],
+            savePref: (k, v) async => prefs[k] = v,
+          )
+          ..onLinkWait = said.add
+          ..waitLink = (max) async {
+            waits.add(max);
+            if (comesBack) devices = [mac];
+            return comesBack;
+          };
+    expect(st.mode, StreamMode.always);
+    final (:plan, cached: _) = await st.prepare('song-1');
+    expect(plan.sources.single.device, 'mac');
+    expect(waits, [SongStreamer.linkWait]);
+    expect(said, ['Waiting for the computer…']);
+    // It doesn't come back in time: the reason, after one wait.
+    devices = [];
+    comesBack = false;
+    await expectLater(st.prepare('song-1'), throwsA(isA<StreamFailed>()));
+    expect(waits, hasLength(2));
+    // Streaming off: nothing to wait for.
+    await st.setMode(StreamMode.off);
+    await expectLater(st.prepare('song-1'), throwsA(isA<StreamFailed>()));
+    expect(waits, hasLength(2));
+  });
+
   test('the quality menu: copies here and elsewhere, the one playing '
       'ticked; a copy chosen plays for that song only (5.0 D2.7)', () async {
     final own = File('${dir.path}/own.mp3')..writeAsBytesSync(bytesOf(10));
@@ -497,7 +543,7 @@ void main() {
     expect((await st.plan('u1')).localPath, own.path);
   });
 
-  test('Stream from first and On slow connections (5.3 R10)', () async {
+  test('the server first, and On slow connections (5.3 R10, C6)', () async {
     final cache = StreamCache(await Directory.systemTemp.createTemp('r10'));
     final mac = copy(
       file: 1,
@@ -529,17 +575,12 @@ void main() {
       pref: (k) => prefs[k],
       savePref: (k, v) async => prefs[k] = v,
     );
-    // The server first by default; Best copy; a named device.
-    expect((st.first, st.preferred), ('server', 'srv'));
+    // The server first, with no setting (5.3 C6); no server: the best
+    // copy.
+    expect(st.preferred, 'srv');
     expect((await st.plan('u1')).copy, srv);
-    await st.setFirst('best');
-    expect(st.preferred, isNull);
-    expect((await st.plan('u1')).copy, mac);
-    await st.setFirst('srv');
-    expect((await st.plan('u1')).copy, srv);
-    // No server: the best copy.
-    await st.setFirst('server');
     server = null;
+    expect(st.preferred, isNull);
     expect((await st.plan('u1')).copy, mac);
 
     // On slow connections: converted by default, as is when asked.

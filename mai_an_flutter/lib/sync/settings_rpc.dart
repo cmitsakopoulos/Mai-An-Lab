@@ -11,7 +11,6 @@ import 'package:mai_an_core/catalogue.dart' show FormatProfile;
 
 import '../stream/streamer.dart' show StreamMode;
 import 'keep_here.dart' show SyncChoice;
-import 'link_cost.dart';
 import 'reachability.dart';
 import 'rpc.dart';
 import 'settings_meta.dart';
@@ -233,7 +232,7 @@ class RemoteSettingsService {
         {
           'id': 'companion',
           'title': 'Devices & Sync',
-          'subtitle': 'Transfers, mobile data rules and remote reachability',
+          'subtitle': 'What this phone keeps, streaming and staying reachable',
           'fields': [
             // Sync this phone (5.3 H2): the Mac may set it too, as on the
             // phone, which asks nothing either.
@@ -275,26 +274,6 @@ class RemoteSettingsService {
                     {'value': m.wire, 'label': m.label},
                 ],
               },
-            {
-              'key': 'companion.ask_before_download',
-              'type': 'bool',
-              'label': 'Ask before receiving from the computer',
-              'help':
-                  'When off, tracks sent from this computer start downloading right away.',
-              'value': s.askBeforeDownload,
-            },
-            {
-              'key': 'companion.heavy_away',
-              'type': 'enum',
-              'label': 'Heavy jobs away from home',
-              'help':
-                  'Applies when moving large transfers or jobs over a metered or relayed connection.',
-              'value': s.heavyAway.wire,
-              'options': [
-                for (final h in HeavyAway.values)
-                  {'value': h.wire, 'label': h.label},
-              ],
-            },
             if (!isIPhone && reach != null)
               {
                 'key': 'companion.reachable_timer',
@@ -1029,14 +1008,6 @@ class RemoteSettingsService {
     }
     if (key == 'companion.stream_songs') {
       await sync!.streamer!.setMode(StreamMode.parse(value));
-      return;
-    }
-    if (key == 'companion.ask_before_download') {
-      await sync!.setAskBeforeDownload(value! as bool);
-      return;
-    }
-    if (key == 'companion.heavy_away') {
-      await sync!.setHeavyAway(HeavyAway.parse(value));
       return;
     }
     if (key == 'companion.reachable_timer') {
