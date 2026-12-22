@@ -32,6 +32,28 @@ import '../ui/tokens.dart';
 import 'settings_kit.dart';
 import 'settings_page.dart';
 
+/// The Connection ⓘ on iPhone (5.3): how the link finds the Mac there,
+/// naming the controls as they are now (More › Manual IP connection).
+/// Android keeps its own text.
+const iosConnectionInfo =
+    'Finds your computer by itself on the same Wi-Fi, and from anywhere '
+    'once paired by QR code: directly when the two networks allow it, else '
+    'through the relay. Over the cable, turn on Personal Hotspot and enter '
+    'the Mac’s iPhone USB address under More › Manual IP connection. In the '
+    'background the link stays while music plays; opening Mai An brings it '
+    'back.';
+
+/// What "metered" covers on iPhone (5.3 stream quality), in the words of
+/// iOS's own settings: what `NWPath` reports as expensive or constrained.
+const iosMeteredWords =
+    'A metered network is mobile data, a Personal Hotspot, or a Wi-Fi in '
+    'Low Data Mode.';
+
+/// The same on Android, as it was.
+const _meteredWords =
+    'A metered network is mobile data, or a Wi-Fi the phone marks '
+    'as metered (a hotspot, a capped plan).';
+
 /// ui/views/sync_hub.py, the Android view: Settings → Companion & Sync.
 /// The connection card (the switch, its status, Find Mac / Test
 /// Connection, Unpair, Manual IP and the last diagnosis), Transfers from
@@ -487,7 +509,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     final connection = SettingsSection(
       header: 'Connection',
       info: Platform.isIOS
-          ? 'Connect over Wi-Fi, or enable Personal Hotspot over USB and enter the Mac’s iPhone USB address under Manual IP Connection.'
+          ? iosConnectionInfo
           : 'Finds your computer by itself: over USB, Wi-Fi or a hotspot at '
                 'home, and from anywhere when you are away. While Mai '
                 'An is open the link stays. In the background it stays while '
@@ -851,8 +873,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         'household\'s server is asked first when it has the song, else '
         'the device with the best copy; pin a computer under Computers '
         'to prefer it.\n\n'
-        'A metered network is mobile data, or a Wi-Fi the phone marks '
-        'as metered (a hotspot, a capped plan). On other networks songs '
+        '${Platform.isIOS ? iosMeteredWords : _meteredWords} On other networks songs '
         'stream as the original. On a metered one they stream at the '
         'quality chosen here, made smaller by the computer when the file '
         'is above it; a file already at or below it plays as it is. '

@@ -125,25 +125,90 @@ This section covers building the unsigned `.ipa`, publishing it to GitHub Releas
 
 ### Step 1: Build the unsigned `.ipa` and `.sha256`
 
-From the repository root, run:
+Build from a neutral location, not from your own checkout. A Release build
+records where it was built: the debug stabs in `Runner` and the plugin
+frameworks name the Flutter SDK, pub cache, Xcode DerivedData and checkout
+folders, and `App.framework` holds a `file://` URL of the checkout's plugin
+registrant. Run from a folder under your home, those paths carry your user
+name. The script checks for this before it writes anything (step 4f below)
+and stops if it finds a home path, so a normal run from a home checkout now
+fails on purpose. Stripping the binaries is not a fix: it leaves the
+`App.framework` URL.
+
+The neutral layout (the one the public build 47 came from, and the one the
+local 5.3 candidate `2c855020` was built and checked with) is a throwaway
+folder in `/private/tmp` that holds the source, the SDKs and every cache:
 
 ```sh
-./scripts/build_ios_unsigned_ipa.sh \
-  --build-number <BUILD> \
-  --output-dir /tmp/maian-ios-release
+S="$(mktemp -d /private/tmp/maian-ios-build.XXXXXX)"
+H="$S/home"
+mkdir -p "$H/.cargo/bin" "$H/.nuget" "$S"/{tmp,cp,src,rustup}
+# Source: exactly the commit being released, no local or untracked files.
+git -C <repo> archive <commit> | tar -x -C "$S/src"
+# Flutter SDK: an APFS clone (instant, no extra disk), so its paths are neutral.
+cp -c -R <flutter-sdk>/3.44.8 "$S/flutter"
+# Caches for --offline, also APFS clones: Dart packages, crates, NuGet packages.
+cp -c -R <pub-cache> "$S/pub"
+cp -c -R <cargo-home>/registry "$H/.cargo/registry"
+cp -c -R <nuget-packages> "$H/.nuget/packages"
+# Rust: rustup's proxies under the sandbox HOME (maian_p2p/build.sh looks in
+# $HOME/.cargo/bin), pointing at your rustup binary.
+for t in rustup cargo rustc; do ln -s <cargo-home>/bin/rustup "$H/.cargo/bin/$t"; done
+
+nb() {
+  env -i \
+    PATH="$S/flutter/bin:$H/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    HOME="$H" CFFIXED_USER_HOME="$H" TMPDIR="$S/tmp/" \
+    PUB_CACHE="$S/pub" CP_HOME_DIR="$S/cp" \
+    RUSTUP_HOME="$S/rustup" CARGO_HOME="$H/.cargo" RUSTUP_TOOLCHAIN=1.100.1 \
+    CARGO_NET_OFFLINE=true \
+    NUGET_PACKAGES="$H/.nuget/packages" DOTNET_CLI_HOME="$H" "$@"
+}
+# One-time download into the sandbox: the pinned toolchain and the iOS targets.
+# --no-self-update keeps rustup from replacing your own rustup binary.
+nb env -u RUSTUP_TOOLCHAIN rustup toolchain install 1.100.1 --profile minimal \
+  --no-self-update --target aarch64-apple-ios --target aarch64-apple-ios-sim \
+  --target x86_64-apple-ios
+nb cargo --version          # expect: cargo 1.100.1
+nb rustup target list --installed
+(cd "$S/src" && nb bash scripts/build_ios_unsigned_ipa.sh \
+  --offline --build-number <BUILD> --output-dir /tmp/maian-ios-release)
 ```
+
+- `CFFIXED_USER_HOME` matters: Xcode ignores `$HOME` when it picks the
+  DerivedData folder, so without it DerivedData stays under your real home.
+- `env -i` drops chruby/rbenv `GEM_*`/`RUBY_*` variables and anything else
+  from your shell; add back only what the build needs.
+- `git archive` does not include the built `MaianP2P.xcframework` and
+  `MaianDirect.xcframework`, so the script builds them inside `$S`, which
+  is why `cargo` (rustup's, not Homebrew's rust) must be on `PATH`. Without
+  it the P2P build stops with "cargo not found", and the script's own
+  Cargo ≥ 1.85 check is skipped. The fresh `RUSTUP_HOME` starts empty, so
+  the toolchain install above is needed once per sandbox (it needs the
+  network). `RUSTUP_TOOLCHAIN` pins the version the candidate was built
+  with. `CARGO_NET_OFFLINE` makes cargo use the cloned registry only; drop
+  it if crates are missing. A prebuilt framework
+  passed with `--p2p-xcframework`/`--direct-xcframework` is checked like
+  everything else, so one built in a home folder fails the check.
+- Run `shasum -a 256 -c <ipa>.sha256` in the output folder (see step 5),
+  then delete `$S`.
+
+If you know other text that identifies you (a user name that also appears
+outside `/Users/`, say), put it in `MAIAN_PRIVACY_TERMS`, one term per line,
+and the check looks for it too.
 
 What the script does automatically:
 1. Builds `MaianP2P.xcframework` (`MAIAN_IOS_P2P=1`) and `MaianDirect.xcframework` (`MAIAN_IOS_DIRECT=1`) if missing (pass `--rebuild-frameworks` to force a fresh rebuild).
 2. Runs `flutter pub get`, `pod install`, and `flutter build ios --release --no-codesign` for device `arm64`.
-3. Copies `Runner.app` into a clean temporary `Payload/Runner.app` and strips all `_CodeSignature` directories and `embedded.mobileprovision` files (top-level and inside nested frameworks/plugins) so SideStore, AltStore, and Sideloadly can re-sign cleanly without team conflicts.
+3. Checks, read-only and without following symlinks, that the built `Runner.app` holds no FIFO, socket or device file (copying one would block or fail) and can be fully traversed; otherwise it stops before copying anything. It then copies `Runner.app` into a clean temporary `Payload/Runner.app` and strips all `_CodeSignature` directories and `embedded.mobileprovision` files (top-level and inside nested frameworks/plugins) so SideStore, AltStore, and Sideloadly can re-sign cleanly without team conflicts.
 4. Verifies the staged bundle before zipping:
    - Zero `_CodeSignature` or `embedded.mobileprovision` remnants
    - Device `arm64` Mach-O architecture (rejecting simulator slices)
    - `Info.plist` `CFBundleShortVersionString`, `CFBundleVersion`, `CFBundleIdentifier`, and `maian` URL scheme
    - `MaianP2P.framework` (device `arm64` + all `maian_friends_*` C FFI exports)
    - `MaianDirect.framework` (device `arm64`, when `MAIAN_IOS_DIRECT=1`)
-5. Writes `Mai-An-<version>-<build>-ios-arm64-unsigned.ipa` and `Mai-An-<version>-<build>-ios-arm64-unsigned.ipa.sha256`, prints the exact byte size and SHA-256, and restores any temporarily stashed local `ios/Flutter/Signing.xcconfig` as well as tracked `Podfile.lock` / macOS Flutter xcconfig files so personal signing settings never leak and `git status` stays clean.
+   - No personal build paths (`scripts/ios_ipa_privacy_check.py`, read-only): every file, file name and symlink in the staged app, nested frameworks and `App.framework` included, is searched for `/Users/`, your account's home folder and any `MAIAN_PRIVACY_TERMS`, as plain text, as percent-encoded (`%2F`) or JSON-escaped (`\/`) paths such as `file://` URLs, as UTF-16, and inside compressed files such as `flutter_assets/NOTICES.Z`. A finding, or any file it cannot inspect, stops the build before the output folder is touched. It names only the file and the kind of match, never the text found. It looks only for these path forms; it does not decode other encodings or unpack archives inside the app, so building from the neutral layout above remains the main safeguard.
+5. Writes `Mai-An-<version>-<build>-ios-arm64-unsigned.ipa` and `Mai-An-<version>-<build>-ios-arm64-unsigned.ipa.sha256` (both are made in the temporary folder and copied into the output folder only when complete, so a run that fails before this step leaves an earlier `.ipa` and `.sha256` as they were). The two files are renamed into place one after the other, not as a pair: if the run is interrupted between the two renames, a new `.ipa` can sit next to the previous `.sha256`. Before distributing, check both together with `shasum -a 256 -c <ipa>.sha256` in the output folder, and rebuild if it does not say OK, prints the exact byte size and SHA-256, and restores any temporarily stashed local `ios/Flutter/Signing.xcconfig` as well as tracked `Podfile.lock` / macOS Flutter xcconfig files so personal signing settings never leak and `git status` stays clean.
 
 ### Step 2: Upload to GitHub Releases
 

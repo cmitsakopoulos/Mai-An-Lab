@@ -1136,6 +1136,51 @@ final class TranscodeBridgeTests: XCTestCase {
     assertNoStagedFiles()
   }
 
+  /// 5.3 Q2.7: file.range's StreamConverter asks for `<hash>-<kbps>.m4a.part`
+  /// beside the copies it keeps, then renames it to `.m4a` for the Mac's
+  /// player. Every source rate a phone library holds, every tier.
+  func testStreamConverterPartPathAcrossSourceRatesAndTiers() throws {
+    let conv = workDir.appendingPathComponent("stream_converted", isDirectory: true)
+    try FileManager.default.createDirectory(at: conv, withIntermediateDirectories: true)
+    let sources: [(rate: Int, bits: Int, expectRate: Int)] = [
+      (44_100, 16, 44_100), (48_000, 16, 48_000), (96_000, 24, 48_000),
+      (176_400, 24, 44_100), (192_000, 24, 48_000),
+    ]
+    for src in sources {
+      let flac = workDir.appendingPathComponent("stream_\(src.bits)_\(src.rate).flac")
+      let blocks = Int((Double(src.rate) * 2.0 / 4096.0).rounded(.up))
+      try writeSyntheticFlac(
+        to: flac, sampleRate: src.rate, channels: 2, bitsPerSample: src.bits, blocks: blocks)
+      let original = try Data(contentsOf: flac)
+      for kbps in [320, 256, 192] {
+        let final = conv.appendingPathComponent("0123456789abcdef0123-\(src.rate)-\(kbps).m4a")
+        let part = URL(fileURLWithPath: final.path + ".part")
+        let res = try invokeSync(
+          method: "toAac",
+          arguments: [
+            "jobId": "tc-\(src.rate)-\(kbps)",
+            "inputPath": flac.path,
+            "outputPath": part.path,
+            "kbps": kbps,
+            "pauseOnLowBattery": true,
+            "lowBatteryFloor": 15,
+            "durationToleranceMs": 500,
+          ]
+        )
+        XCTAssertEqual(res["ok"] as? Bool, true, "\(src.rate)/\(kbps): \(res)")
+        XCTAssertEqual(res["outputPath"] as? String, part.path)
+        let inMs = try XCTUnwrap((res["inputDurationMs"] as? NSNumber)?.int64Value)
+        try FileManager.default.moveItem(at: part, to: final)
+        let verified = try verifyPlayableAacM4a(
+          final, expectedDurationMs: inMs, expectedSampleRate: src.expectRate, expectedChannels: 2)
+        XCTAssertGreaterThan(verified.rms, 0.01)
+        let staged = (try? FileManager.default.contentsOfDirectory(atPath: conv.path)) ?? []
+        XCTAssertTrue(staged.allSatisfy { !$0.hasSuffix(".part.m4a") }, "staging left: \(staged)")
+      }
+      XCTAssertEqual(try Data(contentsOf: flac), original, "the original stays as it was")
+    }
+  }
+
   // MARK: - Helpers
 
   private func invokeSync(
@@ -1403,6 +1448,8 @@ final class TranscodeBridgeTests: XCTestCase {
     case 48_000: rateCode = 0xA
     case 88_200: rateCode = 0x1
     case 96_000: rateCode = 0xB
+    case 176_400: rateCode = 0x2
+    case 192_000: rateCode = 0x3
     default: rateCode = 0x9
     }
     let bpsCode: UInt8 = bitsPerSample == 24 ? 0x6 : 0x4

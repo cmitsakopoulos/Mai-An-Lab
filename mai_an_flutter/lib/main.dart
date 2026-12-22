@@ -30,7 +30,6 @@ import 'core/progress_notify.dart';
 import 'data/library_repository.dart';
 import 'data/play_ledger.dart';
 import 'downloads/app_download_host.dart';
-import 'downloads/catalogue_journal.dart';
 import 'downloads/completion_pipeline.dart';
 import 'downloads/download_history.dart';
 import 'downloads/download_queue.dart';
@@ -277,15 +276,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     completion: downloadCompletion,
     deviceFormat: currentDeviceFormat,
   );
-  final downloads = DownloadQueue(
-    downloadHost,
-    journal: Platform.isIOS
-        ? CatalogueJournal(
-            dataDir,
-            cacheDir: (await getApplicationCacheDirectory()).path,
-          )
-        : null,
-  )..restoreCatalogue();
+  // Retired catalogue jobs cannot be retried. Leave old receipts on disk
+  // and keep local download history in its separate store.
+  final downloads = DownloadQueue(downloadHost);
   if (Platform.isIOS && writable) {
     browse.playlistUndo = PlaylistUndo(syncPrefs, libraryReady: loaded)
       ..expire();
@@ -755,9 +748,10 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     onKeep: macCopy.served,
     // 5.3 stream quality: AAC for the computer's player on a metered or
     // relayed path, made here, kept for the parts that follow. Android
-    // only: iOS has no encoder bridge yet, so it offers file.range v1 and
-    // the computer asks for the file as it is.
-    convert: Platform.isAndroid
+    // (TranscodeBridge.kt) and iOS (TranscodeBridge.swift) have the
+    // encoder bridge, so both offer file.range v2; elsewhere v1, and the
+    // computer asks for the file as it is.
+    convert: Platform.isAndroid || Platform.isIOS
         ? StreamConverter(
             dir: Directory('${Directory.systemTemp.path}/stream_converted'),
             toAac: (src, dst, kbps) =>
@@ -1461,7 +1455,6 @@ class _MaiAnAppState extends State<MaiAnApp> with WidgetsBindingObserver {
         if (_iphone) didChangePlatformBrightness();
         if (Platform.isIOS) unawaited(AppNotifications.instance.check());
         ProgressNotifier.appInForeground = true;
-        widget.downloads?.restoreCatalogue();
         if (widget.syncHost case final h? when h.inBackground) {
           widget.player.value?.setForeground(true);
           h.inBackground = false;

@@ -8,6 +8,227 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## iPhone release builds: no personal build paths (IP1–IP4, 2026-12-22, local)
+
+iOS line (Raul), local commits on the candidate, not pushed. Release tooling
+only: `scripts/build_ios_unsigned_ipa.sh` exists only on the iOS line, and
+no app code, Android, Mac Companion, pubspec or dependency changes. The app
+version and every row below keep their status (**UNTESTED on devices**).
+Why: an independent staging check of candidate `28cebb8` found that a
+normal run from a home checkout puts the builder's home folder in the
+`.ipa` (debug stabs in `Runner` and `maian_native`, and the plugin
+registrant's `file://` URL in `App.framework`). Public build 47 was clean
+only because it was built from a neutral `/private/tmp` layout.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| IP1 (3cda2f2) | **The unsigned `.ipa` script fails closed on personal build paths.** New step 4f runs a read-only check on the staged `Payload/Runner.app`: `/Users/`, the account's real home and any `MAIAN_PRIVACY_TERMS`, as text, `%2F`/`\/` paths, UTF-16 and inside gzip/zlib files (`NOTICES.Z`), plus file names and symlink targets. Findings (exit 1) or anything it cannot inspect (exit 2) stop the run without printing the matching text. The `.ipa` and `.sha256` are made in the staging folder and only then copied next to the destination and renamed, so a run that fails before that step leaves an earlier pair as it was. The two renames happen one after the other, not as a pair: after an interruption, check both with `shasum -a 256 -c` before distributing. Nothing is stripped; flags unchanged. | `scripts/build_ios_unsigned_ipa.sh`, `scripts/ios_ipa_privacy_check.py`, `scripts/tests/` | iOS (release tooling) | this row is the iOS change |
+| IP2 (aed479d) | Docs: the neutral source, SDK and DerivedData layout (`git archive` into `/private/tmp`, APFS clone of the SDK, HOME, `CFFIXED_USER_HOME`, TMPDIR, `PUB_CACHE`, `CP_HOME_DIR` inside it) and the new check. | `docs/IOS_SIDELOADING.md`, `docs/RELEASING.md`, `CHANGELOG.md` | — | — |
+| IP3 (932f856, docs 2c85502) | **A FIFO in the built app no longer hangs the script.** `ditto` blocked on it while staging, before the check could run. A read-only `find` preflight (no symlink following, opens only folders) now stops the run if the built `Runner.app` holds a FIFO, socket or device, or cannot be fully traversed, before anything copies or reads it. Names and paths are not printed. Bundle symlinks are kept, and the staged scan (IP1) is unchanged. | `scripts/build_ios_unsigned_ipa.sh` (step 2b), `scripts/tests/test_ios_unsigned_ipa_privacy.py` | iOS (release tooling) | this row is the iOS change |
+| IP4 (docs only, after 2c85502) | Docs: the neutral recipe now sets up Rust as the verified build did (rustup proxies in the sandbox `HOME/.cargo/bin` on `PATH`, `RUSTUP_HOME`/`CARGO_HOME` in the sandbox, `RUSTUP_TOOLCHAIN=1.100.1`, a one-time `rustup toolchain install` with the three iOS targets and `--no-self-update`, cloned crate and NuGet caches, `CARGO_NET_OFFLINE`); the copied recipe had no `cargo` on `PATH`. Step 5 says the `.ipa` and `.sha256` are replaced one after the other. Evidence below separated by who checked it. No script or app change. | `docs/IOS_SIDELOADING.md`, `docs/LOG_5.3_FIXES.md`, `CHANGELOG.md` | — | — |
+
+Checked (2026-12-22, synthetic only): `scripts/tests/run_ios_unsigned_ipa_privacy_tests.sh`,
+27 tests pass in a throwaway sandbox (HOME, `CFFIXED_USER_HOME` and TMPDIR
+checked inside the test), with stub `flutter`/`pod` and small arm64 iOS
+Mach-O fixtures. A clean app packages, with `Runner` and `App.framework`
+byte-identical, their exports present and a bundle-relative symlink kept as
+a link. Contaminated apps all stop with
+earlier outputs unchanged and no planted text echoed: a home-SDK path in a
+nested framework's debug stabs, the `App.framework` `file://` URL, a
+`%2F` URL, UTF-16 and `NOTICES.Z`. So do inspection errors: an unreadable
+file or folder, a corrupt `.Z`, a FIFO, a missing or empty app, and a
+missing checker. For IP3, a FIFO and an unlistable folder planted in the
+built app the script stages, after a successful build: each run exits
+nonzero within the 60 s bound (in practice about a second), prints no
+planted name, leaves no staging folder or partial file, and the earlier
+`.ipa` and `.sha256` stay byte-identical. Seen by the author only,
+not independently re-run: the IP1 tests fail against the script before IP1
+(9 of 10 end to end), and the FIFO test hangs the script before IP3 until
+its 60 s bound kills it. **Scope:** the check looks only
+for the path forms listed in IP1 (home paths as text, `%2F`/`\/`, UTF-16,
+gzip/zlib, first gzip member only; `/Users/` is matched case-sensitively);
+it does not decode other encodings or unpack other compressed data or
+archives inside the app, so the neutral build layout stays the main
+safeguard.
+
+Independently verified (2026-12-22, a separate reviewer, candidate
+`2c85502`, which holds IP1–IP3; the IP4 commit after it changes docs
+only): the 27 focused tests pass from a `git archive` of that SHA. The
+unmodified script built a local unsigned arm64 `.ipa`, 5.3.0 (60), from
+the neutral layout, with the Rust setup IP4 documents. It built MaianP2P
+and MaianDirect fresh, and its privacy check said clean. The reviewer's own
+scans of the unzipped app found no personal paths, credentials or private
+settings, and all 30 required P2P/Direct exports. The only build paths left
+point at the deleted `/private/tmp` sandbox. No `_CodeSignature`,
+provisioning profile or entitlements, though Flutter's own `App`, `Flutter`,
+`objective_c` and `sqlite3` keep their embedded ad-hoc signatures
+(sideloaders re-sign). That `.ipa` is local evidence, not a release: it was
+not run, installed or signed anywhere, and a rebuild in another sandbox will
+not match its hash byte for byte. **Not done:** any device, simulator,
+signing or distribution; every app row keeps **UNTESTED on devices**.
+
+## iPhone converts for the Mac too (Q2.7 on iOS, 2026-12-22, local)
+
+**UNTESTED on devices.** Local commits on `ios/5.3` at `85956ba`, not pushed.
+Q2.7's iOS note said iOS had no `toAac` bridge. It has one:
+`TranscodeBridge.swift` (AudioToolbox, 5.2 `b0dd8c5`) is installed in
+`AppDelegate` and answers the same `mai_an/transcode` maps as
+`TranscodeBridge.kt`. Only the Dart gate kept the iPhone on `file.range`
+v1. Q2.7's row and status above are unchanged; read its iOS column with
+this section.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| cc38958 (from e67b533) | The iPhone builds the same `StreamConverter` as Android and offers `file.range` v2, so the Mac asks it for `aac_320k`/`aac_256k`/`aac_192k` on a metered or relayed path, as it asks a Pixel. Android's construction is unchanged; macOS and other targets stay on v1. No protocol change. | `lib/main.dart` (`convert:` seam), `test/stream_converter_ios_test.dart` | iOS | Mac plays an iPhone FLAC while the iPhone is on mobile data or relay-only: should come as AAC (the player names the tier). Low battery or Low Power Mode off the charger: the file as it is. |
+| 0e56ef0 (from 2d2cac8) | Tests for the Swift bridge on the converter's own path (`<hash>-<kbps>.m4a.part`, then renamed): RunnerTests `testStreamConverterPartPathAcrossSourceRatesAndTiers`, and a host harness that builds the shipping `TranscodeBridge.swift` for the Mac against small Flutter/UIKit stand-ins. | `ios/RunnerTests/RunnerTests.swift`, `packages/maian_native/ios/host_harness/` | iOS | none (tests) |
+
+**Evidence levels.** Each kind of check is listed separately; none counts
+as acceptance on a phone.
+- *Before integration, host* (`e67b533`/`2d2cac8` on the AAC branch,
+  logged in `b44855d`): the paragraph below. The host harness ran on the
+  Mac's own AudioToolbox, not on a simulator or a phone.
+- *Before integration, iOS Simulator* (`b44855d`, iPhone 17 simulator on
+  iOS 27.2, a task-owned device that was deleted afterwards; P2P and Direct
+  were off):
+  - The full Runner built. CocoaPods worked once the shell's chruby Ruby
+    variables were cleared for that process; nothing on the Mac changed.
+  - RunnerTests `TranscodeBridgeTests` ran. The first run, in a fresh
+    parallel clone under build load, passed 4: five older 5.2 bridge tests
+    timed out at their 30 s waits, while the new part-path test passed.
+    Three later runs passed 9/9, one of them on a freshly erased device.
+- *Integrated, host* (`cc38958`/`0e56ef0`, the same patches, in the local
+  candidate): the focused sandboxed Flutter tests in the reconciliation
+  note under the integration section below.
+- *Integrated, iOS Simulator* (candidate `7160c08d`, iPhone 17 simulator
+  on iOS 27.2, a task-owned device that was deleted afterwards; P2P and
+  Direct were off):
+  - The full Runner built. RunnerTests `TranscodeBridgeTests` passed 9/9,
+    including the converter's part path.
+  - An ephemeral integration test ran inside the app. It built
+    `StreamConverter` as `main.dart` does and exercised `file.range` v2
+    through the real channel and `TranscodeBridge.swift`. It passed 9/9
+    cases: each AAC tier, the output decoding, sequential and offset
+    ranges, concurrent asks deduplicated, refusals before conversion, a
+    real cancellation, and no original bytes on the conversion path.
+  - Not real in that test: the receiver was an in-process stand-in for
+    the Mac's upload over the link, the song lookup and the metered
+    refusal were stubs, and the handler was called directly.
+  - The host harness (298/298) passed again.
+- *Still pending:* a device build (the simulator builds had P2P off and
+  no signing; D1 needs a rebuilt `MaianP2P`), the live Mac and its
+  fallback, a real link or relay,
+  the production metered check, low battery or Low Power Mode on a phone,
+  background suspension, and every device check at the end of this
+  section. Q2.7's status above is unchanged.
+
+Checked before integration (2026-12-22, synthetic only, isolated HOME and TMPDIR):
+`stream_converter_ios_test` (4) with `file_range_test`, `streaming_test`,
+`settings_rpc_test`: 32 passed. `flutter analyze lib test`: the two known
+`onReorder` infos. Host harness (`run.sh`, macOS AudioToolbox, not a phone):
+298/298 checks. FLAC 16/44.1, 16/48, 24/88.2, 24/96, 24/176.4, 24/192 and
+mono; WAV 16/48; AIFF 24/44.1; ALAC; and AAC 320 down to 256/192, each at
+every tier. All decode as AAC-LC at 44.1 or 48 kHz with the input's
+duration (within 500 ms). Audio bitrate is within 75–110% of the tier,
+moov comes before mdat, and AVAudioPlayer opens the file. Three jobs at
+once finish in order. Cancelling mid-flight or before the start leaves no
+output and no staging file, and the original is unchanged. Missing
+input, the same path, 128 kbps, junk and Ogg each answer their code. A low
+battery hits the pause timeout; on the charger it converts. The main
+thread's longest gap was 14 ms. 60 s of 24/96 converted in about 1.7 s
+on the Mac.
+RunnerTests: the new test and the bridge tests typecheck against the iOS
+Simulator SDK with Flutter's `Flutter.xcframework` (a negative control
+fails as it should). They later ran on an iOS Simulator; see the evidence
+levels above. (An earlier note here said they couldn't run because
+CocoaPods was broken. That is superseded: clearing chruby's variables for
+the command was enough.)
+The full `flutter test` run had 25 failures, the same 25 with upstream
+`main.dart` (`companion_transport` 6, the live and interop suites, and the
+look goldens). `file_range_test` *keeps the newest few* is flaky: Dart
+reads mtimes to the second here, so its 20 ms gaps tie.
+
+Device checks (physical only, not done): conversion time for a long
+hi-res song on an iPhone, against the Mac's 120 s wait for the first part;
+conversion with the screen locked or the app in the background; Low Power
+Mode refusal; the Mac's player starting and seeking in the converted AAC;
+the metered/relay matrix in section 3 of the handoff with an iPhone.
+
+## iPhone: connection and streaming quality wording (IQ1–IQ3, 2026-12-22)
+
+iOS line (Raul), on top of `85956ba`. Wording only, behind the existing
+`Platform.isIOS` seam in `sync_hub.dart`: Android's and the Companion's
+texts and behaviour are unchanged. The rows above it (D1.1–D1.4,
+Q2.1–Q2.9) keep their status: **UNTESTED on devices**.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| IQ1 | **Connection ⓘ on iPhone says what is there.** It named a row that no longer exists ("Manual IP Connection"; since S5 it is More › Manual IP connection) and said nothing of the link away from home. Now: the computer is found on the same Wi-Fi, and from anywhere once paired by QR code, directly when the two networks allow it, else through the relay; over the cable, Personal Hotspot and More › Manual IP connection; in the background the link stays while music plays. | `mai_an_flutter/lib/settings/sync_hub.dart` (`iosConnectionInfo`) | iOS | this row is the iOS change |
+| IQ2 | **"Metered" in iOS's words.** The Streaming ⓘ on iPhone says a metered network is mobile data, a Personal Hotspot, or a Wi-Fi in Low Data Mode: what `NWPath` reports as expensive or constrained (`activeNetworkMetered` in `MaianPcmPlugin.swift`). Android keeps "a Wi-Fi the phone marks as metered (a hotspot, a capped plan)". | `sync_hub.dart` (`iosMeteredWords`, `_meteredWords`) | iOS | this row is the iOS change |
+| IQ3 | Test: `ios_sync_words_test` (the iPhone texts name the More › Manual IP connection row, which the menu still has; Android's Connection and Streaming ⓘ unchanged on a non-iOS host). | `mai_an_flutter/test/ios_sync_words_test.dart` | — | — |
+
+Checked (2026-12-22, synthetic only: temp prefs folders, a fake computer,
+no network, account or device): `flutter analyze` (the two known
+`onReorder` infos); `sync_hub_test`, `streaming_test`,
+`now_playing_controls_test`, `now_playing_layout_test`,
+`p2p_why_relayed_test`, `settings_test`, `ios_sync_words_test` pass (91);
+full `flutter test` result in the review report. Rendered the iPhone ⓘ
+sheets before/after, light and dark, 1× and 2× text (Roboto stands in for
+SF). **Not checked on an iPhone:** the sheets on a device, and whether iOS
+reports Personal Hotspot and Low Data Mode as metered on real networks.
+
+Found, not changed (shared with Android, for Chris to decide): see the
+review report on the `rdurandealba/ios53-quality-ux-review` branch
+(`docs/REVIEW_5.3_IOS_QUALITY_UX.md`).
+
+## iPhone on top of Direct first and stream quality (2026-12-22, local candidate)
+
+**Local only, not on devices.** Base: `ios/5.3` at `85956ba`. This compares
+the local iPhone build 56 (`104173f`, on `e401fc7`) with that base. Only
+changes that stay on iOS go in. Changes to shared Dart that Android or the
+Mac would run wait on a separate local branch,
+`rdurandealba/ios53-direct-integration-held`, for Chris to review. Rows
+above this section keep their IDs and statuses.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| X2, 2d5e549 | Stop offering retries for retired catalogue jobs at startup and resume. Old receipts and local download history stay on disk. Android has no catalogue journal, so its restore did nothing before and does nothing now. | `lib/main.dart` | iOS | In. Check an in-place upgrade on a phone. |
+| 51d212b, I-handoff | Paired queue handoff (`queue.take_over`, `queue.hand_over`), playback copies over the LAN, iOS audio activation, background-upload journal. The Send batching is dropped: H5.1 removed Send. Now playing keeps H1's *Playing on* line. | `lib/sync/queue_share.dart`, `lib/player/*`, `sync_manager.dart`, `file_range_rpc.dart`, `mac_copy_hold.dart`, `maian_native/ios` | shared, iOS | Held: Android gets new RPCs and player paths. |
+| 3a2e73f, I7, I12, I13, d319dda | Direct search, album recovery, iPhone sharing with consent, transport close reasons, Friends invites only, Updates page, wired LAN look. The build 54 version bump is left out. | core `lib/soulseek/*`, `lib/search/*`, `lib/soulseek/*`, `lib/settings/*`, `household_graph.dart`, `soulseek_ios` | shared, iOS | Held: shared core session and search change. It fixes the 6 known `companion_transport_test` failures. |
+| a2540a0, 0df60c2, fa9786d | Picker requests that went stale, guards against overlapping handoffs, undoing a load that failed, seeks before the queue loads. | `lib/player/computer_remote.dart`, `player_controller.dart`, `queue_share.dart` | shared | Held: shared player. |
+| 6bf62f3 | One Settings search anchor for both sharing layouts. | `lib/settings/auth_settings.dart` | shared | Held: needs 3a2e73f. |
+| L6, da786b3 | Send recovery with scoped retries. | `sync_manager.dart`, `background_uploads.dart`, `BackgroundUploads.swift` | shared, iOS | Dropped: H5.1 removed Send, and Keep replaces it. |
+| e1c79b6, 6c5408f | Build 55 and 56 version bumps. | `app_version.dart`, `pubspec.yaml` | all | Dropped: no version bumps. |
+
+Checked (2026-12-22, synthetic, separate HOME): `flutter analyze` (the two
+known `onReorder` infos). Full `flutter test`: base 1663 passed and 24
+failed. The candidate failed the same 24 tests. In one full run it also
+failed two flaky tests that pass when run alone. One of them, `file_range_test`
+*keeps the newest few*, also fails 3 times in 5 on the base by itself. The
+24 failures beyond the 6 known `companion_transport` ones come from the test
+setup. Golden tests are off by 0.01%. Tests that use the real Mac program
+fail on a `play_counts` migration and a keychain the separate HOME doesn't
+have. The held branch passed 1847 and failed 18: the base's failures without
+the 6 transport ones. Core: analysis clean, 614 passed (base and held). Mac:
+analysis clean. 416 passed and 6 failed, all on Keychain `-25307` from the
+separate HOME. The Mac code is the same as the base. Rust is unchanged; we
+didn't run `cargo` here. These checks used no simulator, iOS build, phone
+or Mac; the later simulator runs are in the Q2.7-on-iOS section above.
+
+**Reconciled (2026-12-22, later):** the candidate now holds X2, IQ1–IQ3
+(`c3bafb2`, `8188a6c`) and Q2.7 on iOS (`cc38958`, `0e56ef0`, `4e33735`), in
+that order, all behind the existing `Platform.isIOS` seams. Android's
+strings and its `StreamConverter` construction are unchanged, and nothing
+under `mai_an_mac` changed. Left out: the held shared commits, the
+review-only `9e1b724` and the shared trim draft `d7adb20`. No row ID or
+status above changed. Checked in a fail-closed sandbox, where an
+in-process probe confirmed HOME and TMPDIR were empty temp folders before
+any test ran. `flutter analyze` showed the two known infos. Focused tests
+(`ios_sync_words`, `stream_converter_ios`, `file_range`, `streaming`,
+`settings_rpc`, `sync_hub`, `p2p_why_relayed`, `app_version`,
+`download_queue`, `settings`, `now_playing_layout`) passed 138. The same
+shared files on `85956ba` passed 131 and failed 1: the flaky *keeps the
+newest few*. Device checks for X2, IQ and Q2.7 on iOS are still open.
+
 ## Direct first, and stream quality you choose (2026-12-22)
 
 **UNTESTED on devices.** Committed for review. Unit tests pass, but no row

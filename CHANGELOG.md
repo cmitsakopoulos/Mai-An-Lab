@@ -48,8 +48,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   follow; it lasts until you move between Wi-Fi and mobile data, and a
   notification says so. The Companion knows when its own network is
   metered (a Personal Hotspot or Low Data Mode) and when the phone's is.
-  Songs the Companion plays from the phone come converted by the phone on
-  metered or relayed paths (not on a low battery, then the file as it is),
+  Songs the Companion plays from the phone come converted by the phone
+  (Android or iPhone) on metered or relayed paths (not on a low battery,
+  then the file as it is),
   and the player names what plays (*AAC 256*, *· YOUR CHOICE*).
 - **Direct connections first, away from home.** *(Untested on devices.)* Devices tell each other
   their direct addresses inside the encrypted link and try them before the
@@ -358,6 +359,11 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **iPhone: the Connection and Streaming ⓘ say what is there.** The
+  Connection sheet points at More › Manual IP connection (it named a row
+  that had moved) and says the Mac is reached from anywhere once paired by
+  QR code; the Streaming sheet says what counts as metered on an iPhone:
+  mobile data, a Personal Hotspot, or a Wi-Fi in Low Data Mode.
 - **The link comes back when you open Mai An.** After it paused to save
   battery (15 minutes in the background with nothing playing), opening the
   app reconnects at once; it no longer pauses while the app is on screen,
@@ -459,11 +465,26 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   each device keeps songs through its own fill. The computer no longer
   asks before streaming a song from the phone, since the phone answers or
   says why not. A phone older than 5.3 can't ask the computer for songs.
+- **iPhone: no more Retry rows for retired catalogue downloads.** Downloads
+  from the removed Qobuz and Deezer sources that never finished no longer come
+  back at start or on return as *Unfinished* rows with *Retry*, since they
+  can't be retried. Their receipts and your local download history stay on
+  the phone.
 
 ### Security
 
 - The household tunnel now refuses keys on a deny list, even while pairing
   is open, so a friend's key can never get in.
+- **iPhone release builds stop on the builder's home folder.** The
+  unsigned `.ipa` script checks the staged app for personal build paths
+  (debug stabs, `App.framework`'s `file://` URL; also URL-encoded, UTF-16
+  or gzip/zlib-compressed) and stops before writing anything if it finds one or can't
+  inspect a file (a FIFO or other special file in the built app is refused
+  before staging, instead of hanging the copy); earlier outputs are left as
+  they were (the `.ipa` and `.sha256` are replaced one after the other, so
+  check the pair with `shasum -c` after an interrupted run). Build from the
+  neutral layout in docs/IOS_SIDELOADING.md, which includes the Rust
+  toolchain setup. iOS release tooling only.
 
 ## [5.2.2] - 2026-12-16
 
