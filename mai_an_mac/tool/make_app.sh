@@ -36,7 +36,7 @@ done
 # A release stays ad hoc: the certificate never leaves this Mac.
 SIGN=(--sign -)
 if ((!release)); then
-  if id=$(bash tool/sign_identity.sh 2>/dev/null); then
+  if id=$(bash "$(dirname "$0")/sign_identity.sh" 2>/dev/null); then
     SIGN=(--sign "$(sed -n 1p <<<"$id")" --keychain "$(sed -n 2p <<<"$id")")
   else
     echo "Note: no local signing identity (tool/sign_identity.sh): signing ad hoc, so macOS may ask again" >&2
