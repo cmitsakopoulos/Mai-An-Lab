@@ -8,6 +8,52 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## iPhone converts for the Mac too (Q2.7 on iOS, 2026-12-22, local)
+
+**UNTESTED on devices.** Local commits on `ios/5.3` at `85956ba`, not pushed.
+Q2.7's iOS note said iOS had no `toAac` bridge. It has one:
+`TranscodeBridge.swift` (AudioToolbox, 5.2 `b0dd8c5`) is installed in
+`AppDelegate` and answers the same `mai_an/transcode` maps as
+`TranscodeBridge.kt`. Only the Dart gate kept the iPhone on `file.range`
+v1. Q2.7's row and status above are unchanged; read its iOS column with
+this section.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| e67b533 | The iPhone builds the same `StreamConverter` as Android and offers `file.range` v2, so the Mac asks it for `aac_320k`/`aac_256k`/`aac_192k` on a metered or relayed path, as it asks a Pixel. Android's construction is unchanged; macOS and other targets stay on v1. No protocol change. | `lib/main.dart` (`convert:` seam), `test/stream_converter_ios_test.dart` | iOS | Mac plays an iPhone FLAC while the iPhone is on mobile data or relay-only: should come as AAC (the player names the tier). Low battery or Low Power Mode off the charger: the file as it is. |
+| 2d2cac8 | Tests for the Swift bridge on the converter's own path (`<hash>-<kbps>.m4a.part`, then renamed): RunnerTests `testStreamConverterPartPathAcrossSourceRatesAndTiers`, and a host harness that builds the shipping `TranscodeBridge.swift` for the Mac against small Flutter/UIKit stand-ins. | `ios/RunnerTests/RunnerTests.swift`, `packages/maian_native/ios/host_harness/` | iOS | none (tests) |
+
+Checked (2026-12-22, synthetic only, isolated HOME and TMPDIR):
+`stream_converter_ios_test` (4) with `file_range_test`, `streaming_test`,
+`settings_rpc_test`: 32 passed. `flutter analyze lib test`: the two known
+`onReorder` infos. Host harness (`run.sh`, macOS AudioToolbox, not a phone):
+298/298 checks. FLAC 16/44.1, 16/48, 24/88.2, 24/96, 24/176.4, 24/192 and
+mono; WAV 16/48; AIFF 24/44.1; ALAC; and AAC 320 down to 256/192, each at
+every tier. All decode as AAC-LC at 44.1 or 48 kHz with the input's
+duration (within 500 ms). Audio bitrate is within 75–110% of the tier,
+moov comes before mdat, and AVAudioPlayer opens the file. Three jobs at
+once finish in order. Cancelling mid-flight or before the start leaves no
+output and no staging file, and the original is unchanged. Missing
+input, the same path, 128 kbps, junk and Ogg each answer their code. A low
+battery hits the pause timeout; on the charger it converts. The main
+thread's longest gap was 14 ms. 60 s of 24/96 converted in about 1.7 s
+on the Mac.
+RunnerTests: the new test and the bridge tests typecheck against the iOS
+Simulator SDK with Flutter's `Flutter.xcframework` (a negative control
+fails as it should). They did **not run**: `pod install` is broken on the
+build Mac (Homebrew Ruby/gem mismatch), so no Runner build or simulator
+run. No simulator was created or used.
+The full `flutter test` run had 25 failures, the same 25 with upstream
+`main.dart` (`companion_transport` 6, the live and interop suites, and the
+look goldens). `file_range_test` *keeps the newest few* is flaky: Dart
+reads mtimes to the second here, so its 20 ms gaps tie.
+
+Device checks (physical only, not done): conversion time for a long
+hi-res song on an iPhone, against the Mac's 120 s wait for the first part;
+conversion with the screen locked or the app in the background; Low Power
+Mode refusal; the Mac's player starting and seeking in the converted AAC;
+the metered/relay matrix in section 3 of the handoff with an iPhone.
+
 ## iPhone: connection and streaming quality wording (IQ1–IQ2, 2026-12-22)
 
 iOS line (Raul), on top of `85956ba`. Wording only, behind the existing

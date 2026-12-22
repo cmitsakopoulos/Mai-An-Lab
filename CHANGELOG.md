@@ -48,8 +48,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   follow; it lasts until you move between Wi-Fi and mobile data, and a
   notification says so. The Companion knows when its own network is
   metered (a Personal Hotspot or Low Data Mode) and when the phone's is.
-  Songs the Companion plays from the phone come converted by the phone on
-  metered or relayed paths (not on a low battery, then the file as it is),
+  Songs the Companion plays from the phone come converted by the phone
+  (Android or iPhone) on metered or relayed paths (not on a low battery,
+  then the file as it is),
   and the player names what plays (*AAC 256*, *· YOUR CHOICE*).
 - **Direct connections first, away from home.** *(Untested on devices.)* Devices tell each other
   their direct addresses inside the encrypted link and try them before the
