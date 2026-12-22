@@ -88,11 +88,16 @@ class StreamConverter {
     return out.path;
   }
 
-  /// Keeps the newest [keep] copies.
+  /// Keeps the newest [keep] copies. The bridges stage each conversion
+  /// beside its output as a hidden `.<name>.<job>.part.m4a`: one may be in
+  /// flight now, so those are neither counted nor removed here.
   void _trim() {
     final all = [
       for (final e in dir.listSync())
-        if (e is File && e.path.endsWith('.m4a')) e,
+        if (e is File &&
+            e.path.endsWith('.m4a') &&
+            !e.uri.pathSegments.last.startsWith('.'))
+          e,
     ]..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
     for (final f in all.skip(keep)) {
       try {
