@@ -8,6 +8,39 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## iPhone on top of Direct first and stream quality (2026-12-22, local candidate)
+
+**Local only, not on devices.** Base: `ios/5.3` at `85956ba`. This compares
+the local iPhone build 56 (`104173f`, on `e401fc7`) with that base. Only
+changes that stay on iOS go in. Changes to shared Dart that Android or the
+Mac would run wait on a separate local branch,
+`rdurandealba/ios53-direct-integration-held`, for Chris to review. Rows
+above this section keep their IDs and statuses.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| X2, 2d5e549 | Stop offering retries for retired catalogue jobs at startup and resume. Old receipts and local download history stay on disk. Android has no catalogue journal, so its restore did nothing before and does nothing now. | `lib/main.dart` | iOS | In. Check an in-place upgrade on a phone. |
+| 51d212b, I-handoff | Paired queue handoff (`queue.take_over`, `queue.hand_over`), playback copies over the LAN, iOS audio activation, background-upload journal. The Send batching is dropped: H5.1 removed Send. Now playing keeps H1's *Playing on* line. | `lib/sync/queue_share.dart`, `lib/player/*`, `sync_manager.dart`, `file_range_rpc.dart`, `mac_copy_hold.dart`, `maian_native/ios` | shared, iOS | Held: Android gets new RPCs and player paths. |
+| 3a2e73f, I7, I12, I13, d319dda | Direct search, album recovery, iPhone sharing with consent, transport close reasons, Friends invites only, Updates page, wired LAN look. The build 54 version bump is left out. | core `lib/soulseek/*`, `lib/search/*`, `lib/soulseek/*`, `lib/settings/*`, `household_graph.dart`, `soulseek_ios` | shared, iOS | Held: shared core session and search change. It fixes the 6 known `companion_transport_test` failures. |
+| a2540a0, 0df60c2, fa9786d | Picker requests that went stale, guards against overlapping handoffs, undoing a load that failed, seeks before the queue loads. | `lib/player/computer_remote.dart`, `player_controller.dart`, `queue_share.dart` | shared | Held: shared player. |
+| 6bf62f3 | One Settings search anchor for both sharing layouts. | `lib/settings/auth_settings.dart` | shared | Held: needs 3a2e73f. |
+| L6, da786b3 | Send recovery with scoped retries. | `sync_manager.dart`, `background_uploads.dart`, `BackgroundUploads.swift` | shared, iOS | Dropped: H5.1 removed Send, and Keep replaces it. |
+| e1c79b6, 6c5408f | Build 55 and 56 version bumps. | `app_version.dart`, `pubspec.yaml` | all | Dropped: no version bumps. |
+
+Checked (2026-12-22, synthetic, separate HOME): `flutter analyze` (the two
+known `onReorder` infos). Full `flutter test`: base 1663 passed and 24
+failed. The candidate failed the same 24 tests. In one full run it also
+failed two flaky tests that pass when run alone. One of them, `file_range_test`
+*keeps the newest few*, also fails 3 times in 5 on the base by itself. The
+24 failures beyond the 6 known `companion_transport` ones come from the test
+setup. Golden tests are off by 0.01%. Tests that use the real Mac program
+fail on a `play_counts` migration and a keychain the separate HOME doesn't
+have. The held branch passed 1847 and failed 18: the base's failures without
+the 6 transport ones. Core: analysis clean, 614 passed (base and held). Mac:
+analysis clean. 416 passed and 6 failed, all on Keychain `-25307` from the
+separate HOME. The Mac code is the same as the base. Rust is unchanged; we
+didn't run `cargo` here. No simulator, iOS build, phone or Mac was used.
+
 ## Direct first, and stream quality you choose (2026-12-22)
 
 **UNTESTED on devices.** Committed for review. Unit tests pass, but no row
