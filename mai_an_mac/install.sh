@@ -52,7 +52,7 @@ fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 # ── Linux ───────────────────────────────────────────────────────────────────
 # Asks yes or no on the terminal; no terminal (a script), no.
 ask() {
-  [[ -r /dev/tty ]] || return 1
+  { : </dev/tty; } 2>/dev/null || return 1
   local a
   read -r -p "$1 [Y/n] " a </dev/tty || return 1
   [[ ${a:-y} == [yY]* ]]
@@ -208,7 +208,8 @@ linux_main() {
     return 0
   fi
   if ((has_systemd)); then
-    "$dest/bin/maian" service on >/dev/null
+    "$dest/bin/maian" service on >/dev/null ||
+      fail "systemd didn't take the service; start it with  $dest/bin/maian serve --headless"
     systemctl --user restart $unit
     if [[ $(loginctl show-user "$USER" -p Linger --value 2>/dev/null) != yes ]]; then
       loginctl enable-linger "$USER" 2>/dev/null ||

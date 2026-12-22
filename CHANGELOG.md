@@ -17,6 +17,7 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   icon instead of a service that starts at login. It runs while its page is
   open and stops when you close it. Servers without a desktop still get the
   service; `maian service on` makes any computer an always-on server.
+  Opening it twice shows the one that runs.
 - **Low power** for a computer, mostly a server: it only syncs the library
   and sends and receives songs. Analysis, Convert copies, file checks and
   Mirror at lower res wait until it is off; a song you stream is still

@@ -283,8 +283,38 @@ Future<int> _open(List<String> rest) async {
   return 0;
 }
 
+/// Makes this the one Companion on [home]. One that is starting or stopping
+/// gets 10 s to finish; false as soon as one answers there.
+Future<bool> _claim(MaiAnHome home) async {
+  final until = DateTime.now().add(const Duration(seconds: 10));
+  while (!home.claim()) {
+    try {
+      await _call(_Args(['--home', home.root.path]), 'GET', '/api/state');
+      return false;
+    } on StateError {
+      if (DateTime.now().isAfter(until)) return false;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+  }
+  return true;
+}
+
 Future<int> _serve(_Args a) async {
   final home = MaiAnHome.resolve(a.opts['home']);
+  if (!await _claim(home)) {
+    stderr.writeln('Mai An Companion is already running on ${home.root.path}.');
+    // Clicked twice: show the one that runs. A service fails instead, so
+    // systemd tries again and takes over once the other has stopped.
+    if (a.flags.contains('no-open') ||
+        a.flags.contains('headless') ||
+        !HostOs.current.hasDesktop ||
+        !home.uiPortFile.existsSync()) {
+      return 1;
+    }
+    final port = home.uiPortFile.readAsStringSync().trim();
+    await openBrowser('http://localhost:$port/');
+    return 0;
+  }
   // A restore chosen on the page is put back before anything opens.
   final restored = applyPendingRestore(home);
   if (restored != null) _log(restored);

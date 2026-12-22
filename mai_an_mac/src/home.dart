@@ -132,6 +132,28 @@ class MaiAnHome {
   /// `maian status` find it.
   File get uiPortFile => File('${root.path}/ui.port');
 
+  /// Whether this process is now the one Companion on these files: false
+  /// while another holds them. The system lets go of the lock when the
+  /// process ends, however it ends.
+  bool claim() {
+    if (_claimed != null) return true;
+    final f = File('${root.path}/running.lock').openSync(mode: FileMode.append);
+    try {
+      f.lockSync(FileLock.exclusive);
+    } on FileSystemException catch (e) {
+      // EAGAIN (Linux, macOS) and EACCES: another process has it. Anything
+      // else is a disk that can't lock: carry on without.
+      if (const {11, 13, 35}.contains(e.osError?.errorCode)) {
+        f.closeSync();
+        return false;
+      }
+    }
+    _claimed = f;
+    return true;
+  }
+
+  RandomAccessFile? _claimed;
+
   /// The key other apps use to reach the library over MCP (4.1), there
   /// only while that's on; readable by this user only.
   File get mcpKeyFile => File('${root.path}/mcp.key');

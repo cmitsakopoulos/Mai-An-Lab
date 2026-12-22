@@ -258,7 +258,7 @@ void main() {
       );
       final info = await c.ping();
       expect(info['status'], 'ok');
-      expect(info['device'], 'macOS');
+      expect(info['device'], Platform.isMacOS ? 'macOS' : 'Linux');
       expect(info['authorized'], false);
       expect(c.streamDestination, isNull);
       await expectLater(c.pair('0000'), throwsA(isA<CompanionAuthError>()));
@@ -730,11 +730,13 @@ void main() {
       c.authToken = await c.pair('4821');
       c.rttMs = 7;
       c.streamCacheBytes = 8192;
-      // A computer with a screen is a Companion (5.0 D2.1).
-      expect((await c.ping())['role'], 'companion');
+      // A Mac with a screen is a Companion (5.0 D2.1), Linux always a
+      // server (5.2 D17).
+      final role = Platform.isMacOS ? 'companion' : 'server';
+      expect((await c.ping())['role'], role);
       final n = (await c.network())!;
       expect((n['me'] as Map)['name'], isA<String>());
-      expect((n['me'] as Map)['role'], 'companion');
+      expect((n['me'] as Map)['role'], role);
       final me = (n['phones'] as List).cast<Map<String, Object?>>().firstWhere(
         (p) => p['name'] == 'Pixel 9',
       );
