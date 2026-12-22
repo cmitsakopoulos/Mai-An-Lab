@@ -273,7 +273,7 @@ async function pullGraph(force = false) {
   const sig = netSigOf(app.S);
   const due = force || sig !== graphNetSig || (Date.now() - graphAt >= 15000);
   if (!due && graph) return;
-  if (graphBusy) { graphAgain = true; return; }
+  if (graphBusy) { graphAgain = true; if (force) graphAt = 0; return; }
   graphBusy = true; graphAgain = false;
   try {
     const wait = 1500 - (Date.now() - graphAt);
@@ -285,7 +285,7 @@ async function pullGraph(force = false) {
     graph = g && Array.isArray(g.nodes) && g.nodes.length ? g : null;
   } catch (_) {
   } finally { graphBusy = false; }
-  if (app.S && netOn()) renderNet(app.S, true);
+  if (app.S && netOn()) { renderNet(app.S, true); renderInspector(app.S); }
   if (graphAgain) pullGraph();
 }
 
@@ -382,8 +382,7 @@ function nodeMenu(s, n, at) {
   const wake = n.wakeable && n.state !== 'up' ? {label: 'Wake it', icon: 'bell', run: () => wakeIt(n.name)} : null;
   const link = {label: 'Its link', icon: 'wave', run: () => edgeMenu(s, e, n, at)};
   if (n.role === 'phone') {
-    const p = phonesOf(s).find(x => x.name === n.name);
-    return openMenu(at, [head, wake, e ? link : null, '-', ...(p ? phoneItems(p) : [{label: 'Transfers', icon: 'arrow', run: () => go('tools/transfers')}])]);
+    return openMenu(at, [head, wake, e ? link : null, '-', ...phoneItems(graphPhone(phonesOf(s), n), n)]);
   }
   const c = ((s.household && s.household.computers) || []).find(x => x.uid === n.uid);
   if (c) return openMenu(at, [head, e ? link : null, '-', ...computerItems(c)]);
@@ -434,15 +433,39 @@ export function renderNet(s, fromGraph) {
 
 function phoneMenu(anchor, p) { openMenu(anchor, phoneItems(p)); }
 
-function phoneItems(p) {
+// A display name can belong to several phones. Never pick a key by name.
+function graphPhone(phones, n) {
+  return phones.find(p => (p.key?.device_id ?? p.client?.device_id) === 'uid:' + n.uid)
+    || {name: n.name, live: n.state === 'up'};
+}
+
+async function forgetPhone(here, n) {
+  const ok = await confirmPrompt({
+    title: 'Forget ' + n.name + '?',
+    message: 'Last seen ' + new Date(n.forget_seen).toLocaleDateString() + ' · ID ' + n.uid +
+      '. Hide this phone on this computer’s Hub and phones viewing it. Pairing and music stay as they are. It reappears when it checks in again.',
+    confirm: 'Forget device',
+  });
+  if (!ok) return;
+  try {
+    const r = await post('/api/network/forget', {here, uid: n.uid, name: n.name, seen: n.forget_seen});
+    if (r._ok) notify(n.name + ' hidden from this Hub');
+  } catch (_) { notify('Could not confirm the change. Check the Hub again.', {kind: 'problem'}); }
+  await pullGraph(true);
+}
+
+function phoneItems(p, n) {
+  const here = graph?.here;
+  const paired = n && p.key?.device_id === 'uid:' + n.uid;
   const live = p.live && app.live && app.live.name === p.name;
   return [
     live ? {label: 'Health', icon: 'battery', run: () => go('hub/health')} : null,
     {label: 'Updates', icon: 'up', run: () => go('tools/updates')},
     {label: 'Transfers', icon: 'arrow', run: () => go('tools/transfers')},
-    p.key ? '-' : null,
-    p.key ? {label: 'Remove from the household', icon: 'trash', danger: true, run: () => removeDevice(p.key.id, p.name)} : null,
-    !p.key ? {note: 'Paired before 5.0: it has no key of its own until it pairs again.'} : null,
+    paired || n?.forget_seen ? '-' : null,
+    n?.forget_seen ? {label: 'Forget device', icon: 'phone', run: () => forgetPhone(here, n)}
+      : paired ? {label: 'Remove from the household', icon: 'trash', danger: true, run: () => removeDevice(p.key.id, p.name)} : null,
+    !n && !p.key ? {note: 'Paired before 5.0: it has no key of its own until it pairs again.'} : null,
   ];
 }
 
@@ -583,7 +606,7 @@ function resolveSelection(s) {
     if (selKind === 'edge' && e) return {kind: 'edge', node: n, edge: e};
     if (n && n.here) return {kind: 'mac', node: n};
     if (n && n.role === 'phone') {
-      const p = phones.find(x => x.name === n.name) || {name: n.name, live: n.state === 'up'};
+      const p = graphPhone(phones, n);
       return {kind: 'phone', node: n, edge: e, phone: p};
     }
     const c = comps.find(x => x.uid === selUid);
@@ -695,7 +718,7 @@ function renderInspector(s) {
       !!fillingWords(s, target.phone && target.phone.name),
       target.phone && target.phone.client && target.phone.client.cache,
       target.phone && target.phone.client && target.phone.client.app_version,
-      !!(target.phone && target.phone.key),
+      target.phone?.key?.id, target.node?.forget_seen,
       target.node && [target.node.state, target.node.wakeable, ov ? target.node.songs : null, ov ? target.node.behind : null],
       !!live, live && live.name, !!phoneAsk, up && [up.tone, up.label], s.last_client,
       ov && b && [b.level, !!b.charging], ov && st && [st.free, st.total], ov && ap && ap.version,
@@ -769,7 +792,7 @@ function renderInspector(s) {
           el('div', {class: 'small mute ell', id: 'insSub'}, subText)),
         isLive ? refreshBtn(phoneAsk ? 'Asking ' + pName + ' for a fresh report…' : 'Ask ' + pName + ' for a fresh report', !!phoneAsk, refreshPhone) : null,
         up ? el('button', {class: 'badge ' + up.tone, onclick: () => go('tools/updates')}, up.label) : isLive ? badge('Connected', 'ok') : badge(target.node && target.node.state === 'asleep' ? 'Asleep' : 'Away'),
-        more(p ? phoneItems(p) : [{label: 'Pair a phone', icon: 'plus', run: () => go('settings/sync')}], 'Phone actions')),
+        more(p ? phoneItems(p, target.node) : [{label: 'Pair a phone', icon: 'plus', run: () => go('settings/sync')}], 'Phone actions')),
       el('div', {class: 'net-ins-tabs'},
         insTabBar([['overview', 'Overview'], ['health', 'Health & Charts'], ['care', 'Upkeep & Backup']], insTab)));
     if (insTab === 'overview') {

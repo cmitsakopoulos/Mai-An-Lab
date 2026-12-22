@@ -8,6 +8,14 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Forget device in the Hub (2026-12-22)
+
+**UNTESTED on devices.** Synthetic graph, sync, restart and phone widget tests only.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| HUB2 | **Forget device** in the phone sheet and the Companion’s phone menu. Confirm a phone with no songs, unreachable and unseen for at least a week. The computer checks the ID, last announcement, links and songs again, then hides that record on its own graph and phones viewing it. A fresh announcement brings it back. No key, file or synced record changes. Remembered graphs are read-only for this action. | `mai_an_mac/src/server.dart`, `ui_server.dart`, `ui/page_devices.dart`, `mai_an_flutter/lib/network/`, `sync/companion_client.dart` | all | shared Dart, needs an updated Companion and a paired phone |
+
 ## Low power, for a server that only syncs and sends songs (2026-12-22)
 
 **UNTESTED on phones.** Replaces *Low-power analysis* (one track at a time).

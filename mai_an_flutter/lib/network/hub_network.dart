@@ -35,6 +35,8 @@ class _HubNetworkState extends State<HubNetwork> {
   /// client it came from; fetched when a new connection shows.
   Map<String, Object?>? _net;
   Object? _netFor;
+  String? _selfUid;
+  int _revision = 0;
   bool _netLoading = false;
   Timer? _netTimer;
 
@@ -75,16 +77,23 @@ class _HubNetworkState extends State<HubNetwork> {
     if (c == null || !m.isConnected || _netLoading) return;
     _netFor = c;
     _netLoading = true;
+    final revision = _revision;
     if (manual) setState(() {});
     try {
       await m.refreshStreamCache(c);
       final n = await c.network();
-      if (mounted && identical(m.client, c)) {
+      final self = n?['can_forget'] == true
+          ? _selfUid ?? await m.librarySync?.deviceUid()
+          : null;
+      if (mounted && identical(m.client, c) && revision == _revision) {
+        _selfUid = self;
         if (n != null) m.graphMemory.remember(n, self: c.deviceName);
         setState(() => _net = n);
       }
     } catch (e) {
-      if (mounted && identical(m.client, c)) _net = null;
+      if (mounted && identical(m.client, c) && revision == _revision) {
+        _net = null;
+      }
       debugPrint('network: $e');
     } finally {
       if (mounted) {
@@ -188,6 +197,7 @@ class _HubNetworkState extends State<HubNetwork> {
       _netTimer = null;
       _net = null;
       _netFor = null;
+      _selfUid = null;
       // The graph as it was when the link went, dimmed (5.3 hub polish);
       // the list of devices only when no graph was ever seen.
       final mem = m.graphMemory;
@@ -199,6 +209,7 @@ class _HubNetworkState extends State<HubNetwork> {
     }
     if (!identical(_netFor, m.client)) {
       _net = null;
+      _selfUid = null;
       _netFor = m.client;
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadNet());
     }
@@ -282,6 +293,46 @@ class _HubNetworkState extends State<HubNetwork> {
       graphJson,
       wiredPhone: wired ? self : null,
     );
+    final client = m.client;
+    final uid = _selfUid;
+    // Never act on graph memory, including while the first poll is pending.
+    final live = !stale && identical(n, _net) && n['can_forget'] == true;
+    Future<void> forget(GNode node) async {
+      if (!mounted || client == null || graph == null || uid == null) return;
+      try {
+        final current = await m.librarySync?.deviceUid();
+        if (!mounted) return;
+        if (!m.isConnected ||
+            !identical(client, m.client) ||
+            current != uid ||
+            current == node.uid ||
+            _net?['graph'] is! Map ||
+            (_net!['graph'] as Map)['here'] != graph.here) {
+          throw StateError('The connection changed');
+        }
+        final updated = await client.forgetHubPhone(
+          here: graph.here,
+          self: uid,
+          uid: node.uid,
+          name: node.name,
+          seen: node.forgetSeen!,
+        );
+        if (!mounted || !identical(client, m.client)) return;
+        _revision++; // Ignore a poll that started before the change.
+        final next = {...?_net, 'graph': updated};
+        m.graphMemory.remember(next, self: client.deviceName);
+        setState(() => _net = next);
+      } catch (_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not confirm the change. Check the Hub again.'),
+          ),
+        );
+        unawaited(_loadNet());
+      }
+    }
+
     return SettingsSection(
       header: 'Network',
       headerTrailing: Row(
@@ -332,6 +383,8 @@ class _HubNetworkState extends State<HubNetwork> {
           HouseholdGraph(
             model: graph,
             selfName: self,
+            selfUid: live ? uid : null,
+            onForget: live ? forget : null,
             useComputer: _useTap,
             stale: stale,
             initialLens: m.graphMemory.lens,

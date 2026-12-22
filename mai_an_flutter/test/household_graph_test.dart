@@ -174,6 +174,77 @@ void main() {
     expect(find.text('Use this computer'), findsNothing);
   });
 
+  testWidgets('forget confirms the exact phone and stays off on snapshots', (
+    tester,
+  ) async {
+    final data = sample();
+    final stamp = DateTime.now()
+        .subtract(const Duration(days: 12))
+        .millisecondsSinceEpoch;
+    (data['nodes'] as List)[2] = {
+      'uid': 'old',
+      'name': 'Pixel 8',
+      'role': 'phone',
+      'state': 'away',
+      'seen': stamp,
+      'forget_seen': stamp,
+      'songs': 0,
+    };
+    (data['edges'] as List)[1] = {'a': 'mac', 'b': 'old', 'path': 'none'};
+    final model = HouseholdModel.parse(data)!;
+    final calls = <GNode>[];
+    Future<void> open({bool stale = false, String self = 'pix'}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 360,
+              child: HouseholdGraph(
+                model: model,
+                selfName: 'Pixel 8',
+                selfUid: self,
+                stale: stale,
+                onForget: calls.add,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      final canvas = find.byType(CustomPaint).last;
+      final pos = layoutHousehold(model, tester.getSize(canvas));
+      await tester.tapAt(tester.getTopLeft(canvas) + pos['old']!);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    Future<void> press(String text) async {
+      await tester.tap(find.text(text));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    await open();
+    await press('Forget device');
+    expect(find.textContaining('ID old'), findsOneWidget);
+    await press('Cancel');
+    expect(calls, isEmpty);
+    await open();
+    await press('Forget device');
+    await press('Forget device');
+    expect(calls.single.uid, 'old');
+    expect(calls.single.forgetSeen, stamp);
+    await open(self: 'old');
+    expect(find.text('This phone'), findsOneWidget);
+    expect(find.text('Forget device'), findsNothing);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await open(stale: true);
+    expect(find.textContaining('Seen 12 d ago'), findsOneWidget);
+    expect(find.text('Forget device'), findsNothing);
+  });
+
   test('a graph without looks gets them from core; looks and was read', () {
     final m = HouseholdModel.parse(sample())!;
     expect(m.edgeTo('pix')!.look, EdgeLook.relay);

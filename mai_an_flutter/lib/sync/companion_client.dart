@@ -824,6 +824,31 @@ class CompanionClient {
     return r.json();
   }
 
+  /// The updated Hub graph, so the phone remembers it even if the link
+  /// goes down before the next poll.
+  Future<Map<String, Object?>> forgetHubPhone({
+    required String here,
+    required String self,
+    required String uid,
+    required String name,
+    required int seen,
+  }) async {
+    final r = await _request(
+      'POST',
+      '/api/v1/network/forget',
+      total: const Duration(seconds: 10),
+      json: {
+        'here': here,
+        'self': self,
+        'uid': uid,
+        'name': name,
+        'seen': seen,
+      },
+    );
+    _check(r, 'Forget device');
+    return r.json()['graph'] as Map<String, Object?>;
+  }
+
   /// Song [uid]'s lyrics, as the computer keeps them or looks them up now
   /// (5.1; [force]: LRCLIB again). Null when it has none; throws
   /// [LyricsLookupError] with its words when the lookup failed.

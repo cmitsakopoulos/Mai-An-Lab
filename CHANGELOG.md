@@ -13,6 +13,10 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Added
 
+- **Forget device** in the Hub. If a phone has no songs and hasn’t been
+  seen for a week, you can hide it from that computer’s graph and the
+  phones viewing it. Pairing and music stay intact. The phone reappears
+  when it checks in again.
 - **The Companion on a Linux desktop is an app now.** The installer adds its
   icon instead of a service that starts at login. It runs while its page is
   open and stops when you close it. Servers without a desktop still get the
