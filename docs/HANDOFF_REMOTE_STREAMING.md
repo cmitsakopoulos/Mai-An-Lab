@@ -1,5 +1,11 @@
 # Handoff: streaming between phone and Mac fails away from home (2026-12-21)
 
+**Status (2026-12-22):** handled. The fixes are `docs/PLAN_5.3_REMOTE.md`
+(R1–R10) and `docs/PLAN_5.3_HYBRID.md` (sync modes, Keep, clean up;
+H0–H5), logged in `docs/LOG_5.3_FIXES.md`. The user saw streaming work
+with both devices on public Wi-Fi. What follows is the
+original handoff, kept as history.
+
 ## The problem, as the user reports it
 
 Streaming a song between the Pixel 8 and the Mac Companion **never works**

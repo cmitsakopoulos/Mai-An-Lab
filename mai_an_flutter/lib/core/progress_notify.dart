@@ -254,11 +254,10 @@ class ProgressNotifier {
 
   /// Cancels [job] as its card's Cancel would (the wake card's fold).
   /// Running jobs that move data to or from the computer (or server):
-  /// sends, offload, backup, downloads from it.
+  /// offload, backup, downloads from it.
   static Iterable<ProgressSnapshot> get computerJobs =>
       running.value.values.where(
         (s) =>
-            s.job == 'send' ||
             s.job == 'offload' ||
             s.job == 'backup' ||
             s.look.from == ProgressEnd.computer ||

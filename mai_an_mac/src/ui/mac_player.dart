@@ -12,11 +12,10 @@ const uiMacPlayerJs = r'''
 import {app} from '/js/state.js';
 import {post, notify, nTracks} from '/js/core.js';
 import {coverKey} from '/js/covers.js';
-import {confirmPrompt} from '/js/components.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 
 const OUT_KEY = 'maian.output', SOUND_KEY = 'maian.mac_sound';
-const MP = {streamOk: false, q: [], base: [], i: -1, repeat: 'none', shuffle: false, rev: 0, fails: 0, started: 0, heard: 0, lastT: 0, source: 'you', art: null, seekTo: null};
+const MP = {q: [], base: [], i: -1, repeat: 'none', shuffle: false, rev: 0, fails: 0, started: 0, heard: 0, lastT: 0, source: 'you', art: null, seekTo: null};
 let audio = null, ctx = null, chain = null, onChange = () => {};
 // A 0-sample WAV, played inside the click: WebKit then lets the song start
 // after the Mac (or the phone) answers.
@@ -122,10 +121,10 @@ let keepSent = '';
 function keepAhead() {
   if (onServer()) return;
   const refs = MP.i < 0 ? [] : MP.q.slice(MP.i).filter(x => x.stream).map(x => x.ref);
-  const key = JSON.stringify([refs, MP.streamOk]);
+  const key = JSON.stringify(refs);
   if (key === keepSent) return;
   keepSent = key;
-  post('/api/play/keep', {refs, can: canPlay(), confirmed: MP.streamOk}).catch(() => {});
+  post('/api/play/keep', {refs, can: canPlay()}).catch(() => {});
 }
 
 // ── The phone's Plays on (5.0 D2.9) ──
@@ -370,20 +369,14 @@ function record(ended) {
 const asking = new Map();
 
 /// Opens the stream of [it] here; true once it can play. [quiet]: a
-/// prefetch, which never asks about data cost.
+/// prefetch, which says nothing when it can't. The phone decides by its
+/// own Stream songs setting (5.3 H0): it sends or says no, it never asks.
 async function openStream(it, quiet) {
   if (it.url) return true;
   if (!asking.has(it.ref)) {
-    asking.set(it.ref, post('/api/play/prepare', {ref: it.ref, can: canPlay(), confirmed: MP.streamOk}).finally(() => asking.delete(it.ref)));
+    asking.set(it.ref, post('/api/play/prepare', {ref: it.ref, can: canPlay()}).finally(() => asking.delete(it.ref)));
   }
-  let r = await asking.get(it.ref);
-  if (r.needsConfirm) {
-    if (quiet) return false;
-    const yes = await confirmPrompt({title: r.title, message: r.message, confirm: r.confirm || 'Stream', cancel: r.cancel || 'Not now'});
-    if (!yes) return false;
-    MP.streamOk = true;
-    r = await post('/api/play/prepare', {ref: it.ref, can: canPlay(), confirmed: true});
-  }
+  const r = await asking.get(it.ref);
   if (r.url) { it.url = r.url; return true; }
   // A refused request was said by post() already.
   if (!quiet && (r._ok || !r.error)) notify(r.error ? 'It couldn\'t be streamed: ' + r.error.charAt(0).toLowerCase() + r.error.slice(1) : 'It couldn\'t be streamed', {kind: 'problem'});
@@ -565,14 +558,7 @@ export function stopMac() {
 export async function macCopy(c) {
   const it = MP.q[MP.i];
   if (!it) return false;
-  const ask = confirmed => post('/api/play/prepare', {ref: it.ref, can: canPlay(), confirmed, loc: c.loc, path: c.path});
-  let r = await ask(MP.streamOk);
-  if (r.needsConfirm) {
-    const yes = await confirmPrompt({title: r.title, message: r.message, confirm: r.confirm || 'Stream', cancel: r.cancel || 'Not now'});
-    if (!yes) return false;
-    MP.streamOk = true;
-    r = await ask(true);
-  }
+  const r = await post('/api/play/prepare', {ref: it.ref, can: canPlay(), loc: c.loc, path: c.path});
   if (!r.url) { if (r._ok || !r.error) notify('That copy can\'t play now', {kind: 'problem'}); return false; }
   if (MP.q[MP.i] !== it) return false; // Moved on meanwhile.
   const keys = ['url', 'from', 'device', 'location', 'loc', 'path', 'format', 'lossless', 'label', 'stream'];

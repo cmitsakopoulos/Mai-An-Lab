@@ -43,8 +43,6 @@ class _Host implements SyncHost {
   void dismissTransferPrompt(TransferPrompt prompt) {}
   @override
   TransferQueue? get queue => null;
-  @override
-  Future<Map<String, Object?>?> storedFeatures(String path) async => null;
 }
 
 class _Lib implements OffloadLibrary {

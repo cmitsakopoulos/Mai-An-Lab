@@ -117,7 +117,7 @@ void main() {
       'player.play',
       'soulseek.search',
       'downloads.enqueue',
-      'library.send_to_mac',
+      'library.rescan',
       'assistant.send',
     ]) {
       expect(CompanionServer.wakesPhone(m), isTrue, reason: m);

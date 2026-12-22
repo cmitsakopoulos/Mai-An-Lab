@@ -184,12 +184,11 @@ void main() {
   });
 
   /// A fake phone holding [data] as its Isobel: `file.range` answers as
-  /// the phone does, and asks first on a costly link when [ask] says so.
+  /// the phone does (5.3 H0: it sends or refuses, it never asks).
   MacPlayback phoneWith(
     Uint8List data, {
     required List<Map<String, Object?>> asked,
     bool Function()? live,
-    bool Function()? ask,
     String? refuse,
     bool remote = false,
     bool? sleeps,
@@ -211,13 +210,6 @@ void main() {
         final start = p['start']! as int, length = p['length']! as int;
         if (start == 0 && refuse != null) {
           return RpcResult.ok({'refused': true, 'message': refuse});
-        }
-        if (start == 0 && p['confirmed'] != true && (ask?.call() ?? false)) {
-          return const RpcResult.ok({
-            'needsConfirm': true,
-            'title': 'Stream from the phone?',
-            'message': 'About 1 MB, on mobile data.',
-          });
         }
         final end = start + length < data.length ? start + length : data.length;
         final h = blobs.put(
@@ -295,33 +287,6 @@ void main() {
     );
   });
 
-  test('the phone\'s question reaches the page when the queue opened the '
-      'song first (5.3)', () async {
-    final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
-    final asked = <Map<String, Object?>>[];
-    final pb = phoneWith(
-      data,
-      asked: asked,
-      ask: () => true,
-      delay: const Duration(milliseconds: 200),
-    );
-    // The queue's fetch-ahead opens the song, then the page asks for it
-    // while that is on its way: both get the question.
-    pb.keepAhead(['/sdcard/Isobel.m4a'], can: {'aac'});
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    final q = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'});
-    expect(q['error'], isNull);
-    expect(q['needsConfirm'], isTrue);
-    expect(q['message'], contains('mobile data'));
-    final y = await pb.prepare(
-      '/sdcard/Isobel.m4a',
-      can: {'aac'},
-      confirmed: true,
-    );
-    expect(y['url'], startsWith('/api/play/stream?k='));
-    pb.keepNone();
-  });
-
   test('the phone\'s Stream songs says no on mobile data: one try, its '
       'words, no question (5.3)', () async {
     final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
@@ -332,7 +297,6 @@ void main() {
     final pb = phoneWith(data, asked: asked, refuse: no);
     final sw = Stopwatch()..start();
     final r = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'});
-    expect(r['needsConfirm'], isNull);
     expect('${r['error']}', contains('Stream songs setting is Always'));
     expect(asked, hasLength(1), reason: 'final: not tried again');
     expect(sw.elapsed, lessThan(const Duration(seconds: 1)));
@@ -341,29 +305,17 @@ void main() {
   test('a song only the phone holds streams through here (5.0 D2.6)', () async {
     final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
     final asked = <Map<String, Object?>>[];
-    var costly = true;
-    final pb = phoneWith(data, asked: asked, ask: () => costly);
+    final pb = phoneWith(data, asked: asked);
     final r = pb.resolve(['/sdcard/Isobel.m4a'], {'aac'}).single;
     expect(r['from'], 'phone');
     expect(r['stream'], isTrue);
     expect(r['url'], isNull);
     expect(r['device'], 'Pixel');
 
-    // A costly link asks first; the answer comes back with confirmed.
-    final sw = Stopwatch()..start();
-    final q = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'});
-    expect(q['needsConfirm'], isTrue);
-    // A question isn't a dropped link: asked once, back at once.
-    expect(asked, hasLength(1));
-    expect(sw.elapsed, lessThan(const Duration(seconds: 1)));
-    expect(q['message'], contains('mobile data'));
-    final y = await pb.prepare(
-      '/sdcard/Isobel.m4a',
-      can: {'aac'},
-      confirmed: true,
-    );
+    // No question: the phone decides by its Stream songs (5.3 H0).
+    final y = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'});
     expect(y['url'], startsWith('/api/play/stream?k='));
-    expect(asked.last['confirmed'], isTrue);
+    expect(asked.last.containsKey('confirmed'), isFalse);
     expect(
       asked.last['length'],
       512 << 10,
@@ -390,7 +342,6 @@ void main() {
     // Now whole in the cache: again plays without the phone, and
     // Dynamism reads it.
     final n = asked.length;
-    costly = false;
     expect(
       (await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'}))['url'],
       y['url'],
@@ -510,7 +461,6 @@ void main() {
     pb.keepAhead(
       ['/sdcard/Hyperballad.m4a', '/sdcard/Isobel.m4a'],
       can: {'aac', 'flac'},
-      confirmed: true,
     );
     for (var i = 0; i < 200 && pb.keepStatus['state'] != 'ready'; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -554,7 +504,6 @@ void main() {
     pb.keepAhead(
       ['/sdcard/Hyperballad.m4a', '/sdcard/Isobel.m4a'],
       can: {'aac', 'flac'},
-      confirmed: true,
     );
     expect(asked, hasLength(n));
     pb.keepNone();
@@ -573,7 +522,7 @@ void main() {
       ];
       Future<Map<String, Object?>> keep(bool remote) async {
         final pb = phoneWith(data, asked: [], remote: remote);
-        pb.keepAhead(queue, can: {'aac'}, confirmed: true);
+        pb.keepAhead(queue, can: {'aac'});
         for (var i = 0; i < 200 && pb.keepStatus['state'] != 'ready'; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 10));
         }
@@ -595,11 +544,7 @@ void main() {
       asked: asked,
       delay: const Duration(milliseconds: 300),
     );
-    final y = await pb.prepare(
-      '/sdcard/Isobel.m4a',
-      can: {'aac'},
-      confirmed: true,
-    );
+    final y = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'});
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen(
       (req) => pb.serveStream(req, req.uri.queryParameters['k'] ?? ''),
@@ -609,7 +554,7 @@ void main() {
     final playing = fetch(server, url, 'bytes=1200000-1200099');
     await Future<void>.delayed(const Duration(milliseconds: 50));
     final keptFrom = asked.length;
-    pb.keepAhead(['/sdcard/Isobel.m4a'], can: {'aac'}, confirmed: true);
+    pb.keepAhead(['/sdcard/Isobel.m4a'], can: {'aac'});
     final (code, _, part) = await playing;
     expect(code, 206);
     expect(part, data.sublist(1200000, 1200100));
@@ -632,13 +577,13 @@ void main() {
     final data = Uint8List.fromList(List.generate(900000, (i) => i % 239));
     final asked = <Map<String, Object?>>[];
     final pb = phoneWith(data, asked: asked, sleeps: false);
-    pb.keepAhead(['/sdcard/Isobel.m4a'], can: {'aac'}, confirmed: true);
+    pb.keepAhead(['/sdcard/Isobel.m4a'], can: {'aac'});
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(asked, isEmpty);
     expect(pb.keepStatus['state'], 'idle');
     // An iPhone: copied whole, ahead.
     final ip = phoneWith(data, asked: asked, sleeps: true);
-    ip.keepAhead(['/sdcard/Isobel.m4a'], can: {'aac'}, confirmed: true);
+    ip.keepAhead(['/sdcard/Isobel.m4a'], can: {'aac'});
     for (var i = 0; i < 100 && ip.keepStatus['state'] != 'ready'; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
@@ -945,7 +890,6 @@ void main() {
       'sha': 'ab',
       'start': 5,
       'length': 3,
-      'confirmed': true,
     });
     expect(blobs.count, 0, reason: 'taken, not kept');
     fail = true;
@@ -960,7 +904,6 @@ void main() {
       'path': '/sdcard/x.flac',
       'start': 0,
       'length': 1,
-      'confirmed': true,
     });
   });
 }

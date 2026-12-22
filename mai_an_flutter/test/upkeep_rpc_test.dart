@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -193,37 +192,4 @@ void main() {
       reason: 'kept on its file, so it syncs',
     );
   });
-
-  test(
-    'library.send_to_mac invokes sendToMac callback and validates paths',
-    () async {
-      final sent = <String>[];
-      final rpc2 = RpcRegistry();
-      RemoteUpkeepService(
-        library: library,
-        sendToMac: (paths) async {
-          sent.addAll(paths);
-          return paths.length;
-        },
-      ).registerRpc(rpc2);
-
-      Future<Map<String, Object?>> call2(String m, Map<String, Object?> p) {
-        final c = Completer<Map<String, Object?>>();
-        rpc2.handleCall({'t': 'call', 'id': m, 'm': m, 'p': p}, (f) {
-          if (f['t'] == 'result' && !c.isCompleted) c.complete(f);
-        });
-        return c.future;
-      }
-
-      final bad = await call2('library.send_to_mac', const {});
-      expect(bad['ok'], isFalse);
-
-      final ok = await call2('library.send_to_mac', {
-        'paths': ['/m/a.flac', '/m/b.flac'],
-      });
-      expect(ok['ok'], isTrue);
-      expect((ok['data']! as Map)['queued'], 2);
-      expect(sent, ['/m/a.flac', '/m/b.flac']);
-    },
-  );
 }

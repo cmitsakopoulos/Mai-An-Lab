@@ -16,7 +16,6 @@ import 'package:mai_an_core/catalogue.dart'
         withLayout,
         canFor,
         LyricsLookupError,
-        SongCopy,
         StreamActivity,
         StreamWatch,
         streamKey,
@@ -48,7 +47,6 @@ import 'package:mai_an_core/catalogue.dart'
         isInside,
         isPlainName,
         kSyncProtocol,
-        projectFile,
         renameFileRetrying,
         safePathAt;
 import 'song_page.dart';
@@ -3247,8 +3245,6 @@ class CompanionServer {
           return await _pending(req);
         case 'POST /api/v1/transfers/queue':
           return await _queueRequest(req);
-        case 'POST /api/v1/songs/request':
-          return await _songsRequest(req);
         case 'POST /api/v1/library/keep':
           return await _keepRequest(req);
         case 'POST /api/v1/transfers/ack':
@@ -4942,32 +4938,6 @@ class CompanionServer {
     await _json(req, {'status': 'ok', 'queued': queued.length});
   }
 
-  /// The phone asks for songs it lacks, by uid (Library 4.5): each gets a
-  /// copy of this Mac's best file, tagged with the song (and its uid, so
-  /// the phone knows which song it is), made in the outbox and queued like
-  /// anything sent to the phone. The Mac's own file is never touched.
-  Future<void> _songsRequest(HttpRequest req) async {
-    if (!await _requireAuth(req)) return;
-    final body = await _readJson(req);
-    if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
-    final r = await sendSongs(
-      [for (final u in (body['songs'] as List? ?? const [])) '$u'],
-      format:
-          FormatProfile.tryParse(body['format']) ??
-          keepFormatFor(
-            home.catalogue,
-            (_keyOf(req)?['uid'] as String?) ?? _phoneUid(_deviceOf(req)) ?? '',
-          ),
-    );
-    await _json(req, {
-      'status': 'ok',
-      'queued': r.queued.length,
-      'ids': [for (final t in r.queued) t['id']],
-      'bytes': r.bytes,
-      'missing': r.missing,
-    });
-  }
-
   /// Keep on (computer) from a phone (5.3 H4), what Send to the computer
   /// became: marks songs (by uid) to keep here, or unmarks them (`on`
   /// false). The fill gets them on the stream path, from whichever device
@@ -4993,104 +4963,6 @@ class CompanionServer {
       'unknown': unknown,
       'choice': layout.choice,
     });
-  }
-
-  /// Queue [uids] (songs, by uid) for the phone: [queued] are the transfers
-  /// made, [missing] the songs with no file on this Mac now.
-  Future<({List<Map<String, Object?>> queued, List<String> missing, int bytes})>
-  sendSongs(
-    List<String> uids, {
-    FormatProfile format = FormatProfile.original,
-  }) async {
-    final cat = home.catalogue;
-    final ip = await lanIp();
-    final queued = <Map<String, Object?>>[];
-    final missing = <String>[];
-    for (final uid in uids.toSet()) {
-      // The uid names a folder in the outbox: one plain name, nothing more.
-      if (!isPlainName(uid)) {
-        missing.add(uid);
-        continue;
-      }
-      final id = cat.songIdByUid(uid);
-      final song = id == null ? null : cat.song(id);
-      final copies = id == null ? const <SongCopy>[] : playback.copies(id);
-      if (song == null || copies.isEmpty) {
-        missing.add(uid);
-        continue;
-      }
-      final best = copies.first;
-      final at = safePathAt(best.root!, best.path);
-      if (at == null) {
-        missing.add(uid);
-        continue;
-      }
-      final from = File(at);
-      final key = transferId('${home.outbox.path}/$uid', format.wire);
-      final existing = queue.items
-          .where((t) => t['id'] == key && File('${t['path']}').existsSync())
-          .firstOrNull;
-      if (existing != null) {
-        queued.add(existing);
-        continue;
-      }
-      // A preparation never overwrites a file already advertised to a phone.
-      final songDir = Directory('${home.outbox.path}/$uid');
-      Directory? dir;
-      try {
-        songDir.createSync(recursive: true);
-        dir = songDir.createTempSync('copy-');
-        final prepared = await _sendFormat(from.path, format);
-        final dest = await File(
-          prepared.path,
-        ).copy('${dir.path}/${_copyName(from.path, prepared.path)}');
-        try {
-          projectFile(dest.path, song);
-        } catch (e) {
-          // A format or tag this writer can't carry: the file goes as it
-          // is, and the phone finds the song by its tags.
-          _note('Sent ${_baseName(from.path)} untagged ($e)');
-        }
-        final streamPath =
-            '/api/v1/tracks/stream?path=${Uri.encodeQueryComponent(dest.path).replaceAll('+', '%20')}'
-            '&quality=${prepared.applied.wire}';
-        final size = dest.lengthSync();
-        queued.add({
-          'id': key,
-          'title': '${song['title'] ?? _stemOf(_baseName(dest.path))}',
-          'artist': _nonEmpty(song['artist']) ?? 'Unknown',
-          'album': _nonEmpty(song['album']) ?? 'Unknown Album',
-          'path': dest.path,
-          'quality': prepared.applied.wire,
-          'requested_quality': format.wire,
-          'prepared': true,
-          if (prepared.note != null) 'conversion_note': prepared.note,
-          'extension': _extOf(dest.path).replaceFirst('.', ''),
-          'stream_url': 'http://$ip:$port$streamPath',
-          'stream_path': streamPath,
-          'size': size,
-          'song_uid': uid,
-          'timestamp': DateTime.now().millisecondsSinceEpoch / 1000,
-        });
-      } catch (e) {
-        _note('Could not prepare ${_baseName(from.path)}: $e');
-        missing.add(uid);
-        try {
-          dir?.deleteSync(recursive: true);
-        } catch (_) {}
-      }
-    }
-    final published = _publishTransfers(queued);
-    final bytes = published.fold<int>(0, (n, t) => n + (t['size'] as int));
-    if (published.isNotEmpty) {
-      live.poke('transfers');
-      _note(
-        'Queued ${published.length} song${published.length == 1 ? '' : 's'} the '
-        'phone asked for (${_size(bytes)})',
-      );
-    }
-    _changed();
-    return (queued: published, missing: missing, bytes: bytes);
   }
 
   Future<void> _ack(HttpRequest req) async {

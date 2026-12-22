@@ -56,9 +56,6 @@ class _Host implements SyncHost {
       manager.transferPromptClosed(prompt);
   @override
   TransferQueue? get queue => q;
-  @override
-  Future<Map<String, Object?>?> storedFeatures(String path) async =>
-      path.endsWith('analysed.flac') ? {'bpm': 120.0} : null;
 }
 
 class _WakePlatform implements WakePlatform {
@@ -1673,155 +1670,6 @@ void main() {
     });
   });
 
-  group('Send to computer', () {
-    test('sent, duplicate and failed; features sent along', () {
-      fakeAsync((async) {
-        pair();
-        final m = make(async)..start();
-        async.flushMicrotasks();
-        mac.duplicates.add('/m/dup.flac');
-        mac.pushErrors['/m/bad.flac'] = const CompanionHttpError('HTTP 415');
-        final n = m.sendTracks([
-          {'path': '/m/analysed.flac', 'title': 'A', 'artist': 'X'},
-          {'path': '/m/dup.flac'},
-          {'path': '/m/bad.flac'},
-          // Twice in one call: queued twice, as Python does (it only
-          // skips paths already waiting from an earlier call).
-          {'path': '/m/analysed.flac'},
-          {'title': 'no path'},
-        ]);
-        expect(n, 4);
-        expect(
-          m.sendTracks([
-            {'path': '/m/dup.flac'},
-          ]),
-          0,
-        ); // waiting
-        async.flushMicrotasks();
-        expect(mac.pushed, [
-          '/m/analysed.flac|3|{bpm: 120.0}',
-          '/m/dup.flac|2|null',
-          '/m/analysed.flac|0|{bpm: 120.0}',
-        ]);
-        // Each upload says where the file is on this phone, so the Mac knows
-        // which of its songs it is.
-        expect(
-          mac.pushedMeta['/m/analysed.flac']!['phone_path'],
-          '/m/analysed.flac',
-        );
-        // Said once, by the send's notification.
-        final done = bridge.calls.lastWhere((c) => c['job'] == 'send');
-        expect(
-          done['content'],
-          'Sent 2 tracks to Test Mac · 1 already there · 1 failed',
-        );
-        expect(done['done'], true);
-        expect(done['title'], 'Sending to Test Mac');
-        m.stop();
-        async.flushTimers();
-      });
-    });
-
-    test('three network failures end the batch', () {
-      fakeAsync((async) {
-        pair();
-        final m = make(async)..start();
-        async.flushMicrotasks();
-        for (final p in ['/1', '/2', '/3']) {
-          mac.pushErrors[p] = const SocketException('gone');
-        }
-        m.sendTracks([
-          for (final p in ['/1', '/2', '/3', '/4', '/5']) {'path': p},
-        ]);
-        // 5.1 N2: each is tried four times over ~22 s first.
-        async.elapse(const Duration(minutes: 2));
-        expect(mac.pushed, isEmpty);
-        expect(
-          bridge.calls.lastWhere((c) => c['job'] == 'send')['content'],
-          '5 failed (Lost connection to Test Mac)',
-        );
-        m.stop();
-        async.flushTimers();
-      });
-    });
-
-    test('5.1 N2: the computer going away mid-batch is waited for', () {
-      fakeAsync((async) {
-        pair();
-        final m = make(async, usbPort: null)..start();
-        async.flushMicrotasks();
-        mac.pushErrors['/2'] = const SocketException('reset');
-        m.sendTracks([
-          for (final p in ['/1', '/2', '/3']) {'path': p},
-        ]);
-        async.flushMicrotasks();
-        expect(mac.pushed.map((p) => p.split('|').first), ['/1']);
-        // The link goes for two minutes, then comes back.
-        mac.up = false;
-        mac.pushErrors.remove('/2');
-        async.elapse(const Duration(minutes: 2));
-        expect(mac.pushed, hasLength(1));
-        mac.up = true;
-        async.elapse(const Duration(minutes: 2));
-        expect(mac.pushed.map((p) => p.split('|').first), ['/1', '/2', '/3']);
-        expect(host.snacks.where((s) => s.contains('failed')), isEmpty);
-        m.stop();
-        async.flushTimers();
-      });
-    });
-
-    test('5.1 N2: a computer gone past the wait ends the batch', () {
-      fakeAsync((async) {
-        pair();
-        final m = make(async, usbPort: null)..start();
-        async.flushMicrotasks();
-        mac.up = false;
-        mac.pushErrors['/1'] = const SocketException('reset');
-        m.sendTracks([
-          for (final p in ['/1', '/2', '/3']) {'path': p},
-        ]);
-        async.elapse(const Duration(minutes: 12));
-        expect(mac.pushed, isEmpty);
-        expect(
-          bridge.calls.lastWhere((c) => c['job'] == 'send')['content'],
-          contains('Lost connection to Test Mac'),
-        );
-        m.stop();
-        async.flushTimers();
-      });
-    });
-
-    test('5.1 N2: a wait for the computer ends when sync is turned off', () {
-      fakeAsync((async) {
-        pair();
-        final m = make(async, usbPort: null)..start();
-        async.flushMicrotasks();
-        mac.up = false;
-        bool? back;
-        m.linkBackAfterLoss(const Duration(minutes: 10)).then((b) => back = b);
-        async.elapse(const Duration(seconds: 5));
-        expect(m.isConnected, isFalse);
-        expect(back, isNull);
-        m.stop();
-        async.flushMicrotasks();
-        expect(back, isFalse);
-        async.flushTimers();
-      });
-    });
-
-    test('not connected: nothing queued', () {
-      fakeAsync((async) {
-        final m = make(async);
-        expect(
-          m.sendTracks([
-            {'path': '/a'},
-          ]),
-          0,
-        );
-      });
-    });
-  });
-
   group('5.1 N3 wake-ups', () {
     test('woken in the background: reaches the computer, gives the ticket, '
         'ends once quiet', () {
@@ -1904,16 +1752,16 @@ void main() {
         final shown = <String>[];
         final bridge = _FoldBridge(shown);
         var cancelled = false;
-        final send = ProgressNotifier(
-          'send',
-          'Sending to Test Mac',
+        final offload = ProgressNotifier(
+          'offload',
+          'Offloading to Test Mac',
           onCancel: () => cancelled = true,
           bridge: bridge,
         )..update(1, 4, '1 of 4 songs');
         final card = session.card();
         expect(card['state'], 'busy');
-        expect(card['job'], 'send');
-        expect(card['title'], 'Sending to Test Mac');
+        expect(card['job'], 'offload');
+        expect(card['title'], 'Offloading to Test Mac');
         expect(shown, isEmpty, reason: 'folded into the wake card');
 
         platform.disconnect!();
@@ -1925,8 +1773,8 @@ void main() {
         expect(m.isConnected, isFalse);
         // The wake is over: a job still running gets its own card back,
         // where it was.
-        expect(shown, ['send 1 of 4 songs']);
-        send.finish('');
+        expect(shown, ['offload 1 of 4 songs']);
+        offload.finish('');
 
         host.background = false;
         m.handleAppResume();

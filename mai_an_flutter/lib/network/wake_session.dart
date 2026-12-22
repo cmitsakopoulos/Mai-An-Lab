@@ -8,14 +8,13 @@ import 'wake_channel.dart';
 /// phone (L4), instead of a card of their own: the ones with that
 /// computer.
 bool foldsIntoWake(String job, ProgressLook look) =>
-    job == 'send' ||
     job == 'offload' ||
     job == 'backup' ||
     (job == 'download' && look.from == ProgressEnd.computer);
 
 /// The jobs Disconnect stops: what goes to the computer. Songs coming
 /// from it stop with the link and carry on next time.
-const _stopOnDisconnect = {'send', 'offload', 'backup'};
+const _stopOnDisconnect = {'offload', 'backup'};
 
 /// Runs a wake (5.1 N3) between [WakeChannel] and the sync manager: the
 /// ticket goes to each computer the phone connects to; after a wake, the

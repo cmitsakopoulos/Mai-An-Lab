@@ -719,7 +719,7 @@ async function keepAlbumHere(album, artist) {
 function drawFetch(s) {
   const f = s.fetch || {};
   fill('libFetch', f.left ? notice('acc', 'down', 'Getting ' + nTracks(f.left) + ' here' + (f.current ? ': ' + f.current : '') + '…',
-      btn('Stop', () => post('/api/library/get_here/cancel'), 'ghost small'))
+      btn('Stop', () => post('/api/library/fetch/cancel'), 'ghost small'))
     : null);
   // A song that couldn't be got is a notification from the server.
 }

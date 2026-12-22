@@ -1201,17 +1201,6 @@ class UiServer {
           return _bad(req, e.message);
         }
         return _ok(req, {'op': op});
-      // Get songs here from the other computers (5.0 D.2).
-      case '/api/library/get_here':
-        final b = await _body(req);
-        final uids = <String>[
-          for (final p in (b['paths'] as List? ?? const []))
-            if (server.where.songIdOfRow('$p') case final int id)
-              if (server.home.catalogue.song(id)?['uid'] case final String u) u,
-        ];
-        if (uids.isEmpty) return _bad(req, 'Pick at least one song');
-        final n = server.fetches.add(uids);
-        return _ok(req, {'queued': n, 'asked': uids.length});
       // Companion or the server (5.0 D2.1).
       case '/api/role':
         final b = await _body(req);
@@ -1330,7 +1319,8 @@ class UiServer {
         if (uids.isEmpty) return _bad(req, 'Pick at least one song');
         final n = server.layout.mark(uids, on: b['on'] != false);
         return _ok(req, {'changed': n, ...server.layout.toPage()});
-      case '/api/library/get_here/cancel':
+      // Stops the songs coming here (the fill's fetches).
+      case '/api/library/fetch/cancel':
         server.fetches.cancel();
         return _ok(req);
       // Free up space (5.0 D.5): `check` says how much music is here and
@@ -1778,7 +1768,6 @@ class UiServer {
                 for (final c in (b['can'] as List?) ?? const [])
                   if (c is String) c,
               },
-              confirmed: b['confirmed'] == true,
               loc: b['loc'] is String ? b['loc'] as String : null,
               path: b['path'] is String ? b['path'] as String : null,
             ),
@@ -2154,7 +2143,6 @@ class UiServer {
             for (final c in (b['can'] as List?) ?? const [])
               if (c is String) c,
           },
-          confirmed: b['confirmed'] == true,
         );
         return _send(
           req,

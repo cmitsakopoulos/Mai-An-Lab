@@ -8,25 +8,23 @@ import 'rpc.dart';
 
 typedef FileExistsCheck = bool Function(String path);
 typedef FileSizeCheck = int? Function(String path);
-typedef SendToMacCallback = Future<int> Function(List<String> paths);
 
-/// Phone-side RPC service for Library upkeep (Phase B8) and Mac-initiated
-/// track pulls (Pack 2): rescan, missing-file cleanup, duplicate
-/// detection/removal, acoustic analysis status + streamed runs, similarity
-/// graph rebuild, and pulling tracks from the phone to the Mac.
+/// Phone-side RPC service for Library upkeep (Phase B8): rescan,
+/// missing-file cleanup, duplicate detection/removal, acoustic analysis
+/// status + streamed runs and similarity graph rebuild. (Pulling songs to
+/// the computer went in 5.3 H5: the computer keeps songs through its own
+/// fill, which streams them from the phone.)
 class RemoteUpkeepService {
   RemoteUpkeepService({
     required this.library,
     FileExistsCheck? fileExists,
     FileSizeCheck? fileSize,
-    this.sendToMac,
   }) : _fileExists = fileExists ?? _defaultExists,
        _fileSize = fileSize ?? _defaultSize;
 
   final LibraryController library;
   final FileExistsCheck _fileExists;
   final FileSizeCheck _fileSize;
-  final SendToMacCallback? sendToMac;
 
   static const rpcMethodNames = [
     'library.status',
@@ -38,7 +36,6 @@ class RemoteUpkeepService {
     'library.hash',
     'library.analyse',
     'library.rebuild_graph',
-    'library.send_to_mac',
   ];
 
   static bool _defaultExists(String path) {
@@ -121,45 +118,7 @@ class RemoteUpkeepService {
         summarize: (_) => 'rebuild_graph',
         handler: (_, _) => rebuildGraph(),
       ),
-      if (sendToMac != null)
-        RpcMethod(
-          name: 'library.send_to_mac',
-          version: 1,
-          mutates: false,
-          summarize: (p) =>
-              'paths=${p['paths'] is List ? (p['paths']! as List).length : 0}',
-          handler: (p, _) => pullToMac(p),
-        ),
     ]);
-  }
-
-  Future<Map<String, Object?>> pullToMac(Map<String, Object?> params) async {
-    final cb = sendToMac;
-    if (cb == null) {
-      throw const RpcException(
-        RpcException.unavailable,
-        'Sending tracks to the computer is not configured',
-      );
-    }
-    final raw = params['paths'];
-    if (raw is! List || raw.isEmpty) {
-      throw const RpcException(RpcException.badArgs, 'Missing paths');
-    }
-    final paths = [
-      for (final x in raw.take(200))
-        if (x is String && x.trim().isNotEmpty) x.trim(),
-    ];
-    if (paths.isEmpty) {
-      throw const RpcException(RpcException.badArgs, 'No valid track paths');
-    }
-    final count = await cb(paths);
-    if (count == 0) {
-      throw const RpcException(
-        'busy',
-        'Already sending tracks to this computer, or none of those files exist on the phone.',
-      );
-    }
-    return {'ok': true, 'queued': count};
   }
 
   Future<Map<String, Object?>> status() async {

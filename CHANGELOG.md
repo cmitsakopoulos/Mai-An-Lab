@@ -432,6 +432,12 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   on GitHub as history but are unsupported. Plan:
   docs/PLAN_REMOVE_STREAMING.md.
 - The "Streamrip Downloader" feature card in onboarding (now "Soulseek Downloader").
+- **The old ways of moving songs, now that Keep does it.** The phone no
+  longer uploads songs to the computer (*Send to Mac* and its *Sending to…*
+  card), and the computer no longer sends songs the phone asked for:
+  each device keeps songs through its own fill. The computer no longer
+  asks before streaming a song from the phone, since the phone answers or
+  says why not. A phone older than 5.3 can't ask the computer for songs.
 
 ### Security
 

@@ -94,8 +94,6 @@ class _ManagerHost implements SyncHost {
   void dismissTransferPrompt(TransferPrompt prompt) {}
   @override
   TransferQueue? get queue => _Q(queued);
-  @override
-  Future<Map<String, Object?>?> storedFeatures(String path) async => null;
 }
 
 class _Q implements TransferQueue {

@@ -546,7 +546,7 @@ class LibraryRepository {
   Future<DspFeatures?> dspFeatures(String path) =>
       _db.run(_dspFeaturesJob(path));
 
-  /// server.py `stored_features` (Send to Mac sends them along).
+  /// server.py `stored_features`: a track's features in wire form, or null.
   Future<Map<String, Object?>?> storedFeatures(String path) =>
       _db.run((db) => storedFeaturesJob(db, path));
 

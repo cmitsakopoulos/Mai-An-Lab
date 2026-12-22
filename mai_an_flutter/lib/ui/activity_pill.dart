@@ -138,7 +138,6 @@ extension on _ActivityPillState {
     final out =
         s.look.to == ProgressEnd.computer ||
         s.look.to == ProgressEnd.server ||
-        s.job == 'send' ||
         s.job == 'backup' ||
         s.job == 'offload';
     final f = s.fraction;

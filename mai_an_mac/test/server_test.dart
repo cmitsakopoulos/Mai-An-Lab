@@ -4,8 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart'
-    show DeviceRole, FileFacts, sayWhoIAm, songUidOf;
-import 'package:mai_an_core/tinytag.dart';
+    show DeviceRole, FileFacts, sayWhoIAm;
 import 'package:mai_an_core/household_logins.dart';
 import 'package:test/test.dart';
 import 'package:crypto/crypto.dart' as crypto;
@@ -1488,109 +1487,6 @@ void main() {
         404,
       );
     });
-
-    test(
-      'the phone asks for songs by uid: a tagged copy, the original kept',
-      () async {
-        final token = await pair();
-        final cat = srv.home.catalogue;
-        final music = Directory('${tmp.path}/Music')..createSync();
-        final loc = cat.ensureLocation(
-          uid: 'mac-music',
-          kind: 'folder',
-          name: 'Music',
-          root: music.path,
-        );
-        File(
-          '../mai_an_core/test/fixtures/tagged.flac',
-        ).copySync('${music.path}/04 Hyperballad.flac');
-        final before = File(
-          '${music.path}/04 Hyperballad.flac',
-        ).readAsBytesSync();
-        final r = cat.addFile(
-          loc,
-          '04 Hyperballad.flac',
-          tags: {'title': 'Hyperballad', 'artist': 'Björk', 'album': 'Post'},
-          facts: const FileFacts(codec: 'FLAC', duration: 0.4),
-        );
-        final uid = cat.song(r.songId)!['uid'] as String;
-        // A song the Mac has no file for, and one it doesn't know.
-        final noFile = cat.addFile(
-          cat.ensureLocation(uid: 'pixel', kind: 'phone', name: 'Pixel'),
-          '/storage/Music/x.flac',
-          tags: {'title': 'Phone only', 'artist': 'Someone'},
-        );
-        final phoneOnly = cat.song(noFile.songId)!['uid'] as String;
-        // A file row that reaches outside its folder (as a peer could send)
-        // is never read, and a uid is never a path.
-        File('${music.path}/../outside.flac').writeAsBytesSync(before);
-        final out = cat.addFile(
-          loc,
-          '../outside.flac',
-          tags: {'title': 'Outside', 'artist': 'Nobody'},
-        );
-        final outside = cat.song(out.songId)!['uid'] as String;
-
-        final q = await call(
-          'POST',
-          '/api/v1/songs/request',
-          token: token,
-          json: {
-            'songs': [uid, phoneOnly, 'nonesuch', outside, '../..'],
-          },
-        );
-        expect(q.status, 200);
-        expect(q.json['queued'], 1);
-        expect(q.json['missing'], [phoneOnly, 'nonesuch', outside, '../..']);
-        final t = srv.queue.items.single;
-        expect(t['song_uid'], uid);
-        expect(t['title'], 'Hyperballad');
-        expect(t['quality'], 'original');
-        expect(t['path'], startsWith('${srv.home.outbox.path}/$uid/'));
-        expect(q.json['bytes'], t['size']);
-
-        // The copy carries the song; the Mac's own file is as it was.
-        final copy = File(t['path']! as String);
-        final tag = TinyTag.get(copy.path);
-        expect(songUidOf(tag), uid);
-        expect(tag.title, 'Hyperballad');
-        expect(tag.artist, 'Björk');
-        expect(
-          File('${music.path}/04 Hyperballad.flac').readAsBytesSync(),
-          before,
-        );
-
-        final d = await call('GET', '${t['stream_path']}&token=$token');
-        expect(d.status, 200);
-        expect(d.bytes, copy.readAsBytesSync());
-
-        // Asked again: the same transfer, not a second.
-        await call(
-          'POST',
-          '/api/v1/songs/request',
-          token: token,
-          json: {
-            'songs': [uid],
-          },
-        );
-        expect(srv.queue.items, hasLength(1));
-
-        await call(
-          'POST',
-          '/api/v1/transfers/ack',
-          token: token,
-          json: {
-            'ids': [t['id']],
-          },
-        );
-        expect(
-          copy.existsSync(),
-          isFalse,
-          reason: 'the copy goes once fetched',
-        );
-        expect(Directory('${srv.home.outbox.path}/$uid').existsSync(), isFalse);
-      },
-    );
 
     test(
       'Keep on this computer from the phone marks songs by uid (5.3 H4)',

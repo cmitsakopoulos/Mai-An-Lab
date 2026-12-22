@@ -144,7 +144,6 @@ class MacPlayback {
     String? path,
     required int start,
     required int length,
-    bool confirmed = true,
     Map<String, Object?>? keep,
     bool background = false,
   }) async {
@@ -158,7 +157,6 @@ class MacPlayback {
       'path': ?path,
       'start': start,
       'length': length,
-      'confirmed': confirmed,
       // Fetched whole for the page's queue (keepAhead): the phone holds on
       // with its screen off while these come.
       'keep': ?keep,
@@ -175,7 +173,6 @@ class MacPlayback {
     if (d['refused'] == true) {
       throw StreamRefused('${d['message'] ?? 'The phone said no'}');
     }
-    if (d['needsConfirm'] == true) throw NeedsConfirm(d.cast());
     final blob = take('${d['handle']}');
     if (blob == null) throw StateError('The phone\'s answer went missing');
     return (
@@ -392,14 +389,9 @@ class MacPlayback {
   int streamed = 0;
 
   /// The devices a copy can be streamed from now: the other computers,
-  /// and the phone while it is linked. [confirmed]: the phone may send
-  /// over a costly link; [asked] gets its question when it has one.
-  List<StreamDevice> _devices(
-    List<SongCopy> all, {
-    bool confirmed = false,
-    void Function(Map<String, Object?>)? asked,
-    bool background = false,
-  }) {
+  /// and the phone while it is linked. The phone decides by its own Stream
+  /// songs setting (5.3 H0): it answers or refuses, it never asks.
+  List<StreamDevice> _devices(List<SongCopy> all, {bool background = false}) {
     final out = [...?computers?.call()];
     if (askPhone != null && (phoneLive?.call() ?? false)) {
       // The link says only the phone's name: each phone's copies are asked
@@ -417,22 +409,8 @@ class MacPlayback {
             // Relayed: another device on a fast path first, else the
             // smallest copy (5.3 R4, R8).
             slow: phoneThin?.call() ?? false,
-            fetch: (c, start, length) async {
-              try {
-                return await _phoneOrUpload(
-                  c,
-                  start,
-                  length,
-                  confirmed,
-                  background: background,
-                );
-              } on NeedsConfirm catch (q) {
-                asked?.call(q.question);
-                // A question, not a dropped link: not asked again (that
-                // held the question back by the retry pauses, ~4 s).
-                throw StreamFailed('The phone asks first', cause: q);
-              }
-            },
+            fetch: (c, start, length) =>
+                _phoneOrUpload(c, start, length, background: background),
           ),
         );
       }
@@ -447,8 +425,7 @@ class MacPlayback {
   Future<({Uint8List bytes, int total})> _phoneOrUpload(
     SongCopy c,
     int start,
-    int length,
-    bool confirmed, {
+    int length, {
     bool background = false,
   }) async {
     final key = streamKey(c);
@@ -470,7 +447,6 @@ class MacPlayback {
         path: c.path,
         start: start,
         length: length,
-        confirmed: confirmed,
         keep: _keepInfo[key],
         background: background,
       );
@@ -486,25 +462,20 @@ class MacPlayback {
   static Uint8List _bytes(List<int> b) =>
       b is Uint8List ? b : Uint8List.fromList(b);
 
-  StreamPlan _plan(
-    List<SongCopy> all,
-    Set<String> can, {
-    bool confirmed = false,
-    void Function(Map<String, Object?>)? asked,
-    SongCopy? pin,
-  }) => planStream(
-    [
-      for (final c in all)
-        if (!c.here) c,
-    ],
-    devices: _devices(all, confirmed: confirmed, asked: asked),
-    metered: false,
-    exists: (_) => false,
-    can: ffmpeg == null ? can : null,
-    pin: pin,
-    prefer: prefer?.call(),
-    original: original?.call() ?? false,
-  );
+  StreamPlan _plan(List<SongCopy> all, Set<String> can, {SongCopy? pin}) =>
+      planStream(
+        [
+          for (final c in all)
+            if (!c.here) c,
+        ],
+        devices: _devices(all),
+        metered: false,
+        exists: (_) => false,
+        can: ffmpeg == null ? can : null,
+        pin: pin,
+        prefer: prefer?.call(),
+        original: original?.call() ?? false,
+      );
 
   /// The copies of [ref] the page's quality button offers (5.0 D2.7):
   /// this computer's own that are there, and those on devices it reaches
@@ -550,25 +521,16 @@ class MacPlayback {
   }
 
   /// Opens the stream of [ref] (the copy [resolve] chose) and answers
-  /// where the page's player gets it (`{url}`), what the phone asks first
-  /// (`{needsConfirm, title, message, confirm, cancel}`: a costly link), or
-  /// `{error}`. A format the browser can't decode ([can]) is fetched whole
+  /// where the page's player gets it (`{url}`) or `{error}`. A format the browser can't decode ([can]) is fetched whole
   /// and converted.
   Future<Map<String, Object?>> prepare(
     String ref, {
     Set<String> can = const {},
-    bool confirmed = false,
     String? loc,
     String? path,
   }) async {
     final sw = Stopwatch()..start();
-    final r = await _prepare(
-      ref,
-      can: can,
-      confirmed: confirmed,
-      loc: loc,
-      path: path,
-    );
+    final r = await _prepare(ref, can: can, loc: loc, path: path);
     _logPrepared(ref, r, sw.elapsedMilliseconds);
     return r;
   }
@@ -581,11 +543,7 @@ class MacPlayback {
     final sid = songOf(ref);
     final t = (sid == null ? null : _cat.song(sid)?['title']) ?? ref;
     final from = r['from'] ?? r['device'];
-    if (r['needsConfirm'] == true) {
-      l(
-        '"$t": ${from ?? 'the phone'} asks first (${r['message'] ?? 'costly link'})',
-      );
-    } else if (r['error'] != null) {
+    if (r['error'] != null) {
       l(
         'Couldn\'t stream "$t"${from == null ? '' : ' from $from'}: ${r['error']}',
       );
@@ -598,7 +556,6 @@ class MacPlayback {
   Future<Map<String, Object?>> _prepare(
     String ref, {
     required Set<String> can,
-    required bool confirmed,
     String? loc,
     String? path,
   }) async {
@@ -648,16 +605,9 @@ class MacPlayback {
       }
     }
     await _wakeIfOnlyOnPhone(all, pin);
-    Map<String, Object?>? question;
     final StreamPlan plan;
     try {
-      plan = _plan(
-        all,
-        can,
-        confirmed: confirmed,
-        asked: (q) => question = q,
-        pin: pin,
-      );
+      plan = _plan(all, can, pin: pin);
     } on StreamFailed catch (e) {
       return {'error': e.message};
     }
@@ -678,10 +628,7 @@ class MacPlayback {
         artist: artist,
       ));
     } catch (e) {
-      // The question rides in the failure too: a stream opened first by
-      // another caller (the queue's fetch-ahead, a handover) carries its
-      // own [asked] (5.3).
-      return question ?? asksFirst(e) ?? {'error': '$e'};
+      return {'error': '$e'};
     }
     final fmt = c.format;
     if (can.isNotEmpty && !can.contains(fmt)) {
@@ -741,7 +688,7 @@ class MacPlayback {
         return true;
       }
     }
-    final devices = _devices(all, confirmed: true, background: true);
+    final devices = _devices(all, background: true);
     final plan = planFill(all, devices: devices, target: target);
     try {
       return await _fillWith(sid, plan);
@@ -832,7 +779,7 @@ class MacPlayback {
       reader(key, entry);
     }
     if (!_keeping && _keepRefs.contains(copy.path)) {
-      keepAhead(_keepRefs, confirmed: _keepConfirmed);
+      keepAhead(_keepRefs);
     }
     onStreamChange?.call();
     unawaited(streamCache.trim(streamLimit).catchError((_) => 0));
@@ -910,7 +857,6 @@ class MacPlayback {
 
   int _keepRun = 0;
   List<String> _keepRefs = const [];
-  bool _keepConfirmed = false;
   bool _keeping = false;
 
   /// Cache keys kept for the page's queue: never trimmed while it holds
@@ -923,7 +869,7 @@ class MacPlayback {
   final _keepInfo = <String, Map<String, Object?>>{};
 
   /// What [keepAhead] does now, for the page and the phone: `{state:
-  /// idle|copying|ready|waiting|needs_confirm, songs, done, bytes, total,
+  /// idle|copying|ready|waiting, songs, done, bytes, total,
   /// title?, why?}`. `songs` counts those only another device holds.
   Map<String, Object?> _keepStatus = const {'state': 'idle'};
   // Per process. Count authenticated upload traffic independently from
@@ -942,13 +888,8 @@ class MacPlayback {
 
   /// Fetches [refs] (the page's queue from the song playing on) whole when
   /// only the phone holds them, in order, while it answers. The same list
-  /// again carries on; a new one replaces it. [confirmed]: the listener
-  /// agreed to stream over a costly link.
-  void keepAhead(
-    List<String> refs, {
-    Set<String> can = const {},
-    bool confirmed = false,
-  }) {
+  /// again carries on; a new one replaces it.
+  void keepAhead(List<String> refs, {Set<String> can = const {}}) {
     // A phone that keeps answering while locked: nothing to copy, the
     // songs stream as they play (what is kept is let go).
     if (!(phoneSleeps?.call() ?? true)) refs = const [];
@@ -960,15 +901,10 @@ class MacPlayback {
         [
           for (var i = 0; i < refs.length; i++) refs[i] == _keepRefs[i],
         ].every((x) => x);
-    if (same &&
-        (_keeping || keepStatus['state'] == 'ready') &&
-        (!confirmed || _keepConfirmed)) {
-      return;
-    }
+    if (same && (_keeping || keepStatus['state'] == 'ready')) return;
     final run = ++_keepRun;
     _keepRefs = refs;
-    _keepConfirmed = confirmed;
-    unawaited(_keepLoop(run, refs, can, confirmed));
+    unawaited(_keepLoop(run, refs, can));
   }
 
   /// Lets go of what [keepAhead] holds (the page stopped).
@@ -979,12 +915,7 @@ class MacPlayback {
     onStreamChange?.call();
   }
 
-  Future<void> _keepLoop(
-    int run,
-    List<String> refs,
-    Set<String> can,
-    bool confirmed,
-  ) async {
+  Future<void> _keepLoop(int run, List<String> refs, Set<String> can) async {
     _keeping = true;
     try {
       final need = <(SongCopy, List<SongCopy>, String)>[];
@@ -1008,7 +939,7 @@ class MacPlayback {
         // The copy streaming would choose, else the phone's best.
         SongCopy c = phone.first;
         try {
-          final p = _plan(all, can, confirmed: confirmed);
+          final p = _plan(all, can);
           if (p.copy != null && p.copy!.locationKind == 'phone') c = p.copy!;
         } on StreamFailed {
           // Not reachable now: still listed, so the status says so.
@@ -1067,15 +998,8 @@ class MacPlayback {
         }
         _keepSay(status('copying', title));
         _keepInfo[key] = {'i': i, 'n': need.length};
-        Map<String, Object?>? question;
         try {
-          final plan = _plan(
-            all,
-            can,
-            confirmed: confirmed,
-            asked: (q) => question = q,
-            pin: c,
-          );
+          final plan = _plan(all, can, pin: c);
           final st = await (_opening[key] ??= _open(
             key,
             c,
@@ -1104,12 +1028,7 @@ class MacPlayback {
           bytes += st.total;
         } catch (e) {
           if (run != _keepRun) return;
-          question ??= asksFirst(e);
-          _keepSay(
-            question != null
-                ? status('needs_confirm', title, '${question!['message']}')
-                : status('waiting', title, '$e'),
-          );
+          _keepSay(status('waiting', title, '$e'));
           return;
         } finally {
           _keepInfo.remove(key);
@@ -1550,29 +1469,5 @@ class MacPlayback {
   }
 }
 
-/// The phone asks before sending over a costly link: [question] is what
-/// it asks (`{needsConfirm, title, message, confirm, cancel}`).
-/// The question a failed stream holds ([NeedsConfirm], as the phone
-/// asked it), if any.
-Map<String, Object?>? asksFirst(Object? e) {
-  for (var i = 0; i < 4 && e != null; i++) {
-    if (e is NeedsConfirm) return e.question;
-    e = e is StreamFailed ? e.cause : null;
-  }
-  return null;
-}
-
-/// A stream's failure in words, with the cause it carries.
-String _why(Object e) {
-  if (asksFirst(e) case final q?) {
-    return 'the phone asks first (${q['message'] ?? 'costly link'})';
-  }
-  return e is StreamFailed ? e.message : '$e';
-}
-
-class NeedsConfirm implements Exception {
-  const NeedsConfirm(this.question);
-  final Map<String, Object?> question;
-  @override
-  String toString() => '${question['message'] ?? 'The phone asks first'}';
-}
+/// A stream's failure in words.
+String _why(Object e) => e is StreamFailed ? e.message : '$e';

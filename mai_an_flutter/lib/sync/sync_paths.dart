@@ -329,7 +329,6 @@ extension SyncWake on CompanionSyncManager {
   /// next wake brings the link back.
   void disconnectForNow() {
     if (!_enabled || isAsleep) return;
-    cancelSend();
     // Offload, backup and downloads from it stop too, so none of them
     // reports "lost the connection" for a link the user ended.
     for (final j in ProgressNotifier.computerJobs.toList()) {

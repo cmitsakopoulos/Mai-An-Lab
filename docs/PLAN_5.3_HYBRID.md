@@ -1,8 +1,9 @@
 # 5.3: three sync modes, one way to move songs
 
-Written 2026-12-21. Branch: `ios/5.3`. Status: H0–H3 built and
-committed 2026-12-22 (device test pending); H4 built 2026-12-22 (log:
-`LOG_5.3_FIXES.md`, "One way in: Keep"); H5 next.
+Written 2026-12-21. Branch: `ios/5.3`. Status: all stages built.
+H0–H3 committed 2026-12-22, H4 (`LOG_5.3_FIXES.md`, "One way in: Keep")
+and H5 (same log, "Clean up after Keep") built 2026-12-22. Device test
+pending.
 
 ## Why
 
@@ -261,6 +262,11 @@ Plan as written:
   release notes.
 - Android and Mac only. Leave the iOS code in place: it follows the same
   Dart changes.
+- Built: the phone's `sendTracks` worker and RPC `library.send_to_mac`,
+  the Mac's `/api/v1/songs/request` and `get_here`, and the Mac's
+  `needsConfirm` chain for `file.range` are gone. No settings keys were
+  left over. The 5.3.0 release notes are the `CHANGELOG.md` [Unreleased]
+  section (Added: Keep; Removed: the old ways).
 
 ## Decided (2026-12-21)
 

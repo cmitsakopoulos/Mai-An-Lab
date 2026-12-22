@@ -442,7 +442,8 @@ class CompanionClient {
     return r.json();
   }
 
-  /// Send one library track to the Mac ("Send to Mac"). [meta] carries
+  /// Push one library track to the Mac (the old Send to Mac; the app no
+  /// longer calls it since 5.3 H5, the tests still do). [meta] carries
   /// artist/album (the Mac files it under them), optional `dsp_features`,
   /// and `remaining`: tracks still to come in this batch.
   Future<Map<String, Object?>> pushTrack(

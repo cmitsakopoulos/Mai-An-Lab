@@ -47,8 +47,6 @@ class _Host implements SyncHost {
       manager.transferPromptClosed(prompt);
   @override
   TransferQueue? get queue => q;
-  @override
-  Future<Map<String, Object?>?> storedFeatures(String path) async => null;
 }
 
 class _Player extends ChangeNotifier implements RemotePlayer {

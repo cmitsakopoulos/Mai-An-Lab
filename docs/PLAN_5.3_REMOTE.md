@@ -1,7 +1,10 @@
 # Away from home: streaming and sync over the remote link (5.3.0)
 
-Status: plan, 2026-12-21. Nothing built. Part of 5.3.0 (latent bugs found
-while asking why remote streaming never worked).
+Status (2026-12-22): R1–R4 and R6–R10 built and committed (b683bda);
+R5 waits on the user. R10's Local/Hybrid/Streamed presets were then
+replaced by per-device sync modes: `docs/PLAN_5.3_HYBRID.md` (H0–H5,
+all built). Part of 5.3.0 (latent bugs found while asking why remote
+streaming never worked).
 
 Goal: out of the house, the phone streams from and syncs with the Mac (or a
 home server) reliably and for free. Free means n0's public relays as the

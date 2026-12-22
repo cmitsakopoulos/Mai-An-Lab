@@ -8,6 +8,25 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Clean up after Keep (H5, 2026-12-22)
+
+Plan: `docs/PLAN_5.3_HYBRID.md` H5. Removals only, nothing new to see.
+Phone parts are shared Dart; the Mac parts need the Companion.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| H5.1 | The phone's upload of songs to the computer is gone: the `sendTracks` worker (its *Sending to …* card and Retry), RPC `library.send_to_mac`, and `SyncHost.storedFeatures`, which only it used. Keep on (computer) replaced it in H4. The `'send'` job id leaves the wake card, Disconnect and activity pill lists. `CompanionClient.pushTrack` stays for the tests. | `lib/sync/sync_manager.dart`, `upkeep_rpc.dart`, `sync_paths.dart`, `app_sync_host.dart`, `lib/main.dart`, `lib/core/progress_notify.dart`, `lib/network/wake_session.dart`, `lib/ui/activity_pill.dart` | all | shared Dart; iOS loses the same RPC |
+| H5.2 | Mac: `POST /api/v1/songs/request` is gone (`_songsRequest`, `sendSongs`): the phone keeps songs through its own fill since H4. A phone older than H4 that asks gets 404. The Library page's `/api/library/get_here` is gone; its Stop button now posts `/api/library/fetch/cancel` (stops the fill's fetches, as before). | Mac `src/server.dart`, `src/ui_server.dart`, `src/ui/page_library.dart` | Mac | needs the Companion; the apps ship together |
+| H5.3 | Mac: no more `needsConfirm` for `file.range`. Since H0 a phone answers a range or refuses it (`StreamRefused`), so the `confirmed` flag, `NeedsConfirm`, `asksFirst`, the *needs_confirm* keep status and the Mac player's confirm prompt went from `phoneRange`, `prepare` and `keepAhead`. Offload's cost question (`phone.offload_start`) is separate and stays. | Mac `src/playback.dart`, `src/ui_server.dart`, `src/ui/mac_player.dart` | Mac | none (the phone side went in H0) |
+| H5.4 | Tests: removed the ones for the deleted paths (`sync_manager_test` *Send to computer*, `upkeep_rpc_test` `library.send_to_mac`, Mac `server_test` songs-request, `playback_test` question test); the wake-card fold test uses an offload job; Mac `wake_test` names `library.rescan`. | `mai_an_flutter/test/…`, `mai_an_mac/test/…` | all | none |
+
+No settings keys were left over (C1–C6 removed theirs). iOS code is
+left in place.
+
+Checked: `flutter analyze` (two known `onReorder` infos), `dart analyze`
+on the Mac clean, full Mac `dart test` (one known failure,
+`background_upload_interop_test`). Not checked on devices yet.
+
 ## One way in: Keep (H4, 2026-12-22)
 
 Plan: `docs/PLAN_5.3_HYBRID.md` H4. Phone parts are shared Dart, so iOS
@@ -24,8 +43,7 @@ gets them on merge; the Mac parts need the Companion (`mai_an_mac`).
 Still on the transfer queue, on purpose: the Mac's *Send to phone* and
 *Choose files to send* (any file, not only catalogue songs) and Soulseek
 deliveries from the host. The phone's upload worker (`sendTracks`, RPC
-`library.send_to_mac`) and the Mac's `/api/v1/songs/request` stay until
-H5 removes them.
+`library.send_to_mac`) and the Mac's `/api/v1/songs/request` went in H5.
 
 Checked: `flutter analyze` (two known `onReorder` infos), `dart analyze`
 on the Mac clean; tests updated (`grey_library_test`, `sync_hub_test`,

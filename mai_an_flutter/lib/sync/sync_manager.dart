@@ -15,7 +15,6 @@ import 'package:mai_an_core/catalogue.dart'
         StreamNotNow,
         parseDeviceKeepFormat;
 
-import '../core/notify.dart' show Notices;
 import '../data/library_repository.dart' show LibraryRepository;
 import '../core/progress_notify.dart';
 import '../downloads/household_downloads.dart';
@@ -42,16 +41,14 @@ import 'now_share.dart';
 import 'queue_share.dart';
 import 'live_link.dart';
 import 'rpc.dart';
-import '../network/ride_through.dart'
-    show HeldForPath, isLinkLoss, rebaseCompanionUrl, rideThrough;
-import '../downloads/companion_download.dart' show JobCancelled;
+import '../network/ride_through.dart' show rebaseCompanionUrl;
 
 part 'sync_paths.dart';
 
 /// utils/sync/manager.py: the phone's Companion & Sync coordinator.
 /// Discovery (beacons, the USB tunnel and the saved address), PIN pairing,
 /// the heartbeat, the idle auto-off, transfers offered by the Mac and the
-/// Send to Mac worker. The dialogs and snackbars are the host's
+/// fill that keeps songs on this phone. The dialogs and snackbars are the host's
 /// ([SyncHost]), so this runs and is tested without widgets.
 
 const _probeInterval = Duration(seconds: 4);
@@ -102,9 +99,6 @@ const _findQueryWait = Duration(seconds: 3);
 /// Failed downloads of one transfer before auto-accept leaves it to the
 /// dialog.
 const _autoAcceptMaxFailures = 2;
-
-/// Consecutive network failures before a Send to Mac batch gives up.
-const _maxSendNetFailures = 3;
 
 /// `transfer_quality_label`: the format profile the Mac encodes to (from the
 /// shared C6 format table), or for "original" the source file's format
@@ -251,9 +245,6 @@ abstract class SyncHost {
   void dismissTransferPrompt(TransferPrompt prompt);
 
   TransferQueue? get queue;
-
-  /// server.py `stored_features`: a track's features in wire form, or null.
-  Future<Map<String, Object?>?> storedFeatures(String path);
 }
 
 /// The PIN dialog's contents and its Connect action.
@@ -576,11 +567,6 @@ class CompanionSyncManager extends ChangeNotifier {
   final _unackedIds = <String>{};
   final _autoFailures = <String, int>{};
 
-  /// Send to Mac: tracks waiting to be pushed, and whether the worker runs.
-  final _sendQueue = <Map<String, Object?>>[];
-  Future<void>? _sendTask;
-  bool _sendCancelled = false;
-
   /// Bumped to end the probe and heartbeat loops (asyncio task.cancel).
   int _gen = 0;
   int? _probeGen, _heartbeatGen;
@@ -776,11 +762,7 @@ class CompanionSyncManager extends ChangeNotifier {
         'fill',
         'Keeping songs on this phone',
         onCancel: () => _fillCancelled = true,
-        look: transferLook(
-          'fill',
-          toComputer: false,
-          live: total >= liveSongs,
-        ),
+        look: transferLook('fill', toComputer: false, live: total >= liveSongs),
       );
       card.update(tried - 1, total, '$tried of $total');
       final again = w['why'] == FillWhy.better.name;
@@ -3164,172 +3146,6 @@ class CompanionSyncManager extends ChangeNotifier {
 
   void transferPromptClosed(TransferPrompt p) {
     if (identical(_transferPrompt, p)) _transferPrompt = null;
-  }
-
-  // ── Send to Mac ────────────────────────────────────────────────────────────
-
-  bool get isSending => _sendTask != null;
-
-  /// Queue library tracks (maps with `path`, and `title`/`artist`/`album`)
-  /// for the Mac. One worker drains the queue, so a second tap mid-send
-  /// extends the batch. Returns how many were newly queued.
-  int sendTracks(List<Map<String, Object?>> tracks) {
-    if (client == null || !isConnected) return 0;
-    final queued = {for (final t in _sendQueue) t['path']};
-    final fresh = [
-      for (final t in tracks)
-        if (_truthy(t['path']) && !queued.contains(t['path'])) t,
-    ];
-    _sendQueue.addAll(fresh);
-    if (fresh.isNotEmpty && !isSending) {
-      _sendCancelled = false;
-      _sendTask = _sendWorker().whenComplete(() => _sendTask = null);
-    }
-    return fresh.length;
-  }
-
-  void cancelSend() => _sendCancelled = true;
-
-  Future<void> _sendWorker() async {
-    final mac = _macName();
-    final notifier = ProgressNotifier(
-      'send',
-      'Sending to $mac',
-      onCancel: cancelSend,
-      onTimeout: cancelSend,
-      asksPermission: true,
-      look: transferLook('send'),
-    );
-    var sent = 0, dup = 0, failed = 0, netFailures = 0;
-    final conversionNotes = <String>{};
-    var error = '';
-    // What a lost link left unsent: the card's Retry sends it (L6).
-    final retry = <Map<String, Object?>>[];
-    final stillOk = pathGuard(automatic: false, what: 'sending to $mac');
-    try {
-      await activity(() async {
-        while (_sendQueue.isNotEmpty && !_sendCancelled) {
-          final t = _sendQueue.removeAt(0);
-          final path = t['path']! as String;
-          final title = _firstNonEmpty([
-            t['track_title'],
-            t['title'],
-          ], path.split('/').last);
-          final done = sent + dup + failed;
-          final total = done + _sendQueue.length + 1;
-          // A long send asks for the status bar chip (L3).
-          if (total >= liveSongs && !notifier.look.live) {
-            notifier.look = notifier.look.copyWith(live: true);
-          }
-          notifier.update(done, total, '$title · ${done + 1} of $total');
-          final meta = <String, Object?>{
-            'title': title,
-            'artist': _firstNonEmpty([t['artist_name'], t['artist']], ''),
-            'album': _firstNonEmpty([t['album'], t['album_title']], ''),
-            'dsp_features': await _storedFeatures(path),
-            // Where the file is on this phone: the Mac knows the song by it
-            // (it asked for the song), so the file joins that song.
-            'phone_path': path,
-            'remaining': _sendQueue.length,
-          };
-          try {
-            // 5.1 N2: each try on the path in use now; a dropped link
-            // waits for the computer instead of failing the batch.
-            final reply = await rideThrough(
-              path,
-              (_) async {
-                final c = client;
-                if (c == null || !isConnected) {
-                  throw const SocketException('No link to the computer');
-                }
-                return c.pushTrack(path, meta);
-              },
-              linkBack: linkBackAfterLoss,
-              stillOk: stillOk,
-              cancelled: () => _sendCancelled,
-              isLoss: (e) => isLinkLoss(e) || isNetworkError(e),
-              maxTries: 4,
-              // L6: the same card says it's paused, and "Resumed" after.
-              say: (m) => notifier.pause('Paused · $mac out of reach. $m'),
-            );
-            if (_truthy(reply['duplicate'])) {
-              dup++;
-            } else {
-              sent++;
-            }
-            if (reply['conversion_note'] case final String note) {
-              conversionNotes.add(note);
-            }
-            netFailures = 0;
-          } on JobCancelled {
-            _sendQueue.insert(0, t);
-            break;
-          } on HeldForPath {
-            // The link came back on a costlier path and the user said no.
-            _sendQueue.insert(0, t);
-            error = 'Stopped: the link moved to a costlier path';
-            break;
-          } on CompanionAuthError {
-            await _dropCurrent();
-            _setDisconnected('Pairing was revoked on the computer');
-            failed++;
-            error = 'Pairing was revoked on the computer';
-            break;
-          } catch (e) {
-            failed++;
-            debugPrint('Send to Mac failed for $path: $e');
-            // Past the ride-through's wait: the computer is gone for now.
-            if (isNetworkError(e) && !isConnected ||
-                isNetworkError(e) && ++netFailures >= _maxSendNetFailures) {
-              error = 'Lost connection to $mac';
-              retry.add(t);
-              break;
-            }
-          }
-          notifyListeners();
-        }
-      });
-    } finally {
-      failed += _sendQueue.length;
-      if (retry.isNotEmpty || error.startsWith('Stopped:')) {
-        retry.addAll(_sendQueue);
-      }
-      _sendQueue.clear();
-      final cancelled = _sendCancelled;
-      _sendCancelled = false;
-      final parts = [
-        if (sent > 0) 'Sent ${_plural(sent, 'track')} to $mac',
-        if (dup > 0) '$dup already there',
-        if (failed > 0)
-          cancelled && error.isEmpty ? 'cancelled' : '$failed failed',
-        ...conversionNotes,
-      ];
-      final summary = parts.join(' · ') + (error.isNotEmpty ? ' ($error)' : '');
-      // The send's own notification is where the outcome is said.
-      notifier.finish(
-        summary,
-        retry.isEmpty || cancelled
-            ? null
-            : (
-                'Retry',
-                Notices.button(() {
-                  if (sendTracks(retry) == 0 && !isSending) {
-                    host.snack("Can't send yet: $mac isn't connected.");
-                  }
-                }, until: const Duration(hours: 6)),
-              ),
-      );
-      notifyListeners();
-    }
-  }
-
-  Future<Map<String, Object?>?> _storedFeatures(String path) async {
-    try {
-      return await host.storedFeatures(path);
-    } catch (e) {
-      debugPrint('db lookup failed: $e');
-      return null;
-    }
   }
 
   Future<void> _flushAcks() async {

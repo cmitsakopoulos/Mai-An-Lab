@@ -171,8 +171,4 @@ class AppSyncHost implements SyncHost {
     );
     return ok ?? false;
   }
-
-  @override
-  Future<Map<String, Object?>?> storedFeatures(String path) async =>
-      library.repository?.storedFeatures(path);
 }
