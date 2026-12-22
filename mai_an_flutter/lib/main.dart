@@ -748,9 +748,10 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     onKeep: macCopy.served,
     // 5.3 stream quality: AAC for the computer's player on a metered or
     // relayed path, made here, kept for the parts that follow. Android
-    // only: iOS has no encoder bridge yet, so it offers file.range v1 and
-    // the computer asks for the file as it is.
-    convert: Platform.isAndroid
+    // (TranscodeBridge.kt) and iOS (TranscodeBridge.swift) have the
+    // encoder bridge, so both offer file.range v2; elsewhere v1, and the
+    // computer asks for the file as it is.
+    convert: Platform.isAndroid || Platform.isIOS
         ? StreamConverter(
             dir: Directory('${Directory.systemTemp.path}/stream_converted'),
             toAac: (src, dst, kbps) =>
