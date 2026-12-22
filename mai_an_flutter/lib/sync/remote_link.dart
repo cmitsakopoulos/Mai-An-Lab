@@ -566,7 +566,7 @@ class RemoteLink extends ChangeNotifier {
     const t = Duration(seconds: 8);
     final c = HttpClient()..connectionTimeout = t;
     try {
-      final req = await c.getUrl(Uri.parse('$url/ping')).timeout(t);
+      final req = await c.getUrl(p2pRelayPing(url)).timeout(t);
       final res = await req.close().timeout(t);
       await res.drain<void>().catchError((_) {});
       if (res.statusCode != 200) throw HttpException('${res.statusCode}');

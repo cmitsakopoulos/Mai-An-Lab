@@ -215,12 +215,22 @@ GraphLayout layoutGraph(
 /// graph JSON.
 const companionGraphBox = (w: 760.0, h: 360.0);
 
-/// [graph] with the Companion's layout added under `layout`.
-Map<String, Object?> withLayout(Map<String, Object?> graph) => {
-  ...graph,
-  'layout': layoutGraph(
-    graph,
-    w: companionGraphBox.w,
-    h: companionGraphBox.h,
-  ).toJson(),
-};
+/// [graph] with the layout for the page's box added under `layout`: the
+/// size the page asks for ([w] × [h]), so its words keep their size in a
+/// narrow window, or [companionGraphBox].
+Map<String, Object?> withLayout(
+  Map<String, Object?> graph, {
+  double? w,
+  double? h,
+}) {
+  final width = (w ?? companionGraphBox.w).clamp(280.0, 2000.0);
+  return {
+    ...graph,
+    'layout': layoutGraph(
+      graph,
+      w: width,
+      h: (h ?? companionGraphBox.h).clamp(200.0, 2000.0),
+      labelWidth: width < 560 ? 92 : 120,
+    ).toJson(),
+  };
+}

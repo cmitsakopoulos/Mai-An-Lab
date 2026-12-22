@@ -328,7 +328,8 @@ Future<int> _serve(_Args a) async {
   // As CompanionServer.role decides it, before the server exists.
   final role = settings.get('role');
   final asServer =
-      Platform.isLinux || role == 'server' || (role != 'companion' && headless);
+      role == 'server' ||
+      (headless && (Platform.isLinux || role != 'companion'));
   switch (a.opts['low-power']) {
     case null:
       break;
@@ -355,8 +356,10 @@ Future<int> _serve(_Args a) async {
     p2p: !a.flags.contains('no-remote'),
     beaconUdpPort: a.intOpt('udp-port') ?? udpPort,
     beaconTargets: a.flags.contains('no-announce') ? const [] : null,
-    // 5.2 D17/D18: Linux is the server, always; only macOS checks its VPN.
-    serverOnly: Platform.isLinux,
+    // Linux without a screen is the server, always (5.2 D17); on a desktop
+    // it is a Companion like a Mac (5.3 fixes N3). Only macOS checks its VPN
+    // (D18), so Linux still never logs in to Soulseek.
+    serverOnly: Platform.isLinux && headless,
     vpnCheck: Platform.isMacOS,
     log: _log,
   );

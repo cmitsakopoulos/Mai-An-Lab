@@ -213,6 +213,14 @@ File _updateApk(Directory tmp) {
   return fixture;
 }
 
+/// As the Companion decides it (os_linux.dart).
+bool get _hasScreen =>
+    Platform.isMacOS ||
+    [
+      'DISPLAY',
+      'WAYLAND_DISPLAY',
+    ].any((k) => (Platform.environment[k] ?? '').isNotEmpty);
+
 void main() {
   late Directory tmp;
   late _Mac mac;
@@ -688,7 +696,10 @@ void main() {
         deviceName: 'Pixel 8',
       );
       c.authToken = await c.pair('4821');
-      expect(await c.pageLink(), isNull, reason: 'closed off a server');
+      // Open from the start only on a server without a screen.
+      if (_hasScreen) {
+        expect(await c.pageLink(), isNull, reason: 'closed off a server');
+      }
       final http = HttpClient();
       addTearDown(() => http.close(force: true));
       final on = await http.postUrl(
@@ -730,9 +741,9 @@ void main() {
       c.authToken = await c.pair('4821');
       c.rttMs = 7;
       c.streamCacheBytes = 8192;
-      // A Mac with a screen is a Companion (5.0 D2.1), Linux always a
-      // server (5.2 D17).
-      final role = Platform.isMacOS ? 'companion' : 'server';
+      // A computer with a screen is a Companion (5.0 D2.1, 5.3 fixes N3),
+      // Linux without one the server (5.2 D17).
+      final role = _hasScreen ? 'companion' : 'server';
       expect((await c.ping())['role'], role);
       final n = (await c.network())!;
       expect((n['me'] as Map)['name'], isA<String>());

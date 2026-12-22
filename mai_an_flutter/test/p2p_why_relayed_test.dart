@@ -3,6 +3,18 @@ import 'package:mai_an_lab/sync/p2p_link.dart';
 
 /// 5.3 R2: why a link stays on the relay, from iroh's network check.
 void main() {
+  test('the relay check asks the name its certificate has', () {
+    // iroh writes its own relays with the DNS root dot.
+    expect(
+      '${p2pRelayPing('https://use1-1.relay.n0.iroh.link./')}',
+      'https://use1-1.relay.n0.iroh.link/ping',
+    );
+    expect(
+      '${p2pRelayPing('http://10.0.0.2:3340/r')}',
+      'http://10.0.0.2:3340/r/ping',
+    );
+  });
+
   test('the network check names what stands in the way', () {
     expect(p2pWhyRelayed(const {}), isNull, reason: 'no check yet');
     expect(

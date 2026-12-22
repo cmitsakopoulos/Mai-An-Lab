@@ -1134,7 +1134,8 @@ class CompanionServer {
   /// notifications and no buttons that would open a window here.
   final bool headless;
 
-  /// Locked to the server role whatever the setting says (5.2 D17: Linux).
+  /// Locked to the server role whatever the setting says (5.2 D17: Linux
+  /// without a screen).
   final bool serverOnly;
 
   /// Whether this platform can check its VPN before a provider login (5.2
@@ -1142,7 +1143,7 @@ class CompanionServer {
   final bool vpnCheck;
 
   static const serverLocked =
-      'This computer can only be the server: Companions run on macOS.';
+      'This computer has no screen, so it can only be the server.';
   static const serverNoDownload =
       "Servers don't download: choose the phone or a Companion.";
 
@@ -3155,8 +3156,8 @@ class CompanionServer {
   final _graphTimeline = GraphTimeline();
 
   /// The household from this computer: [NetworkGraph]'s JSON, or null
-  /// before the catalogue is open.
-  Map<String, Object?>? networkGraph() {
+  /// before the catalogue is open. [w] × [h]: the size it is drawn at.
+  Map<String, Object?>? networkGraph({double? w, double? h}) {
     if (!home.catalogueOpen) return null;
     final cat = home.catalogue;
     final here = home.sync.deviceUid;
@@ -3315,6 +3316,8 @@ class CompanionServer {
           },
         ).toJson(),
       ),
+      w: w,
+      h: h,
     );
   }
 

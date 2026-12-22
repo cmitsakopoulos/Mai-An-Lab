@@ -139,7 +139,7 @@ function streamPrefs(sp) {
     el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'Stream from first'),
       el('div', {class: 'x'}, firstText + ' A device whose file is above the quality allowed gives way to one at it.')), first),
     el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'Stream originals on metered networks'),
-      el('div', {class: 'x'}, 'Metered: the phone on mobile data or a Wi-Fi marked metered, or this Mac on a hotspot or Low Data Mode. Other networks always stream the original; when only the relay connects, songs play at Optimised (AAC 256).')),
+      el('div', {class: 'x'}, 'Metered: the phone on mobile data or a Wi-Fi marked metered, or this computer on a hotspot or Low Data Mode. Other networks always stream the original; when only the relay connects, songs play at Optimised (AAC 256).')),
       el('label', {class: 'switch'}, input, el('span', {}))),
     on ? null : el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'Quality on metered networks'),
       el('div', {class: 'x'}, 'The highest streamed there. A file already at or below it plays as it is.')), tier),
@@ -200,10 +200,11 @@ function renderLayout(s) {
   const mirrors = choice !== 'independent';
   fill('layRight', badge(L.missing ? L.missing + ' to come' : 'All here', L.missing ? '' : 'ok'));
   const server = s.role === 'server';
-  // 5.2 D17: Linux is always the server; the switch is shown, not offered.
+  // 5.2 D17: Linux without a screen is always the server; the switch is
+  // shown, not offered.
   const roleSeg = s.server_only ? badge('The server') : el('div', {class: 'seg', role: 'group', 'aria-label': 'This computer is'},
     ...ROLES.map(([k, label]) => el('button', {class: s.role === k ? 'on' : '', 'aria-pressed': String(s.role === k), onclick: () => setRole(k, choice)}, label)));
-  const roleText = (ROLES.find(r => r[0] === s.role) || ROLES[0])[2] + (s.server_only ? ' On Linux, Mai An is always the server.' : '');
+  const roleText = (ROLES.find(r => r[0] === s.role) || ROLES[0])[2] + (s.server_only ? ' It has no screen, so it is always the server.' : '');
   fill('layBody',
     el('div', {class: 'opt', style: 'border-top:0'},
       el('div', {}, el('div', {class: 't'}, 'This computer is'), el('div', {class: 'x'}, roleText)),
@@ -265,7 +266,7 @@ function serverPrompt(now) {
       subtitle: 'How should it sync?',
       width: '560px',
       body: [
-        el('div', {class: 'small'}, "As the server, this Mac won't play or download. Downloads will run on your phone or another Companion. A download running here stops, and the Soulseek login kept here are deleted. Your phone and any Companion can still stream songs from it."),
+        el('div', {class: 'small'}, "As the server, this computer won't play or download. Downloads will run on your phone or another Companion. A download running here stops, and the Soulseek login kept here are deleted. Your phone and any Companion can still stream songs from it."),
         holder,
         text,
       ],

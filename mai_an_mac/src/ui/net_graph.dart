@@ -67,6 +67,33 @@ function text(parent, cls, x, y, s) {
   return t;
 }
 
+/// Shortens [t] to [max] wide with an ellipsis (its words are set already).
+function fit(t, max) {
+  let s = t.textContent;
+  if (!s || t.getComputedTextLength() <= max) return;
+  while (s.length > 1) {
+    s = s.slice(0, -1);
+    t.textContent = s.trimEnd() + '…';
+    if (t.getComputedTextLength() <= max) return;
+  }
+}
+
+/// A device's name on the graph: a computer's network suffix says nothing.
+const plainName = s => String(s || '').replace(/\.(local|lan|home)$/i, '');
+
+/// The box to ask core's layout for: the stage's own size, so words keep
+/// theirs in a narrow window; a large stage is drawn larger instead. In
+/// steps of 10, so a scrollbar doesn't ask again.
+export function graphBox(stage, count) {
+  const r = stage.getBoundingClientRect();
+  if (r.width < 100) return {w: W, h: H};
+  const fits = getComputedStyle(stage).overflow === 'hidden' && r.height > 200;
+  const w = r.width - 10, h = fits ? r.height - 14 : count <= 4 ? 290 : count <= 7 ? 340 : 380;
+  const z = Math.max(1, Math.min(1.6, w / W, h / H));
+  const step = v => Math.round(v / z / 10) * 10;
+  return {w: Math.max(280, step(w)), h: Math.max(200, step(h))};
+}
+
 function nodeLine(n, e, lens) {
   if (lens === 'sync') {
     if (n.here) return 'Holds the newest';
@@ -300,8 +327,11 @@ export function drawGraph(host, g, lens, on, opts = {}) {
   }
   svg.dataset.lens = lens;
   const [E, N] = svg.children;
-  // Core's layout (round 2 D2) when the Companion sent one for this box.
-  const L = g.layout && g.layout.w === W && g.layout.h === H && g.layout.nodes ? g.layout : null;
+  // Core's layout (round 2 D2), in the box the page asked for.
+  const L = g.layout && g.layout.w && g.layout.h && g.layout.nodes ? g.layout : null;
+  const vw = L ? L.w : W, vh = L ? L.h : H;
+  const box = `0 0 ${vw} ${vh}`;
+  if (svg.getAttribute('viewBox') !== box) svg.setAttribute('viewBox', box);
   const pos = L ? new Map(Object.entries(L.nodes).map(([k, p]) => [k, [p.x, p.y]])) : layout(g.nodes);
   const byUid = new Map(g.nodes.map(n => [n.uid, n]));
   const edgeOf = new Map(g.edges.map(e => [e.b, e]));
@@ -400,7 +430,29 @@ export function drawGraph(host, g, lens, on, opts = {}) {
     const relay = keyed(ge, 'relay', () => sv('circle', {class: 'ng-relay', r: '5'}));
     relay.setAttribute('cx', lx); relay.setAttribute('cy', ly);
     relay.style.display = e.path === 'relay' ? '' : 'none';
-    text(ge, 'ng-elabel', lx, ly - (e.path === 'relay' ? 11 : 7), (crowded && !isSel) ? '' : edgeLabel(e, n, lens) + (e.path === 'relay' && lens === 'links' && relayName ? ' · ' + relayName : ''));
+    // The link's words go where they are clear of both devices and the name
+    // under the upper one, shorter when there is little room, else nowhere
+    // (the inspector has them).
+    const words = (crowded && !isSel) ? '' : edgeLabel(e, n, lens);
+    const tries = words ? [e.path === 'relay' && lens === 'links' && relayName ? words + ' · ' + relayName : words, words, msText(e.rtt_ms)] : [''];
+    const steep = Math.abs(b[1] - a[1]) > Math.abs(b[0] - a[0]) * 1.2;
+    let ex = lx, ey = ly - (e.path === 'relay' ? 11 : 7), room = len - G.ra - G.rb - 14, anchor = 'middle';
+    if (steep) {
+      const [up, low, ru, rl] = a[1] < b[1] ? [a, b, G.ra, G.rb] : [b, a, G.rb, G.ra];
+      const top = up[1] + ru + 42, bottom = low[1] - rl - 4;
+      ey = (top + bottom) / 2 + 4;
+      const right = lx < vw * 0.6;
+      ex = lx + (right ? 12 : -12);
+      anchor = right ? 'start' : 'end';
+      room = bottom - top < 13 ? 0 : (right ? vw - ex : ex) - 6;
+    }
+    const et = text(ge, 'ng-elabel', ex, ey, tries[0]);
+    et.setAttribute('text-anchor', anchor);
+    for (const s of tries) {
+      et.textContent = s;
+      if (!s || et.getComputedTextLength() <= room) break;
+      et.textContent = '';
+    }
     // A sleeping phone that a push can reach: a small bell.
     const bell = keyed(ge, 'bell', () => {
       const s = icon('bell');
@@ -495,8 +547,13 @@ export function drawGraph(host, g, lens, on, opts = {}) {
       return s;
     });
     ic.dataset.role = n.role;
-    text(gn, 'ng-name', 0, r + 22, n.name);
-    text(gn, 'ng-sub', 0, r + 37, nodeLine(n, e, lens));
+    // Words stay inside the picture and off the next device's.
+    // The middle one's narrower in a small box: links leave it below too.
+    const wide = Math.min(2 * Math.min(p[0], vw - p[0]) - 8, vw / 3, n.here && vw < 560 ? 104 : 170);
+    fit(text(gn, 'ng-name', 0, r + 22, plainName(n.name)), wide);
+    fit(text(gn, 'ng-sub', 0, r + 37, nodeLine(n, e, lens)), wide);
+    const full = keyed(gn, 'title', () => sv('title', {}));
+    if (full.textContent !== n.name) full.textContent = n.name;
     // Music: unique songs badge; otherwise show live vitals pill (battery/offload/services).
     const pillText = (lens === 'music' && n.only_here > 0) ? compact(n.only_here) + ' only here' : (meta.pill || '');
     const pillTone = (lens === 'music' && n.only_here > 0) ? 'acc' : (meta.tone || '');

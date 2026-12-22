@@ -18,7 +18,7 @@ import {clearCacheButton, cacheSize} from '/js/household.js';
 import {renderPhone} from '/js/pages/phone.js';
 import {renderUpdates} from '/js/pages/updates.js';
 import {renderTransfers} from '/js/pages/transfers.js';
-import {drawGraph, LENSES, pathWord, msText, rateText, relayPlace, keepFormatLabel} from '/js/netgraph.js';
+import {drawGraph, graphBox, LENSES, pathWord, msText, rateText, relayPlace, keepFormatLabel} from '/js/netgraph.js';
 
 // ── Tools tabs ── `#tools/<tab>`: `transfers` (or `received`), `updates`,
 // `diagnostics` (or `reports`, `activity`, `log`, which scroll to their card).
@@ -251,6 +251,23 @@ function netSigOf(s) {
   return `${s.role || ''}|${s.songs || 0}|${cls}|${comps}|${st}|${off}|${s.remote ? s.remote.state || '' : ''}`;
 }
 
+// The size the graph is drawn at: asked for with it, and again when the
+// window changes.
+function graphSize() {
+  const stage = document.querySelector('#netMap .ng-stage');
+  return stage ? graphBox(stage, graph ? graph.nodes.length : 0) : {w: 760, h: 360};
+}
+let graphResize = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(graphResize);
+  graphResize = setTimeout(checkGraphSize, 200);
+});
+function checkGraphSize() {
+  if (!graph || !graph.layout || !netOn()) return;
+  const box = graphSize();
+  if (box.w !== graph.layout.w || box.h !== graph.layout.h) pullGraph(true);
+}
+
 async function pullGraph(force = false) {
   if (document.hidden || !netOn()) return;
   const sig = netSigOf(app.S);
@@ -263,7 +280,8 @@ async function pullGraph(force = false) {
     if (wait > 0 && !force) await new Promise(r => setTimeout(r, wait));
     graphAt = Date.now();
     graphNetSig = netSigOf(app.S);
-    const g = await get('/api/network/graph');
+    const box = graphSize();
+    const g = await get('/api/network/graph?w=' + box.w + '&h=' + box.h);
     graph = g && Array.isArray(g.nodes) && g.nodes.length ? g : null;
   } catch (_) {
   } finally { graphBusy = false; }
@@ -301,7 +319,8 @@ function legend() {
 let graphRenderSig = '';
 function renderGraph(s) {
   const host = $('netMap');
-  if (!host.classList.contains('ng-card')) {
+  const firstDraw = !host.classList.contains('ng-card');
+  if (firstDraw) {
     host.className = 'card net ng-card';
     host.replaceChildren(
       el('div', {class: 'ng-head'}, el('div', {class: 'ng-lens'}), el('div', {class: 'ng-legend-slot'})),
@@ -334,6 +353,7 @@ function renderGraph(s) {
       nodeMeta: meta,
     });
   }
+  if (firstDraw) requestAnimationFrame(checkGraphSize);
   const others = graph.nodes.length - 1;
   const footMsg = others ? 'Click any device or link to inspect and act; right-click for quick actions.' : 'Nothing paired yet. Pair a phone, or add a computer in Settings → Household.';
   if (foot.textContent !== footMsg) foot.textContent = footMsg;

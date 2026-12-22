@@ -151,6 +151,9 @@ pub struct Tunnel {
     /// Serve side on a desktop: the router port mapping ([crate::portmap]).
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     portmap: Option<crate::portmap::Portmap>,
+    /// Serve side on a desktop: a nearer relay than iroh's ([crate::nearest]).
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    nearest: Option<crate::nearest::Nearest>,
 }
 
 impl Tunnel {
@@ -218,6 +221,8 @@ impl Tunnel {
         let mut local = None;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let mut portmap = None;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let mut nearest = None;
         match &role {
             Role::Dial { peer, listen } => {
                 let l = TcpListener::bind(listen)
@@ -236,6 +241,11 @@ impl Tunnel {
                     let (pm, task) = crate::portmap::Portmap::start(endpoint.clone(), shared.log.clone());
                     portmap = Some(pm);
                     tasks.push(task);
+                    if relay.is_none() {
+                        let (n, task) = crate::nearest::Nearest::start(endpoint.clone(), shared.log.clone());
+                        nearest = Some(n);
+                        tasks.push(task);
+                    }
                 }
             }
         }
@@ -249,6 +259,8 @@ impl Tunnel {
             tasks,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             portmap,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            nearest,
         })
     }
 
@@ -274,6 +286,10 @@ impl Tunnel {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let Some(pm) = &self.portmap {
             pm.network_change();
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(n) = &self.nearest {
+            n.network_change();
         }
         let conn = s.conn.lock().unwrap().clone();
         match conn {
@@ -353,9 +369,18 @@ impl Tunnel {
             "last_error": s.last_error.lock().unwrap().clone(),
             "udp_ports": self.endpoint.bound_sockets().iter().map(|a| a.port()).collect::<Vec<_>>(),
             "port_error": self.port_error,
-            "net": net_summary(&self.endpoint),
+            "net": self.net(),
             "portmap": self.portmap_status(),
         })
+    }
+
+    /// [net_summary], or what it found before a nearer relay was picked.
+    fn net(&self) -> Value {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(f) = self.nearest.as_ref().and_then(|n| n.facts()) {
+            return f;
+        }
+        net_summary(&self.endpoint)
     }
 
     /// Null where no mapping is tried (phones, the dial side).
@@ -482,22 +507,7 @@ async fn hold(endpoint: Endpoint, peer: Peer, s: Arc<Shared>) {
                     json!({ "known": known, "ms": dialled.elapsed().as_millis() as u64 }),
                 );
                 tokio::spawn(measure_direct(conn.clone(), dialled, "connect", s.clone()));
-                {
-                    let (ep, s2, id) = (endpoint.clone(), s.clone(), conn.remote_id());
-                    tokio::spawn(async move {
-                        tokio::time::sleep(Duration::from_secs(4)).await;
-                        if let Some(info) = ep.remote_info(id).await {
-                            let ips = info
-                                .addrs()
-                                .filter_map(|a| match a.addr() {
-                                    iroh::TransportAddr::Ip(ip) => Some(ip.to_string()),
-                                    _ => None,
-                                })
-                                .collect();
-                            *s2.peer_addrs.lock().unwrap() = ips;
-                        }
-                    });
-                }
+                tokio::spawn(learn_peer(endpoint.clone(), conn.clone(), s.clone()));
                 let why = conn.closed().await;
                 *s.conn.lock().unwrap() = None;
                 *s.connected_since.lock().unwrap() = None;
@@ -644,11 +654,30 @@ async fn dial_accept(l: TcpListener, s: Arc<Shared>) {
     }
 }
 
+/// The peer's addresses as iroh learned them over the link: at the same
+/// public address yet relayed means the network keeps the two apart.
+async fn learn_peer(ep: Endpoint, conn: Connection, s: Arc<Shared>) {
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    if conn.close_reason().is_some() {
+        return;
+    }
+    if let Some(info) = ep.remote_info(conn.remote_id()).await {
+        let ips = info
+            .addrs()
+            .filter_map(|a| match a.addr() {
+                iroh::TransportAddr::Ip(ip) => Some(ip.to_string()),
+                _ => None,
+            })
+            .collect();
+        *s.peer_addrs.lock().unwrap() = ips;
+    }
+}
+
 /// Serve side: let in paired keys (and, while pairing is open, others),
 /// then route each stream by what the gate says *now*.
 async fn serve(endpoint: Endpoint, target: SocketAddr, s: Arc<Shared>) {
     while let Some(incoming) = endpoint.accept().await {
-        let s = s.clone();
+        let (s, ep) = (s.clone(), endpoint.clone());
         tokio::spawn(async move {
             let conn = match incoming.await {
                 Ok(c) => c,
@@ -664,8 +693,10 @@ async fn serve(endpoint: Endpoint, target: SocketAddr, s: Arc<Shared>) {
                 conn.close(1u32.into(), b"not paired");
                 return;
             }
+            let mut learned = admitted;
             if admitted {
                 current_measured(&s, &conn);
+                tokio::spawn(learn_peer(ep.clone(), conn.clone(), s.clone()));
             } else {
                 // A pairing caller gets a while to pair, not a standing line.
                 let c = conn.clone();
@@ -686,6 +717,10 @@ async fn serve(endpoint: Endpoint, target: SocketAddr, s: Arc<Shared>) {
                         };
                         if admitted {
                             current_measured(&s, &conn);
+                            if !learned {
+                                learned = true;
+                                tokio::spawn(learn_peer(ep.clone(), conn.clone(), s.clone()));
+                            }
                         }
                         let (to, header) = match (admitted, pairing) {
                             (true, _) => (target, None),
@@ -931,6 +966,11 @@ mod tests {
     async fn the_serving_side_reports_its_port_mapping() {
         let key = SecretKey::generate();
         let (m, at) = mac(key.public()).await;
+        // The mapping task fills it in just after the start.
+        let t0 = Instant::now();
+        while m.status()["portmap"]["local_port"].is_null() && t0.elapsed() < Duration::from_secs(5) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         let pm = m.status()["portmap"].clone();
         assert!(pm.is_object(), "{pm}");
         assert_eq!(pm["local_port"], at.port(), "{pm}");

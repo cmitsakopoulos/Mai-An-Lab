@@ -524,7 +524,7 @@ function details(m) {
       delivered: 'Delivered' + (m.delivered_at ? ' ' + full(m.delivered_at) : '') + '.',
       refused: (m.reason || 'They turned it down.') + ' It won\'t be tried again.',
       needs_update: f.name + '\'s Mai An is older and can\'t take this yet. It goes once they update.',
-      failed: 'It didn\'t leave this Mac. Your text is back in the box: try again.',
+      failed: 'It didn\'t leave this computer. Your text is back in the box: try again.',
     }[m.state] || '';
     lines.push(el('p', {}, say));
     lines.push(el('div', {class: 'tiny mute'}, 'Written ' + full(m.at)));

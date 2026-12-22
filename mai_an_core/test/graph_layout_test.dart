@@ -19,7 +19,11 @@ void main() {
   for (final (w, h) in [(760.0, 360.0), (360.0, 250.0)]) {
     for (var k = 0; k <= 11; k++) {
       test('$k others in $w×$h: inside, centred, apart', () {
-        final l = layoutGraph(household(k, phones: k ~/ 2), w: w, h: h);
+        final l = layoutGraph(
+          household(k, phones: k ~/ 2),
+          w: w,
+          h: h,
+        );
         expect(l.places, hasLength(k + 1));
         final s = l.scale;
         final halfW = math.max(22 * s, 60 * s);
@@ -67,5 +71,16 @@ void main() {
     final lay = g['layout'] as Map;
     expect(lay['w'], 760.0);
     expect((lay['nodes'] as Map).keys, containsAll(['me', 'd0', 'd1', 'd2']));
+  });
+
+  test('withLayout in the box the page asks for, within reason', () {
+    final lay = withLayout(household(6), w: 420, h: 290)['layout'] as Map;
+    expect((lay['w'], lay['h']), (420.0, 290.0));
+    for (final p in (lay['nodes'] as Map).values.cast<Map>()) {
+      expect(p['x'], inInclusiveRange(20, 400));
+      expect(p['y'], inInclusiveRange(15, 260));
+    }
+    final odd = withLayout(household(1), w: 5, h: 1e9)['layout'] as Map;
+    expect((odd['w'], odd['h']), (280.0, 2000.0));
   });
 }

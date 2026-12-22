@@ -104,7 +104,7 @@ const PAGES = {
   welcome: () => ({
     main: 'Get started',
     content: frame('wave', 'Welcome to Mai An Companion',
-      'It keeps your library on this Mac, plays it, and links it with your phone and your household. A few short steps set it up; each can be skipped and changed later.',
+      'It keeps your library on this computer, plays it, and links it with your phone and your household. A few short steps set it up; each can be skipped and changed later.',
       el('div', {class: 'wl-note'}, 'To learn what else Mai-An can do:'), links()),
   }),
   music: s => {
@@ -144,7 +144,7 @@ const PAGES = {
       content: frame('refresh', server ? 'How the server syncs' : 'How this computer syncs',
         server
           ? 'A server usually mirrors every song, so the other devices can stream any of them from it. Pick what fits; Settings can change it later.'
-          : 'Every device sees every song. Pick which files this Mac holds; Settings can change it later.',
+          : 'Every device sees every song. Pick which files this computer holds; Settings can change it later.',
         power,
         el('div', {class: 'wl-choices', role: 'group', 'aria-label': 'Sync this computer'},
           choice('mirror', 'Mirror', 'Every song, as the original file.'),
@@ -155,7 +155,7 @@ const PAGES = {
   },
   phone: s => {
     if (phonePaired(s)) {
-      return {content: frame('phone', 'Your phone', 'Your phone and this Mac now share one library.', done('Paired with ' + (s.last_client || 'your phone') + '.'))};
+      return {content: frame('phone', 'Your phone', 'Your phone and this computer now share one library.', done('Paired with ' + (s.last_client || 'your phone') + '.'))};
     }
     return {
       skip: 'Skip',

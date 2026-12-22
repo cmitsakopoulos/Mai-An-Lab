@@ -107,7 +107,7 @@ function notifCard(s) {
     el('div', {class: 'thumb bad'}, icon('bell')),
     el('div', {class: 'grow'},
       el('h2', {}, 'Notifications are off'),
-      el('div', {class: 'lede'}, 'Mai An Companion’s messages, like finished transfers and problems, appear only as notifications on this Mac.')),
+      el('div', {class: 'lede'}, 'Mai An Companion’s messages, like finished transfers and problems, appear only as notifications on this computer.')),
     el('div', {class: 'btns'},
       btn('Open System Settings', () => post('/api/notifications/open'), 'primary'),
       btn('Close', () => post('/api/notifications/close'), 'ghost'))));

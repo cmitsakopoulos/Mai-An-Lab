@@ -409,7 +409,7 @@ class P2pHost {
   }) async {
     final c = HttpClient()..connectionTimeout = timeout;
     try {
-      final req = await c.getUrl(Uri.parse('$url/ping')).timeout(timeout);
+      final req = await c.getUrl(p2pRelayPing(url)).timeout(timeout);
       final res = await req.close().timeout(timeout);
       await res.drain<void>().catchError((_) {});
       if (res.statusCode != 200) {

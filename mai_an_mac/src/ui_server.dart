@@ -570,7 +570,13 @@ class UiServer {
               req,
               200,
               'application/json',
-              jsonEncode(server.networkGraph() ?? const {}),
+              jsonEncode(
+                server.networkGraph(
+                      w: double.tryParse(req.uri.queryParameters['w'] ?? ''),
+                      h: double.tryParse(req.uri.queryParameters['h'] ?? ''),
+                    ) ??
+                    const {},
+              ),
             );
           case '/api/now/art':
             final f = server.nowArt(req.uri.queryParameters['key'] ?? '');

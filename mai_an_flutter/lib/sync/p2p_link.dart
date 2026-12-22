@@ -420,7 +420,8 @@ String? p2pWhyRelayed(Map<String, Object?> status) {
   }
   if (_sharesPublicIp(net['global_v4'], status['peer_addrs'])) {
     return 'This network keeps devices apart (client isolation), so they '
-        'meet through the relay. A USB cable is much faster';
+        'meet through the relay. A USB cable, or a hotspot one of them '
+        'joins, is much faster';
   }
   if (net['symmetric'] == true) {
     return 'The router here gives every connection a new port (symmetric '
@@ -480,9 +481,7 @@ String? p2pDialLine(
     final sel = (status['path'] as Map?)?['selected'];
     final addr = sel is Map ? '${sel['addr'] ?? ''}' : '';
     final v6 = addr.startsWith('[') || ':'.allMatches(addr).length > 1;
-    final where = p2pOutsideAddr(status) != null
-        ? far
-        : 'on the same network';
+    final where = p2pOutsideAddr(status) != null ? far : 'on the same network';
     return 'Reached $name directly $where${v6 ? ' over IPv6' : ''}';
   }
   final mine = p2pReach(status);
@@ -519,6 +518,17 @@ bool _sharesPublicIp(Object? mine, Object? peer) {
 
   final me = host(mine);
   return me != null && peer is List && peer.any((a) => host(a) == me);
+}
+
+/// Where an iroh-relay at [url] says it is up. iroh writes its relays with
+/// the DNS root dot (`….iroh.link.`), which no certificate names: without
+/// it, or the check fails on a relay that works.
+Uri p2pRelayPing(String url) {
+  final u = Uri.parse(url);
+  return u.replace(
+    host: u.host.replaceFirst(RegExp(r'\.$'), ''),
+    path: '${u.path.replaceFirst(RegExp(r'/+$'), '')}/ping',
+  );
 }
 
 /// A self-hosted iroh-relay's URL as both sides keep it (plan A6), or null

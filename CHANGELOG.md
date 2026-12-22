@@ -254,6 +254,8 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **A Linux computer with a screen is a Companion**, not the server: songs
+  play there. Settings can still make it the server.
 - **Fewer connection settings, one rule** (phone; the Companion shows the
   same). Big jobs over a relay or mobile data: what runs by itself (songs
   the computer sends, background copies) waits for a free connection
@@ -376,6 +378,12 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **The Hub shows every device.** Long names were cut off at the edge, a
+  link's words covered the device above it, and a narrow window shrank it all.
+- **A nearer relay when there's no direct link**: the computer could settle on
+  one across the ocean on networks that block part of its search.
+- The Companion no longer says a working relay doesn't answer, and says when
+  the Wi-Fi keeps your devices apart.
 - **Pair with QR code** on the Companion's Home page shows the code; before,
   it appeared only in Settings.
 - **Moving playback between the phone and the computer is confirmed.**

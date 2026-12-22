@@ -272,8 +272,13 @@ double graphHeight(int count) => count <= 4
     : 330;
 
 /// A name as a node shows it: 14 characters at most.
-String shortName(String s) =>
-    s.runes.length <= 14 ? s : '${String.fromCharCodes(s.runes.take(13))}…';
+/// A computer's network suffix (`.local`) goes first: it says nothing.
+String shortName(String s) {
+  s = s.replaceFirst(RegExp(r'\.(local|lan|home)$', caseSensitive: false), '');
+  return s.runes.length <= 14
+      ? s
+      : '${String.fromCharCodes(s.runes.take(13))}…';
+}
 
 // ── Words (as the Companion's page says them) ──
 
@@ -1421,7 +1426,29 @@ class HouseholdPainter extends CustomPainter {
       final label = edgeLabel(e, n, lens);
       // The words fit between the two devices, cut short if need be, so
       // they never run over a device or its name (none when too tight).
-      final room = (b - a).distance - radius(e.a) - radius(e.b) - 14;
+      var room = (b - a).distance - radius(e.a) - radius(e.b) - 14;
+      var at0 = mid - Offset(0, e.path == 'relay' ? 14 : 10);
+      // An upright link: beside it, below the name of the upper device.
+      if ((b.dy - a.dy).abs() > (b.dx - a.dx).abs() * 1.2) {
+        final (up, low) = a.dy < b.dy ? (e.a, e.b) : (e.b, e.a);
+        final hasSub =
+            byUid[up] != null &&
+            nodeLine(byUid[up]!, model.edgeTo(up), lens).isNotEmpty;
+        final top = pos[up]!.dy + radius(up) + (hasSub ? 36 : 22);
+        final bottom = pos[low]!.dy - radius(low) - 3;
+        final right = mid.dx < size.width * 0.6;
+        room = bottom - top < 14
+            ? 0
+            : (right ? size.width - mid.dx : mid.dx) - 22;
+        final w = math.min(
+          room,
+          _layout(label, TextStyle(fontSize: 10.5, fontFamily: font)).width,
+        );
+        at0 = Offset(
+          mid.dx + (right ? 1 : -1) * (w / 2 + 14),
+          (top + bottom) / 2,
+        );
+      }
       if (label.isNotEmpty &&
           grow >= 1 &&
           room >= 32 &&
@@ -1429,7 +1456,7 @@ class HouseholdPainter extends CustomPainter {
         _text(
           canvas,
           label,
-          mid - Offset(0, e.path == 'relay' ? 14 : 10),
+          at0,
           TextStyle(fontSize: 10.5, color: colors.tones.dim),
           maxWidth: room,
           halo: true,

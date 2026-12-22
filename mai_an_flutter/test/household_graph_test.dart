@@ -102,6 +102,7 @@ void main() {
     expect(nodeLine(pix, syncing.edgeTo('pix'), GraphLens.links), 'Syncing…');
     expect(identical(syncing.syncingWith('pix'), syncing), isTrue);
     expect(shortName('A very long computer name'), 'A very long c…');
+    expect(shortName('MacBook.local'), 'MacBook');
     expect(GraphLens.parse('sync'), GraphLens.links);
     expect(GraphLens.parse('music'), GraphLens.music);
     expect(edgeLabel(g.edgeTo('srv')!, srv, GraphLens.links), '');

@@ -49,6 +49,8 @@
 #[cfg(target_os = "android")]
 mod android;
 pub mod friends;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod nearest;
 pub mod paths;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod portmap;

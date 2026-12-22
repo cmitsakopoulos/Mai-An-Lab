@@ -162,9 +162,9 @@ export function fillingWords(s, name) {
   if (!f) return null;
   const n = v => compact(v) + ' change' + (v === 1 ? '' : 's');
   const down = f.to_phone || 0, up = f.to_mac || 0;
-  if (down && up) return 'Swapping ' + n(down + up) + ' with this Mac';
-  if (down) return 'Filling up from this Mac · ' + n(down);
-  if (up) return 'Filling up this Mac · ' + n(up);
+  if (down && up) return 'Swapping ' + n(down + up) + ' with this computer';
+  if (down) return 'Filling up from this computer · ' + n(down);
+  if (up) return 'Filling up this computer · ' + n(up);
   return null;
 }
 
