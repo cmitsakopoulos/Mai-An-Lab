@@ -20,7 +20,7 @@ typedef PlaybackFailure = ({
   String message,
   String title,
   String artist,
-  String action, // skipped | stopped
+  String action, // skipped | stopped | paused
 });
 
 /// One finished listen, as the handler appends it to play_ledger.jsonl

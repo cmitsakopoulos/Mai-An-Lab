@@ -76,6 +76,32 @@ abstract class SoulseekEngine {
   Stream<EngineEvent> get events;
 }
 
+/// Only the embedded iPhone engine supports cancelling work while the
+/// caller still drains previously queued replies for this exact search.
+abstract interface class DirectSearchEngine {
+  Stream<SoulseekResponse> searchControlled(
+    String query,
+    DirectSearchControl control,
+  );
+}
+
+enum SearchStop { stop, cap }
+
+class DirectSearchControl {
+  void Function(SearchStop)? send;
+  SearchStop? requested;
+  bool truncated = false;
+  bool stopped = false;
+  int locked = 0;
+  bool incomplete = false;
+
+  void request(SearchStop reason) {
+    if (requested != null) return;
+    requested = reason;
+    send?.call(reason);
+  }
+}
+
 /// Account scope supplied only after an authenticated Companion advertises
 /// its community protocol. Older and fixture-only helpers leave this null.
 abstract interface class CompanionCommunity {
@@ -142,29 +168,46 @@ enum EngineEndReason {
 }
 
 class EngineEnd {
-  const EngineEnd(this.reason, [this.message]);
+  const EngineEnd(this.reason, [this.message, this.code, this.check]);
 
   /// Shared by the phone transports and the desktop host. A legacy or
   /// malformed end must never set the account takeover latch.
-  factory EngineEnd.fromWire(Object? reason, Object? message) =>
-      EngineEnd(switch (reason) {
-        // Older Android and desktop engines used "kicked" for *every*
-        // disconnect. Only their non-kick branch emitted this exact prefix.
-        'kicked'
-            when message is String &&
-                message.startsWith('The Soulseek server disconnected: ') =>
-          EngineEndReason.disconnected,
-        'kicked' => EngineEndReason.kicked,
-        'network' => EngineEndReason.network,
-        'vpnChanged' => EngineEndReason.vpnChanged,
-        'background' => EngineEndReason.background,
-        'disconnected' => EngineEndReason.disconnected,
-        'drained' => EngineEndReason.drained,
-        _ => EngineEndReason.died,
-      }, message is String ? message : null);
+  factory EngineEnd.fromWire(
+    Object? reason,
+    Object? message, [
+    String? code,
+    Map<String, Object?>? check,
+  ]) => EngineEnd(
+    switch (reason) {
+      // Older Android and desktop engines used "kicked" for *every*
+      // disconnect. Only their non-kick branch emitted this exact prefix.
+      'kicked'
+          when message is String &&
+              message.startsWith('The Soulseek server disconnected: ') =>
+        EngineEndReason.disconnected,
+      'kicked' => EngineEndReason.kicked,
+      'network' => EngineEndReason.network,
+      'vpnChanged' => EngineEndReason.vpnChanged,
+      'background' => EngineEndReason.background,
+      'disconnected' => EngineEndReason.disconnected,
+      'drained' => EngineEndReason.drained,
+      _ => EngineEndReason.died,
+    },
+    message is String ? message : null,
+    code,
+    check,
+  );
 
   final EngineEndReason reason;
   final String? message;
+
+  /// Quiet diagnostics of the route check that ended it (cause, samples,
+  /// ms), for the journal only.
+  final Map<String, Object?>? check;
+
+  /// The engine's own reason code, when it gives one (iPhone: the route
+  /// guard's vpnLost, vpnChanged or vpnUnverified).
+  final String? code;
   @override
   String toString() => message ?? reason.name;
 }
@@ -174,6 +217,26 @@ class SoulseekEngineException implements Exception {
   final String message;
   @override
   String toString() => message;
+}
+
+/// A search that ended while this device turned peer connections away (its
+/// connections were full): its replies are incomplete. With no answer at
+/// all that is not "nobody shares it"; with [answered] the answers stand
+/// and more may come with another search.
+class SoulseekSearchIncomplete extends SoulseekEngineException {
+  SoulseekSearchIncomplete(this.turnedAway, {this.answered = false})
+    : super(
+        'Replies were incomplete: this iPhone was still busy with earlier '
+        'searches and turned some connections away. Search again in a few '
+        'seconds.',
+      );
+
+  /// Connections refused during the search (not people: one peer may try
+  /// more than once). For the journal, never shown as a count of people.
+  final int turnedAway;
+
+  /// Some peers answered before or between the refusals.
+  final bool answered;
 }
 
 // ── the contract's JSON (docs/SOULSEEK_ENGINE_CONTRACT.md), shared by

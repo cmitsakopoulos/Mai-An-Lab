@@ -159,7 +159,7 @@ void main() {
       expect(ctrl.remoteError, isNull);
       await tester.runAsync(settle);
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.textContaining('Nobody shared anything'), findsOneWidget);
+      expect(find.textContaining('No replies received'), findsOneWidget);
       await tester.runAsync(() async {
         await phone.goOffline(OfflineReason.user);
         await phone.chooseIPhoneMode(null);
@@ -324,8 +324,9 @@ void main() {
     expect(direct.queries, ['cancelled']);
     ctrl.stopSoulseekSearch();
     await pending;
-    expect(ctrl.remoteError, isNotNull);
-    expect(ctrl.searchSummary, isNull);
+    expect(ctrl.remoteError, isNull);
+    expect(ctrl.searchSummary?.line, contains('Search stopped'));
+    expect(ctrl.confirmedEmpty, isFalse);
     expect(ctrl.remotePending, isFalse);
   });
 

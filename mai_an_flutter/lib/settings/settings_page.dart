@@ -28,6 +28,7 @@ import '../sync/app_update.dart' show AppUpdater;
 import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
 import '../soulseek/soulseek_shares.dart';
+import '../soulseek/iphone_sharing.dart';
 import '../soulseek/soulseek_session.dart';
 import '../soulseek/soulseek_ui.dart';
 import '../soulseek/companion_lab_engine.dart';
@@ -48,6 +49,7 @@ class SettingsDeps {
     this.bundles,
     this.workbench,
     this.soulseekShares,
+    this.iphoneSharing,
     this.iphoneSoulseek,
     this.iphoneSoulseekMusic,
   });
@@ -71,6 +73,7 @@ class SettingsDeps {
 
   /// What Soulseek shares; null leaves the share settings out (tests).
   final ShareLibrary? soulseekShares;
+  final IPhoneSharing? iphoneSharing;
   final SoulseekSession? iphoneSoulseek;
   final String? iphoneSoulseekMusic;
 }
@@ -302,6 +305,9 @@ class SettingsScreenState extends State<SettingsScreen> {
                     hasFriends: widget.deps.sync?.friends != null,
                     hasParty: widget.deps.sync?.party != null,
                     hasIPhoneSoulseek: widget.deps.iphoneSoulseek != null,
+                    hasSharing:
+                        widget.deps.iphoneSharing != null &&
+                        widget.deps.soulseekShares != null,
                     hasWorkbench: widget.deps.workbench != null,
                     updater: widget.deps.sync?.updateChecker?.app,
                     highlight: widget.highlight,
@@ -331,6 +337,8 @@ class SettingsScreenState extends State<SettingsScreen> {
       },
       SettingsPage.permissions => const PermissionsGroup(),
       SettingsPage.advanced => AdvancedGroup(deps: d),
+      SettingsPage.updates when defaultTargetPlatform == TargetPlatform.iOS =>
+        const IPhoneUpdatesGroup(),
       SettingsPage.updates => switch (d.sync?.updateChecker) {
         final c? => UpdatesGroup(checker: c, config: d.config),
         null => const Center(child: Dim('Updates install on Android.')),
@@ -495,6 +503,7 @@ class _Hub extends StatelessWidget {
     this.hasFriends = false,
     this.hasParty = false,
     this.hasIPhoneSoulseek = false,
+    this.hasSharing = false,
     this.hasWorkbench = false,
     this.highlight,
     this.updater,
@@ -510,6 +519,8 @@ class _Hub extends StatelessWidget {
   final bool hasFriends;
   final bool hasParty;
   final bool hasIPhoneSoulseek;
+  final bool hasSharing;
+  bool get _ios => defaultTargetPlatform == TargetPlatform.iOS;
   final bool hasWorkbench;
 
   /// Scrolled to and pulsed once (the header gear's entry).
@@ -542,7 +553,8 @@ class _Hub extends StatelessWidget {
 
   static const _hiddenIosRows = {
     'account.soulseek',
-    'account.soulseek_sharing',
+    'updates.check',
+    'updates.engine',
     'permissions.access',
     'companion.reachable',
   };
@@ -552,7 +564,7 @@ class _Hub extends StatelessWidget {
       (hasFriends || p != SettingsPage.friends) &&
       (hasParty || p != SettingsPage.party) &&
       (hasWorkbench || p != SettingsPage.metadata) &&
-      (updater != null || p != SettingsPage.updates);
+      (_ios || updater != null || p != SettingsPage.updates);
 
   Widget _group(
     BuildContext context,
@@ -572,7 +584,9 @@ class _Hub extends StatelessWidget {
                 color: _badgeColor(context, e.page),
               ),
               title: e.title,
-              subtitle: searching
+              subtitle: _ios && e.page == SettingsPage.updates
+                  ? 'iPhone builds on GitHub'
+                  : searching
                   ? '[${e.category}] ${e.subtitle}'
                   : e.subtitle,
               onTap: () => onOpen(e.page),
@@ -619,7 +633,7 @@ class _Hub extends StatelessWidget {
         _group(context, 'App', [
           _entry(SettingsPage.appearance),
           _entry(SettingsPage.permissions),
-          if (updater != null) _entry(SettingsPage.updates),
+          if (_ios || updater != null) _entry(SettingsPage.updates),
           _entry(SettingsPage.advanced),
           _entry(SettingsPage.about),
         ]),
@@ -636,7 +650,8 @@ class _Hub extends StatelessWidget {
                   r.id != 'appearance.theme_mode') &&
               (hasIPhoneSoulseek ||
                   r.id != 'account.soulseek_download_confirmation') &&
-              (!Platform.isIOS || !_hiddenIosRows.contains(r.id)))
+              (!_ios || !_hiddenIosRows.contains(r.id)) &&
+              (!_ios || hasSharing || r.id != 'account.soulseek_sharing'))
             r,
       ];
       if (matches.isNotEmpty) {

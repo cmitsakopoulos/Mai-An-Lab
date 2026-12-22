@@ -157,6 +157,7 @@ class CompanionClient {
   int? rttMs;
   int? streamCacheBytes;
   String? streamDestination;
+  bool backgroundUpload = false;
 
   Map<String, String> headers() => {
     'X-Device-Name': pyQuote(deviceName),
@@ -228,6 +229,8 @@ class CompanionClient {
       final info = r.json();
       linkBlocked = linkMismatch(info);
       streamDestination = info['stream_destination'] as String?;
+      backgroundUpload =
+          info['authorized'] == true && info['background_upload'] == 1;
       return info;
     }
     throw CompanionHttpError(
@@ -439,6 +442,23 @@ class CompanionClient {
       extraHeaders: const {'X-MaiAn-Portable-Bundle': '1'},
     );
     _check(r, 'Upload');
+    return r.json();
+  }
+
+  Future<Map<String, Object?>> reserveUpload(
+    String path,
+    int size,
+    Map<String, Object?> meta, {
+    required bool cacheOnly,
+  }) async {
+    final r = await _request(
+      'POST',
+      '/api/v1/background/prepare',
+      total: const Duration(seconds: 8),
+      redirects: false,
+      json: {...meta, 'path': path, 'size': size, 'cacheOnly': cacheOnly},
+    );
+    _check(r, 'Prepare upload');
     return r.json();
   }
 

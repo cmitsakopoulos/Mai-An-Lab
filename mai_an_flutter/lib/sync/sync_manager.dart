@@ -23,6 +23,7 @@ import '../downloads/household_downloads.dart';
 import '../stream/streamer.dart' show SongStreamer;
 import 'app_update.dart';
 import 'update_check.dart';
+import 'background_uploads.dart';
 import 'companion_client.dart';
 import 'friends_phone.dart';
 import 'party_phone.dart';
@@ -366,6 +367,7 @@ class CompanionSyncManager extends ChangeNotifier {
   CompanionSyncManager(
     this.host, {
     ClientFactory? clientFactory,
+    BackgroundUploads? uploads,
     BeaconListener Function(DeviceFound onFound)? listenerFactory,
     Future<String> Function()? localIp,
     Future<List<String>> Function(String ip, int port)? sweep,
@@ -374,7 +376,8 @@ class CompanionSyncManager extends ChangeNotifier {
     this.usbPort = defaultCompanionPort,
     ValueListenable<int?>? cablePort,
     List<Duration>? liveBackoff,
-  }) : _liveBackoff = liveBackoff,
+  }) : _uploads = uploads ?? BackgroundUploads(),
+       _liveBackoff = liveBackoff,
        _cablePort = cablePort,
        _newClient =
            clientFactory ??
@@ -569,6 +572,39 @@ class CompanionSyncManager extends ChangeNotifier {
   final _inFlightIds = <String>{};
   final _unackedIds = <String>{};
   final _autoFailures = <String, int>{};
+
+  final BackgroundUploads _uploads;
+  int _playGeneration = 0;
+
+  Future<void> keepForPlayback(
+    CompanionClient c,
+    List<String> paths,
+    Future<Set<String>> Function(List<String>) known,
+  ) async {
+    if (!_uploads.available(c) || viaRemote(c)) return;
+    final epoch = ++_playGeneration;
+    final token = c.authToken;
+    bool current() =>
+        epoch == _playGeneration &&
+        isConnected &&
+        client?.authToken == token &&
+        !viaRemote() &&
+        heavy(automatic: true) == HeavyVerdict.go;
+    try {
+      await refreshLinkCost();
+      if (!current()) return;
+      final candidates = paths.where((p) => p.startsWith('/')).take(3).toList();
+      final local = await known(candidates);
+      await _uploads.keepAhead(c, candidates.where(local.contains), current);
+    } catch (_) {
+      // This is optional. Never turn a successful player command into an error.
+    }
+  }
+
+  void endPlaybackUploads() {
+    _playGeneration++;
+    unawaited(_uploads.cancel(cacheOnly: true));
+  }
 
   /// Bumped to end the probe and heartbeat loops (asyncio task.cancel).
   int _gen = 0;
@@ -906,6 +942,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// The computer in use was unpaired or its key stopped working: it goes
   /// from the list too.
   Future<void> _dropCurrent() async {
+    endPlaybackUploads();
     final t = _token;
     if (t.isNotEmpty) await known.forget(t);
     await _savePref('companion_paired_token', '');
@@ -914,6 +951,9 @@ class CompanionSyncManager extends ChangeNotifier {
   /// The user picked [k] from the list: move to it now.
   Future<void> useComputer(KnownComputer k) async {
     if (k.token == _token && isConnected) return;
+    if (k.token != _token) {
+      endPlaybackUploads();
+    }
     touch();
     if (isConnected) _setDisconnected('Moving to ${k.name}');
     await _adopt(k);
@@ -1571,6 +1611,7 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// Turn it off: stop discovery and disconnect.
   Future<void> stop() async {
+    endPlaybackUploads();
     _enabled = false;
     isAsleep = false;
     await _savePref('companion_sync_enabled', false);
@@ -2758,7 +2799,30 @@ class CompanionSyncManager extends ChangeNotifier {
       case 'call':
         touch();
         final mac = _macName('');
-        rpc.handleCall(f, reply, device: mac.isEmpty ? null : mac);
+        // Distinguish a control that reached a hidden phone from one lost
+        // in transit. Never journal RPC payloads, song paths or identities.
+        const controls = {
+          'player.next',
+          'player.previous',
+          'player.play',
+          'player.pause',
+          'player.toggle',
+          'player.seek',
+          'queue.hand_over',
+          'queue.take_over',
+        };
+        final method = f['m'];
+        final trace = host.inBackground && controls.contains(method);
+        if (trace) _journal('control.received', {'method': method});
+        rpc.handleCall(f, (response) {
+          reply(response);
+          if (trace && response['t'] == 'result') {
+            _journal('control.result', {
+              'method': method,
+              'ok': response['ok'] == true,
+            });
+          }
+        }, device: mac.isEmpty ? null : mac);
       case 'cancel':
         rpc.handleCancel(f, reply);
       case 'poke':

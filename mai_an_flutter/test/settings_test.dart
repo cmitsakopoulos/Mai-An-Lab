@@ -270,6 +270,24 @@ void main() {
       expect(await confirmation, isFalse);
     });
 
+    testWidgets('iPhone offers release information without an APK installer', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        await pumpSettings(tester, height: 1400);
+        expect(find.text('iPhone builds on GitHub'), findsOneWidget);
+        await tester.tap(find.text('Updates'));
+        await tester.pumpAndSettle();
+        expect(find.text('Open GitHub releases'), findsOneWidget);
+        expect(find.textContaining('Install now'), findsNothing);
+        expect(find.textContaining('engine'), findsNothing);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+        library.dispose();
+      }
+    });
+
     testWidgets('the hub, its search, a group and back', (tester) async {
       await pumpSettings(tester, height: 1400);
       // A missing config.toml starts as the template.

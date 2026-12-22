@@ -263,7 +263,19 @@ class _LabWire implements EngineWire {
               detail == 'keepalive ping timeout')) {
         lost();
       } else {
-        finish('disconnected', 'The Mac ended the session.');
+        // A protected session that the Mac closed cannot be retried
+        // as a LAN failure. Only display known public helper messages.
+        const safeReasons = {
+          'Stopped on the Mac.',
+          "Check this iPhone's pairing on the Mac.",
+          'The Mac VPN disconnected or changed.',
+          'Check the VPN on the Mac.',
+          'Check the selected share folder on the Mac.',
+        };
+        finish(
+          'disconnected',
+          safeReasons.contains(detail) ? detail! : 'The Mac ended the session.',
+        );
       }
     }
 
@@ -297,7 +309,7 @@ class _LabWire implements EngineWire {
               switch (e['reason']) {
                 'kicked' => 'kicked',
                 'drained' => 'drained',
-                'network' || 'disconnected' => 'disconnected',
+                'login' || 'network' || 'disconnected' => 'disconnected',
                 _ => 'died',
               },
               message is String && message.isNotEmpty

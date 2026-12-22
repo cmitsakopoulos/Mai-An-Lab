@@ -77,7 +77,9 @@ class SearchSources extends ChangeNotifier {
       final s = soulseek;
       if (s == null) return (text: 'Unavailable', ready: false);
       if (s.isIPhone && s.phase == SoulseekPhase.offline) {
-        return (text: 'Start session', ready: false);
+        return s.iphoneMode == IPhoneSoulseekMode.direct && !s.kicked
+            ? (text: 'Connects when you search', ready: true)
+            : (text: 'Start session', ready: false);
       }
       return switch (s.phase) {
         SoulseekPhase.online => (text: 'Online', ready: true),

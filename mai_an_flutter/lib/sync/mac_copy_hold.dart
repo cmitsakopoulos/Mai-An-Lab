@@ -27,7 +27,7 @@ typedef CopyGrantStarter =
 /// the link is held in the background ([active]: the sync manager keeps it,
 /// as for a transfer) and on iOS a background task with its progress keeps
 /// the app running until they are all there, or iOS ends it. The hold ends
-/// when the last part of the last song is sent, or no part came for
+/// when the last song has been sent in full, or no part came for
 /// [quiet] (the computer's queue changed, or it has them all).
 class MacCopyHold {
   MacCopyHold({
@@ -50,17 +50,86 @@ class MacCopyHold {
   final Duration quiet;
 
   CopyGrant? _grant;
-  bool _granting = false;
   Timer? _quietTimer;
+  final _uploads = <Timer>{};
   bool _active = false;
-  int _songs = 0;
+  bool _announced = false;
   int _run = 0;
+  (String, int, int, int)? _song;
+  final _sent = <(int, int)>[];
+  (int, int, String)? _progress;
 
-  /// Whether the computer is copying now.
   bool get active => _active;
 
-  /// One part sent: song [keep]`.i` of `n`, bytes `[start, start + length)`
-  /// of [total].
+  // The idle timeout applies between uploads only. Companion waits up to
+  // 30 seconds for file.range. Don't give up the original iOS task while
+  // an upload is still answering, or let a hung request hold it forever.
+  void _watchIdle() {
+    _quietTimer?.cancel();
+    if (_uploads.isEmpty) {
+      _quietTimer = Timer(quiet, () => _end(success: !_announced));
+    }
+  }
+
+  /// Call the returned function once in finally. A false result means
+  /// the request expired or iOS ended its task. Discard late progress.
+  bool Function() beginRange(String path) {
+    prepare(path);
+    _quietTimer?.cancel();
+    late final Timer limit;
+    bool finish() {
+      if (!_uploads.remove(limit)) return false;
+      limit.cancel();
+      _watchIdle();
+      return true;
+    }
+
+    limit = Timer(const Duration(seconds: 30), finish);
+    _uploads.add(limit);
+    return finish;
+  }
+
+  /// Request execution while the handover gesture is still in the foreground.
+  /// Waiting for the Mac to resolve the queue and receive the first upload
+  /// can miss the window in which iOS accepts a continued task.
+  void prepare(String path) {
+    _watchIdle();
+    if (_active) return;
+    _active = true;
+    final run = ++_run;
+    onChange?.call();
+    final start = grant;
+    if (start != null) unawaited(_request(start, run, path));
+  }
+
+  Future<void> _request(CopyGrantStarter start, int run, String path) async {
+    final g = await start('Copying songs to ${computer()}', path, (_) {
+      if (run == _run) _end(success: false);
+    });
+    if (run != _run) {
+      await g?.end(success: false);
+      return;
+    }
+    _grant = g;
+    if (_progress case final p?) g?.progress(p.$1, p.$2, p.$3);
+  }
+
+  /// The Mac may request the playhead and tail before the beginning.
+  /// Merge overlapping ranges so seeks and retries never double-count.
+  int _record(int start, int end) {
+    var i = 0;
+    while (i < _sent.length && _sent[i].$2 < start) {
+      i++;
+    }
+    while (i < _sent.length && _sent[i].$1 <= end) {
+      final (a, b) = _sent.removeAt(i);
+      if (a < start) start = a;
+      if (b > end) end = b;
+    }
+    _sent.insert(i, (start, end));
+    return _sent.fold<int>(0, (sum, r) => sum + r.$2 - r.$1);
+  }
+
   void served(
     Map<String, Object?> keep,
     String path,
@@ -68,77 +137,59 @@ class MacCopyHold {
     int length,
     int total,
   ) {
-    final i = (keep['i'] as num?)?.toInt() ?? 0;
-    final n = (keep['n'] as num?)?.toInt() ?? 1;
-    if (n <= 0 || total <= 0) return;
-    _quietTimer?.cancel();
-    _quietTimer = Timer(quiet, () => _end(success: true, finished: false));
-    final name = computer();
-    if (!_active) {
-      _active = true;
-      _songs = n;
-      final run = ++_run;
+    final i = keep['i'], n = keep['n'];
+    if (i is! int ||
+        n is! int ||
+        i < 0 ||
+        i >= n ||
+        start < 0 ||
+        length <= 0 ||
+        start + length > total) {
+      return;
+    }
+    prepare(path);
+    if (!_announced) {
+      _announced = true;
       say?.call(
         n == 1
-            ? 'Copying this song to $name, so it keeps playing when this '
-                  'iPhone locks'
-            : 'Copying $n songs to $name, so they keep playing when this '
-                  'iPhone locks',
+            ? 'Copying this song to ${computer()}'
+            : 'Copying $n songs to ${computer()}',
       );
-      onChange?.call();
-      _startGrant(run, name, path);
     }
-    _songs = n;
-    final per = 1000;
-    final done = i * per + ((start + length) * per ~/ total).clamp(0, per);
-    _grant?.progress(done, n * per, 'Song ${i + 1} of $n');
-    if (i >= n - 1 && start + length >= total) {
-      _end(success: true, finished: true);
+    final key = (path, i, n, total);
+    if (key != _song) {
+      _sent.clear();
+      _song = key;
     }
+    final sent = _record(start, start + length);
+    final done = i * 1000 + sent * 1000 ~/ total;
+    final detail = 'Song ${i + 1} of $n';
+    _progress = (done, n * 1000, detail);
+    _grant?.progress(done, n * 1000, detail);
+    // Previously cached bytes may never be requested. The quiet timeout
+    // handles that case. Only the Mac knows what it has actually stored.
+    if (i == n - 1 && sent == total) _end(success: true);
   }
 
-  void _startGrant(int run, String name, String path) {
-    final start = grant;
-    if (start == null || _granting) return;
-    _granting = true;
-    unawaited(
-      start('Copying songs to $name', path, (reason) {
-        // iOS took the time back: what reached the computer plays.
-        if (run == _run) _end(success: false, finished: false);
-      }).then((g) {
-        _granting = false;
-        if (run != _run || !_active) {
-          unawaited(g?.end(success: true));
-          return;
-        }
-        _grant = g;
-      }),
-    );
-  }
-
-  void _end({required bool success, required bool finished}) {
+  void _end({required bool success}) {
     _quietTimer?.cancel();
     _quietTimer = null;
+    for (final timer in _uploads) {
+      timer.cancel();
+    }
+    _uploads.clear();
     if (!_active) return;
     _active = false;
+    _announced = false;
+    _progress = null;
+    _sent.clear();
+    _song = null;
     _run++;
     final g = _grant;
     _grant = null;
     unawaited(g?.end(success: success));
-    if (finished && _songs > 0) {
-      say?.call(
-        _songs == 1
-            ? 'The song is on ${computer()}: it plays on if this iPhone locks'
-            : 'The queue is on ${computer()}: it plays on if this iPhone '
-                  'locks',
-      );
-    }
     onChange?.call();
   }
 
-  void dispose() {
-    _quietTimer?.cancel();
-    _run++;
-    unawaited(_grant?.end(success: false));
-  }
+  void dispose() => _end(success: false);
 }

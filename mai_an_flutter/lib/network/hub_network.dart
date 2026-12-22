@@ -226,6 +226,7 @@ class _HubNetworkState extends State<HubNetwork> {
         if (p is Map) p,
     ];
     self = stale ? (self ?? m.client?.deviceName) : m.client?.deviceName;
+    final wired = !stale && m.wiredIPhoneLan;
     bool isSelf(Map<Object?, Object?> p) =>
         p['self'] == null ? p['name'] == self : p['self'] == true;
     final streams = stale
@@ -243,7 +244,7 @@ class _HubNetworkState extends State<HubNetwork> {
         final via = switch (p['via']) {
           'cable' => 'USB cable',
           'remote' => 'remote',
-          _ => 'Wi-Fi',
+          _ => wired && isSelf(p) ? 'Wired' : 'Wi-Fi',
         };
         return 'Online · $via${_ms(p['rtt'])}';
       }
@@ -277,7 +278,10 @@ class _HubNetworkState extends State<HubNetwork> {
       }
       graphJson = _stale;
     }
-    final graph = HouseholdModel.parse(graphJson);
+    final graph = HouseholdModel.parse(
+      graphJson,
+      wiredPhone: wired ? self : null,
+    );
     return SettingsSection(
       header: 'Network',
       headerTrailing: Row(

@@ -6,6 +6,8 @@ import '../scan/library_folder.dart' show storagePathsFor;
 import '../sources/source_config.dart';
 import '../ui/tokens.dart';
 import 'folder_browser.dart';
+import '../soulseek/iphone_sharing.dart';
+import '../soulseek/iphone_sharing_page.dart';
 import 'groups.dart' show kDefaultQualityOptions;
 import 'settings_kit.dart';
 import 'settings_page.dart';
@@ -277,14 +279,76 @@ class _AuthGroupState extends State<AuthGroup> {
   static String _lastPart(String path) =>
       path.substring(path.lastIndexOf('/') + 1);
 
+  Future<String?> _pickPhoneFolder(BuildContext context) async {
+    final sp = await storagePathsFor(d.dataDir);
+    if (!context.mounted) return null;
+    return showFolderBrowser(
+      context,
+      label: 'Shared Folder',
+      isPrivate: sp.isAppPrivate,
+      documentsDir: d.iphoneSharing?.documents.path,
+    );
+  }
+
+  // One entry into Sharing, so Settings and the Soulseek sheet show the
+  // same state and offer the same controls.
+  Widget _phoneSharingSection(IPhoneSharing sharing) {
+    final sk = _sk;
+    const slots = [1, 2, 3, 4, 5, 6, 8, 10];
+    return SettingsSection(
+      header: 'Sharing on this iPhone',
+      footer:
+          'Choose what peers can see, follow uploads and stop sharing. '
+          'The Mac chooses its own share.',
+      children: [
+        ListenableBuilder(
+          listenable: Listenable.merge([sharing, ?sharing.session?.listenable]),
+          builder: (context, _) => SettingsTile.nav(
+            leading: SettingsIcon(
+              Icons.ios_share_rounded,
+              color: context.decor(const Color(0xFFFFD60A)),
+            ),
+            title: 'Sharing',
+            subtitle: sharingSummary(sharing),
+            onTap: () => showIPhoneSharing(
+              context,
+              sharing,
+              pickFolder: _pickPhoneFolder,
+            ),
+          ),
+        ),
+        SettingsPickerTile<int>(
+          title: 'Uploads at once',
+          value: sk.uploadSlotsWifi < sk.uploadSlotsCellular
+              ? sk.uploadSlotsWifi
+              : sk.uploadSlotsCellular,
+          options: [for (final n in slots) SettingsOption(n, '$n')],
+          onChanged: (n) async {
+            await d.config.update({
+              'soulseek': {'upload_slots_wifi': n, 'upload_slots_cellular': n},
+            });
+            if (mounted) setState(() {});
+          },
+        ),
+      ],
+    );
+  }
+
   Widget _sharingSection() {
+    Widget anchored(Widget child) =>
+        SettingsAnchor(id: 'account.soulseek_sharing', child: child);
+
+    final sharing = d.iphoneSharing;
+    if (sharing != null) {
+      sharing.pickFolder ??= _pickPhoneFolder;
+      return anchored(_phoneSharingSection(sharing));
+    }
     final shares = d.soulseekShares!;
     final sk = _sk;
     final root = shares.folder();
     const slots = [1, 2, 3, 4, 5, 6, 8, 10];
-    return SettingsAnchor(
-      id: 'account.soulseek_sharing',
-      child: SettingsSection(
+    return anchored(
+      SettingsSection(
         header: Platform.isIOS ? 'Sharing on this iPhone' : 'Soulseek sharing',
         footer: Platform.isIOS
             ? 'The direct route shares audio from this folder. Changing folders ends the direct session. The Mac chooses its own share.'

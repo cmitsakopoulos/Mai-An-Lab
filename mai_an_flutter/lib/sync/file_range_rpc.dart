@@ -38,6 +38,7 @@ class FileRangeService {
     required this.upload,
     this.refuse,
     this.refuseFill,
+    this.beforeKeep,
     this.onKeep,
     this.watch,
     this.route,
@@ -55,6 +56,11 @@ class FileRangeService {
 
   /// How this phone reaches the computer now, in the log's words.
   final String Function()? route;
+
+  /// After validation and refusal checks, before the first upload. A resumed
+  /// Mac copy can start without a new handover gesture.
+  /// Release the request in finally, even if reading or uploading failed.
+  final bool Function() Function(String path)? beforeKeep;
 
   /// A part sent for the computer's queue (`keep: {i, n}`: song i of the n
   /// it copies whole, so they play on while this phone is locked): [path]
@@ -165,6 +171,7 @@ class FileRangeService {
       }
     }
     final raf = await File(serve).open();
+    bool Function()? finish;
     try {
       final total = await raf.length();
       if (start >= total) {
@@ -183,6 +190,9 @@ class FileRangeService {
         });
       }
       final sw = Stopwatch()..start();
+      if (p['keep'] case {'i': int i, 'n': int n} when i >= 0 && i < n) {
+        finish = beforeKeep?.call(at);
+      }
       await raf.setPosition(start);
       final n = [
         length,
@@ -199,7 +209,9 @@ class FileRangeService {
       }
       watch?.part(key, bytes.length, sw.elapsedMilliseconds);
       if (start + bytes.length >= total) watch?.end(key);
-      if (p['keep'] case final Map<Object?, Object?> keep) {
+      final current = finish?.call() ?? true;
+      finish = null;
+      if (p['keep'] case final Map<Object?, Object?> keep when current) {
         onKeep?.call(
           keep.cast<String, Object?>(),
           at,
@@ -218,6 +230,7 @@ class FileRangeService {
         if (as == null && known is String && f['size'] == total) 'sha': known,
       };
     } finally {
+      finish?.call();
       await raf.close();
     }
   }

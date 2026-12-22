@@ -158,7 +158,8 @@ void main() {
       peer.listen((line) {
         final cmd = jsonDecode(line as String) as Map<String, Object?>;
         final id = cmd['id'];
-        void send(Map<String, Object?> msg) => peer.add(jsonEncode({'id': id, ...msg}));
+        void send(Map<String, Object?> msg) =>
+            peer.add(jsonEncode({'id': id, ...msg}));
         if (cmd['method'] == 'search') {
           send({
             'kind': 'searchResponse',
@@ -198,7 +199,7 @@ void main() {
         jsonEncode({'kind': 'ready', 'apiVersion': 2, 'network': 'public'}),
       );
       await session.startCompanion(engine, publicNetwork: true);
-      await ctrl.setSource('qobuz');
+      await ctrl.setSource('soulseek');
       await ctrl.search('Mac lock trial');
       for (var i = 0; i < 100 && ctrl.iphoneMatches.isEmpty; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 20));

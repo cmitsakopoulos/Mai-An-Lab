@@ -112,7 +112,7 @@ void main() {
     await start();
     final ended = engine.ended.first;
     host.add('invalid response');
-    expect((await ended).reason, EngineEndReason.kicked);
+    expect((await ended).reason, EngineEndReason.died);
   });
 
   for (final (code, detail) in [
@@ -125,12 +125,25 @@ void main() {
       final ended = engine.ended.first;
       unawaited(host.close(code, detail));
       final end = await ended;
-      expect(end.reason, EngineEndReason.kicked);
-      if (detail.isNotEmpty) expect(end.message, detail);
+      expect(end.reason, EngineEndReason.disconnected);
+      expect(
+        end.message,
+        detail.isEmpty ? 'The Mac ended the session.' : detail,
+      );
     });
   }
 
+  test('unknown Mac close details stay private', () async {
+    await start();
+    final ended = engine.ended.first;
+    unawaited(host.close(1008, 'fixture private detail'));
+    final end = await ended;
+    expect(end.reason, EngineEndReason.disconnected);
+    expect(end.message, 'The Mac ended the session.');
+  });
+
   for (final (reason, message) in [
+    ('kicked', 'The account connected elsewhere.'),
     ('login', 'Soulseek rejected the account.'),
     ('network', 'The protected Soulseek session ended.'),
   ]) {
@@ -141,7 +154,12 @@ void main() {
         jsonEncode({'kind': 'ended', 'reason': reason, 'message': message}),
       );
       final end = await ended;
-      expect(end.reason, EngineEndReason.kicked);
+      expect(
+        end.reason,
+        reason == 'kicked'
+            ? EngineEndReason.kicked
+            : EngineEndReason.disconnected,
+      );
       expect(end.message, message);
     });
   }

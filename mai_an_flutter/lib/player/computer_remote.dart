@@ -128,6 +128,12 @@ class ComputerRemote extends ChangeNotifier {
   bool _verifyingHandover = false;
   bool get reconnecting => active && _reconnecting;
 
+  /// A missed player-state request is not a failed transport. While iOS
+  /// still lets us run, retain the live link to the confirmed output.
+  /// A saved selection alone never holds a link to an unverified Mac.
+  bool get hasConfirmedLink =>
+      active && !_verifyingHandover && open == true && link()?.uid == _uid;
+
   void _invalidateReads() {
     _read++;
     _reading = false;
@@ -254,60 +260,71 @@ class ComputerRemote extends ChangeNotifier {
 
   /// Hands the queue over from the playing song: same second, same
   /// play or pause. Returns what went wrong, or null.
-  Future<String?> handOver() async {
-    final l = link();
-    if (l == null) return 'Not connected to a computer';
-    final q = player.queue;
-    final i = q.currentIndex;
-    if (q.isEmpty || i < 0 || i >= q.length) return 'Nothing to hand over';
-    final paths = [
-      for (final e in q.entries.skip(i).take(most))
-        if (e.path.isNotEmpty) e.path,
-    ];
-    final pos = player.livePosition;
-    final wasPlaying = player.playing;
-    final session = _session;
-    try {
-      await l.send({
-        'op': 'play_paths',
-        'paths': paths,
-        'start': 0,
-        'at': pos.inMilliseconds / 1000,
-        'paused': !wasPlaying,
-        'from': phoneName,
+  Future<String?> handOver({bool Function()? cancelled}) =>
+      player.moveOutput<String?>('Playback is already moving', (current) async {
+        final l = link();
+        if (l == null) return 'Not connected to a computer';
+        final q = player.queue;
+        final i = q.currentIndex;
+        if (q.isEmpty || i < 0 || i >= q.length) return 'Nothing to hand over';
+        final song = q.entries[i];
+        final paths = [for (final e in q.entries.skip(i).take(most)) e.path];
+        if (paths.any((path) => path.isEmpty || path == 'song:')) {
+          return 'A song in the queue is missing. Sync it first.';
+        }
+        final pos = player.livePosition;
+        final wasPlaying = player.playing;
+        final session = _session;
+        try {
+          await l.send({
+            'op': 'play_paths',
+            'paths': paths,
+            'start': 0,
+            'at': pos.inMilliseconds / 1000,
+            'paused': !wasPlaying,
+            'from': phoneName,
+          });
+        } catch (e) {
+          return _say(e);
+        }
+        // A v1 delivery acknowledgement cannot safely be undone with a blind
+        // stop. A newer command might already own the computer.
+        if (session != _session ||
+            link()?.uid != l.uid ||
+            !current() ||
+            cancelled?.call() == true) {
+          return 'Check playback on ${l.name}';
+        }
+        _newSession();
+        _uid = l.uid;
+        if (wasPlaying) player.pause();
+        _reconnecting = false;
+        _verifyingHandover = false;
+        _start = i;
+        on = l.name;
+        open = true;
+        _lostSince = null;
+        unawaited(prefs?.set(key, {'on': l.name, 'uid': l.uid, 'start': i}));
+        now = {
+          'path': song.path,
+          'title': song.title,
+          'artist': song.artist,
+          'album': song.album,
+          'pos': pos.inMilliseconds,
+          'dur': player.duration.inMilliseconds,
+          'playing': wasPlaying,
+          'i': 0,
+        };
+        _pollWhenVisible();
+        notifyListeners();
+        return null;
       });
-    } catch (e) {
-      return _say(e);
-    }
-    if (session != _session) return 'Check playback on ${l.name}';
-    _newSession();
-    _uid = l.uid;
-    if (wasPlaying) player.pause();
-    _reconnecting = false;
-    _verifyingHandover = false;
-    _start = i;
-    on = l.name;
-    open = true;
-    _lostSince = null;
-    unawaited(prefs?.set(key, {'on': l.name, 'uid': l.uid, 'start': i}));
-    now = {
-      'title': q.current?.data['track_title'],
-      'artist': q.current?.data['artist_name'],
-      'pos': pos.inMilliseconds,
-      'dur': player.duration.inMilliseconds,
-      'playing': wasPlaying,
-      'i': 0,
-    };
-    _pollWhenVisible();
-    notifyListeners();
-    return null;
-  }
 
   static String _say(Object e) =>
       e is ComputerPlayerRefused ? e.message : 'The computer didn\'t answer';
 
-  Future<void> _tick({bool force = false}) async {
-    if (!active || !_foreground || (_reading && !force)) return;
+  Future<void> _tick({bool force = false, bool system = false}) async {
+    if (!active || (!_foreground && !system) || (_reading && !force)) return;
     final l = link();
     if (l == null || l.uid != _uid) return _lost(closed: false);
     final read = ++_read;
@@ -315,10 +332,12 @@ class ComputerRemote extends ChangeNotifier {
     try {
       final s = await l.state();
       if (read != _read || link()?.uid != l.uid) return;
-      if (s['open'] != true) return _lost(closed: true);
+      if (s['open'] != true) return _lost(closed: _foreground);
       final reported = _now(s);
+      // The page briefly has no row while resolving a selection. Keep
+      // metadata for the usual grace interval, without inventing a song.
+      if (reported == null) return _lost(closed: _foreground);
       if (_verifyingHandover) {
-        if (reported == null) return _lost(closed: true);
         if (reported['i'] is! int) return _forget();
         _verifyingHandover = false;
       }
@@ -353,6 +372,32 @@ class ComputerRemote extends ChangeNotifier {
     }
   }
 
+  // Temporarily route system audio locally while the decoder starts. The
+  // remote selection remains intact if iOS refuses activation.
+  bool _activatingPhone = false;
+  bool get activatingPhone => _activatingPhone;
+  void activatePhone(bool value) {
+    if (_activatingPhone == value) return;
+    _activatingPhone = value;
+    notifyListeners();
+  }
+
+  /// The Companion requested local playback. It will stop its own player
+  /// after the acknowledgement. Do not send a second stop back over the link.
+  void acceptedPhoneOutput() {
+    _newSession();
+    _uid = null;
+    on = null;
+    now = null;
+    _reconnecting = false;
+    _verifyingHandover = false;
+    _awaitingSelection = null;
+    _activatingPhone = false;
+    unawaited(prefs?.set(key, null));
+    notifyListeners();
+    _applyPhoneNext();
+  }
+
   void _forget() {
     _newSession();
     _uid = null;
@@ -365,8 +410,33 @@ class ComputerRemote extends ChangeNotifier {
   }
 
   /// Works the computer's player: toggle, next, previous, seek (`ms`).
-  Future<void> cmd(String op, [Map<String, Object?> extra = const {}]) async {
-    if (!active || !_foreground) return;
+  Future<void> cmd(String op, [Map<String, Object?> extra = const {}]) =>
+      _command(op, extra, system: false);
+
+  /// Only an explicit system media action may send while the UI is hidden.
+  /// Never resume a saved handover or take over another device from here.
+  Future<void> systemCommand(String op, {int? ms}) async {
+    if (_verifyingHandover ||
+        !const {
+          'previous',
+          'next',
+          'pause',
+          'play',
+          'toggle',
+          'seek',
+        }.contains(op)) {
+      return;
+    }
+    if (op == 'seek' && (ms == null || ms < 0)) return;
+    await _command(op, {if (op == 'seek') 'ms': ms}, system: true);
+  }
+
+  Future<void> _command(
+    String op,
+    Map<String, Object?> extra, {
+    required bool system,
+  }) async {
+    if (!active || (!_foreground && !system)) return;
     final session = _session;
     final target = _uid;
     // Preserve tap order across separate HTTP requests. A slow state poll
@@ -400,7 +470,9 @@ class ComputerRemote extends ChangeNotifier {
       }
     });
     await sent;
-    if (session == _session && identical(sent, _sent)) await _tick(force: true);
+    if (session == _session && identical(sent, _sent)) {
+      await _tick(force: true, system: system);
+    }
   }
 
   // Listener requests for this phone while the Mac has the queue. Insert
@@ -537,54 +609,64 @@ class ComputerRemote extends ChangeNotifier {
     if (session == _session && identical(sent, _sent)) await _tick(force: true);
   }
 
+  // Follow command identity and selection, not ticking position updates.
+  bool Function() selectionGuard() {
+    final session = _session, sent = _sent, uid = link()?.uid;
+    final path = now?['path'], index = now?['i'], playing = now?['playing'];
+    return () =>
+        session == _session &&
+        identical(sent, _sent) &&
+        uid == link()?.uid &&
+        path == now?['path'] &&
+        index == now?['i'] &&
+        playing == now?['playing'];
+  }
+
   /// Back to this phone: it stops there, and plays here from the song and
   /// second it reached (playing or paused as it was there).
   Future<void> bringBack() async {
-    final session = _session;
-    await _sent;
-    await _tick(force: true);
-    if (!active || session != _session) return;
-    final target = _uid;
-    final n = now;
-    final index = currentQueueIndex;
-    if (index != null) {
+    await player.moveOutput<bool>(false, (current) async {
+      final session = _session, sent = _sent;
+      await sent;
+      if (!current() || session != _session || !identical(sent, _sent)) {
+        return false;
+      }
+      await _tick(force: true);
+      final l = link();
+      if (!current() ||
+          !active ||
+          session != _session ||
+          !identical(sent, _sent) ||
+          reconnecting ||
+          l == null ||
+          l.uid != _uid) {
+        return false;
+      }
+      final unchanged = selectionGuard();
+      final index = currentQueueIndex;
+      if (index == null) {
+        player.say('The song on the computer changed. Move it from there.');
+        return false;
+      }
       final row = player.queue.entries[index];
       final uid = streamedSong(row.path);
-      if (uid != null &&
-          allowReturnStream != null &&
-          !await allowReturnStream!(uid, row.title)) {
-        return;
+      if (uid != null) {
+        final allow = allowReturnStream;
+        if (allow == null || !await allow(uid, row.title)) return false;
       }
-    }
-    if (!active || session != _session || index != currentQueueIndex) return;
-    final l = link();
-    _newSession();
-    _uid = null;
-    on = null;
-    unawaited(prefs?.set(key, null));
-    notifyListeners();
-    if (l != null && l.uid == target) {
-      try {
-        await l.send({'op': 'stop'});
-      } catch (_) {}
-    }
-    if (index == null) {
-      _applyPhoneNext();
-      return;
-    }
-    final at = (n?['pos'] as num?)?.round() ?? 0;
-    if (index == player.queue.currentIndex) {
-      player.seek(Duration(milliseconds: at));
-      if (n?['playing'] == true) player.play();
-      _applyPhoneNext();
-      return;
-    }
-    player.playTrackAt(index);
-    _applyPhoneNext();
-    // Once it has loaded: loading starts the song from the top.
-    await player.settled;
-    player.seek(Duration(milliseconds: at));
-    if (n?['playing'] != true) player.pause();
+      if (!current() || !unchanged()) return false;
+      final ok = await player.takeFromComputer(
+        List.of(player.queue.entries),
+        Duration(milliseconds: (now?['pos'] as num?)?.round() ?? 0),
+        start: index,
+        paused: now?['playing'] != true,
+        returningFrom: this,
+        cancelled: () => !unchanged(),
+        stopRemote: () => l.send({'op': 'stop'}),
+      );
+      if (!ok && session == _session) player.say('Check playback on ${l.name}');
+      return ok;
+    });
   }
 
   @override

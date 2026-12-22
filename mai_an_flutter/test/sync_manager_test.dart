@@ -29,6 +29,7 @@ import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/sync/friends_phone.dart';
 import 'package:mai_an_lab/sync/household_login_bridge.dart';
 import 'package:mai_an_lab/sync/link_cost.dart';
+import 'package:mai_an_lab/sync/mac_copy_hold.dart';
 import 'package:mai_an_lab/sync/remote_link.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
 
@@ -476,6 +477,46 @@ void main() {
         async.flushTimers();
       });
     });
+
+    test(
+      'locked copy keeps one tunnel through slow ranges and a track change',
+      () {
+        fakeAsync((async) {
+          final remote = _FakeRemote(45555);
+          host.prefs['companion_paired_token'] = 'tok';
+          mac
+            ..host = '127.0.0.1'
+            ..port = 45555;
+          final m = make(async)..remote = remote;
+          final hold = MacCopyHold(
+            computer: () => 'Mac',
+            onChange: m.playbackChanged,
+          );
+          m.isMacCopying = () => hold.active;
+          m.start();
+          async.flushMicrotasks();
+          final original = m.client;
+          expect(original, isNotNull);
+          hold.prepare('/a');
+          host.background = true;
+          m.handleAppBackground();
+          for (var i = 0; i < 6; i++) {
+            final path = i < 3 ? '/a' : '/b';
+            final finish = hold.beginRange(path);
+            async.elapse(const Duration(seconds: 21));
+            expect(remote.running, isTrue);
+            expect(m.client, same(original));
+            expect(finish(), isTrue);
+            hold.served({'i': i ~/ 3, 'n': 2}, path, (i % 3) * 10, 10, 30);
+          }
+          async.flushMicrotasks();
+          expect(hold.active, isFalse);
+          expect(remote.running, isFalse);
+          m.stop();
+          async.flushTimers();
+        });
+      },
+    );
 
     test('the Mac copying the queue\'s phone-only songs keeps the tunnel '
         'on lock until they are there', () {

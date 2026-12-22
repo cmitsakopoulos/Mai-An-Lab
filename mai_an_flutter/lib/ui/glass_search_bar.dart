@@ -18,6 +18,7 @@ class GlassSearchBar extends StatefulWidget {
     this.onSubmitted,
     this.onClear,
     this.loading = false,
+    this.autocorrect = true,
     this.textInputAction = TextInputAction.done,
     this.grouped = false,
     this.elevated = true,
@@ -39,6 +40,7 @@ class GlassSearchBar extends StatefulWidget {
 
   /// Shows a compact accent spinner alongside/before the clear button.
   final bool loading;
+  final bool autocorrect;
 
   final TextInputAction textInputAction;
 
@@ -152,6 +154,7 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
                 controller: widget.controller,
                 focusNode: _focusNode,
                 textInputAction: widget.textInputAction,
+                autocorrect: widget.autocorrect,
                 cursorColor: accent,
                 onChanged: widget.onChanged,
                 onSubmitted: widget.onSubmitted,

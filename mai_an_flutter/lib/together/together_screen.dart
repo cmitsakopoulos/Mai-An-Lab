@@ -414,7 +414,9 @@ class TogetherScreenState extends State<TogetherScreen> {
           index: i++,
           icon: Icons.people_alt_rounded,
           title: 'Friends',
-          detail: hubFriendsLine(friends: n, requests: asks),
+          detail: Theme.of(context).platform == TargetPlatform.iOS && asks == 0
+              ? 'Invitations while open'
+              : hubFriendsLine(friends: n, requests: asks),
           count: asks,
           onTap: () => _page(SettingsPage.friends),
         ),

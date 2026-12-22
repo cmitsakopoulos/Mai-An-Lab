@@ -477,8 +477,14 @@ class PlayerController extends ChangeNotifier {
       final max = duration - const Duration(milliseconds: 500);
       if (t > max) t = max < Duration.zero ? Duration.zero : max;
     }
+    // A deferred seek has no backend op to advance the handoff generation.
+    // Count the intent even if repeated scrubs end at the original offset.
+    if (_needsPush || stopped) {
+      _gen++;
+      position.value = t;
+      return; // applied by the push on first play
+    }
     position.value = t;
-    if (_needsPush || stopped) return; // applied by the push on first play
     _op(() => backend.seek(t));
   }
 
@@ -504,6 +510,142 @@ class PlayerController extends ChangeNotifier {
   // Entry-level queue edits (`audio_engine.set_queue`, `queue_last`,
   // `queue_next`, `queue_last_many`, `remove_from_queue`), for callers
   // (e.g. AssistantPlayer) that already hold engine-shaped rows.
+  bool receivingFromComputer = false;
+
+  // One lease covers lookup, consent and delivery in both directions. Transport
+  // edits stay responsive and supersede the lease, including a seek on the
+  // same row. Natural progress alone must not invalidate it.
+  bool _movingOutput = false;
+  Future<T> moveOutput<T>(
+    T busy,
+    Future<T> Function(bool Function()) run,
+  ) async {
+    if (_movingOutput || _disposed) return busy;
+    _movingOutput = true;
+    final gen = _gen, index = queue.currentIndex, wasPlaying = playing;
+    final rows = List.of(queue.entries);
+    final remote = computer;
+    bool current() =>
+        !_disposed &&
+        _gen == gen &&
+        index == queue.currentIndex &&
+        playing == wasPlaying &&
+        identical(computer, remote) &&
+        listEquals(rows, queue.entries);
+    try {
+      return await run(current);
+    } finally {
+      _movingOutput = false;
+    }
+  }
+
+  /// Stage playback before releasing the old output. On failure restore the
+  /// backend inside the same op, before a newer skip or seek can run.
+  Future<bool> takeFromComputer(
+    List<QueueEntry> rows,
+    Duration at, {
+    required bool paused,
+    required bool Function() cancelled,
+    int start = 0,
+    ComputerRemote? returningFrom,
+    Future<void> Function()? stopRemote,
+  }) async {
+    if (rows.isEmpty || receivingFromComputer || cancelled() || _disposed) {
+      return false;
+    }
+    final previous = List.of(queue.entries);
+    final index = queue.currentIndex, shuffle = queue.shuffle;
+    final pos = livePosition,
+        resume = playing,
+        loaded = !_needsPush && !stopped;
+    final output = returningFrom ?? computer;
+    receivingFromComputer = true;
+    var accepted = false;
+    final gen = _gen + 1;
+    bool stale() =>
+        _disposed ||
+        _gen != gen ||
+        cancelled() ||
+        index != queue.currentIndex ||
+        !listEquals(previous, queue.entries);
+    bool exact() =>
+        backend.currentIndex == start && backend.idAt(start) == rows[start].src;
+    try {
+      _op(() async {
+        if (stale()) return;
+        try {
+          await backend.setPlaylist(
+            rows,
+            start,
+            autoplay: false,
+            shuffle: shuffle,
+          );
+          if (stale() || !exact()) return;
+          if (at > Duration.zero) await backend.seek(at);
+          if (stale() || !exact()) return;
+          if (!paused) {
+            output?.activatePhone(true);
+            await backend.play();
+          } else if (backend.playing) {
+            await backend.pause();
+          }
+          if (stale() || !exact() || backend.playing == paused) return;
+          if (stopRemote != null) {
+            await stopRemote();
+            if (stale() || !exact()) return;
+          }
+          if (returningFrom == null) {
+            queue.set(rows, start);
+          } else {
+            queue.currentIndex = start;
+          }
+          _needsPush = false;
+          stopped = false;
+          _completedTerminal = false;
+          position.value = at;
+          _syncForCurrent(keepPosition: true);
+          accepted = true;
+          output?.acceptedPhoneOutput();
+          _queueMutated();
+        } catch (_) {
+          // The caller reports refusal and keeps its output.
+        } finally {
+          if (!accepted && !_disposed && _pushFloor <= gen) {
+            output?.activatePhone(false);
+            try {
+              if (backend.playing) await backend.pause();
+              if (loaded && previous.isNotEmpty) {
+                await backend.setPlaylist(
+                  previous,
+                  index,
+                  autoplay: false,
+                  shuffle: shuffle,
+                  keepListen: true,
+                );
+                if (pos > Duration.zero) await backend.seek(pos);
+                if (resume && !stopped) await backend.play();
+              } else {
+                await backend.stop();
+              }
+            } catch (_) {
+              _needsPush = true;
+              await backend.stop();
+            }
+          }
+        }
+      });
+      notifyListeners();
+      await settled;
+      return accepted;
+    } finally {
+      receivingFromComputer = false;
+      if (!_disposed) {
+        output?.activatePhone(false);
+        notifyListeners();
+      }
+    }
+  }
+
   void setQueueEntries(List<QueueEntry> rows, {int startIndex = 0}) =>
       _setQueue(rows, startIndex);
   void queueNextEntry(QueueEntry row) => _apply(queue.queueNext(row));
@@ -704,8 +846,8 @@ class PlayerController extends ChangeNotifier {
     if (foreground) {
       // Nothing was ticked while hidden.
       _onBackendChange();
-      if (!playing && !_needsPush && !stopped) {
-        position.value = backend.position;
+      if (!playing) {
+        position.value = livePosition;
       }
     } else {
       // Nothing may refill auto-play while hidden for long: queue enough to
@@ -888,6 +1030,10 @@ class PlayerController extends ChangeNotifier {
   // ── backend → state ──────────────────────────────────────────────────────
 
   void _onBackendChange() {
+    // A staged decoder can report play before the transfer is accepted.
+    // It must not clear a deferred queue or replace its saved seek. The
+    // committed playlist is reconciled once the op drains.
+    if (receivingFromComputer && _pending > 0 && _needsPush) return;
     final wasCompleted = processing == Processing.completed;
     final wasActive = processing != Processing.idle;
     playing = backend.playing;
@@ -974,6 +1120,10 @@ class PlayerController extends ChangeNotifier {
   }
 
   void _onFailure(PlaybackFailure f) {
+    if (f.action == 'paused') {
+      _messages.add(f.message);
+      return;
+    }
     final name = f.title.isEmpty ? 'a track' : '“${f.title}”';
     _messages.add(
       f.action == 'skipped'
@@ -1083,14 +1233,14 @@ class PlayerController extends ChangeNotifier {
   void _syncTicker() {
     final want = playing && _foreground;
     if (want && _ticker == null) {
-      position.value = backend.position;
+      position.value = livePosition;
       _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-        position.value = backend.position;
+        position.value = livePosition;
       });
     } else if (!want && _ticker != null) {
       _ticker!.cancel();
       _ticker = null;
-      if (!_needsPush) position.value = backend.position;
+      position.value = livePosition;
     }
   }
 
@@ -1136,7 +1286,7 @@ class PlayerController extends ChangeNotifier {
     String? lastPath;
     var lastPos = -10.0;
     _posLoop = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (queue.isEmpty || !playing) return;
+      if (queue.isEmpty || !playing || _pending > 0 || _needsPush) return;
       final pos = _s(backend.position);
       final path = queue.current?.path;
       if (path == lastPath && (pos - lastPos).abs() < 5.0) return;

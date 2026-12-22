@@ -639,6 +639,13 @@ class _ThreadPageState extends State<SoulseekThreadPage> {
         return _Page(
           title: widget.username,
           actions: [
+            if (s.isIPhone && s.communityAvailable)
+              HeaderAction(
+                icon: Icons.folder_open_rounded,
+                tooltip: 'Browse files',
+                onPressed: () =>
+                    _browse(Navigator.of(context), s, widget.username),
+              ),
             HeaderAction(
               icon: Icons.person_outline_rounded,
               tooltip: 'About ${widget.username}',
@@ -1121,6 +1128,23 @@ class _WishlistPageState extends State<SoulseekWishlistPage> {
 
 // ── Files (a browse, or wishlist hits) ──────────────────────────────────
 
+void _browse(NavigatorState nav, SoulseekSession session, String username) {
+  if (!session.communityAvailable || !session.isConnected) return;
+  unawaited(
+    nav.push(
+      _communityRoute(
+        session,
+        SoulseekFilesPage(
+          session: session,
+          title: username,
+          stream: session.chat.browse(username),
+          emptyText: '$username shares no music Mai-An can play.',
+        ),
+      ),
+    ),
+  );
+}
+
 /// Files grouped by user and folder, each with a download button: another
 /// user's whole share (from [stream]) or what the wishlist found
 /// ([responses]).
@@ -1225,23 +1249,25 @@ class _FilesPageState extends State<SoulseekFilesPage> {
     return _Page(
       title: widget.title,
       caption: _files == 0 ? null : '$_files files',
-      child: ListView(
-        padding: _listPad(context),
-        children: [
-          if (_loading)
-            LinearProgressIndicator(color: context.source('soulseek')),
-          if (_error case final why?)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(why, style: TextStyle(color: context.danger)),
-            ),
-          if (!_loading && _error == null && keys.isEmpty)
-            Text(
-              widget.emptyText,
-              style: TextStyle(color: context.tones.dim, fontSize: 13),
-            ),
-          for (final k in keys) ..._folder(k),
-        ],
+      child: Builder(
+        builder: (context) => ListView(
+          padding: _listPad(context),
+          children: [
+            if (_loading)
+              LinearProgressIndicator(color: context.source('soulseek')),
+            if (_error case final why?)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(why, style: TextStyle(color: context.danger)),
+              ),
+            if (!_loading && _error == null && keys.isEmpty)
+              Text(
+                widget.emptyText,
+                style: TextStyle(color: context.tones.dim, fontSize: 13),
+              ),
+            for (final k in keys) ..._folder(k),
+          ],
+        ),
       ),
     );
   }

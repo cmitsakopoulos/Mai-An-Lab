@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/catalogue.dart' show DeviceRole;
@@ -629,15 +630,20 @@ Future<Map<String, Object?>> _run(
       store: FriendStore(catalogueOf(db)),
       deviceKey: id,
       role: DeviceRole.phone,
-      caps: const [
-        FriendCap.songCard,
-        FriendCap.sharedPlaylist,
-        FriendCap.nowPlaying,
-        FriendCap.listenAlong,
-        FriendCap.taste,
-        FriendCap.presets,
-        FriendCap.message,
-      ],
+      // PLAN_IOS_5.3 I7 and Friends P2 §7.4. A suspended iPhone cannot
+      // act as the household's background delivery endpoint.
+      invitationsOnly: Platform.isIOS,
+      caps: Platform.isIOS
+          ? const <String>[]
+          : const [
+              FriendCap.songCard,
+              FriendCap.sharedPlaylist,
+              FriendCap.nowPlaying,
+              FriendCap.listenAlong,
+              FriendCap.taste,
+              FriendCap.presets,
+              FriendCap.message,
+            ],
       householdKey: () => made.key,
       relay: () => made.relay,
       log: (m) => debugPrint('friends: $m'),

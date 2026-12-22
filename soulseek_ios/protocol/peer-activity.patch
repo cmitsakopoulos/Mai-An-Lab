@@ -1,0 +1,66 @@
+--- a/src/Options/ConnectionOptions.cs
++++ b/src/Options/ConnectionOptions.cs
+@@ -70,6 +70,10 @@
+         /// </summary>
+         public Action<Socket> ConfigureSocket { get; }
+
++        // Mai-An Direct: true for a live search token, false for a stale
++        // reply, null for other traffic that must not be reclaimed.
++        public Action<Socket, bool?> PeerActivity { get; set; }
++
+         /// <summary>
+         ///     Gets the connection timeout, in milliseconds, for client and peer TCP connections. (Default = 10000).
+         /// </summary>
+--- a/src/Network/MessageConnection.cs
++++ b/src/Network/MessageConnection.cs
+@@ -185,6 +185,14 @@
+             }
+
+             return WriteMessageInternalAsync(bytes, cancellationToken ?? CancellationToken.None);
++        }
++
++        internal void ObservePeer(bool? activeSearch)
++        {
++            if (Options.PeerActivity != null && TcpClient?.Client is System.Net.Sockets.Socket socket)
++            {
++                Options.PeerActivity(socket, activeSearch);
++            }
+         }
+
+         private async Task ReadContinuouslyAsync()
+--- a/src/Messaging/Handlers/PeerMessageHandler.cs
++++ b/src/Messaging/Handlers/PeerMessageHandler.cs
+@@ -98,7 +98,9 @@
+                     case MessageCode.Peer.SearchResponse:
+                         var searchResponse = SearchResponseFactory.FromByteArray(message);
+
+-                        if (SoulseekClient.Searches.TryGetValue(searchResponse.Token, out var search))
++                        var active = SoulseekClient.Searches.TryGetValue(searchResponse.Token, out var search);
++                        (connection as MessageConnection)?.ObservePeer(active);
++                        if (active)
+                         {
+                             search.TryAddResponse(searchResponse);
+                         }
+@@ -358,6 +360,10 @@
+         {
+             var connection = (IMessageConnection)sender;
+             var code = (MessageCode.Peer)BitConverter.ToInt32(args.Code, 0);
++            if (code != MessageCode.Peer.SearchResponse)
++            {
++                (connection as MessageConnection)?.ObservePeer(null);
++            }
+
+             try
+             {
+--- a/src/Network/PeerConnectionManager.cs
++++ b/src/Network/PeerConnectionManager.cs
+@@ -425,6 +425,9 @@
+                     Diagnostic.Debug($"Retrieved cached message connection to {username} ({ipEndPoint}) (type: {connection.Type}, id: {connection.Id})");
+                 }
+
++                // A local request (including Browse or a transfer) can
++                // reuse a socket originally opened for a search.
++                (connection as MessageConnection)?.ObservePeer(null);
+                 return connection;
+             }
+             catch

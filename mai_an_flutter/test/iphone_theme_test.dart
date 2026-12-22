@@ -346,7 +346,7 @@ void main() {
         await tester.tap(
           find.descendant(
             of: find.byType(SourceCapsule),
-            matching: find.text('Soulseek'),
+            matching: find.text('Soulseek · Mac'),
           ),
         );
         await tester.pumpAndSettle();

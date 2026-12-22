@@ -39,6 +39,7 @@ class ShareEntry {
     this.bitRate,
     this.sampleRate,
     this.bitDepth,
+    this.sha256,
   });
 
   final String virtualPath;
@@ -51,6 +52,11 @@ class ShareEntry {
   final int? sampleRate;
   final int? bitDepth;
 
+  /// Optional 64-hex lowercase SHA-256 content identity for pinned entries
+  /// (iPhone reviewed unknown-origin files). Omitted for Android and dynamic
+  /// shares.
+  final String? sha256;
+
   Map<String, Object?> toJson() => {
     'virtualPath': virtualPath,
     'path': path,
@@ -59,6 +65,7 @@ class ShareEntry {
     if (bitRate != null) 'bitRate': bitRate,
     if (sampleRate != null) 'sampleRate': sampleRate,
     if (bitDepth != null) 'bitDepth': bitDepth,
+    if (sha256 != null) 'sha256': sha256,
   };
 }
 

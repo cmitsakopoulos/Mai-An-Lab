@@ -119,6 +119,20 @@ enum FailureCause {
 /// switch, D9).
 const kStalledAfter = Duration(seconds: 60);
 
+/// Display only. The journal and engine always use the exact byte count.
+String transferSize(int bytes) {
+  if (bytes <= 0) return 'Size unknown';
+  if (bytes < 1024) return bytes == 1 ? '1 byte' : '$bytes bytes';
+  return SoulseekResultSet.formatSize(bytes);
+}
+
+String pausedDownload(SoulseekTransfer t) {
+  if (t.bytes <= 0) return 'Paused before the download started.';
+  final received = transferSize(t.bytes);
+  if (t.file.size <= 0) return 'Paused after $received.';
+  return 'Paused at $received of ${transferSize(t.file.size)}.';
+}
+
 /// One Soulseek download's line and action. [now] and [lastBytesAt] tell a
 /// transfer that stopped moving; [savedAs] says where and in what format a
 /// finished file is ("on this phone · FLAC").
@@ -162,9 +176,18 @@ SearchMessage transferMessage(
           MessageAction.trySomeoneElse,
         );
       }
+      if (t.file.size <= 0) {
+        return SearchMessage(
+          t.bytes > 0
+              ? '${transferSize(t.bytes)} received from $user'
+              : 'Downloading from $user…',
+          MessageTone.working,
+          MessageAction.stop,
+        );
+      }
       return SearchMessage(
         '${(t.progress * 100).toStringAsFixed(0)}% of '
-        '${SoulseekResultSet.formatSize(t.file.size)} from $user',
+        '${transferSize(t.file.size)} from $user',
         MessageTone.working,
         MessageAction.stop,
       );
@@ -269,6 +292,12 @@ SearchMessage soulseekSearchMessage({
 
   /// The other app the search ran through (5.2 D23), e.g. the Mac's name.
   String? through,
+
+  /// Some replies could not reach this device (its connections were full).
+  bool incomplete = false,
+  bool stopped = false,
+  bool truncated = false,
+  int? locked,
 }) {
   String n(int v, String one) => '$v ${v == 1 ? one : '${one}s'}';
   final peopleWord = people == 1 ? '1 person' : '$people people';
@@ -282,18 +311,44 @@ SearchMessage soulseekSearchMessage({
       MessageAction.stop,
     );
   }
+  final unavailable = people > 0 && files == 0 && locked != null;
+  if (stopped || truncated || unavailable) {
+    return SearchMessage(
+      [
+        if (stopped) 'Search stopped.',
+        if (truncated) 'Result limit reached.',
+        if (people > 0) '$peopleWord answered.',
+        if (unavailable)
+          locked > 0
+              ? 'Only locked files were shared.'
+              : 'No usable files were shared.',
+        if (incomplete) 'Replies were incomplete.',
+      ].join(' '),
+      MessageTone.waiting,
+    );
+  }
   return SearchMessage(
     people == 0
-        ? 'Done$via: nobody answered'
+        ? locked != null
+              ? 'No replies received this time.'
+              : 'Done$via: nobody answered'
+        : incomplete
+        ? 'Done$via: $peopleWord answered · some replies could not reach '
+              'this iPhone, search again for more'
         : 'Done$via: $peopleWord answered',
     MessageTone.done,
   );
 }
 
-/// Nobody shared anything (M3's empty state for Soulseek).
-SearchMessage noAnswersMessage(String query) => SearchMessage(
-  'Nobody shared anything matching “$query”. Try fewer words, without a '
-  'year or format.',
+/// A quiet Direct window cannot establish what other people are sharing.
+SearchMessage noAnswersMessage(
+  String query, {
+  bool direct = false,
+}) => SearchMessage(
+  direct
+      ? 'Save this search to check for matches later.'
+      : 'Nobody shared anything matching “$query”. Try fewer words, without a '
+            'year or format.',
   MessageTone.quiet,
   MessageAction.saveToWishlist,
 );

@@ -1,17 +1,47 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart' show DeviceRecord, DeviceRole;
 import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/player/computer_audio_handler.dart';
 import 'package:mai_an_lab/player/computer_remote.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
 import 'package:mai_an_lab/player/ui/mini_player.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
 
+import 'package:mai_an_lab/sync/queue_share.dart';
+import 'package:mai_an_lab/sync/rpc.dart';
+import 'package:mai_an_lab/sync/now_share.dart';
+import 'package:mai_an_lab/player/ui/player_transport.dart';
+
 import 'fake_backend.dart';
+
+class _ReturnBackend extends FakeBackend {
+  Future<void> Function()? onSeek;
+  Future<void> Function()? beforePlay;
+
+  @override
+  Future<void> play() async {
+    final hook = beforePlay;
+    beforePlay = null;
+    await hook?.call();
+    await super.play();
+  }
+
+  @override
+  Future<void> seek(Duration target) async {
+    await super.seek(target);
+    final hook = onSeek;
+    onSeek = null;
+    await hook?.call();
+  }
+}
 
 /// The computer's page player, as `/api/v1/player` answers.
 class FakeComputer {
@@ -114,7 +144,7 @@ void main() {
     setUp(() async {
       dir = Directory.systemTemp.createTempSync('mai_an_cr');
       p = PlayerController(
-        backend: FakeBackend(),
+        backend: _ReturnBackend(),
         store: QueueStore(dir.path),
         prefs: Prefs(dir.path),
         libraryTracks: () async => const [],
@@ -139,6 +169,618 @@ void main() {
       p.dispose();
       dir.deleteSync(recursive: true);
     });
+
+    for (final os in [TargetPlatform.iOS, TargetPlatform.android]) {
+      group('deferred queue on $os', () {
+        const first = Duration(seconds: 5);
+        const latest = Duration(milliseconds: 17432);
+        late PlayerTransport transport;
+
+        setUp(() async {
+          debugDefaultTargetPlatformOverride = os;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          p.computer = remote;
+          transport = PlayerTransport(p);
+          expect(await remote.handOver(), isNull);
+          await p.settled;
+          mac.now = {'path': track(2).path, 'i': 0, 'playing': true, 'pos': 0};
+          await p.selectQueueRow(2);
+          mac.open = false;
+          await remote.refresh();
+          clock = clock.add(const Duration(minutes: 2));
+          await remote.refresh();
+          mac.open = true;
+          await remote.refresh();
+          expect(remote.active, false);
+          expect(transport.path, track(2).path);
+          expect(transport.playing, false);
+          transport.seek(first);
+          await p.settled;
+          expect(p.livePosition, first);
+        });
+
+        Future<void> expectLocalResume(Duration at) async {
+          expect(remote.active, false);
+          expect(transport.path, track(2).path);
+          expect(transport.playing, false);
+          expect(transport.position, at);
+          expect(p.livePosition, at);
+          final offsets = <Duration>[];
+          void record() => offsets.add(transport.position);
+          p.position.addListener(record);
+          transport.toggle();
+          await p.settled;
+          p.position.removeListener(record);
+          expect(offsets, everyElement(at), reason: 'no reset during loading');
+          expect(transport.playing, true);
+          expect(p.backend.currentIndex, 2);
+          expect(p.backend.idAt(2), p.queue.entries[2].src);
+          expect(p.backend.position, at);
+          expect(transport.position, at);
+        }
+
+        for (final inbound in [false, true]) {
+          final method = inbound ? 'queue.take_over' : 'queue.hand_over';
+          test(
+            'rapid seeks supersede delayed $method and resume exactly',
+            () async {
+              final waiting = Completer<void>(), release = Completer<void>();
+              Future<void> delay() {
+                waiting.complete();
+                return release.future;
+              }
+
+              final rpc = RpcRegistry();
+              mac.write = (_) => delay();
+              QueueShare(
+                PlayerQueue(p, (_) async {
+                  await delay();
+                  return {track(3).path: track(3)};
+                }),
+              ).registerRpc(rpc);
+              final response = Completer<Map<String, Object?>>();
+              final rows = List.of(p.queue.entries);
+              rpc.handleCall({
+                't': 'call',
+                'id': 'move',
+                'm': method,
+                'p': inbound
+                    ? {
+                        'paths': [track(3).path],
+                        'ms': first.inMilliseconds,
+                        'paused': false,
+                      }
+                    : {'path': p.currentPath},
+              }, response.complete);
+              await waiting.future;
+              transport.seek(const Duration(seconds: 30));
+              transport.seek(Duration.zero);
+              transport.seek(latest);
+              expect(transport.position, latest);
+              release.complete();
+              expect((await response.future)['ok'], false);
+              await p.settled;
+              expect(p.queue.entries, rows);
+              await expectLocalResume(latest);
+            },
+          );
+        }
+
+        for (final cancel in [false, true]) {
+          test(
+            'seek while staging an inbound song, cancelled=$cancel',
+            () async {
+              final waiting = Completer<void>(), release = Completer<void>();
+              (p.backend as _ReturnBackend).onSeek = () {
+                waiting.complete();
+                return release.future;
+              };
+              final rpc = RpcRegistry();
+              final replies = <Map<String, Object?>>[];
+              QueueShare(
+                PlayerQueue(p, (_) async => {track(3).path: track(3)}),
+              ).registerRpc(rpc);
+              rpc.handleCall({
+                't': 'call',
+                'm': 'queue.take_over',
+                'id': 'load',
+                'p': {
+                  'paths': [track(3).path],
+                  'ms': first.inMilliseconds,
+                  'paused': false,
+                },
+              }, replies.add);
+              await waiting.future;
+              transport.seek(latest);
+              if (cancel) rpc.handleCancel({'id': 'load'}, replies.add);
+              release.complete();
+              await p.settled;
+              await Future<void>.delayed(Duration.zero);
+              expect(replies.single['ok'], false);
+              await expectLocalResume(latest);
+            },
+          );
+        }
+
+        test(
+          'seek during native activation stays on the stopped queue',
+          () async {
+            await p.backend.stop();
+            transport.seek(first);
+            final waiting = Completer<void>(), release = Completer<void>();
+            (p.backend as _ReturnBackend).beforePlay = () {
+              waiting.complete();
+              return release.future;
+            };
+            final incoming = PlayerQueue(
+              p,
+              (_) async => {track(3).path: track(3)},
+            ).takeOver([track(3).path], first, false, null);
+            await waiting.future;
+            transport.seek(latest);
+            release.complete();
+            await expectLater(incoming, throwsA(isA<RpcException>()));
+            await p.settled;
+            await expectLocalResume(latest);
+          },
+        );
+
+        test('new local playback wins while the computer replies', () async {
+          final release = Completer<void>();
+          mac.write = (_) => release.future;
+          final move = remote.handOver();
+          p.playTrackAt(0);
+          transport.seek(latest);
+          await p.settled;
+          release.complete();
+          expect(await move, isNotNull);
+          await p.settled;
+          expect(transport.path, track(0).path);
+          expect(transport.playing, true);
+          expect(p.backend.position, latest);
+        });
+
+        test(
+          'stopped queue and seek back to the original time still supersede delivery',
+          () async {
+            await p.backend.stop();
+            expect(p.stopped, true);
+            transport.seek(first);
+            final release = Completer<void>();
+            mac.write = (_) => release.future;
+            final move = remote.handOver();
+            transport.seek(latest);
+            transport.seek(first);
+            release.complete();
+            expect(await move, isNotNull);
+            await expectLocalResume(first);
+          },
+        );
+
+        test('ordinary paused handoff and return use the last seek', () async {
+          transport.seek(latest);
+          expect(await remote.handOver(), isNull);
+          expect(mac.sent.last['at'], 17.432);
+          expect(mac.sent.last['paused'], true);
+          mac.now = {...remote.now!};
+          await remote.bringBack();
+          await p.settled;
+          expect(remote.active, false);
+          expect(transport.path, track(2).path);
+          expect(p.backend.position, latest);
+          expect(transport.position, latest);
+          expect(transport.playing, false);
+        });
+      });
+
+      test('natural playback progress allows delivery on $os', () async {
+        debugDefaultTargetPlatformOverride = os;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        p.computer = remote;
+        final release = Completer<void>();
+        mac.write = (_) => release.future;
+        final move = remote.handOver();
+        final backend = p.backend as FakeBackend;
+        backend.position = const Duration(milliseconds: 30400);
+        backend.emit();
+        release.complete();
+        expect(await move, isNull);
+        await p.settled;
+        expect(remote.active, true);
+        expect(p.playing, false);
+        expect(mac.sent.single['at'], 30.0);
+      });
+
+      test('late delivery and concurrent handoff after Next on $os', () async {
+        debugDefaultTargetPlatformOverride = os;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        p.computer = remote;
+        final pending = Completer<void>();
+        mac.write = (_) =>
+            mac.sent.length == 1 ? pending.future : Future.value();
+        final first = remote.handOver();
+        final second = remote.handOver();
+        p.playTrackAt(2);
+        p.seek(const Duration(seconds: 7));
+        await p.settled;
+        pending.complete();
+        expect(await first, isNotNull);
+        expect(await second, isNotNull);
+        await p.settled;
+        expect(mac.sent, hasLength(1));
+        expect(remote.active, false);
+        expect(p.currentPath, track(2).path);
+        expect(p.playing, true);
+        expect(p.livePosition.inSeconds, 7);
+      });
+
+      test(
+        'cancelled delivery and inbound overlap preserve local output on $os',
+        () async {
+          debugDefaultTargetPlatformOverride = os;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          p.computer = remote;
+          final rows = List.of(p.queue.entries);
+          final pending = Completer<void>();
+          mac.write = (_) => pending.future;
+          var cancelled = false;
+          final first = remote.handOver(cancelled: () => cancelled);
+          final incoming = PlayerQueue(
+            p,
+            (_) async => {track(3).path: track(3)},
+          ).takeOver([track(3).path], const Duration(seconds: 5), false, null);
+          await expectLater(incoming, throwsA(isA<RpcException>()));
+          cancelled = true;
+          pending.complete();
+          expect(await first, isNotNull);
+          await p.settled;
+          expect(remote.active, false);
+          expect(p.queue.entries, rows);
+          expect(p.currentPath, track(1).path);
+          expect(p.livePosition.inSeconds, 30);
+          expect(p.playing, true);
+        },
+      );
+
+      test('selection during inbound lookup wins on $os', () async {
+        debugDefaultTargetPlatformOverride = os;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final lookup = Completer<Map<String, Track>>();
+        final incoming = PlayerQueue(
+          p,
+          (_) => lookup.future,
+        ).takeOver([track(3).path], Duration.zero, false, null);
+        p.playTrackAt(2);
+        await p.settled;
+        lookup.complete({track(3).path: track(3)});
+        await expectLater(incoming, throwsA(isA<RpcException>()));
+        expect(p.currentPath, track(2).path);
+        expect(p.playing, true);
+      });
+
+      for (final next in [false, true]) {
+        test(
+          'interrupted native load restores queue before Next=$next on $os',
+          () async {
+            debugDefaultTargetPlatformOverride = os;
+            addTearDown(() => debugDefaultTargetPlatformOverride = null);
+            final backend = p.backend as _ReturnBackend;
+            final original = backend.rows.toList();
+            final started = Completer<void>(), resume = Completer<void>();
+            backend.onSeek = () {
+              started.complete();
+              return resume.future;
+            };
+            final incoming =
+                PlayerQueue(p, (_) async => {track(3).path: track(3)}).takeOver(
+                  [track(3).path],
+                  const Duration(seconds: 9),
+                  false,
+                  null,
+                );
+            await started.future;
+            if (next) {
+              p.playTrackAt(2);
+              p.seek(const Duration(seconds: 13));
+              resume.complete();
+            } else {
+              resume.completeError(StateError('load failed'));
+            }
+            await expectLater(incoming, throwsA(isA<RpcException>()));
+            await p.settled;
+            expect(backend.rows, original);
+            expect(p.queue.entries, original);
+            expect(backend.currentIndex, next ? 2 : 1);
+            expect(p.currentPath, track(next ? 2 : 1).path);
+            expect(p.livePosition.inSeconds, next ? 13 : 30);
+            expect(backend.playing, true);
+          },
+        );
+      }
+
+      test('a refused stop leaves the Mac selected on $os', () async {
+        p.computer = remote;
+        expect(await remote.handOver(), isNull);
+        await p.settled;
+        mac.now = {
+          'path': track(2).path,
+          'i': 1,
+          'pos': 18000,
+          'playing': true,
+        };
+        mac.refuse = 'busy';
+        await remote.bringBack();
+        await p.settled;
+        expect(remote.active, true);
+        expect(remote.now?['path'], track(2).path);
+        expect(p.currentPath, track(1).path);
+        expect(p.livePosition.inSeconds, 30);
+        expect(p.playing, false);
+      });
+
+      test(
+        'Mac-only song over paired queue RPC, both directions on $os',
+        () async {
+          debugDefaultTargetPlatformOverride = os;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          var approved = false;
+          remote.dispose();
+          remote = ComputerRemote(
+            p,
+            link: mac.link,
+            phoneName: os.name,
+            allowReturnStream: (uid, title) async => approved,
+          );
+          p.computer = remote;
+          final rpc = RpcRegistry();
+          QueueShare(
+            PlayerQueue(
+              p,
+              (paths) async => {},
+              byUid: (uid) async => uid == 'missing'
+                  ? null
+                  : Track(
+                      id: -2,
+                      path: '',
+                      title: uid == 'first' ? 'Isobel' : 'Army',
+                      artist: 'Björk',
+                      album: 'Post',
+                      duration: 320,
+                      format: 'flac',
+                      onPhone: false,
+                      songUid: uid,
+                    ),
+            ),
+          ).registerRpc(rpc);
+          expect(rpc.can['queue.take_over'], 1);
+          expect(rpc.can['queue.hand_over'], 1);
+          var sequence = 0;
+          Future<bool> call(String method, Map<String, Object?> args) async {
+            final result = Completer<Map<String, Object?>>();
+            rpc.handleCall({
+              't': 'call',
+              'id': 'call-${sequence++}',
+              'm': method,
+              'p': args,
+            }, result.complete);
+            return (await result.future)['ok'] == true;
+          }
+
+          Future<bool> receive({
+            String second = 'second',
+            bool paused = false,
+          }) => call('queue.take_over', {
+            'paths': ['song:first', 'song:$second'],
+            'ms': 36450,
+            'paused': paused,
+          });
+          final t = PlayerTransport(p);
+          expect(await receive(), false);
+          expect(t.title, 'Song 1');
+          expect(p.playing, true);
+          approved = true;
+          expect(await receive(), true);
+          expect(t.path, 'song:first');
+          expect(t.title, 'Isobel');
+          expect(t.artist, 'Björk');
+          expect(t.album, 'Post');
+          expect(p.livePosition.inMilliseconds, 36450);
+          expect(p.playing, true);
+          Future<bool> send() =>
+              call('queue.hand_over', {'path': 'song:first'});
+          mac.refuse = 'player unavailable';
+          expect(await send(), false);
+          expect(p.playing, true);
+          expect(t.path, 'song:first');
+          mac.refuse = null;
+          expect(await send(), true);
+          await p.settled;
+          expect(p.playing, false);
+          expect(remote.active, true);
+          expect(mac.sent.single['paths'], ['song:first', 'song:second']);
+          expect(mac.sent.single['at'], 36.45);
+          expect(mac.sent.single['paused'], false);
+          expect(t.title, 'Isobel');
+          mac.now = {'path': 'song:other', 'playing': true, 'i': 0};
+          await remote.bringBack();
+          expect(remote.active, true);
+          expect(mac.sent, hasLength(1));
+          mac.now = {
+            'path': 'song:first',
+            'title': 'Isobel',
+            'i': 0,
+            'playing': true,
+            'pos': 36450,
+          };
+          approved = false;
+          await remote.bringBack();
+          expect(remote.active, true);
+          expect(mac.sent, hasLength(1));
+          expect(await receive(), false);
+          expect(remote.active, true);
+          expect(t.path, 'song:first');
+          expect(t.playing, true);
+          approved = true;
+          expect(await receive(second: 'missing'), false);
+          expect(remote.active, true);
+          expect(await receive(paused: true), true);
+          expect(remote.active, false);
+          expect(p.playing, false);
+          expect(p.livePosition.inMilliseconds, 36450);
+          final control = NowShare(PlayerRemote(p));
+          for (final op in ['play', 'pause', 'play', 'next']) {
+            expect(control.handle({'op': op})['ok'], true);
+            await p.settled;
+            expect(p.playing, op != 'pause');
+          }
+          expect(t.path, 'song:second');
+          expect(t.title, 'Army');
+          expect(p.queue.currentIndex, 1);
+          expect(mac.sent, hasLength(1));
+        },
+      );
+    }
+
+    test(
+      'Mac output picker tells the locked phone which player owns audio',
+      () async {
+        p.computer = remote;
+        p.setForeground(false);
+        final rpc = RpcRegistry();
+        QueueShare(PlayerQueue(p, (paths) async => {})).registerRpc(rpc);
+        Future<Map<String, Object?>> move(String path) {
+          final reply = Completer<Map<String, Object?>>();
+          rpc.handleCall({
+            't': 'call',
+            'm': 'queue.hand_over',
+            'p': {'path': path},
+            'id': path,
+          }, reply.complete);
+          return reply.future;
+        }
+
+        expect((await move('/m/0.mp3'))['ok'], false);
+        expect(remote.active, false);
+        expect((await move('/m/1.mp3'))['ok'], true);
+        await p.settled;
+        expect(remote.active, true);
+        expect(p.playing, false);
+        expect(PlayerTransport(p).title, 'Song 1');
+        expect(PlayerTransport(p).album, 'Post');
+      },
+    );
+
+    test(
+      'Mac returns to the locked phone, with local metadata and controls',
+      () async {
+        p.computer = remote;
+        expect(await remote.handOver(), isNull);
+        await p.settled;
+        p.setForeground(false);
+        final phone = PlayerQueue(
+          p,
+          (paths) async => {
+            for (final i in [1, 2]) track(i).path: track(i),
+          },
+        );
+        final q = QueueShare(phone);
+        final r = await q.handle({
+          'op': 'take_over',
+          'paths': ['/m/1.mp3', '/m/2.mp3'],
+          'ms': 36450,
+          'paused': false,
+        });
+        expect(r['ok'], isTrue);
+        expect(remote.active, isFalse);
+        expect(PlayerTransport(p).title, 'Song 1');
+        expect(PlayerTransport(p).album, 'Post');
+        expect(p.livePosition.inMilliseconds, 36450);
+        expect(p.playing, isTrue);
+        final control = NowShare(PlayerRemote(p));
+        for (final op in ['pause', 'play', 'next']) {
+          expect(control.handle({'op': op})['ok'], isTrue);
+          await p.settled;
+          expect(p.playing, op != 'pause');
+        }
+        expect(PlayerTransport(p).title, 'Song 2');
+        expect(mac.sent.map((c) => c['op']), ['play_paths']);
+        p.setForeground(true);
+        await remote.resume();
+        expect(remote.active, isFalse);
+      },
+    );
+
+    test('an incomplete phone queue is never shortened to hand over', () async {
+      p.queueLastEntry(p.queue.current!.withTags({'path': 'song:'}));
+      await p.settled;
+      expect(await remote.handOver(), contains('missing'));
+      expect(mac.sent, isEmpty);
+      expect(p.playing, isTrue);
+      expect(p.queue.currentIndex, 1);
+    });
+
+    test('no substitution when the current Mac track is missing', () async {
+      p.computer = remote;
+      await remote.handOver();
+      await p.settled;
+      final queue = QueueShare(
+        PlayerQueue(p, (paths) async => {'/m/2.mp3': track(2)}),
+      );
+      final reply = await queue.handle({
+        'op': 'take_over',
+        'paths': ['song:missing', '/m/2.mp3'],
+        'ms': 0,
+        'paused': false,
+      });
+      expect(reply['ok'], isFalse);
+      expect(remote.active, isTrue);
+      expect(p.playing, isFalse);
+    });
+
+    test(
+      'Mac-only song returns with stable identity and tags, still paused',
+      () async {
+        remote.dispose();
+        remote = ComputerRemote(
+          p,
+          link: mac.link,
+          allowReturnStream: (uid, title) async => uid == 'album-song',
+        );
+        p.computer = remote;
+        await remote.handOver();
+        await p.settled;
+        final queue = QueueShare(
+          PlayerQueue(
+            p,
+            (paths) async => {},
+            byUid: (uid) async => Track(
+              id: -2,
+              path: '',
+              title: 'Isobel',
+              artist: 'Björk',
+              album: 'Post',
+              duration: 320,
+              format: 'flac',
+              onPhone: false,
+              songUid: uid,
+            ),
+          ),
+        );
+        final reply = await queue.handle({
+          'op': 'take_over',
+          'paths': ['song:album-song'],
+          'ms': 27000,
+          'paused': true,
+        });
+        expect(reply['ok'], isTrue);
+        expect(remote.active, isFalse);
+        expect(PlayerTransport(p).title, 'Isobel');
+        expect(PlayerTransport(p).album, 'Post');
+        expect(PlayerTransport(p).path, 'song:album-song');
+        expect(p.livePosition.inSeconds, 27);
+        expect(p.playing, isFalse);
+      },
+    );
 
     test(
       'from the playing song, at its second; back where it got to',
@@ -196,6 +838,22 @@ void main() {
       expect(prefs[ComputerRemote.key], isNull, reason: 'forgotten');
     });
 
+    test(
+      'a failed state read at lock keeps only the confirmed Mac link',
+      () async {
+        expect(await remote.handOver(), isNull);
+        mac.read = () async => throw const SocketException('missed reply');
+        await remote.refresh();
+        expect(remote.reconnecting, isTrue);
+        remote.setForeground(false);
+        expect(remote.hasConfirmedLink, isTrue);
+        mac.uid = 'other';
+        expect(remote.hasConfirmedLink, isFalse);
+        linkUp = false;
+        expect(remote.hasConfirmedLink, isFalse);
+      },
+    );
+
     test('5.1: a link that drops for a moment keeps the handover', () async {
       expect(await remote.handOver(), isNull);
       linkUp = false;
@@ -227,6 +885,58 @@ void main() {
         reason: 'kept for when the link is back',
       );
     });
+
+    test(
+      'locked system controls follow the Mac, then return to the phone',
+      () async {
+        final local = BaseAudioHandler();
+        final output = SwitchAudioHandler(local);
+        ComputerAudioHandler(remote).bind(output);
+        expect(output.inner, same(local));
+        await remote.handOver();
+        await p.settled;
+        remote.setForeground(false);
+        mac.now = {
+          'title': 'Next movement',
+          'i': 1,
+          'playing': true,
+          'dur': 60000,
+        };
+        await remote.cmd('previous');
+        expect(
+          mac.sent,
+          hasLength(1),
+          reason: 'ordinary hidden UI events are ignored',
+        );
+        await output.skipToNext();
+        await Future<void>.delayed(Duration.zero);
+        expect(output.mediaItem.value?.title, 'Next movement');
+        expect(output.playbackState.value.playing, isTrue);
+        await output.pause();
+        await output.play();
+        await output.seek(const Duration(seconds: 5));
+        await output.skipToPrevious();
+        expect(mac.sent.map((c) => c['op']), [
+          'play_paths',
+          'next',
+          'pause',
+          'play',
+          'seek',
+          'previous',
+        ]);
+        expect(mac.sent[4]['ms'], 5000);
+        expect(p.playing, isFalse);
+        expect(p.queue.currentIndex, 1);
+        mac.uid = 'unrelated';
+        await output.play();
+        expect(mac.sent, hasLength(6));
+        expect(p.playing, isFalse);
+        mac.uid = 'studio';
+        remote.setForeground(true);
+        await remote.bringBack();
+        expect(output.inner, same(local));
+      },
+    );
 
     test(
       'lock pauses polling and unlock refreshes the Mac that kept playing',
@@ -344,6 +1054,7 @@ void main() {
         await remote.cmd('next');
         expect(mac.sent.map((e) => e['op']), ['play_paths']);
         linkUp = true;
+        expect(remote.hasConfirmedLink, isFalse);
         mac.now = {'i': 1, 'title': 'Advanced while locked', 'pos': 12300};
         await remote.linkChanged();
         expect(remote.now?['title'], 'Advanced while locked');
@@ -523,18 +1234,20 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.runAsync(() async {
-      final stopped = Completer<void>();
-      mac.write = (cmd) async {
-        if (cmd['op'] == 'stop') stopped.complete();
-      };
       // The "Playing on" line opens Plays on; This phone takes it back.
       await tester.tap(find.text('Playing on Studio Mac'));
       await Future<void>.delayed(Duration.zero);
       await tester.pumpAndSettle();
       await tester.tap(find.text('This phone'));
-      await stopped.future.timeout(const Duration(seconds: 5));
+      await Future<void>.delayed(Duration.zero);
     });
-    await tester.pumpAndSettle();
+    // The native queue is loaded and checked before sending stop.
+    for (var i = 0; i < 30 && mac.sent.last['op'] != 'stop'; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
+      await tester.pumpAndSettle();
+    }
     expect(mac.sent.last, {'op': 'stop'});
     expect(find.textContaining('Playing on'), findsNothing);
     expect(find.text('PHONE'), findsOneWidget);
