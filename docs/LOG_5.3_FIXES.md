@@ -8,9 +8,9 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
-## iPhone release builds: no personal build paths (IP1–IP2, 2026-12-22, local)
+## iPhone release builds: no personal build paths (IP1–IP3, 2026-12-22, local)
 
-iOS line (Raul), local commit on the candidate, not pushed. Release tooling
+iOS line (Raul), local commits on the candidate, not pushed. Release tooling
 only: `scripts/build_ios_unsigned_ipa.sh` exists only on the iOS line, and
 no app code, Android, Mac Companion, pubspec or dependency changes. The app
 version and every row below keep their status (**UNTESTED on devices**).
@@ -24,18 +24,28 @@ only because it was built from a neutral `/private/tmp` layout.
 |---|---|---|---|---|
 | IP1 (3cda2f2) | **The unsigned `.ipa` script fails closed on personal build paths.** New step 4f runs a read-only check on the staged `Payload/Runner.app`: `/Users/`, the account's real home and any `MAIAN_PRIVACY_TERMS`, as text, `%2F`/`\/` paths, UTF-16 and inside gzip/zlib files (`NOTICES.Z`), plus file names and symlink targets. Findings (exit 1) or anything it cannot inspect (exit 2) stop the run without printing the matching text. Packaging is atomic, so a failed run leaves an earlier `.ipa`/`.sha256` as they were. Nothing is stripped; flags unchanged. | `scripts/build_ios_unsigned_ipa.sh`, `scripts/ios_ipa_privacy_check.py`, `scripts/tests/` | iOS (release tooling) | this row is the iOS change |
 | IP2 | Docs: the neutral source, SDK and DerivedData layout (`git archive` into `/private/tmp`, APFS clone of the SDK, HOME, `CFFIXED_USER_HOME`, TMPDIR, `PUB_CACHE`, `CP_HOME_DIR` inside it) and the new check. | `docs/IOS_SIDELOADING.md`, `docs/RELEASING.md`, `CHANGELOG.md` | — | — |
+| IP3 (932f856) | **A FIFO in the built app no longer hangs the script.** `ditto` blocked on it while staging, before the check could run. A read-only `find` preflight (no symlink following, opens only folders) now stops the run if the built `Runner.app` holds a FIFO, socket or device, or cannot be fully traversed, before anything copies or reads it. Names and paths are not printed. Bundle symlinks are kept, and the staged scan (IP1) is unchanged. | `scripts/build_ios_unsigned_ipa.sh` (step 2b), `scripts/tests/test_ios_unsigned_ipa_privacy.py` | iOS (release tooling) | this row is the iOS change |
 
 Checked (2026-12-22, synthetic only): `scripts/tests/run_ios_unsigned_ipa_privacy_tests.sh`,
-25 tests pass in a throwaway sandbox (HOME, `CFFIXED_USER_HOME` and TMPDIR
+27 tests pass in a throwaway sandbox (HOME, `CFFIXED_USER_HOME` and TMPDIR
 checked inside the test), with stub `flutter`/`pod` and small arm64 iOS
 Mach-O fixtures. A clean app packages, with `Runner` and `App.framework`
-byte-identical and their exports present. Contaminated apps all stop with
+byte-identical, their exports present and a bundle-relative symlink kept as
+a link. Contaminated apps all stop with
 earlier outputs unchanged and no planted text echoed: a home-SDK path in a
 nested framework's debug stabs, the `App.framework` `file://` URL, a
 `%2F` URL, UTF-16 and `NOTICES.Z`. So do inspection errors: an unreadable
 file or folder, a corrupt `.Z`, a FIFO, a missing or empty app, and a
-missing checker. The same tests fail against the previous script (9 of 10
-end to end). **Not done:** a real Flutter build through the script (the
+missing checker. For IP3, a FIFO and an unlistable folder planted in the
+built app the script stages, after a successful build: each run exits
+nonzero within the 60 s bound (in practice about a second), prints no
+planted name, leaves no staging folder or partial file, and the earlier
+`.ipa` and `.sha256` stay byte-identical. The IP1 tests fail against the
+script before IP1 (9 of 10 end to end); the FIFO test hangs the script
+before IP3 until its 60 s bound kills it. **Scope:** the check looks only
+for the path forms listed in IP1 (home paths as text, `%2F`/`\/`, UTF-16,
+gzip/zlib); it does not decode other encodings or unpack archives inside
+the app, so the neutral build layout stays the main safeguard. **Not done:** a real Flutter build through the script (the
 next independent check), any device, signing or distribution.
 
 ## iPhone converts for the Mac too (Q2.7 on iOS, 2026-12-22, local)

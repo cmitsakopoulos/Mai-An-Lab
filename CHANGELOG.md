@@ -479,7 +479,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   unsigned `.ipa` script checks the staged app for personal build paths
   (debug stabs, `App.framework`'s `file://` URL; also URL-encoded, UTF-16
   or compressed) and stops before writing anything if it finds one or can't
-  inspect a file; earlier outputs are left as they were. Build from the
+  inspect a file (a FIFO or other special file in the built app is refused
+  before staging, instead of hanging the copy); earlier outputs are left as
+  they were. Build from the
   neutral layout in docs/IOS_SIDELOADING.md. iOS release tooling only.
 
 ## [5.2.2] - 2026-12-16
