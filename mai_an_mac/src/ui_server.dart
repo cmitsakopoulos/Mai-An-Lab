@@ -1707,9 +1707,17 @@ class UiServer {
           jsonEncode(await _household()),
         );
       case '/api/quit':
-        await _ok(req);
-        onQuit?.call();
+        // Also when whoever asked is gone before the answer.
+        try {
+          await _ok(req);
+        } finally {
+          onQuit?.call();
+        }
         return;
+      // `maian open` (the app icon) is about to open a page here.
+      case '/api/page/expect':
+        server.pageExpected();
+        return _ok(req);
       // This Companion's own updates from GitHub (4.3).
       case '/api/companion-update/check':
         final u = server.selfUpdate;
@@ -2713,6 +2721,15 @@ class UiServer {
       eventPing,
       (_) => send(() async => ': ping\n\n'),
     );
+    // A device that left without closing its page: 60 s, not the system's
+    // 15 minutes, or its page would keep this computer's Companion running.
+    if (Platform.isLinux && !sock.remoteAddress.isLoopback) {
+      try {
+        sock.setRawOption(
+          RawSocketOption.fromInt(RawSocketOption.levelTcp, 18, 60000),
+        );
+      } catch (_) {}
+    }
     server.pageOpened();
     // The phone's Plays on reaches the page's player through here (D2.9);
     // a server plays nothing, so its pages take no commands.

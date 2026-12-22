@@ -131,7 +131,7 @@ maian [serve]              # what the app runs: pair, analyse, move files; opens
 maian send A.flac B.flac   # queue files for the phone (--quality original|aac_256k|aac_vbr_max)
 maian publish app.apk      # offer a phone app or Soulseek engine build
 maian status
-maian quit
+maian quit                 # stop it, also one that hangs (maian stop is the same)
 maian mcp                  # MCP over stdio for Claude or another client (Settings → Other apps)
 maian --help               # every option (ports, --no-usb, --pin, --home, …)
 ```

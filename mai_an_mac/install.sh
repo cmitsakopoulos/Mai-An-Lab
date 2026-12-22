@@ -76,6 +76,29 @@ linux_main() {
   local has_systemd=0
   systemctl --user show-environment >/dev/null 2>&1 && has_systemd=1
 
+  # The companions running from $dest, whichever way they were started
+  # (`maian mcp` belongs to the app that opened it).
+  running_linux() {
+    local p exe mine
+    mine=$(readlink -m "$dest/bin/maian")
+    for p in /proc/[0-9]*; do
+      exe=$(readlink "$p/exe" 2>/dev/null) || continue
+      [[ ${exe% (deleted)} == "$mine" ]] || continue
+      [[ $(tr '\0' '\n' 2>/dev/null <"$p/cmdline" | sed -n 2p) == mcp ]] && continue
+      echo "${p#/proc/}"
+    done
+    return 0
+  }
+  # True once none is left, within $1 seconds.
+  gone_linux() {
+    local i
+    for ((i = 0; i < $1 * 5; i++)); do
+      [[ -z $(running_linux) ]] && return 0
+      sleep 0.2
+    done
+    return 1
+  }
+
   stop_linux() {
     if ((has_systemd)) && systemctl --user is-active --quiet $unit; then
       say "Stopping the running companion…"
@@ -86,8 +109,20 @@ linux_main() {
     if curl -fsS -o /dev/null --max-time 1 "http://127.0.0.1:$port/" 2>/dev/null; then
       curl -fsS -o /dev/null --max-time 3 -X POST -H 'x-maian: 1' \
         "http://127.0.0.1:$port/api/quit" 2>/dev/null || true
-      sleep 1
+      gone_linux 12 && return 0
     fi
+    # One that doesn't answer, or uses another folder or port.
+    local sig p
+    for sig in TERM KILL; do
+      [[ -z $(running_linux) ]] && return 0
+      say "Ending a companion that is still running…"
+      for p in $(running_linux); do
+        kill -s $sig "$p" 2>/dev/null || true
+        kill -s CONT "$p" 2>/dev/null || true
+      done
+      gone_linux 12 && return 0
+    done
+    fail "A companion is still running (process $(running_linux | tr '\n' ' '))."
   }
 
   local app="$data/applications/mai-an-companion.desktop"

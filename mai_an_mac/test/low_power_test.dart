@@ -177,10 +177,26 @@ void main() {
     await wait();
     expect(ended, 1);
 
+    // The icon again, while the wait runs: a slow browser gets its time.
+    s
+      ..firstPageGrace = const Duration(milliseconds: 500)
+      ..endWithPages(() => ended++)
+      ..pageOpened()
+      ..pageClosed()
+      ..pageExpected();
+    await wait();
+    expect(ended, 1);
+    s
+      ..pageOpened()
+      ..pageClosed();
+    await wait();
+    expect(ended, 2);
+    s.firstPageGrace = const Duration(milliseconds: 80);
+
     // No browser came at all.
     s.endWithPages(() => ended++);
     await wait();
-    expect(ended, 2);
+    expect(ended, 3);
   });
 
   test('another computer switches it and sees it', () async {

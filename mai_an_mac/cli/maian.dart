@@ -14,6 +14,7 @@ import '../src/notices.dart';
 import '../src/os/os.dart';
 import '../src/self_update.dart';
 import '../src/server.dart';
+import '../src/stop_guard.dart';
 import '../src/ui_server.dart';
 import '../src/updates.dart' show guessEngineDir;
 
@@ -60,7 +61,9 @@ serve options
                     Only sync the library and send and receive songs:
                     analysis, conversions and file checks wait. The page
                     and the phone switch it too
-  --quit-with-page  Stop once the last open page is closed
+  --quit-with-page  Stop once the last open page is closed (on a Linux desktop
+                    also without it, unless started from a terminal, with
+                    --headless or as the service)
   --headless        Run as a server: no browser, no desktop notifications,
                     no file-manager buttons (on by default without a desktop)
   --no-announce     Don't broadcast to the network (still answers queries)
@@ -108,22 +111,9 @@ Future<void> main(List<String> args) async {
       // makes dart:io's HttpServer throw OSError (EINVAL) from setOption,
       // outside any handler, which used to stop the whole Companion. Such
       // socket errors are only logged; anything else still stops it.
-      await runZonedGuarded(() async => exit(await _serve(_Args(rest))), (
-        e,
-        st,
-      ) {
-        if (e is OSError || e is SocketException) {
-          stderr.writeln('Ignored a socket error: $e');
-          return;
-        }
-        stderr
-          ..writeln('Unhandled exception:')
-          ..writeln(e)
-          ..writeln(st);
-        exit(255);
-      });
+      await runZonedGuarded(() => _exitWith(() => _serve(_Args(rest))), _stray);
     case 'open':
-      exit(await _open(rest));
+      await runZonedGuarded(() => _exitWith(() => _open(rest)), _stray);
     case 'send':
       exit(await _send(_Args(rest)));
     case 'status':
@@ -132,7 +122,7 @@ Future<void> main(List<String> args) async {
       exit(await _publish(_Args(rest)));
     case 'build':
       exit(await _build(_Args(rest)));
-    case 'quit':
+    case 'quit' || 'stop':
       exit(await _quit(_Args(rest)));
     case 'mcp':
       final a = _Args(rest);
@@ -152,6 +142,47 @@ Future<void> main(List<String> args) async {
       stderr.write('Unknown command "$cmd".\n$_usage');
       exit(64);
   }
+}
+
+/// Socket errors outside any handler are only logged; others stop it.
+void _stray(Object e, StackTrace st) {
+  if (e is OSError || e is SocketException) {
+    stderr.writeln('Ignored a socket error: $e');
+    return;
+  }
+  stderr
+    ..writeln('Unhandled exception:')
+    ..writeln(e)
+    ..writeln(st);
+  exit(255);
+}
+
+/// Whether a terminal started this (Linux). Dart takes /dev/null, what an
+/// icon or systemd gives, for a terminal too.
+bool _inTerminal() {
+  try {
+    return RegExp(
+      r'^/dev/(pts/|tty|console)',
+    ).hasMatch(Link('/proc/self/fd/0').targetSync());
+  } on FileSystemException {
+    return false;
+  }
+}
+
+/// How long a running Companion gets to answer before it counts as stuck.
+const _answers = Duration(seconds: 5);
+
+/// Ends with what [run] returns, and with 1 when it throws: a start that
+/// fails half-way must not leave the other half running.
+Future<void> _exitWith(Future<int> Function() run) async {
+  final int code;
+  try {
+    code = await run();
+  } catch (e, st) {
+    stderr.writeln('Stopped: $e\n$st');
+    exit(1);
+  }
+  exit(code);
 }
 
 class _Args {
@@ -273,7 +304,7 @@ Future<int> _open(List<String> rest) async {
   }
   final a = _Args(rest);
   try {
-    await _call(a, 'GET', '/api/state');
+    await _call(a, 'POST', '/api/page/expect', timeout: _answers);
   } on StateError {
     return _serve(_Args([...rest, '--quit-with-page']));
   }
@@ -289,7 +320,12 @@ Future<bool> _claim(MaiAnHome home) async {
   final until = DateTime.now().add(const Duration(seconds: 10));
   while (!home.claim()) {
     try {
-      await _call(_Args(['--home', home.root.path]), 'GET', '/api/state');
+      await _call(
+        _Args(['--home', home.root.path]),
+        'GET',
+        '/api/state',
+        timeout: _answers,
+      );
       return false;
     } on StateError {
       if (DateTime.now().isAfter(until)) return false;
@@ -315,6 +351,23 @@ Future<int> _serve(_Args a) async {
     await openBrowser('http://localhost:$port/');
     return 0;
   }
+  final guard = await StopGuard.start();
+  // From here on, so a stop during the start isn't missed.
+  final quit = Completer<void>();
+  void onSignal(ProcessSignal _) {
+    if (!quit.isCompleted) quit.complete();
+  }
+
+  ProcessSignal.sigint.watch().listen(onSignal);
+  if (HostOs.current.watchesSigterm) {
+    ProcessSignal.sigterm.watch().listen(onSignal);
+  }
+  // `killall maian` and the system monitor see its name, not "dart:maian".
+  if (Platform.isLinux) {
+    try {
+      File('/proc/self/comm').writeAsStringSync('maian');
+    } catch (_) {}
+  }
   // A restore chosen on the page is put back before anything opens.
   final restored = applyPendingRestore(home);
   if (restored != null) _log(restored);
@@ -325,6 +378,15 @@ Future<int> _serve(_Args a) async {
   final ffmpeg = await Ffmpeg.find();
   // A server with no screen (or --headless): nothing to open or notify on.
   final headless = a.flags.contains('headless') || !HostOs.current.hasDesktop;
+  // On a Linux desktop nothing runs out of sight: without a terminal to end
+  // it from, and not the service the user switched on, it goes with its page
+  // however it was started (an icon from an older version).
+  final withPage =
+      a.flags.contains('quit-with-page') ||
+      (Platform.isLinux &&
+          !headless &&
+          !_inTerminal() &&
+          !HostOs.current.loginItemEnabled());
   // As CompanionServer.role decides it, before the server exists.
   final role = settings.get('role');
   final asServer =
@@ -397,7 +459,6 @@ Future<int> _serve(_Args a) async {
       server.builder.setProject(d);
     }
   }
-  final quit = Completer<void>();
   final ui = UiServer(
     server,
     port: a.intOpt('ui-port') ?? defaultUiPort,
@@ -416,7 +477,7 @@ Future<int> _serve(_Args a) async {
     version: appVersion,
     bundle: SelfUpdate.bundleOf(Platform.resolvedExecutable),
     devBuild: a.opts['default-watch-apk'] != null,
-    endsWithPage: a.flags.contains('quit-with-page'),
+    endsWithPage: withPage,
     log: _log,
     onChange: server.changed,
     onAvailable: (v) => server.post(
@@ -461,7 +522,7 @@ Future<int> _serve(_Args a) async {
     _log('Port $wanted was busy: the phone needs $port');
   }
   _log('Waiting for the phone. Ctrl-C to stop.');
-  if (a.flags.contains('quit-with-page')) {
+  if (withPage) {
     server.endWithPages(() {
       if (!quit.isCompleted) quit.complete();
     });
@@ -471,33 +532,38 @@ Future<int> _serve(_Args a) async {
   }
 
   final done = Completer<void>();
+  var stopping = false;
   Future<void> shutdown() async {
-    if (done.isCompleted) return;
+    if (stopping) return;
+    stopping = true;
+    guard.stopping();
     _log('Stopping');
     try {
       home.uiPortFile.deleteSync();
     } catch (_) {}
-    await ui.stop();
-    await server.stop();
+    try {
+      await ui.stop();
+      await server.stop();
+    } catch (e) {
+      _log('While stopping: $e');
+    }
     done.complete();
   }
 
   unawaited(quit.future.then((_) => shutdown()));
-  ProcessSignal.sigint.watch().listen((_) => shutdown());
-  if (HostOs.current.watchesSigterm) {
-    ProcessSignal.sigterm.watch().listen((_) => shutdown());
-  }
   await done.future;
   return 0;
 }
 
 /// Talk to the running `maian serve` through its control port.
+/// With a [timeout], one that doesn't answer in time counts as not running.
 Future<Map<String, Object?>> _call(
   _Args a,
   String method,
-  String path, [
+  String path, {
   Object? body,
-]) async {
+  Duration? timeout,
+}) async {
   final home = MaiAnHome.resolve(a.opts['home']);
   var port = a.intOpt('ui-port');
   if (port == null) {
@@ -508,6 +574,10 @@ Future<Map<String, Object?>> _call(
     }
   }
   final http = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+  // Closing the client ends whatever it waits for.
+  final late = timeout == null
+      ? null
+      : Timer(timeout, () => http.close(force: true));
   try {
     final req = await http.openUrl(
       method,
@@ -529,7 +599,12 @@ Future<Map<String, Object?>> _call(
     return v as Map<String, Object?>;
   } on SocketException {
     throw StateError('maian serve is not running. Start it first.');
+  } on HttpException catch (e) {
+    throw StateError('maian serve did not answer: ${e.message}');
+  } on FormatException {
+    throw StateError('Something else answers on port $port.');
   } finally {
+    late?.cancel();
     http.close(force: true);
   }
 }
@@ -552,12 +627,17 @@ Future<int> _send(_Args a) async {
     stdout.writeln(
       'Preparing ${paths.length} file${paths.length == 1 ? '' : 's'}…',
     );
-    final r = await _call(a, 'POST', '/api/send', {
-      'paths': paths,
-      'wait': true,
-      'dsp': !a.flags.contains('no-dsp'),
-      if (a.opts['quality'] != null) 'quality': a.opts['quality'],
-    });
+    final r = await _call(
+      a,
+      'POST',
+      '/api/send',
+      body: {
+        'paths': paths,
+        'wait': true,
+        'dsp': !a.flags.contains('no-dsp'),
+        if (a.opts['quality'] != null) 'quality': a.opts['quality'],
+      },
+    );
     stdout.writeln(
       'Queued ${r['queued']}. The phone picks them up when connected.',
     );
@@ -579,9 +659,12 @@ Future<int> _publish(_Args a) async {
     return 66;
   }
   try {
-    final r = await _call(a, 'POST', '/api/update/publish', {
-      'path': f.absolute.path,
-    });
+    final r = await _call(
+      a,
+      'POST',
+      '/api/update/publish',
+      body: {'path': f.absolute.path},
+    );
     final u = r['update'] as Map<String, Object?>;
     stdout.writeln(
       'Offering Mai An ${u['version_name']} (${u['version_code']}) to the phone.',
@@ -596,10 +679,15 @@ Future<int> _publish(_Args a) async {
 /// Build, offer, and follow the phone until it has installed the build.
 Future<int> _build(_Args a) async {
   try {
-    final r = await _call(a, 'POST', '/api/build/start', {
-      if (a.flags.contains('bump')) 'bump': true,
-      if (a.flags.contains('no-bump')) 'bump': false,
-    });
+    final r = await _call(
+      a,
+      'POST',
+      '/api/build/start',
+      body: {
+        if (a.flags.contains('bump')) 'bump': true,
+        if (a.flags.contains('no-bump')) 'bump': false,
+      },
+    );
     if (r['started'] == false) {
       stdout.writeln('A build is already running; following it.');
     }
@@ -679,15 +767,48 @@ Future<int> _build(_Args a) async {
   }
 }
 
+/// Says "Stopped." only once the process is gone: asks it, then signals it,
+/// then ends it, so one that hangs or lost its port file stops too.
 Future<int> _quit(_Args a) async {
+  final home = MaiAnHome.resolve(a.opts['home']);
+  var asked = true;
   try {
-    await _call(a, 'POST', '/api/quit');
-    stdout.writeln('Stopped.');
-    return 0;
-  } on StateError catch (e) {
-    stderr.writeln(e.message);
+    await _call(a, 'POST', '/api/quit', timeout: _answers);
+  } on StateError {
+    asked = false;
+  }
+  Future<bool> gone(Duration within) async {
+    final until = DateTime.now().add(within);
+    while (!home.claim()) {
+      if (DateTime.now().isAfter(until)) return false;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return true;
+  }
+
+  if (!asked && home.claim()) {
+    stderr.writeln('Mai An Companion is not running.');
     return 1;
   }
+  const patience = Duration(seconds: 12); // StopGuard.grace and a little
+  var ended = asked && await gone(patience);
+  for (final s in [ProcessSignal.sigterm, ProcessSignal.sigkill]) {
+    if (ended) break;
+    // Read each time, while it holds the files: never someone else's id.
+    final p = home.holder;
+    if (p == null) break;
+    stdout.writeln('It does not answer: ending process $p…');
+    Process.killPid(p, s);
+    // One paused with Ctrl-Z hears the signal only once it runs again.
+    if (s == ProcessSignal.sigterm) Process.killPid(p, ProcessSignal.sigcont);
+    ended = await gone(patience);
+  }
+  if (!ended) {
+    stderr.writeln('It is still running. End "maian" in the system monitor.');
+    return 1;
+  }
+  stdout.writeln('Stopped.');
+  return 0;
 }
 
 Future<int> _status(_Args a) async {

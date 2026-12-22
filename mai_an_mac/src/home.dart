@@ -148,11 +148,34 @@ class MaiAnHome {
         return false;
       }
     }
+    // Whose it is, for `maian quit` when that one no longer answers.
+    try {
+      f
+        ..truncateSync(0)
+        ..writeStringSync('$pid')
+        ..flushSync();
+    } on FileSystemException {
+      // A full disk: the lock itself holds.
+    }
     _claimed = f;
     return true;
   }
 
   RandomAccessFile? _claimed;
+
+  /// The process that holds these files, once [claim] said false; null when
+  /// it is a version that didn't write it. Not for the holder itself: closing
+  /// any handle on the file would let go of its lock.
+  int? get holder {
+    if (_claimed != null) return null;
+    try {
+      return int.tryParse(
+        File('${root.path}/running.lock').readAsStringSync().trim(),
+      );
+    } on FileSystemException {
+      return null;
+    }
+  }
 
   /// The key other apps use to reach the library over MCP (4.1), there
   /// only while that's on; readable by this user only.

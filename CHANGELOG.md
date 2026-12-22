@@ -378,6 +378,10 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **No Companion left running (Linux).** It ends about 10 seconds after its
+  last page closes, however it was started, unless you started it from a
+  terminal or as a service. One that hangs while stopping ends after 10
+  seconds, and `maian quit` (or `maian stop`) checks that it is gone.
 - **The Hub shows every device.** Long names were cut off at the edge, a
   link's words covered the device above it, and a narrow window shrank it all.
 - **A nearer relay when there's no direct link**: the computer could settle on

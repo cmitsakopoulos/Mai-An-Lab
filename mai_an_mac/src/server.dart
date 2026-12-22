@@ -681,6 +681,15 @@ class CompanionServer {
     if (_pages == 0) _pagesEnd = Timer(firstPageGrace, _endIfNoPages);
   }
 
+  /// The app icon was clicked while this runs and a page is on its way: a
+  /// browser that starts slowly gets [firstPageGrace], not what was left of
+  /// [pagesGrace].
+  void pageExpected() {
+    if (_endWithPages == null || _pages > 0) return;
+    _pagesEnd?.cancel();
+    _pagesEnd = Timer(firstPageGrace, _endIfNoPages);
+  }
+
   void Function()? _endWithPages;
   Timer? _pagesEnd;
   Duration pagesGrace = const Duration(seconds: 10);
