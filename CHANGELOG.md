@@ -358,6 +358,11 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **iPhone: the Connection and Streaming ⓘ say what is there.** The
+  Connection sheet points at More › Manual IP connection (it named a row
+  that had moved) and says the Mac is reached from anywhere once paired by
+  QR code; the Streaming sheet says what counts as metered on an iPhone:
+  mobile data, a Personal Hotspot, or a Wi-Fi in Low Data Mode.
 - **The link comes back when you open Mai An.** After it paused to save
   battery (15 minutes in the background with nothing playing), opening the
   app reconnects at once; it no longer pauses while the app is on screen,

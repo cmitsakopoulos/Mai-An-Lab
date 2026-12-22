@@ -8,6 +8,33 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## iPhone: connection and streaming quality wording (IQ1–IQ2, 2026-12-22)
+
+iOS line (Raul), on top of `85956ba`. Wording only, behind the existing
+`Platform.isIOS` seam in `sync_hub.dart`: Android's and the Companion's
+texts and behaviour are unchanged. The rows above it (D1.1–D1.4,
+Q2.1–Q2.9) keep their status: **UNTESTED on devices**.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| IQ1 | **Connection ⓘ on iPhone says what is there.** It named a row that no longer exists ("Manual IP Connection"; since S5 it is More › Manual IP connection) and said nothing of the link away from home. Now: the computer is found on the same Wi-Fi, and from anywhere once paired by QR code, directly when the two networks allow it, else through the relay; over the cable, Personal Hotspot and More › Manual IP connection; in the background the link stays while music plays. | `mai_an_flutter/lib/settings/sync_hub.dart` (`iosConnectionInfo`) | iOS | this row is the iOS change |
+| IQ2 | **"Metered" in iOS's words.** The Streaming ⓘ on iPhone says a metered network is mobile data, a Personal Hotspot, or a Wi-Fi in Low Data Mode: what `NWPath` reports as expensive or constrained (`activeNetworkMetered` in `MaianPcmPlugin.swift`). Android keeps "a Wi-Fi the phone marks as metered (a hotspot, a capped plan)". | `sync_hub.dart` (`iosMeteredWords`, `_meteredWords`) | iOS | this row is the iOS change |
+| IQ3 | Test: `ios_sync_words_test` (the iPhone texts name the More › Manual IP connection row, which the menu still has; Android's Connection and Streaming ⓘ unchanged on a non-iOS host). | `mai_an_flutter/test/ios_sync_words_test.dart` | — | — |
+
+Checked (2026-12-22, synthetic only: temp prefs folders, a fake computer,
+no network, account or device): `flutter analyze` (the two known
+`onReorder` infos); `sync_hub_test`, `streaming_test`,
+`now_playing_controls_test`, `now_playing_layout_test`,
+`p2p_why_relayed_test`, `settings_test`, `ios_sync_words_test` pass (91);
+full `flutter test` result in the review report. Rendered the iPhone ⓘ
+sheets before/after, light and dark, 1× and 2× text (Roboto stands in for
+SF). **Not checked on an iPhone:** the sheets on a device, and whether iOS
+reports Personal Hotspot and Low Data Mode as metered on real networks.
+
+Found, not changed (shared with Android, for Chris to decide): see the
+review report on the `rdurandealba/ios53-quality-ux-review` branch
+(`docs/REVIEW_5.3_IOS_QUALITY_UX.md`).
+
 ## iPhone on top of Direct first and stream quality (2026-12-22, local candidate)
 
 **Local only, not on devices.** Base: `ios/5.3` at `85956ba`. This compares
