@@ -11,11 +11,15 @@ The user says two agreed features never landed. They are right:
 
 1. **The relay finds the device, then a direct connection carries the
    music.** Today the first contact always goes through the relay. A
-   direct path forms only if hole punching wins afterwards.
-2. **Stream at a quality the user picks** (for example AAC 256 or AAC 320)
-   because the connection is bad or to save data. Today there is one
-   hidden variant (AAC 256), picked only on a "slow" link, and one switch
-   that turns it off.
+   direct path forms only if hole punching wins afterwards, and getting
+   direct across different networks hasn't had serious work.
+2. **Stream at a quality the user picks** on metered networks (mobile
+   data, limited Wi-Fi), and have a choice made in the player stick for
+   the following songs. Today there is one hidden variant (AAC 256),
+   picked only on a "slow" link, and the player's pick lasts one song.
+
+The user's decisions of 2026-12-22 are written into sections 3 and 4.
+Build to them; don't reopen them.
 
 Other features depend on these two; they are listed at the end.
 
@@ -103,6 +107,9 @@ Format only the files you touched.
   Streamed.
 - **Out of scope:** paid relays, a VPS, Tailscale, and a separate plain
   streaming port.
+- **Privacy:** never publish a user's IP addresses (no unfiltered pkarr or
+  DNS records, nothing public). Addresses travel only between a
+  household's own devices, inside the encrypted link.
 
 ---
 
@@ -150,57 +157,103 @@ Format only the files you touched.
 
 ### What's missing
 
-1. **Dial known addresses first.** The phone should dial the Mac with the
-   addresses it already knows (`EndpointAddr::with_ip_addr`, or iroh 1.5's
-   equivalent):
-   - the Mac's last public address and port (from its `my_addrs` / net
-     report, e.g. `46.193.1.23:48945`);
+The user decided (2026-12-22):
+
+- **The relay is for discovery and light sync only.** It finds the other
+  device, swaps addresses and carries small messages. Music goes over a
+  direct path.
+- **Never publish anyone's address.** Keep iroh's `relay_only()` filter.
+  Don't publish to n0's DNS or anywhere else. Addresses move only between
+  one household's own devices, inside the encrypted link.
+- **Making direct connections work across different networks is the main
+  job.** Treat it as the core of this plan, not a polish item.
+
+**Why it matters most for a home server.** Direct works when at least one
+side can take an unsolicited packet: a forwarded or UPnP-mapped port, an
+easy NAT, or IPv6 with a stateful firewall that hole punching opens.
+Mobile networks are often carrier-grade NAT, so the phone side is usually
+the hard one. A home Mac or Linux server with a fixed, mapped port is what
+lets the phone get direct from almost anywhere. That is the user's goal:
+"a private server at home, leave the country, direct regardless". When
+both sides sit behind symmetric NATs, nothing free gets direct. Say so
+plainly in the status.
+
+1. **Dial known addresses first.** The phone dials the computer with the
+   addresses it already knows (`EndpointAddr::with_ip_addr`, or iroh
+   1.5's equivalent):
+   - the computer's last public address and port (from its `my_addrs` /
+     net report, e.g. `46.193.1.23:48945`), IPv4 and IPv6;
    - its LAN addresses.
 
-   When the Mac's port is forwarded or opened by UPnP/PCP, the first
-   packet then goes direct and the relay is only a fallback. To do this:
-   - the Mac sends its current addresses over the link whenever they
+   The first packet then goes direct, and the relay is only a fallback.
+   To do this:
+   - the computer sends its current addresses over the link whenever they
      change (ping or hello field);
    - the phone stores them per computer (next to `companion_known` /
-     `p2p_mac`);
+     `p2p_mac`), never anywhere public;
    - `Tunnel::start` / `hold` add them to the `EndpointAddr`.
 
    Changes: Rust FFI signature, Dart callers on the phone
    (`mai_an_flutter/lib/network/…`, look for where the tunnel starts) and
    the server pick (`_pickRemote` in `sync_manager.dart`, plan 5.3 R6).
-2. **Optional, ask the user first:** publish direct addresses to n0's
-   DNS (`PkarrPublisher` with `AddrFilter::unfiltered()`), so a phone
-   that never saw the Mac's public address can still dial it directly.
-   Cost: the Mac's public IP is published under its key on n0's DNS.
-   Point 1 gives most of the gain without this.
-3. **Wait for direct before a heavy stream starts.** For the first
-   seconds after connecting, a large original can wait up to ~3 s for
-   hole punching to finish (`paths.rs` already sees `path.selected`),
-   rather than locking in at relay speed. Make the quality choice (feature
-   2) re-evaluate when the path changes mid-song: relay → direct should
-   move the *next* song back to the original, and ideally the current one
-   at the next part boundary.
-4. **Say it plainly.** The phone's Sync status and the Network graph
-   already show Direct/Relayed and why (5.3 R2). Add one line for the
-   dial result: "Reached Studio Mac directly at its home address" vs
-   "Through the relay: its home address didn't answer". Show the router
-   hint (forward UDP 48945) only when the address was dialled and didn't
-   answer.
-5. **Linux server:** R3's fixed port is Mac-only (open question in
-   `docs/archive/PLAN_5.3_REMOTE.md`). The server is the stable hub away from
-   home, so it needs the same fixed port and address sharing.
+   Same in reverse: the computer stores the phone's addresses, for when
+   the Mac plays phone songs.
+2. **Make port mapping real and visible on the home side.**
+   - Mac and Linux server:
+     - confirm the `portmapper` feature maps the fixed port 48945 through
+       UPnP, PCP or NAT-PMP;
+     - report the result in the tunnel status (mapped yes or no, external
+       port, protocol);
+     - show it on the Network page.
+   - Give the Linux server the fixed port too (R3 is Mac-only today).
+   - Show the router hint (forward UDP 48945) only when mapping failed
+     *and* a dial from outside didn't reach the computer.
+3. **IPv6.** Many mobile carriers and home ISPs hand out IPv6. It has no
+   NAT, only a firewall, which hole punching usually opens. Make sure:
+   - v6 addresses are in the shared set;
+   - the net report's UDP v6 result is shown;
+   - the test matrix includes v6-only mobile networks.
+
+   This is likely the biggest free win on mobile data.
+4. **Recover quickly when a network changes.**
+   - On every Android network callback (Wi-Fi ↔ data, VPN up/down, roam),
+     call `Tunnel.network_change()` and re-dial with the known addresses.
+   - Measure **time to direct** after connect and after each change, and
+     journal it.
+   - Today's 3 s on mobile data is the bar: aim for under a second when
+     the home side has a mapped port.
+   - If a session stays relayed, keep retrying direct in the background:
+     check iroh's hole-punch retry interval and shorten it if needed.
+     Don't wait for the next reconnect.
+5. **Streaming when only the relay is left.** Proposed, to confirm with
+   the user: songs still play, rather than failing. They play at the
+   metered quality (feature 2), whatever the network, because the relay
+   carries ~1 Mbit/s. The status says "Through the relay: no direct path
+   (reason)". When direct forms, the next song goes back to the normal
+   quality. Background copies never use the relay.
+6. **Say it plainly.** The phone's Sync status and the Network graph
+   already show Direct/Relayed and why (5.3 R2). Add one line for the dial
+   result. For example: "Reached Studio Mac directly at its home address"
+   vs "Through the relay: Studio Mac's router didn't let us in (both sides
+   behind strict NAT)". Include NAT type and v4/v6 for both ends.
 
 ### Acceptance
 
 - Unit tests in `maian_p2p` with `RelayMode::Disabled`: two endpoints
-  where the dialler knows only the key plus an IP address still connect
-  (proves the dial doesn't need the relay). See `friends.rs` tests around
-  line 676 for the pattern.
-- Dart tests: the Mac's addresses go into the phone's store from a ping,
-  and the dial includes them.
-- Device test (with the user): phone on mobile data, Mac at home with the
-  port forwarded or UPnP on → the journal shows a direct path with **no
-  relay phase**, or one under a second.
+  where the dialler knows only the key plus an IP address still connect.
+  This proves the dial doesn't need the relay. See `friends.rs` tests
+  around line 676 for the pattern.
+- A test that the published address info stays relay-only (no IPs
+  published).
+- Dart tests:
+  - the computer's addresses go into the phone's store from a ping, and
+    the dial includes them;
+  - a network change triggers a re-dial.
+- Device tests with the user, across different networks (the matrix in
+  `docs/archive/PLAN_5.3_REMOTE.md`, plus v6-only mobile and a hotel or
+  café Wi-Fi). The journal records time to direct for each. Phone on
+  mobile data with the Mac at home (port mapped) → direct with **no relay
+  phase**, or one under a second.
 
 ---
 
@@ -245,74 +298,115 @@ Format only the files you touched.
 - Not built: measuring the real link rate (R4); reusing one HTTP client
   per stream (R7 note).
 
-### What the user asked for
+### What the user decided (2026-12-22)
 
-Pick the streaming quality yourself: for a bad connection, or to save
-data, on purpose, not only when the app decides the link is "slow". The
-user's example: "AAC 256 or 356 kbps". There is no 356 kbps tier; read it
-as **AAC 320**, and confirm with the user.
+Keep it simple. One switch, one dropdown, and the player's choice
+**sticks**.
 
-### Proposed design (confirm with the user before building)
+**Settings → Streaming:**
 
-Replace *On slow connections* with **Streaming quality**, two pickers:
-
-| Picker | Options | Default |
+| Control | What it does | Default |
 |---|---|---|
-| On Wi-Fi and the cable | Original · CD (FLAC 16/44.1) · AAC 320 · AAC 256 · AAC 192 | Original |
-| On mobile data and slow links (relay) | same list, plus **Automatic** (fits the measured rate) | Automatic |
+| Switch: **Stream originals on metered networks** | On: metered networks get originals too. Off: they get the quality below. | Off |
+| Dropdown: **Quality on metered networks** (shown while the switch is off) | The highest encoding streamed on a metered network: CD (FLAC 16/44.1) · AAC 320 · AAC 256 · AAC 192 | AAC 256 (proposed; confirm) |
 
-- **Same quality everywhere:** one setting for every device.
-  - The phone asks for it when streaming from a computer.
-  - The Mac's player asks for it when streaming from the phone or another
-    computer.
-- **Never upscale.** A copy already at or below the chosen quality
-  streams as it is (`worthConverting` becomes "above the chosen
-  quality").
-- **The wire carries any format:** `as` takes a format wire value
+- **Metered** means mobile data **or** a Wi-Fi the system marks as metered
+  or limited (a hotspot, a capped plan).
+  - Android: `ConnectivityManager.isActiveNetworkMetered`, already wired
+    as `activeNetworkMetered` (`AppChannels.kt`, `sync.meteredProbe` in
+    `main.dart`). Use that, not "is it mobile data".
+  - Mac: not detected today. Add macOS's "expensive" / "constrained" path
+    flags (`NWPath.isExpensive`, `isConstrained`: hotspot, Low Data Mode)
+    through the Companion's Swift shell.
+  - A stream counts as metered when **either end** is metered. The phone
+    already sends its network state; make the Mac use it (today the Mac
+    only knows "relayed", `phoneThin`).
+- **Unmetered networks always stream the original.** No setting for that.
+- **Never upscale:** a copy already at or below the chosen quality streams
+  as it is.
+- **Relay only** (no direct path): use the dropdown quality even on an
+  unmetered network (see feature 1, point 5).
+- This **replaces** *On slow connections* (`StreamSlow`, `stream_slow`)
+  and the "slow" notion in `planStream`. **No Automatic tier, no
+  measured-rate picking.** Migration: `stream_slow=original` → switch on;
+  `small` → switch off, AAC 256.
+
+**Sticky choice from the player:**
+
+- The player's quality menu lists Original plus the dropdown tiers.
+- Picking anything other than what the setting would give **becomes the
+  quality for the songs that follow** (the rest of the queue, skips, the
+  next album), not just this song.
+- It lasts until the user picks again in the player or changes the
+  setting. Proposed (confirm): also clear it when the network switches
+  between metered and unmetered, because the switch's question then has a
+  different answer.
+- Show it plainly: the player's quality chip reads "AAC 320 · your
+  choice", with a one-tap "Back to the setting".
+- Store it as a pref (e.g. `stream_quality_override`) so it survives the
+  player rebuilding and app restarts within that network.
+- Today's per-song `pin` in `planStream` stays for picking a specific
+  *copy*. The sticky override is about *quality*.
+
+### How to build it
+
+- **The wire carries any tier:** `as` takes a format wire value
   (`aac320`, `aac256`, `aac192`, `cd`), not just `aac256`. `fill.dart`'s
-  `convertedCopy` already parses format profiles; follow it.
+  `convertedCopy` already parses format profiles; follow it. An unknown
+  `as` answers 400.
+- **`planStream`** takes `quality` (Original or a `FormatProfile`) instead
+  of the `slow` / `original` flags:
+  - it converts only when the copy is above that quality
+    (`worthConverting` becomes "above the chosen quality");
+  - it prefers an existing copy at or below the quality (no conversion)
+    over converting;
+  - `StreamPlan.label` comes from the profile (no hard-coded
+    "AAC 256").
 - **Cache key per variant** (`<key>.<variant>`), as today.
-- **Automatic** uses the measured rate:
-  - measure from `onFetched` (bytes and ms per part, already reported);
-  - pick the highest tier that fits with headroom (roughly ≤ 70% of the
-    rate);
-  - re-check at each song boundary.
-- **Quality menu (player):** list the stream tiers next to the copies
-  ("AAC 320 · converted on Studio Mac"). Picking one pins it for this
-  play only, like pinning a copy today (`pin` in `planStream`). Show the
-  route and the measured rate.
-- **Phone converts for the Mac:** add `as` to `file.range`. The phone
-  converts with `transcoder.dart` into a small cache, then serves ranges
-  of the result. The first part may wait for the whole conversion (the
-  phone side of R7's 120 s first-part wait). Mind the battery floor
-  (`kTranscodeDefaultLowBatteryFloor`) and refuse with `StreamRefused`
-  when converting isn't possible.
-- **Mac → Mac pulls** (the server fetching for the phone, R6
-  `for=<uid>`) pass `as` through; this is partly there ("converted copies
-  passed through with `as`"). Check it.
-- **Data saver:** "On mobile data: AAC 192" is the simplest data saver.
-  Don't add a separate switch.
-- **Mac parity:** the same two pickers on the Mac (`page_household.dart`
-  streaming section), stored in its settings, used by `MacPlayback`. The
-  phone's pickers must also be in the phone's settings manifest
+- **Phone converts for the Mac:** add `as` to `file.range`.
+  - The phone converts with `transcoder.dart` into a small cache, then
+    serves ranges of the result.
+  - The first part may wait for the whole conversion (the phone side of
+    R7's 120 s first-part wait).
+  - Mind the battery floor (`kTranscodeDefaultLowBatteryFloor`) and
+    refuse with `StreamRefused` when converting isn't possible. The Mac
+    then falls back to the original only on an unmetered direct path;
+    otherwise it says why it can't play.
+- **Mac → Mac pulls** (the server fetching for the phone, R6 `for=<uid>`)
+  pass `as` through. This is partly there; check it.
+- **Mac parity:** the same switch and dropdown on the Mac
+  (`page_household.dart` streaming section, replacing `stream_slow`),
+  used by `MacPlayback`, with the same sticky choice in the Mac player.
+  Add the phone's switch and dropdown to the phone's settings manifest
   (`settings_rpc.dart`), so the Mac can set them for the phone.
-- **Migration:** `stream_slow=original` becomes slow-link quality =
-  Original. `small` becomes Automatic.
+- The ⓘ sheet explains "metered" in one sentence. No "Remote" in the
+  text.
 
 ### Acceptance
 
-- Core `copies_test` / `song_stream` tests: each tier, never upscaled,
-  pinned tier wins, Automatic follows a given rate.
+- Core `song_stream` tests:
+  - unmetered → original;
+  - metered + switch off → the dropdown tier;
+  - never upscales;
+  - an existing smaller copy is preferred over converting;
+  - relay-only → the dropdown tier;
+  - the sticky override wins over the setting.
 - Mac `lite_copies_test` and `server_test`: `as=aac320` / `aac192` / `cd`
   convert and cache per variant; an unknown `as` answers 400.
-- Phone `streaming_test`: picker values reach `fileRange(as:)`; a 409
-  falls back to the original.
+- Phone `streaming_test`:
+  - the setting reaches `fileRange(as:)`;
+  - a player pick carries over to the next song;
+  - a metered ↔ unmetered change clears it (if confirmed);
+  - a 409 falls back correctly.
 - Phone `file_range_test`: `as` converts once, serves ranges, and refuses
   on low battery.
-- Device test (with the user):
-  - relay → Automatic picks AAC 256 or lower and never pauses;
-  - Wi-Fi = Original;
-  - the Mac playing a phone FLAC over the relay gets AAC.
+- Migration test from `stream_slow`.
+- Device tests with the user:
+  - mobile data → AAC 256 by default;
+  - pick AAC 320 in the player → the next three songs stay AAC 320;
+  - home Wi-Fi → original;
+  - metered hotspot Wi-Fi → treated as metered;
+  - the Mac playing a phone FLAC while the phone is on data → AAC.
 
 ---
 
@@ -320,7 +414,8 @@ Replace *On slow connections* with **Streaming quality**, two pickers:
 
 From `docs/archive/PLAN_5.3_REMOTE.md` (read it for detail):
 
-- **R4 rate measurement:** the base for Automatic (feature 2).
+- **R4 rate measurement:** no longer drives quality (no Automatic tier). Keep the
+  measured rate in the stream log and the quality menu only, if cheap.
 - **R7:** reuse one HTTP client per stream (`CompanionClient` has no
   close hook); Mac→Mac conversion.
 - **R5:** the Mac's view of the phone's queue. It receives only
@@ -348,16 +443,26 @@ From `docs/archive/PLAN_5.3_REMOTE.md` (read it for detail):
 
 ## 7. Suggested order
 
-1. Ask the user the three open questions:
-   - AAC 320 for "356"?
-   - the two-picker design?
-   - publish direct addresses to n0's DNS, yes or no?
-2. Feature 1, point 1 (dial known addresses), with Rust tests. Smallest
-   change, biggest effect away from home.
-3. Feature 2: `as` takes any tier (core plus Mac), then the pickers
-   (phone, Mac, manifest), then the quality menu.
-4. R4 rate measurement → Automatic.
-5. `file.range` with `as` (phone converts for the Mac).
-6. Feature 1, points 3–5.
-7. Log every stage in `LOG_5.3_FIXES.md` and `CHANGELOG.md`. Device-test
-   with the user using the matrix in `docs/archive/PLAN_5.3_REMOTE.md`.
+1. Feature 1, point 1 (dial known addresses, both directions), with Rust
+   tests. Smallest change, biggest effect away from home.
+2. Feature 1, points 2–4 (port mapping visible, Linux fixed port, IPv6,
+   fast recovery and time to direct).
+3. Feature 2:
+   1. `as` takes any tier (core plus Mac), and `planStream` takes a
+      quality;
+   2. the switch and the dropdown, with migration (phone, Mac,
+      manifest);
+   3. the sticky player choice;
+   4. metered detection on the Mac.
+4. `file.range` with `as` (the phone converts for the Mac).
+5. Feature 1, points 5–6 (relay-only fallback, plain status).
+6. Log every stage in `docs/LOG_5.3_FIXES.md` and `CHANGELOG.md`.
+   Device-test with the user using the matrix in
+   `docs/archive/PLAN_5.3_REMOTE.md`, plus the network cases in section 3.
+
+Still to confirm with the user, the small ones:
+
+- the dropdown's default (AAC 256 proposed);
+- whether the sticky choice clears on a metered ↔ unmetered change;
+- whether relay-only streaming plays at the metered quality, or not at
+  all.
