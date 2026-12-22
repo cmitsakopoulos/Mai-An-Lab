@@ -20,10 +20,23 @@ this section.
 
 | ID | Change | Files | Platforms | iOS |
 |---|---|---|---|---|
-| e67b533 | The iPhone builds the same `StreamConverter` as Android and offers `file.range` v2, so the Mac asks it for `aac_320k`/`aac_256k`/`aac_192k` on a metered or relayed path, as it asks a Pixel. Android's construction is unchanged; macOS and other targets stay on v1. No protocol change. | `lib/main.dart` (`convert:` seam), `test/stream_converter_ios_test.dart` | iOS | Mac plays an iPhone FLAC while the iPhone is on mobile data or relay-only: should come as AAC (the player names the tier). Low battery or Low Power Mode off the charger: the file as it is. |
-| 2d2cac8 | Tests for the Swift bridge on the converter's own path (`<hash>-<kbps>.m4a.part`, then renamed): RunnerTests `testStreamConverterPartPathAcrossSourceRatesAndTiers`, and a host harness that builds the shipping `TranscodeBridge.swift` for the Mac against small Flutter/UIKit stand-ins. | `ios/RunnerTests/RunnerTests.swift`, `packages/maian_native/ios/host_harness/` | iOS | none (tests) |
+| cc38958 (from e67b533) | The iPhone builds the same `StreamConverter` as Android and offers `file.range` v2, so the Mac asks it for `aac_320k`/`aac_256k`/`aac_192k` on a metered or relayed path, as it asks a Pixel. Android's construction is unchanged; macOS and other targets stay on v1. No protocol change. | `lib/main.dart` (`convert:` seam), `test/stream_converter_ios_test.dart` | iOS | Mac plays an iPhone FLAC while the iPhone is on mobile data or relay-only: should come as AAC (the player names the tier). Low battery or Low Power Mode off the charger: the file as it is. |
+| 0e56ef0 (from 2d2cac8) | Tests for the Swift bridge on the converter's own path (`<hash>-<kbps>.m4a.part`, then renamed): RunnerTests `testStreamConverterPartPathAcrossSourceRatesAndTiers`, and a host harness that builds the shipping `TranscodeBridge.swift` for the Mac against small Flutter/UIKit stand-ins. | `ios/RunnerTests/RunnerTests.swift`, `packages/maian_native/ios/host_harness/` | iOS | none (tests) |
 
-Checked (2026-12-22, synthetic only, isolated HOME and TMPDIR):
+**Evidence levels.** Each kind of check is listed separately; none counts
+as acceptance on a phone.
+- *Before integration* (`e67b533`/`2d2cac8` on the AAC branch, logged in
+  `b44855d`): the paragraph below. The host harness ran on the Mac's own
+  AudioToolbox, not on a simulator or a phone. RunnerTests were only
+  type-checked against the iOS Simulator SDK; they did not run.
+- *Integrated* (`cc38958`/`0e56ef0`, the same patches, in the local
+  candidate): the focused sandboxed Flutter tests in the reconciliation
+  note under the integration section below. The harness and RunnerTests
+  were not run again.
+- *On a device:* none yet. The device checks at the end of this section
+  are still pending.
+
+Checked before integration (2026-12-22, synthetic only, isolated HOME and TMPDIR):
 `stream_converter_ios_test` (4) with `file_range_test`, `streaming_test`,
 `settings_rpc_test`: 32 passed. `flutter analyze lib test`: the two known
 `onReorder` infos. Host harness (`run.sh`, macOS AudioToolbox, not a phone):
@@ -54,7 +67,7 @@ conversion with the screen locked or the app in the background; Low Power
 Mode refusal; the Mac's player starting and seeking in the converted AAC;
 the metered/relay matrix in section 3 of the handoff with an iPhone.
 
-## iPhone: connection and streaming quality wording (IQ1–IQ2, 2026-12-22)
+## iPhone: connection and streaming quality wording (IQ1–IQ3, 2026-12-22)
 
 iOS line (Raul), on top of `85956ba`. Wording only, behind the existing
 `Platform.isIOS` seam in `sync_hub.dart`: Android's and the Companion's

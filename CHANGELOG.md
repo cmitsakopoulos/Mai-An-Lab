@@ -465,6 +465,11 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   each device keeps songs through its own fill. The computer no longer
   asks before streaming a song from the phone, since the phone answers or
   says why not. A phone older than 5.3 can't ask the computer for songs.
+- **iPhone: no more Retry rows for retired catalogue downloads.** Downloads
+  from the removed Qobuz and Deezer sources that never finished no longer come
+  back at start or on return as *Unfinished* rows with *Retry*, since they
+  can't be retried. Their receipts and your local download history stay on
+  the phone.
 
 ### Security
 
