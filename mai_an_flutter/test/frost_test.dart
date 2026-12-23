@@ -1,12 +1,8 @@
-import 'dart:io';
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/app_config.dart';
 import 'package:mai_an_lab/settings/groups.dart' show kAccentChoices;
 import 'package:material_color_utilities/material_color_utilities.dart';
-import 'package:mai_an_lab/player/ui/art_tint.dart';
 import 'package:mai_an_lab/ui/frost.dart';
 import 'package:mai_an_lab/ui/sliding_segmented.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
@@ -17,28 +13,6 @@ Widget _app(Widget child) => MaterialApp(
 );
 
 void main() {
-  testWidgets('ArtPalette: missing file is null, a solid cover is its colour', (
-    t,
-  ) async {
-    await t.runAsync(() async {
-      expect(await ArtPalette.of('/nonexistent/cover.png'), isNull);
-      final dir = Directory.systemTemp.createTempSync('art');
-      addTearDown(() => dir.deleteSync(recursive: true));
-      final rec = ui.PictureRecorder();
-      Canvas(rec).drawRect(
-        const Rect.fromLTWH(0, 0, 16, 16),
-        Paint()..color = const Color(0xFFD02020),
-      );
-      final img = await rec.endRecording().toImage(16, 16);
-      final png = await img.toByteData(format: ui.ImageByteFormat.png);
-      final f = File('${dir.path}/c.png')
-        ..writeAsBytesSync(png!.buffer.asUint8List());
-      final c = (await ArtPalette.of(f.path))!;
-      expect(c.r, greaterThan(0.7));
-      expect(c.g, lessThan(0.3));
-    });
-  });
-
   testWidgets('SlidingSegmented selects and slides the pill', (t) async {
     var sel = 'a';
     late StateSetter set;

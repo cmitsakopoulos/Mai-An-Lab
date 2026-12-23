@@ -18,6 +18,7 @@ import 'package:mai_an_lab/player/ui/now_playing.dart';
 import 'package:mai_an_lab/player/ui/player_controls.dart';
 import 'package:mai_an_lab/player/ui/player_menus.dart';
 import 'package:mai_an_lab/player/ui/queue_sheet.dart';
+import 'package:mai_an_lab/ui/frost.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
 import 'fake_backend.dart';
@@ -574,6 +575,48 @@ void main() {
     expect(find.byType(NowPlaying), findsOneWidget);
     await tester.tap(close);
     await tester.pumpAndSettle();
+  }, variant: phones);
+
+  testWidgets('the mini player: a swipe moves with the finger, and screen '
+      'readers get the rest', (tester) async {
+    final p = await openPlayer(
+      tester,
+      const Size(400, 800),
+      1,
+      Brightness.dark,
+    );
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    final mini = find.text('Hyperballad');
+    final x = tester.getTopLeft(mini).dx;
+    final g = await tester.startGesture(tester.getCenter(mini));
+    await g.moveBy(const Offset(-20, 0));
+    await g.moveBy(const Offset(-24, 0));
+    await tester.pump();
+    expect(tester.getTopLeft(mini).dx, lessThan(x - 15));
+    await tester.pump(const Duration(milliseconds: 400));
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(mini).dx, x, reason: 'a short pull springs back');
+
+    // The line stays clear of the round corners.
+    final pill = tester.getRect(find.byType(GlassSurface));
+    final line = tester.getRect(find.byType(LinearProgressIndicator));
+    expect(line.left, greaterThanOrEqualTo(pill.left + 14));
+    expect(line.right, lessThanOrEqualTo(pill.right - 14));
+    expect(line.bottom, lessThan(pill.bottom - 2));
+
+    final node = tester.getSemantics(
+      find.bySemanticsLabel(RegExp('^Hyperballad, ')),
+    );
+    expect(
+      [
+        for (final id in node.getSemanticsData().customSemanticsActionIds!)
+          CustomSemanticsAction.getAction(id)?.label,
+      ],
+      contains('Previous song'),
+    );
+    expect(p.currentPath, isNotEmpty);
   }, variant: phones);
 
   testWidgets('swiping the cover changes the song; a short pull does not', (

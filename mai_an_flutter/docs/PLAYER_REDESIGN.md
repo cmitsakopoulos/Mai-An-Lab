@@ -41,7 +41,7 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 | R2 | Road: movement, playing and seeking | Done, needs phone |
 | R3 | Road: alternative routes | Built, needs phone and real library |
 | R4 | Road: Companion | Built, needs phone |
-| P5 | Mini player polish | Not started |
+| P5 | Mini player polish | Done, needs phone |
 | Z1 | Finish: extra polish, texts, release notes | Not started |
 
 Order: P1, C1, L1, then P2 and P3 together, F1, P4, R1 to R4, P5, Z1. C1 comes
@@ -291,6 +291,31 @@ what needs a phone.
   twice a second, and not at all when hidden.
 - **Needs phone.** A real phone and Companion: taking a route with the phone
   playing and with the computer playing, and an old version on either side.
+
+### P5, 2026-12-23: mini player
+
+**Built.** The cover and names follow the finger on a swipe and the next song
+comes in behind them. Progress is a 2-pixel line inset at the bottom, clear of
+the corners, and is the only part repainted as the song plays. Play/pause morphs
+like the one in the full player. Colours come from the accent; an accent too dark
+for the bar is lightened until it can be read.
+
+**Where it went.** The Previous button: swipe right, or the "Previous song"
+action for screen readers. The bar is one screen-reader stop that says title and
+artist and opens the player.
+
+**Removed.** `art_tint.dart`, which worked out a colour from each cover. One
+image decode less for every song.
+
+**Open, for the user.** `mini_player_presence.dart` is used by nothing. The iPhone
+merge of December 2026 (`60c69194`) dropped the dock it served on purpose, so
+the box about keeping its rules is moot. The file is left alone: delete it, or
+keep it if the dock may return.
+
+**Checked.** Full suite 1,984 passed, 12 failed, all known from before. Looked at
+in light, dark, with a dark accent and with large text.
+
+**Needs phone.** How the swipe feels, and whether Previous is missed.
 
 ## Decisions
 
@@ -712,10 +737,10 @@ for the **playing** song (`_ensureArt`).
 
 ## P5: mini player
 
-- [ ] Progress moves to an inset line at the bottom, clear of the corners.
-- [ ] Drop Previous; keep play/pause and Next. Swiping still goes back.
-- [ ] Swipes move the title and artwork with the finger.
-- [ ] Use the accent instead of the artwork colour (D11).
+- [x] Progress moves to an inset line at the bottom, clear of the corners.
+- [x] Drop Previous; keep play/pause and Next. Swiping still goes back.
+- [x] Swipes move the title and artwork with the finger.
+- [x] Use the accent instead of the artwork colour (D11).
 - [ ] Keep the iPhone dock rules in `mini_player_presence.dart` as they are.
 
 ---

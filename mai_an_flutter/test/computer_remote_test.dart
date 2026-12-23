@@ -1252,14 +1252,16 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('close player')));
     await tester.pumpAndSettle();
     expect(find.text('Song 1'), findsOneWidget);
-    expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.skip_previous_rounded));
+    expect(find.byTooltip('Pause'), findsOneWidget);
+    // No Previous button here: a swipe goes back.
+    expect(find.byIcon(Icons.skip_previous_rounded), findsNothing);
+    await tester.fling(find.text('Song 1'), const Offset(100, 0), 850);
     await settleCommand();
     expect(mac.sent.last, {'op': 'previous'});
     await tester.fling(find.text('Song 1'), const Offset(-100, 0), 850);
     await settleCommand();
     expect(mac.sent.last, {'op': 'next'});
-    await tester.tap(find.byIcon(Icons.pause_rounded));
+    await tester.tap(find.byTooltip('Pause'));
     await settleCommand();
     expect(mac.sent.last, {'op': 'toggle'});
     expect(p.playing, isFalse);
