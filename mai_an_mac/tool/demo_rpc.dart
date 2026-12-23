@@ -7,6 +7,7 @@ import 'dart:io';
 
 import '../../mai_an_flutter/lib/search/ranked_searches.dart';
 import '../../mai_an_flutter/lib/soulseek/soulseek_models.dart';
+import 'demo_sound.dart';
 
 class DemoRpc {
   DemoRpc({this.coverOf, this.artBytes, this.trackOf});
@@ -47,6 +48,10 @@ class DemoRpc {
     'transfers': const [],
     'uploads': const [],
   };
+
+  /// The demo's equalizer and Punch, and where their meter's readings go.
+  final sound = DemoSound(old: Platform.environment['DEMO_OLD_SOUND'] == '1');
+  void Function(String frame)? push;
 
   int _rev = 1;
   String _toml =
@@ -92,6 +97,7 @@ class DemoRpc {
     'phone.maintenance_state': 1,
     'phone.backup_to_mac': 1,
     'maintenance.run': 1,
+    ...DemoSound.can,
   };
 
   Map<String, Object?> _assistant() => {
@@ -939,6 +945,15 @@ class DemoRpc {
         _toml = '${p['text']}';
         _rev++;
         return ok({'saved': true});
+      case final String m when m.startsWith('dsp.'):
+        final r = sound.handle(
+          m,
+          p,
+          '$id',
+          (d) =>
+              push?.call(jsonEncode({'t': 'event', 'sub': '$id', 'data': d})),
+        );
+        return r is String ? err('bad_args', r) : ok(r);
     }
     return err('not_found', 'The demo phone has no ${f['m']}');
   }

@@ -345,9 +345,6 @@ class CompanionServer {
                 (f['autoplayGenre']! as String).isNotEmpty)
               'autoplayGenre': str(f['autoplayGenre']),
             if (f['onRoute'] == true) 'onRoute': true,
-            'loudnessBoost': (f['loudnessBoost'] is num)
-                ? (f['loudnessBoost']! as num).toDouble()
-                : 0.0,
             'art': art is String && _artKey.hasMatch(art) ? art : null,
           };
         }

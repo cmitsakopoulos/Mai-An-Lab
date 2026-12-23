@@ -144,7 +144,7 @@ void main() {
     expect(none['url'], isNull);
     expect(none['why'], contains('ffmpeg'));
 
-    // Dynamism analyses the file that plays: the best copy here.
+    // The file that plays: the best copy here.
     expect(
       (await pb.sourceOf('/sdcard/Hyperballad.m4a'))!.path,
       endsWith('.flac'),
@@ -397,8 +397,7 @@ void main() {
     expect(pb.streamed, greaterThan(0));
     expect((await fetch(server, '/?k=nope')).$1, 404);
 
-    // Now whole in the cache: again plays without the phone, and
-    // Dynamism reads it.
+    // Now whole in the cache: again plays without the phone.
     final n = asked.length;
     expect(
       (await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'}))['url'],

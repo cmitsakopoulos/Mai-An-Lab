@@ -51,6 +51,41 @@ export async function confirmAction(key, {vars = {}, fallback = {}} = {}) {
   return confirmPrompt(spec);
 }
 
+// ── One line of text ──
+/// Asks for a name or a number; resolves to what was typed, or null.
+export function askText({title = '', hint = '', note = '', value = '', ok = 'Save', number = false} = {}) {
+  closeMenu();
+  return new Promise(resolve => {
+    const prevFocus = document.activeElement;
+    let settled = false;
+    const finish = v => {
+      if (settled) return;
+      settled = true;
+      openOverlays = Math.max(0, openOverlays - 1);
+      document.removeEventListener('keydown', onKey, true);
+      scrim.remove();
+      if (prevFocus && prevFocus.isConnected && prevFocus.focus) prevFocus.focus();
+      resolve(v);
+    };
+    const onKey = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); finish(null); }
+    };
+    const input = el('input', {type: 'text', value, placeholder: hint, 'aria-label': title, maxlength: number ? '12' : '80',
+      inputmode: number ? 'decimal' : null, autocomplete: 'off', style: 'width:100%'});
+    const form = el('form', {class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title,
+      onsubmit: e => { e.preventDefault(); finish(input.value); }},
+      el('div', {class: 'modal-head'}, el('h2', {}, title)),
+      el('div', {class: 'modal-body'}, input, note ? el('div', {class: 'tiny mute', style: 'margin-top:6px'}, note) : null),
+      el('div', {class: 'modal-foot'}, el('button', {type: 'button', class: 'ghost', onclick: () => finish(null)}, 'Cancel'), el('button', {type: 'submit', class: 'primary'}, ok)));
+    const scrim = el('div', {class: 'modal-scrim', onclick: e => { if (e.target === scrim) finish(null); }}, form);
+    openOverlays++;
+    document.body.append(scrim);
+    document.addEventListener('keydown', onKey, true);
+    input.focus();
+    input.select();
+  });
+}
+
 // ── Slide-over sheet ──
 /// Open a reusable slide-over drawer sheet with Esc/backdrop close and focus restore.
 export function openSheet({title = '', subtitle = '', body = null, actions = [], onClose = null, width = null} = {}) {

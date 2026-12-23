@@ -480,30 +480,6 @@ class UiServer {
                 ),
               ),
             );
-          case '/api/play/sound':
-            // What Dynamism reads for a song (2.9c): analysed here once,
-            // as the phone does, and kept with the other features.
-            final src = await server.playback.sourceOf(
-              req.uri.queryParameters['ref'] ?? '',
-            );
-            final f = src == null ? null : await server.featuresFor(src.path);
-            return await _send(
-              req,
-              200,
-              'application/json',
-              jsonEncode({
-                'features': f == null
-                    ? null
-                    : {
-                        for (final k in const [
-                          'energy',
-                          'beat_strength',
-                          'spectral_contrast',
-                        ])
-                          k: f[k],
-                      },
-              }),
-            );
           case '/api/play/stream':
             return await server.playback.serveStream(
               req,

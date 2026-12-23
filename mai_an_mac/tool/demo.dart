@@ -603,6 +603,7 @@ Future<void> _livePhone(
       send();
       sendQueue();
     };
+  rpc.push = ws.add;
   ws.add(jsonEncode({'t': 'can', 'methods': DemoRpc.can}));
   ws.listen((d) {
     final f = jsonDecode(d as String) as Map;
@@ -614,6 +615,7 @@ Future<void> _livePhone(
       );
       return;
     }
+    if (f['t'] == 'cancel') return rpc.sound.cancel('${f['id']}');
     if (f['t'] != 'cmd') return;
     final was = i;
     var queueChanged = false;

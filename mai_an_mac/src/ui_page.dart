@@ -360,7 +360,7 @@ const uiHtml = r'''<!doctype html>
   <!-- ── Audio & DSP (Phase B4) ── -->
   <section class="page" data-page="audio" hidden>
     <div class="page-bar">
-      <p class="page-sub ell">10-band equalizer, Dynamism enhancement, and Punch controls live on the phone.</p>
+      <p class="page-sub ell">The phone’s equalizer and Punch, on one graph. This computer plays with them too.</p>
       <div class="right" id="audioHeadRight"></div>
     </div>
     <div id="audioBody"></div>
@@ -473,7 +473,6 @@ const uiHtml = r'''<!doctype html>
       <button class="lab-btn" id="miniLyrics" aria-pressed="false" aria-controls="qd" title="Lyrics of this song"><small>LYRICS</small><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v12H9l-5 4z"/><path d="M8 8h8"/><path d="M8 12h5"/></svg></button>
       <button class="lab-btn" id="miniQual" hidden aria-haspopup="menu"></button>
       <button class="lab-btn plays-on" id="miniOn" aria-haspopup="menu"></button>
-      <button class="badge warn mini-boost" id="miniBoost" hidden title="Dynamism active boost — click for Sound"></button>
       <span class="tail-sep" aria-hidden="true"></span>
       <button class="q-btn" id="miniQueue" hidden aria-pressed="false" aria-controls="qd" aria-label="Up next"><svg viewBox="0 0 24 24"><path d="M3 5h13v2H3zM3 11h13v2H3zM3 17h8v2H3zM14 15.2v6.6l6-3.3z"/></svg><span id="miniQueueN"></span></button>
       <span id="miniMore"></span>

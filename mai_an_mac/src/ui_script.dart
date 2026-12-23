@@ -35,6 +35,7 @@ import 'ui/page_transfers.dart';
 import 'ui/page_updates.dart';
 import 'ui/player.dart';
 import 'ui/punch_worklet.dart';
+import 'ui/sound_graph.dart';
 import 'ui/rpc.dart';
 import 'ui/song_sheet.dart';
 import 'ui/state.dart';
@@ -66,6 +67,7 @@ final Map<String, String> uiModules = Map.unmodifiable({
   '/js/macplayer.js': uiMacPlayerJs,
   '/js/song.js': uiSongSheetJs,
   '/js/punch-worklet.js': uiPunchWorkletJs,
+  '/js/sound.js': uiSoundGraphJs,
   '/js/pages/home.js': uiPageHomeJs,
   '/js/pages/welcome.js': uiPageWelcomeJs,
   '/js/pages/devices.js': uiPageDevicesJs,

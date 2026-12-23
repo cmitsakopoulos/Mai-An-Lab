@@ -5,8 +5,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../src/ui/mac_player.dart';
 import '../src/ui/punch_worklet.dart';
+import '../src/ui/sound_graph.dart';
 
 const _harness = r'''
 let Proc = null;
@@ -67,15 +67,28 @@ console.log(JSON.stringify({
 }));
 ''';
 
-const _dspHarness = r'''
-const DSP = await import('data:text/javascript,' + encodeURIComponent(SRC));
-const s = {eq: {enabled: false, gains: [1,2,3,4,5,6,7,8,9,10]}, dynamism: true};
-const f = {energy: 0.5, beat_strength: 0.5, spectral_contrast: 0.3};
+const _soundHarness = r'''
+const D = await import('data:text/javascript,' + encodeURIComponent(SRC));
+const curves = {all: Array(10).fill(6), rock: [4, 4, 2.9, 2, -.4, -1.9, .4, 2, 3.3, 4], one: [0, 0, 0, 0, 12, 0, 0, 0, 0, 0]};
+// What the ten filters together do at [hz].
+const plays = (g, hz, rate) => g.reduce((sum, v, k) => sum + D.filterDb(k, v, hz, rate), 0);
+let off = 0, between = 0;
+for (const rate of [44100, 48000]) for (const want of Object.values(curves)) {
+  const g = D.filterGains(want, rate);
+  D.EQ_CENTRES.forEach((hz, i) => { off = Math.max(off, Math.abs(plays(g, hz, rate) - want[i])); });
+  for (let hz = 20; hz < 20000; hz *= 1.05) between = Math.max(between, Math.abs(plays(g, hz, rate) - D.eqCurveAt(D.EQ_CENTRES, want, hz)));
+}
+const splits = [120, 500, 3000], reach = [4.8, 2.4, .8, 0];
+const loud = D.punchLoudness();
+for (let i = 0; i < 50; i++) loud.add({active: true, bands: [6, 6, 6, 6], levels: [-20, -20, -20, -20], headroomDb: -2, limiterDb: 0}, {crossovers_hz: splits, output_db: -1});
 console.log(JSON.stringify({
-  dyn: DSP.dspFor(s, f),
-  eq: DSP.dspFor({...s, eq: {...s.eq, enabled: true}}, f),
-  none: DSP.dspFor({...s, dynamism: false}, f),
-  noFeats: DSP.dspFor(s, null),
+  off, between,
+  shares: Math.max(...[30, 120, 400, 3000, 15000].map(hz => Math.abs(D.bandShares(splits, hz).reduce((a, b) => a + b) - 1))),
+  sub: D.gainAt(D.bandShares(splits, 35), reach),
+  air: D.gainAt(D.bandShares(splits, 15000), reach),
+  eqLoud: D.eqLoudnessDb(curves.all),
+  punchLoud: loud.db(),
+  names: D.bandNames(splits),
 }));
 ''';
 
@@ -113,23 +126,22 @@ void main() {
     expect(r['peak'] as num, lessThanOrEqualTo(0.97));
   });
 
-  test('Dynamism on the Mac matches the phone\'s computeDsp', () async {
+  test('the equalizer here plays the curve the graph draws', () async {
     // The module imports others by absolute URL: stub them away.
-    final src = uiMacPlayerJs.replaceAll(
+    final src = uiSoundGraphJs.replaceAll(
       RegExp(r'''^import .*$''', multiLine: true),
       '',
     );
-    final r = await _node('const SRC = ${jsonEncode(src)};\n$_dspHarness');
+    final r = await _node('const SRC = ${jsonEncode(src)};\n$_soundHarness');
     if (r == null) return markTestSkipped('node not installed');
-    // Score 0.4·0.5 + 0.3·0.5 + 0.3·0.5 = 0.5 → boost 2.5 dB.
-    final dyn = r['dyn']! as Map;
-    expect(dyn['boostDb'], 2.5);
-    expect(dyn['bands'], [1.5, 1.5, 1.05, 0.75, 0.3, 0, 0.3, 0.5, 0.95, 1.25]);
-    final eq = r['eq']! as Map;
-    expect(eq['boostDb'], 2.5);
-    expect(eq['bands'], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    expect((r['none']! as Map)['boostDb'], 0);
-    expect((r['none']! as Map)['bands'], List.filled(10, 0));
-    expect((r['noFeats']! as Map)['boostDb'], 0);
+    expect(r['off'] as num, lessThan(0.05), reason: 'at the ten points');
+    expect(r['between'] as num, lessThan(2), reason: 'and between them');
+    expect(r['shares'] as num, lessThan(1e-9));
+    expect(r['sub'] as num, closeTo(4.8, 0.1));
+    expect(r['air'] as num, closeTo(0, 0.05));
+    // Compare plays the plain song this much louder.
+    expect(r['eqLoud'] as num, closeTo(6, 0.01));
+    expect(r['punchLoud'] as num, closeTo(3, 0.01));
+    expect(r['names'], ['Sub', 'Body', 'Mid', 'Air']);
   });
 }

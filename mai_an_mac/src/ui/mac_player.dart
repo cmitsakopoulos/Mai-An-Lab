@@ -2,7 +2,7 @@
 ///
 /// Songs play in the page through Web Audio: an `<audio>` element feeds
 /// Punch (`/js/punch-worklet.js`, the phone's processor), the phone's
-/// 10-band EQ (biquads), Dynamism's boost and a limiter. The sound settings
+/// 10-band EQ (biquads) and a limiter. The sound settings
 /// are the phone's (`dsp.state`), kept here for when it's away. The
 /// Mac says which file plays (`POST /api/play/resolve`): its own best copy,
 /// else streamed from the phone. The queue lives here; the mini-player and
@@ -13,6 +13,7 @@ import {app} from '/js/state.js';
 import {post, notify, nTracks} from '/js/core.js';
 import {coverKey} from '/js/covers.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
+import {EQ_FILTERS, EQ_Q, filterGains} from '/js/sound.js';
 
 const OUT_KEY = 'maian.output', SOUND_KEY = 'maian.mac_sound';
 const MP = {q: [], base: [], i: -1, repeat: 'none', shuffle: false, rev: 0, fails: 0, started: 0, heard: 0, lastT: 0, source: 'you', art: null, seekTo: null, back: null};
@@ -245,17 +246,16 @@ function graph() {
   try {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     const src = ctx.createMediaElementSource(audio);
-    const centres = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
-    const bands = centres.map((f, k) => {
+    const bands = EQ_FILTERS.map(({type, f}) => {
       const b = ctx.createBiquadFilter();
-      b.type = k === 0 ? 'lowshelf' : k === centres.length - 1 ? 'highshelf' : 'peaking';
+      b.type = type;
       b.frequency.value = f;
-      b.Q.value = 1.41; // one octave, as the phone's bands are
+      b.Q.value = EQ_Q; // one octave, as the phone's bands are
       b.gain.value = 0;
       return b;
     });
     const gain = ctx.createGain();
-    // As Android's LoudnessEnhancer: the boost never clips.
+    // A boosted band never clips.
     const lim = ctx.createDynamicsCompressor();
     lim.threshold.value = -1; lim.knee.value = 0; lim.ratio.value = 20;
     lim.attack.value = 0.002; lim.release.value = 0.08;
@@ -272,6 +272,7 @@ function graph() {
         src.disconnect();
         src.connect(node);
         node.connect(bands[0]);
+        node.port.onmessage = e => { if (onMeter && e.data.meter) onMeter(e.data.meter); };
         chain.punch = node;
         applySound();
       }).catch(() => {});
@@ -281,11 +282,10 @@ function graph() {
   }
 }
 
-// ── Sound: the phone's EQ, Dynamism and Punch (2.9c) ──
+// ── Sound: the phone's EQ and Punch (2.9c) ──
 // Kept here so they apply while the phone is away: `{eq: {enabled, gains},
-// dynamism, punch}` (punch in PunchProcessor's names).
-let sound = loadSound(), soundAt = 0, soundAsking = null;
-const feats = new Map();
+// punch}` (punch in PunchProcessor's names).
+let sound = loadSound(), soundAt = 0, soundAsking = null, onMeter = null, plainAt = null;
 
 function loadSound() {
   try { return JSON.parse(localStorage.getItem(SOUND_KEY)) || null; } catch (_) { return null; }
@@ -297,7 +297,6 @@ export function soundFromPhone(dsp) {
   const pu = dsp.punch || {};
   sound = {
     eq: {enabled: !!dsp.eq.enabled, gains: (dsp.eq.gains || []).map(Number)},
-    dynamism: !!(dsp.dynamism && dsp.dynamism.enabled),
     punch: {
       enabled: pu.enabled === true, crossoversHz: pu.crossovers_hz, amounts: pu.amounts,
       attackMs: pu.attack_ms, releaseMs: pu.release_ms, memoryMs: pu.memory_ms,
@@ -317,40 +316,24 @@ function refreshSound() {
   soundAsking = rpcCall('dsp.state', {}, {timeoutMs: 8000}).then(soundFromPhone).catch(() => {}).finally(() => { soundAsking = null; });
 }
 
-const DYN_CONTOUR = [3, 3, 2.1, 1.5, 0.6, 0, 0.6, 1, 1.9, 2.5];
-
-/// player/dsp.dart computeDsp: the base EQ, and when Dynamism is on a boost
-/// of 1–4 dB scaled by the song's energy, beat and contrast (and, with the
-/// EQ off, a contour scaled the same way).
-export function dspFor(s, f) {
-  const eqOn = !!(s && s.eq && s.eq.enabled);
-  const base = Array.from({length: 10}, (_, k) => eqOn ? Number(s.eq.gains[k]) || 0 : 0);
-  if (!s || !s.dynamism || !f || f.energy == null || f.beat_strength == null) return {boostDb: 0, bands: base};
-  const e = f.energy, b = f.beat_strength, c = f.spectral_contrast ?? 0.3;
-  const nc = Math.min(1, Math.max(0, (c - 0.2) / 0.2));
-  const score = Math.round(Math.min(1, Math.max(0, 0.4 * e + 0.3 * b + 0.3 * nc)) * 100) / 100;
-  return {boostDb: 1 + 3 * score, bands: eqOn ? base : DYN_CONTOUR.map(g => score * g)};
-}
-
 function applySound() {
   if (!chain) return;
-  const it = MP.q[MP.i];
-  const d = dspFor(sound, it ? feats.get(it.ref) : null);
+  const plain = plainAt != null, eq = sound && sound.eq, on = !plain && !!(eq && eq.enabled);
   const t = ctx.currentTime;
-  chain.bands.forEach((b, k) => b.gain.setTargetAtTime(d.bands[k], t, 0.05));
-  chain.gain.gain.setTargetAtTime(Math.pow(10, Math.max(0, d.boostDb) / 20), t, 0.05);
-  if (chain.punch) chain.punch.port.postMessage({params: (sound && sound.punch) || {enabled: false}});
+  filterGains(on ? eq.gains : [], ctx.sampleRate).forEach((g, k) => chain.bands[k].gain.setTargetAtTime(g, t, 0.05));
+  chain.gain.gain.setTargetAtTime(Math.pow(10, (plainAt || 0) / 20), t, 0.05);
+  const punch = (sound && sound.punch) || {enabled: false};
+  if (chain.punch) chain.punch.port.postMessage({params: plain ? {...punch, enabled: false} : punch});
 }
 
-/// The song's features for Dynamism: analysed on this Mac once.
-function trackSound(it) {
-  refreshSound();
-  if (!sound || !sound.dynamism || feats.has(it.ref)) return applySound();
+/// Punch's meter here, while [fn] is set (the Sound page).
+export function onMacMeter(fn) { onMeter = fn; }
+
+/// Compare: the plain song, [db] louder so it is as loud as it was with its
+/// effects; null puts them back.
+export function macPlain(db) {
+  plainAt = db == null ? null : Math.max(-12, Math.min(12, db));
   applySound();
-  fetch('/api/play/sound?ref=' + encodeURIComponent(it.ref)).then(r => r.json()).then(j => {
-    if (j.features) feats.set(it.ref, j.features);
-    if (MP.q[MP.i] === it) applySound();
-  }).catch(() => {});
 }
 
 function flushPunch() { if (chain && chain.punch) chain.punch.port.postMessage({flush: true}); }
@@ -414,7 +397,7 @@ async function load(i, play = true, at = null) {
   }
   audio.src = it.url;
   flushPunch();
-  trackSound(it);
+  refreshSound();
   if (play) {
     if (ctx && ctx.state === 'suspended') ctx.resume();
     audio.play().then(() => { MP.fails = 0; prefetchNext(); }).catch(() => changed());
@@ -613,7 +596,7 @@ export async function macCopy(c) {
   MP.seekTo = at;
   audio.src = r.url;
   flushPunch();
-  trackSound(it);
+  refreshSound();
   if (playing) audio.play().catch(() => changed());
   changed();
   return true;
@@ -634,7 +617,7 @@ export async function macReplan() {
   MP.seekTo = at;
   audio.src = r.url;
   flushPunch();
-  trackSound(it);
+  refreshSound();
   if (playing) audio.play().catch(() => changed());
   changed();
   return true;

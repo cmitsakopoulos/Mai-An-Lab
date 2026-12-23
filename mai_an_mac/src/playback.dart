@@ -1344,8 +1344,8 @@ class MacPlayback {
     return f.existsSync() ? f : null;
   }
 
-  /// The file [ref] plays from here, for its sound analysis (Dynamism,
-  /// 2.9c): this computer's best copy, else a streamed copy once whole.
+  /// The file [ref] plays from here: this computer's best copy, else a
+  /// streamed copy once whole.
   Future<File?> sourceOf(String ref) async {
     final sid = songOf(ref);
     if (sid == null) return null;

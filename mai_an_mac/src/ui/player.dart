@@ -98,12 +98,6 @@ export function renderMini(s) {
   }
   miniPlaying(n.playing);
   paintToggles(n);
-  const mb = $('miniBoost');
-  if (mb) {
-    const boost = Number(n.loudnessBoost) || 0;
-    mb.hidden = mac || boost <= 0.05;
-    if (!mb.hidden) mb.textContent = '⚡ +' + boost.toFixed(1) + ' dB';
-  }
   // Quality and Plays on, as the phone's player row has them: a word over
   // the icon. Plays on opens out to name the device on hover, and when it
   // changes.
@@ -742,10 +736,9 @@ async function clearUpcoming() {
 export function drawNP() {
   const n = app.NP;
   if (!n) { npSig = ''; fill('np'); return; }
-  const boost = Number(n.loudnessBoost) || 0;
   const sig = [
     n.path, n.art, n.shuffle, n.repeat, !!n.autoplay, n.autoplayGenre || '',
-    Math.round(boost * 10), canDo('shuffle'), canDo('repeat'),
+    canDo('shuffle'), canDo('repeat'),
     rpcCan(app.S, 'player.autoplay'), rpcCan(app.S, 'player.start_radio'),
     app.S.library.known, n.mac ? fromSays(n) : '', n.label || '', rpcCan(app.S, 'player.copies'),
     otherCompanions().length, isMac(), phoneCan('play_paths'),
@@ -753,9 +746,6 @@ export function drawNP() {
   if (sig === npSig) return;
   npSig = sig;
   const badges = [];
-  if (boost > 0.05) {
-    badges.push(el('button', {class: 'badge warn mini-boost', title: 'Dynamism active boost — open Audio & DSP', onclick: () => { closeQueue(); go('audio'); }}, '⚡ +' + boost.toFixed(1) + ' dB'));
-  }
   if (n.autoplay && n.autoplayGenre) {
     badges.push(badge('Auto-Play · ' + n.autoplayGenre, 'acc'));
   }
@@ -797,7 +787,6 @@ export function initPlayer() {
     else setAutoplay(!app.NP.autoplay);
   });
   $('miniRep').addEventListener('click', () => app.NP && setRepeat(REPEAT_NEXT[app.NP.repeat] || 'none'));
-  if ($('miniBoost')) $('miniBoost').addEventListener('click', () => go('audio'));
   if ($('qdMode')) {
     $('qdMode').addEventListener('click', e => {
       const m = e.target.dataset && e.target.dataset.m;
