@@ -1,27 +1,53 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderProxyBox;
+import 'package:mai_an_core/catalogue.dart' show ActiveStream;
 import 'package:mai_an_core/friends.dart' show FriendActionRefused;
 import 'package:mai_an_core/hub_lines.dart';
 
 import '../assistant/assistant_controller.dart';
 import '../assistant/assistant_screen.dart';
 import '../core/notify.dart';
+import '../library/grey_actions.dart' show sizeLabel;
+import '../network/household_graph.dart' show GraphLens;
 import '../network/hub_network.dart';
+import '../network/hub_stage.dart' show HubDisc;
 import '../settings/friends_page.dart' show FriendsGroup, friendAddItems;
 import '../settings/settings_search.dart' show SettingsPage;
 import '../sync/friends_phone.dart';
 import '../sync/sync_manager.dart';
 import '../ui/page_header.dart';
 import '../ui/anchored_menu.dart';
-import '../ui/frost.dart' show ShellInsets;
+import '../ui/frost.dart' show ShellInsets, showFrostedSheet;
+import '../ui/sliding_segmented.dart';
 import '../ui/tokens.dart';
 import 'chat_page.dart';
+import 'friends_orbit.dart';
 import 'hub_activity.dart';
 
-/// The Hub tab (plan 5.3; was Together): friends' chats, Jarvis pinned on
-/// top, what friends play, and the ways into Friends, Party and the link
-/// to the Companion: each its own page here, no longer in Settings.
+/// What the Hub's stage shows: the household's devices and how they are
+/// linked, what each of them holds, or the friends.
+enum HubView {
+  devices('Devices', Icons.hub_rounded, 'links'),
+  music('Music', Icons.library_music_rounded, 'music'),
+  friends('Friends', Icons.people_alt_rounded, 'friends');
+
+  const HubView(this.label, this.icon, this.pref);
+  final String label;
+  final IconData icon;
+
+  /// The name it is remembered by; the first two were the graph's lenses.
+  final String pref;
+
+  static HubView parse(String? pref) =>
+      values.where((v) => v.pref == pref).firstOrNull ?? devices;
+}
+
+/// The Hub tab (docs/HUB_REDESIGN.md; was Together): the network fills the
+/// page, your devices or your friends around you, with what goes on right
+/// now and the ways into Messages, Friends, Party and the link to the
+/// Companion under it.
 class TogetherScreen extends StatefulWidget {
   const TogetherScreen({
     super.key,
@@ -46,7 +72,72 @@ class TogetherScreen extends StatefulWidget {
   State<TogetherScreen> createState() => TogetherScreenState();
 }
 
-class TogetherScreenState extends State<TogetherScreen> {
+class TogetherScreenState extends State<TogetherScreen>
+    with SingleTickerProviderStateMixin {
+  final _network = GlobalKey<HubNetworkState>();
+  final _streams = ValueNotifier<List<ActiveStream>>(const []);
+
+  /// The devices fold into the middle while the friends open out of it;
+  /// back the other way. They overlap, so it is one move, not two. The
+  /// middle never moves.
+  late final _fold =
+      AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 800),
+      )..addStatusListener((s) {
+        if (!s.isAnimating && mounted && _opened) setState(() {});
+      });
+  static const _folded = 0.5, _opens = 0.3;
+  late final _devicesShow = ReverseAnimation(
+    CurvedAnimation(parent: _fold, curve: const Interval(0, _folded)),
+  );
+  late final _friendsShow = CurvedAnimation(
+    parent: _fold,
+    curve: const Interval(_opens, 1),
+  );
+  HubView? _picked;
+
+  /// How the devices looked last: they fold away as they were.
+  HubView _last = HubView.devices;
+
+  /// The view on screen: the last one picked, of those there are.
+  HubView get _view {
+    if (widget.sync == null) return HubView.friends;
+    final v = _picked ??= HubView.parse(widget.sync!.graphMemory.lens);
+    return v == HubView.friends && f == null ? HubView.devices : v;
+  }
+
+  void _pick(HubView v) {
+    if (v == _view) return;
+    setState(() {
+      if (_view != HubView.friends) _last = _view;
+      _picked = v;
+    });
+    widget.sync?.graphMemory.lens = v.pref;
+    _turn();
+  }
+
+  void _turn() {
+    final to = _view == HubView.friends ? 1.0 : 0.0;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _fold.value = to;
+    } else {
+      unawaited(_fold.animateTo(to));
+    }
+  }
+
+  bool _opened = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_opened) return;
+    // The view it opens on comes out of the middle; the other is away.
+    _fold.value = _view == HubView.friends ? _opens : _folded;
+    _turn();
+    _opened = true;
+  }
+
   PhoneFriends? get f => widget.friends;
   List<Map<String, Object?>> _chats = const [];
 
@@ -77,6 +168,8 @@ class TogetherScreenState extends State<TogetherScreen> {
   void dispose() {
     f?.removeListener(_changed);
     _chatsRev.dispose();
+    _fold.dispose();
+    _streams.dispose();
     super.dispose();
   }
 
@@ -205,7 +298,12 @@ class TogetherScreenState extends State<TogetherScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final listen = Listenable.merge([?f, ?widget.sync, ?widget.sync?.party]);
+    final listen = Listenable.merge([
+      ?f,
+      ?widget.sync,
+      ?widget.sync?.party,
+      _streams,
+    ]);
     return PageHeader(
       title: 'Hub',
       actions: [
@@ -226,38 +324,195 @@ class TogetherScreenState extends State<TogetherScreen> {
       child: Builder(
         builder: (context) => ListenableBuilder(
           listenable: listen,
-          builder: (context, _) => ListView(
-            padding: EdgeInsets.fromLTRB(
-              0,
-              HeaderInsets.topOf(context) + 4,
-              0,
-              ShellInsets.bottomOf(context) + 24,
-            ),
-            children: _sections(context),
-          ),
+          builder: (context, _) => _body(context),
         ),
       ),
     );
   }
 
-  List<Widget> _sections(BuildContext context) {
-    final s = f?.state ?? const <String, Object?>{'available': false};
-    final starting = f != null && s['starting'] == true;
-    final available = f != null && s['available'] != false && !starting;
-    final named = s['name'] is String;
-    final friends = [
-      for (final x in (s['friends'] as List?) ?? const [])
-        if (x is Map) x.cast<String, Object?>(),
+  /// The page is as tall as the screen: the stage takes what the rest
+  /// leaves. Only when that is too little does it scroll.
+  Widget _body(BuildContext context) {
+    final top = HeaderInsets.topOf(context) + 4;
+    final bottom = ShellInsets.bottomOf(context) + 10;
+    final pad = Tokens.pagePad(context);
+    return LayoutBuilder(
+      builder: (context, box) {
+        final room = box.maxHeight - top - bottom;
+        final wide = box.maxWidth > 640 && box.maxWidth > box.maxHeight;
+        // Below this the stage would be a tangle: the page scrolls instead.
+        final least = MediaQuery.textScalerOf(
+          context,
+        ).scale(190).clamp(190.0, 300.0);
+        // A phone on its side: the title leaves the stage's side free, so
+        // the stage starts at the top of the screen.
+        final lift = wide && room < 300
+            ? top - MediaQuery.paddingOf(context).top
+            : 0.0;
+        final tall = room + lift;
+        final under = _under(context);
+        // Cards and rows stay a readable width on a tablet.
+        Widget slim(Widget child) => Padding(
+          padding: EdgeInsets.symmetric(horizontal: pad),
+          child: Center(
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: child,
+            ),
+          ),
+        );
+        return RefreshIndicator(
+          edgeOffset: top,
+          onRefresh: () async {
+            await Future.wait([?_network.currentState?.refresh(), ?f?.tick()]);
+          },
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.only(top: top - lift, bottom: bottom),
+            child: wide
+                ? SizedBox(
+                    height: tall < least ? least : tall,
+                    child: Row(
+                      children: [
+                        Expanded(child: _stage(context)),
+                        SizedBox(
+                          width: 320,
+                          child: SingleChildScrollView(
+                            padding: EdgeInsets.only(top: lift),
+                            child: Column(
+                              children: [
+                                for (final w in [?_switch(context), ...under])
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 10),
+                                    child: slim(w),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: room),
+                    child: IntrinsicHeight(
+                      child: Column(
+                        children: [
+                          if (_switch(context) case final s?) slim(s),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              child: _AtLeast(
+                                height: least,
+                                child: _stage(context),
+                              ),
+                            ),
+                          ),
+                          for (final (i, w) in under.indexed) ...[
+                            if (i > 0) const SizedBox(height: 8),
+                            slim(w),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget? _switch(BuildContext context) {
+    final views = [
+      if (widget.sync != null) ...[HubView.devices, HubView.music],
+      if (f != null) HubView.friends,
     ];
-    final asks = friends.where((x) => x['state'] == 'pendingIn').toList();
-    return [
-      if (starting)
-        const _Note('Friends are starting…')
-      else if (f != null && !available)
+    if (views.length < 2) return null;
+    final asks = _friends.where((x) => x.asks).length;
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: SlidingSegmented<HubView>(
+        segments: [
+          for (final v in views)
+            Segment(
+              value: v,
+              label: v.label,
+              icon: v.icon,
+              badge: v == HubView.friends ? asks : 0,
+            ),
+        ],
+        selected: _view,
+        onSelect: _pick,
+        accent: Theme.of(context).colorScheme.primary,
+        height: 40,
+        fontSize: 12.5,
+        iconSize: 16,
+        frosted: false,
+      ),
+    );
+  }
+
+  List<HubFriend> get _friends => HubFriend.read(f?.state ?? const {}, _chats);
+
+  /// Devices and friends share the stage; the hidden one is off it. Built
+  /// when a move starts and when it ends, never on the way.
+  Widget _stage(BuildContext context) {
+    final friends = _view == HubView.friends;
+    final moving = _fold.isAnimating;
+    final away = friends && !moving;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (widget.sync case final sync?)
+          Offstage(
+            offstage: away,
+            child: TickerMode(
+              enabled: !away,
+              child: IgnorePointer(
+                ignoring: friends,
+                child: HubNetwork(
+                  key: _network,
+                  manager: sync,
+                  lens: (friends ? _last : _view) == HubView.music
+                      ? GraphLens.music
+                      : GraphLens.links,
+                  show: _devicesShow,
+                  streams: _streams,
+                  asks: TickerMode.valuesOf(this.context).enabled,
+                  onOpenDevices: widget.onOpenPage == null
+                      ? null
+                      : () => _page(SettingsPage.companion),
+                ),
+              ),
+            ),
+          ),
+        if (f != null && (friends || moving))
+          IgnorePointer(ignoring: !friends, child: _friendsStage(context)),
+      ],
+    );
+  }
+
+  Widget _friendsStage(BuildContext context) {
+    final s = f?.state ?? const <String, Object?>{'available': false};
+    Widget said(Widget child) => Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: SingleChildScrollView(child: child),
+      ),
+    );
+    if (s['starting'] == true) {
+      return said(const _Note('Friends are starting…'));
+    }
+    if (s['available'] == false) {
+      return said(
         const _Note(
           "Friends can't run on this phone: its link library is missing.",
-        )
-      else if (f != null && !named)
+        ),
+      );
+    }
+    if (s['name'] is! String) {
+      return said(
         _Prompt(
           icon: Icons.badge_rounded,
           title: 'Name your household to start',
@@ -267,26 +522,191 @@ class TogetherScreenState extends State<TogetherScreen> {
           action: 'Set up',
           onTap: () => _page(SettingsPage.friends),
         ),
-      if (s['error'] case final String e)
-        _Note(
-          "The friend link isn't running: $e",
-          color: context.tones.ink(Tokens.amber),
+      );
+    }
+    return Column(
+      children: [
+        if (s['error'] case final String e)
+          _Note(
+            "The friend link isn't running: $e",
+            color: context.tones.ink(Tokens.amber),
+          ),
+        Expanded(
+          child: FriendsOrbit(
+            friends: _friends,
+            show: _friendsShow,
+            onOpen: _openFriend,
+            onAll: () => _page(SettingsPage.friends),
+            onAdd: _addFriend,
+          ),
         ),
-      HubActivityCard(
-        items: [..._asks(asks), ..._listening(s)],
-        onTap: widget.onOpenPage == null
-            ? null
-            : () => _page(SettingsPage.friends),
-      ),
-      if (widget.sync case final sync?)
-        HubNetwork(
-          manager: sync,
-          onOpenDevices: widget.onOpenPage == null
-              ? null
-              : () => _page(SettingsPage.companion),
-        ),
-      ..._household(),
+      ],
+    );
+  }
+
+  /// Under the stage: what goes on right now, and the ways on.
+  List<Widget> _under(BuildContext context) {
+    final s = f?.state ?? const <String, Object?>{};
+    final items = [
+      ..._asks([
+        for (final x in (s['friends'] as List?) ?? const [])
+          if (x is Map && x['state'] == 'pendingIn') x.cast<String, Object?>(),
+      ]),
+      ..._listening(s),
+      ..._streaming(),
     ];
+    return [
+      AnimatedSize(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : Tokens.motionSlow,
+        curve: Tokens.curveIn,
+        child: items.isEmpty
+            ? const SizedBox(width: double.infinity)
+            : HubActivityCard(
+                items: items,
+                onTap: widget.onOpenPage == null
+                    ? null
+                    : () => _page(SettingsPage.friends),
+              ),
+      ),
+      _shortcuts(context),
+    ];
+  }
+
+  /// A friend, tapped: what they do, and what you can do with them.
+  void _openFriend(HubFriend x) {
+    final f = this.f;
+    if (f == null) return;
+    showFrostedSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => ListenableBuilder(
+        listenable: Listenable.merge([f, _chatsRev]),
+        builder: (ctx, _) {
+          final now = _friends.where((y) => y.id == x.id).firstOrNull ?? x;
+          final row = [
+            for (final y in (f.state['now'] as List?) ?? const [])
+              if (y is Map && y['friend'] == x.id) y,
+          ].firstOrNull;
+          final where = (row?['match'] as Map?)?['where'];
+          void then(Future<void> Function() run) {
+            Navigator.pop(ctx);
+            unawaited(run());
+          }
+
+          final song = _song(row?['song']);
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      FriendAvatar(name: now.name, size: 52),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              now.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(ctx).textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              now.leads || now.follows ? now.line : now.about,
+                              style: TextStyle(color: ctx.tones.dim),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (song.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        LibraryDisk(have: where != null && where != 'none'),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            now.playing ? song : '$song · paused',
+                            style: TextStyle(color: ctx.tones.text),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  if (now.asks) ...[
+                    FilledButton(
+                      onPressed: () => then(() => _accept(now.id, now.name)),
+                      child: const Text('Accept'),
+                    ),
+                    TextButton(
+                      onPressed: () =>
+                          then(() => _act('decline', {'identity': now.id})),
+                      child: const Text('Decline'),
+                    ),
+                  ] else ...[
+                    if (now.leads)
+                      FilledButton.icon(
+                        onPressed: () => then(() => _act('listen/leave')),
+                        icon: const Icon(Icons.stop_rounded, size: 18),
+                        label: const Text('Stop listening along'),
+                      )
+                    else if (row?['can_listen'] == true)
+                      FilledButton.icon(
+                        onPressed: () => then(() => _join(now.id)),
+                        icon: const Icon(Icons.headphones_rounded, size: 18),
+                        label: const Text('Listen along'),
+                      ),
+                    if (!now.invited)
+                      FilledButton.tonalIcon(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _openChat(now.id, now.name);
+                        },
+                        icon: const Icon(Icons.forum_rounded, size: 18),
+                        label: Text(
+                          now.unread > 0
+                              ? 'Messages (${now.unread} new)'
+                              : 'Message',
+                        ),
+                      ),
+                    TextButton(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _page(SettingsPage.friends);
+                      },
+                      child: const Text('What they may see, and more'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _accept(String id, String name) async {
+    if (await _act('accept', {'identity': id}) != null) {
+      notify('Friends', 'You and $name are friends');
+    }
+  }
+
+  Future<void> _join(String id) async {
+    if (await _act('listen/join', {'friend': id}) != null) {
+      unawaited(f!.report());
+    }
   }
 
   /// Every chat, newest first, with Jarvis pinned on top and friends not
@@ -382,71 +802,91 @@ class TogetherScreenState extends State<TogetherScreen> {
     return hubMessagesLine(unread: unread, jarvis: widget.assistant != null);
   }
 
-  /// The Hub's four tiles, two by two (5.3 fixes round 5).
-  List<Widget> _household() {
+  /// The ways on: Messages, the page behind the view shown, and Party.
+  Widget _shortcuts(BuildContext context) {
     final sync = widget.sync;
     final server = sync?.discoveredServer?['name'] as String?;
     final party = sync?.party;
-    final s = f?.state ?? const <String, Object?>{};
-    final all = [
-      for (final x in (s['friends'] as List?) ?? const [])
-        if (x is Map) x,
-    ];
-    final n = all.where((x) => x['state'] == 'friend').length;
-    final asks = all.where((x) => x['state'] == 'pendingIn').length;
+    final all = _friends;
+    final n = all.where((x) => !x.asks && !x.invited).length;
+    final asks = all.where((x) => x.asks).length;
     final unread = _chats.fold<int>(
       0,
       (n, c) => n + ((c['unread'] as num?)?.toInt() ?? 0),
     );
-    var i = 0;
-    final tiles = <Widget>[
-      if (f != null || widget.assistant != null)
-        HubTile(
-          index: i++,
-          icon: Icons.forum_rounded,
-          title: 'Messages',
-          detail: _messagesLine(),
-          count: unread,
-          onTap: _openMessages,
-        ),
-      if (f != null)
-        HubTile(
-          index: i++,
-          icon: Icons.people_alt_rounded,
-          title: 'Friends',
-          detail: Theme.of(context).platform == TargetPlatform.iOS && asks == 0
-              ? 'Invitations while open'
-              : hubFriendsLine(friends: n, requests: asks),
-          count: asks,
-          onTap: () => _page(SettingsPage.friends),
-        ),
-      if (sync != null)
-        HubTile(
-          index: i++,
-          icon: sync.isConnected
-              ? Icons.devices_rounded
-              : Icons.devices_other_rounded,
-          title: sync.isConnected ? 'Linked' : 'Not linked',
-          detail: sync.isConnected
-              ? (server == null ? 'Devices and sync' : 'To $server')
-              : 'Link to your Mac or server',
-          dot: sync.isConnected
-              ? context.tones.ink(Tokens.accentGreen)
-              : context.tones.textTertiary,
-          onTap: () => _page(SettingsPage.companion),
-        ),
-      if (party != null)
-        HubTile(
-          index: i++,
-          icon: Icons.celebration_rounded,
-          title: 'Party',
-          detail: hubPartyLine(on: party.on),
-          dot: party.on ? context.tones.ink(Tokens.accentGreen) : null,
-          onTap: () => _page(SettingsPage.party),
-        ),
-    ];
-    return [if (tiles.isNotEmpty) HubTileGrid(tiles: tiles)];
+    final green = context.tones.ink(Tokens.accentGreen);
+    return Row(
+      children: [
+        for (final w in [
+          if (f != null || widget.assistant != null)
+            HubShortcut(
+              icon: Icons.forum_rounded,
+              title: 'Messages',
+              detail: _messagesLine(),
+              count: unread,
+              onTap: _openMessages,
+            ),
+          if (_view == HubView.friends)
+            HubShortcut(
+              icon: Icons.manage_accounts_rounded,
+              title: 'All friends',
+              detail:
+                  Theme.of(context).platform == TargetPlatform.iOS && asks == 0
+                  ? 'Invitations while open'
+                  : hubFriendsLine(friends: n, requests: asks),
+              count: asks,
+              onTap: () => _page(SettingsPage.friends),
+            )
+          else if (sync != null)
+            HubShortcut(
+              icon: sync.isConnected
+                  ? Icons.devices_rounded
+                  : Icons.devices_other_rounded,
+              title: SettingsPage.companion.title,
+              detail: sync.isConnected
+                  ? (server == null ? 'Linked' : 'Linked to $server')
+                  : 'Not linked. Link to your Mac or server',
+              dot: sync.isConnected ? green : context.tones.textTertiary,
+              onTap: () => _page(SettingsPage.companion),
+            ),
+          if (party != null)
+            HubShortcut(
+              icon: Icons.celebration_rounded,
+              title: 'Party',
+              detail: hubPartyLine(on: party.on),
+              dot: party.on ? green : null,
+              onTap: () => _page(SettingsPage.party),
+            ),
+        ])
+          Expanded(child: w),
+      ],
+    );
   }
+
+  /// What streams between the devices, for the activity card.
+  List<HubActivity> _streaming() => [
+    for (final r in _streams.value)
+      HubActivity(
+        id: 'stream:${r.id}',
+        avatar: Builder(
+          builder: (context) => SizedBox.square(
+            dimension: 40,
+            child: HubDisc(
+              icon: Icons.graphic_eq_rounded,
+              r: 20,
+              tint: Theme.of(context).colorScheme.primary,
+            ),
+          ),
+        ),
+        title: r.song,
+        subtitle: [
+          '${r.from} → ${r.to}',
+          ?r.format,
+          '${r.rate < 1024 ? '${r.rate} B' : sizeLabel(r.rate)}/s',
+        ].join(' · '),
+        onTap: () => _page(SettingsPage.companion),
+      ),
+  ];
 
   Widget _jarvisTile() {
     final accent = Theme.of(context).colorScheme.primary;
@@ -547,8 +987,10 @@ class TogetherScreenState extends State<TogetherScreen> {
             ? 'From ${x['household']} · wants to be friends'
             : 'Wants to be friends',
         actions: [
-          HubActivityButton(
-            'Decline',
+          IconButton(
+            icon: const Icon(Icons.close_rounded, size: 20),
+            tooltip: 'Decline',
+            visualDensity: VisualDensity.compact,
             onPressed: _busy
                 ? null
                 : () => _act('decline', {'identity': x['identity']}),
@@ -558,12 +1000,7 @@ class TogetherScreenState extends State<TogetherScreen> {
             filled: true,
             onPressed: _busy
                 ? null
-                : () async {
-                    if (await _act('accept', {'identity': x['identity']}) !=
-                        null) {
-                      notify('Friends', 'You and ${x['name']} are friends');
-                    }
-                  },
+                : () => _accept('${x['identity']}', '${x['name']}'),
           ),
         ],
       ),
@@ -661,19 +1098,46 @@ class TogetherScreenState extends State<TogetherScreen> {
       actions: [
         if (x['can_listen'] == true)
           HubActivityButton(
-            'Listen along',
-            onPressed: _busy
-                ? null
-                : () async {
-                    if (await _act('listen/join', {'friend': x['friend']}) !=
-                        null) {
-                      unawaited(f!.report());
-                    }
-                  },
+            'Listen',
+            onPressed: _busy ? null : () => _join('${x['friend']}'),
           ),
       ],
     );
   }
+}
+
+/// Takes the room it gets, and asks for [height] at least: what is in it
+/// is never measured, so it may lay itself out by its size.
+class _AtLeast extends SingleChildRenderObjectWidget {
+  const _AtLeast({required this.height, required super.child});
+  final double height;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderAtLeast(height);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderAtLeast renderObject) =>
+      renderObject.height = height;
+}
+
+class _RenderAtLeast extends RenderProxyBox {
+  _RenderAtLeast(this._height);
+  double _height;
+  set height(double v) {
+    if (v == _height) return;
+    _height = v;
+    markNeedsLayout();
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) => 0;
+  @override
+  double computeMaxIntrinsicWidth(double height) => 0;
+  @override
+  double computeMinIntrinsicHeight(double width) => _height;
+  @override
+  double computeMaxIntrinsicHeight(double width) => _height;
 }
 
 class _Row extends StatelessWidget {

@@ -20,53 +20,6 @@ void main() {
     TargetPlatform.iOS,
   });
   testWidgets(
-    'Hub tiles stagger by 50 ms and appear immediately with reduced motion',
-    (t) async {
-      Widget tiles() => _wrap(
-        HubTileGrid(
-          tiles: [
-            for (var i = 0; i < 4; i++)
-              HubTile(
-                index: i,
-                icon: Icons.people,
-                title: 'Tile $i',
-                onTap: () {},
-              ),
-          ],
-        ),
-      );
-      double opacity(int i) => t
-          .widget<FadeTransition>(
-            find
-                .ancestor(
-                  of: find.text('Tile $i'),
-                  matching: find.byType(FadeTransition),
-                )
-                .first,
-          )
-          .opacity
-          .value;
-      await t.pumpWidget(tiles());
-      await t.pump(const Duration(milliseconds: 40));
-      for (var i = 1; i < 4; i++) {
-        await t.pump(const Duration(milliseconds: 50));
-        expect(opacity(i - 1), closeTo(50 / 320, .001));
-        expect(opacity(i), 0);
-      }
-      await t.pump(const Duration(milliseconds: 320));
-      expect(opacity(3), 1);
-      await t.pumpWidget(const SizedBox());
-      t.platformDispatcher.accessibilityFeaturesTestValue =
-          const FakeAccessibilityFeatures(disableAnimations: true);
-      addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
-      await t.pumpWidget(tiles());
-      expect(opacity(3), 1);
-      await t.pump(const Duration(milliseconds: 200));
-    },
-    variant: phones,
-  );
-
-  testWidgets(
     'Activity rolls up after five seconds and skips the slide with reduced motion',
     (t) async {
       final card = _wrap(HubActivityCard(items: [_item('a'), _item('b')]));
@@ -148,51 +101,27 @@ void main() {
     );
   });
 
-  testWidgets('tiles sit two to a row with a count badge', (t) async {
+  testWidgets('a shortcut says its count and opens', (t) async {
     var opened = 0;
     await t.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: HubTileGrid(
-            tiles: [
-              HubTile(
+      _wrap(
+        Row(
+          children: [
+            Expanded(
+              child: HubShortcut(
                 icon: Icons.forum_rounded,
                 title: 'Messages',
-                detail: 'Ana: hi',
                 count: 3,
                 onTap: () => opened++,
               ),
-              HubTile(
-                index: 1,
-                icon: Icons.people_alt_rounded,
-                title: 'Friends',
-                detail: '4 friends',
-                onTap: () {},
-              ),
-              HubTile(
-                index: 2,
-                icon: Icons.devices_rounded,
-                title: 'Linked',
-                detail: 'To Mac',
-                dot: Colors.green,
-                onTap: () {},
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
     await t.pumpAndSettle();
     expect(find.text('3'), findsOneWidget);
-    // Only titles on the tiles; the detail is for screen readers (R6).
-    expect(find.text('Ana: hi'), findsNothing);
     expect(find.bySemanticsLabel(RegExp('Messages, 3 new')), findsOneWidget);
-    final m = t.getTopLeft(find.text('Messages'));
-    final f = t.getTopLeft(find.text('Friends'));
-    final l = t.getTopLeft(find.text('Linked'));
-    expect(m.dy, f.dy);
-    expect(f.dx, greaterThan(m.dx));
-    expect(l.dy, greaterThan(m.dy));
     await t.tap(find.text('Messages'));
     expect(opened, 1);
   });

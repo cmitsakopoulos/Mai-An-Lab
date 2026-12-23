@@ -315,7 +315,7 @@ void main() {
         Navigator.pop(tester.element(find.byType(NowPlaying)));
         await tester.pumpAndSettle();
         await tab('Hub');
-        check(find.byType(HubTile), first);
+        check(find.byType(HubShortcut).first, first);
         expect(
           tester.widget<Text>(find.text('Messages')).style!.color,
           first == Brightness.light ? SurfaceTones.light.text : Tokens.text,

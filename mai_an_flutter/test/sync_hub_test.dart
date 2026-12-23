@@ -209,13 +209,13 @@ void main() {
       MaterialApp(
         navigatorKey: nav,
         theme: Tokens.theme(),
-        // The Hub's network card (5.3) above Devices & Sync, as the
+        // The Hub's network (5.3) above Devices & Sync, as the
         // phone shows them one tap apart.
         home: Scaffold(
           body: network
               ? Column(
                   children: [
-                    HubNetwork(manager: m),
+                    SizedBox(height: 420, child: HubNetwork(manager: m)),
                     Expanded(child: hub),
                   ],
                 )
@@ -388,7 +388,12 @@ void main() {
     expect(find.textContaining('500 B cached'), findsNothing);
     expect(m.client!.headers(), isNot(contains('X-Stream-Cache')));
     expect(find.text('Isobel'), findsOneWidget);
-    final scroll = find.byType(Scrollable).first;
+    final scroll = find
+        .descendant(
+          of: find.byType(Expanded),
+          matching: find.byType(Scrollable),
+        )
+        .last;
     await tester.scrollUntilVisible(
       find.text('Clear streamed songs'),
       200,

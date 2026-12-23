@@ -34,6 +34,14 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   A sparkle by the artist says Auto-Play is on.
 - **The bitrate as it plays** (Android), beside the quality under the cover,
   for songs where it changes, such as FLAC. *(Untested on devices.)*
+- **The Hub fills the screen** (phone). The network is the page now, on any
+  screen size and on its side, with this phone in the middle. **Friends**
+  have their own view beside Devices and Music: those who play or listen
+  with you stand closer, and when there are many the rest are behind a
+  number. Things move only when something happens, such as a cable plugged
+  in or a friend who starts a song. When nobody plays, it says so. Pull
+  down to refresh.
+  *(Untested on devices.)*
 - **Hide from Hub.** A phone not seen for a week can be hidden from that
   computer's Hub and the phones viewing it, such as the old record of a
   phone you set up again. Pairing and music stay, and it comes back when it

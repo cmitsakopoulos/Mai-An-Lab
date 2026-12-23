@@ -4,6 +4,7 @@ import 'package:mai_an_core/catalogue.dart' show EdgeLook, staleGraph;
 import 'package:mai_an_core/formats.dart' show FormatProfile;
 import 'package:mai_an_lab/network/graph_memory.dart';
 import 'package:mai_an_lab/network/household_graph.dart';
+import 'package:mai_an_lab/network/hub_stage.dart';
 
 /// The graph as the Companion serves it (core's NetworkGraph JSON).
 Map<String, Object?> sample({bool moving = false}) => {
@@ -89,14 +90,14 @@ void main() {
 
     expect(edgeLabel(e, pix, GraphLens.links), 'Frankfurt · 47 ms · 244 kB/s');
     expect(nodeStatus(pix, self: true), 'This phone');
-    expect(nodeLine(pix, e, GraphLens.music), '1224 songs');
+    expect(nodeLine(pix, e, GraphLens.music), '1224 songs\n1224 only here');
     expect(nodeLine(g.nodes[0], null, GraphLens.music), '0 songs');
     expect(g.nodes[0].keepFormat, FormatProfile.cd);
     expect(pix.keepFormat, FormatProfile.high);
     expect(srv.keepFormat, FormatProfile.original);
-    // Connections says only what is happening; the state is in the sheet.
-    expect(nodeLine(pix, e, GraphLens.links), 'Streaming');
-    expect(nodeLine(srv, g.edgeTo('srv'), GraphLens.links), '');
+    // What is happening comes first, then how it is linked or last seen.
+    expect(nodeLine(pix, e, GraphLens.links), 'Streaming\n244 kB/s');
+    expect(nodeLine(srv, g.edgeTo('srv'), GraphLens.links), 'Seen 3 h ago');
     expect(nodeStatus(srv), 'Seen 3 h ago');
     final syncing = g.syncingWith('pix');
     expect(nodeLine(pix, syncing.edgeTo('pix'), GraphLens.links), 'Syncing…');
@@ -112,25 +113,20 @@ void main() {
     expect(HouseholdModel.parse(null), isNull);
   });
 
-  test('the middle device in the centre, the others around it', () {
+  test('this phone in the middle, its computer over it, links to tap', () {
     final g = HouseholdModel.parse(sample())!;
-    const size = Size(360, 250);
-    final pos = layoutHousehold(g, size);
-    expect(pos['mac']!.dx, closeTo(180, 0.5));
-    // Two others: one to the left, one to the right.
-    expect(pos['pix']!.dx, lessThan(180));
-    expect(pos['srv']!.dx, greaterThan(180));
-    expect(hitHousehold(g, size, pos['pix']!), 'pix');
-    expect(hitHousehold(g, size, pos['mac']!), 'mac');
-    // Half way along the straight link to the server.
-    final mid = (pos['mac']! + pos['srv']!) / 2;
-    expect(hitHousehold(g, size, mid), 'edge:srv');
-    expect(hitHousehold(g, size, const Offset(5, 5)), isNull);
+    final room = HubRoom(const Size(360, 480));
+    final at = layoutHousehold(g, room, middle: 'pix');
+    expect(at['pix']!.at, room.centre);
+    expect(at['mac']!.at.dy, lessThan(room.centre.dy));
+    expect(hitLink(g, at, 'pix', (at['pix']!.at + at['mac']!.at) / 2), 'pix');
+    expect(hitLink(g, at, 'pix', const Offset(2, 2)), isNull);
+    // In the Music view who holds more is bigger.
+    final music = layoutHousehold(g, room, middle: 'mac', music: true);
+    expect(music['pix']!.r, greaterThan(music['srv']!.r));
   });
 
-  testWidgets('a tap on a device says what it is; lenses switch', (
-    tester,
-  ) async {
+  testWidgets('a tap on a device says what it is', (tester) async {
     var used = 0;
     await tester.pumpWidget(
       MaterialApp(
@@ -146,29 +142,20 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Connections'), findsOneWidget);
-    await tester.tap(find.text('Music'));
-    await tester.pump();
-
-    final box = tester.getTopLeft(find.byType(CustomPaint).last);
-    final pos = layoutHousehold(
-      HouseholdModel.parse(sample())!,
-      Size(tester.getSize(find.byType(CustomPaint).last).width, 250),
-    );
-    await tester.tapAt(box + pos['srv']!);
+    await tester.tap(find.text('Server'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('Server'), findsOneWidget);
+    expect(find.text('Server'), findsNWidgets(2), reason: 'and its sheet');
     expect(find.textContaining('Not reached'), findsOneWidget);
     await tester.tap(find.text('Use this computer'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     expect(used, 1);
 
-    await tester.tapAt(box + pos['pix']!);
+    await tester.tap(find.text('This phone').first);
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('This phone'), findsOneWidget);
+    expect(find.text('This phone'), findsNWidgets(2));
     expect(find.text('1224 songs, 1224 only here'), findsOneWidget);
     expect(find.text('Keeps files as: High'), findsOneWidget);
     expect(find.text('Use this computer'), findsNothing);
@@ -211,9 +198,7 @@ void main() {
         ),
       );
       await tester.pump(const Duration(seconds: 1));
-      final canvas = find.byType(CustomPaint).last;
-      final pos = layoutHousehold(model, tester.getSize(canvas));
-      await tester.tapAt(tester.getTopLeft(canvas) + pos['old']!);
+      await tester.tap(find.byKey(const ValueKey('old')));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
     }
@@ -235,13 +220,13 @@ void main() {
     expect(calls.single.uid, 'old');
     expect(calls.single.hideSeen, stamp);
     await open(self: 'old');
-    expect(find.text('This phone'), findsOneWidget);
+    expect(find.text('This phone'), findsNWidgets(2));
     expect(find.text('Hide from Hub'), findsNothing);
     await tester.tapAt(const Offset(5, 5));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     await open(stale: true);
-    expect(find.textContaining('Seen 12 d ago'), findsOneWidget);
+    expect(find.textContaining('Seen 12 d ago'), findsNWidgets(2));
     expect(find.text('Hide from Hub'), findsNothing);
   });
 

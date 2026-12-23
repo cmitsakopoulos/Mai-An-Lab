@@ -14,6 +14,7 @@ class HubActivity {
     this.subtitle,
     this.mark,
     this.actions = const [],
+    this.onTap,
   });
 
   /// Stable across rebuilds, so the card keeps its place in the rotation.
@@ -28,9 +29,12 @@ class HubActivity {
 
   /// Compact buttons at the end (Accept, Listen along, Leave…).
   final List<Widget> actions;
+
+  /// Where a tap on it goes; the card's own when null.
+  final VoidCallback? onTap;
 }
 
-/// The friends' activity on top of the Hub: one compact card, full width,
+/// What goes on, under the Hub's stage: one compact card, full width,
 /// showing one line at a time and rolling to the next every few seconds
 /// (swipe to move on). Tapping it opens Friends. Hidden when there's
 /// nothing to show.
@@ -101,11 +105,10 @@ class _HubActivityCardState extends State<HubActivityCard> {
     if (items.isEmpty) return const SizedBox.shrink();
     final item = items[_at.clamp(0, items.length - 1)];
     _id = item.id;
-    final hPad = Tokens.pagePad(context);
     final noMotion = MediaQuery.disableAnimationsOf(context);
     final dir = _dir.toDouble();
-    return Padding(
-      padding: EdgeInsets.fromLTRB(hPad, 8, hPad, 4),
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.6,
       child: Material(
         color: context.tones.surface,
         shape: RoundedRectangleBorder(
@@ -114,7 +117,7 @@ class _HubActivityCardState extends State<HubActivityCard> {
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: widget.onTap,
+          onTap: item.onTap ?? widget.onTap,
           child: GestureDetector(
             behavior: HitTestBehavior.translucent,
             onHorizontalDragEnd: (d) {
@@ -125,7 +128,8 @@ class _HubActivityCardState extends State<HubActivityCard> {
               }
             },
             child: SizedBox(
-              height: 64,
+              height:
+                  28 + MediaQuery.textScalerOf(context).scale(36).clamp(36, 60),
               child: Row(
                 children: [
                   Expanded(
@@ -380,21 +384,18 @@ class _DiskPainter extends CustomPainter {
       old.surface != surface || old.have != have || old.color != color;
 }
 
-/// One of the Hub's tiles: an icon and a title, nothing more on screen
-/// (5.3 fixes R6), plus a count or a status dot. [detail] is read out to
-/// screen readers only. Comes in after [index] × 50 ms the first time it
-/// shows, and gives a little when pressed.
-class HubTile extends StatefulWidget {
-  const HubTile({
+/// One of the Hub's ways on, in the row under the stage: an icon with a
+/// word under it, plus a count or a status dot. [detail] is read out to
+/// screen readers only.
+class HubShortcut extends StatefulWidget {
+  const HubShortcut({
     super.key,
     required this.icon,
     required this.title,
     required this.onTap,
     this.detail,
-    this.tint,
     this.count = 0,
     this.dot,
-    this.index = 0,
   });
 
   final IconData icon;
@@ -402,120 +403,23 @@ class HubTile extends StatefulWidget {
   final String? detail;
   final VoidCallback onTap;
 
-  /// The icon's colour (the accent when null).
-  final Color? tint;
-
   /// A badge with this number when above 0 (unread messages, requests).
   final int count;
 
   /// A status dot (linked, party on).
   final Color? dot;
-  final int index;
 
   @override
-  State<HubTile> createState() => _HubTileState();
+  State<HubShortcut> createState() => _HubShortcutState();
 }
 
-class _HubTileState extends State<HubTile> {
-  bool _shown = false;
+class _HubShortcutState extends State<HubShortcut> {
   bool _down = false;
 
   @override
-  void initState() {
-    super.initState();
-    Future<void>.delayed(Duration(milliseconds: 40 + 50 * widget.index), () {
-      if (mounted) setState(() => _shown = true);
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final noMotion = MediaQuery.disableAnimationsOf(context);
-    final shown = _shown || noMotion;
-    final tint = widget.tint ?? Theme.of(context).colorScheme.primary;
     final accent = Theme.of(context).colorScheme.primary;
-    final tile = Material(
-      color: context.tones.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(Tokens.radiusCard),
-        side: BorderSide(color: context.tones.edge, width: Tokens.edgeWidth),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: widget.onTap,
-        onHighlightChanged: (v) => setState(() => _down = v),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
-          child: Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      tint.withValues(alpha: 0.26),
-                      tint.withValues(alpha: 0.10),
-                    ],
-                  ),
-                  borderRadius: BorderRadius.circular(13),
-                  border: Border.all(color: context.tones.tintEdge(tint)),
-                ),
-                child: Icon(widget.icon, color: tint, size: 24),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  widget.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: context.tones.text,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              if (widget.count > 0)
-                AnimatedScale(
-                  scale: shown ? 1 : 0.4,
-                  duration: noMotion ? Duration.zero : Tokens.motionSlow,
-                  curve: Curves.easeOutBack,
-                  child: Container(
-                    constraints: const BoxConstraints(minWidth: 22),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: accent,
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    child: Text(
-                      widget.count > 99 ? '99+' : '${widget.count}',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Tokens.onAccent(accent),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                )
-              else if (widget.dot case final d?)
-                Container(
-                  margin: const EdgeInsets.only(left: 6, right: 4),
-                  width: 9,
-                  height: 9,
-                  decoration: BoxDecoration(color: d, shape: BoxShape.circle),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
+    final tones = context.tones;
     return Semantics(
       button: true,
       excludeSemantics: true,
@@ -524,55 +428,61 @@ class _HubTileState extends State<HubTile> {
           ? '${widget.title}, ${widget.count} new'
           : widget.title,
       hint: widget.detail,
-      child: AnimatedSlide(
-        offset: shown ? Offset.zero : const Offset(0, 0.12),
-        duration: noMotion ? Duration.zero : Tokens.motionSlow,
-        curve: Tokens.curveIn,
-        child: AnimatedOpacity(
-          opacity: shown ? 1 : 0,
-          duration: noMotion ? Duration.zero : Tokens.motionSlow,
-          child: AnimatedScale(
-            scale: _down ? 0.97 : 1,
-            duration: Tokens.motionFast,
-            child: tile,
+      child: InkWell(
+        onTap: widget.onTap,
+        onHighlightChanged: (v) => setState(() => _down = v),
+        borderRadius: BorderRadius.circular(Tokens.radiusCard),
+        child: AnimatedScale(
+          scale: _down ? 0.94 : 1,
+          duration: Tokens.motionFast,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Badge(
+                  isLabelVisible: widget.count > 0,
+                  backgroundColor: accent,
+                  textColor: Tokens.onAccent(accent),
+                  offset: const Offset(9, -5),
+                  label: Text(widget.count > 99 ? '99+' : '${widget.count}'),
+                  child: Icon(widget.icon, color: accent, size: 25),
+                ),
+                const SizedBox(height: 5),
+                MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 1.35,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (widget.dot case final d?)
+                          Container(
+                            margin: const EdgeInsets.only(right: 5),
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: d,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        Text(
+                          widget.title,
+                          maxLines: 1,
+                          style: TextStyle(
+                            color: tones.text,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// Tiles two to a row, equal heights per row.
-class HubTileGrid extends StatelessWidget {
-  const HubTileGrid({super.key, required this.tiles});
-  final List<Widget> tiles;
-
-  @override
-  Widget build(BuildContext context) {
-    final hPad = Tokens.pagePad(context);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(hPad, 8, hPad, 0),
-      child: Column(
-        children: [
-          for (var i = 0; i < tiles.length; i += 2)
-            Padding(
-              padding: EdgeInsets.only(top: i == 0 ? 0 : 10),
-              child: IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: tiles[i]),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: i + 1 < tiles.length
-                          ? tiles[i + 1]
-                          : const SizedBox.shrink(),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ],
       ),
     );
   }

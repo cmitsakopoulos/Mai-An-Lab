@@ -12,23 +12,42 @@ import '../ui/tokens.dart';
 import 'household_graph.dart';
 
 /// The household's network on the Hub (5.3; was the Network card in
-/// Settings → Companion & Sync): the animated graph of every device that
-/// shares the library, as the computer this phone is connected to sees
-/// it, and what streams between them now. Not connected: each device as
-/// this phone last heard of it. Nothing when there is nothing to draw.
+/// Settings → Companion & Sync): every device that shares the library, as
+/// the computer this phone is connected to sees them, filling the room it
+/// gets. Not connected: the household as it last was, or a place to link a
+/// computer. A computer too old to serve a graph gets a list.
 class HubNetwork extends StatefulWidget {
-  const HubNetwork({super.key, required this.manager, this.onOpenDevices});
+  const HubNetwork({
+    super.key,
+    required this.manager,
+    this.onOpenDevices,
+    this.lens = GraphLens.links,
+    this.show = kAlwaysCompleteAnimation,
+    this.streams,
+    this.asks,
+  });
 
   final CompanionSyncManager manager;
 
-  /// Hub → Devices & Sync, from the card's header.
+  /// Hub → Devices & Sync.
   final VoidCallback? onOpenDevices;
+  final GraphLens lens;
+
+  /// Opens the graph, and folds it away ([HouseholdGraph.show]).
+  final Animation<double> show;
+
+  /// Told what streams between the devices now, for the page to say.
+  final ValueNotifier<List<ActiveStream>>? streams;
+
+  /// Whether to keep asking the computer: while the page is on screen, even
+  /// when it shows the friends instead. Null: while this is on screen.
+  final bool? asks;
 
   @override
-  State<HubNetwork> createState() => _HubNetworkState();
+  State<HubNetwork> createState() => HubNetworkState();
 }
 
-class _HubNetworkState extends State<HubNetwork> {
+class HubNetworkState extends State<HubNetwork> {
   CompanionSyncManager get m => widget.manager;
 
   /// The household as the connected computer sees it (5.0 C2.3), for the
@@ -52,10 +71,10 @@ class _HubNetworkState extends State<HubNetwork> {
   }
 
   @override
-  void didUpdateWidget(HubNetwork old) {
-    super.didUpdateWidget(old);
-    if (!identical(old.manager, widget.manager)) {
-      old.manager.removeListener(_changed);
+  void didUpdateWidget(HubNetwork oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.manager, widget.manager)) {
+      oldWidget.manager.removeListener(_changed);
       widget.manager.addListener(_changed);
     }
   }
@@ -68,8 +87,22 @@ class _HubNetworkState extends State<HubNetwork> {
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (!m.isConnected) widget.streams?.value = const [];
+    setState(() {});
   }
+
+  /// Asks the computer again (pulling the page down).
+  Future<void> refresh() => _loadNet(manual: true);
+
+  /// What streams now: what the computer says, and this phone's own.
+  Map<String, ActiveStream> _streamsOf(Map<String, Object?> n) => {
+    for (final row in (n['streams'] as List?) ?? const [])
+      if (row is Map<String, Object?> && row['id'] is String)
+        row['id'] as String: ActiveStream.fromJson(row),
+    for (final r in m.streamer?.activity.active() ?? const <ActiveStream>[])
+      r.id: r,
+  };
 
   Future<void> _loadNet({bool manual = false}) async {
     if (!mounted) return;
@@ -89,6 +122,9 @@ class _HubNetworkState extends State<HubNetwork> {
         _selfUid = self;
         if (n != null) m.graphMemory.remember(n, self: c.deviceName);
         setState(() => _net = n);
+        widget.streams?.value = n == null
+            ? const []
+            : _streamsOf(n).values.toList();
       }
     } catch (e) {
       if (mounted && identical(m.client, c) && revision == _revision) {
@@ -101,7 +137,7 @@ class _HubNetworkState extends State<HubNetwork> {
         if (m.isConnected) {
           _netTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
             if (mounted &&
-                TickerMode.valuesOf(context).enabled &&
+                (widget.asks ?? TickerMode.valuesOf(context).enabled) &&
                 WidgetsBinding.instance.lifecycleState !=
                     AppLifecycleState.paused) {
               unawaited(_loadNet());
@@ -158,29 +194,76 @@ class _HubNetworkState extends State<HubNetwork> {
     return 'on $day, $time';
   }
 
-  /// When the graph shown was last true, as a chip.
-  Widget _asOf(DateTime t) => Container(
-    margin: const EdgeInsets.symmetric(horizontal: 6),
-    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-    decoration: BoxDecoration(
-      color: context.tones.dim.withValues(alpha: 0.14),
-      borderRadius: BorderRadius.circular(99),
-    ),
-    child: Text(
-      'as of ${_when(t)}',
-      style: TextStyle(fontSize: 11.5, color: context.tones.dim),
-    ),
+  /// Over a graph that isn't live: what this phone does, and when the
+  /// graph was last true.
+  Widget _notLive(DateTime at) {
+    final name = m.macName();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      decoration: BoxDecoration(
+        color: context.tones.surface2,
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Text(
+        '${m.isSearching ? 'Looking for $name' : 'Not connected'}'
+        ' · as of ${_when(at).replaceFirst(RegExp('^(at|on) '), '')}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 12, color: context.tones.dimOnTint),
+      ),
+    );
+  }
+
+  /// A list in the graph's place: it scrolls where the room is given.
+  Widget _framed(Widget section) => LayoutBuilder(
+    builder: (context, box) {
+      final list = Padding(
+        padding: EdgeInsets.fromLTRB(
+          Tokens.pagePad(context),
+          12,
+          Tokens.pagePad(context),
+          4,
+        ),
+        child: section,
+      );
+      return box.hasBoundedHeight ? SingleChildScrollView(child: list) : list;
+    },
   );
 
-  Widget _framed(Widget section) => Padding(
-    padding: EdgeInsets.fromLTRB(
-      Tokens.pagePad(context),
-      12,
-      Tokens.pagePad(context),
-      4,
-    ),
-    child: section,
-  );
+  /// No household seen yet: this phone, and its computer once paired, or a
+  /// place to link one.
+  Widget _alone() {
+    final paired = m.isPaired;
+    final alone = _aloneModel ??= {};
+    final model = alone.putIfAbsent(
+      paired ? m.macName() : '',
+      () => HouseholdModel.parse({
+        'here': paired ? 'computer' : 'phone',
+        'nodes': [
+          if (paired)
+            {
+              'uid': 'computer',
+              'name': m.macName('Computer'),
+              'role': m.computerRole.name,
+              'here': true,
+            },
+          {'uid': 'phone', 'name': 'This phone', 'role': 'phone'},
+        ],
+        'edges': [
+          if (paired) {'a': 'computer', 'b': 'phone', 'path': 'none'},
+        ],
+      })!,
+    );
+    return HouseholdGraph(
+      model: model,
+      selfUid: 'phone',
+      searching: m.isSearching && paired,
+      show: widget.show,
+      onLink: paired ? null : widget.onOpenDevices,
+    );
+  }
+
+  Map<String, HouseholdModel>? _aloneModel;
 
   Widget? get _open => widget.onOpenDevices == null
       ? null
@@ -202,10 +285,10 @@ class _HubNetworkState extends State<HubNetwork> {
       // the list of devices only when no graph was ever seen.
       final mem = m.graphMemory;
       if (mem.net case final last? when last['graph'] is Map) {
-        return _framed(_networkSection(last, staleAt: mem.at, self: mem.self));
+        return _networkSection(last, staleAt: mem.at, self: mem.self);
       }
       final section = _householdSection();
-      return section == null ? const SizedBox.shrink() : _framed(section);
+      return section == null ? _alone() : _framed(section);
     }
     if (!identical(_netFor, m.client)) {
       _net = null;
@@ -215,8 +298,8 @@ class _HubNetworkState extends State<HubNetwork> {
     }
     // Drawn at once from memory while the first answer comes.
     final n = _net ?? m.graphMemory.net;
-    if (n == null) return const SizedBox.shrink();
-    return _framed(_networkSection(n));
+    if (n == null) return const SizedBox.expand();
+    return _networkSection(n);
   }
 
   /// Every device sharing the library (5.0 C2.3): the computer this phone
@@ -240,16 +323,7 @@ class _HubNetworkState extends State<HubNetwork> {
     final wired = !stale && m.wiredIPhoneLan;
     bool isSelf(Map<Object?, Object?> p) =>
         p['self'] == null ? p['name'] == self : p['self'] == true;
-    final streams = stale
-        ? const <String, ActiveStream>{}
-        : <String, ActiveStream>{
-            for (final row in (n['streams'] as List?) ?? const [])
-              if (row is Map<String, Object?> && row['id'] is String)
-                row['id'] as String: ActiveStream.fromJson(row),
-            for (final r
-                in m.streamer?.activity.active() ?? const <ActiveStream>[])
-              r.id: r,
-          };
+    final streams = stale ? const <String, ActiveStream>{} : _streamsOf(n);
     String phoneLine(Map<Object?, Object?> p) {
       if (p['online'] == true) {
         final via = switch (p['via']) {
@@ -334,38 +408,39 @@ class _HubNetworkState extends State<HubNetwork> {
       }
     }
 
-    return SettingsSection(
-      header: 'Network',
-      headerTrailing: Row(
-        mainAxisSize: MainAxisSize.min,
+    if (graph != null) {
+      final drawn = HouseholdGraph(
+        model: graph,
+        selfName: self,
+        selfUid: live ? uid : null,
+        onHide: live ? hide : null,
+        useComputer: _useTap,
+        stale: stale,
+        searching: stale && m.isSearching,
+        lens: widget.lens,
+        syncing: m.librarySync?.busy,
+        show: widget.show,
+      );
+      return Stack(
         children: [
-          if (stale)
-            _asOf(staleAt)
-          else if (_netLoading)
-            const Padding(
-              padding: EdgeInsets.all(12),
-              child: SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-            )
-          else
-            IconButton(
-              icon: const Icon(Icons.refresh_rounded, size: 20),
-              tooltip: 'Look again',
-              onPressed: () => _loadNet(manual: true),
+          // The words on top have a line of their own.
+          Positioned.fill(top: stale ? 32 : 0, child: drawn),
+          if (staleAt != null)
+            Positioned(
+              top: 0,
+              left: 16,
+              right: 16,
+              child: Center(child: _notLive(staleAt)),
             ),
-          ?_open,
         ],
-      ),
-      info: stale
-          ? 'As the computer last saw it. It comes alive again when this '
-                'phone links.'
-          : 'How each device is reached and what it holds. Tap a device or '
-                'a link for more.',
-      children: [
-        if (graph == null)
+      );
+    }
+    // A computer before 5.1 serves no graph: a row per device.
+    return _framed(
+      SettingsSection(
+        header: 'Network',
+        headerTrailing: _open,
+        children: [
           SettingsTile(
             leading: dotIcon(Icons.computer_rounded, true),
             title: '${me['name'] ?? 'This computer'}',
@@ -380,19 +455,6 @@ class _HubNetworkState extends State<HubNetwork> {
             ].join(' · '),
             onTap: widget.onOpenDevices,
           ),
-        if (graph != null)
-          HouseholdGraph(
-            model: graph,
-            selfName: self,
-            selfUid: live ? uid : null,
-            onHide: live ? hide : null,
-            useComputer: _useTap,
-            stale: stale,
-            initialLens: m.graphMemory.lens,
-            onLens: (l) => m.graphMemory.lens = l,
-            syncing: m.librarySync?.busy,
-          ),
-        if (graph == null)
           for (final c in computers)
             SettingsTile(
               leading: dotIcon(Icons.computer_rounded, c['online'] == true),
@@ -408,7 +470,6 @@ class _HubNetworkState extends State<HubNetwork> {
                         ].join(' · ') +
                         _ms(c['rtt']),
             ),
-        if (graph == null)
           for (final p in phones)
             SettingsTile(
               leading: dotIcon(Icons.smartphone_rounded, p['online'] == true),
@@ -426,19 +487,20 @@ class _HubNetworkState extends State<HubNetwork> {
                   _cacheLabel(bytes),
               ].join(' · '),
             ),
-        for (final r in streams.values)
-          SettingsTile(
-            leading: const SettingsIcon(Icons.graphic_eq_rounded),
-            title: r.song,
-            subtitle: [
-              'Streaming now',
-              if (r.artist case final artist? when artist.isNotEmpty) artist,
-              '${r.from} → ${r.to}',
-              ?r.format,
-              '${r.rate < 1024 ? '${r.rate} B' : sizeLabel(r.rate)}/s',
-            ].join(' · '),
-          ),
-      ],
+          for (final r in streams.values)
+            SettingsTile(
+              leading: const SettingsIcon(Icons.graphic_eq_rounded),
+              title: r.song,
+              subtitle: [
+                'Streaming now',
+                if (r.artist case final artist? when artist.isNotEmpty) artist,
+                '${r.from} → ${r.to}',
+                ?r.format,
+                '${r.rate < 1024 ? '${r.rate} B' : sizeLabel(r.rate)}/s',
+              ].join(' · '),
+            ),
+        ],
+      ),
     );
   }
 
