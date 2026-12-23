@@ -39,7 +39,7 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 | P4 | Queue | Done, needs phone |
 | R1 | Road: stops, geometry and still drawing | Done |
 | R2 | Road: movement, playing and seeking | Done, needs phone |
-| R3 | Road: alternative routes | Not started |
+| R3 | Road: alternative routes | Built, needs phone and real library |
 | R4 | Road: Companion | Not started |
 | P5 | Mini player polish | Not started |
 | Z1 | Finish: extra polish, texts, release notes | Not started |
@@ -231,6 +231,38 @@ what needs a phone.
 - **Not measured yet.** The frame times in the budget need the phones, in profile
   mode.
 - **Needs phone.** Catching the arrow with a thumb, and the feel of the glide.
+
+### R3, 2026-12-23: alternative routes
+
+- **Changed.** The Roadmap in the queue is now the road. Up to two grey roads
+  leave it at the end of the playing song: one to another genre, one "Calmer"
+  or with "More energy". Tap one to look at it, then **Cancel** or **Take this
+  route**. The playing song always plays to its end.
+- **My queue** on the card above the road goes back: the same songs in the same
+  places, with Auto-Play and shuffle as they were. It also stands in the list,
+  and still works after the app was closed. Songs heard meanwhile are not
+  repeated, and songs added meanwhile stay.
+- **Turning Auto-Play off** on a route that turned it on, or shuffle on again
+  on a route that turned it off, goes back as well.
+- **When there is no fork.** While one song repeats, while a computer plays, in
+  the last 2.5 seconds, and when nothing is different enough. A weak choice is
+  not shown.
+- **Removed.** The old map, its Distance slider and its pulse (about 2,700
+  lines). The assistant and the Companion still use its song links, so those
+  stay, with their tests.
+- **Critical look.** The road crashed when opened with an empty queue; it now
+  says to play something. Taking a route made the page jump: "Clear" vanished
+  and a message pushed the road up. The message now only comes when Auto-Play
+  or shuffle changed too.
+- **Battery.** Routes are looked for once per song, 0.7 s after it starts, and
+  only while the road is open. On invented libraries of up to 10,000 songs that
+  took 3 ms on this computer, at most 12.
+- **Needs phone.** Taking a route in the last seconds of a song, and headphone
+  and lock-screen buttons right after taking one.
+- **Needs the real library.** How often a song has routes, how long finding them
+  takes on a phone, and whether they are any good: please listen to about 10.
+  On the invented libraries the mood route is nearly always there, and the
+  genre route depends on artists who belong to two genres.
 
 ## Decisions
 
@@ -508,17 +540,17 @@ exact whenever it is read. What is missing is reading it at the right moment.
 
 ## R3: alternative routes
 
-- [ ] Alternatives from the station engine, with the rules above.
-- [ ] Select, Cancel, **Take this route**, Back to my queue.
-- [ ] Back restores the queue, Auto-Play and shuffle as they were.
-- [ ] Screen readers get a list in road order: next, then alternatives, then
+- [x] Alternatives from the station engine, with the rules above.
+- [x] Select, Cancel, **Take this route**, Back to my queue.
+- [x] Back restores the queue, Auto-Play and shuffle as they were.
+- [x] Screen readers get a list in road order: next, then alternatives, then
   later songs, each with its actions.
 - [ ] Tests: cancelling changes nothing; Back restores the exact queue; the song
   ends while a route is selected; the queue changes while a route is selected;
   confirming close to the deadline; turning twice; shuffle; repeat; songs added
   with "Play next"; closing and reopening the app; headphone and lock-screen
   buttons during a change.
-- [ ] Then remove the old map: `queue_roadmap.dart`, the Distance slider and the
+- [x] Then remove the old map: `queue_roadmap.dart`, the Distance slider and the
   pulse.
 
 **Check on the real library before R3 is finished** (a copy, printing totals

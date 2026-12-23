@@ -8,7 +8,9 @@ import 'package:mai_an_lab/player/autoplay.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_entry.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
+import 'package:mai_an_lab/player/song_routes.dart';
 import 'package:mai_an_lab/player/ui/queue_sheet.dart';
+import 'package:mai_an_lab/stations/alternatives.dart';
 import 'package:mai_an_lab/stations/station.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
@@ -42,14 +44,23 @@ class _Station implements StationHandle {
 }
 
 class _Library extends ChangeNotifier implements AutoPlayLibrary {
+  _Library([this.ways = const []]);
+  final List<Alternative> ways;
   @override
   bool get stationsAvailable => true;
   @override
   Future<bool> hasCurrentFeatures(String path) async => true;
   @override
+  Future<List<Alternative>> alternatives(
+    String seed, {
+    required Set<String> avoid,
+  }) async => ways;
+  @override
   Future<List<String>> recentPaths(int limit) async => const [];
   @override
-  Future<Map<String, Track>> tracksBrief(List<String> paths) async => {};
+  Future<Map<String, Track>> tracksBrief(List<String> paths) async => {
+    for (final p in paths) p: _song(int.parse(p.split(RegExp('[/.]'))[2])),
+  };
   @override
   Future<StationHandle?> openStation(
     String seed, {
@@ -72,6 +83,7 @@ void main() {
     int found = 0,
     int context = 0,
     double scale = 1,
+    List<Alternative> ways = const [],
   }) async {
     tester.view
       ..devicePixelRatio = 1
@@ -97,7 +109,7 @@ void main() {
           }),
       ]);
       await p.settled;
-      ap = p.autoplay = AutoPlay(player: p, library: _Library());
+      ap = p.autoplay = AutoPlay(player: p, library: _Library(ways));
       if (found > 0) {
         ap
           ..enabled = true
@@ -159,6 +171,98 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(p.flush);
   }
+
+  Future<void> road(WidgetTester tester) async {
+    SongRoutes.settle = Duration.zero;
+    addTearDown(() => SongRoutes.settle = const Duration(milliseconds: 700));
+    await act(tester, () async {
+      await tester.tap(find.text('Roadmap'));
+      await tester.pump();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    });
+  }
+
+  final ways = [
+    (label: 'Jazz', paths: [for (var i = 200; i < 205; i++) '/q/$i.mp3']),
+    (label: 'Calmer', paths: [for (var i = 300; i < 305; i++) '/q/$i.mp3']),
+  ];
+
+  testWidgets('the road: look, cancel, take, and back', (tester) async {
+    await open(tester, ways: ways);
+    final before = p.queue.entries.toList();
+    await road(tester);
+    expect(find.text('Song 1'), findsWidgets);
+    final jazz = find.bySemanticsLabel(RegExp('^Another way: Jazz'));
+    await act(tester, () => tester.tap(jazz));
+    expect(find.text('Song 200'), findsWidgets);
+    await act(tester, () => tester.tap(find.text('Cancel')));
+    expect(find.text('Take this route'), findsNothing);
+    expect(p.queue.entries, before);
+
+    await act(tester, () => tester.tap(jazz));
+    await act(tester, () => tester.tap(find.text('Take this route')));
+    expect(titles().take(3), ['Song 0', 'Song 200', 'Song 201']);
+    expect(find.text('Jazz after this song. Auto-Play is on.'), findsOneWidget);
+    await act(
+      tester,
+      () => tester.tap(find.bySemanticsLabel('Back to my queue')),
+    );
+    expect(p.queue.entries, before);
+    expect(ap.enabled, isFalse);
+    expect(find.bySemanticsLabel('Back to my queue'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await close(tester);
+  });
+
+  testWidgets('the list leads back from a route too', (tester) async {
+    await open(tester, ways: ways);
+    final before = p.queue.entries.toList();
+    await act(
+      tester,
+      () async => ap.takeRoute([
+        for (var i = 200; i < 205; i++) QueueEntry.fromTrack(_song(i)),
+      ]),
+    );
+    await tester.scrollUntilVisible(find.text('Back to my queue'), 100);
+    await act(tester, () => tester.tap(find.text('Back to my queue')));
+    expect(p.queue.entries, before);
+    await close(tester);
+  });
+
+  testWidgets('the road read aloud: next, the other ways, then the rest', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await open(tester, ways: ways);
+    await road(tester);
+    final read = [
+      for (final n in tester.semantics.simulatedAccessibilityTraversal())
+        n.label,
+    ];
+    final order = [
+      for (final what in [
+        'Next: Song 1',
+        'Another way: Jazz',
+        'Another way: Calmer',
+        'Song 2 by',
+        'Song 3 by',
+      ])
+        read.indexWhere((l) => l.startsWith(what)),
+    ];
+    expect(order, isNot(contains(-1)), reason: '$read');
+    expect(order, [...order]..sort(), reason: '$read');
+    handle.dispose();
+    await close(tester);
+  });
+
+  testWidgets('nothing playing: the road says so', (tester) async {
+    await open(tester);
+    await act(tester, () async => p.clearQueue());
+    await road(tester);
+    expect(find.textContaining('Play something'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await close(tester);
+  });
 
   testWidgets('swiped songs come back together, in their places', (
     tester,

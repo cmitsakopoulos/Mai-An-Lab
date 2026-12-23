@@ -258,7 +258,12 @@ void _relocateQueue(QueueStore store, Map<String, String> moved) {
 
     replace(record, 'path', moved);
     replace(record, 'src', uris);
-    for (final rows in [record['queue'], record['autoplay_held']]) {
+    final route = record['autoplay_route'];
+    for (final rows in [
+      record['queue'],
+      record['autoplay_held'],
+      if (route is Map) ...[route['rows'], route['held']],
+    ]) {
       if (rows is List) {
         for (final row in rows.whereType<Map<String, Object?>>()) {
           replace(row, 'path', moved);

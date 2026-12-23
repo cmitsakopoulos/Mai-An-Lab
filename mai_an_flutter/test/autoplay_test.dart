@@ -11,6 +11,7 @@ import 'package:mai_an_lab/player/autoplay.dart';
 import 'package:mai_an_lab/player/playback_backend.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
+import 'package:mai_an_lab/stations/alternatives.dart';
 import 'package:mai_an_lab/stations/station.dart';
 
 import 'fake_backend.dart';
@@ -103,6 +104,11 @@ class FakeLibrary extends ChangeNotifier implements AutoPlayLibrary {
   @override
   Future<bool> hasCurrentFeatures(String path) async => analysed;
 
+  @override
+  Future<List<Alternative>> alternatives(
+    String seed, {
+    required Set<String> avoid,
+  }) async => const [];
   @override
   Future<List<String>> recentPaths(int limit) async => recent;
 }

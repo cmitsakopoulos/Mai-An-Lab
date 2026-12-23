@@ -291,6 +291,8 @@ class PlayerController extends ChangeNotifier {
     final (saved, at) = loaded;
     _autoplayHeld = saved.autoplayHeld;
     autoplay?.restoreHeldJson(saved.autoplayHeld);
+    _routeBack = saved.routeBack;
+    autoplay?.back = RouteBack.fromJson(saved.routeBack);
     final change = queue.set(saved.queue, at.index);
     if (change is! Reload) return;
     store.held = true;
@@ -863,47 +865,58 @@ class PlayerController extends ChangeNotifier {
   /// positioned on the current track.
   Future<void> toggleShuffle() async {
     final on = !queue.shuffle;
-    unawaited(prefs.set('is_shuffle', on));
+    if (on && (autoplay?.back?.shuffled ?? false)) {
+      // On another route, taken while shuffling: this is the way back.
+      return autoplay!.goBack();
+    }
     if (on && (autoplay?.enabled ?? false)) autoplay!.setMode(false);
-    final cur = queue.current;
     if (on) {
       unawaited(_savePartition('queue_regular.json'));
-      final lib = [
-        for (final t in await libraryTracks()) QueueEntry.fromTrack(t),
-      ];
-      queue.shuffle = true;
-      if (lib.isEmpty) {
-        _op(() => backend.setShuffle(true));
-        notifyListeners();
-        return;
-      }
-      var found = 0;
-      if (cur != null) {
-        found = lib.indexWhere((t) => t.path == cur.path);
-        if (found < 0) {
-          lib.insert(0, cur);
-          found = 0;
-        }
-      }
-      _swapQueue(lib, found);
-      unawaited(_savePartition('queue_shuffle.json'));
-    } else {
-      unawaited(_savePartition('queue_shuffle.json'));
-      final regular = await store.loadPartition('queue_regular.json');
-      queue.shuffle = false;
-      if (regular == null || regular.queue.isEmpty) {
-        _op(() => backend.setShuffle(false));
-        notifyListeners();
-        return;
-      }
-      final rows = List.of(regular.queue);
-      var found = cur == null ? -1 : rows.indexWhere((t) => t.path == cur.path);
-      if (found < 0) {
-        found = regular.index.clamp(0, rows.length);
-        if (cur != null) rows.insert(found, cur);
-      }
-      _swapQueue(rows, found);
+      return shuffleLibrary();
     }
+    unawaited(prefs.set('is_shuffle', false));
+    final cur = queue.current;
+    unawaited(_savePartition('queue_shuffle.json'));
+    final regular = await store.loadPartition('queue_regular.json');
+    queue.shuffle = false;
+    if (regular == null || regular.queue.isEmpty) {
+      _op(() => backend.setShuffle(false));
+      notifyListeners();
+      return;
+    }
+    final rows = List.of(regular.queue);
+    var found = cur == null ? -1 : rows.indexWhere((t) => t.path == cur.path);
+    if (found < 0) {
+      found = regular.index.clamp(0, rows.length);
+      if (cur != null) rows.insert(found, cur);
+    }
+    _swapQueue(rows, found);
+  }
+
+  /// The whole library, shuffled, from the current track on. The queue it
+  /// replaces is [toggleShuffle]'s to keep.
+  Future<void> shuffleLibrary() async {
+    unawaited(prefs.set('is_shuffle', true));
+    final cur = queue.current;
+    final lib = [
+      for (final t in await libraryTracks()) QueueEntry.fromTrack(t),
+    ];
+    queue.shuffle = true;
+    if (lib.isEmpty) {
+      _op(() => backend.setShuffle(true));
+      notifyListeners();
+      return;
+    }
+    var found = 0;
+    if (cur != null) {
+      found = lib.indexWhere((t) => t.path == cur.path);
+      if (found < 0) {
+        lib.insert(0, cur);
+        found = 0;
+      }
+    }
+    _swapQueue(lib, found);
+    unawaited(_savePartition('queue_shuffle.json'));
   }
 
   void cycleRepeat() {
@@ -938,7 +951,7 @@ class PlayerController extends ChangeNotifier {
 
   bool _completedTerminal = false;
   bool _needsPush = false;
-  Object? _autoplayHeld;
+  Object? _autoplayHeld, _routeBack;
 
   /// Counts the queues there have been, for [canUndo].
   int _queueSet = 0;
@@ -1354,6 +1367,7 @@ class PlayerController extends ChangeNotifier {
     position: _s(position.value),
     duration: _s(duration),
     autoplayHeld: autoplay != null ? autoplay!.heldJson : _autoplayHeld,
+    routeBack: autoplay != null ? autoplay!.back?.toJson() : _routeBack,
   );
 
   Future<void> _savePosition() => store.savePosition(

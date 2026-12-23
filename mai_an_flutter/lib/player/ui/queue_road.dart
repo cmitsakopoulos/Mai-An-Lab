@@ -58,7 +58,7 @@ class RoadScene {
 
   factory RoadScene.of(PlayerTransport t) {
     final p = t.player;
-    final now = t.currentIndex == null
+    final now = p.queue.isEmpty || t.currentIndex == null
         ? null
         : p.queue.entries[t.currentIndex!];
     if (p.repeat == Repeat.one && now != null) return RoadScene(now, [now]);
@@ -1102,69 +1102,91 @@ class RoadCard extends StatelessWidget {
       );
       final ap = player.autoplay;
       return Container(
-        constraints: const BoxConstraints(minHeight: 60),
+        constraints: const BoxConstraints(minHeight: 64),
         padding: const EdgeInsets.fromLTRB(12, 8, 14, 8),
         decoration: BoxDecoration(
           color: context.tones.surfaceElevated.withValues(alpha: .7),
           borderRadius: BorderRadius.circular(Tokens.radiusCard),
         ),
-        child: MergeSemantics(
-          child: Row(
-            children: [
-              AnimatedSwitcher(
-                duration: Tokens.motionBase,
-                child: Icon(
-                  icon,
-                  key: ValueKey(icon),
-                  size: 28,
-                  color: colors.accent,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
+        child: Row(
+          children: [
+            Expanded(
+              child: MergeSemantics(
+                child: Row(
                   children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: colors.text,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
+                    AnimatedSwitcher(
+                      duration: Tokens.motionBase,
+                      child: Icon(
+                        icon,
+                        key: ValueKey(icon),
+                        size: 28,
+                        color: colors.accent,
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    if (route != null)
-                      detail('${route.label} · after this song')
-                    else if (next == null)
-                      detail(
-                        ap != null && !ap.enabled && !player.shuffle
-                            ? 'Turn on Auto-Play to keep going'
-                            : 'Nothing after this song',
-                      )
-                    else
-                      // The only thing here that changes by itself, once a
-                      // second.
-                      ValueListenableBuilder(
-                        valueListenable: player.position,
-                        builder: (context, _, _) {
-                          final left = t.duration - t.position;
-                          return detail(
-                            [
-                              if (player.repeat != Repeat.one) next.artist,
-                              if (left > Duration.zero) 'in ${fmtTime(left)}',
-                            ].join(' · '),
-                          );
-                        },
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        key: const ValueKey('road card'),
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: colors.text,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          if (route != null)
+                            detail('${route.label} · after this song')
+                          else if (next == null)
+                            detail(
+                              ap != null && !ap.enabled && !player.shuffle
+                                  ? 'Turn on Auto-Play to keep going'
+                                  : 'Nothing after this song',
+                            )
+                          else
+                            // The only thing here that changes by itself, once a
+                            // second.
+                            ValueListenableBuilder(
+                              valueListenable: player.position,
+                              builder: (context, _, _) {
+                                final left = t.duration - t.position;
+                                return detail(
+                                  [
+                                    if (player.repeat != Repeat.one)
+                                      next.artist,
+                                    if (left > Duration.zero)
+                                      'in ${fmtTime(left)}',
+                                  ].join(' · '),
+                                );
+                              },
+                            ),
+                        ],
                       ),
+                    ),
                   ],
                 ),
               ),
-            ],
-          ),
+            ),
+            if (routes.canGoBack && route == null)
+              TextButton.icon(
+                onPressed: routes.goBack,
+                icon: const Icon(Icons.undo_rounded, size: 18),
+                label: const Text(
+                  'My queue',
+                  semanticsLabel: 'Back to my queue',
+                ),
+                style: TextButton.styleFrom(
+                  foregroundColor: colors.accent,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+              ),
+          ],
         ),
       );
     },

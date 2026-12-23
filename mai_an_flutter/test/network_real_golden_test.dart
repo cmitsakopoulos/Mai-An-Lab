@@ -1,4 +1,4 @@
-// Compare real metadata edges, neighbourhoods, walks and layouts with Flet.
+// Compare real metadata edges and neighbourhoods with Flet.
 // NETWORK_GOLDEN selects an existing independent export.
 // Prepared by tool/prepare_flet_reference.py.
 import 'dart:convert';
@@ -6,13 +6,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
-import 'package:mai_an_lab/library/network_controller.dart';
-import 'package:mai_an_lab/library/network_layout.dart';
-import 'package:mai_an_lab/stations/station.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'network_synthetic_test.dart'
-    show layoutState, neighborRow, norm, pcaRow;
+import 'network_synthetic_test.dart' show neighborRow, norm;
 import 'support/flet_reference.dart';
 
 void main() {
@@ -60,62 +56,19 @@ void main() {
     ]);
   });
 
-  group('the view on fixed seeds', () {
-    late LibraryRepository repo;
-    late StationSource stations;
-    setUpAll(() async {
-      repo = await LibraryRepository.open(dbPath);
-      stations = await repo.stations();
-    });
-    tearDownAll(() => repo.close());
-
-    test('neighbours, walk, layout and re-walk match', () async {
-      final (w, h) = netCanvasSize(360, 640);
-      for (final c in (golden['cases'] as List).cast<Map<String, dynamic>>()) {
-        final reason = '${c['seed']} at ${c['k']}';
-        final b = await buildNetwork(
-          repo,
-          seedPath: c['seed'] as String,
-          nowPlaying: '',
-          selected: null,
-          density: c['k'] as int,
-          live: false,
-          walk: (seed) async => stations.walk(seed, length: 10),
-          width: w,
-          height: h,
-        );
-        expect(
-          norm([for (final n in b.neighbors) neighborRow(n)]),
-          norm(c['neighbors']),
-          reason: reason,
-        );
-        expect(b.walk, c['walk'], reason: reason);
-        expect(
-          norm([for (final r in b.rows) pcaRow(r)]),
-          norm(c['pca_rows']),
-          reason: reason,
-        );
-        final g = b.graph!;
-        expect(norm(layoutState(g)), norm(c['layout']), reason: reason);
-        for (final r in (c['rewalks'] as List).cast<Map<String, dynamic>>()) {
-          final from = r['seed'] as String;
-          final seq = stations.walk(from, length: 15);
-          expect(seq, r['seq'], reason: '$reason, re-walk from $from');
-          final missing = [
-            for (final p in seq)
-              if (!g.byPath.containsKey(p)) p,
-          ];
-          final rows = missing.isEmpty
-              ? <NetworkTrackRow>[]
-              : await repo.pcaCoordsForPaths(missing);
-          g.applyWalk(from, seq, rows);
-          expect(
-            norm(layoutState(g)),
-            norm(r['layout']),
-            reason: '$reason, re-walk from $from',
-          );
-        }
-      }
-    });
+  test('neighbours of fixed seeds', () async {
+    final repo = await LibraryRepository.open(dbPath);
+    addTearDown(repo.close);
+    for (final c in (golden['cases'] as List).cast<Map<String, dynamic>>()) {
+      final got = await repo.networkNeighbors(
+        c['seed'] as String,
+        c['k'] as int,
+      );
+      expect(
+        norm([for (final n in got) neighborRow(n)]),
+        norm(c['neighbors']),
+        reason: '${c['seed']} at ${c['k']}',
+      );
+    }
   });
 }

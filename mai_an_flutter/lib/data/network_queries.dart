@@ -130,42 +130,8 @@ DbJob<List<NeighborRow>> neighborsJob(String path, int k, {String? edgeKind}) =>
       ];
     };
 
-/// `get_tracks_pca_coords_for_paths`: coordinates and tags for [paths]
-/// (duplicates allowed, as Python passes them), analysed tracks only.
-DbJob<List<NetworkTrackRow>> pcaCoordsForPathsJob(List<String> paths) => (db) {
-  if (paths.isEmpty) return const [];
-  final rows = db.select('''
-            SELECT pc.track_path AS path, pc.pca_coords, pc.cluster_id, pc.bpm, pc.energy,
-                   pc.count AS play_count,
-                   t.title, t.duration,
-                   ar.name  AS artist,
-                   al.title AS album,
-                   al.genre AS genre
-            FROM play_counts pc
-            INNER JOIN tracks  t  ON t.path  = pc.track_path
-            LEFT JOIN albums  al ON al.id   = t.album_id
-            LEFT JOIN artists ar ON ar.id   = al.artist_id
-            WHERE pc.track_path IN (${List.filled(paths.length, '?').join(',')})
-              AND pc.pca_coords IS NOT NULL
-        ''', paths);
-  return [
-    for (final r in rows)
-      NetworkTrackRow(
-        path: r['path'] as String,
-        coords: _floats(r['pca_coords']),
-        playCount: r['play_count'] as int?,
-        clusterId: r['cluster_id'] as int?,
-        title: r['title'] as String?,
-        duration: (r['duration'] as num?)?.toDouble(),
-        artist: r['artist'] as String?,
-        album: r['album'] as String?,
-        genre: r['genre'] as String?,
-      ),
-  ];
-};
-
 /// All analysed tracks with PCA coordinates, for grouping distant clusters
-/// around the playing track on the Queue Roadmap.
+/// around the playing track on the Companion's roadmap.
 List<NetworkTrackRow> allPcaCoordsJob(Database db) {
   final rows = db.select('''
             SELECT pc.track_path AS path, pc.pca_coords, pc.cluster_id,

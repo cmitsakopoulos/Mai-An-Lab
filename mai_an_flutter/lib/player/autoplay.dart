@@ -4,9 +4,11 @@ import 'dart:collection';
 import 'package:flutter/foundation.dart';
 
 import '../data/library_repository.dart';
+import '../stations/alternatives.dart';
 import '../stations/station.dart';
 import 'player_controller.dart';
 import 'queue_entry.dart';
+import 'song_routes.dart';
 
 /// Auto-play: after the songs you queued yourself, similar songs from your
 /// library keep playing. A port of `utils/autoplay.py`; its module docstring
@@ -47,6 +49,10 @@ class AutoPlay extends ChangeNotifier {
 
   /// The queue auto-play set aside.
   List<QueueEntry> held = [];
+
+  /// How things were before another route was taken, for [goBack]. Null while
+  /// the listener is on their own way.
+  RouteBack? back;
   final Queue<String> history = Queue();
 
   /// Recommendations the listener removed this session, oldest first. Never
@@ -78,6 +84,8 @@ class AutoPlay extends ChangeNotifier {
   /// shuffle order would scatter the station.
   void setMode(bool on) {
     if (on == _enabled) return;
+    // Off, on a route that turned it on: that is the way back.
+    if (!on && back != null && !back!.wasOn) return goBack();
     unawaited(player.prefs.set('play_similar_mode', on));
     if (on && player.shuffle) player.disableShuffleOrder();
     setEnabled(on, player.currentPath);
@@ -89,10 +97,16 @@ class AutoPlay extends ChangeNotifier {
     if (on) {
       start(seed.isNotEmpty ? seed : player.currentPath);
     } else {
+      final heard = back?.heard ?? const <String>{};
+      back = null;
       _reset('');
       _quiet = false;
       _dead = '';
       dropBuffer();
+      held = [
+        for (final r in held)
+          if (!heard.contains(r.path)) r,
+      ];
       _restoreHeld();
     }
   }
@@ -102,6 +116,8 @@ class AutoPlay extends ChangeNotifier {
   void start(String path) {
     if (!enabled || path.isEmpty) return;
     debugPrint('AutoPlay: new station from $path');
+    // Something else was chosen: the way back led to a queue that is gone.
+    back = null;
     _reset(path);
     _setAside();
     _scheduleFill(bufferTarget, replace: true);
@@ -153,6 +169,132 @@ class AutoPlay extends ChangeNotifier {
     }
   }
 
+  // ── other routes ────────────────────────────────────────────────────────
+
+  /// At most two other ways to go after [path] (docs/PLAYER_REDESIGN.md).
+  Future<List<SongRoute>> routesFrom(String path) async {
+    if (path.isEmpty || !library.stationsAvailable) return const [];
+    final ahead = player.queue
+        .upcoming(player.shuffleIndices)
+        .skip(1)
+        .take(12)
+        .map((r) => r.$2.path);
+    final found = await library.alternatives(
+      path,
+      avoid: {..._avoid(), ...ahead},
+    );
+    if (found.isEmpty) return const [];
+    final rows = await _tracks([for (final a in found) ...a.paths]);
+    final byPath = {for (final r in rows) r.path: r};
+    return [
+      for (final a in found)
+        if (byPath.containsKey(a.paths.first))
+          SongRoute(
+            label: a.label,
+            songs: [for (final p in a.paths) ?byPath[p]],
+          ),
+    ];
+  }
+
+  /// Goes another way after the playing song, which carries on untouched:
+  /// what was to come is set aside for [goBack], [songs] take its place, and
+  /// more like the first of them follow. One edit of the queue.
+  ///
+  /// Turns auto-play on, because a route has no end, and shuffle off, because
+  /// it would scatter it. A second route keeps the first queue.
+  bool takeRoute(List<QueueEntry> songs) {
+    final q = player.queue;
+    if (songs.isEmpty || q.current == null) return false;
+    final shuffled = player.shuffle;
+    final ahead = q.entries.skip(q.currentIndex + 1).toList();
+    if (back case final b?) {
+      // Songs added since count as part of the queue to go back to.
+      final since = [
+        for (final r in ahead)
+          if (!r.autoplay) r,
+      ];
+      b.rows.insertAll(0, since);
+      held = [...since, ...held];
+    } else {
+      back = RouteBack(
+        wasOn: enabled,
+        shuffled: shuffled,
+        anchor: anchor,
+        // Shuffled, the queue is the whole library: Back shuffles it again.
+        rows: shuffled ? [] : ahead,
+        held: held,
+      );
+      if (!shuffled) {
+        // Turning auto-play off on the way gives these back too.
+        held = [
+          for (final r in ahead)
+            if (!r.autoplay) r,
+          ...held,
+        ];
+      }
+    }
+    if (shuffled) player.disableShuffleOrder();
+    if (!enabled) {
+      unawaited(player.prefs.set('play_similar_mode', true));
+      _enabled = true;
+      player.continuesAtEnd = true;
+    }
+    _quiet = false;
+    _dead = '';
+    final now = q.currentIndex;
+    player.replaceRows(
+      [
+        for (var i = shuffled ? 0 : now + 1; i < q.length; i++)
+          if (i != now) i,
+      ],
+      [
+        for (final r in songs)
+          QueueEntry(
+            {...r.data}
+              ..remove(kQueued)
+              ..[kAutoplay] = true,
+          ),
+      ],
+    );
+    _reset(songs.first.path);
+    return true;
+  }
+
+  /// Back to the queue as it was before the first route: the songs that were
+  /// still to come, in order, after the playing one. Those heard meanwhile
+  /// aren't played again; songs added meanwhile stay in front.
+  void goBack() {
+    final b = back;
+    if (b == null) return;
+    back = null;
+    if (!b.wasOn) {
+      unawaited(player.prefs.set('play_similar_mode', false));
+      _enabled = false;
+      player.continuesAtEnd = false;
+    }
+    held = b.held;
+    _quiet = false;
+    _dead = '';
+    if (b.shuffled) {
+      dropBuffer();
+      _reset('');
+      unawaited(player.shuffleLibrary());
+      return;
+    }
+    final rows = [
+      for (final r in b.rows)
+        if (!b.heard.contains(r.path)) r,
+    ];
+    final route = _pendingRows();
+    if (route.isNotEmpty) {
+      player.replaceRows(route, rows);
+    } else {
+      player.insertAfter(rows, afterIndex: player.queue.upNextEnd() - 1);
+    }
+    _reset(b.wasOn ? b.anchor : '');
+    if (b.wasOn) ensureBuffer();
+  }
+
   // ── events from the player ──────────────────────────────────────────────
 
   /// The playing track changed (skip, auto-advance, a tap, a new queue).
@@ -161,6 +303,7 @@ class AutoPlay extends ChangeNotifier {
       history.addLast(path);
       _trimHistory();
       station?.exclude([path]);
+      back?.heard.add(path);
     }
     if (!enabled || path.isEmpty) return;
     final row = player.queue.current;
@@ -181,7 +324,10 @@ class AutoPlay extends ChangeNotifier {
   void onUserChose(String path) {
     if (!enabled || path.isEmpty) return;
     final row = player.queue.current;
-    if (station != null && row != null && row.autoplay && row.path == path) {
+    if ((station != null || back != null) &&
+        row != null &&
+        row.autoplay &&
+        row.path == path) {
       ensureBuffer();
       return;
     }
@@ -480,6 +626,7 @@ class AutoPlay extends ChangeNotifier {
   /// set-aside queue. The next song that plays from it is a fresh start.
   Future<void> _cannotStart() async {
     _dead = anchor;
+    back = null;
     dropBuffer();
     _restoreHeld();
     if (_quiet) return;
@@ -529,6 +676,62 @@ class AutoPlay extends ChangeNotifier {
   }
 }
 
+/// The way back from another route.
+class RouteBack {
+  RouteBack({
+    required this.wasOn,
+    required this.shuffled,
+    required this.anchor,
+    required this.rows,
+    required this.held,
+    Set<String>? heard,
+  }) : heard = heard ?? {};
+
+  /// Whether auto-play was on, and shuffle.
+  final bool wasOn, shuffled;
+
+  /// Where the station had started from.
+  final String anchor;
+
+  /// Everything that was still to come, auto-play's songs included.
+  final List<QueueEntry> rows;
+
+  /// What auto-play itself had set aside before.
+  final List<QueueEntry> held;
+
+  /// Played since.
+  final Set<String> heard;
+
+  Map<String, Object?> toJson() => {
+    'was_on': wasOn,
+    'shuffled': shuffled,
+    'anchor': anchor,
+    'rows': [for (final r in rows) r.toJson()],
+    'held': [for (final r in held) r.toJson()],
+    'heard': heard.toList(),
+  };
+
+  static RouteBack? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    List<QueueEntry> rows(Object? of) => [
+      if (of is List)
+        for (final r in of)
+          if (r is Map) QueueEntry(r.cast<String, Object?>()),
+    ];
+    return RouteBack(
+      wasOn: raw['was_on'] == true,
+      shuffled: raw['shuffled'] == true,
+      anchor: '${raw['anchor'] ?? ''}',
+      rows: rows(raw['rows']),
+      held: rows(raw['held']),
+      heard: {
+        if (raw['heard'] case final List<Object?> h)
+          for (final p in h) '$p',
+      },
+    );
+  }
+}
+
 /// `play_ledger.is_listen`: a listen counts after 30 s, or half of a short
 /// track. Anything less is an early skip.
 bool isListen(double listenedS, double durationS, {double minS = 30.0}) =>
@@ -552,4 +755,10 @@ abstract interface class AutoPlayLibrary implements Listenable {
   Future<Map<String, Track>> tracksBrief(List<String> paths);
   Future<bool> hasCurrentFeatures(String path);
   Future<List<String>> recentPaths(int limit);
+
+  /// Other ways to go after [seed] ([alternativesTo]), without [avoid].
+  Future<List<Alternative>> alternatives(
+    String seed, {
+    required Set<String> avoid,
+  });
 }

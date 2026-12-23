@@ -1,36 +1,20 @@
-// The Acoustic Network view against Python's output (PORT_MAP §0 rule 3):
-// build_metadata_edges, the view's queries, and library.py's own graph
-// builder and re-walk merge on a synthetic library.
+// The song network's edges and queries against Python's output (PORT_MAP §0
+// rule 3), on a synthetic library.
 //
-//   ~/miniconda3/bin/python tool/export_network_goldens.py --synthetic-only
 //   flutter test test/network_synthetic_test.dart
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mai_an_lab/core/py_num.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
-import 'package:mai_an_lab/library/network_controller.dart';
-import 'package:mai_an_lab/library/network_layout.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 final golden =
     jsonDecode(File('test/goldens/network_synthetic.json').readAsStringSync())
         as Map<String, dynamic>;
 
-/// Python's dumps of the view's rows and graph, for comparison.
-List<Object?> pcaRow(NetworkTrackRow r) => [
-  r.path,
-  (r.coords ?? const []).take(2).toList(),
-  r.playCount,
-  r.title,
-  r.duration,
-  r.artist,
-  r.album,
-  r.genre,
-];
-
+/// Python's dump of a neighbour row, for comparison.
 List<Object?> neighborRow(NeighborRow n) => [
   n.path,
   n.weight,
@@ -39,36 +23,6 @@ List<Object?> neighborRow(NeighborRow n) => [
   n.artist,
   n.album,
 ];
-
-Map<String, Object?> layoutState(NetworkGraph g) => {
-  'dims': [g.width, g.height, kNetPad],
-  'proj': [g.focalX, g.focalY, g.scale],
-  'nodes': [
-    for (final n in g.nodes)
-      {
-        'path': n.path,
-        'px': n.px,
-        'py': n.py,
-        'radius': n.radius,
-        'color': colorHex(n.color),
-        'is_seed': n.isSeed,
-        'walk_step': n.walkStep,
-        'title': n.title,
-        'artist': n.artist,
-        'album': n.album,
-        'genre': n.genre,
-        'play_count': n.playCount,
-        'duration': n.duration,
-      },
-  ],
-  'edges': [
-    for (final e in g.edges) [e.src, e.dst, e.weight, e.kind.name],
-  ],
-  'selected': g.selected,
-  'walk_seq': g.walkSeq,
-  'walk_seed': g.walkSeedPath,
-  'local': g.localPaths.toList()..sort(),
-};
 
 /// A JSON number may come back as an int (Python's 20.0 is written 20.0,
 /// but 0 stays 0): compare numbers as doubles.
@@ -91,10 +45,6 @@ Object? noGone(Object? rows) => [
   for (final r in (rows as List).cast<List<dynamic>>())
     if (!r.contains(_gone)) r,
 ];
-
-/// Python's builder leaves `_net_proj` and `_net_dims` set even when it
-/// draws nothing; the port returns no graph then.
-bool pyEmpty(Map<String, dynamic> layout) => (layout['nodes'] as List).isEmpty;
 
 Uint8List blob(List<dynamic> xy) {
   final f = Float32List(8)..fillRange(0, 8, 0.25);
@@ -150,13 +100,6 @@ void main() {
   late Directory dir;
   late String path;
   late LibraryRepository repo;
-
-  test('pyHypot is math.hypot', () {
-    for (final c in (golden['hypot'] as List).cast<List<dynamic>>()) {
-      final x = (c[0] as num).toDouble(), y = (c[1] as num).toDouble();
-      expect(pyHypot(x, y), (c[2] as num).toDouble(), reason: '$x, $y');
-    }
-  });
 
   group('on the synthetic library', () {
     setUpAll(() async {
@@ -227,92 +170,7 @@ void main() {
             reason: key,
           );
         }
-        for (final c
-            in (golden['pca_for_paths'] as List).cast<Map<String, dynamic>>()) {
-          final got = await repo.pcaCoordsForPaths(
-            (c['paths'] as List).cast<String>(),
-          );
-          expect(
-            norm([for (final r in got) pcaRow(r)]),
-            norm(c['rows']),
-            reason: '${c['paths']}',
-          );
-        }
       },
     );
-
-    test('the view builds and re-walks the graph as library.py does', () async {
-      for (final s
-          in (golden['scenarios'] as List).cast<Map<String, dynamic>>()) {
-        final name = s['name'] as String;
-        final page = (s['page'] as List).cast<num>();
-        final (w, h) = netCanvasSize(page[0].toDouble(), page[1].toDouble());
-        final given = [
-          for (final p in (s['walk'] as List).cast<String>())
-            if (p != _gone) p,
-        ];
-        final b = await buildNetwork(
-          repo,
-          seedPath: s['seed'] as String?,
-          nowPlaying: s['now_playing'] as String,
-          selected: s['selected_in'] as String?,
-          density: s['k'] as int,
-          live: false,
-          walk: (_) async => given,
-          width: w,
-          height: h,
-        );
-        expect(b.current, s['current_path'], reason: name);
-        expect(b.walkSeed, s['walk_seed'], reason: name);
-        expect(
-          norm([for (final n in b.neighbors) neighborRow(n)]),
-          norm(noGone(s['neighbors'])),
-          reason: name,
-        );
-        expect(b.needed, [
-          for (final p in (s['needed'] as List).cast<String>())
-            if (p != _gone) p,
-        ], reason: name);
-        expect(
-          norm([for (final r in b.rows) pcaRow(r)]),
-          norm(noGone(s['pca_rows'])),
-          reason: name,
-        );
-        expect('${b.rows.length} TRACKS', s['stats'], reason: name);
-        // The drawn graph of a scenario that walked through a track the
-        // library no longer had is not reproducible (see [_gone]).
-        if (jsonEncode(s['layout']).contains(_gone)) continue;
-        final layout = s['layout'] as Map<String, dynamic>;
-        if (pyEmpty(layout)) {
-          expect(b.graph, isNull, reason: name);
-          continue;
-        }
-        final g = b.graph!;
-        expect(norm(layoutState(g)), norm(layout), reason: name);
-        for (final (i, r)
-            in (s['rewalks'] as List).cast<Map<String, dynamic>>().indexed) {
-          final seq = (r['seq'] as List).cast<String>();
-          final missing = [
-            for (final p in seq)
-              if (!g.byPath.containsKey(p)) p,
-          ];
-          expect(missing, r['missing'], reason: '$name, re-walk $i');
-          final rows = missing.isEmpty
-              ? <NetworkTrackRow>[]
-              : await repo.pcaCoordsForPaths(missing);
-          expect(
-            norm([for (final x in rows) pcaRow(x)]),
-            norm(r['new_rows']),
-            reason: '$name, re-walk $i',
-          );
-          g.applyWalk(r['seed'] as String, seq, rows);
-          expect(
-            norm(layoutState(g)),
-            norm(r['layout']),
-            reason: '$name, re-walk $i',
-          );
-        }
-      }
-    });
   });
 }

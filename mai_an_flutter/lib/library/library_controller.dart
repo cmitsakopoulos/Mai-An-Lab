@@ -18,6 +18,7 @@ import '../player/autoplay.dart';
 import '../player/dsp.dart';
 import '../scan/library_scanner.dart';
 import '../scan/scan_report.dart';
+import '../stations/alternatives.dart';
 import '../stations/station.dart';
 import '../sync/companion_client.dart' show FeatureRow;
 import '../sync/offload_library.dart';
@@ -1011,6 +1012,28 @@ class LibraryController extends ChangeNotifier
     maxPerAlbum: maxPerAlbum,
     window: window,
   );
+
+  @override
+  Future<List<Alternative>> alternatives(
+    String seed, {
+    required Set<String> avoid,
+  }) async {
+    final src = await stations();
+    if (src == null) return const [];
+    return alternativesTo(
+      src,
+      seed,
+      avoid: avoid,
+      open: (path, avoid) => src.open(
+        path,
+        avoid: avoid,
+        focused: true,
+        maxPerArtist: AutoPlay.artistCap,
+        maxPerAlbum: AutoPlay.albumCap,
+        window: AutoPlay.capWindow,
+      ),
+    );
+  }
 
   @override
   Future<Map<String, Track>> tracksBrief(List<String> paths) async =>

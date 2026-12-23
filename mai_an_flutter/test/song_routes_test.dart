@@ -1,0 +1,523 @@
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/player/autoplay.dart';
+import 'package:mai_an_lab/player/player_controller.dart';
+import 'package:mai_an_lab/player/queue_entry.dart';
+import 'package:mai_an_lab/player/queue_store.dart';
+import 'package:mai_an_lab/player/song_routes.dart';
+import 'package:mai_an_lab/stations/alternatives.dart';
+import 'package:mai_an_lab/stations/station.dart';
+
+import 'fake_backend.dart';
+
+Track _track(String path) => Track(
+  id: path.hashCode,
+  path: path,
+  title: path.split('/').last,
+  artist: 'Artist',
+  album: 'Album',
+  duration: 200,
+  format: 'mp3',
+);
+
+class _Station implements StationHandle {
+  _Station(String seed, this.used)
+    : songs = [for (var i = 1; i <= 40; i++) '$seed+$i'];
+  final List<String> songs;
+  final Set<String> used;
+  @override
+  String? get flavour => 'Rock';
+  @override
+  List<String> take(int n) {
+    final out = songs.where((p) => !used.contains(p)).take(n).toList();
+    used.addAll(out);
+    return out;
+  }
+
+  @override
+  void exclude(Iterable<String> paths) => used.addAll(paths);
+  @override
+  void accept(String path) {}
+  @override
+  void reject(Iterable<String> paths) => used.addAll(paths);
+  @override
+  void forgive(Iterable<String> paths) {}
+}
+
+class _Library extends ChangeNotifier implements AutoPlayLibrary {
+  /// The seeds stations were opened from.
+  final opened = <String>[];
+  @override
+  bool get stationsAvailable => true;
+  @override
+  Future<bool> hasCurrentFeatures(String path) async => true;
+  @override
+  Future<List<String>> recentPaths(int limit) async => const [];
+  @override
+  Future<Map<String, Track>> tracksBrief(List<String> paths) async => {
+    for (final p in paths) p: _track(p),
+  };
+  @override
+  Future<StationHandle?> openStation(
+    String seed, {
+    required Set<String> avoid,
+    required bool focused,
+    required int maxPerArtist,
+    required int maxPerAlbum,
+    required int window,
+  }) async {
+    opened.add(seed);
+    return _Station(seed, {...avoid});
+  }
+
+  @override
+  Future<List<Alternative>> alternatives(
+    String seed, {
+    required Set<String> avoid,
+  }) async => [
+    (label: 'Jazz', paths: [for (var i = 0; i < 5; i++) '/jazz/$seed/$i']),
+    (label: 'Calmer', paths: [for (var i = 0; i < 5; i++) '/calm/$seed/$i']),
+  ];
+}
+
+void main() {
+  late Directory dir;
+  late FakeBackend backend;
+  late _Library lib;
+  late PlayerController p;
+  late AutoPlay ap;
+  late SongRoutes routes;
+
+  Future<void> settle() async {
+    for (var i = 0; i < 4; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await p.settled;
+    }
+  }
+
+  Future<void> make() async {
+    p = PlayerController(
+      backend: backend = FakeBackend(),
+      store: QueueStore(dir.path),
+      prefs: Prefs(dir.path),
+      libraryTracks: () async => [
+        for (var i = 0; i < 30; i++) _track('/lib/$i'),
+      ],
+    );
+    ap = p.autoplay = AutoPlay(player: p, library: lib);
+    await p.init();
+    routes = SongRoutes(p);
+  }
+
+  setUp(() async {
+    SongRoutes.settle = Duration.zero;
+    dir = Directory.systemTemp.createTempSync('song_routes');
+    lib = _Library();
+    await make();
+  });
+  tearDown(() async {
+    SongRoutes.settle = const Duration(milliseconds: 700);
+    routes.dispose();
+    await p.flush();
+    p.dispose();
+    dir.deleteSync(recursive: true);
+  });
+
+  List<String> queue() => [for (final r in p.queue.entries) r.path];
+  List<QueueEntry> rows() => p.queue.entries.toList();
+
+  /// /a plays, then /b to /e.
+  Future<void> play() async {
+    p.setQueueEntries([
+      for (final s in ['a', 'b', 'c', 'd', 'e'])
+        QueueEntry.fromTrack(_track('/$s')),
+    ]);
+    await settle();
+    expect(routes.routes, hasLength(2));
+  }
+
+  Future<String?> take(int i) async {
+    routes.pick(i);
+    final said = routes.take();
+    await settle();
+    return said;
+  }
+
+  test('looking and cancelling change nothing', () async {
+    await play();
+    final before = rows();
+    final ops = backend.ops.length;
+    routes.pick(0);
+    expect(routes.route?.label, 'Jazz');
+    routes
+      ..pick(1)
+      ..cancel();
+    await settle();
+    expect(rows(), before);
+    expect(backend.ops.length, ops);
+    expect(ap.enabled, isFalse);
+  });
+
+  test('a route takes over after this song, which plays on', () async {
+    await play();
+    final playing = p.queue.current;
+    final reloads = backend.ops.where((o) => o.startsWith('set')).length;
+    expect(await take(0), 'Jazz after this song. Auto-Play is on.');
+    expect(identical(p.queue.current, playing), isTrue);
+    expect(queue().take(6), ['/a', for (var i = 0; i < 5; i++) '/jazz//a/$i']);
+    expect(backend.rows.map((r) => r.path), queue(), reason: 'in the player');
+    expect(
+      backend.ops.where((o) => o.startsWith('set')).length,
+      reloads,
+      reason: 'spliced, not loaded again',
+    );
+    expect(ap.enabled, isTrue);
+    expect(routes.routes, isEmpty, reason: 'this fork is behind us');
+    expect(routes.canGoBack, isTrue);
+
+    // It goes on in the new direction.
+    for (var i = 0; i < 4; i++) {
+      p.next();
+      await settle();
+    }
+    expect(lib.opened.toSet(), {'/jazz//a/0'});
+    expect(queue(), contains('/jazz//a/0+1'));
+    expect(routes.routes, hasLength(2), reason: 'the next song has its own');
+  });
+
+  test('Back restores the exact rows, and Auto-Play as it was', () async {
+    await play();
+    final before = rows();
+    await take(0);
+    routes.goBack();
+    await settle();
+    expect(rows(), before);
+    expect(backend.rows, before);
+    expect(ap.enabled, isFalse);
+    expect(ap.held, isEmpty);
+    expect(routes.canGoBack, isFalse);
+    expect(routes.routes, hasLength(2), reason: 'offered again');
+  });
+
+  test(
+    'Back with Auto-Play on: its songs, its start and what it held',
+    () async {
+      await play();
+      ap.setMode(true);
+      await settle();
+      final before = rows(), held = [...ap.held], anchor = ap.anchor;
+      expect(held, hasLength(4));
+      await take(1);
+      expect(queue()[1], '/calm//a/0');
+      routes.goBack();
+      await settle();
+      expect(rows(), before);
+      expect(ap.held, held);
+      expect(ap.anchor, anchor);
+      expect(ap.enabled, isTrue);
+    },
+  );
+
+  test('songs from "Play next" step aside too, and come back', () async {
+    await play();
+    p.queueNextEntry(QueueEntry.fromTrack(_track('/pick')));
+    await settle();
+    final before = rows();
+    await take(0);
+    expect(queue(), isNot(contains('/pick')));
+    routes.goBack();
+    await settle();
+    expect(rows(), before);
+  });
+
+  test('songs heard meanwhile are not played again; added ones stay in '
+      'front', () async {
+    p.setQueueEntries([
+      for (final s in ['/a', '/jazz//a/0', '/c'])
+        QueueEntry.fromTrack(_track(s)),
+    ]);
+    await settle();
+    await take(0);
+    p.next();
+    await settle();
+    expect(p.currentPath, '/jazz//a/0');
+    p.queueNextEntry(QueueEntry.fromTrack(_track('/added')));
+    await settle();
+    routes.goBack();
+    await settle();
+    expect(queue(), ['/a', '/jazz//a/0', '/added', '/c']);
+    expect(p.currentPath, '/jazz//a/0');
+  });
+
+  test('turning twice keeps the first queue', () async {
+    await play();
+    final before = rows();
+    await take(0);
+    p.next();
+    await settle();
+    await take(1);
+    expect(queue().sublist(0, 3), ['/a', '/jazz//a/0', '/calm//jazz//a/0/0']);
+    routes.goBack();
+    await settle();
+    expect(rows().skip(2), before.skip(1));
+  });
+
+  test('shuffled: off for the route, the whole library again after', () async {
+    await play();
+    await p.toggleShuffle();
+    await settle();
+    expect(p.queue.length, greaterThanOrEqualTo(30));
+    expect(
+      await take(0),
+      'Jazz after this song. Shuffle is off. Auto-Play is on.',
+    );
+    expect(p.shuffle, isFalse);
+    expect(backend.shuffleOn, isFalse);
+    expect(queue().first, '/a');
+    expect(p.queue.length, lessThan(12));
+    routes.goBack();
+    await settle();
+    expect(p.shuffle, isTrue);
+    expect(ap.enabled, isFalse);
+    expect(p.queue.length, greaterThanOrEqualTo(30));
+    // Shuffle off still leads to the queue from before all this.
+    await p.toggleShuffle();
+    await settle();
+    expect(queue(), ['/a', '/b', '/c', '/d', '/e']);
+  });
+
+  test('the switches lead back as well', () async {
+    await play();
+    final before = rows();
+    await take(0);
+    ap.setMode(false);
+    await settle();
+    expect(rows(), before);
+    expect(routes.canGoBack, isFalse);
+
+    await p.toggleShuffle();
+    await settle();
+    await take(0);
+    await p.toggleShuffle();
+    await settle();
+    expect(p.shuffle, isTrue);
+    expect(p.queue.length, greaterThanOrEqualTo(30));
+  });
+
+  test('playing something else forgets the way back', () async {
+    await play();
+    await take(0);
+    p.setQueueEntries([
+      for (final s in ['/x', '/y']) QueueEntry.fromTrack(_track(s)),
+    ]);
+    await settle();
+    expect(routes.canGoBack, isFalse);
+  });
+
+  test('tapping a later song of the route stays on it', () async {
+    await play();
+    await take(0);
+    await p.selectQueueRow(3);
+    await settle();
+    expect(p.currentPath, '/jazz//a/2');
+    expect(routes.canGoBack, isTrue);
+  });
+
+  test('the song ends while a route is looked at: the queue goes on', () async {
+    await play();
+    routes.pick(0);
+    p.next();
+    await settle();
+    expect(routes.picked, isNull);
+    expect(p.currentPath, '/b');
+    expect(ap.enabled, isFalse);
+    expect(routes.take(), isNull);
+  });
+
+  test('too close to the end nothing can be taken', () async {
+    await play();
+    routes.pick(0);
+    backend
+      ..position = const Duration(milliseconds: 198500)
+      ..emit();
+    final before = rows();
+    expect(routes.take(), isNull);
+    expect(routes.picked, isNull);
+    routes.pick(1);
+    expect(routes.picked, isNull);
+    expect(rows(), before);
+  });
+
+  test('the queue changes while a route is looked at', () async {
+    await play();
+    routes.pick(0);
+    p.removeAt(1);
+    p.queueNextEntry(QueueEntry.fromTrack(_track('/new')));
+    await settle();
+    expect(routes.picked, 0);
+    final before = rows();
+    await take(0);
+    expect(queue()[1], '/jazz//a/0');
+    routes.goBack();
+    await settle();
+    expect(rows(), before);
+  });
+
+  test('Next at the same moment lands on the route', () async {
+    await play();
+    routes.pick(0);
+    routes.take();
+    p.next();
+    await settle();
+    expect(p.currentPath, '/jazz//a/0');
+    expect(backend.rows.map((r) => r.path), queue());
+  });
+
+  test('a repeating song has no other ways', () async {
+    await play();
+    p.cycleRepeat();
+    await settle();
+    expect(routes.routes, isEmpty);
+    p
+      ..cycleRepeat()
+      ..cycleRepeat();
+    await settle();
+    expect(routes.routes, hasLength(2));
+  });
+
+  test('the way back survives closing the app', () async {
+    await play();
+    await take(0);
+    routes.dispose();
+    await p.saveQueue();
+    await p.flush();
+    p.dispose();
+    await make();
+    ap.enabled = true; // as main.dart does from the settings
+    await settle();
+    expect(queue()[1], '/jazz//a/0');
+    expect(routes.canGoBack, isTrue);
+    routes.goBack();
+    await settle();
+    expect(queue(), ['/a', '/b', '/c', '/d', '/e']);
+    expect(ap.enabled, isFalse);
+  });
+
+  group('finding them', () {
+    const families = [
+      ['trip hop', 'electronic', 'downtempo'],
+      ['jazz', 'nu jazz', 'fusion'],
+      ['rock', 'indie rock', 'alternative rock'],
+      ['house', 'deep house', 'techno'],
+    ];
+
+    /// An invented library: artists in families, every third also at home in
+    /// the next one when [bridges].
+    StationSource library({
+      bool bridges = true,
+      bool tags = true,
+      int n = 600,
+    }) {
+      final r = math.Random(1);
+      final rows = <StationRow>[];
+      final meta = <String, ArtistMeta>{};
+      for (var i = 0; i < n; i++) {
+        final a = i % 40, f = families[a % 4];
+        final path = '/m/$i';
+        rows.add(
+          StationRow(
+            path: path,
+            coords: Uint8List.sublistView(
+              Float32List.fromList([
+                for (var k = 0; k < 18; k++)
+                  math.sin(a * 7.0 + k) + r.nextDouble(),
+              ]),
+            ),
+            bpm: 70 + r.nextDouble() * 90,
+            energy: .1 + .8 * r.nextDouble(),
+            title: 'T$i',
+            artist: 'Artist $a',
+            album: 'Album ${i % 200}',
+          ),
+        );
+        meta[path] = ArtistMeta(
+          artist: 'Artist $a',
+          genres: [
+            if (tags) ...[
+              f[0],
+              f[1 + a % 2],
+              if (bridges && a % 3 == 0) families[(a + 1) % 4][0],
+            ],
+          ],
+        );
+      }
+      return StationSource.build(StationData(rows: rows, enrichment: meta));
+    }
+
+    Future<List<Alternative>> ask(
+      StationSource src,
+      String seed, [
+      Set<String> avoid = const {},
+    ]) => alternativesTo(
+      src,
+      seed,
+      avoid: avoid,
+      open: (path, avoid) => src.open(path, avoid: avoid, focused: true),
+    );
+
+    test('another genre, and another mood, five songs each', () async {
+      final src = library();
+      var genres = 0, moods = 0;
+      for (var i = 0; i < 40; i++) {
+        final seed = '/m/$i';
+        final s = src.indexOf[seed]!;
+        final found = await ask(src, seed);
+        expect(found.length, lessThanOrEqualTo(2));
+        final all = [for (final a in found) ...a.paths];
+        expect(all.toSet(), hasLength(all.length));
+        expect(all, isNot(contains(seed)));
+        for (final a in found) {
+          expect(a.paths, hasLength(5));
+          final first = src.indexOf[a.paths.first]!;
+          final change = src.energy[first] - src.energy[s];
+          switch (a.label) {
+            case 'Calmer':
+              moods++;
+              expect(change, lessThan(-.15));
+            case 'More energy':
+              moods++;
+              expect(change, greaterThan(.15));
+            default:
+              genres++;
+              final mine = src.graph.topTagsOf(src.graph.unitOf[s], limit: 3);
+              expect(mine, isNot(contains(a.label)));
+          }
+        }
+        expect(await ask(src, seed), hasLength(found.length));
+      }
+      expect(genres, greaterThan(10));
+      expect(moods, greaterThan(20));
+    });
+
+    test('songs to avoid are not offered', () async {
+      final src = library();
+      final first = await ask(src, '/m/0');
+      final gone = {for (final a in first) ...a.paths};
+      final again = await ask(src, '/m/0', gone);
+      expect({for (final a in again) ...a.paths}.intersection(gone), isEmpty);
+    });
+
+    test('nothing weak: no tags leaves only moods, a tiny library and an '
+        'unknown song nothing', () async {
+      for (final a in await ask(library(tags: false), '/m/0')) {
+        expect(a.label, anyOf('Calmer', 'More energy'));
+      }
+      expect(await ask(library(n: 4), '/m/0'), isEmpty);
+      expect(await ask(library(), '/other'), isEmpty);
+    });
+  });
+}

@@ -21,6 +21,7 @@ class SavedQueue {
     required this.position,
     required this.duration,
     this.autoplayHeld,
+    this.routeBack,
   });
   final List<QueueEntry> queue;
   final int index;
@@ -30,6 +31,9 @@ class SavedQueue {
   /// Auto-play's set-aside queue. Phase 2 owns it; until then it is carried
   /// through unchanged so a Flet-written snapshot loses nothing.
   final Object? autoplayHeld;
+
+  /// The way back from another route ([RouteBack]), carried through alike.
+  final Object? routeBack;
 }
 
 /// The Flet app's playback files, same names and JSON, in the data dir
@@ -37,7 +41,8 @@ class SavedQueue {
 /// `_save_queue_to_file`, `_choose_resume`):
 ///
 ///   queue_state.json     {"queue": [...], "current_index", "position",
-///                         "duration", "autoplay_held"?}
+///                         "duration", "autoplay_held"?,
+///                         "autoplay_route"?}
 ///   queue_pos.json       {"path", "current_index", "position", "duration"}
 ///   native_resume.json   written by the audio handler on every track change
 ///                        and play/pause: {"src", "index", "position_ms",
@@ -86,6 +91,7 @@ class QueueStore {
       position: _num(raw['position']),
       duration: _num(raw['duration']),
       autoplayHeld: raw['autoplay_held'],
+      routeBack: raw['autoplay_route'],
     );
   }
 
@@ -197,6 +203,7 @@ class QueueStore {
     required double position,
     required double duration,
     Object? autoplayHeld,
+    Object? routeBack,
   }) {
     if (queue.isEmpty) {
       if (!held) return _writes;
@@ -216,6 +223,7 @@ class QueueStore {
       'position': position,
       'duration': duration,
       'autoplay_held': ?autoplayHeld,
+      'autoplay_route': ?routeBack,
     };
     final pos = _positionRecord(queue, index, position, duration);
     return _enqueue(() async {

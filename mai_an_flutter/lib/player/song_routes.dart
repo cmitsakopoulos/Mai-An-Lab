@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
+import 'playback_backend.dart';
+import 'player_controller.dart';
 import 'queue_entry.dart';
 
 /// Another way to go after the playing song: a run of songs, and in a word or
@@ -11,8 +15,29 @@ class SongRoute {
 }
 
 /// The other ways to go at the end of the playing song, and the one being
-/// looked at. Looking changes nothing.
+/// looked at. Looking changes nothing; [take] makes one edit of the queue.
 class SongRoutes extends ChangeNotifier {
+  /// Follows [player]: every song gets its own routes, looked for once and
+  /// never waited for. Without one, [show] sets them.
+  SongRoutes([this.player]) {
+    _follow = player == null
+        ? null
+        : (Listenable.merge([player, ?player!.computer, player!.position])
+            ..addListener(_look));
+    _look();
+  }
+
+  final PlayerController? player;
+  late final Listenable? _follow;
+
+  /// The search starts once a change of song has settled.
+  @visibleForTesting
+  static Duration settle = const Duration(milliseconds: 700);
+
+  /// The player prepares the next song before this one ends. Looking stops
+  /// when this little is left, and nothing can be taken after it.
+  static const deadline = Duration(milliseconds: 2500);
+
   /// At most two, nearest first.
   List<SongRoute> get routes => _routes;
   List<SongRoute> _routes = const [];
@@ -24,15 +49,63 @@ class SongRoutes extends ChangeNotifier {
     _ => null,
   };
 
+  /// The row the routes start from.
+  QueueEntry? _from;
+  bool _away = false;
+  Timer? _wait;
+  bool _disposed = false;
+
+  bool get canGoBack => player?.autoplay?.back != null;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _wait?.cancel();
+    _follow?.removeListener(_look);
+    super.dispose();
+  }
+
   void show(List<SongRoute> routes) {
-    if (identical(routes, _routes)) return;
+    if (_disposed || routes.isEmpty && _routes.isEmpty) return;
     _routes = routes;
     _picked = null;
     notifyListeners();
   }
 
+  void _look() {
+    final p = player;
+    if (p == null || _disposed) return;
+    // Back on the own queue, by whichever switch: the same forks again.
+    if (_away && !canGoBack) _from = null;
+    _away = canGoBack;
+    // A song that repeats has no fork, and a computer plays its own queue.
+    final from =
+        p.computer?.active == true || p.repeat == Repeat.one || p.stopped
+        ? null
+        : p.queue.current;
+    if (identical(from, _from)) {
+      if (_picked != null && _tooLate) cancel();
+      return;
+    }
+    _from = from;
+    _wait?.cancel();
+    show(const []);
+    if (from == null) return;
+    _wait = Timer(settle, () async {
+      final found = await p.autoplay?.routesFrom(from.path) ?? const [];
+      if (identical(_from, from) && !_tooLate) show(found);
+    });
+  }
+
+  bool get _tooLate {
+    final p = player;
+    return p != null &&
+        p.duration > Duration.zero &&
+        p.duration - p.livePosition < deadline;
+  }
+
   void pick(int i) {
-    if (i == _picked || i < 0 || i >= _routes.length) return;
+    if (i == _picked || i < 0 || i >= _routes.length || _tooLate) return;
     _picked = i;
     notifyListeners();
   }
@@ -42,4 +115,26 @@ class SongRoutes extends ChangeNotifier {
     _picked = null;
     notifyListeners();
   }
+
+  /// Goes the picked way after the playing song. What changed, in words, or
+  /// null when the song had moved on.
+  String? take() {
+    final p = player, way = route, ap = player?.autoplay;
+    if (p == null || way == null || ap == null) return null;
+    if (_tooLate || !identical(p.queue.current, _from)) {
+      cancel();
+      return null;
+    }
+    final shuffled = p.shuffle, on = ap.enabled;
+    if (!ap.takeRoute(way.songs)) return null;
+    // The fork has been passed. The next song brings its own.
+    show(const []);
+    return [
+      '${way.label} after this song.',
+      if (shuffled) 'Shuffle is off.',
+      if (!on) 'Auto-Play is on.',
+    ].join(' ');
+  }
+
+  void goBack() => player?.autoplay?.goBack();
 }

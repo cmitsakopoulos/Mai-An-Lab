@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 
+import '../../core/haptics.dart';
 import '../../library/playlist_actions.dart';
 import '../../library/song_cover.dart';
 import '../../ui/choice_menu.dart';
@@ -13,18 +14,19 @@ import '../autoplay.dart';
 import '../playback_backend.dart';
 import '../player_controller.dart';
 import '../queue_entry.dart';
+import '../song_routes.dart';
 import 'art_backdrop.dart';
 import 'artwork.dart';
 import 'play_mode.dart';
 import 'player_controls.dart';
 import 'player_transport.dart';
-import 'queue_roadmap.dart';
+import 'queue_road.dart';
 
 enum _View { list, roadmap }
 
 /// What plays next: the playing song, pinned, and every song after it in the
 /// order they will play. Drag to reorder, swipe to remove, hold for more. Or
-/// the same as a map, on the other side of the switch.
+/// the same as a road, on the other side of the switch.
 class QueueSheet extends StatefulWidget {
   const QueueSheet({super.key, required this.player});
 
@@ -65,6 +67,9 @@ class _QueueSheetState extends State<QueueSheet> {
   PlayerController get player => widget.player;
   _View _view = _View.list;
 
+  /// Made when the road is first looked at.
+  SongRoutes? _routes;
+
   /// The removals the bar offers to take back, oldest first.
   final List<QueueUndo> _undo = [];
   Timer? _barTimer;
@@ -87,6 +92,7 @@ class _QueueSheetState extends State<QueueSheet> {
   void dispose() {
     _messages.cancel();
     _barTimer?.cancel();
+    _routes?.dispose();
     super.dispose();
   }
 
@@ -140,7 +146,13 @@ class _QueueSheetState extends State<QueueSheet> {
             fit: StackFit.expand,
             children: [
               ArtBackdrop(path: transport.art, tint: accent),
-              ColoredBox(color: context.tones.bg.withValues(alpha: .5)),
+              // Plain behind the road.
+              AnimatedContainer(
+                duration: Tokens.motionBase,
+                color: context.tones.bg.withValues(
+                  alpha: _view == _View.list ? .5 : 1,
+                ),
+              ),
               Material(
                 type: MaterialType.transparency,
                 child: SafeArea(
@@ -165,6 +177,9 @@ class _QueueSheetState extends State<QueueSheet> {
     Color accent,
   ) {
     final large = MediaQuery.textScalerOf(context).scale(13) > 17;
+    final wide = box.maxWidth > box.maxHeight && box.maxWidth >= 480;
+    // What stands above the list would leave it no room: it scrolls along.
+    final along = large || box.maxHeight < 500;
     // The first is the playing one, unless the computer is playing something
     // this queue doesn't hold.
     final after = transport.upcoming
@@ -175,10 +190,13 @@ class _QueueSheetState extends State<QueueSheet> {
       children: [
         _handle(context),
         _heading(context, accent, large),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-          child: QueueModes(player: player, accent: accent),
-        ),
+        // Where there is little room, the road gets it: these are on the
+        // list's side too.
+        if (_view == _View.list || !along || wide)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: QueueModes(player: player, accent: accent),
+          ),
         if (_view == _View.list && transport.title != null)
           _Playing(
             player: player,
@@ -194,15 +212,19 @@ class _QueueSheetState extends State<QueueSheet> {
         _bar(accent),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-          child: TransportRow(transport: transport, compact: true),
+          child: _view == _View.list
+              ? TransportRow(transport: transport, compact: true)
+              : _roadButtons(transport, accent),
         ),
       ],
     );
     Widget main({Widget? header}) => _view == _View.roadmap
-        ? QueueRoadmap(player: player)
+        ? player.queue.isEmpty && transport.remote == null
+              ? _nothing(context, _playSomething)
+              : _road(context)
         : _list(context, transport, after, accent, header);
 
-    if (box.maxWidth > box.maxHeight && box.maxWidth >= 480) {
+    if (wide) {
       return Row(
         children: [
           Expanded(
@@ -217,21 +239,11 @@ class _QueueSheetState extends State<QueueSheet> {
         ],
       );
     }
-    // What stands above the list would leave it no room: it scrolls along.
-    final along = large || box.maxHeight < 500;
+    final scrolls = along && _view == _View.list;
     return Column(
       children: [
-        if (!along) top,
-        Expanded(
-          child: along && _view == _View.roadmap
-              ? ListView(
-                  children: [
-                    top,
-                    SizedBox(height: box.maxHeight * .8, child: main()),
-                  ],
-                )
-              : main(header: along ? top : null),
-        ),
+        if (!scrolls) top,
+        Expanded(child: main(header: scrolls ? top : null)),
         foot,
       ],
     );
@@ -300,12 +312,16 @@ class _QueueSheetState extends State<QueueSheet> {
                 ),
               ],
             )
-          : Row(
-              children: [
-                Expanded(child: _switch(accent, large)),
-                if (actions.isNotEmpty) const SizedBox(width: 4),
-                ...actions,
-              ],
+          // As high without the buttons: nothing jumps when they go.
+          : ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Row(
+                children: [
+                  Expanded(child: _switch(accent, large)),
+                  if (actions.isNotEmpty) const SizedBox(width: 4),
+                  ...actions,
+                ],
+              ),
             ),
     );
   }
@@ -371,6 +387,74 @@ class _QueueSheetState extends State<QueueSheet> {
     );
   }
 
+  // ── road ─────────────────────────────────────────────────────────────────
+
+  SongRoutes get _ways => _routes ??= SongRoutes(player);
+
+  Widget _road(BuildContext context) => Column(
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+        child: RoadCard(player: player, routes: _ways),
+      ),
+      Expanded(
+        child: QueueRoad(
+          player: player,
+          routes: _ways,
+          onSong: (row, {required first}) => _menu(row, first: first),
+        ),
+      ),
+    ],
+  );
+
+  /// The playback buttons, or the choice while a route is looked at.
+  Widget _roadButtons(PlayerTransport transport, Color accent) =>
+      ListenableBuilder(
+        listenable: _ways,
+        builder: (context, _) => AnimatedSwitcher(
+          duration: Tokens.motionBase,
+          child: _ways.picked == null
+              ? TransportRow(transport: transport, compact: true)
+              : RouteButtons(
+                  accent: accent,
+                  onCancel: _ways.cancel,
+                  onTake: () {
+                    final same =
+                        !player.shuffle && player.autoplay?.enabled == true;
+                    final said = _ways.take();
+                    if (said == null) return;
+                    Haptics.current?.trigger('select');
+                    if (same) {
+                      // The road shows it. Only say more when Auto-Play or
+                      // shuffle changed as well.
+                      SemanticsService.sendAnnouncement(
+                        View.of(context),
+                        said,
+                        Directionality.of(context),
+                      );
+                      return;
+                    }
+                    setState(() => _message = said);
+                    _startBar();
+                  },
+                ),
+        ),
+      );
+
+  static const _playSomething =
+      'Play something, and what comes next shows here.';
+
+  Widget _nothing(BuildContext context, String text) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(28),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(color: context.tones.dim, fontSize: 14),
+      ),
+    ),
+  );
+
   // ── list ─────────────────────────────────────────────────────────────────
 
   Widget _list(
@@ -393,26 +477,20 @@ class _QueueSheetState extends State<QueueSheet> {
       if (apOn) ...[
         _Heading.autoplay,
         for (final r in after.skip(split)) r.$2,
-        if (ap.held.isNotEmpty) _Heading.held,
+        if (ap.held.isNotEmpty || ap.back != null) _Heading.held,
       ],
     ];
     if (items.isEmpty) {
-      final empty = Center(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Text(
-            player.queue.isEmpty && transport.title == null
-                ? 'Play something, and what comes next shows here.'
-                : player.repeat != Repeat.none
-                ? 'This song repeats.'
-                : ap == null
-                ? 'Nothing after this song.'
-                : 'Nothing after this song. Turn on Auto-Play to keep similar '
-                      'songs coming.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: context.tones.dim, fontSize: 14),
-          ),
-        ),
+      final empty = _nothing(
+        context,
+        player.queue.isEmpty && transport.title == null
+            ? _playSomething
+            : player.repeat != Repeat.none
+            ? 'This song repeats.'
+            : ap == null
+            ? 'Nothing after this song.'
+            : 'Nothing after this song. Turn on Auto-Play to keep similar '
+                  'songs coming.',
       );
       return header == null ? empty : ListView(children: [header, empty]);
     }
@@ -460,11 +538,29 @@ class _QueueSheetState extends State<QueueSheet> {
         ),
         _ => Padding(
           key: const ValueKey(_Heading.held),
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
-          child: Text(
-            '${ap!.held.length} song${ap.held.length == 1 ? '' : 's'} of your '
-            'queue on hold until you turn Auto-Play off.',
-            style: TextStyle(color: context.tones.dim, fontSize: 12.5),
+          padding: const EdgeInsets.fromLTRB(20, 14, 12, 8),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                ap!.held.isEmpty
+                    ? 'Your queue is on hold.'
+                    : '${ap.held.length} song'
+                          '${ap.held.length == 1 ? '' : 's'} of your queue on '
+                          'hold${ap.back == null ? ' until you turn Auto-Play '
+                                    'off' : ''}.',
+                style: TextStyle(color: context.tones.dim, fontSize: 12.5),
+              ),
+              if (ap.back != null)
+                TextButton(
+                  onPressed: ap.goBack,
+                  child: Text(
+                    'Back to my queue',
+                    style: TextStyle(color: accent, fontSize: 13),
+                  ),
+                ),
+            ],
           ),
         ),
       },
