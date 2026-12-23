@@ -10,10 +10,13 @@ import 'package:mai_an_lab/player/autoplay.dart';
 import 'package:mai_an_lab/player/computer_remote.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
+import 'package:mai_an_lab/player/ui/art_hero.dart';
 import 'package:mai_an_lab/player/ui/artwork.dart';
 import 'package:mai_an_lab/player/ui/lyrics_panel.dart';
 import 'package:mai_an_lab/player/ui/mini_player.dart';
 import 'package:mai_an_lab/player/ui/now_playing.dart';
+import 'package:mai_an_lab/player/ui/player_controls.dart';
+import 'package:mai_an_lab/player/ui/player_menus.dart';
 import 'package:mai_an_lab/player/ui/queue_sheet.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
@@ -122,9 +125,23 @@ const phones = TargetPlatformVariant({
   TargetPlatform.android,
   TargetPlatform.iOS,
 });
-final minimize = find.byIcon(Icons.keyboard_arrow_down_rounded);
+final close = find.byKey(const ValueKey('close player'));
 final queue = find.text('Queue');
-final art = find.byType(Hero);
+final art = find.byType(ArtHero);
+final playing = find.byWidgetPredicate((w) => w is PlayPauseIcon && w.playing);
+
+/// Where the player's page stands: 0 filling the screen, 1 gone.
+double pageGone(WidgetTester tester) => tester
+    .widget<FractionalTranslation>(
+      find
+          .ancestor(
+            of: find.byType(NowPlaying),
+            matching: find.byType(FractionalTranslation),
+          )
+          .first,
+    )
+    .translation
+    .dy;
 
 void main() {
   for (final (size, scale) in [
@@ -138,10 +155,12 @@ void main() {
     testWidgets('Player, seek and queue at $size $scale×', (tester) async {
       final p = await openPlayer(tester, size, scale, Brightness.dark);
       expect(art.hitTestable(), findsOneWidget);
-      final top = tester.getRect(queue);
       if (size.height == 844 && scale == 1) {
-        expect(tester.getSize(find.byType(Hero)), const Size.square(334));
-        expect(find.byIcon(Icons.pause_rounded).hitTestable(), findsOneWidget);
+        // The cover takes the page's width, and everything fits.
+        expect(tester.getSize(art), const Size.square(338));
+        for (final f in [playing, queue, find.byType(Slider)]) {
+          expect(f.hitTestable(), findsOneWidget);
+        }
       }
       final slider = find.byType(Slider);
       await reveal(tester, slider);
@@ -151,58 +170,36 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(p.position.value.inSeconds, closeTo(150, 2));
-      for (final icon in [
-        Icons.shuffle_rounded,
-        Icons.auto_awesome_rounded,
-        Icons.lyrics_outlined,
-        Icons.high_quality_outlined,
-        Icons.speaker_group_outlined,
-        Icons.repeat_rounded,
-        Icons.replay_10_rounded,
-        Icons.skip_previous_rounded,
-        Icons.pause_rounded,
-        Icons.skip_next_rounded,
-        Icons.forward_10_rounded,
+      for (final f in [
+        find.byIcon(Icons.more_horiz_rounded),
+        find.byType(QualityButton),
+        find.byIcon(Icons.skip_previous_rounded),
+        playing,
+        find.byIcon(Icons.skip_next_rounded),
+        find.byIcon(Icons.lyrics_outlined),
+        find.byIcon(Icons.speaker_group_outlined),
+        find.byIcon(Icons.queue_music_rounded),
       ]) {
-        await reveal(tester, find.byIcon(icon));
+        await reveal(tester, f);
       }
-      await tester.runAsync(() async {
-        await tester.tap(find.byIcon(Icons.forward_10_rounded));
-        await p.settled;
-      });
-      await tester.pumpAndSettle();
-      expect(p.position.value.inSeconds, closeTo(160, 2));
-      for (final label in [
-        'LYRICS',
-        'QUALITY',
-        'PHONE',
-        'IN ORDER',
-        'Hyperballad',
-        'Queue',
-      ]) {
+      for (final label in ['Lyrics', 'Plays on', 'Hyperballad', 'Queue']) {
         final text = find.text(label);
         final paragraph = tester.renderObject<RenderParagraph>(text);
         expect(paragraph.didExceedMaxLines, isFalse, reason: label);
-        expect(
-          MediaQuery.textScalerOf(tester.element(text)).scale(8),
-          8 * scale,
-        );
       }
-      expect(tester.getRect(queue), top);
-      if (scale == 3.1 && size.width == 320) {
-        await reveal(tester, find.byIcon(Icons.repeat_rounded));
-        await tester.runAsync(() async {
-          await tester.tap(find.byIcon(Icons.repeat_rounded));
-          await p.settled;
-        });
-        await tester.pumpAndSettle();
-      }
+      await reveal(tester, queue);
       await tester.tap(queue);
       await tester.pumpAndSettle();
       expect(find.byType(QueueSheet), findsOneWidget);
-      if (scale == 3.1 && size.width == 320) {
-        expect(find.textContaining('active.'), findsOneWidget);
-      }
+      // Shuffle and repeat live here now.
+      expect(find.byIcon(Icons.shuffle_rounded), findsOneWidget);
+      await reveal(tester, find.byIcon(Icons.repeat_rounded));
+      await tester.runAsync(() async {
+        await tester.tap(find.byIcon(Icons.repeat_rounded));
+        await p.settled;
+      });
+      await tester.pumpAndSettle();
+      expect(find.textContaining('active.'), findsOneWidget);
       await tester.dragUntilVisible(
         find.text('Second track'),
         find.byType(ReorderableListView),
@@ -218,11 +215,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(p.queue.length, 1);
       expect(p.queue.current?.title, 'Hyperballad');
-      final close = find.byIcon(Icons.close_rounded);
-      await reveal(tester, close);
-      await tester.tap(close);
+      final done = find.byIcon(Icons.close_rounded);
+      await reveal(tester, done);
+      await tester.tap(done);
       await tester.pumpAndSettle();
-      await tester.tap(minimize);
+      await tester.tap(close);
       await tester.pumpAndSettle();
       expect(find.byType(NowPlaying), findsNothing);
     }, variant: phones);
@@ -237,7 +234,7 @@ void main() {
       Brightness.light,
       padding: const FakeViewPadding(top: 59, bottom: 34),
     );
-    expect(tester.getTopLeft(minimize).dy, greaterThan(59));
+    expect(tester.getTopLeft(close).dy, 59);
     p.lyricsOf = (path, {force = false}) async => SongLyrics.fromText(
       List.generate(
         24,
@@ -257,7 +254,7 @@ void main() {
       const FakeViewPadding(left: 59, right: 59, bottom: 21),
     );
     await tester.pumpAndSettle();
-    expect(tester.getTopLeft(minimize).dx, greaterThan(59));
+    expect(tester.getTopLeft(close).dx, 59);
     expect(tester.getTopRight(queue).dx, lessThan(852 - 59));
     await reveal(tester, find.text('Line 8'));
     await tester.runAsync(() async {
@@ -304,12 +301,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     await reveal(tester, find.text('Playing on Studio Computer'));
-    await reveal(tester, find.byIcon(Icons.forward_10_rounded));
+    await reveal(tester, find.byIcon(Icons.queue_music_rounded));
     expect(
-      tester.getBottomRight(find.byIcon(Icons.forward_10_rounded)).dy,
+      tester.getBottomRight(find.byIcon(Icons.queue_music_rounded)).dy,
       lessThan(568 - 16),
     );
-    await tester.tap(minimize);
+    await tester.tap(close);
     await tester.pumpAndSettle();
   }, variant: phones);
 
@@ -325,7 +322,7 @@ void main() {
     );
     tester.view.viewInsets = const FakeViewPadding(bottom: 120);
     await tester.pumpAndSettle();
-    final last = find.byIcon(Icons.forward_10_rounded);
+    final last = find.byIcon(Icons.queue_music_rounded);
     await tester.dragUntilVisible(
       last.hitTestable(),
       find.byType(SingleChildScrollView).first,
@@ -336,8 +333,8 @@ void main() {
     await reveal(tester, last);
     expect(tester.getBottomRight(last).dy, lessThan(200));
     expect(queue.hitTestable(), findsOneWidget);
-    expect(minimize.hitTestable(), findsOneWidget);
-    await tester.tap(minimize);
+    expect(close.hitTestable(), findsOneWidget);
+    await tester.tap(close);
     await tester.pumpAndSettle();
   }, variant: phones);
 
@@ -351,14 +348,31 @@ void main() {
         Brightness.light,
         padding: const FakeViewPadding(top: 32, bottom: 24),
       );
-      expect(find.byIcon(Icons.pause_rounded).hitTestable(), findsOneWidget);
+      expect(playing.hitTestable(), findsOneWidget);
+      // One tap does nothing; two on a side go ten seconds that way.
+      Future<void> twice(Offset at) async {
+        await tester.runAsync(() async {
+          await tester.tapAt(at);
+          await Future<void>.delayed(const Duration(milliseconds: 60));
+          await tester.tapAt(at);
+          await p.settled;
+        });
+        await tester.pumpAndSettle();
+      }
+
       await tester.runAsync(() async {
         await tester.tap(art);
-        await p.settled;
+        await Future<void>.delayed(const Duration(milliseconds: 400));
       });
-      await tester.pump(const Duration(milliseconds: 700));
-      await tester.pumpAndSettle();
-      expect(p.playing, isFalse);
+      expect(p.playing, isTrue);
+      (p.backend as FakeBackend)
+        ..position = const Duration(seconds: 60)
+        ..emit();
+      final cover = tester.getRect(art);
+      await twice(cover.centerRight - const Offset(60, 0));
+      expect(p.livePosition.inSeconds, 70);
+      await twice(cover.centerLeft + const Offset(60, 0));
+      expect(p.livePosition.inSeconds, 60);
       await tester.fling(art, const Offset(0, 200), 1000);
       await tester.pumpAndSettle();
       expect(find.byType(NowPlaying), findsNothing);
@@ -388,11 +402,8 @@ void main() {
       await p.settled;
     });
     await tester.pumpAndSettle();
-    expect(
-      tester.getBottomLeft(find.byIcon(Icons.pause_rounded)).dy,
-      lessThan(640 - 16),
-    );
-    await tester.tap(minimize);
+    expect(tester.getBottomLeft(playing).dy, lessThan(640 - 16));
+    await tester.tap(close);
     await tester.pumpAndSettle();
   }, variant: phones);
 
@@ -422,7 +433,7 @@ void main() {
     tester,
   ) async {
     await openPlayer(tester, const Size(390, 844), 1, Brightness.dark);
-    await tester.tap(minimize);
+    await tester.tap(close);
     await tester.pump();
     for (var i = 0; i < 4; i++) {
       await tester.pump(const Duration(milliseconds: 40));
@@ -506,5 +517,115 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Undo'), findsNothing);
     expect(p.queue.length, 1);
+  }, variant: phones);
+
+  testWidgets('the page follows the finger down, and back up', (tester) async {
+    await openPlayer(tester, const Size(400, 800), 1, Brightness.dark);
+    final g = await tester.startGesture(tester.getCenter(art));
+    await g.moveBy(const Offset(0, 40));
+    await tester.pump();
+    final from = pageGone(tester);
+    await g.moveBy(const Offset(0, 80));
+    await tester.pump();
+    expect(pageGone(tester) - from, closeTo(.1, .001));
+    // Not far enough, and let go slowly: it goes back up.
+    await tester.pump(const Duration(milliseconds: 300));
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(find.byType(NowPlaying), findsOneWidget);
+    expect(pageGone(tester), 0);
+
+    // The handle takes it down too, and a tap on it closes.
+    await tester.drag(close, const Offset(0, 420));
+    await tester.pumpAndSettle();
+    expect(find.byType(NowPlaying), findsNothing);
+  }, variant: phones);
+
+  testWidgets('the mini player gives a little, then opens', (tester) async {
+    await openPlayer(tester, const Size(400, 800), 1, Brightness.dark);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    final mini = find.text('Hyperballad');
+    final y = tester.getTopLeft(mini).dy;
+    var g = await tester.startGesture(tester.getCenter(mini));
+    await g.moveBy(const Offset(0, -20));
+    await g.moveBy(const Offset(0, -16));
+    await tester.pump();
+    expect(tester.getTopLeft(mini).dy, lessThan(y - 4));
+    await tester.pump(const Duration(milliseconds: 400));
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(find.byType(NowPlaying), findsNothing);
+    expect(tester.getTopLeft(mini).dy, y);
+
+    g = await tester.startGesture(tester.getCenter(mini));
+    await g.moveBy(const Offset(0, -20));
+    await g.moveBy(const Offset(0, -40));
+    await tester.pumpAndSettle();
+    expect(find.byType(NowPlaying), findsOneWidget);
+    await g.up();
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    await tester.fling(mini, const Offset(0, -44), 1200);
+    await tester.pumpAndSettle();
+    expect(find.byType(NowPlaying), findsOneWidget);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+  }, variant: phones);
+
+  testWidgets('swiping the cover changes the song; a short pull does not', (
+    tester,
+  ) async {
+    final p = await openPlayer(
+      tester,
+      const Size(400, 800),
+      1,
+      Brightness.dark,
+    );
+    await tester.drag(art, const Offset(-60, 0));
+    await tester.pumpAndSettle();
+    expect(p.queue.currentIndex, 0);
+    await tester.runAsync(() async {
+      final g = await tester.startGesture(tester.getCenter(art));
+      for (var i = 0; i < 8; i++) {
+        await g.moveBy(const Offset(-30, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await g.up();
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await p.settled;
+    });
+    await tester.pumpAndSettle();
+    expect(p.queue.currentIndex, 1);
+    expect(find.text('Second track'), findsOneWidget);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+  }, variant: phones);
+
+  testWidgets('⋯ has the whole title and Dynamism, which moves nothing', (
+    tester,
+  ) async {
+    final p = await openPlayer(
+      tester,
+      const Size(400, 800),
+      1,
+      Brightness.dark,
+    );
+    final before = tester.getRect(find.byType(Slider));
+    p.loudnessBoost.value = 3.2;
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.flash_on_rounded), findsOneWidget);
+    expect(tester.getRect(find.byType(Slider)), before);
+    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Dynamism is on'), findsOneWidget);
+    expect(find.text('Plays this song 3.2 dB louder'), findsOneWidget);
+    expect(find.text('Hyperballad'), findsNWidgets(2));
+    Navigator.of(tester.element(find.text('Dynamism is on'))).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(close);
+    await tester.pumpAndSettle();
   }, variant: phones);
 }

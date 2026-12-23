@@ -204,72 +204,68 @@ void main() {
     variant: _phones,
   );
 
-  testWidgets(
-    'Mini-player tap and fling use the same rise and reverse fade',
-    (t) async {
-      final dir = Directory.systemTemp.createTempSync('motion_queue');
-      addTearDown(() => dir.deleteSync(recursive: true));
-      late PlayerController player;
-      await t.runAsync(() async {
-        player = PlayerController(
-          backend: FakeBackend(),
-          store: QueueStore(dir.path),
-          prefs: Prefs(dir.path),
-          libraryTracks: () async => const [],
-        );
+  testWidgets('The player rises from the mini-player and goes back down', (
+    t,
+  ) async {
+    final dir = Directory.systemTemp.createTempSync('motion_queue');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    late PlayerController player;
+    await t.runAsync(() async {
+      player = PlayerController(
+        backend: FakeBackend(),
+        store: QueueStore(dir.path),
+        prefs: Prefs(dir.path),
+        libraryTracks: () async => const [],
+      );
 
-        await player.init();
-        const song = Track(
-          id: 1,
-          title: 'First',
-          artist: 'River',
-          album: 'Test',
-          path: '/m/first.mp3',
-          duration: 300,
-          format: 'mp3',
-        );
-        await player.playTrack(song, context: const [song]);
-        await player.settled;
-      });
-      addTearDown(player.dispose);
-      await _app(t, playback: player);
-      final full = find.byType(NowPlaying);
-      void frame(double progress) {
-        final fade = t.widget<FadeTransition>(
-          find.ancestor(of: full, matching: find.byType(FadeTransition)).first,
-        );
-        expect(fade.opacity.value, closeTo(progress, .001));
-        expect(t.getTopLeft(full).dy, closeTo(844 * .08 * (1 - progress), .01));
-      }
+      await player.init();
+      const song = Track(
+        id: 1,
+        title: 'First',
+        artist: 'River',
+        album: 'Test',
+        path: '/m/first.mp3',
+        duration: 300,
+        format: 'mp3',
+      );
+      await player.playTrack(song, context: const [song]);
+      await player.settled;
+    });
+    addTearDown(player.dispose);
+    await _app(t, playback: player);
+    final full = find.byType(NowPlaying);
+    double gone() => t.getTopLeft(full).dy / 844;
 
-      for (final fling in [false, true]) {
-        if (fling) {
-          await t.fling(find.text('First'), const Offset(0, -180), 900);
-        } else {
-          await t.tap(find.text('First'));
-        }
-        await t.pump();
-        await t.pump(const Duration(milliseconds: 160));
-        frame(Curves.easeOutCubic.transform(.5));
-        await t.pump(const Duration(milliseconds: 160));
-        await t.pump();
-        frame(1);
-        if (fling) {
-          await t.flingFrom(const Offset(190, 180), const Offset(0, 250), 900);
-        } else {
-          await t.tap(find.byIcon(Icons.keyboard_arrow_down_rounded));
-        }
-        await t.pump();
-        await t.pump(const Duration(milliseconds: 110));
-        frame(Curves.easeInCubic.transform(.5));
-        // Advance just beyond the 220 ms reverse boundary to remove the route.
-        await t.pump(const Duration(milliseconds: 111));
-        await t.pump();
-        expect(full, findsNothing);
+    for (final fling in [false, true]) {
+      if (fling) {
+        await t.fling(find.text('First'), const Offset(0, -180), 900);
+      } else {
+        await t.tap(find.text('First'));
       }
-      await t.pumpWidget(const SizedBox());
-      await t.runAsync(player.flush);
-    },
-    variant: _phones,
-  );
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 180));
+        // Pulled up, it opened before the finger left the glass.
+        final half = 1 - Curves.easeOutCubic.transform(.5);
+        expect(gone(), fling ? inExclusiveRange(0, half) : closeTo(half, .01));
+      await t.pump(const Duration(milliseconds: 181));
+      await t.pump();
+      expect(gone(), 0);
+      if (fling) {
+        await t.flingFrom(const Offset(190, 180), const Offset(0, 250), 900);
+        await t.pump();
+        // It carries on from where the finger let go.
+        expect(gone(), greaterThan(.1));
+      } else {
+        await t.tap(find.byKey(const ValueKey('close player')));
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 140));
+        expect(gone(), closeTo(1 - Curves.easeInCubic.transform(.5), .01));
+      }
+      await t.pump(const Duration(milliseconds: 321));
+      await t.pump();
+      expect(full, findsNothing);
+    }
+    await t.pumpWidget(const SizedBox());
+    await t.runAsync(player.flush);
+  }, variant: _phones);
 }

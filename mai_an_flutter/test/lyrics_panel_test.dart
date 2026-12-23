@@ -90,14 +90,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  LyricLineView view(Finder text) =>
-      (find
-              .ancestor(of: text, matching: find.byType(LyricLineView))
-              .evaluate()
-              .single
-              .widget
-          as LyricLineView);
-
   double scaleOf(WidgetTester tester, Finder text) => tester
       .widget<Transform>(
         find.ancestor(of: text, matching: find.byType(Transform)).first,

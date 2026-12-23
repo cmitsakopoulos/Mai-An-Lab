@@ -13,6 +13,7 @@ import 'package:mai_an_lab/player/computer_remote.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
 import 'package:mai_an_lab/player/ui/mini_player.dart';
+import 'package:mai_an_lab/player/ui/now_playing.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
 
 import 'package:mai_an_lab/sync/queue_share.dart';
@@ -1188,7 +1189,7 @@ void main() {
     await tester.tap(find.text('Song 0'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 50));
-    expect(find.text('PHONE'), findsOneWidget);
+    expect(find.byType(NowPlaying), findsOneWidget);
     expect(find.textContaining('Playing on'), findsNothing);
 
     // Plays on → Studio Mac.
@@ -1204,7 +1205,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(mac.sent.single['op'], 'play_paths');
     expect(find.text('Playing on Studio Mac'), findsOneWidget);
-    expect(find.text('COMPUTER'), findsOneWidget);
 
     Future<void> settleCommand() async {
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
@@ -1227,24 +1227,29 @@ void main() {
     // One set of controls (5.3 H1): the main ones drive the computer.
     expect(find.text('Song 1'), findsOneWidget);
     expect(find.text('1:05'), findsOneWidget);
-    expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+    expect(find.byTooltip('Pause'), findsOneWidget);
     expect(find.byTooltip('Pause on Studio Mac'), findsNothing);
 
-    await tester.tap(find.byIcon(Icons.forward_10_rounded));
-    await settleCommand();
-    expect(mac.sent.last, {'op': 'seek', 'ms': 75000});
+    // Two taps on the right side of the cover: 10 seconds on.
     final art = tester.getCenter(find.byIcon(Icons.album_rounded));
+    await tester.tapAt(art + const Offset(110, 0));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(art + const Offset(110, 0));
+    await settleCommand();
+    expect(mac.sent.last['op'], 'seek');
+    // From where the song is now, not from the last report.
+    expect(mac.sent.last['ms'], inInclusiveRange(75000, 76500));
     await tester.flingFrom(art, const Offset(150, 0), 850);
     await settleCommand();
     expect(mac.sent.last, {'op': 'previous'});
-    await tester.tapAt(art);
+    await tester.tap(find.byTooltip('Pause'));
     await settleCommand();
     expect(mac.sent.last, {'op': 'toggle'});
     await tester.pump(const Duration(milliseconds: 700));
     expect(p.playing, isFalse);
     expect(p.queue.currentIndex, 0);
 
-    await tester.tap(find.byIcon(Icons.keyboard_arrow_down_rounded));
+    await tester.tap(find.byKey(const ValueKey('close player')));
     await tester.pumpAndSettle();
     expect(find.text('Song 1'), findsOneWidget);
     expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
@@ -1262,7 +1267,7 @@ void main() {
     await tester.tap(find.text('Song 1'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.pause_rounded));
+    await tester.tap(find.byTooltip('Pause'));
     await settleCommand();
     expect(mac.sent.last, {'op': 'toggle'});
 
@@ -1274,7 +1279,7 @@ void main() {
     await tester.runAsync(remote.refresh);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Playback Queue'));
+    await tester.tap(find.text('Queue'));
     await tester.pumpAndSettle();
     expect(find.text('1 track remaining'), findsOneWidget);
     mac.now = {
@@ -1313,7 +1318,6 @@ void main() {
     }
     expect(mac.sent.last, {'op': 'stop'});
     expect(find.textContaining('Playing on'), findsNothing);
-    expect(find.text('PHONE'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.skip_previous_rounded));
     await settleCommand();
     expect(p.queue.currentIndex, 1);

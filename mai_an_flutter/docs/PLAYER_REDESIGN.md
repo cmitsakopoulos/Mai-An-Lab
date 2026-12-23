@@ -34,8 +34,8 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 | C1 | Precise playback time | Done, needs phone |
 | F1 | Covers for songs that aren't playing yet | Not started |
 | L1 | Lyrics: on time, with a real current line | Done, needs phone |
-| P2 | Full player layout | Not started |
-| P3 | Player motion | Not started |
+| P2 | Full player layout | Done, needs phone |
+| P3 | Player motion | Done, needs phone |
 | P4 | Queue | Not started |
 | R1 | Road: stops, geometry and still drawing | Not started |
 | R2 | Road: movement, playing and seeking | Not started |
@@ -113,6 +113,48 @@ what needs a phone.
   song. Nothing moves between lines. The clock stops under the queue sheet.
 - **Left.** More room for the lyrics comes with P2's layout.
 - **Needs phone.** Timing by ear, and a song with word times.
+
+### P2, 2026-12-23: full player
+
+- **Changed.** Cover, title, seek bar, times with the quality between them,
+  then one row of Previous, Play/pause and Next, then Lyrics, Plays on and
+  Queue. Play/pause is a filled circle in the accent. The cover or lyrics take
+  all the room the controls leave. On a phone on its side and on a wide iPad
+  they sit side by side.
+- **What moved.**
+
+  | Was | Now |
+  |---|---|
+  | Shuffle, Auto-Play, repeat | Top of the queue; the Queue button shows a mark while one is on |
+  | Add to playlist, Send to a friend | ⋯ next to the title |
+  | Dynamism badge | A small ⚡ beside the quality, and a line with the amount in ⋯ |
+  | ±10 seconds | Two taps on a side of the cover; screen readers get both as actions |
+  | Tap the cover to pause | Gone: Play/pause is right below |
+  | Down arrow | The handle: drag it or tap it |
+  | Full song and artist names | ⋯, when the player cuts them |
+
+- **Also better.** With the lyrics open, the cover waits small beside the title;
+  tapping it goes back.
+- **Battery.** The blurred background was computed live on every frame. It is
+  now worked out once per song, into a 96-pixel picture.
+- **Critical look.** "Queue" broke in the middle at the largest text size; those
+  three labels now stop growing at about twice their size.
+- **Needs phone.** Whether the double tap is found without being told, and
+  whether shuffle is missed on the main page.
+
+### P3, 2026-12-23: motion
+
+- **Changed.** The page follows the finger down and settles by speed; the cover
+  flies with it, back into the mini player. Swiping the cover moves it, and the
+  next one comes in from the other side. Play/pause changes shape. The cover
+  steps back a little while paused.
+- **Different from the plan.** Opening can't follow the finger all the way:
+  Flutter drops a touch as soon as another page is pushed. The mini player
+  gives with the finger instead, and the player opens from there.
+- **Reduce Motion.** Flutter shortens these animations by itself when it is on,
+  so nothing extra was needed.
+- **Battery.** At rest nothing here animates or keeps a layer.
+- **Needs phone.** How the drag feels, on both.
 
 ## Decisions
 
@@ -441,7 +483,7 @@ every other line, and it can light up late (C1).
   and `parseLrc` throws them away today. Keep them, and light each word as it is
   sung. Without them, light the whole line: guessing word timing looks wrong
   straight away.
-- [ ] **More room.** Lyrics use the header space too, not only the artwork's
+- [x] **More room.** Lyrics use the header space too, not only the artwork's
   square.
 - [x] **Cheap.** Size changes by scaling, so text isn't laid out again on every
   frame and never re-wraps mid-animation. Only lines near the current one
@@ -465,7 +507,7 @@ the screenshots.
 - [x] **Clear stops the music and can't be undone.** Clear only what is next,
   and offer Undo.
 - [x] **The queue shows 15 songs at most**, while saying "59 remaining".
-- [ ] (in P2) **The Dynamism badge moves the layout** when it appears.
+- [x] **The Dynamism badge moves the layout** when it appears.
 
 ## P2: full player
 
@@ -480,26 +522,26 @@ the screenshots.
  Lyrics    Plays on    Queue
 ```
 
-- [ ] Transport directly under the seek bar. Play/pause is the strongest thing
+- [x] Transport directly under the seek bar. Play/pause is the strongest thing
   on the page.
-- [ ] Shuffle, Auto-Play and repeat move to the queue. Show a small mark on
+- [x] Shuffle, Auto-Play and repeat move to the queue. Show a small mark on
   **Queue** when any is on, so the state isn't hidden.
-- [ ] ⋯ holds add to playlist, send to a friend and Dynamism.
-- [ ] Remove "NOW PLAYING", the down arrow, tap-to-pause on the artwork and the
+- [x] ⋯ holds add to playlist, send to a friend and Dynamism.
+- [x] Remove "NOW PLAYING", the down arrow, tap-to-pause on the artwork and the
   Auto-Play border. The handle keeps a full-size, labelled "Close" target.
-- [ ] Use the accent for controls (D11), with enough contrast in light and dark.
+- [x] Use the accent for controls (D11), with enough contrast in light and dark.
   Today the mini player uses the artwork colour and the full player the accent.
-- [ ] Quality fits the time row at any length: "AAC 320 · your choice" shortens
+- [x] Quality fits the time row at any length: "AAC 320 · your choice" shortens
   before it pushes the times apart.
-- [ ] **Landscape and iPad:** artwork or lyrics on the left, controls on the
+- [x] **Landscape and iPad:** artwork or lyrics on the left, controls on the
   right. Today it is the portrait page, scrolled.
-- [ ] Keep: large text and "Playing on <computer>".
+- [x] Keep: large text and "Playing on <computer>".
 
 ## P3: motion
 
-- [ ] Opening, closing and skipping follow the finger and settle by speed.
-- [ ] Play/pause morphs. Artwork shrinks slightly when paused.
-- [ ] Timings come from `Tokens.motion*`. Reduce Motion is respected everywhere;
+- [x] Opening, closing and skipping follow the finger and settle by speed.
+- [x] Play/pause morphs. Artwork shrinks slightly when paused.
+- [x] Timings come from `Tokens.motion*`. Reduce Motion is respected everywhere;
   today only the lyrics do.
 
 ## F1: covers for songs that aren't playing yet
@@ -554,7 +596,7 @@ for the **playing** song (`_ensureArt`).
 - [ ] **Vibration:** a tick when a route is selected, a click when it is taken.
   Three vibration settings belong to a screen the app no longer shows
   (`network_tap`, `network_walk`, `network_reseed`); rename and reuse them.
-- [ ] **Swipe up on the player** opens the queue.
+- [x] **Swipe up on the player** opens the queue.
 - [ ] **One hint, once:** "Tap a grey road to change direction".
 - [ ] **Keep the screen on** while timed lyrics are open and playing. A setting,
   off by default.

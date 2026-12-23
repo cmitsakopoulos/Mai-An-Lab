@@ -11,6 +11,7 @@ import '../playback_backend.dart';
 import '../player_controller.dart';
 import '../queue_entry.dart';
 import 'queue_roadmap.dart';
+import 'play_mode.dart';
 import 'player_transport.dart';
 
 enum _QueueViewMode { list, roadmap }
@@ -260,6 +261,34 @@ class _QueueSheetState extends State<QueueSheet> {
                                 ),
                               ],
                             ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.end,
+                        spacing: 20,
+                        children: [
+                          PlayModeSwitch(
+                            player: player,
+                            autoplay: ap,
+                            accent: accent,
+                          ),
+                          IconButton(
+                            icon: Icon(
+                              player.repeat == Repeat.one
+                                  ? Icons.repeat_one_rounded
+                                  : Icons.repeat_rounded,
+                            ),
+                            iconSize: 22,
+                            color: player.repeat == Repeat.none
+                                ? context.tones.dim
+                                : accent,
+                            tooltip: 'Repeat',
+                            onPressed: player.cycleRepeat,
+                          ),
+                        ],
+                      ),
                     ),
                     Divider(color: context.tones.borderSubtle, height: 1),
                     if (_mode == _QueueViewMode.list && notice != null)

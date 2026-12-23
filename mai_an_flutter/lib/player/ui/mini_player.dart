@@ -12,7 +12,7 @@ import 'player_transport.dart';
 
 /// ui/player/mini_player.py: the floating frosted glass pill above the bottom
 /// tab bar. Hidden until something has played; dimmed when playback stopped.
-class MiniPlayer extends StatelessWidget {
+class MiniPlayer extends StatefulWidget {
   const MiniPlayer({
     super.key,
     required this.player,
@@ -35,6 +35,47 @@ class MiniPlayer extends StatelessWidget {
 
   /// A finger went down on it / came up (the dock keeps it meanwhile).
   final VoidCallback? onHold, onRelease;
+
+  @override
+  State<MiniPlayer> createState() => _MiniPlayerState();
+}
+
+class _MiniPlayerState extends State<MiniPlayer> {
+  PlayerController get player => widget.player;
+  bool get grouped => widget.grouped;
+  bool get dock => widget.dock;
+  VoidCallback? get onHold => widget.onHold;
+  VoidCallback? get onRelease => widget.onRelease;
+
+  /// How far a finger has pulled it up. The player opens from there: Flutter
+  /// takes the finger away from this page as soon as another one is pushed,
+  /// so the page itself can't be pulled up from here.
+  final _pull = ValueNotifier(0.0);
+  static const _opensAt = 32.0;
+
+  @override
+  void dispose() {
+    _pull.dispose();
+    super.dispose();
+  }
+
+  void _open() {
+    _pull.value = 0;
+    NowPlaying.open(context, player);
+  }
+
+  void _pullBy(double dy) {
+    _pull.value = (_pull.value - dy).clamp(0.0, _opensAt);
+    if (_pull.value >= _opensAt) _open();
+  }
+
+  void _letGo(double velocity) {
+    // A short flick often ends too slowly to count as one.
+    if (_pull.value > _opensAt / 2 || (_pull.value > 0 && velocity < -200)) {
+      return _open();
+    }
+    _pull.value = 0;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -94,11 +135,12 @@ class MiniPlayer extends StatelessWidget {
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () => NowPlaying.open(context, player),
-                      onVerticalDragEnd: (d) {
-                        if ((d.primaryVelocity ?? 0) < 0) {
-                          NowPlaying.open(context, player);
-                        }
+                      // It gives a little, then the player opens.
+                      onVerticalDragUpdate: (d) {
+                        _pullBy(d.primaryDelta ?? 0);
                       },
+                      onVerticalDragEnd: (d) => _letGo(d.primaryVelocity ?? 0),
+                      onVerticalDragCancel: () => _letGo(0),
                       onHorizontalDragEnd: (d) {
                         final v = d.primaryVelocity ?? 0;
                         if (v < -250) {
@@ -113,6 +155,7 @@ class MiniPlayer extends StatelessWidget {
                           children: [
                             ArtHero(
                               path: transport.art,
+                              radius: ArtHero.miniRadius,
                               child: DecoratedBox(
                                 position: DecorationPosition.foreground,
                                 decoration: BoxDecoration(
@@ -239,12 +282,23 @@ class MiniPlayer extends StatelessWidget {
                 ),
               ),
             );
-            if (!dock) return pill;
+            final lifted = ValueListenableBuilder(
+              valueListenable: _pull,
+              builder: (context, up, child) => AnimatedSlide(
+                // Under the finger at once, back down softly.
+                duration: up > 0 ? Duration.zero : Tokens.motionBase,
+                curve: Tokens.curveIn,
+                offset: Offset(0, -up / 140),
+                child: child,
+              ),
+              child: pill,
+            );
+            if (!dock) return lifted;
             return Listener(
               onPointerDown: (_) => onHold?.call(),
               onPointerUp: (_) => onRelease?.call(),
               onPointerCancel: (_) => onRelease?.call(),
-              child: pill,
+              child: lifted,
             );
           },
         );
