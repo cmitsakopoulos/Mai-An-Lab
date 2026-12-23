@@ -34,7 +34,7 @@ SongCopy copy(int id, String codec, {bool here = false, int? bits}) =>
     }, here: 'phone');
 
 /// The full player's controls: lyrics, plays on and the queue in equal shares;
-/// quality between the times. Quality and plays on open one menu each.
+/// quality in a pill at Plays on. Quality and plays on open one menu each.
 void main() {
   testWidgets(
     'lyrics, the quality and plays-on menus, and the modes in the queue',
@@ -128,13 +128,23 @@ void main() {
         'Next',
         'Lyrics',
         'Plays on',
+        'Quality: MP3 320',
         'Queue',
       ]);
-      // The quality is right under the cover, over the names.
+      // The quality is at the top right of Plays on, clear of its icon and
+      // of the queue's.
       final quality = tester.getRect(find.byType(QualityButton));
       final cover = tester.getRect(find.byType(ArtHero));
-      expect(quality.top - cover.bottom, inInclusiveRange(0, 8));
-      expect(quality.center.dx, cover.center.dx);
+      final playsOn = tester.getRect(find.byIcon(Icons.speaker_group_outlined));
+      final queue = tester.getRect(find.byIcon(Icons.queue_music_rounded));
+      expect(quality.left - playsOn.right, inInclusiveRange(2, 8));
+      expect(
+        tester.getCenter(find.text('MP3 320')).dy,
+        lessThan(playsOn.center.dy),
+      );
+      expect(quality.bottom, lessThan(queue.top));
+      expect(quality.right, lessThanOrEqualTo(cover.right));
+      expect(quality.height, greaterThanOrEqualTo(34));
       // The dots end where the seek bar does, and open the song's menu.
       final dots = tester.getCenter(find.byIcon(Icons.more_vert_rounded));
       expect(dots.dx, closeTo(cover.right, 4));

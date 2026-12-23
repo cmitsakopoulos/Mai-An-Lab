@@ -156,6 +156,7 @@ class PlayerDial extends StatelessWidget {
     super.key,
     required this.transport,
     required this.places,
+    this.pill,
     this.tight = false,
   });
 
@@ -163,6 +164,13 @@ class PlayerDial extends StatelessWidget {
 
   /// From left to right.
   final List<PlayerPlace> places;
+
+  /// Something small at the top right of the middle place.
+  final Widget? pill;
+
+  /// Beside the middle place's icon, and how far the circle goes down for
+  /// the pill to stand a little higher than it.
+  static const _beside = 17.0, _raise = 8.0;
 
   /// For a short screen.
   final bool tight;
@@ -177,7 +185,7 @@ class PlayerDial extends StatelessWidget {
       final step = math.pi / (places.length + 1);
       // As wide as two neighbours are apart.
       final wide = 2 * r * math.sin(step / 2);
-      const above = PlayerPlace.iconAt;
+      final above = PlayerPlace.iconAt + (pill == null ? 0 : _raise);
       final cx = box.maxWidth / 2, cy = r + above;
       Widget at(double angle, Size size, int order, Widget child) => Positioned(
         left: cx - r * math.cos(angle) - size.width / 2,
@@ -197,7 +205,7 @@ class PlayerDial extends StatelessWidget {
                 Positioned(
                   left: cx - r * math.cos(step * (i + 1)) - wide / 2,
                   // The icon is on the circle, its name hangs below.
-                  top: cy - r * math.sin(step * (i + 1)) - above,
+                  top: cy - r * math.sin(step * (i + 1)) - PlayerPlace.iconAt,
                   width: wide,
                   child: Semantics(
                     sortKey: OrdinalSortKey(3.0 + i),
@@ -224,6 +232,21 @@ class PlayerDial extends StatelessWidget {
                 2,
                 _skip(context, transport, skip, next: true),
               ),
+              if (pill case final pill?)
+                Positioned(
+                  left: cx + _beside,
+                  top: 0,
+                  right: 0,
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    heightFactor: 1,
+                    child: Semantics(
+                      // Right after the place it belongs to.
+                      sortKey: OrdinalSortKey(3.5 + places.length ~/ 2),
+                      child: pill,
+                    ),
+                  ),
+                ),
             ],
           ),
         ),

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show CopyChoice, SongCopy;
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/player/playback_backend.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
@@ -112,7 +113,7 @@ void main() {
     rate.dispose();
   });
 
-  testWidgets('the quality line shows it, and is hit from just above', (
+  testWidgets('the quality pill shows it, and is hit from just above', (
     tester,
   ) async {
     await start(tester, 3, [874000, 912000]);
@@ -147,14 +148,61 @@ void main() {
     expect(tester.hasRunningAnimations, isFalse);
 
     final before = opened;
-    final line = tester.getRect(find.byType(QualityButton));
-    await tester.tapAt(line.topCenter - const Offset(0, 10));
+    // The pill itself is lower than what takes the tap.
+    final box = tester.getRect(find.byType(QualityButton));
+    expect(tester.getRect(find.text(' kbps')).top - box.top, greaterThan(9));
+    await tester.tapAt(box.topCenter + const Offset(0, 2));
     await tester.pumpAndSettle();
     expect(opened, greaterThan(before));
     // Its menu covers it: nobody asks until it is gone.
     final then = asked;
     await tester.pump(LiveRate.every * 3);
     expect(asked, then);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a quality not found at first is asked for again', (
+    tester,
+  ) async {
+    await start(tester, 4, [0]);
+    var tries = 0;
+    p.copyChoices = (_) async {
+      if (++tries == 1) return const []; // The library is still opening.
+      if (tries == 2) throw StateError('busy');
+      final mp3 = SongCopy.fromRow({
+        'id': 1,
+        'song_id': 1,
+        'dev': 'phone',
+        'device_name': 'Pixel',
+        'path': '/r/4/0.mp3',
+        'location': 'Music',
+        'kind': 'phone',
+        'loc_uid': 'loc',
+        'codec': 'mp3',
+        'bitrate': 320,
+        'size': 1000,
+      }, here: 'phone');
+      return [CopyChoice(mp3, mp3.label, 'This phone', true, null)];
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: Scaffold(
+          body: QualityButton(player: p, accent: Colors.amber),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Quality'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.text('Quality'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+    expect(find.text('MP3 320'), findsOneWidget);
+    // Found: nobody asks any more.
+    await tester.pump(const Duration(minutes: 2));
+    expect(tries, 3);
     await tester.pumpWidget(const SizedBox());
   });
 

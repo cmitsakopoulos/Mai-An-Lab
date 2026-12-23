@@ -129,8 +129,8 @@ class _NowPlayingState extends State<NowPlaying> {
   /// The cover on a large tablet.
   static const _widest = 640.0;
 
-  /// Between the cover and the line about its quality.
-  static const _gap = 1.0;
+  /// Between the cover and the names.
+  static const _gap = 12.0;
 
   /// Room under the last button.
   static double _under(BuildContext context) =>
@@ -187,9 +187,6 @@ class _NowPlayingState extends State<NowPlaying> {
             ? math.max(200, 100 + scaler.scale(14) * 8)
             : (large ? 180 : 220),
         media: media,
-        quality: _lyrics && large
-            ? const SizedBox.shrink()
-            : QualityButton(player: p, accent: accent),
         controls: Center(
           heightFactor: 1,
           child: ConstrainedBox(
@@ -237,7 +234,6 @@ class _NowPlayingState extends State<NowPlaying> {
                     seeking: _held,
                   ),
                 ),
-                if (wide && !large) QualityButton(player: p, accent: accent),
               ],
             ),
           )
@@ -245,7 +241,7 @@ class _NowPlayingState extends State<NowPlaying> {
             key: const ValueKey('cover'),
             padding: EdgeInsets.fromLTRB(pad, wide ? 8 : 0, pad, 0),
             child: Align(
-              // Right above the quality and the names.
+              // Right above the names.
               alignment: Alignment.bottomCenter,
               heightFactor: wide ? 1 : null,
               child: Column(
@@ -260,10 +256,6 @@ class _NowPlayingState extends State<NowPlaying> {
                       ),
                     ),
                   ),
-                  if (wide) ...[
-                    const SizedBox(height: _gap),
-                    QualityButton(player: p, accent: accent),
-                  ],
                 ],
               ),
             ),
@@ -310,6 +302,7 @@ class _NowPlayingState extends State<NowPlaying> {
         onTap: () => QueueSheet.open(context, p),
       ),
     ];
+    final quality = QualityButton(player: p, accent: accent);
     return Padding(
       padding: EdgeInsets.fromLTRB(pad, 4, pad, _under(context)),
       child: Column(
@@ -414,17 +407,21 @@ class _NowPlayingState extends State<NowPlaying> {
             ),
           SizedBox(height: short ? 6 : 14),
           SeekBar(player: p, held: _held),
-          // Large lyrics need every line above.
-          if (_lyrics && large)
-            Center(
-              child: QualityButton(player: p, accent: accent),
-            ),
           if (dial)
-            PlayerDial(transport: transport, places: places, tight: short)
+            PlayerDial(
+              transport: transport,
+              places: places,
+              pill: quality,
+              tight: short,
+            )
           else ...[
             SizedBox(height: short ? 2 : 8),
             TransportRow(transport: transport),
-            SizedBox(height: short ? 4 : 14),
+            // Over the places, right of Plays on; large text needs the width.
+            Align(
+              alignment: large ? Alignment.center : const Alignment(.5, 0),
+              child: quality,
+            ),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [for (final x in places) Expanded(child: x)],
@@ -762,7 +759,7 @@ class _RenderCentred extends RenderShiftedBox {
   }
 }
 
-/// The cover or the lyrics, the line about the quality, and the controls.
+/// The cover or the lyrics, and the controls.
 ///
 /// All of it, from the top of the cover to the last button, has its middle at
 /// [middle], the middle of the screen, where there is room for that. The
@@ -776,9 +773,8 @@ class _MediaOverControls extends MultiChildRenderObjectWidget {
     required this.under,
     required this.minMedia,
     required Widget media,
-    required Widget quality,
     required Widget controls,
-  }) : super(children: [media, quality, controls]);
+  }) : super(children: [media, controls]);
 
   /// Of the page; [middle] counts from its top.
   final double height, middle;
@@ -826,14 +822,11 @@ class _RenderMediaOverControls extends RenderBox
     final [height, middle, cover, under, minMedia] = _sizes;
     final w = constraints.maxWidth;
     final media = firstChild!, controls = lastChild!;
-    final quality = childAfter(media)!;
     final wide = BoxConstraints.tightFor(width: w);
     controls.layout(wide, parentUsesSize: true);
-    // No wider than it is: it takes taps above itself, over the cover's end.
-    quality.layout(wide.loosen(), parentUsesSize: true);
     const gap = _NowPlayingState._gap;
-    final below = gap + quality.size.height + controls.size.height;
-    var room = math.max(minMedia - gap - quality.size.height, height - below);
+    final below = gap + controls.size.height;
+    var room = math.max(minMedia - gap, height - below);
     // Standing on the bottom of the page, how far its middle is too low; it
     // goes up by that, if the cover leaves as much. The handle has room of
     // its own.
@@ -841,14 +834,7 @@ class _RenderMediaOverControls extends RenderBox
     room -= ((top + bottom) / 2 - middle).clamp(0.0, math.max(0.0, top));
     media.layout(BoxConstraints.tightFor(width: w, height: room));
     (media.parentData! as _Slot).offset = Offset.zero;
-    (quality.parentData! as _Slot).offset = Offset(
-      (w - quality.size.width) / 2,
-      room + gap,
-    );
-    (controls.parentData! as _Slot).offset = Offset(
-      0,
-      room + gap + quality.size.height,
-    );
+    (controls.parentData! as _Slot).offset = Offset(0, room + gap);
     size = constraints.constrain(Size(w, math.max(height, room + below)));
   }
 

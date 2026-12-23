@@ -256,12 +256,12 @@ void main() {
         );
         expect(cover.top, greaterThanOrEqualTo(safe.top + 44));
         expect(
-          tester.getRect(find.byType(QualityButton)).top,
-          moreOrLessEquals(cover.bottom + 1),
+          tester.getRect(find.text('Hyperballad').last).top - cover.bottom,
+          inInclusiveRange(12, 24),
         );
       } else {
         for (final (top, bottom) in [
-          (cover.top, tester.getRect(find.byType(QualityButton)).bottom),
+          (cover.top, cover.bottom),
           (tester.getRect(find.text('Hyperballad').last).top, last.bottom),
         ]) {
           expect(
