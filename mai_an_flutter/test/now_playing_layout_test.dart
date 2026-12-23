@@ -295,7 +295,6 @@ void main() {
       ).join('\n'),
       source: 'lrclib',
     );
-    p.loudnessBoost.value = 2;
     await tester.pumpAndSettle();
     await reveal(tester, find.byIcon(Icons.lyrics_outlined));
     await tester.tap(find.byIcon(Icons.lyrics_outlined));
@@ -746,26 +745,12 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('⋮ has the whole title and Dynamism, which moves nothing', (
-    tester,
-  ) async {
-    final p = await openPlayer(
-      tester,
-      const Size(400, 800),
-      1,
-      Brightness.dark,
-    );
-    final before = tester.getRect(find.byType(Slider));
-    p.loudnessBoost.value = 3.2;
-    await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.flash_on_rounded), findsOneWidget);
-    expect(tester.getRect(find.byType(Slider)), before);
+  testWidgets('⋮ has the whole title', (tester) async {
+    await openPlayer(tester, const Size(400, 800), 1, Brightness.dark);
     await tester.tap(find.byTooltip('More about this song'));
     await tester.pumpAndSettle();
-    expect(find.text('Dynamism is on'), findsOneWidget);
-    expect(find.text('Plays this song 3.2 dB louder'), findsOneWidget);
     expect(find.text('Hyperballad'), findsNWidgets(2));
-    Navigator.of(tester.element(find.text('Dynamism is on'))).pop();
+    Navigator.of(tester.element(find.text('Hyperballad').last)).pop();
     await tester.pumpAndSettle();
     await tester.tap(close);
     await tester.pumpAndSettle();

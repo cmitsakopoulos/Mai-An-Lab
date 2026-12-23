@@ -209,12 +209,9 @@ class FakeBackend implements PlaybackBackend {
     emit();
   }
 
-  double boostDb = 0;
   var eq = List<double>.filled(10, 0);
 
   @override
-  Future<void> setLoudnessBoost(double gainDb) async => boostDb = gainDb;
-
   @override
   Future<void> setEqGains(List<double> gains) async => eq = List.of(gains);
 

@@ -28,7 +28,6 @@ class _FakePlayer extends ChangeNotifier implements RemotePlayer {
 
   bool _autoplay = false;
   String? _autoplayGenre;
-  final double _loudnessBoost = 0.0;
   String? lastRadioPath;
 
   @override
@@ -37,8 +36,6 @@ class _FakePlayer extends ChangeNotifier implements RemotePlayer {
   String? get autoplayGenre => _autoplayGenre;
   @override
   bool get onRoute => false;
-  @override
-  double get loudnessBoost => _loudnessBoost;
   @override
   void setAutoplay(bool on) {
     _autoplay = on;

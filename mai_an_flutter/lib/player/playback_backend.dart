@@ -97,9 +97,6 @@ abstract interface class PlaybackBackend {
   /// directly.
   set remoteControls(RemoteControls? controls);
 
-  /// Loudness enhancer target gain in dB (Flet `set_loudness_boost`).
-  Future<void> setLoudnessBoost(double gainDb);
-
   /// The graphic EQ's gains in dB, one per `kEqBands` band (dsp.dart).
   Future<void> setEqGains(List<double> gains);
 

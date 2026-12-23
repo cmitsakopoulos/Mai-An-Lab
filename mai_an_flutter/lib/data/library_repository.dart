@@ -15,7 +15,6 @@ import 'package:mai_an_core/search_result.dart' show SearchResult;
 import '../analysis/audio_features.dart' show AudioFeatures;
 import '../core/db_worker.dart';
 import '../core/py_text.dart';
-import '../player/dsp.dart';
 import '../stations/station.dart';
 import 'assistant_queries.dart';
 import 'browse_queries.dart';
@@ -527,10 +526,8 @@ class LibraryRepository {
   Future<Map<String, Track>> tracksBrief(List<String> paths) =>
       _db.run(_tracksBriefJob(paths));
 
-  /// `has_current_features`: the track has DSP features a station can seed
-  /// from.
-  /// Settings → Audio & DSP's Dynamism check: the track count, and how
-  /// many lack current features (`get_tracks_missing_features`).
+  /// The track count, and how many lack current features
+  /// (`get_tracks_missing_features`).
   Future<(int total, int missing)> featureCoverage() =>
       _db.run(_featureCoverageJob);
 
@@ -541,17 +538,14 @@ class LibraryRepository {
     ]).isNotEmpty,
   );
 
+  /// `has_current_features`: the track has DSP features a station can seed
+  /// from.
   Future<bool> hasCurrentFeatures(String path) =>
       _db.run(_hasFeaturesJob(path));
 
   /// `get_recent_tracks`: distinct paths most recently played, newest first.
   Future<List<String>> recentTrackPaths(int limit) =>
       _db.run(_recentJob(limit));
-
-  /// The play_counts row's audio features for [path] (what `reapply_dsp`
-  /// selects), or null when the track has no row.
-  Future<DspFeatures?> dspFeatures(String path) =>
-      _db.run(_dspFeaturesJob(path));
 
   /// server.py `stored_features`: a track's features in wire form, or null.
   Future<Map<String, Object?>?> storedFeatures(String path) =>
@@ -1273,26 +1267,6 @@ DbJob<List<String>> _recentJob(int limit) => (db) {
     return const [];
   }
 };
-
-/// Top-level so the job closure captures only [path] (it crosses to the DB
-/// isolate).
-DbJob<DspFeatures?> _dspFeaturesJob(String path) =>
-    (db) => _selectDspFeatures(db, path);
-
-DspFeatures? _selectDspFeatures(Database db, String path) {
-  final rows = db.select(
-    'SELECT energy, beat_strength, spectral_contrast FROM play_counts '
-    'WHERE track_path = ?',
-    [path],
-  );
-  if (rows.isEmpty) return null;
-  final r = rows.first;
-  return (
-    energy: (r['energy'] as num?)?.toDouble(),
-    beatStrength: (r['beat_strength'] as num?)?.toDouble(),
-    spectralContrast: (r['spectral_contrast'] as num?)?.toDouble(),
-  );
-}
 
 String _or(String? v, String fallback) =>
     (v == null || v.isEmpty) ? fallback : v;

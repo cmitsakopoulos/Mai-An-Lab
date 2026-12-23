@@ -67,8 +67,6 @@ class _Player extends ChangeNotifier implements RemotePlayer {
   String? autoplayGenre;
   @override
   bool onRoute = false;
-  @override
-  double loudnessBoost = 0.0;
 
   @override
   void setAutoplay(bool on) {
@@ -288,15 +286,13 @@ void main() {
   });
 
   test(
-    'now frame publishes autoplay and loudnessBoost; RPC toggles autoplay and starts radio',
+    'now frame publishes autoplay; RPC toggles autoplay and starts radio',
     () async {
       p.autoplay = true;
       p.autoplayGenre = 'ambient';
-      p.loudnessBoost = 2.4;
       share.attach(sent.add);
       expect(sent.last['autoplay'], isTrue);
       expect(sent.last['autoplayGenre'], 'ambient');
-      expect(sent.last['loudnessBoost'], 2.4);
 
       final rpc = RpcRegistry();
       share.registerRpc(rpc);

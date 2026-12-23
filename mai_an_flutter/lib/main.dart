@@ -736,15 +736,8 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     sync: sync,
     reachability: reach,
   ).registerRpc(sync.rpc);
-  final dsp = RemoteDspService(
-    config: settings,
-    player: player,
-    featureCoverage: () async {
-      final repo = library.repository;
-      if (repo == null) return (0, 0);
-      return repo.featureCoverage();
-    },
-  )..registerRpc(sync.rpc);
+  final dsp = RemoteDspService(config: settings, player: player)
+    ..registerRpc(sync.rpc);
   // Presets from and to friends (PLAN_FRIENDS F7), through the same checks
   // as the Companion's sound page.
   friends
@@ -1447,7 +1440,6 @@ Future<PlayerController> _startPlayer(
     libraryTracks: () async => library.allTracks,
     // Re-read per track change, like Flet's reapply_dsp.
     dspConfig: () async => (await AppConfig.load(dataDir)).dsp,
-    dspFeatures: library.dspFeatures,
   );
   player.autoplay = AutoPlay(player: player, library: library);
   // Flet drains on every track change, 3 s later, once the outgoing

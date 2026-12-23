@@ -65,7 +65,6 @@ class PlayerController extends ChangeNotifier {
     required this.prefs,
     required this.libraryTracks,
     this.dspConfig,
-    this.dspFeatures,
   });
 
   final PlaybackBackend backend;
@@ -78,9 +77,6 @@ class PlayerController extends ChangeNotifier {
   /// config.toml `[dsp]`, re-read on each track change as Flet's
   /// `reapply_dsp` does. Null: no per-track sound settings.
   final Future<DspConfig> Function()? dspConfig;
-
-  /// The play_counts features of a track (null: no row).
-  final Future<DspFeatures?> Function(String path)? dspFeatures;
 
   final PlayQueue queue = PlayQueue();
 
@@ -233,10 +229,6 @@ class PlayerController extends ChangeNotifier {
 
   /// Resolved cover for the playing row (a local file), if any.
   String? art;
-
-  /// Dynamism's loudness boost for the playing track, dB (0 = off). Drives
-  /// Now Playing's "DYNAMISM ACTIVE" badge (Flet `loudness_boost_db`).
-  final ValueNotifier<double> loudnessBoost = ValueNotifier(0);
 
   /// Play position → row while shuffling (the player owns the order).
   List<int> shuffleIndices = const [];
@@ -1246,18 +1238,10 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ── per-track sound (EQ preset, Dynamism) ────────────────────────────────
+  // ── the EQ, read again as each song starts ───────────────────────────────
 
   String? _dspPath;
   int _dspGen = 0;
-
-  /// Flet `audio_engine.reapply_dsp()` from Settings (the Dynamism
-  /// switch): the playing track's settings again, from the config as it
-  /// now is.
-  void reapplyDsp() {
-    _dspPath = null;
-    _applyDsp();
-  }
 
   /// `reapply_dsp`, run when the playing row changes (Flet: from
   /// `_sync_metadata_for_current`). Here it also follows background
@@ -1269,31 +1253,12 @@ class PlayerController extends ChangeNotifier {
     _dspPath = cur.path;
     final gen = ++_dspGen;
     () async {
-      DspSettings out;
       try {
-        final cfg = await loadCfg();
-        if (!cfg.dynamismEnabled) {
-          out = computeDsp(cfg, null);
-        } else {
-          // The row's own features first (as Flet reads the track dict),
-          // then the database.
-          final own = _rowFeatures(cur);
-          final f = hasDspFeatures(own)
-              ? own
-              : await dspFeatures?.call(cur.path);
-          out = computeDsp(cfg, f);
-        }
+        final gains = baseEq(await loadCfg());
+        if (gen != _dspGen || _disposed) return;
+        await backend.setEqGains(gains);
       } catch (e) {
-        debugPrint('PlayerController: DSP failed: $e');
-        out = kNeutralDsp;
-      }
-      if (gen != _dspGen || _disposed) return;
-      loudnessBoost.value = out.boostDb;
-      try {
-        await backend.setLoudnessBoost(out.boostDb);
-        await backend.setEqGains(out.bands);
-      } catch (e) {
-        debugPrint('PlayerController: applying DSP failed: $e');
+        debugPrint('PlayerController: applying the EQ failed: $e');
       }
     }();
   }
@@ -1309,16 +1274,6 @@ class PlayerController extends ChangeNotifier {
     if (autoplay != null) {
       scheduleMicrotask(() => autoplay?.onTrackChanged(path));
     }
-  }
-
-  static DspFeatures? _rowFeatures(QueueEntry row) {
-    double? n(Object? v) => v is num ? v.toDouble() : null;
-    final d = row.data;
-    return (
-      energy: n(d['energy']),
-      beatStrength: n(d['beat_strength']),
-      spectralContrast: n(d['spectral_contrast']),
-    );
   }
 
   void _show(QueueEntry? row) {
@@ -1448,7 +1403,6 @@ class PlayerController extends ChangeNotifier {
     _posLoop?.cancel();
     position.dispose();
     _onScreen.dispose();
-    loudnessBoost.dispose();
     _messages.close();
     super.dispose();
   }

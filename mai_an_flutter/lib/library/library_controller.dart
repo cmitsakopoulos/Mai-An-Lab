@@ -15,7 +15,6 @@ import '../core/progress_notify.dart';
 import '../data/library_repository.dart';
 import '../data/play_ledger.dart';
 import '../player/autoplay.dart';
-import '../player/dsp.dart';
 import '../scan/library_scanner.dart';
 import '../scan/scan_report.dart';
 import '../stations/alternatives.dart';
@@ -1046,11 +1045,6 @@ class LibraryController extends ChangeNotifier
   @override
   Future<List<String>> recentPaths(int limit) async =>
       await _repo?.recentTrackPaths(limit) ?? const [];
-
-  /// The play_counts audio features of [path] for the player's per-track
-  /// sound settings; null when the track has none or the library isn't open.
-  Future<DspFeatures?> dspFeatures(String path) async =>
-      _repo?.dspFeatures(path);
 
   /// The ledger drain's write. Throws until the library is open (writable),
   /// which keeps the ledger file for the next drain.

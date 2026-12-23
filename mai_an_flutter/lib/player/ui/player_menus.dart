@@ -178,18 +178,6 @@ class _QualityButtonState extends State<QualityButton> {
                 mainAxisSize: MainAxisSize.min,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  // Dynamism lifts this song: a mark that takes no room of
-                  // its own. The amount is in the song's menu.
-                  ValueListenableBuilder(
-                    valueListenable: widget.player.loudnessBoost,
-                    builder: (context, boost, _) => boost > 0
-                        ? Icon(
-                            Icons.flash_on_rounded,
-                            size: 14,
-                            color: context.warning,
-                          )
-                        : const SizedBox.shrink(),
-                  ),
                   Flexible(
                     child: _QualityText(
                       label: label,
@@ -360,17 +348,12 @@ Future<void> openSongMenu(BuildContext context, PlayerController player) {
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheet) => ListenableBuilder(
-      listenable: Listenable.merge([
-        player,
-        ?player.computer,
-        player.loudnessBoost,
-      ]),
+      listenable: Listenable.merge([player, ?player.computer]),
       builder: (sheet, _) {
         final transport = PlayerTransport(player);
         final lists = PlaylistActions.current;
         final friends = PhoneFriends.active;
         final album = transport.album ?? '';
-        final boost = player.loudnessBoost.value;
         void then(void Function() act) {
           Navigator.pop(sheet);
           act();
@@ -451,15 +434,6 @@ Future<void> openSongMenu(BuildContext context, PlayerController player) {
                         what: '“${player.queue.current?.title ?? 'This song'}”',
                         startMs: player.position.value.inMilliseconds,
                       ),
-                    ),
-                  ),
-                if (boost > 0)
-                  ListTile(
-                    leading: Icon(Icons.flash_on_rounded, color: sheet.warning),
-                    title: const Text('Dynamism is on'),
-                    subtitle: Text(
-                      'Plays this song ${boost.toStringAsFixed(1)} dB louder',
-                      style: TextStyle(color: sheet.tones.dim, fontSize: 12),
                     ),
                   ),
                 const SizedBox(height: 8),

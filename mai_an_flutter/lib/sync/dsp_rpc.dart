@@ -11,7 +11,7 @@ import '../settings/audio_dsp.dart' show kSystemPresets;
 import '../settings/config_controller.dart';
 import 'rpc.dart';
 
-/// Phone-side RPC handlers for 10-band EQ, Dynamism enhancement, and Punch
+/// Phone-side RPC handlers for the 10-band EQ and Punch
 /// (Phase B4).
 ///
 /// Mirrors the validation and behaviour of `audio_dsp.dart`, `punch_section.dart`,
@@ -20,7 +20,6 @@ class RemoteDspService {
   RemoteDspService({
     required this.config,
     this.player,
-    this.featureCoverage,
     Future<void> Function(PunchConfig)? onApplyPunch,
     Future<PunchMeter?> Function(Duration window)? readPunchMeter,
     this.meterInterval = const Duration(milliseconds: 100),
@@ -31,7 +30,6 @@ class RemoteDspService {
 
   final ConfigController config;
   final ValueListenable<PlayerController?>? player;
-  final Future<(int total, int missing)> Function()? featureCoverage;
   final Future<void> Function(PunchConfig) _applyPunch;
   final Future<PunchMeter?> Function(Duration window) _readPunchMeter;
   final Duration meterInterval;
@@ -110,31 +108,10 @@ class RemoteDspService {
     return parts.isEmpty ? 'empty' : parts.join(',');
   }
 
-  Future<(bool available, String? note)> _dynamismAvailability() async {
-    final fn = featureCoverage;
-    if (fn == null) return (true, null);
-    try {
-      final (total, missing) = await fn();
-      if (total == 0) {
-        return (false, 'Library is empty — add tracks first.');
-      }
-      if (missing >= total) {
-        return (
-          false,
-          '$missing track${missing != 1 ? 's' : ''} lack DSP features — run Jarvis Analyser first.',
-        );
-      }
-      return (true, null);
-    } catch (_) {
-      return (true, null);
-    }
-  }
-
-  /// Current full EQ, Dynamism, and Punch state + validation metadata.
+  /// Current full EQ and Punch state + validation metadata.
   Future<Map<String, Object?>> state() async {
     final dspCfg = DspConfig.fromToml(config.raw['dsp']);
     final punchCfg = _livePunch ?? PunchConfig.fromToml(config.raw['punch']);
-    final (dynAvailable, dynNote) = await _dynamismAvailability();
 
     final customPresets = <String, List<double>>{};
     dspCfg.customPresets.forEach((name, gains) {
@@ -148,8 +125,6 @@ class RemoteDspService {
     final gains = _liveEqGains != null
         ? List<double>.of(_liveEqGains!)
         : eqPresetBands(activePreset, dspCfg.customPresets);
-
-    final activeBoost = player?.value?.loudnessBoost.value ?? 0.0;
 
     return {
       'rev': _rev,
@@ -167,11 +142,14 @@ class RemoteDspService {
         },
         'customPresets': customPresets,
       },
+      // Dynamism is gone (5.3), Punch does its work. A Companion from
+      // before reads this and shows its switch as unavailable; the one
+      // from then on only takes autoAnalyse from it.
       'dynamism': {
-        'enabled': dspCfg.dynamismEnabled,
-        'available': dynAvailable,
-        'note': dynNote,
-        'activeBoostDb': activeBoost,
+        'enabled': false,
+        'available': false,
+        'note': null,
+        'activeBoostDb': 0.0,
         'autoAnalyse': dspCfg.autoAnalyse,
       },
       'punch': {
@@ -188,7 +166,7 @@ class RemoteDspService {
     };
   }
 
-  /// Apply partial updates for EQ, Dynamism, and/or Punch (`dsp.set`).
+  /// Apply partial updates for the EQ, analysis, and/or Punch (`dsp.set`).
   Future<Map<String, Object?>> applySet(Map<String, Object?> params) async {
     final persist = params['persist'] != false;
     final rawEq = params['eq'];
@@ -207,7 +185,6 @@ class RemoteDspService {
     var nextEqEnabled = dspCfg.equalizerEnabled;
     List<double>? nextEqGains;
     var eqChanged = false;
-    var reapplyDspNeeded = false;
 
     // ── EQ ──
     if (rawEq != null) {
@@ -243,7 +220,7 @@ class RemoteDspService {
       }
     }
 
-    // ── Dynamism ──
+    // ── Auto-analyse (in `dynamism` for older Companions' sake) ──
     if (rawDyn != null) {
       if (rawDyn is! Map) {
         throw const RpcException(
@@ -252,26 +229,6 @@ class RemoteDspService {
         );
       }
       final dyn = _stringMap(rawDyn);
-      if (dyn.containsKey('enabled')) {
-        final v = dyn['enabled'];
-        if (v is! bool) {
-          throw const RpcException(
-            RpcException.badArgs,
-            'dynamism.enabled requires a boolean',
-          );
-        }
-        if (v) {
-          final (avail, note) = await _dynamismAvailability();
-          if (!avail) {
-            throw RpcException(
-              RpcException.badArgs,
-              note ?? 'Dynamism requires analysed tracks first.',
-            );
-          }
-        }
-        dspUpdates['dynamism_enabled'] = v;
-        reapplyDspNeeded = true;
-      }
       if (dyn.containsKey('auto_analyse')) {
         final v = dyn['auto_analyse'];
         if (v is! bool) {
@@ -341,9 +298,6 @@ class RemoteDspService {
                 ))
           : List<double>.filled(kEqBands, 0.0);
       unawaited(p.backend.setEqGains(List<double>.of(appliedGains)));
-    }
-    if (reapplyDspNeeded && p != null) {
-      p.reapplyDsp();
     }
     if (nextPunch != null) {
       await _applyPunch(nextPunch);
@@ -615,7 +569,7 @@ class RemoteDspService {
     return state();
   }
 
-  /// Long-lived subscription streaming live Punch meter & Dynamism boost
+  /// Long-lived subscription streaming the live Punch meter
   /// (`dsp.meter_sub`). Stopped via `cancel {id}` or link drop.
   Map<String, Object?> _subscribeMeter(
     Map<String, Object?> params,
@@ -644,7 +598,6 @@ class RemoteDspService {
           'limiterDb': m?.limiterDb ?? 0.0,
           'headroomDb': m?.headroomDb ?? 0.0,
           'active': m?.active ?? false,
-          'activeBoostDb': player?.value?.loudnessBoost.value ?? 0.0,
         }, sub: subId);
       } catch (_) {
         // Ignore transient meter probe failures.

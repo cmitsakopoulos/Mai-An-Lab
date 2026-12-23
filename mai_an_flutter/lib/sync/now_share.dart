@@ -24,7 +24,6 @@ abstract interface class RemotePlayer implements Listenable {
 
   /// Another route was taken, and there is a queue to go back to.
   bool get onRoute;
-  double get loudnessBoost;
 
   /// Where playback really is (the UI's position isn't ticked in the
   /// background).
@@ -67,14 +66,12 @@ class PlayerRemote implements RemotePlayer {
   void addListener(VoidCallback l) {
     p.addListener(l);
     p.autoplay?.addListener(l);
-    p.loudnessBoost.addListener(l);
   }
 
   @override
   void removeListener(VoidCallback l) {
     p.removeListener(l);
     p.autoplay?.removeListener(l);
-    p.loudnessBoost.removeListener(l);
   }
 
   @override
@@ -91,8 +88,6 @@ class PlayerRemote implements RemotePlayer {
   String? get autoplayGenre => p.autoplay?.currentGenre;
   @override
   bool get onRoute => p.autoplay?.back != null;
-  @override
-  double get loudnessBoost => p.loudnessBoost.value;
   @override
   Duration get position => p.livePosition;
   @override
@@ -253,7 +248,6 @@ class NowShare {
       player.autoplay,
       player.autoplayGenre ?? '',
       player.onRoute,
-      (player.loudnessBoost * 10).round(),
       player.duration.inSeconds,
       player.art ?? '',
     ].join('|');
@@ -321,7 +315,8 @@ class NowShare {
       'autoplay': player.autoplay,
       if (player.autoplayGenre != null) 'autoplayGenre': player.autoplayGenre,
       if (player.onRoute) 'onRoute': true,
-      'loudnessBoost': double.parse(player.loudnessBoost.toStringAsFixed(2)),
+      // Dynamism's, gone in 5.3; a Companion from before still reads it.
+      'loudnessBoost': 0.0,
       'art': key != null && _artSent.contains(key) ? key : null,
       'can': can,
       'at': _sentAt.millisecondsSinceEpoch,

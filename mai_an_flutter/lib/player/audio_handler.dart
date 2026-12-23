@@ -77,8 +77,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     final effects = <AndroidAudioEffect>[];
     if (Platform.isAndroid) {
       if (stockEq) effects.add(_equalizer);
-      effects.add(_loudnessEnhancer);
-      _loudnessEnhancer.setEnabled(true);
     }
     if (Platform.isAndroid && stockEq) {
       // It starts off so the two never stack (see _attachEq).
@@ -219,7 +217,6 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   final bool stockEq;
   final _equalizer = AndroidEqualizer();
-  final _loudnessEnhancer = AndroidLoudnessEnhancer();
   late final AudioPlayer _player;
   AndroidEqualizerParameters? _equalizerParams;
 
@@ -327,7 +324,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     Repeat.none => AudioServiceRepeatMode.none,
   });
 
-  // ── EQ and loudness (Flet: set_eq_band_gain, set_loudness_boost) ─────────
+  // ── EQ (Flet: set_eq_band_gain) ──────────────────────────────────────────
 
   /// The [kEqBands] gains last asked for, re-sent when the EQ (re)attaches.
   List<double> _eqGains = List<double>.filled(kEqBands, 0);
@@ -335,16 +332,6 @@ class AudioPlayerHandler extends BaseAudioHandler
   /// True while DynamicsProcessing runs the EQ; false = the stock
   /// Equalizer's device bands stand in (below Android 9).
   bool _dpEq = false;
-
-  @override
-  Future<void> setLoudnessBoost(double gainDb) async {
-    // engine._update_player_volume: never a cut.
-    if (Platform.isAndroid) {
-      await _loudnessEnhancer.setTargetGain(gainDb < 0 ? 0 : gainDb);
-    } else if (Platform.isIOS) {
-      await MaianNative.appleSetBoost(gainDb);
-    }
-  }
 
   @override
   Future<void> setEqGains(List<double> gains) async {

@@ -16,7 +16,6 @@ void main() {
   late RpcRegistry rpc;
   late RemoteDspService service;
   late List<PunchConfig> appliedPunches;
-  late (int, int) coverage;
   late int meterCalls;
 
   Future<Map<String, Object?>> callRpc(
@@ -48,7 +47,6 @@ void main() {
     File('${tmp.path}/config.toml').writeAsStringSync('''
 [dsp]
 equalizer_enabled = false
-dynamism_enabled = false
 auto_analyse = true
 active_preset = "Flat"
 
@@ -59,11 +57,9 @@ preset = "Punchy"
     config = await ConfigController.load(ConfigStore(tmp.path));
     rpc = RpcRegistry();
     appliedPunches = [];
-    coverage = (10, 0);
     meterCalls = 0;
     service = RemoteDspService(
       config: config,
-      featureCoverage: () async => coverage,
       onApplyPunch: (c) async => appliedPunches.add(c),
       readPunchMeter: (_) async {
         meterCalls++;
@@ -86,37 +82,35 @@ preset = "Punchy"
     tmp.deleteSync(recursive: true);
   });
 
-  test(
-    'dsp.state returns EQ, Dynamism, and Punch defaults and metadata',
-    () async {
-      final res = await callRpc('dsp.state');
-      expect(res['ok'], isTrue);
-      final data = res['data']! as Map<String, Object?>;
-      final eq = data['eq']! as Map<String, Object?>;
-      final dyn = data['dynamism']! as Map<String, Object?>;
-      final punch = data['punch']! as Map<String, Object?>;
+  test('dsp.state returns EQ and Punch defaults and metadata', () async {
+    final res = await callRpc('dsp.state');
+    expect(res['ok'], isTrue);
+    final data = res['data']! as Map<String, Object?>;
+    final eq = data['eq']! as Map<String, Object?>;
+    final dyn = data['dynamism']! as Map<String, Object?>;
+    final punch = data['punch']! as Map<String, Object?>;
 
-      expect(eq['enabled'], isFalse);
-      expect(eq['activePreset'], 'Flat');
-      expect(eq['presetType'], 'system');
-      expect(eq['gains'], List.filled(kEqBands, 0.0));
-      expect(eq['centresHz'], kEqCentresHz);
-      expect(eq['minDb'], kEqMinDb);
-      expect(eq['maxDb'], kEqMaxDb);
+    expect(eq['enabled'], isFalse);
+    expect(eq['activePreset'], 'Flat');
+    expect(eq['presetType'], 'system');
+    expect(eq['gains'], List.filled(kEqBands, 0.0));
+    expect(eq['centresHz'], kEqCentresHz);
+    expect(eq['minDb'], kEqMinDb);
+    expect(eq['maxDb'], kEqMaxDb);
 
-      expect(dyn['enabled'], isFalse);
-      expect(dyn['available'], isTrue);
-      expect(dyn['autoAnalyse'], isTrue);
+    // Dynamism is gone; a Companion from before is told so.
+    expect(dyn['enabled'], isFalse);
+    expect(dyn['available'], isFalse);
+    expect(dyn['autoAnalyse'], isTrue);
 
-      expect(punch['enabled'], isFalse);
-      expect(punch['preset'], 'Punchy');
-      expect(
-        punch['presets'],
-        containsAll(['Subtle', 'Punchy', 'Heavy', 'Drop', 'Tame']),
-      );
-      expect((punch['ranges']! as Map).containsKey('attack_ms'), isTrue);
-    },
-  );
+    expect(punch['enabled'], isFalse);
+    expect(punch['preset'], 'Punchy');
+    expect(
+      punch['presets'],
+      containsAll(['Subtle', 'Punchy', 'Heavy', 'Drop', 'Tame']),
+    );
+    expect((punch['ranges']! as Map).containsKey('attack_ms'), isTrue);
+  });
 
   test(
     'dsp.set validates EQ gains and supports live vs persisted writes',
@@ -232,23 +226,22 @@ preset = "Punchy"
     },
   );
 
-  test('dsp.set enforces Dynamism feature coverage gate', () async {
-    coverage = (5, 5); // all missing
-    final refused = await callRpc('dsp.set', {
-      'dynamism': {'enabled': true},
-    });
-    expect(refused['ok'], isFalse);
-    expect((refused['err']! as Map)['code'], RpcException.badArgs);
-
-    coverage = (5, 2); // 3 analysed
-    final ok = await callRpc('dsp.set', {
-      'dynamism': {'enabled': true, 'auto_analyse': false},
-    });
-    expect(ok['ok'], isTrue);
-    final dyn = (ok['data']! as Map)['dynamism']! as Map;
-    expect(dyn['enabled'], isTrue);
-    expect(dyn['autoAnalyse'], isFalse);
-  });
+  test(
+    'Dynamism is gone: off for an older Companion, analysis stays',
+    () async {
+      final r = await callRpc('dsp.set', {
+        'dynamism': {'enabled': true, 'auto_analyse': false},
+      });
+      expect(r['ok'], isTrue);
+      expect((r['data']! as Map)['dynamism'], {
+        'enabled': false,
+        'available': false,
+        'note': null,
+        'activeBoostDb': 0.0,
+        'autoAnalyse': false,
+      });
+    },
+  );
 
   test('dsp.preset saves, applies and deletes own Punch presets', () async {
     Map<Object?, Object?> punchOf(Map<String, Object?> r) =>

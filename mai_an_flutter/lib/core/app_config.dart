@@ -52,7 +52,7 @@ class AppConfig {
   /// Missing, unrecognised and system choices follow the device.
   final Brightness? themeBrightness;
 
-  /// `[dsp]`: EQ preset and Dynamism, applied on every track change.
+  /// `[dsp]`: the EQ, applied on every track change.
   final DspConfig dsp;
 
   /// `[haptics]`: on/off and the intensity per action.
