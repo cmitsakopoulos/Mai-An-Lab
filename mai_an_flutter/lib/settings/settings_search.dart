@@ -144,7 +144,7 @@ const kSettingEntries = [
   SettingEntry(
     page: SettingsPage.audio,
     title: 'Audio & DSP',
-    subtitle: 'Equalizer, presets & dynamism enhancement',
+    subtitle: 'Equalizer, Punch & presets',
     category: 'LISTENING',
     icon: Icons.graphic_eq_rounded,
     keywords: [
@@ -347,19 +347,26 @@ const kSettingRows = [
     'Auto-analyse new tracks',
     ['auto', 'analyse', 'analyze', 'dsp', 'scan'],
   ),
-  SettingRow(SettingsPage.audio, 'audio.dynamism', 'Dynamism', [
-    'dynamism',
-    'punchiness',
-    'boost',
-    'loudness',
-    'energy',
-  ]),
   SettingRow(SettingsPage.audio, 'audio.punch', 'Punch', [
     'punch',
     'transient',
     'kick',
     'compander',
     'expander',
+    'boost',
+    // Punch took its place.
+    'dynamism',
+    'punchiness',
+  ]),
+  SettingRow(SettingsPage.audio, 'audio.punch_tuning', 'Punch fine tuning', [
+    'punch',
+    'attack',
+    'release',
+    'memory',
+    'headroom',
+    'limiter',
+    'ceiling',
+    'loudness',
   ]),
   SettingRow(SettingsPage.audio, 'audio.eq', '10-band equalizer', [
     'eq',

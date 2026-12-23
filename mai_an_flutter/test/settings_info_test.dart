@@ -46,8 +46,8 @@ void main() {
         builder: (_, set) => SettingsSection(
           children: [
             SettingsTile.toggle(
-              title: 'Dynamism',
-              info: 'Boosts gain from track energy.',
+              title: 'Punch',
+              info: 'Makes hits stand out.',
               value: value,
               onChanged: (v) => set(() => value = v),
             ),
@@ -55,15 +55,15 @@ void main() {
         ),
       ),
     );
-    await t.tap(_info('Dynamism'));
+    await t.tap(_info('Punch'));
     await t.pumpAndSettle();
-    expect(find.text('Boosts gain from track energy.'), findsOneWidget);
+    expect(find.text('Makes hits stand out.'), findsOneWidget);
     expect(value, isFalse);
 
     // The rest of the row still toggles.
-    Navigator.of(t.element(find.text('Dynamism').first)).pop();
+    Navigator.of(t.element(find.text('Punch').first)).pop();
     await t.pumpAndSettle();
-    await t.tap(find.text('Dynamism'));
+    await t.tap(find.text('Punch'));
     await t.pump();
     expect(value, isTrue);
   });

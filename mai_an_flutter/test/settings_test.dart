@@ -15,11 +15,14 @@ import 'package:mai_an_lab/core/haptics.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/library/track_query.dart';
+import 'package:mai_an_lab/player/dsp.dart' show kEqCentresHz;
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart' show Prefs;
+import 'package:mai_an_lab/player/sound_curves.dart' show kPunchReachDb;
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/settings/settings_kit.dart';
 import 'package:mai_an_lab/settings/settings_page.dart';
+import 'package:mai_an_lab/settings/sound_graph.dart';
 import 'package:mai_an_lab/soulseek/iphone_soulseek_preference.dart';
 import 'package:mai_an_lab/soulseek/iphone_soulseek_transfer.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
@@ -412,42 +415,42 @@ void main() {
       );
       expect((fileToml()['dsp']! as Map)['equalizer_enabled'], true);
 
-      await tester.tap(find.text('Custom Presets'));
-      await settle(
-        tester,
-        () => (fileToml()['dsp']! as Map)['active_preset'] == 'Custom',
-      );
-      expect((fileToml()['dsp']! as Map)['active_preset'], 'Custom');
-
-      // A gain typed into the 62 Hz field: one decimal, into Custom.
-      await tester.enterText(find.text('+0.0 dB').at(1), '2.26 dB');
-      await tester.testTextInput.receiveAction(TextInputAction.done);
+      // 62 Hz on the graph: tapped, typed, one decimal, into Custom.
+      final graph = tester.getRect(find.byType(SoundGraph));
+      final geo = SoundGeometry(graph.deflate(1).size);
+      Offset band(int i, double db) =>
+          graph.topLeft +
+          const Offset(1, 1) +
+          Offset(geo.x(kEqCentresHz[i]), geo.y(db));
+      await tester.tapAt(band(1, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('62 Hz'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '2.26 dB');
+      await tester.tap(find.text('Set'));
       await settle(tester, () => fileToml().toString().contains('2.3'));
+      expect((fileToml()['dsp']! as Map)['active_preset'], 'Custom');
       expect(((fileToml()['dsp']! as Map)['custom_presets'] as Map)['Custom'], [
         0.0,
         2.3,
         ...List.filled(8, 0.0),
       ]);
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Save Custom Preset'),
-        'Rock',
-      );
-      await tester.tap(find.text('Save preset'));
-      await settle(tester);
-      expect(notices, noticed('Cannot overwrite default presets.'));
 
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Save Custom Preset'),
-        'Night',
-      );
-      await tester.tap(find.text('Save preset'));
-      // The file, then the screen re-read from it (the Delete button shows
-      // for a custom preset): under a loaded test run the second can lag.
+      Future<void> saveAs(String name) async {
+        await tester.tap(find.text('Save the EQ as a preset'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), name);
+        await tester.tap(find.text('Save'));
+        await settle(tester);
+      }
+
+      await saveAs('Rock');
+      expect(notices, noticed('Cannot overwrite default presets.'));
+      await saveAs('Night');
       await settle(
         tester,
         () =>
             (fileToml()['dsp']! as Map)['active_preset'] == 'Night' &&
-            find.byTooltip('Delete Preset').evaluate().isNotEmpty,
+            find.text("Delete 'Night'").evaluate().isNotEmpty,
       );
       var dsp = fileToml()['dsp']! as Map;
       expect(dsp['active_preset'], 'Night');
@@ -464,7 +467,7 @@ void main() {
           '0.0, 0.0]}',
         ),
       );
-      await tester.tap(find.byTooltip('Delete Preset'));
+      await tester.tap(find.text("Delete 'Night'"));
       await tester.pumpAndSettle();
       expect(find.text("Delete 'Night'?"), findsOneWidget);
       await tester.tap(find.text('Delete'));
@@ -490,14 +493,66 @@ void main() {
       expect(punch['enabled'], true);
       expect(punch['preset'], 'Punchy');
       expect(punch['amounts'], [0.6, 0.3, 0.1, 0.0]);
-      // The tuning sections open with it.
-      expect(find.text('PUNCH · BAND AMOUNTS'), findsOneWidget);
-      expect(find.text('< 120 Hz'), findsWidgets);
 
-      await tester.tap(find.text('Reset to Punchy'));
-      await settle(tester);
+      // The graph now moves Punch: the Sub handle dragged down, past 0.
+      final graph = tester.getRect(find.byType(SoundGraph));
+      final geo = SoundGeometry(graph.deflate(1).size);
+      final sub =
+          graph.topLeft +
+          const Offset(1, 1) +
+          Offset(
+            geo.x(geo.bandCentre([120, 500, 3000], 0)),
+            geo.y(0.6 * kPunchReachDb),
+          );
+      final finger = await tester.startGesture(sub);
+      await finger.moveBy(const Offset(0, 20));
+      await finger.moveBy(Offset(0, geo.y(-2) - geo.y(4.8) - 20));
+      expect(
+        (fileToml()['punch']! as Map)['preset'],
+        'Punchy',
+        reason: 'saved when the finger lifts',
+      );
+      await finger.up();
+      await settle(
+        tester,
+        () => (fileToml()['punch']! as Map)['preset'] == 'Custom',
+      );
       punch = fileToml()['punch']! as Map;
-      expect(punch['memory_ms'], 400.0);
+      expect((punch['amounts'] as List).first, closeTo(-0.25, 1e-9));
+
+      // Own presets: saved, then one built in, then back.
+      await tester.tap(find.text('Save Punch as a preset'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Gym');
+      await tester.tap(find.text('Save'));
+      await settle(
+        tester,
+        () => (fileToml()['punch']! as Map)['preset'] == 'Gym',
+      );
+      await tester.tap(find.text('Punch preset'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Heavy').last);
+      await settle(
+        tester,
+        () => (fileToml()['punch']! as Map)['max_boost_db'] == 12.0,
+      );
+      await tester.tap(find.text('Punch preset'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Gym').last);
+      await settle(
+        tester,
+        () => (fileToml()['punch']! as Map)['max_boost_db'] == 8.0,
+      );
+      punch = fileToml()['punch']! as Map;
+      expect((punch['amounts'] as List).first, closeTo(-0.25, 1e-9));
+      expect((punch['custom_presets'] as Map).keys, ['Gym']);
+
+      // The fine tuning opens on its row.
+      expect(find.text('Limiter release'), findsNothing);
+      await tester.tap(find.text('Punch fine tuning'));
+      await tester.pumpAndSettle();
+      expect(find.text('Limiter release'), findsOneWidget);
+      expect(find.text('Between hits'), findsOneWidget);
       expect(fileToml()['dsp'], isNot(contains('punch')));
     });
 
@@ -524,14 +579,14 @@ void main() {
         await pumpSettings(tester, initial: SettingsPage.audio, height: 4200);
         await settle(tester);
         expect(tester.takeException(), isNull);
-        expect(find.text('PUNCH · BAND AMOUNTS'), findsOneWidget);
+        expect(find.byType(SoundGraph), findsOneWidget);
       });
     }
 
     testWidgets('Audio & DSP: Rebuild All asks before recomputing', (
       tester,
     ) async {
-      await pumpSettings(tester, initial: SettingsPage.audio, height: 1200);
+      await pumpSettings(tester, initial: SettingsPage.audio, height: 2600);
       await settle(tester, () => find.text('More').evaluate().isNotEmpty);
       await tester.tap(find.text('More'));
       await tester.pumpAndSettle();

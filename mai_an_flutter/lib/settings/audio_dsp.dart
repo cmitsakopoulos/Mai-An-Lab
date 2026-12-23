@@ -1,19 +1,22 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:maian_native/maian_native.dart';
 
 import '../analysis/library_analysis.dart';
-import '../core/py_num.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../player/dsp.dart';
+import '../player/punch.dart';
+import '../player/sound_curves.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/tokens.dart';
-import 'settings_kit.dart';
 import 'punch_section.dart';
+import 'settings_kit.dart';
 import 'settings_page.dart';
+import 'sound_graph.dart';
 
 const kSystemPresets = [
   'Flat',
@@ -26,17 +29,12 @@ const kSystemPresets = [
   'Vocal Booster',
 ];
 
-/// The names a custom preset may not take (`_on_save_custom_preset`).
-const _reserved = [...kSystemPresets, 'Custom'];
-
-/// settings.py `_build_audio_dsp_group` and its handlers: Dynamism, the
-/// equalizer switch, system and custom presets, the curve, the sliders and
-/// their gain fields, saving, applying and deleting custom presets.
+/// Settings → Audio & DSP: the equalizer and Punch on one graph
+/// ([SoundGraph]), their presets, Compare, Punch's fine tuning, and the
+/// acoustic index.
 ///
-/// Flet saves on every drag event of the curve and the sliders; here the
-/// gains reach the player as they move and the file when the drag ends
-/// (PORT_MAP §7). What is saved is the same: unrounded gains from the curve,
-/// one-decimal ones from the sliders and fields.
+/// Moves reach the player as they happen and config.toml when the finger
+/// lifts.
 class AudioDspGroup extends StatefulWidget {
   const AudioDspGroup({super.key, required this.deps});
 
@@ -49,119 +47,467 @@ class AudioDspGroup extends StatefulWidget {
 class _AudioDspGroupState extends State<AudioDspGroup> {
   SettingsDeps get d => widget.deps;
 
-  late bool _dynamism;
   late bool _eq;
   late bool _autoAnalyse;
 
-  /// `_eq_preset_type_radio`: "system" or "custom".
-  String _type = 'system';
-  String _preset = 'Flat';
+  /// The EQ preset by name; 'Custom' once a band is moved by hand.
+  late String _preset;
 
-  /// The file's custom presets, in file order (`dsp.custom_presets`).
+  /// The file's EQ presets, in file order, 'Custom' (the last curve made by
+  /// hand) among them.
   late Map<String, List<double>> _custom;
-
-  /// The bands' centre frequencies (Hz) and gains (dB).
-  final List<double> _freqs = kEqCentresHz;
   final List<double> _gains = List.filled(kEqBands, 0.0);
-  final double _minDb = kEqMinDb, _maxDb = kEqMaxDb;
 
-  /// `_check_dynamism_availability`.
-  bool _dynamismAvailable = true;
+  late PunchConfig _punch;
+  late Map<String, PunchConfig> _ownPunch;
+
+  SoundTool _tool = SoundTool.eq;
+
+  /// Writes on their way to the file: until they land, what is on screen is
+  /// newer than what the file says.
+  int _writing = 0;
+  bool _dragging = false;
 
   /// Recompute map (once Database → Recompute PCA) is running.
   bool _mapBusy = false;
-  String? _dynamismNote;
 
-  final _presetName = TextEditingController();
+  // ── the meter ──
+
+  final _meter = ValueNotifier<PunchMeter?>(null);
+  final _status = ValueNotifier<String>('');
+  final _loudness = PunchLoudness();
+  Timer? _poll;
+  Duration _rate = Duration.zero;
+  bool _asking = false;
+  int _reads = 0;
+
+  /// Compare is held: what plays is the plain song.
+  bool _comparing = false;
 
   @override
   void initState() {
     super.initState();
-    final cfg = DspConfig.fromToml(d.config.raw['dsp']);
-    _dynamism = cfg.dynamismEnabled;
-    _eq = cfg.equalizerEnabled;
-    _autoAnalyse = cfg.autoAnalyse;
-    _custom = Map.of(cfg.customPresets);
-    _refreshPresets(cfg.activePreset);
-    _loadGains();
-    _checkDynamism();
+    _read();
+    if (!_eq && _punch.enabled) _tool = SoundTool.punch;
+    d.config.addListener(_configChanged);
     unawaited(d.library.refreshDspCoverage());
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _runMeter();
+  }
+
+  @override
   void dispose() {
-    _presetName.dispose();
+    d.config.removeListener(_configChanged);
+    _poll?.cancel();
+    if (_comparing) _applyAll();
+    _meter.dispose();
+    _status.dispose();
     super.dispose();
   }
 
   // ── reads ────────────────────────────────────────────────────────────────
 
-  Future<void> _checkDynamism() async {
-    final repo = d.library.repository;
-    if (repo == null) return;
+  void _read() {
+    final cfg = DspConfig.fromToml(d.config.raw['dsp']);
+    _eq = cfg.equalizerEnabled;
+    _autoAnalyse = cfg.autoAnalyse;
+    _custom = Map.of(cfg.customPresets);
+    final active = cfg.activePreset;
+    _preset =
+        active == 'Custom' ||
+            kSystemPresets.contains(active) ||
+            _custom.containsKey(active)
+        ? active
+        : 'Flat';
+    _gains.setAll(0, eqPresetBands(_preset, _custom));
+    _punch = PunchConfig.fromToml(d.config.raw['punch']);
+    _ownPunch = Map.of(punchCustomPresets(d.config.raw['punch']));
+  }
+
+  /// The Companion's Sound page may move things while this is open.
+  void _configChanged() {
+    if (!mounted || _writing > 0 || _dragging) return;
+    setState(_read);
+    _runMeter();
+  }
+
+  /// Polls Punch's meter while it is on and this page is in front.
+  void _runMeter() {
+    final rate = !_punch.enabled || !TickerMode.valuesOf(context).enabled
+        ? Duration.zero
+        : MediaQuery.disableAnimationsOf(context)
+        ? const Duration(milliseconds: 250)
+        : const Duration(milliseconds: 45);
+    if (rate == _rate) return;
+    _rate = rate;
+    _poll?.cancel();
+    _poll = null;
+    if (rate == Duration.zero) {
+      _meter.value = null;
+      _status.value = '';
+      return;
+    }
+    _poll = Timer.periodic(rate, (_) => unawaited(_readMeter()));
+  }
+
+  Future<void> _readMeter() async {
+    final life = WidgetsBinding.instance.lifecycleState;
+    if (_asking || (life != null && life != AppLifecycleState.resumed)) return;
+    _asking = true;
     try {
-      final (total, missing) = await repo.featureCoverage();
-      if (!mounted) return;
-      setState(() {
-        if (total == 0) {
-          _dynamismAvailable = false;
-          _dynamismNote = '⚠ Library is empty — add tracks first.';
-        } else {
-          _dynamismAvailable = missing < total;
-          _dynamismNote = _dynamismAvailable
-              ? null
-              : '⚠ $missing track${missing != 1 ? 's' : ''} lack DSP '
-                    'features — run Jarvis Analyser first.';
-        }
-      });
-    } catch (e) {
-      debugPrint('dynamism availability check failed: $e');
+      final m = await MaianNative.punchMeter(window: _rate);
+      if (!mounted || _rate == Duration.zero) return;
+      final playing = m != null && m.active;
+      if (playing && !_comparing) _loudness.add(m, _punch);
+      if (playing || _meter.value != null) {
+        _meter.value = playing ? _settle(_meter.value, m) : null;
+      }
+      // Numbers a few times a second, or they can't be read.
+      if (_reads++ % math.max(1, 270 ~/ _rate.inMilliseconds) == 0) {
+        _status.value = playing ? _said(m) : 'Play something to see it work.';
+      }
+    } catch (_) {
+      // The next reading will do.
+    } finally {
+      _asking = false;
     }
   }
 
-  /// `_update_eq_sliders_from_active_preset`: the active preset's gains
-  /// (five-band ones resampled), or zeros.
-  void _loadGains() {
-    final gains = eqPresetBands(_preset, _custom);
-    setState(() => _gains.setAll(0, gains));
+  /// A hit shows at once and fades, so a short one can be seen.
+  static PunchMeter _settle(PunchMeter? was, PunchMeter m) {
+    if (was == null || was.bands.length != m.bands.length) return m;
+    double fade(double a, double b) =>
+        b.abs() >= a.abs() || a.sign != b.sign && b.abs() > 0.1
+        ? b
+        : a * 0.55 + b * 0.45;
+    return (
+      bands: [
+        for (var b = 0; b < m.bands.length; b++) fade(was.bands[b], m.bands[b]),
+      ],
+      levels: m.levels,
+      averages: m.averages,
+      limiterDb: fade(was.limiterDb, m.limiterDb),
+      headroomDb: m.headroomDb,
+      active: true,
+    );
   }
 
-  /// `_refresh_eq_presets_dropdown(active_value, set_radio)`.
-  void _refreshPresets(String active, {bool setRadio = true}) {
-    if (setRadio) {
-      _type = kSystemPresets.contains(active) ? 'system' : 'custom';
-    }
-    final options = _options;
-    if (!options.contains(active)) {
-      active = _type == 'system' ? 'Flat' : 'Custom';
-    }
-    _preset = active;
-  }
-
-  List<String> get _options => _type == 'system'
-      ? kSystemPresets
-      : ['Custom', ..._custom.keys.where((n) => n != 'Custom')];
+  static String _said(PunchMeter m) => [
+    if (m.headroomDb < -0.05)
+      'Turned down ${(-m.headroomDb).toStringAsFixed(1)} dB for headroom',
+    m.limiterDb < -0.05
+        ? 'Limiter ${m.limiterDb.toStringAsFixed(1)} dB'
+        : 'Limiter idle',
+  ].join(' · ');
 
   // ── writes ───────────────────────────────────────────────────────────────
 
-  Future<void> _write(Map<String, Object?> dsp) =>
-      d.config.update({'dsp': dsp});
-
-  void _applyAll() {
-    final backend = d.player.value?.backend;
-    if (backend == null || !_eq) return;
-    unawaited(backend.setEqGains(List.of(_gains)));
+  Future<bool> _write(Map<String, Map<String, Object?>> params) async {
+    _writing++;
+    try {
+      return await d.config.update(params);
+    } finally {
+      _writing--;
+    }
   }
 
-  Future<void> _onDynamism(bool v) async {
-    setState(() => _dynamism = v);
-    await _write({'dynamism_enabled': v});
-    d.player.value?.reapplyDsp();
+  void _applyEq() => unawaited(
+    d.player.value?.backend.setEqGains(
+      _eq ? List.of(_gains) : List.filled(kEqBands, 0.0),
+    ),
+  );
+
+  void _applyAll() {
+    _applyEq();
+    unawaited(applyPunch(_punch));
   }
 
   Future<void> _onAutoAnalyse(bool v) async {
     setState(() => _autoAnalyse = v);
-    await _write({'auto_analyse': v});
+    await _write({
+      'dsp': {'auto_analyse': v},
+    });
+  }
+
+  void _onEqualizer(bool v) {
+    setState(() {
+      _eq = v;
+      if (v) _tool = SoundTool.eq;
+    });
+    _applyEq();
+    unawaited(
+      _write({
+        'dsp': {'equalizer_enabled': v},
+      }),
+    );
+  }
+
+  void _onPunch(bool v) {
+    setState(() {
+      _punch = _punch.copyWith(enabled: v);
+      if (v) _tool = SoundTool.punch;
+    });
+    _loudness.clear();
+    _runMeter();
+    _savePunch();
+  }
+
+  void _savePunch() {
+    unawaited(applyPunch(_punch));
+    unawaited(_write({'punch': _punch.toToml()}));
+  }
+
+  /// A hand edit of Punch: heard now, saved when the finger lifts.
+  void _editPunch(PunchConfig c) {
+    _dragging = true;
+    setState(() => _punch = c.copyWith(preset: 'Custom'));
+    unawaited(applyPunch(_punch));
+  }
+
+  void _onMove(SoundHandle h, double v) {
+    d.haptics.trigger('eq_drag');
+    switch (h.part) {
+      case SoundPart.gain:
+        _dragging = true;
+        setState(() {
+          _gains[h.index] = v;
+          _preset = 'Custom';
+        });
+        _applyEq();
+      case SoundPart.amount:
+        _editPunch(
+          _punch.copyWith(amounts: List.of(_punch.amounts)..[h.index] = v),
+        );
+      case SoundPart.split:
+        _editPunch(
+          _punch.copyWith(
+            crossoversHz: List.of(_punch.crossoversHz)..[h.index] = v,
+          ),
+        );
+    }
+  }
+
+  void _onEnd() {
+    _dragging = false;
+    if (_tool == SoundTool.punch) return _savePunch();
+    _saveCurve();
+  }
+
+  void _saveCurve() {
+    _custom['Custom'] = List.of(_gains);
+    unawaited(
+      _write({
+        'dsp': {'custom_presets': Map.of(_custom), 'active_preset': 'Custom'},
+      }),
+    );
+  }
+
+  /// A tapped handle: type its value.
+  Future<void> _onTap(SoundHandle h) async {
+    final (title, hint, now, lo, hi) = switch (h.part) {
+      SoundPart.gain => (
+        soundHz(kEqCentresHz[h.index]),
+        'dB',
+        _gains[h.index].toStringAsFixed(1),
+        kEqMinDb,
+        kEqMaxDb,
+      ),
+      SoundPart.amount => (
+        'Punch, ${punchBandNames(_punch.crossoversHz)[h.index]}',
+        'dB per dB the band rises',
+        _punch.amounts[h.index].toStringAsFixed(2),
+        kPunchRanges['amounts']!.$1,
+        kPunchRanges['amounts']!.$2,
+      ),
+      SoundPart.split => (
+        'Split ${h.index + 1}',
+        'Hz',
+        '${_punch.crossoversHz[h.index].round()}',
+        kPunchRanges['crossovers_hz']!.$1,
+        kPunchRanges['crossovers_hz']!.$2,
+      ),
+    };
+    String n(double v) => v == v.roundToDouble() ? '${v.round()}' : '$v';
+    final text = await _ask(
+      title: title,
+      hint: hint,
+      note: 'From ${n(lo)} to ${n(hi)}',
+      value: now,
+      number: true,
+    );
+    if (text == null || !mounted) return;
+    // "2.3 dB" and "2,3" are numbers too.
+    final typed = double.tryParse(
+      text
+          .replaceAll(RegExp(r'(db|hz|×|x)\s*$', caseSensitive: false), '')
+          .replaceAll(',', '.')
+          .trim(),
+    );
+    if (typed == null || !typed.isFinite) {
+      notifySettings('That isn’t a number.');
+      return;
+    }
+    final v = typed.clamp(lo, hi).toDouble();
+    _onMove(h, switch (h.part) {
+      SoundPart.gain => (v * 10).round() / 10,
+      SoundPart.amount => (v * 100).round() / 100,
+      SoundPart.split => splitWithin(_punch.crossoversHz, h.index, v),
+    });
+    _onEnd();
+  }
+
+  // ── presets ──────────────────────────────────────────────────────────────
+
+  Iterable<String> get _ownEq =>
+      (_custom.keys.where((n) => n != 'Custom').toList()..sort());
+
+  void _onEqPreset(String name) {
+    setState(() {
+      _preset = name;
+      _gains.setAll(0, eqPresetBands(name, _custom));
+    });
+    if (_eq) _applyEq();
+    unawaited(
+      _write({
+        'dsp': {'active_preset': name},
+      }),
+    );
+  }
+
+  void _onPunchPreset(String name) {
+    if (name == 'Custom') return;
+    setState(() => _punch = _punch.withPreset(name, _ownPunch));
+    _loudness.clear();
+    _savePunch();
+  }
+
+  /// Saves the EQ or Punch, whichever the graph is on, under a typed name.
+  Future<void> _savePreset() async {
+    final eq = _tool == SoundTool.eq;
+    final typed = await _ask(
+      title: eq ? 'Save EQ preset' : 'Save Punch preset',
+      hint: 'Name',
+    );
+    final name = typed?.trim();
+    if (name == null || !mounted) return;
+    if (name.isEmpty) {
+      notifySettings('Preset name cannot be empty.');
+      return;
+    }
+    if (eq
+        ? name == 'Custom' || kSystemPresets.contains(name)
+        : isReservedPunchPreset(name)) {
+      notifySettings('Cannot overwrite default presets.');
+      return;
+    }
+    final bool ok;
+    if (eq) {
+      _custom[name] = List.of(_gains);
+      setState(() => _preset = name);
+      ok = await _write({
+        'dsp': {'custom_presets': Map.of(_custom), 'active_preset': name},
+      });
+    } else {
+      setState(() => _punch = _punch.copyWith(preset: name));
+      _ownPunch[name] = _punch;
+      ok = await _write({
+        'punch': {
+          ..._punch.toToml(),
+          'custom_presets': punchCustomPresetsToml(_ownPunch),
+        },
+      });
+    }
+    if (mounted) setState(() {});
+    notifySettings(
+      ok ? "Preset '$name' saved." : 'Failed to save preset.',
+      problem: !ok,
+    );
+  }
+
+  Future<void> _deletePreset(String name) async {
+    final eq = _tool == SoundTool.eq;
+    final ok = await confirmDelete(
+      context,
+      title: "Delete '$name'?",
+      message: eq
+          ? 'This EQ preset will be removed.'
+          : 'This Punch preset will be removed. What plays stays as it is.',
+      confirmLabel: 'Delete',
+    );
+    if (!ok || !mounted) return;
+    final bool saved;
+    if (eq) {
+      setState(() {
+        _custom.remove(name);
+        _preset = 'Flat';
+        _gains.setAll(0, eqPresetBands('Flat', _custom));
+      });
+      if (_eq) _applyEq();
+      saved = await _write({
+        'dsp': {'custom_presets': Map.of(_custom), 'active_preset': 'Flat'},
+      });
+    } else {
+      setState(() {
+        _ownPunch.remove(name);
+        _punch = _punch.copyWith(preset: 'Custom');
+      });
+      saved = await _write({
+        'punch': {
+          ..._punch.toToml(),
+          'custom_presets': punchCustomPresetsToml(_ownPunch),
+        },
+      });
+    }
+    if (!saved) {
+      notifySettings('Failed to delete preset: config not saved');
+      return;
+    }
+    notifySettings("Deleted preset '$name'.");
+  }
+
+  Future<String?> _ask({
+    required String title,
+    required String hint,
+    String? note,
+    String value = '',
+    bool number = false,
+  }) => showDialog<String>(
+    context: context,
+    builder: (_) => _AskDialog(
+      title: title,
+      hint: hint,
+      note: note,
+      value: value,
+      number: number,
+    ),
+  );
+
+  // ── Compare ──────────────────────────────────────────────────────────────
+
+  bool get _hasEffect =>
+      _punch.enabled || (_eq && _gains.any((g) => g.abs() >= 0.05));
+
+  /// The plain song while the finger is down, as loud as the song with its
+  /// effects, or the louder one would always seem the better one.
+  void _compare(bool held) {
+    if (held == _comparing) return;
+    setState(() => _comparing = held);
+    if (!held) return _applyAll();
+    var db =
+        (_eq ? eqLoudnessDb(_gains) : 0.0) +
+        (_punch.enabled ? _loudness.db : 0.0);
+    // Nothing catches a clipped song after the iPhone's EQ.
+    if (Platform.isIOS) db = math.min(db, 0);
+    unawaited(applyPunch(_punch.copyWith(enabled: false)));
+    unawaited(
+      d.player.value?.backend.setEqGains(
+        List.filled(kEqBands, db.clamp(kEqMinDb, kEqMaxDb).toDouble()),
+      ),
+    );
   }
 
   Future<void> _runAnalysis(DspEntry entry) async {
@@ -173,7 +519,6 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
       },
     );
     await d.library.refreshDspCoverage();
-    if (mounted) await _checkDynamism();
   }
 
   /// M1: `build_acoustic_edges` alone, over the features already stored
@@ -235,388 +580,194 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
     await _runAnalysis(DspEntry.recomputeAll);
   }
 
-  Future<void> _onEqualizer(bool v) async {
-    setState(() => _eq = v);
-    await _write({'equalizer_enabled': v});
-    final backend = d.player.value?.backend;
-    if (backend == null) return;
-    unawaited(
-      backend.setEqGains(v ? List.of(_gains) : List.filled(kEqBands, 0.0)),
-    );
-  }
-
-  /// `_on_preset_type_change`.
-  Future<void> _onType(String type) async {
-    final active = d.config.string('dsp', 'active_preset', 'Flat');
-    final String target;
-    if (type == 'system') {
-      target = kSystemPresets.contains(active) ? active : 'Flat';
-    } else {
-      target = active == 'Custom' || _custom.containsKey(active)
-          ? active
-          : 'Custom';
-    }
-    setState(() {
-      _type = type;
-      _refreshPresets(target, setRadio: false);
-    });
-    await _write({'active_preset': _preset});
-    _loadGains();
-    _applyAll();
-  }
-
-  /// `_on_eq_preset_select`.
-  Future<void> _onPreset(String name) async {
-    setState(() => _preset = name);
-    await _write({'active_preset': name});
-    _loadGains();
-    _applyAll();
-  }
-
-  /// A band moved (curve, slider or field): to the player now, and into
-  /// the Custom preset (switching to it first).
-  void _bandMoved(int i, double stored, double applied) {
-    setState(() => _gains[i] = stored);
-    if (_eq) {
-      final out = List.of(_gains)..[i] = applied;
-      unawaited(d.player.value?.backend.setEqGains(out));
-    }
-    if (_type != 'custom' || _preset != 'Custom') {
-      setState(() => _refreshPresets('Custom'));
-      unawaited(_write({'active_preset': 'Custom'}));
-    }
-  }
-
-  /// `_save_current_slider_gains_to_preset(name)`.
-  Future<void> _saveGainsAs(String name) async {
-    _custom[name] = List.of(_gains);
-    await _write({'custom_presets': Map.of(_custom)});
-  }
-
-  void _onCurve(int i, double gain) {
-    final rounded = pyRound1(gain);
-    if (rounded != pyRound1(_gains[i])) d.haptics.trigger('eq_drag');
-    // The curve stores what the finger says; the player gets one decimal.
-    _bandMoved(i, gain, rounded);
-  }
-
-  void _onSlider(int i, double v) {
-    final val = pyRound1(v);
-    if (_gains[i] != val) d.haptics.trigger('eq_drag');
-    _bandMoved(i, val, val);
-  }
-
-  /// `_on_gain_text_field_submit`.
-  void _onGainField(int i, String text) {
-    var s = text.trim();
-    if (s.toLowerCase().endsWith('db')) s = s.substring(0, s.length - 2).trim();
-    final parsed = double.tryParse(s);
-    final val = parsed == null
-        ? _gains[i]
-        : pyRound1(parsed).clamp(_minDb, _maxDb).toDouble();
-    if (_gains[i] == val) {
-      setState(() {}); // rewrite the field
-      return;
-    }
-    d.haptics.trigger('eq_drag');
-    _bandMoved(i, val, val);
-    unawaited(_write({'active_preset': 'Custom'}));
-    unawaited(_saveGainsAs('Custom'));
-  }
-
-  /// `_on_save_custom_preset`.
-  Future<void> _savePreset() async {
-    final name = _presetName.text.trim();
-    if (name.isEmpty) {
-      notifySettings('Preset name cannot be empty.');
-      return;
-    }
-    if (_reserved.contains(name)) {
-      notifySettings('Cannot overwrite default presets.');
-      return;
-    }
-    await _saveGainsAs(name);
-    await _write({'active_preset': name});
-    if (!mounted) return;
-    setState(() {
-      _refreshPresets(name);
-      _presetName.clear();
-    });
-    notifySettings("Preset '$name' saved successfully.");
-  }
-
-  /// `_apply_custom_preset`.
-  Future<void> _applyPreset(String name) async {
-    await _write({'active_preset': name});
-    if (!mounted) return;
-    setState(() => _refreshPresets(name));
-    _loadGains();
-    _applyAll();
-    notifySettings("Applied custom preset '$name'.");
-  }
-
-  /// `_delete_custom_preset`, after asking.
-  Future<void> _deletePreset(String name) async {
-    final ok = await confirmDelete(
-      context,
-      title: "Delete '$name'?",
-      message: 'This custom EQ preset will be removed.',
-      confirmLabel: 'Delete',
-    );
-    if (!ok || !mounted) return;
-    await _removePreset(name);
-  }
-
-  Future<void> _removePreset(String name) async {
-    _custom.remove(name);
-    final active = d.config.string('dsp', 'active_preset', 'Flat');
-    final next = active == name ? 'Flat' : active;
-    final ok = await d.config.update({
-      'dsp': {'custom_presets': Map.of(_custom), 'active_preset': next},
-    });
-    if (!mounted) return;
-    if (!ok) {
-      notifySettings('Failed to delete preset: config not saved');
-      return;
-    }
-    setState(() => _refreshPresets(next));
-    _loadGains();
-    _applyAll();
-    notifySettings("Deleted preset '$name'.");
-  }
-
   // ── UI ───────────────────────────────────────────────────────────────────
 
-  static String _freqLabel(double f) => f >= 1000
-      ? (f % 1000 != 0
-            ? '${(f / 1000).toStringAsFixed(1)} kHz'
-            : '${(f / 1000).truncate()} kHz')
-      : '${f.truncate()} Hz';
-
-  /// Python's `f"{g:+.1f}"`.
-  static String _signed(double g) {
-    final s = g.toStringAsFixed(1);
-    return s.startsWith('-') ? s : '+$s';
-  }
-
   @override
-  Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
-    final custom = _type == 'custom';
-    final customNames = _custom.keys.where((n) => n != 'Custom').toList()
-      ..sort();
-    final hasNonZero = _gains.any((g) => g.abs() >= 0.05);
-
-    return GroupBody(
-      spacing: 26,
-      children: [
-        ListenableBuilder(
-          listenable: Listenable.merge([d.library, d.library.analysis]),
-          builder: (context, _) => _acousticIndex(accent),
-        ),
-        _BoostListener(
-          deps: d,
-          builder: (boost) => SettingsSection(
-            header: 'Dynamic punchiness',
-            footer: _dynamismNote,
+  Widget build(BuildContext context) => GroupBody(
+    spacing: 26,
+    children: [
+      _sound(),
+      SettingsSection(
+        children: [
+          SettingsDisclosure(
+            title: 'Punch fine tuning',
+            subtitle: 'Timing, headroom and the limiter',
+            anchorIds: const ['audio.punch_tuning'],
             children: [
               SettingsAnchor(
-                id: 'audio.dynamism',
-                child: SettingsTile.toggle(
-                  title: 'Dynamism',
-                  // M6: the boost read-out, once a row of its own.
-                  subtitle: _dynamism && boost > 0
-                      ? '+${boost.toStringAsFixed(1)} dB on this track'
-                      : null,
-                  info:
-                      'Automatically boosts output gain from track energy and '
-                      'beat strength.',
-                  value: _dynamism,
-                  onChanged: _dynamismAvailable ? _onDynamism : null,
+                id: 'audio.punch_tuning',
+                child: PunchTuning(
+                  config: _punch,
+                  onChanged: _editPunch,
+                  onEnd: () {
+                    _dragging = false;
+                    _savePunch();
+                  },
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+      ListenableBuilder(
+        listenable: Listenable.merge([d.library, d.library.analysis]),
+        builder: (context, _) =>
+            _acousticIndex(Theme.of(context).colorScheme.primary),
+      ),
+    ],
+  );
+
+  Widget _sound() {
+    final accent = Theme.of(context).colorScheme.primary;
+    final eq = _tool == SoundTool.eq;
+    final own = eq
+        ? (_custom.containsKey(_preset) && _preset != 'Custom' ? _preset : null)
+        : (_ownPunch.containsKey(_punch.preset) ? _punch.preset : null);
+    final punchPresets = [
+      ...kPunchPresets.keys,
+      ...(_ownPunch.keys.toList()..sort()),
+    ];
+    return SettingsSection(
+      header: 'Equalizer & Punch',
+      info:
+          'The line is the equalizer. The outline is where Punch aims, and '
+          'the filled part is what it is lifting as you listen.\n\n'
+          'Drag a point or a handle to change it, or tap it to type a value.'
+          '\n\n'
+          'The small bars at the bottom are how loud each band is now; the '
+          'mark on them is its recent average. The bar at the top is what '
+          'the output takes back: headroom first, then the limiter.',
+      headerTrailing: eq && _eq && _gains.any((g) => g.abs() >= 0.05)
+          ? GestureDetector(
+              onTap: () => _onEqPreset('Flat'),
+              child: Text(
+                'Reset Flat',
+                style: TextStyle(
+                  color: accent,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            )
+          : null,
+      children: [
+        SettingsAnchor(
+          id: 'audio.eq',
+          child: SettingsTile.toggle(
+            title: '10-band equalizer',
+            info: Platform.isIOS
+                ? 'Shape the sound to match your headphones or genre. Applies '
+                      'to local music and tracks streamed from Companion.'
+                : 'Shape the sound to match your headphones or genre.',
+            value: _eq,
+            onChanged: _onEqualizer,
+          ),
+        ),
+        SettingsAnchor(
+          id: 'audio.punch',
+          child: SettingsTile.toggle(
+            title: 'Punch',
+            info:
+                'Makes kicks and bass hit harder. Each part of the sound gets '
+                'extra gain while it rises above its own recent level, so '
+                'hits and drops stand out.\n\n'
+                'A loud song is turned down a little first, so its hits have '
+                'room to rise. Pull a band below the line to soften its hits '
+                'instead.',
+            value: _punch.enabled,
+            onChanged: _onPunch,
+          ),
+        ),
+        SettingsCustomTile(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SettingsSegmented<SoundTool>(
+                value: _tool,
+                onChanged: (t) => setState(() => _tool = t),
+                options: const [
+                  SettingsOption(SoundTool.eq, 'Move the EQ'),
+                  SettingsOption(SoundTool.punch, 'Move Punch'),
+                ],
+              ),
+              const SizedBox(height: 10),
+              SoundGraph(
+                gains: _gains,
+                eqOn: _eq,
+                punch: _punch,
+                tool: _tool,
+                meter: _meter,
+                onMove: _onMove,
+                onEnd: _onEnd,
+                onTap: (h) => unawaited(_onTap(h)),
+              ),
+              const SizedBox(height: 8),
+              ValueListenableBuilder(
+                valueListenable: _status,
+                builder: (context, said, _) => Text(
+                  _comparing
+                      ? 'Without effects'
+                      : (eq ? !_eq : !_punch.enabled)
+                      ? 'Turn on ${eq ? 'the equalizer' : 'Punch'} to change '
+                            'it here.'
+                      : _punch.enabled && said.isNotEmpty
+                      ? said
+                      : 'Drag a point, or tap it to type a value.',
+                  style: SettingsStyle.subtitle(context),
                 ),
               ),
             ],
           ),
         ),
-        PunchSection(deps: d),
-        SettingsSection(
-          header: 'Equalizer',
-          info: Platform.isIOS
-              ? 'Applies to local music and tracks streamed from Companion.'
-              : null,
-          headerTrailing: _eq && hasNonZero
-              ? GestureDetector(
-                  onTap: () => _onPreset('Flat'),
-                  child: Text(
-                    'Reset Flat',
-                    style: TextStyle(
-                      color: accent,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                )
-              : null,
-          children: [
-            SettingsAnchor(
-              id: 'audio.eq',
-              child: SettingsTile.toggle(
-                title: '10-band equalizer',
-                info:
-                    'Shape frequency bands to match your headphones or genre.',
-                value: _eq,
-                onChanged: _onEqualizer,
-              ),
-            ),
-            SettingsCustomTile(
-              child: SettingsSegmented<String>(
-                value: _type,
-                onChanged: _onType,
-                options: const [
-                  SettingsOption('system', 'System Presets'),
-                  SettingsOption('custom', 'Custom Presets'),
-                ],
-              ),
-            ),
-            SettingsAnchor(
-              id: 'audio.preset',
-              child: SettingsPickerTile<String>(
-                title: 'Preset',
-                value: _preset,
-                options: [for (final n in _options) SettingsOption(n, n)],
-                onChanged: _onPreset,
-              ),
-            ),
-            SettingsCustomTile(child: _bands(accent)),
-            if (custom) ...[
-              SettingsCustomTile(
-                child: TextField(
-                  controller: _presetName,
-                  style: TextStyle(color: context.tones.text, fontSize: 14),
-                  decoration: InputDecoration(
-                    hintText: 'Save Custom Preset',
-                    hintStyle: TextStyle(
-                      color: context.tones.textTertiary,
-                      fontSize: 14,
-                    ),
-                    filled: true,
-                    fillColor: context.tones.surface2,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 11,
-                    ),
-                    enabledBorder: _border(context.tones.edge),
-                    focusedBorder: _border(accent, 1.3),
-                    border: _border(context.tones.edge),
-                  ),
-                  onSubmitted: (_) => _savePreset(),
+        if (_hasEffect) _CompareTile(held: _comparing, onHold: _compare),
+        SettingsAnchor(
+          id: 'audio.preset',
+          child: SettingsPickerTile<String>(
+            title: 'EQ preset',
+            value: _preset,
+            options: [
+              for (final n in kSystemPresets) SettingsOption(n, n),
+              for (final n in _ownEq) SettingsOption(n, n, subtitle: 'Yours'),
+              if (_preset == 'Custom' || _custom.containsKey('Custom'))
+                const SettingsOption(
+                  'Custom',
+                  'Custom',
+                  subtitle: 'The last curve you made by hand',
                 ),
-              ),
-              SettingsTile.action(title: 'Save preset', onTap: _savePreset),
             ],
-          ],
+            onChanged: _onEqPreset,
+          ),
         ),
-        if (custom && customNames.isNotEmpty)
-          SettingsSection(
-            header: 'Saved custom presets',
-            children: [
-              for (final name in customNames)
-                SettingsTile(
-                  leading: const SettingsIcon(Icons.equalizer_rounded),
-                  title: name,
-                  titleColor: name == _preset ? accent : null,
-                  subtitle: '[${_custom[name]!.map(_signed).join(', ')}] dB',
-                  onTap: () => _applyPreset(name),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (name == _preset)
-                        Icon(Icons.check_rounded, color: accent, size: 20),
-                      IconButton(
-                        icon: const Icon(
-                          Icons.delete_outline_rounded,
-                          size: 20,
-                        ),
-                        color: context.danger,
-                        tooltip: 'Delete Preset',
-                        onPressed: () => _deletePreset(name),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
+        SettingsPickerTile<String>(
+          title: 'Punch preset',
+          value: punchPresets.contains(_punch.preset)
+              ? _punch.preset
+              : 'Custom',
+          options: [
+            for (final n in punchPresets)
+              SettingsOption(
+                n,
+                n,
+                subtitle: kPunchPresets.containsKey(n) ? null : 'Yours',
+              ),
+            if (!punchPresets.contains(_punch.preset))
+              const SettingsOption('Custom', 'Custom'),
+          ],
+          onChanged: _onPunchPreset,
+        ),
+        SettingsTile.action(
+          title: eq ? 'Save the EQ as a preset' : 'Save Punch as a preset',
+          onTap: _savePreset,
+        ),
+        if (own != null)
+          SettingsTile.action(
+            title: "Delete '$own'",
+            destructive: true,
+            onTap: () => _deletePreset(own),
           ),
       ],
     );
   }
-
-  static OutlineInputBorder _border(Color c, [double width = 1.0]) =>
-      OutlineInputBorder(
-        borderRadius: BorderRadius.circular(Tokens.radiusControl),
-        borderSide: BorderSide(color: c, width: width),
-      );
-
-  /// The curve over a slider and gain field per band.
-  Widget _bands(Color accent) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      EqCurve(
-        freqs: _freqs,
-        gains: _gains,
-        minDb: _minDb,
-        maxDb: _maxDb,
-        enabled: _eq,
-        onChanged: _onCurve,
-        onEnd: () => _saveGainsAs('Custom'),
-      ),
-      const SizedBox(height: 16),
-      for (var i = 0; i < _gains.length; i++)
-        Padding(
-          padding: EdgeInsets.only(bottom: i == _gains.length - 1 ? 0 : 10),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 56,
-                child: Text(
-                  _freqLabel(_freqs[i]),
-                  style: TextStyle(
-                    color: context.tones.dim,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              Expanded(
-                child: SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    activeTrackColor: _eq ? accent : context.tones.dim,
-                    inactiveTrackColor: context.tones.surfaceElevated,
-                    thumbColor: _eq ? context.tones.text : context.tones.dim,
-                    trackHeight: 4,
-                  ),
-                  child: Slider(
-                    min: _minDb,
-                    max: _maxDb,
-                    divisions: ((_maxDb - _minDb) * 2).toInt(),
-                    value: _gains[i].clamp(_minDb, _maxDb).toDouble(),
-                    onChanged: _eq ? (v) => _onSlider(i, v) : null,
-                    onChangeEnd: _eq ? (_) => _saveGainsAs('Custom') : null,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              _GainField(
-                key: ValueKey('gain$i'),
-                text: '${_signed(_gains[i])} dB',
-                enabled: _eq,
-                onSubmit: (t) => _onGainField(i, t),
-              ),
-            ],
-          ),
-        ),
-    ],
-  );
 
   /// Acoustic Index: DSP feature coverage, the analyser and auto-analysis.
   Widget _acousticIndex(Color accent) {
@@ -663,8 +814,8 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
           ),
         ),
         info:
-            'Powers Auto-Play similarity walks, Dynamic Punchiness, and '
-            'Acoustic Network.',
+            'What your songs sound like, for Auto-Play\'s similarity walks '
+            'and the Acoustic Network.',
         children: [
           SettingsCustomTile(
             child: Column(
@@ -745,7 +896,8 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
             id: 'audio.auto_analyse',
             child: SettingsTile.toggle(
               title: 'Auto-analyse new tracks',
-              info: 'Computes DSP features after scans and downloads.',
+              info:
+                  'Works out what new songs sound like after scans and downloads.',
               value: _autoAnalyse,
               onChanged: _onAutoAnalyse,
             ),
@@ -756,351 +908,109 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
   }
 }
 
-/// Rebuilds with Dynamism's boost for the playing track (0 with no
-/// player), `update_loudness_boost`.
-class _BoostListener extends StatelessWidget {
-  const _BoostListener({required this.deps, required this.builder});
+/// "Hold to hear it without": the plain song for as long as it is held.
+class _CompareTile extends StatelessWidget {
+  const _CompareTile({required this.held, required this.onHold});
 
-  final SettingsDeps deps;
-  final Widget Function(double boost) builder;
+  final bool held;
+  final ValueChanged<bool> onHold;
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: deps.player,
-    builder: (context, player, _) => player == null
-        ? builder(0)
-        : ValueListenableBuilder(
-            valueListenable: player.loudnessBoost,
-            builder: (context, boost, _) => builder(boost),
+  Widget build(BuildContext context) => RawGestureDetector(
+    behavior: HitTestBehavior.opaque,
+    gestures: {
+      LongPressGestureRecognizer:
+          GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+            // Quick enough to feel like a button, long enough that a
+            // scroll that starts here stays a scroll.
+            () => LongPressGestureRecognizer(
+              duration: const Duration(milliseconds: 120),
+            ),
+            (r) => r
+              ..onLongPressStart = ((_) => onHold(true))
+              ..onLongPressEnd = ((_) => onHold(false))
+              ..onLongPressCancel = () => onHold(false),
           ),
-  );
-}
-
-/// A band's "+0.0 dB" field: submitted on enter or when focus leaves.
-class _GainField extends StatefulWidget {
-  const _GainField({
-    super.key,
-    required this.text,
-    required this.enabled,
-    required this.onSubmit,
-  });
-
-  final String text;
-  final bool enabled;
-  final ValueChanged<String> onSubmit;
-
-  @override
-  State<_GainField> createState() => _GainFieldState();
-}
-
-class _GainFieldState extends State<_GainField> {
-  late final _c = TextEditingController(text: widget.text);
-  final _focus = FocusNode();
-
-  @override
-  void initState() {
-    super.initState();
-    _focus.addListener(() {
-      if (!_focus.hasFocus) widget.onSubmit(_c.text);
-    });
-  }
-
-  @override
-  void didUpdateWidget(_GainField old) {
-    super.didUpdateWidget(old);
-    if (!_focus.hasFocus && _c.text != widget.text) _c.text = widget.text;
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    _focus.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 72,
-    height: 32,
-    child: TextField(
-      controller: _c,
-      focusNode: _focus,
-      enabled: widget.enabled,
-      textAlign: TextAlign.right,
-      style: TextStyle(
-        color: context.tones.text,
-        fontSize: 11,
-        fontWeight: FontWeight.w700,
-        fontFeatures: [FontFeature.tabularFigures()],
-      ),
-      decoration: InputDecoration(
-        isDense: true,
-        filled: true,
-        fillColor: context.tones.surface2,
-        contentPadding: const EdgeInsets.symmetric(vertical: 7, horizontal: 8),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: BorderSide(color: context.tones.edge),
-        ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: BorderSide(color: context.tones.edge),
+    },
+    child: ColoredBox(
+      color: held ? context.tones.surface2 : Colors.transparent,
+      child: IgnorePointer(
+        child: SettingsTile(
+          title: held ? 'Playing without effects' : 'Hold to compare',
+          subtitle: 'Hear the song without them, just as loud',
+          trailing: Icon(
+            Icons.compare_rounded,
+            size: 20,
+            color: held
+                ? Theme.of(context).colorScheme.primary
+                : context.tones.dim,
+          ),
         ),
       ),
-      onSubmitted: widget.onSubmit,
     ),
   );
 }
 
-/// settings.py `EqualizerCurve`: the bands as a smooth curve over a dB
-/// grid. A drag moves the node nearest the finger (within 35 px), a tap the
-/// band nearest in x (within 45 px).
-class EqCurve extends StatefulWidget {
-  const EqCurve({
-    super.key,
-    required this.freqs,
-    required this.gains,
-    required this.minDb,
-    required this.maxDb,
-    required this.enabled,
-    required this.onChanged,
-    required this.onEnd,
+/// Asks for a name or a number.
+class _AskDialog extends StatefulWidget {
+  const _AskDialog({
+    required this.title,
+    required this.hint,
+    required this.value,
+    required this.number,
+    this.note,
   });
 
-  final List<double> freqs, gains;
-  final double minDb, maxDb;
-  final bool enabled;
-  final void Function(int band, double gain) onChanged;
-  final VoidCallback onEnd;
+  final String title, hint, value;
+  final String? note;
+  final bool number;
 
   @override
-  State<EqCurve> createState() => _EqCurveState();
+  State<_AskDialog> createState() => _AskDialogState();
 }
 
-class _EqCurveState extends State<EqCurve> {
-  int? _active;
-  Size _size = Size.zero;
+class _AskDialogState extends State<_AskDialog> {
+  late final _text = TextEditingController(text: widget.value)
+    ..selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: widget.value.length,
+    );
 
-  _EqGeometry get _geo =>
-      _EqGeometry(_size, widget.freqs.length, widget.minDb, widget.maxDb);
-
-  void _tap(Offset p) {
-    if (!widget.enabled) return;
-    int? best;
-    var bestDx = double.infinity;
-    for (var i = 0; i < widget.freqs.length; i++) {
-      final dx = (p.dx - _geo.x(i)).abs();
-      if (dx < bestDx) {
-        bestDx = dx;
-        best = i;
-      }
-    }
-    if (best != null && bestDx < 45) {
-      widget.onChanged(best, _geo.gainAt(p.dy));
-      widget.onEnd();
-    }
-  }
-
-  void _start(Offset p) {
-    if (!widget.enabled) return;
-    _active = null;
-    var best = double.infinity;
-    for (var i = 0; i < widget.freqs.length; i++) {
-      final dist = (p - Offset(_geo.x(i), _geo.y(widget.gains[i]))).distance;
-      if (dist < best && dist < 35) {
-        best = dist;
-        _active = i;
-      }
-    }
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
-    return Container(
-      height: 196,
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFF141416), Color(0xFF0A0A0C)],
-        ),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: context.tones.edge),
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: TextField(
+      controller: _text,
+      autofocus: true,
+      maxLength: widget.number ? 12 : 80,
+      keyboardType: widget.number
+          ? const TextInputType.numberWithOptions(signed: true, decimal: true)
+          : TextInputType.text,
+      decoration: InputDecoration(
+        hintText: widget.hint,
+        helperText: widget.note,
+        suffixText: widget.number && widget.hint.length < 4
+            ? widget.hint
+            : null,
+        counterText: '',
       ),
-      child: LayoutBuilder(
-        builder: (context, box) {
-          _size = box.biggest;
-          return GestureDetector(
-            onTapDown: (e) => _tap(e.localPosition),
-            onPanStart: (e) => _start(e.localPosition),
-            onPanUpdate: (e) {
-              final i = _active;
-              if (!widget.enabled || i == null) return;
-              widget.onChanged(i, _geo.gainAt(e.localPosition.dy));
-            },
-            onPanEnd: (_) {
-              if (_active != null) widget.onEnd();
-              _active = null;
-            },
-            child: CustomPaint(
-              size: _size,
-              painter: _EqPainter(
-                geo: _geo,
-                gains: widget.gains,
-                freqs: widget.freqs,
-                color: widget.enabled
-                    ? accent
-                    : Colors.white.withValues(alpha: 0.3),
-                fillOpacity: widget.enabled ? 0.18 : 0.05,
-              ),
-            ),
-          );
-        },
+      onSubmitted: (v) => Navigator.pop(context, v),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
       ),
-    );
-  }
-}
-
-class _EqGeometry {
-  _EqGeometry(this.size, this.n, this.minDb, this.maxDb);
-
-  final Size size;
-  final int n;
-  final double minDb, maxDb;
-
-  static const _mx = 40.0, _my = 25.0;
-
-  double x(int i) =>
-      n <= 1 ? size.width / 2 : _mx + i * (size.width - 2 * _mx) / (n - 1);
-
-  double y(double gain) =>
-      size.height -
-      _my -
-      (gain - minDb) / (maxDb - minDb) * (size.height - 2 * _my);
-
-  double gainAt(double y) {
-    final g =
-        minDb +
-        (size.height - _my - y) / (size.height - 2 * _my) * (maxDb - minDb);
-    return math.max(minDb, math.min(maxDb, g));
-  }
-}
-
-class _EqPainter extends CustomPainter {
-  _EqPainter({
-    required this.geo,
-    required this.gains,
-    required this.freqs,
-    required this.color,
-    required this.fillOpacity,
-  }) : _snapshot = List.of(gains);
-
-  final _EqGeometry geo;
-  final List<double> gains, freqs;
-  final List<double> _snapshot;
-  final Color color;
-  final double fillOpacity;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final faint = Colors.white.withValues(alpha: 0.06);
-    final center = geo.y(0);
-    canvas.drawLine(
-      Offset(0, center),
-      Offset(w, center),
-      Paint()..color = Colors.white.withValues(alpha: 0.12),
-    );
-    for (final db in [10.0, -10.0]) {
-      final y = geo.y(db);
-      for (var x = 0.0; x < w; x += 8) {
-        canvas.drawLine(
-          Offset(x, y),
-          Offset(math.min(x + 4, w), y),
-          Paint()..color = faint,
-        );
-      }
-    }
-    void label(
-      String text,
-      double x,
-      double y, {
-      double alpha = 0.4,
-      bool centred = false,
-    }) {
-      final tp = TextPainter(
-        text: TextSpan(
-          text: text,
-          style: TextStyle(
-            color: Colors.white.withValues(alpha: alpha),
-            fontSize: 9,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, Offset(centred ? x - tp.width / 2 : x, y));
-    }
-
-    label('+10 dB', 5, geo.y(10) - 12);
-    label('0 dB', 5, center - 12);
-    label('-10 dB', 5, geo.y(-10) - 12);
-
-    final pts = [
-      for (var i = 0; i < _snapshot.length; i++)
-        Offset(geo.x(i), geo.y(_snapshot[i])),
-    ];
-    if (pts.isEmpty) return;
-    Path curve(Path p) {
-      for (var i = 0; i < pts.length - 1; i++) {
-        final p0 = pts[i], p1 = pts[i + 1];
-        final cx = p0.dx + (p1.dx - p0.dx) / 2;
-        p.cubicTo(cx, p0.dy, cx, p1.dy, p1.dx, p1.dy);
-      }
-      return p;
-    }
-
-    final fill =
-        curve(
-            Path()
-              ..moveTo(pts.first.dx, center)
-              ..lineTo(pts.first.dx, pts.first.dy),
-          )
-          ..lineTo(pts.last.dx, center)
-          ..close();
-    canvas.drawPath(
-      fill,
-      Paint()..color = color.withValues(alpha: fillOpacity),
-    );
-    canvas.drawPath(
-      curve(Path()..moveTo(pts.first.dx, pts.first.dy)),
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.5
-        ..isAntiAlias = true,
-    );
-    for (var i = 0; i < pts.length; i++) {
-      canvas.drawCircle(pts[i], 5, Paint()..color = color);
-      canvas.drawCircle(pts[i], 1.5, Paint()..color = Colors.black);
-      final f = i < freqs.length ? freqs[i] : 0.0;
-      label(
-        f >= 1000
-            ? '${f % 1000 == 0 ? (f ~/ 1000) : (f / 1000).toStringAsFixed(1)}k'
-            : '${f.truncate()}',
-        pts[i].dx,
-        size.height - 18,
-        alpha: 0.5,
-        centred: true,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_EqPainter old) =>
-      old.color != color ||
-      old.fillOpacity != fillOpacity ||
-      old.geo.size != geo.size ||
-      !listEquals(old._snapshot, _snapshot);
+      TextButton(
+        onPressed: () => Navigator.pop(context, _text.text),
+        child: Text(widget.number ? 'Set' : 'Save'),
+      ),
+    ],
+  );
 }
