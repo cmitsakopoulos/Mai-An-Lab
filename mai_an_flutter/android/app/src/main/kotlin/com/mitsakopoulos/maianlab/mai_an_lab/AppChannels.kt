@@ -8,6 +8,7 @@ import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
+import android.view.WindowManager
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.lang.ref.WeakReference
@@ -69,6 +70,15 @@ object AppChannels {
                 // and the UI comes back exactly as it was.
                 "moveTaskToBack" ->
                     result.success(activity?.get()?.moveTaskToBack(true) ?: false)
+                // Timed lyrics, for listeners who ask for it.
+                "keepScreenOn" -> {
+                    val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    activity?.get()?.window?.let {
+                        if (call.arguments == true) it.addFlags(flag)
+                        else it.clearFlags(flag)
+                    }
+                    result.success(null)
+                }
                 // Companion discovery (PORT_MAP §1 row 17).
                 "defaultRouteIpv4" -> result.success(defaultRouteIpv4(app))
                 // Remote link (A5): heavy transfers say when they'd use

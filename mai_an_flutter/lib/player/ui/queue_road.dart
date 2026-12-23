@@ -172,7 +172,7 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
   /// From the places things had to the ones they have now.
   late final _trip = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 450),
+    duration: Tokens.motionSong,
     value: 1,
   );
   Map<(QueueEntry, int), _Place> _from = {};
@@ -306,7 +306,9 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
       _scene = scene;
     });
     _trip
-      ..duration = Duration(milliseconds: _arriving != null ? 450 : 260)
+      ..duration = _arriving != null
+          ? Tokens.motionSong
+          : const Duration(milliseconds: 260)
       ..forward(from: 0);
   }
 
@@ -743,7 +745,7 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
             behavior: HitTestBehavior.opaque,
             onTap: () {
               if (picked) return;
-              Haptics.current?.trigger('select');
+              Haptics.current?.trigger('route_pick');
               routes.pick(i);
             },
             child: _Fade(
@@ -1143,6 +1145,8 @@ class RoadCard extends StatelessWidget {
                           const SizedBox(height: 2),
                           if (route != null)
                             detail('${route.label} · after this song')
+                          else if (routes.hint)
+                            detail('Tap a grey road to change direction')
                           else if (next == null)
                             detail(
                               ap != null && !ap.enabled && !player.shuffle

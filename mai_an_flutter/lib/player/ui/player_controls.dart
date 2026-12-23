@@ -130,9 +130,13 @@ class TransportRow extends StatelessWidget {
 
 /// The seek bar, and under it the times with the quality between them.
 class SeekBar extends StatefulWidget {
-  const SeekBar({super.key, required this.player});
+  const SeekBar({super.key, required this.player, this.held});
 
   final PlayerController player;
+
+  /// Told the time under the finger while it drags, and null after: the
+  /// lyrics go along with it.
+  final ValueNotifier<Duration?>? held;
 
   @override
   State<SeekBar> createState() => _SeekBarState();
@@ -141,6 +145,18 @@ class SeekBar extends StatefulWidget {
 class _SeekBarState extends State<SeekBar> {
   /// While dragging, the slider shows the thumb, not the player.
   double? _held;
+
+  void _hold(double v) {
+    setState(() => _held = v);
+    widget.held?.value = PlayerTransport(widget.player).duration * v;
+  }
+
+  void _letGo(double v) {
+    final transport = PlayerTransport(widget.player);
+    setState(() => _held = null);
+    transport.seek(transport.duration * v);
+    widget.held?.value = null;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -186,33 +202,49 @@ class _SeekBarState extends State<SeekBar> {
           children: [
             SizedBox(
               height: 28,
-              child: SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  activeTrackColor: accent,
-                  inactiveTrackColor: context.tones.text.withValues(alpha: .16),
-                  trackHeight: 4,
-                  thumbShape: const RoundSliderThumbShape(
-                    enabledThumbRadius: 7,
-                    elevation: 0,
-                    pressedElevation: 0,
+              // Thicker under a finger, with the time above it.
+              child: TweenAnimationBuilder(
+                tween: Tween(end: _held == null ? 0.0 : 1.0),
+                duration: Tokens.motionFast,
+                curve: Tokens.curveIn,
+                builder: (context, grip, _) => SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    activeTrackColor: accent,
+                    inactiveTrackColor: context.tones.text.withValues(
+                      alpha: .16,
+                    ),
+                    trackHeight: 4 + 4 * grip,
+                    showValueIndicator: ShowValueIndicator.onDrag,
+                    valueIndicatorShape:
+                        const RoundedRectSliderValueIndicatorShape(),
+                    valueIndicatorColor: accent,
+                    valueIndicatorTextStyle: DefaultTextStyle.of(context).style
+                        .copyWith(
+                          color: Tokens.onAccent(accent),
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                    thumbShape: RoundSliderThumbShape(
+                      enabledThumbRadius: 7 + 2 * grip,
+                      elevation: 0,
+                      pressedElevation: 0,
+                    ),
+                    trackShape: const _EdgeToEdgeTrack(),
                   ),
-                  trackShape: const _EdgeToEdgeTrack(),
-                ),
-                child: Slider(
-                  value: has
-                      ? (pos.inMilliseconds / dur.inMilliseconds).clamp(
-                          0.0,
-                          1.0,
-                        )
-                      : 0,
-                  semanticFormatterCallback: (v) => fmtTime(dur * v),
-                  onChanged: has ? (v) => setState(() => _held = v) : null,
-                  onChangeEnd: has
-                      ? (v) {
-                          setState(() => _held = null);
-                          transport.seek(dur * v);
-                        }
-                      : null,
+                  child: Slider(
+                    value: has
+                        ? (pos.inMilliseconds / dur.inMilliseconds).clamp(
+                            0.0,
+                            1.0,
+                          )
+                        : 0,
+                    label: fmtTime(pos),
+                    semanticFormatterCallback: (v) => fmtTime(dur * v),
+                    onChangeStart: has ? _hold : null,
+                    onChanged: has ? _hold : null,
+                    onChangeEnd: has ? _letGo : null,
+                  ),
                 ),
               ),
             ),

@@ -76,18 +76,6 @@ bool hasPcaCoordsJob(Database db) => db.select('''
             WHERE pc.pca_coords IS NOT NULL LIMIT 1
         ''').isNotEmpty;
 
-/// library.py `load_library`: with no seed and nothing playing, the graph
-/// starts from "any single path that has PCA coords".
-String anyPcaPathJob(Database db) {
-  final rows = db.select('''
-                            SELECT pc.track_path
-                            FROM play_counts pc
-                            INNER JOIN tracks t ON t.path = pc.track_path
-                            WHERE pc.pca_coords IS NOT NULL LIMIT 1
-                            ''');
-  return rows.isEmpty ? '' : rows.first.values.first as String;
-}
-
 /// `get_neighbors(track_path, k, edge_kind)`: the [k] heaviest edges, either
 /// across every tier (`edgeKind == null`) or restricted to one tier.
 DbJob<List<NeighborRow>> neighborsJob(String path, int k, {String? edgeKind}) =>

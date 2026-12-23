@@ -107,6 +107,10 @@ abstract final class Tokens {
   static const motionFast = Duration(milliseconds: 160);
   static const motionBase = Duration(milliseconds: 220);
   static const motionSlow = Duration(milliseconds: 320);
+
+  /// One song giving way to another: cover, background, names and the road
+  /// all take this long, so it reads as one change.
+  static const motionSong = Duration(milliseconds: 420);
   static const curveIn = Curves.easeOutCubic;
   static const curveOut = Curves.easeInCubic;
 

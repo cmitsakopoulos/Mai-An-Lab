@@ -105,7 +105,10 @@ class Artwork extends StatelessWidget {
           children: [
             if (placeholder != null) base,
             AnimatedSwitcher(
-              duration: const Duration(milliseconds: 250),
+              duration: Tokens.motionSong,
+              // The old cover stays whole underneath until the new one covers
+              // it. Two half-clear covers would let the page through.
+              switchOutCurve: const Threshold(0),
               child: p == null || p.isEmpty
                   ? const SizedBox.shrink()
                   : imageFor(p),

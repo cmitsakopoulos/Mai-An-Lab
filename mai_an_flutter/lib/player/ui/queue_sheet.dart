@@ -423,7 +423,7 @@ class _QueueSheetState extends State<QueueSheet> {
                         !player.shuffle && player.autoplay?.enabled == true;
                     final said = _ways.take();
                     if (said == null) return;
-                    Haptics.current?.trigger('select');
+                    Haptics.current?.trigger('route_take');
                     if (same) {
                       // The road shows it. Only say more when Auto-Play or
                       // shuffle changed as well.

@@ -42,7 +42,7 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 | R3 | Road: alternative routes | Built, needs phone and real library |
 | R4 | Road: Companion | Built, needs phone |
 | P5 | Mini player polish | Done, needs phone |
-| Z1 | Finish: extra polish, texts, release notes | Not started |
+| Z1 | Finish: extra polish, texts, release notes | Done, needs phone |
 
 Order: P1, C1, L1, then P2 and P3 together, F1, P4, R1 to R4, P5, Z1. C1 comes
 early because the lyrics, the seek bar and the road all depend on it. F1 and P4
@@ -51,6 +51,32 @@ come before R1 because the road needs covers and sits inside the queue sheet.
 Each step has its own commits and leaves the app fit to release. Work doesn't
 wait for phone tests overnight: they are collected in the progress log for the
 morning.
+
+## To check on the phones
+
+In order of risk. Details are under "Needs phone" in each entry below.
+
+- [ ] **Taking a route:** the song plays to its end, the route follows without a
+  gap, and **My queue** brings everything back. Also in a song's last seconds,
+  and with headphone and lock-screen buttons right after.
+- [ ] **How good the routes are** on the real library: listen to about 10. How
+  often is there one, and how soon after a song starts?
+- [ ] **Hidden gestures.** Are they found without being told: double tap for 10
+  seconds, swipe to remove, swipe on the mini player? Is Previous missed there?
+- [ ] **Feel.** Pulling the player down, catching the arrow with a thumb, the
+  change of song, the vibration.
+- [ ] **Lyrics.** On time by ear, on the speaker and on Bluetooth. Keep the screen
+  on, on both phones.
+- [ ] **Long queue.** Scroll with the whole library shuffled.
+- [ ] **Battery.** An hour with the road open and an hour with lyrics open, and
+  frame times in profile mode.
+- [ ] **With the Companion.** Routes with the phone playing and with the computer
+  playing, and an older version on either side.
+- [ ] **iPhone.** The first build: `AppDelegate.swift` changed and has not been
+  compiled.
+
+Undecided: delete `mini_player_presence.dart` (used by nothing since `60c69194`)
+or keep it.
 
 ## Progress log
 
@@ -316,6 +342,45 @@ keep it if the dock may return.
 in light, dark, with a dark accent and with large text.
 
 **Needs phone.** How the swipe feels, and whether Previous is missed.
+
+### Z1, 2026-12-23: finish
+
+**Polish.**
+
+- The lyrics follow the finger on the seek bar, and go back to the song when it
+  lets go. A list scrolled by hand stops being held as soon as the bar is used.
+- Cover, background, names and the road's glide all take 420 ms. The old cover
+  and background stay whole underneath, so nothing dips to black between two
+  songs. A swiped cover doesn't fade as well. The old names go before the new
+  ones come, so they are never read through each other.
+- The seek bar is twice as thick under a finger and shows the time above it.
+- Vibration: a tick on looking at a road, a click on taking it, each with its own
+  setting. Choices made for the old map carry over.
+- "Tap a grey road to change direction" stands on the card above the road for
+  8 seconds, the first time there is another way to go, and never again.
+- **Keep the screen on** is in the lyrics' ⋯ menu, not in Settings: that is where
+  the need comes up. Off by default. It ends on pause, and when the lyrics, the
+  player or the app are left.
+
+**Texts.** `CHANGELOG.md`, and the Roadmap's line in `docs/site.json` (only that
+line; the user's own changes there are not part of the commit). The site has no
+picture of the Roadmap.
+
+**Removed.** One unused library query. Nothing else from the old design is left
+except `mini_player_presence.dart`, see P5.
+
+**Battery.** Nothing here runs at rest. The lyrics change at most once per line
+while the bar is dragged.
+
+**Critical look.** A test found that choosing Keep the screen on would have
+thrown an error. Fixed before it was committed.
+
+**Checked.** Full suite 1,988 passed, 12 failed, all known from before. The
+Android code compiles. **The iPhone part of Keep the screen on (4 lines in
+`AppDelegate.swift`) has not been compiled:** that needs a Mac.
+
+**Needs phone.** Vibration, Keep the screen on for both phones, and whether 420 ms
+feels right.
 
 ## Decisions
 
@@ -749,17 +814,17 @@ for the **playing** song (`_ensureArt`).
 
 **Extra polish, in order of value**
 
-- [ ] **Lyrics while seeking:** dragging the seek bar with lyrics open shows the
+- [x] **Lyrics while seeking:** dragging the seek bar with lyrics open shows the
   line at that moment.
-- [ ] **One change of song:** cover, background, title and arrow change
+- [x] **One change of song:** cover, background, title and arrow change
   together, instead of each at its own pace.
-- [ ] **Seek bar** thickens slightly while held and shows the time.
-- [ ] **Vibration:** a tick when a route is selected, a click when it is taken.
+- [x] **Seek bar** thickens slightly while held and shows the time.
+- [x] **Vibration:** a tick when a route is selected, a click when it is taken.
   Three vibration settings belong to a screen the app no longer shows
   (`network_tap`, `network_walk`, `network_reseed`); rename and reuse them.
 - [x] **Swipe up on the player** opens the queue.
-- [ ] **One hint, once:** "Tap a grey road to change direction".
-- [ ] **Keep the screen on** while timed lyrics are open and playing. A setting,
+- [x] **One hint, once:** "Tap a grey road to change direction".
+- [x] **Keep the screen on** while timed lyrics are open and playing. A setting,
   off by default.
 
 **Left out on purpose:** a waveform seek bar (every song would need decoding
@@ -767,9 +832,9 @@ first), beat-driven effects, 3D, and automatic route changes.
 
 **Before release**
 
-- [ ] Remove code and settings nothing uses any more.
-- [ ] `CHANGELOG.md` entry.
-- [ ] `docs/site.json` describes the Roadmap as a path "on that map", which will
+- [x] Remove code and settings nothing uses any more.
+- [x] `CHANGELOG.md` entry.
+- [x] `docs/site.json` describes the Roadmap as a path "on that map", which will
   be wrong. Update the text and screenshots.
 
 ---

@@ -791,7 +791,6 @@ class LibraryRepository {
 
   // The Acoustic Network view (network_queries.dart).
   Future<bool> hasPcaCoords() => _db.run(hasPcaCoordsJob);
-  Future<String> anyPcaPath() => _db.run(anyPcaPathJob);
   Future<List<NeighborRow>> networkNeighbors(
     String path,
     int k, {

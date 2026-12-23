@@ -129,13 +129,17 @@ class HapticsConfig {
     ('swipe_back', 'Swipe back', 'Leaving a page with a swipe', 'fall'),
     ('eq_drag', 'EQ & sliders', 'Each step while dragging', 'soft'),
     (
-      'network_tap',
-      'Network: tap a node',
-      'Inspecting a song in the graph',
+      'route_pick',
+      'Roadmap: look at a road',
+      'Tapping another way to go',
+      'tick',
+    ),
+    (
+      'route_take',
+      'Roadmap: take a road',
+      'Changing where the queue goes',
       'click',
     ),
-    ('network_walk', 'Network: walk', 'Each step of a walk', 'tick'),
-    ('network_reseed', 'Network: reseed', 'Rebuilding the graph', 'spin'),
     (
       'download_done',
       'Download finished',
@@ -151,11 +155,20 @@ class HapticsConfig {
     return 'click';
   }
 
+  /// The song map's settings, which the road that replaced it took over. A
+  /// choice stored under the old name counts until a new one is made.
+  static const _was = {
+    'route_pick': 'network_walk',
+    'route_take': 'network_tap',
+  };
+
   /// The stored choice for [action]: a pattern id or `none`.
   String choiceFor(String action) {
-    final p = patterns[action];
-    if (p != null && (p == 'none' || HapticPattern.byId(p) != null)) return p;
-    if (intensities[action] == 'none') return 'none';
+    for (final key in [action, ?_was[action]]) {
+      final p = patterns[key];
+      if (p != null && (p == 'none' || HapticPattern.byId(p) != null)) return p;
+      if (intensities[key] == 'none') return 'none';
+    }
     return defaultFor(action);
   }
 

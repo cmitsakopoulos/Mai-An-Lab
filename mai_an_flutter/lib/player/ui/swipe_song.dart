@@ -27,6 +27,10 @@ class _SwipeSongState extends State<SwipeSong>
   double _width = 1;
   int _swipe = 0;
 
+  /// Counts the songs swiped to. Each comes in as itself: it is already
+  /// arriving from the side, so it doesn't also fade out of the last one.
+  int _song = 0;
+
   static const _flick = 350.0;
   static const _far = .32;
 
@@ -51,6 +55,7 @@ class _SwipeSongState extends State<SwipeSong>
     );
     if (!mounted || n != _swipe) return;
     next ? widget.onNext() : widget.onPrevious();
+    setState(() => _song++);
     _at.value = next ? .5 : -.5;
     await _settle();
   }
@@ -80,7 +85,7 @@ class _SwipeSongState extends State<SwipeSong>
     onHorizontalDragCancel: widget.enabled ? _settle : null,
     child: AnimatedBuilder(
       animation: _at,
-      child: widget.child,
+      child: KeyedSubtree(key: ValueKey(_song), child: widget.child),
       builder: (context, child) {
         final at = _at.value;
         // At rest there is no layer to composite.

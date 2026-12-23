@@ -444,7 +444,7 @@ research_mode = "hybrid"
     expect([
       for (final o in swipe['options'] as List) (o as Map)['value'],
     ], containsAll(['none', 'heartbeat', 'success']));
-    expect(fields['haptics.network_tap_pattern']!['value'], 'click');
+    expect(fields['haptics.route_take_pattern']!['value'], 'click');
     expect(fields['haptics.strength']!['type'], 'slider');
 
     final res = await callRpc('settings.set', {

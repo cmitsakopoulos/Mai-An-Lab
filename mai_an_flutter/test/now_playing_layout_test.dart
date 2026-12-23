@@ -609,13 +609,10 @@ void main() {
     final node = tester.getSemantics(
       find.bySemanticsLabel(RegExp('^Hyperballad, ')),
     );
-    expect(
-      [
-        for (final id in node.getSemanticsData().customSemanticsActionIds!)
-          CustomSemanticsAction.getAction(id)?.label,
-      ],
-      contains('Previous song'),
-    );
+    expect([
+      for (final id in node.getSemanticsData().customSemanticsActionIds!)
+        CustomSemanticsAction.getAction(id)?.label,
+    ], contains('Previous song'));
     expect(p.currentPath, isNotEmpty);
   }, variant: phones);
 
@@ -649,6 +646,41 @@ void main() {
     await tester.tap(close);
     await tester.pumpAndSettle();
   }, variant: phones);
+
+  testWidgets('the seek bar thickens and says the time under a finger', (
+    tester,
+  ) async {
+    final p = await openPlayer(
+      tester,
+      const Size(400, 800),
+      1,
+      Brightness.dark,
+    );
+    final bar = find.byType(Slider);
+    double thick() => SliderTheme.of(tester.element(bar)).trackHeight!;
+    expect(thick(), 4);
+    final before = p.position.value;
+    late TestGesture g;
+    await tester.runAsync(() async {
+      g = await tester.startGesture(tester.getCenter(bar));
+      await g.moveBy(const Offset(40, 0));
+    });
+    await tester.pumpAndSettle();
+    expect(thick(), 8);
+    final slider = tester.widget<Slider>(bar);
+    expect(slider.label, fmtTime(p.duration * slider.value));
+    expect(slider.value, greaterThan(.5));
+    expect(p.position.value, before);
+    await tester.runAsync(() async {
+      await g.up();
+      await p.settled;
+    });
+    await tester.pumpAndSettle();
+    expect(thick(), 4);
+    expect(p.position.value, greaterThan(p.duration ~/ 2));
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+  });
 
   testWidgets('⋯ has the whole title and Dynamism, which moves nothing', (
     tester,

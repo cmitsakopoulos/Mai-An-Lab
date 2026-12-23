@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart' show SongLyrics;
 import 'package:mai_an_lab/data/library_repository.dart';
@@ -27,6 +28,8 @@ void main() {
   late Directory dir;
   late FakeBackend backend;
   late PlayerController p;
+
+  final seeking = ValueNotifier<Duration?>(null);
 
   Future<void> open(WidgetTester tester, {bool still = false}) async {
     tester.view.devicePixelRatio = 1;
@@ -75,7 +78,11 @@ void main() {
             disableAnimations: still,
           ),
           child: Scaffold(
-            body: LyricsPanel(player: p, accent: Colors.amber),
+            body: LyricsPanel(
+              player: p,
+              accent: Colors.amber,
+              seeking: seeking,
+            ),
           ),
         ),
       ),
@@ -228,6 +235,83 @@ void main() {
       ),
       isTrue,
     );
+  });
+
+  testWidgets('the words go along with a finger on the seek bar', (
+    tester,
+  ) async {
+    await open(tester);
+    await at(tester, 6500);
+    expect(scaleOf(tester, find.text('First line')), 1);
+    seeking.value = const Duration(milliseconds: 24500);
+    await tester.pumpAndSettle();
+    expect(scaleOf(tester, find.text('Last line')), 1);
+    // The song playing on underneath doesn't pull them back.
+    await at(tester, 7000);
+    expect(scaleOf(tester, find.text('Last line')), 1);
+    seeking.value = null;
+    await tester.pumpAndSettle();
+    expect(scaleOf(tester, find.text('First line')), 1);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the screen stays on only when asked, and only while playing', (
+    tester,
+  ) async {
+    final calls = <Object?>[];
+    const channel = MethodChannel('mai_an/app');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'keepScreenOn') calls.add(call.arguments);
+      return null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    Future<void> plays(bool on) async {
+      // The player saves where it is on a pause, which takes real time.
+      await tester.runAsync(() async {
+        backend
+          ..playing = on
+          ..emit();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await p.flush();
+      });
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    await open(tester);
+    await plays(true);
+    expect(calls, isEmpty);
+    await plays(false);
+    await tester.tap(find.byTooltip('Lyrics options'));
+    await tester.pumpAndSettle();
+    final choice = find.byType(CheckedPopupMenuItem<String>);
+    expect(tester.widget<CheckedPopupMenuItem<String>>(choice).checked, false);
+    await tester.tapAt(const Offset(5, 400));
+    await tester.pumpAndSettle();
+    expect(choice, findsNothing);
+    // The choice is saved to a file, which takes real time.
+    await tester.runAsync(() async {
+      tester
+          .widget<PopupMenuButton<String>>(find.byType(PopupMenuButton<String>))
+          .onSelected!('awake');
+      await p.prefs.flush();
+    });
+    expect(calls, isEmpty);
+    await plays(true);
+    expect(calls, [true]);
+    await plays(false);
+    expect(calls, [true, false]);
+    await plays(true);
+    // The player closed.
+    await tester.pumpWidget(const SizedBox());
+    expect(calls, [true, false, true, false]);
   });
 
   testWidgets('follow the computer while it plays there', (tester) async {

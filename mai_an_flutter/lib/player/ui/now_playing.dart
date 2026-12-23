@@ -42,8 +42,12 @@ class _NowPlayingState extends State<NowPlaying> {
   final _lyricsKey = GlobalKey();
   final _scroll = ScrollController();
 
+  /// The time under the finger on the seek bar.
+  final _held = ValueNotifier<Duration?>(null);
+
   @override
   void dispose() {
+    _held.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -190,7 +194,12 @@ class _NowPlayingState extends State<NowPlaying> {
         ? Padding(
             key: const ValueKey('lyrics'),
             padding: EdgeInsets.fromLTRB(pad, 0, pad - 8, 8),
-            child: LyricsPanel(key: _lyricsKey, player: p, accent: accent),
+            child: LyricsPanel(
+              key: _lyricsKey,
+              player: p,
+              accent: accent,
+              seeking: _held,
+            ),
           )
         : Padding(
             key: const ValueKey('cover'),
@@ -254,8 +263,8 @@ class _NowPlayingState extends State<NowPlaying> {
                   ),
                 ),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: _Names(
+                  song: (transport.title, artist, album),
                   children: [
                     Text(
                       or(transport.title),
@@ -297,7 +306,7 @@ class _NowPlayingState extends State<NowPlaying> {
               child: PlayingOnLine(player: p, remote: c, accent: accent),
             ),
           SizedBox(height: short ? 6 : 14),
-          SeekBar(player: p),
+          SeekBar(player: p, held: _held),
           SizedBox(height: short ? 2 : 8),
           TransportRow(transport: transport),
           SizedBox(height: short ? 4 : 14),
@@ -332,6 +341,42 @@ class _NowPlayingState extends State<NowPlaying> {
       ),
     );
   }
+}
+
+/// The names of the song. A new song's take the place of the old ones: those
+/// go first, so the two are never read through each other.
+class _Names extends StatelessWidget {
+  const _Names({required this.song, required this.children});
+  final Object song;
+  final List<Widget> children;
+
+  static const _late = Interval(.5, 1, curve: Curves.easeOut);
+
+  @override
+  Widget build(BuildContext context) => AnimatedSize(
+    // A title of two lines makes its room as it comes.
+    duration: Tokens.motionSong,
+    curve: Tokens.curveIn,
+    alignment: Alignment.topLeft,
+    clipBehavior: Clip.none,
+    child: AnimatedSwitcher(
+      duration: Tokens.motionSong,
+      switchInCurve: _late,
+      switchOutCurve: _late,
+      layoutBuilder: (now, was) => Stack(
+        children: [
+          // The new names alone say how much room there is.
+          for (final w in was) Positioned(top: 0, left: 0, right: 0, child: w),
+          ?now,
+        ],
+      ),
+      child: Column(
+        key: ValueKey(song),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    ),
+  );
 }
 
 /// The handle at the top: drag the page by it, or tap it to close.

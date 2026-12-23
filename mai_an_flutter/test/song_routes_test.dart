@@ -149,6 +149,17 @@ void main() {
     return said;
   }
 
+  test('how it works is said once, until a road is looked at', () async {
+    await play();
+    expect(routes.hint, isTrue);
+    routes.pick(0);
+    expect(routes.hint, isFalse);
+    p.next();
+    await settle();
+    expect(routes.routes, hasLength(2));
+    expect(routes.hint, isFalse);
+  });
+
   test('looking and cancelling change nothing', () async {
     await play();
     final before = rows();

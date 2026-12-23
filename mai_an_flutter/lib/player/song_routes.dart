@@ -61,14 +61,34 @@ class SongRoutes extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _wait?.cancel();
+    _hintOver?.cancel();
     _follow?.removeListener(_look);
     super.dispose();
+  }
+
+  /// Whether to say how this works. Once, the first time there is another way
+  /// to go, for long enough to read it.
+  bool get hint => _hint && _routes.isNotEmpty;
+  bool _hint = false;
+  Timer? _hintOver;
+  static const hintPref = 'road_hint_seen';
+
+  void _sayOnce() {
+    final prefs = player?.prefs;
+    if (prefs == null || _routes.isEmpty || prefs.getBool(hintPref)) return;
+    prefs.set(hintPref, true);
+    _hint = true;
+    _hintOver = Timer(const Duration(seconds: 8), () {
+      _hint = false;
+      notifyListeners();
+    });
   }
 
   void show(List<SongRoute> routes) {
     if (_disposed || routes.isEmpty && _routes.isEmpty) return;
     _routes = routes;
     _picked = null;
+    _sayOnce();
     notifyListeners();
   }
 
@@ -106,6 +126,8 @@ class SongRoutes extends ChangeNotifier {
   void pick(int i) {
     if (i == _picked || i < 0 || i >= _routes.length || _tooLate) return;
     _picked = i;
+    _hint = false;
+    _hintOver?.cancel();
     notifyListeners();
   }
 

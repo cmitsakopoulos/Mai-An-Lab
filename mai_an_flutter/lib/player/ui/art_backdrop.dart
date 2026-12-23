@@ -135,8 +135,6 @@ class _ArtBackdropState extends State<ArtBackdrop> {
     return out;
   }
 
-  static const _fade = Duration(milliseconds: 420);
-
   @override
   Widget build(BuildContext context) {
     final bg = context.tones.bg;
@@ -148,7 +146,9 @@ class _ArtBackdropState extends State<ArtBackdrop> {
           children: [
             ColoredBox(color: bg),
             AnimatedSwitcher(
-              duration: _fade,
+              duration: Tokens.motionSong,
+              // The old one stays whole underneath, so there is no dip between.
+              switchOutCurve: const Threshold(0),
               child: image == null
                   ? DecoratedBox(
                       key: const ValueKey('no cover'),
@@ -156,7 +156,13 @@ class _ArtBackdropState extends State<ArtBackdrop> {
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
-                          colors: [widget.tint.withValues(alpha: 0.16), bg],
+                          colors: [
+                            Color.alphaBlend(
+                              widget.tint.withValues(alpha: 0.16),
+                              bg,
+                            ),
+                            bg,
+                          ],
                         ),
                       ),
                       child: const SizedBox.expand(),

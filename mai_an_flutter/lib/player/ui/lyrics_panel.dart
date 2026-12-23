@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart'
     show LyricLine, LyricsLookupError, SongLyrics, lyricIndexAt;
 
+import '../../core/screen_awake.dart';
 import '../../ui/frost.dart';
 import '../../ui/tokens.dart';
 import '../player_controller.dart';
@@ -18,10 +20,22 @@ import 'player_transport.dart';
 /// the line being sung stands out and stays in one place, and a tap on a
 /// line plays from there.
 class LyricsPanel extends StatefulWidget {
-  const LyricsPanel({super.key, required this.player, required this.accent});
+  const LyricsPanel({
+    super.key,
+    required this.player,
+    required this.accent,
+    this.seeking,
+  });
 
   final PlayerController player;
   final Color accent;
+
+  /// The time under a finger on the seek bar: the words go along with it.
+  final ValueListenable<Duration?>? seeking;
+
+  /// The listener's choice, off until made: the screen stays on while timed
+  /// lyrics are open and the song plays.
+  static const keepOnPref = 'lyrics_keep_screen_on';
 
   @override
   State<LyricsPanel> createState() => LyricsPanelState();
@@ -60,11 +74,16 @@ class LyricsPanelState extends State<LyricsPanel> {
   void initState() {
     super.initState();
     _clock = SongClock(p, next: _next, onTime: _onTime);
+    _playback.addListener(_keepOn);
+    widget.seeking?.addListener(_seek);
     _load();
   }
 
   @override
   void dispose() {
+    ScreenAwake.keep(false);
+    _playback.removeListener(_keepOn);
+    widget.seeking?.removeListener(_seek);
     _clock.dispose();
     _unhold?.cancel();
     _moment.dispose();
@@ -77,7 +96,37 @@ class LyricsPanelState extends State<LyricsPanel> {
       _load();
       return;
     }
-    _show(now);
+    if (widget.seeking?.value == null) _show(now);
+  }
+
+  void _seek() {
+    final to = widget.seeking?.value;
+    if (to == null) return _clock.replan();
+    if (_held) {
+      // Looking for a place with the seek bar instead.
+      _unhold?.cancel();
+      setState(() => _heldUntil = DateTime(0));
+    }
+    _show(to);
+  }
+
+  late final _playback = Listenable.merge([p, p.onScreen, ?p.computer]);
+
+  /// Under another page or sheet there is nothing to keep up with.
+  bool _seen = true;
+
+  void _keepOn() => ScreenAwake.keep(
+    _seen &&
+        _lines.isNotEmpty &&
+        p.onScreen.value &&
+        p.prefs.getBool(LyricsPanel.keepOnPref) &&
+        PlayerTransport(p).playing,
+  );
+
+  void _toggleKeepOn() {
+    const key = LyricsPanel.keepOnPref;
+    unawaited(p.prefs.set(key, !p.prefs.getBool(key)));
+    _keepOn();
   }
 
   Future<void> _load({bool force = false}) async {
@@ -327,8 +376,8 @@ class LyricsPanelState extends State<LyricsPanel> {
 
   @override
   Widget build(BuildContext context) {
-    // Under another page or sheet there is nothing to keep up with.
-    _clock.active = ModalRoute.isCurrentOf(context) ?? true;
+    _clock.active = _seen = ModalRoute.isCurrentOf(context) ?? true;
+    _keepOn();
     final l = _l;
     Widget body;
     if (_path.isEmpty) {
@@ -445,6 +494,7 @@ class LyricsPanelState extends State<LyricsPanel> {
                 onSelected: (v) => switch (v) {
                   'again' => _load(force: true),
                   'edit' => _edit(),
+                  'awake' => _toggleKeepOn(),
                   _ => null,
                 },
                 itemBuilder: (_) => [
@@ -456,6 +506,12 @@ class LyricsPanelState extends State<LyricsPanel> {
                     PopupMenuItem(
                       value: 'edit',
                       child: Text(l.found ? 'Edit lyrics…' : 'Add lyrics…'),
+                    ),
+                  if (_lines.isNotEmpty)
+                    CheckedPopupMenuItem(
+                      value: 'awake',
+                      checked: p.prefs.getBool(LyricsPanel.keepOnPref),
+                      child: const Text('Keep the screen on'),
                     ),
                   PopupMenuItem(
                     enabled: false,

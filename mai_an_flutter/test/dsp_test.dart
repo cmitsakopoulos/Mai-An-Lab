@@ -272,7 +272,7 @@ swipe_queue_intensity = "none"
       // 5.3: a stored intensity only counts when it is none.
       expect(c.haptics.patternFor('long_press')?.id, 'thud');
       expect(c.haptics.patternFor('swipe_queue'), isNull);
-      expect(c.haptics.patternFor('network_tap')?.id, 'click');
+      expect(c.haptics.patternFor('route_take')?.id, 'click');
       expect(c.haptics.patternFor('unknown_action')?.id, 'click');
     });
 
@@ -288,6 +288,19 @@ swipe_queue_intensity = "none"
       expect(c.patternFor('swipe_queue'), isNull);
       expect(c.patternFor('select')?.id, 'tick');
       expect(c.strength, HapticsConfig.minStrength);
+
+      // The road took over the song map's two settings.
+      final old = HapticsConfig.fromToml({
+        'network_tap_pattern': 'thud',
+        'network_walk_pattern': 'none',
+      });
+      expect(old.patternFor('route_take')?.id, 'thud');
+      expect(old.patternFor('route_pick'), isNull);
+      final now = HapticsConfig.fromToml({
+        'network_tap_pattern': 'thud',
+        'route_take_pattern': 'rise',
+      });
+      expect(now.patternFor('route_take')?.id, 'rise');
       expect(HapticsConfig.fromToml({'strength': 'x'}).strength, 1);
       // Every default is a real pattern.
       for (final (k, _, _, def) in HapticsConfig.actions) {

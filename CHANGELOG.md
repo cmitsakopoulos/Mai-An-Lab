@@ -13,6 +13,20 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Added
 
+- **The Queue Roadmap is a road** (phone and Companion), in your accent
+  colour. The playing song is an arrow that drives along it, and the next
+  songs are stops. Drag the arrow to seek. Up to two grey side roads show
+  other ways to go, such as another genre or something calmer: tap one to
+  look at it, then **Take this route** or Cancel. The playing song always
+  plays to its end. Taking a route turns Auto-Play on and shuffle off;
+  **My queue** brings back your queue and both switches as they were.
+  *(Untested on devices.)*
+- **Timed lyrics show the line being sung.** It stands out, the others fade
+  with distance, rests count down with dots, and songs with word timings
+  light up word by word. The lyrics follow your finger on the seek bar and
+  follow the computer while it plays there. *Keep the screen on* is in the
+  lyrics' ⋯ menu, off by default. *(Untested on devices.)*
+- **Covers in the queue**, for every song and not only the playing one.
 - **Hide from Hub.** A phone not seen for a week can be hidden from that
   computer's Hub and the phones viewing it, such as the old record of a
   phone you set up again. Pairing and music stay, and it comes back when it
@@ -258,6 +272,19 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **A new player** (phone). One clear row of controls, with Lyrics, Plays on
+  and Queue below. The page follows your finger down, covers follow a swipe,
+  and cover, background and names change together. Tap twice on a side of
+  the cover to go 10 seconds back or forward. Shuffle, Auto-Play and repeat
+  are at the top of the queue; Add to playlist and Send to a friend are in
+  ⋯. Controls use your accent colour throughout.
+- **A simpler queue** (phone): flat rows, swipe left to remove, hold for Play
+  now or Play next, and playback buttons at the bottom. Clear removes what
+  is next, keeps the music playing and can be undone.
+- **The mini player** (phone): swipe for the next or previous song, which
+  moves with your finger. The Previous button is gone.
+- Vibration for the old song map is now for the Roadmap: looking at a road
+  and taking it. Your choices carry over.
 - **A Linux computer with a screen is a Companion**, not the server: songs
   play there. Settings can still make it the server.
 - **Fewer connection settings, one rule** (phone; the Companion shows the
@@ -382,6 +409,10 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Queue and lyrics timing** (phone): the queue lists every song, a very long
+  title no longer pushes the buttons off the screen, and the time shown is no
+  longer up to a second late.
+- Moving one of your songs below an Auto-Play song no longer puts it on hold.
 - **App updates from the computer take the direct path.** A download that
   starts on a relay first looks for a direct one, follows the phone to Wi-Fi
   or the cable, and carries on by itself after a drop, also with the app in
@@ -492,6 +523,8 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Removed
 
+- **The song map in the queue** and its Distance slider (phone). The road took
+  its place.
 - **Qobuz and Deezer, deprecated and removed from every app** (Android,
   Mac Companion, server). They used private APIs that the services'
   terms don't allow other apps to use, even for subscribers, and Deezer's

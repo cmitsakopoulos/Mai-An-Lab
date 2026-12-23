@@ -37,6 +37,10 @@ import Security
     look.setMethodCallHandler { call, result in
       if call.method == "reduceTransparency" {
         result(UIAccessibility.isReduceTransparencyEnabled)
+      } else if call.method == "keepScreenOn" {
+        // Timed lyrics, for listeners who ask for it.
+        UIApplication.shared.isIdleTimerDisabled = call.arguments as? Bool ?? false
+        result(nil)
       } else {
         result(FlutterMethodNotImplemented)
       }
