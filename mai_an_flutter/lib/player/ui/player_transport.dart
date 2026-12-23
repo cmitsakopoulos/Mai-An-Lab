@@ -60,6 +60,12 @@ class PlayerTransport {
     return row == null ? null : player.backend.artFor(row.src);
   }
 
+  /// The cover of the song after this one, when it is known already.
+  String? get nextArt {
+    final next = upcoming.skip(currentIndex == null ? 0 : 1).firstOrNull;
+    return next == null ? null : player.backend.artFor(next.$2.src);
+  }
+
   bool get playing {
     final computer = remote;
     return computer == null ? player.playing : computer.now?['playing'] == true;

@@ -90,7 +90,11 @@ class _NowPlayingState extends State<NowPlaying> {
             return Stack(
               fit: StackFit.expand,
               children: [
-                ArtBackdrop(path: transport.art, tint: accent),
+                ArtBackdrop(
+                  path: transport.art,
+                  next: transport.nextArt,
+                  tint: accent,
+                ),
                 SafeArea(
                   child: Column(
                     children: [
@@ -376,6 +380,28 @@ class _CoverState extends State<_Cover> {
 
   /// Which side shows "10 s": 0 for none.
   int _shown = 0;
+
+  String? _next;
+
+  /// The next cover is decoded in advance, so a swipe brings it in whole.
+  void _readyNext() {
+    final next = widget.transport.nextArt;
+    if (next == _next) return;
+    _next = next;
+    Artwork.ready(context, next, 1024);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _readyNext();
+  }
+
+  @override
+  void didUpdateWidget(_Cover old) {
+    super.didUpdateWidget(old);
+    _readyNext();
+  }
 
   void _jump(bool forward) {
     final t = widget.transport;

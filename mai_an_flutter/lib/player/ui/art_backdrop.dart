@@ -11,9 +11,18 @@ import '../../ui/tokens.dart';
 /// and then drawn like any picture. A live blur of the whole screen would be
 /// computed again on every frame, for as long as anything on the page moves.
 class ArtBackdrop extends StatefulWidget {
-  const ArtBackdrop({super.key, required this.path, required this.tint});
+  const ArtBackdrop({
+    super.key,
+    required this.path,
+    required this.tint,
+    this.next,
+  });
 
   final String? path;
+
+  /// The next song's cover, made ready in advance so that the change of song
+  /// shows no gap.
+  final String? next;
 
   /// The colour at the top when there is no cover.
   final Color tint;
@@ -34,21 +43,24 @@ class _ArtBackdropState extends State<ArtBackdrop> {
   ui.Image? _was;
   int _ask = 0;
 
-  /// The last one made, so opening the player again starts with it.
-  static String? _keptPath;
-  static ui.Image? _kept;
+  /// The last few made: this song, the next, and the one before. Opening the
+  /// player again starts with it.
+  static final Map<String, ui.Image> _kept = {};
+  static const _keeps = 3;
 
   @override
   void initState() {
     super.initState();
-    if (widget.path == _keptPath) _image = _kept?.clone();
+    _image = _kept[widget.path]?.clone();
     if (_image == null) _load();
+    _prepare();
   }
 
   @override
   void didUpdateWidget(ArtBackdrop old) {
     super.didUpdateWidget(old);
     if (old.path != widget.path) _load();
+    if (old.next != widget.next) _prepare();
   }
 
   @override
@@ -59,32 +71,48 @@ class _ArtBackdropState extends State<ArtBackdrop> {
     super.dispose();
   }
 
+  Future<void> _prepare() async {
+    if (widget.next case final next? when !_kept.containsKey(next)) {
+      (await _make(next))?.dispose();
+    }
+  }
+
   Future<void> _load() async {
     final n = ++_ask, path = widget.path;
-    ui.Image? out;
-    if (path != null && path.isNotEmpty) {
-      try {
-        final codec = await ui.instantiateImageCodec(
-          await File(path).readAsBytes(),
-          targetWidth: _side.toInt(),
-        );
-        final art = (await codec.getNextFrame()).image;
-        codec.dispose();
-        out = await _blur(art);
-        art.dispose();
-      } on Object {
-        out = null;
-      }
-    }
+    final ready = _kept[path]?.clone();
+    if (ready != null) return _show(ready);
+    final out = path == null || path.isEmpty ? null : await _make(path);
     if (!mounted || n != _ask) return out?.dispose();
-    if (out != null) {
-      _kept?.dispose();
-      _kept = out.clone();
-      _keptPath = path;
-    }
+    setState(() => _show(out));
+  }
+
+  void _show(ui.Image? image) {
     _was?.dispose();
     _was = _image;
-    setState(() => _image = out);
+    _image = image;
+  }
+
+  /// The blurred cover at [path], also kept for later. The caller owns the
+  /// returned handle.
+  static Future<ui.Image?> _make(String path) async {
+    try {
+      final codec = await ui.instantiateImageCodec(
+        await File(path).readAsBytes(),
+        targetWidth: _side.toInt(),
+      );
+      final art = (await codec.getNextFrame()).image;
+      codec.dispose();
+      final out = await _blur(art);
+      art.dispose();
+      _kept.remove(path)?.dispose();
+      _kept[path] = out.clone();
+      while (_kept.length > _keeps) {
+        _kept.remove(_kept.keys.first)?.dispose();
+      }
+      return out;
+    } on Object {
+      return null;
+    }
   }
 
   static Future<ui.Image> _blur(ui.Image art) async {

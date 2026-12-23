@@ -37,6 +37,17 @@ class Artwork extends StatelessWidget {
     return lower.startsWith('https://') || lower.startsWith('http://');
   }
 
+  /// Decodes a local cover before it is needed, for an [Artwork] with the
+  /// same [cacheWidth].
+  static void ready(BuildContext context, String? path, int cacheWidth) {
+    if (path == null || path.isEmpty || isNetworkUrl(path)) return;
+    precacheImage(
+      ResizeImage.resizeIfNeeded(cacheWidth, null, FileImage(File(path))),
+      context,
+      onError: (_, _) {},
+    );
+  }
+
   // Cached results may carry provider URLs even when online Search
   // is blocked. Image.network cannot use the native VPN lease.
   static bool needsProviderRoute(String url) {

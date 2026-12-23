@@ -32,7 +32,7 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 |---|---|---|
 | P1 | Fix the player and queue bugs | Done, needs phone |
 | C1 | Precise playback time | Done, needs phone |
-| F1 | Covers for songs that aren't playing yet | Not started |
+| F1 | Covers for songs that aren't playing yet | Done, needs phone |
 | L1 | Lyrics: on time, with a real current line | Done, needs phone |
 | P2 | Full player layout | Done, needs phone |
 | P3 | Player motion | Done, needs phone |
@@ -155,6 +155,19 @@ what needs a phone.
   so nothing extra was needed.
 - **Battery.** At rest nothing here animates or keeps a layer.
 - **Needs phone.** How the drag feels, on both.
+
+### F1, 2026-12-23: covers for songs that aren't playing yet
+
+- **Changed.** `SongCover` (`lib/library/song_cover.dart`) shows any song's
+  cover. It asks only while it is on screen, two songs at a time with the
+  latest first, so a fast scroll through 10,000 songs doesn't queue up 10,000
+  lookups. Playlist covers and the Companion use the same list of found covers.
+- **Next song.** Its cover is decoded and its background blurred in advance, so
+  a change of song shows no gap.
+- **Critical look.** Each cover is decoded at the size shown (about 70 KB on a
+  phone), and Flutter's own image cache sets the limit.
+- **Battery.** An album is looked up once. Nothing runs for rows off screen.
+- **Needs phone.** How quickly covers appear in a long queue, on both.
 
 ## Decisions
 
@@ -549,11 +562,11 @@ the screenshots.
 The new queue rows and road stops show covers, but the player finds a cover only
 for the **playing** song (`_ensureArt`).
 
-- [ ] Ask for a cover when a row or stop comes into view, through the existing
+- [x] Ask for a cover when a row or stop comes into view, through the existing
   `MaianNative.resolveArtwork`, a few at a time.
-- [ ] Decode at the size shown and keep a limited number in memory.
-- [ ] Clear placeholder for streamed songs and songs without a cover.
-- [ ] Fetch the next song's cover and colour early, so song changes don't flash.
+- [x] Decode at the size shown and keep a limited number in memory.
+- [x] Clear placeholder for streamed songs and songs without a cover.
+- [x] Fetch the next song's cover and colour early, so song changes don't flash.
 
 ## P4: queue
 

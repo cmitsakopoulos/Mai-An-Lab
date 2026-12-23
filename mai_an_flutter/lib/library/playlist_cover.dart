@@ -1,11 +1,10 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:maian_native/maian_native.dart';
 
 import '../data/library_repository.dart';
 import '../ui/tokens.dart';
-import 'track_menu.dart' show sidecarCover;
+import 'song_cover.dart';
 
 /// A playlist's cover: the art of up to four of its albums in a 2×2 grid
 /// (one album fills it), or the playlist icon on its colour when none has
@@ -86,25 +85,20 @@ class PlaylistCover extends StatelessWidget {
 
 // ── the art cache ─────────────────────────────────────────────────────────
 
-final Map<String, String?> _art = {};
-final Map<String, Future<String?>> _pending = {};
-
 /// Forgets every resolved cover, after artwork changed on disk (the Mac's
 /// tag editor, 4.2.0); the next look resolves them again.
-void forgetCoverArt() => _art.clear();
+void forgetCoverArt() => SongCovers.forget();
 final Expando<Future<List<String>>> _futures = Expando();
 
-String _key(Track t) => (t.album.isEmpty || t.album == 'Unknown')
-    ? t.path
-    : '${t.artist}\u0000${t.album}';
+String _key(Track t) => SongCovers.keyOf(t.path, t.artist, t.album);
 
 List<String>? _cachedFor(List<Track> tracks) {
   final out = <String>[];
   for (final t in tracks) {
     if (out.length >= 4) break;
     final k = _key(t);
-    if (!_art.containsKey(k)) return null;
-    if (_art[k] case final a?) out.add(a);
+    if (!SongCovers.knows(k)) return null;
+    if (SongCovers.known(k) case final a?) out.add(a);
   }
   return out;
 }
@@ -113,7 +107,7 @@ Future<List<String>> _artFor(List<Track> tracks) =>
     _futures[tracks] ??= () async {
       final out = <String>[];
       for (final t in tracks) {
-        if (await _one(t) case final a?) out.add(a);
+        if (await coverFileFor(t) case final a?) out.add(a);
         if (out.length >= 4) break;
       }
       return out;
@@ -122,30 +116,4 @@ Future<List<String>> _artFor(List<Track> tracks) =>
 /// The cover file for [t] (embedded art, then the folder's cover file), as
 /// the player and the playlist covers resolve it; cached per album. The Mac's
 /// covers (`art.covers`) use it too.
-Future<String?> coverFileFor(Track t) => _one(t);
-
-Future<String?> _one(Track t) {
-  final k = _key(t);
-  if (_art.containsKey(k)) return Future.value(_art[k]);
-  return _pending[k] ??= () async {
-    String? out;
-    try {
-      final sidecar = await sidecarCover(t.path);
-      out = await MaianNative.resolveArtwork(
-        path: t.path,
-        sidecar: sidecar,
-        key: k,
-      ).timeout(const Duration(seconds: 8));
-      out ??= sidecar;
-    } catch (_) {
-      // No native side (tests, desktop): the folder's cover file, if any.
-      try {
-        out = await sidecarCover(t.path);
-      } catch (_) {}
-    }
-    if (_art.length > 2000) _art.clear();
-    _art[k] = out;
-    _pending.remove(k);
-    return out;
-  }();
-}
+Future<String?> coverFileFor(Track t) => SongCovers.find(_key(t), t.path);
