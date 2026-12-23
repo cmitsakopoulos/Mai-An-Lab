@@ -25,7 +25,7 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   with distance, rests count down with dots, and songs with word timings
   light up word by word. The lyrics follow your finger on the seek bar and
   follow the computer while it plays there. *Keep the screen on* is in the
-  lyrics' ⋯ menu, off by default. *(Untested on devices.)*
+  lyrics' ⋮ menu, off by default. *(Untested on devices.)*
 - **Covers in the queue**, for every song and not only the playing one.
 - **Hide from Hub.** A phone not seen for a week can be hidden from that
   computer's Hub and the phones viewing it, such as the old record of a
@@ -272,15 +272,18 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Changed
 
-- **A new player** (phone). One clear row of controls, with Lyrics, Plays on
-  and Queue below. The page follows your finger down, covers follow a swipe,
+- **A new player** (phone). Play sits at the bottom, with Previous, Lyrics,
+  Plays on, Queue and Next in a half circle around it. The quality is right
+  under the cover; tap it to change it. The page follows your finger down, covers follow a swipe,
   and cover, background and names change together. Tap twice on a side of
   the cover to go 10 seconds back or forward. Shuffle, Auto-Play and repeat
   are at the top of the queue; Add to playlist and Send to a friend are in
-  ⋯. Controls use your accent colour throughout.
+  ⋮. Controls use your accent colour throughout.
 - **A simpler queue** (phone): flat rows, swipe left to remove, hold for Play
   now or Play next, and playback buttons at the bottom. Clear removes what
-  is next, keeps the music playing and can be undone.
+  is next, keeps the music playing and can be undone. Between List and
+  Roadmap, the covers move from their rows to their stops and back, and the
+  queue opens on the one you used last.
 - **The mini player** (phone): swipe for the next or previous song, which
   moves with your finger. The Previous button is gone.
 - Vibration for the old song map is now for the Roadmap: looking at a road

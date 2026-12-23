@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
@@ -9,6 +10,8 @@ import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_entry.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
 import 'package:mai_an_lab/player/song_routes.dart';
+import 'package:mai_an_lab/player/ui/cover_flight.dart';
+import 'package:mai_an_lab/player/ui/queue_road.dart';
 import 'package:mai_an_lab/player/ui/queue_sheet.dart';
 import 'package:mai_an_lab/stations/alternatives.dart';
 import 'package:mai_an_lab/stations/station.dart';
@@ -211,6 +214,107 @@ void main() {
     expect(ap.enabled, isFalse);
     expect(find.bySemanticsLabel('Back to my queue'), findsNothing);
     expect(tester.takeException(), isNull);
+    await close(tester);
+  });
+
+  /// Where the cover of [title] is painted, which on its way is not where it
+  /// is laid out.
+  Rect painted(WidgetTester tester, String title) {
+    final cover = find
+        .byWidgetPredicate((w) => w is FlyingCover && w.row.title == title)
+        .first;
+    Matrix4? way;
+    expect(
+      cover,
+      paints..everything((method, arguments) {
+        if (method == #transform && way == null) {
+          way = Matrix4.fromFloat64List(arguments.first as Float64List);
+        }
+        return true;
+      }),
+    );
+    final rest = tester.getRect(cover);
+    return way == null
+        ? rest
+        : MatrixUtils.transformRect(
+            way!,
+            Offset.zero & rest.size,
+          ).shift(rest.topLeft);
+  }
+
+  testWidgets('the covers go from their rows to their stops and back', (
+    tester,
+  ) async {
+    Matcher near(Rect r) => isA<Rect>()
+        .having((x) => (x.center - r.center).distance, 'off', lessThan(2))
+        .having((x) => x.width, 'width', closeTo(r.width, 2));
+    await open(tester, picks: 6);
+    Future<void> look(String view) => tester.runAsync(() async {
+      await tester.tap(find.text(view));
+      await p.prefs.flush();
+    });
+    final row = painted(tester, 'Song 1');
+    await look('Roadmap');
+    await tester.pump();
+    expect(painted(tester, 'Song 1'), near(row), reason: 'still in its row');
+    await tester.pump(const Duration(milliseconds: 150));
+    final between = painted(tester, 'Song 1');
+    await tester.pumpAndSettle();
+    final stop = painted(tester, 'Song 1');
+    expect((stop.center - row.center).distance, greaterThan(100));
+    expect(between.center.dx, inExclusiveRange(row.center.dx, stop.center.dx));
+    expect(tester.hasRunningAnimations, isFalse);
+
+    await look('List');
+    await tester.pump();
+    expect(painted(tester, 'Song 1'), near(stop), reason: 'still at its stop');
+    // Changing one's mind halfway is fine too.
+    await tester.pump(const Duration(milliseconds: 200));
+    final halfway = painted(tester, 'Song 1');
+    await look('Roadmap');
+    await tester.pump();
+    expect(painted(tester, 'Song 1'), near(halfway), reason: 'turns round');
+    await tester.pump(const Duration(milliseconds: 100));
+    await look('List');
+    await tester.pumpAndSettle();
+    expect(painted(tester, 'Song 1'), row);
+    expect(tester.hasRunningAnimations, isFalse);
+    expect(tester.takeException(), isNull);
+    await close(tester);
+  });
+
+  testWidgets('without animations the covers are there at once', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await open(tester);
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Roadmap'));
+      await p.prefs.flush();
+    });
+    await tester.pump();
+    final first = painted(tester, 'Song 1');
+    await tester.pumpAndSettle();
+    expect(painted(tester, 'Song 1'), first);
+    await close(tester);
+  });
+
+  testWidgets('it opens on the side last used', (tester) async {
+    await open(tester);
+    expect(find.byType(QueueRoad), findsNothing);
+    await road(tester);
+    await tester.runAsync(p.prefs.flush);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: Scaffold(body: QueueSheet(player: p)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(QueueRoad), findsOneWidget);
     await close(tester);
   });
 

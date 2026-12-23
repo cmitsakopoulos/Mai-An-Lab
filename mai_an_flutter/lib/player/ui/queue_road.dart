@@ -13,6 +13,7 @@ import '../player_controller.dart';
 import '../queue_entry.dart';
 import '../song_clock.dart';
 import '../song_routes.dart';
+import 'cover_flight.dart';
 import 'player_controls.dart';
 import 'player_transport.dart';
 
@@ -123,10 +124,14 @@ class QueueRoad extends StatefulWidget {
     required this.player,
     required this.routes,
     required this.onSong,
+    this.flight,
   });
 
   final PlayerController player;
   final SongRoutes routes;
+
+  /// The covers arriving from the list.
+  final CoverFlight? flight;
 
   /// A stop was tapped.
   final void Function(QueueEntry row, {required bool first}) onSong;
@@ -534,15 +539,18 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
     return Stack(
       children: [
         Positioned.fill(
-          child: RepaintBoundary(
-            child: CustomPaint(
-              painter: _Roads(
-                road: road,
-                colors: colors,
-                more: _scene.more,
-                turnsIn: _turnsIn,
-                pick: _pick,
-                picked: shown,
+          child: CoverFlight.rest(
+            widget.flight,
+            RepaintBoundary(
+              child: CustomPaint(
+                painter: _Roads(
+                  road: road,
+                  colors: colors,
+                  more: _scene.more,
+                  turnsIn: _turnsIn,
+                  pick: _pick,
+                  picked: shown,
+                ),
               ),
             ),
           ),
@@ -683,23 +691,28 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
         child: _Fade(
           seen: seen,
           child: Center(
-            child: Container(
-              width: size + 6,
-              height: size + 6,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                // The next song is outlined; the others only stand clear of
-                // the road.
-                color: k == 0
-                    ? Color.lerp(colors.accent, colors.ground, pick)
-                    : colors.ground,
-                borderRadius: BorderRadius.circular(
-                  Tokens.tileRadius(size) + 3,
+            child: FlyingCover(
+              row: key.$1,
+              order: k,
+              flight: key.$2 == 0 ? widget.flight : null,
+              child: Container(
+                width: size + 6,
+                height: size + 6,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  // The next song is outlined; the others only stand clear of
+                  // the road.
+                  color: k == 0
+                      ? Color.lerp(colors.accent, colors.ground, pick)
+                      : colors.ground,
+                  borderRadius: BorderRadius.circular(
+                    Tokens.tileRadius(size) + 3,
+                  ),
                 ),
-              ),
-              child: SizedBox.square(
-                dimension: size,
-                child: FittedBox(child: cover),
+                child: SizedBox.square(
+                  dimension: size,
+                  child: FittedBox(child: cover),
+                ),
               ),
             ),
           ),
@@ -709,7 +722,10 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
         Positioned(
           left: road.stops[k].label!.left,
           top: y - names.height / 2,
-          child: _Fade(seen: place.seen * (1 - pick), child: names),
+          child: _Fade(
+            seen: place.seen * (1 - pick),
+            child: CoverFlight.rest(widget.flight, names),
+          ),
         ),
     ];
   }

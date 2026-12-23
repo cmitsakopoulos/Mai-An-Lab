@@ -43,6 +43,7 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 | R4 | Road: Companion | Built, needs phone |
 | P5 | Mini player polish | Done, needs phone |
 | Z1 | Finish: extra polish, texts, release notes | Done, needs phone |
+| D1 | After the first test: the dial, covers that travel | Done, needs phone |
 
 Order: P1, C1, L1, then P2 and P3 together, F1, P4, R1 to R4, P5, Z1. C1 comes
 early because the lyrics, the seek bar and the road all depend on it. F1 and P4
@@ -63,7 +64,9 @@ In order of risk. Details are under "Needs phone" in each entry below.
   often is there one, and how soon after a song starts?
 - [ ] **Hidden gestures.** Are they found without being told: double tap for 10
   seconds, swipe to remove, swipe on the mini player? Is Previous missed there?
-- [ ] **Feel.** Pulling the player down, catching the arrow with a thumb, the
+- [ ] **The dial.** Every button in reach of one thumb, and Plays on not hit by
+  mistake when seeking.
+- [ ] **Feel.** The covers between List and Roadmap, pulling the player down, catching the arrow with a thumb, the
   change of song, the vibration.
 - [ ] **Lyrics.** On time by ear, on the speaker and on Bluetooth. Keep the screen
   on, on both phones.
@@ -375,6 +378,38 @@ Android code compiles. **The iPhone part of Keep the screen on (4 lines in
 
 **Needs phone.** Vibration, Keep the screen on for both phones, and whether 420 ms
 feels right.
+
+### D1, 2026-12-23: the dial, covers that travel
+
+Asked for after the user's first look at the new player.
+
+- **The dial.** Play is lower, at the hub of a circle that is not drawn. Previous,
+  Lyrics, Plays on, Queue and Next stand on it, 45° apart. Nothing marks the
+  circle: a drawn one would look like a toy steering wheel.
+- **Quality** went from between the times to right under the cover. With the
+  lyrics open it is under them. With large text and lyrics it is under the times.
+- **⋮** stands upright and lies over the end of the title's line, so the title is
+  about 24 px longer.
+- **List to Roadmap.** Each cover that is on screen on both sides travels from its
+  row to its stop, the next song first, and back again (520 ms). Songs seen on one
+  side only grow where they belong. Names and road come once the covers are nearly
+  there. Switching halfway turns them round where they are.
+- **The queue opens on the side last used**, as the risk table promised.
+
+**Battery.** The covers are laid out once, at their end, and only painted on the
+way: no layout and no rebuild per frame, no extra layers. Nothing runs at rest.
+List and road now decode a cover once instead of twice.
+
+**Critical look.** The first version showed grey notes flying, because the road
+decoded its covers again, and songs with no visible stop crossed the header. Both
+are gone. A mark on Queue (shuffle, repeat) used to push the icon off its place.
+
+**Kept.** Two plain rows with large text and on a phone on its side, where a circle
+has no room. Screen readers go Previous, Play, Next, Lyrics, Plays on, Queue.
+
+**Checked.** Full suite 1,993 passed, 10 failed, all known from before.
+
+**Needs phone.** Reach of the dial, and whether 520 ms feels right.
 
 ## Decisions
 
@@ -734,13 +769,17 @@ the screenshots.
 ```
             ───              handle: drag or tap to close
         [ artwork ]          swipe to skip, double-tap sides for ±10 s
- Title                  ⋯    2 lines at most
+          FLAC 24/96         tap for quality
+ Title                  ⋮    2 lines at most
  Artist · Album
  ━━━━━●──────────────
- 1:42      FLAC 24/96   5:21  tap for quality
-      ⏮     ( ▶ )     ⏭
- Lyrics    Plays on    Queue
+ 1:42                5:21
+          Plays on
+    Lyrics        Queue
+  ⏮       ( ▶ )       ⏭
 ```
+
+(As changed in D1. Large text and a phone on its side keep two rows.)
 
 - [x] Transport directly under the seek bar. Play/pause is the strongest thing
   on the page.

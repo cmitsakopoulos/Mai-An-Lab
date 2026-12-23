@@ -17,6 +17,7 @@ import '../queue_entry.dart';
 import '../song_routes.dart';
 import 'art_backdrop.dart';
 import 'artwork.dart';
+import 'cover_flight.dart';
 import 'play_mode.dart';
 import 'player_controls.dart';
 import 'player_transport.dart';
@@ -63,9 +64,28 @@ class QueueSheet extends StatefulWidget {
 /// The headings between the rows of the list.
 enum _Heading { next, autoplay, held }
 
-class _QueueSheetState extends State<QueueSheet> {
+class _QueueSheetState extends State<QueueSheet>
+    with SingleTickerProviderStateMixin {
   PlayerController get player => widget.player;
-  _View _view = _View.list;
+
+  /// It opens on the side last used.
+  static const _roadPref = 'queue_on_road';
+  late _View _view = player.prefs.getBool(_roadPref)
+      ? _View.roadmap
+      : _View.list;
+
+  /// Changing sides, the covers travel from the rows to the stops and back.
+  late final AnimationController _fly;
+  late final _flight = CoverFlight(_fly);
+
+  void _look(_View view) {
+    if (view == _view) return;
+    _flight.leave(context);
+    setState(() => _view = view);
+    unawaited(player.prefs.set(_roadPref, view == _View.roadmap));
+    if (MediaQuery.disableAnimationsOf(context)) return;
+    _fly.forward(from: 0);
+  }
 
   /// Made when the road is first looked at.
   SongRoutes? _routes;
@@ -82,6 +102,11 @@ class _QueueSheetState extends State<QueueSheet> {
   @override
   void initState() {
     super.initState();
+    _fly = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 520),
+      value: 1,
+    );
     _messages = player.messages.listen((m) {
       setState(() => _message = m);
       _startBar();
@@ -93,6 +118,7 @@ class _QueueSheetState extends State<QueueSheet> {
     _messages.cancel();
     _barTimer?.cancel();
     _routes?.dispose();
+    _fly.dispose();
     super.dispose();
   }
 
@@ -357,7 +383,7 @@ class _QueueSheetState extends State<QueueSheet> {
         accent: accent,
         height: 36,
         iconSize: 16,
-        onSelect: (v) => setState(() => _view = v),
+        onSelect: _look,
         segments: [
           for (final (view, label, icon) in views)
             Segment(value: view, label: label, icon: icon),
@@ -373,7 +399,7 @@ class _QueueSheetState extends State<QueueSheet> {
           Semantics(
             selected: _view == view,
             child: TextButton.icon(
-              onPressed: () => setState(() => _view = view),
+              onPressed: () => _look(view),
               icon: Icon(icon),
               label: Text(label),
               style: TextButton.styleFrom(
@@ -401,6 +427,7 @@ class _QueueSheetState extends State<QueueSheet> {
         child: QueueRoad(
           player: player,
           routes: _ways,
+          flight: _flight,
           onSong: (row, {required first}) => _menu(row, first: first),
         ),
       ),
@@ -511,6 +538,7 @@ class _QueueSheetState extends State<QueueSheet> {
           key: ObjectKey(row),
           row: row,
           index: i,
+          flight: _flight,
           canMove: !player.shuffle,
           // Later songs wait while this one repeats.
           faded: player.repeat == Repeat.one,
@@ -882,6 +910,7 @@ class _Row extends StatelessWidget {
     super.key,
     required this.row,
     required this.index,
+    required this.flight,
     required this.canMove,
     required this.faded,
     required this.onTap,
@@ -893,6 +922,7 @@ class _Row extends StatelessWidget {
 
   /// Among the list's children, headings included.
   final int index;
+  final CoverFlight flight;
   final bool canMove, faded;
   final VoidCallback onTap, onMenu, onRemove;
 
@@ -926,13 +956,21 @@ class _Row extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(20, 7, 6, 7),
             child: Row(
               children: [
-                SongCover.of(row, size: 44),
+                FlyingCover(
+                  row: row,
+                  order: index,
+                  flight: flight,
+                  child: SongCover.of(row, size: 44),
+                ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: _Names(
-                    title: row.title,
-                    artist: row.artist,
-                    titleColor: faded ? context.tones.dim : null,
+                  child: CoverFlight.rest(
+                    flight,
+                    _Names(
+                      title: row.title,
+                      artist: row.artist,
+                      titleColor: faded ? context.tones.dim : null,
+                    ),
                   ),
                 ),
                 if (canMove)

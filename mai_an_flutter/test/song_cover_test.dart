@@ -90,14 +90,15 @@ void main() {
     );
   });
 
-  testWidgets('decoded at the size shown, and looked up again when covers '
+  testWidgets('decoded near the size shown, and looked up again when covers '
       'change', (t) async {
     await t.pumpWidget(list(1));
     answers['/m/0.flac']!.complete('/covers/0.jpg');
     await t.pump();
     await t.pump();
     final image = t.widget<Image>(find.byType(Image)).image as ResizeImage;
-    expect(image.width, 44 * t.view.devicePixelRatio.round());
+    // A row's 44 is decoded as a stop's 52: one picture for both.
+    expect(image.width, 52 * t.view.devicePixelRatio.round());
 
     SongCovers.forget();
     await t.pump();

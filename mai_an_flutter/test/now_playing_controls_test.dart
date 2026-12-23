@@ -117,6 +117,19 @@ void main() {
           lessThan(1),
         );
       }
+      // Read aloud: play and its neighbours first, then the places.
+      final aloud = [
+        for (final n in tester.semantics.simulatedAccessibilityTraversal())
+          n.label.isEmpty ? n.tooltip : n.label,
+      ];
+      expect(aloud.sublist(aloud.indexOf('Previous')), [
+        'Previous',
+        'Pause',
+        'Next',
+        'Lyrics',
+        'Plays on',
+        'Queue',
+      ]);
       // The quality is right under the cover, over the names.
       final quality = tester.getRect(find.byType(QualityButton));
       final cover = tester.getRect(find.byType(ArtHero));

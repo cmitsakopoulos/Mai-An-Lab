@@ -129,6 +129,10 @@ class SongCover extends StatefulWidget {
   final double size;
   final double? radius;
 
+  /// Rows and the stops of the road decode their covers once, at one size: a
+  /// cover going from one to the other is there at once.
+  static const _shared = 52.0;
+
   @override
   State<SongCover> createState() => _SongCoverState();
 }
@@ -207,8 +211,12 @@ class _SongCoverState extends State<SongCover> {
               child: Image.file(
                 File(file),
                 fit: BoxFit.cover,
-                cacheWidth: (size * MediaQuery.devicePixelRatioOf(context))
-                    .round(),
+                cacheWidth:
+                    ((size > 40 && size < SongCover._shared
+                                ? SongCover._shared
+                                : size) *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round(),
                 gaplessPlayback: true,
                 excludeFromSemantics: true,
                 frameBuilder: (_, child, frame, now) =>
