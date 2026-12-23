@@ -763,6 +763,7 @@ class Drift {
   late _Ring _recent;
   late final _Ring _played;
   final _rejected = <int>{};
+  final _rejectedTracks = <int>{};
 
   List<int> take(int n) {
     final out = <int>[];
@@ -817,7 +818,18 @@ class Drift {
       used[j] = true;
       final u = g.unitOf[j];
       if (u != seedUnit) _rejected.add(u);
+      _rejectedTracks.add(j);
       _recent = _Ring(recentArtists, _recent.items.where((v) => v != u));
+    }
+  }
+
+  /// Takes a [reject] back: no longer steered away from, unless another of
+  /// the artist's songs was rejected too. Still never emitted again.
+  void forgive(Iterable<int> idxs) {
+    for (final j in idxs) {
+      if (!_rejectedTracks.remove(j)) continue;
+      final u = g.unitOf[j];
+      if (!_rejectedTracks.any((k) => g.unitOf[k] == u)) _rejected.remove(u);
     }
   }
 

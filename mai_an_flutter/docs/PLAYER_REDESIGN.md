@@ -36,7 +36,7 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 | L1 | Lyrics: on time, with a real current line | Done, needs phone |
 | P2 | Full player layout | Done, needs phone |
 | P3 | Player motion | Done, needs phone |
-| P4 | Queue | Not started |
+| P4 | Queue | Done, needs phone |
 | R1 | Road: stops, geometry and still drawing | Not started |
 | R2 | Road: movement, playing and seeking | Not started |
 | R3 | Road: alternative routes | Not started |
@@ -168,6 +168,40 @@ what needs a phone.
   phone), and Flutter's own image cache sets the limit.
 - **Battery.** An album is looked up once. Nothing runs for rows off screen.
 - **Needs phone.** How quickly covers appear in a long queue, on both.
+
+### P4, 2026-12-23: queue
+
+- **Changed.** Flat rows with covers. The playing song stays at the top with a
+  thin progress line. Sections: **Next up**, with how many songs and how long,
+  and **Auto-Play**, with where it started from. Previous, play/pause and Next
+  sit at the bottom for List and Roadmap. In landscape the list gets its own
+  half.
+- **What moved.**
+
+  | Was | Now |
+  |---|---|
+  | Red minus on each row | Swipe left, or hold the song. Several removals in a row come back with one Undo |
+  | "Playing Next" title | Gone: the switch says where you are, the count is beside Next up |
+  | Notices about shuffle and repeat | The three buttons at the top say it by name |
+  | Hold Auto-Play for its details | Still there, and also the button beside the Auto-Play heading |
+  | X | The handle: tap it or drag it |
+  | Tap the playing song to start it again | Tap goes back to the player. Previous starts it again |
+
+- **Also better.** Holding a song offers Play now, Play next and Remove. The
+  player's messages show in the sheet; before, they appeared behind it. With
+  Auto-Play on, a line says how many of your songs are on hold.
+- **A bug found on the way.** Dragging one of your songs below an Auto-Play song
+  made Auto-Play restart at the next track and put that song on hold. Your songs
+  now stay above Auto-Play's, and an Auto-Play song dragged up becomes yours.
+- **Battery.** The sheet no longer blurs the page behind it on every scrolled
+  frame: the cover, blurred once, stands in. The one thing that moves by itself
+  is the progress line, once a second.
+- **Critical look.** The first version stacked a title, the switch and the modes,
+  which left three songs on a small phone. Now it is four and a half.
+- **Different from the look of other sheets.** This one ignores the glass
+  setting, because the live blur was what cost the most.
+- **Needs phone.** Whether swiping is found without being told, and scrolling
+  with the whole library shuffled.
 
 ## Decisions
 
@@ -570,22 +604,22 @@ for the **playing** song (`_ensureArt`).
 
 ## P4: queue
 
-- [ ] Flat rows with covers instead of bordered cards. No green artist names.
-- [ ] Playing song pinned. Sections: **Next up** and **Auto-Play**, which keeps
+- [x] Flat rows with covers instead of bordered cards. No green artist names.
+- [x] Playing song pinned. Sections: **Next up** and **Auto-Play**, which keeps
   its "from <song>" note.
-- [ ] Swipe to remove, with Undo inside the sheet. Screen readers get a Remove
+- [x] Swipe to remove, with Undo inside the sheet. Screen readers get a Remove
   action.
-- [ ] Undo also takes back the "not this" that removing an Auto-Play song sends
+- [x] Undo also takes back the "not this" that removing an Auto-Play song sends
   to the station. Otherwise the song returns but stays disliked.
-- [ ] Shuffle, Auto-Play and repeat in one row at the top, replacing the
+- [x] Shuffle, Auto-Play and repeat in one row at the top, replacing the
   paragraph-long notices.
-- [ ] **Keep what the old screens offered:** Save as playlist, and the Auto-Play
+- [x] **Keep what the old screens offered:** Save as playlist, and the Auto-Play
   sheet with its Analyse button and "some songs aren't analysed" mark.
-- [ ] Smooth with a very long queue: shuffle queues the whole library. Test with
+- [x] Smooth with a very long queue: shuffle queues the whole library. Test with
   10,000 songs.
-- [ ] Play/pause, Previous and Next at the bottom, for List and Roadmap.
-- [ ] Close by the handle or header. The X goes.
-- [ ] Keep the **List / Roadmap** switch. The name fits now.
+- [x] Play/pause, Previous and Next at the bottom, for List and Roadmap.
+- [x] Close by the handle or header. The X goes.
+- [x] Keep the **List / Roadmap** switch. The name fits now.
 
 ## P5: mini player
 

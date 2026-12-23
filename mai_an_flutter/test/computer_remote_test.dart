@@ -1281,7 +1281,7 @@ void main() {
 
     await tester.tap(find.text('Queue'));
     await tester.pumpAndSettle();
-    expect(find.text('1 track remaining'), findsOneWidget);
+    expect(find.textContaining('1 song · 5 min'), findsOneWidget);
     mac.now = {
       ...mac.now!,
       'path': '/m/2.mp3',
@@ -1298,7 +1298,7 @@ void main() {
     expect(mac.sent.last['paths'], ['/m/2.mp3']);
     expect(p.backend.currentIndex, 0);
     expect(p.playing, isFalse);
-    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.tap(find.bySemanticsLabel('Close the queue'));
     await tester.pumpAndSettle();
 
     await tester.runAsync(() async {

@@ -6,251 +6,207 @@ import '../../ui/app_switch.dart';
 import '../../ui/frost.dart';
 import '../../ui/tokens.dart';
 import '../autoplay.dart';
+import '../playback_backend.dart';
 import '../player_controller.dart';
 
-/// The small label above a control, as AUTO-PLAY's.
-class ControlLabel extends StatelessWidget {
-  const ControlLabel(this.text, {super.key, required this.color});
-  final String text;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: const BoxConstraints(minHeight: 11),
-    child: Text(
-      text,
-      textAlign: MediaQuery.textScalerOf(context).scale(8) > 8
-          ? TextAlign.center
-          : null,
-      style: TextStyle(
-        fontSize: 8,
-        height: 11 / 8,
-        fontWeight: FontWeight.w700,
-        color: color,
-      ),
-    ),
-  );
-}
-
-/// Shuffle | Auto-Play as one switch with three states: off, or either side.
-/// The player already keeps the two apart (Shuffle turns Auto-Play off and
-/// back), so one thumb shows which is on. Tap a side to turn it on and slide
-/// the thumb there; tap the lit side to go back to the queue in order. A
-/// fling across the switch moves the thumb too. Auto-Play's side keeps the
-/// old chain button's extras: an amber dot while some tracks lack acoustic
-/// features, and a long press (or a tap while nothing is analysed) opens the
-/// coverage sheet with the Analyse button.
-class PlayModeSwitch extends StatelessWidget {
-  const PlayModeSwitch({
-    super.key,
-    required this.player,
-    required this.autoplay,
-    required this.accent,
-  });
+/// What decides the order of the queue, by name: Shuffle, Auto-Play, Repeat.
+/// Shuffle and Auto-Play turn each other off. Auto-Play has an amber dot while
+/// some songs aren't analysed; holding it (or tapping it while none are) opens
+/// the sheet that analyses them.
+class QueueModes extends StatelessWidget {
+  const QueueModes({super.key, required this.player, required this.accent});
 
   final PlayerController player;
-  final AutoPlay? autoplay;
   final Color accent;
-
-  static const double _seg = 44;
-  static const double _pad = 3;
 
   @override
   Widget build(BuildContext context) {
-    final ap = autoplay;
-    final lib = ap?.library is LibraryController
-        ? ap!.library as LibraryController
-        : null;
+    final ap = player.autoplay;
+    final lib = autoPlayLibrary(player);
     final apOn = ap?.enabled ?? false;
-    final shufOn = !apOn && player.shuffle;
-    final apAvailable = ap != null && ap.library.stationsAvailable;
+    final shuffled = !apOn && player.shuffle;
     final missing = lib?.dspMissing ?? 0;
-    final on = apOn ? 1 : (shufOn ? 0 : -1);
 
     void openSheet() {
-      if (ap == null || lib == null) return;
-      showAutoPlaySheet(context, ap, lib, accent);
-    }
-
-    void shuffle(bool want) {
-      if (want == shufOn) return;
-      Haptics.current?.trigger('select');
-      if (want != player.shuffle) {
-        player.toggleShuffle(); // turning on also turns Auto-Play off
-      } else if (want) {
-        ap?.setMode(false);
+      if (ap != null && lib != null) {
+        showAutoPlaySheet(context, ap, lib, accent);
       }
     }
 
-    void autoPlay(bool want) {
-      if (ap == null) return;
-      if (!apAvailable && want) return openSheet();
-      if (want == ap.enabled) return;
+    void shuffle() {
       Haptics.current?.trigger('select');
-      ap.setMode(want);
-      player.say(
-        want
-            ? 'Auto-play on. Your queue is on hold.'
-            : 'Auto-play off. Back to your queue.',
-      );
+      if (!shuffled && player.shuffle) {
+        ap?.setMode(false);
+      } else {
+        player.toggleShuffle(); // turning on also turns Auto-Play off
+      }
     }
 
-    final label = switch (on) {
-      1 => 'AUTO-PLAY',
-      0 => 'SHUFFLE',
-      _ => 'IN ORDER',
+    void autoPlay() {
+      if (ap == null) return;
+      if (!apOn && !ap.library.stationsAvailable) return openSheet();
+      Haptics.current?.trigger('select');
+      ap.setMode(!apOn);
+    }
+
+    final pills = [
+      _Pill(
+        icon: Icons.shuffle_rounded,
+        label: 'Shuffle',
+        lit: shuffled,
+        accent: accent,
+        hint: shuffled
+            ? 'Back to your queue in order'
+            : 'Play the whole library shuffled',
+        onTap: shuffle,
+      ),
+      if (ap != null)
+        _Pill(
+          icon: Icons.auto_awesome_rounded,
+          label: 'Auto-Play',
+          say: missing > 0 ? 'Auto-Play, $missing songs not analysed' : null,
+          lit: apOn,
+          accent: accent,
+          dim: !ap.library.stationsAvailable,
+          dot: missing > 0,
+          hint: apOn
+              ? 'Back to your queue'
+              : 'Keep similar songs coming. Hold for details',
+          onTap: autoPlay,
+          onLongPress: lib != null ? openSheet : null,
+        ),
+      _Pill(
+        icon: player.repeat == Repeat.one
+            ? Icons.repeat_one_rounded
+            : Icons.repeat_rounded,
+        label: switch (player.repeat) {
+          Repeat.none => 'Repeat',
+          Repeat.one => 'This song',
+          Repeat.all => 'All songs',
+        },
+        say: switch (player.repeat) {
+          Repeat.none => null,
+          Repeat.one => 'Repeat this song',
+          Repeat.all => 'Repeat all songs',
+        },
+        lit: player.repeat != Repeat.none,
+        accent: accent,
+        onTap: () {
+          Haptics.current?.trigger('select');
+          player.cycleRepeat();
+        },
+      ),
+    ];
+    if (MediaQuery.textScalerOf(context).scale(13) > 17) {
+      return Wrap(spacing: 8, runSpacing: 8, children: pills);
+    }
+    return Row(
+      children: [
+        for (final (i, pill) in pills.indexed) ...[
+          if (i > 0) const SizedBox(width: 8),
+          Expanded(child: pill),
+        ],
+      ],
+    );
+  }
+}
+
+LibraryController? autoPlayLibrary(PlayerController player) =>
+    switch (player.autoplay?.library) {
+      final LibraryController lib => lib,
+      _ => null,
     };
 
-    Widget side({
-      required IconData icon,
-      required bool lit,
-      required String name,
-      required String hint,
-      required VoidCallback onTap,
-      VoidCallback? onLongPress,
-      bool dim = false,
-      bool dot = false,
-    }) => Semantics(
+class _Pill extends StatelessWidget {
+  const _Pill({
+    required this.icon,
+    required this.label,
+    required this.lit,
+    required this.accent,
+    required this.onTap,
+    this.say,
+    this.hint,
+    this.onLongPress,
+    this.dim = false,
+    this.dot = false,
+  });
+
+  final IconData icon;
+  final String label;
+
+  /// The label for screen readers, when it takes more words.
+  final String? say;
+  final String? hint;
+  final bool lit, dim, dot;
+  final Color accent;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = lit
+        ? Tokens.onAccent(accent)
+        : context.tones.text.withValues(alpha: dim ? .5 : .85);
+    final radius = BorderRadius.circular(Tokens.radiusPill);
+    return Semantics(
       button: true,
       toggled: lit,
-      label: name,
+      label: say ?? label,
       hint: hint,
       excludeSemantics: true,
-      child: Tooltip(
-        message: name,
-        child: InkResponse(
-          onTap: onTap,
-          onLongPress: onLongPress,
-          radius: 24,
-          child: SizedBox(
-            width: _seg,
-            height: 48,
-            child: Stack(
-              alignment: Alignment.center,
-              clipBehavior: Clip.none,
-              children: [
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 180),
-                  child: Icon(
-                    icon,
-                    key: ValueKey(lit),
-                    size: 19,
-                    color: lit
-                        ? context.tones.bg
-                        : context.tones.dim.withValues(alpha: dim ? 0.55 : 1),
-                  ),
-                ),
-                if (dot)
-                  Positioned(
-                    top: 13,
-                    right: 8,
-                    child: Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: context.warning,
-                        shape: BoxShape.circle,
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        borderRadius: radius,
+        // 38 px to look at, 48 to touch.
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5),
+          child: AnimatedContainer(
+            duration: Tokens.motionBase,
+            curve: Tokens.curveIn,
+            constraints: const BoxConstraints(minHeight: 38),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: lit ? accent : context.tones.text.withValues(alpha: .08),
+              borderRadius: radius,
+            ),
+            child: Center(
+              widthFactor: 1,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, size: 17, color: color),
+                    const SizedBox(width: 6),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        color: color,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ),
-              ],
+                    if (dot) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: lit ? color : context.warning,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
         ),
       ),
-    );
-
-    final hasAp = ap != null;
-    final width = _seg * (hasAp ? 2 : 1) + _pad * 2;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ControlLabel(label, color: on >= 0 ? accent : context.tones.dim),
-        GestureDetector(
-          // A fling across the pill: right turns Auto-Play on, left Shuffle.
-          onHorizontalDragEnd: hasAp
-              ? (d) {
-                  final v = d.primaryVelocity ?? 0;
-                  if (v > 200 && !apOn) autoPlay(true);
-                  if (v < -200 && !shufOn) shuffle(true);
-                }
-              : null,
-          child: SizedBox(
-            width: width,
-            height: 48,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                // The track.
-                Container(
-                  width: width,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: context.tones.surface2,
-                    borderRadius: BorderRadius.circular(17),
-                    border: Border.all(color: context.tones.border),
-                  ),
-                ),
-                // The thumb: slides under the side that's on, shrinks away
-                // when neither is.
-                AnimatedPositioned(
-                  duration: const Duration(milliseconds: 260),
-                  curve: Curves.easeOutCubic,
-                  left: _pad + (on == 1 ? _seg : 0),
-                  top: 10,
-                  width: _seg,
-                  height: 28,
-                  child: AnimatedScale(
-                    scale: on >= 0 ? 1 : 0.4,
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutCubic,
-                    child: AnimatedOpacity(
-                      opacity: on >= 0 ? 1 : 0,
-                      duration: const Duration(milliseconds: 160),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: accent,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    side(
-                      icon: Icons.shuffle_rounded,
-                      lit: shufOn,
-                      name: 'Shuffle',
-                      hint: shufOn
-                          ? 'Back to your queue in order'
-                          : 'Play the whole library shuffled',
-                      onTap: () => shuffle(!shufOn),
-                    ),
-                    if (hasAp)
-                      side(
-                        icon: Icons.auto_awesome_rounded,
-                        lit: apOn,
-                        name: missing > 0
-                            ? 'Auto-Play ($missing unanalysed)'
-                            : 'Auto-Play',
-                        hint: apOn
-                            ? 'Back to your queue'
-                            : 'Keep similar songs coming. Hold for details',
-                        onTap: () => autoPlay(!apOn),
-                        onLongPress: lib != null ? openSheet : null,
-                        dim: !apAvailable,
-                        dot: missing > 0 && !apOn,
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

@@ -199,23 +199,26 @@ void main() {
         await p.settled;
       });
       await tester.pumpAndSettle();
-      expect(find.textContaining('active.'), findsOneWidget);
+      expect(find.text('This song'), findsOneWidget);
+      final second = find.text('Second track');
       await tester.dragUntilVisible(
-        find.text('Second track'),
+        second,
         find.byType(ReorderableListView),
-        const Offset(0, -180),
+        const Offset(0, -80),
       );
       await tester.pumpAndSettle();
-      final remove = find.byIcon(Icons.remove_circle_outline_rounded).last;
-      await reveal(tester, remove);
       await tester.runAsync(() async {
-        await tester.tap(remove);
+        await tester.fling(second, const Offset(-250, 0), 1500);
+        for (var i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
         await p.settled;
       });
       await tester.pumpAndSettle();
       expect(p.queue.length, 1);
       expect(p.queue.current?.title, 'Hyperballad');
-      final done = find.byIcon(Icons.close_rounded);
+      expect(find.text('Undo'), findsOneWidget);
+      final done = find.bySemanticsLabel('Close the queue');
       await reveal(tester, done);
       await tester.tap(done);
       await tester.pumpAndSettle();
@@ -478,7 +481,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(queue);
     await tester.pumpAndSettle();
-    expect(find.text('59 tracks remaining'), findsOneWidget);
+    expect(find.textContaining('59 songs · 3 h 17 min'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Song 60'),
       600,

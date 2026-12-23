@@ -51,6 +51,10 @@ class FakeStation implements StationHandle {
   }
 
   @override
+  void forgive(Iterable<String> paths) =>
+      rejected.removeWhere((r) => paths.contains(r.single));
+
+  @override
   void exclude(Iterable<String> paths) => used.addAll(paths);
 
   @override

@@ -397,6 +397,9 @@ abstract interface class StationHandle {
   void exclude(Iterable<String> paths);
   void accept(String path);
   void reject(Iterable<String> paths);
+
+  /// Takes a [reject] back.
+  void forgive(Iterable<String> paths);
 }
 
 /// A resumable similarity station from one seed track. Every [take]
@@ -436,4 +439,7 @@ class Station implements StationHandle {
   /// Never emit [paths], and steer away from their artists' neighbourhood.
   @override
   void reject(Iterable<String> paths) => _d?.reject(_idx(paths));
+
+  @override
+  void forgive(Iterable<String> paths) => _d?.forgive(_idx(paths));
 }

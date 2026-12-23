@@ -1,0 +1,296 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/player/autoplay.dart';
+import 'package:mai_an_lab/player/player_controller.dart';
+import 'package:mai_an_lab/player/queue_entry.dart';
+import 'package:mai_an_lab/player/queue_store.dart';
+import 'package:mai_an_lab/player/ui/queue_sheet.dart';
+import 'package:mai_an_lab/stations/station.dart';
+import 'package:mai_an_lab/ui/tokens.dart';
+
+import 'fake_backend.dart';
+
+Track _song(int i) => Track(
+  id: i,
+  path: '/q/$i.mp3',
+  title: 'Song $i',
+  artist: 'Artist $i',
+  album: 'Album',
+  duration: 200,
+  format: 'mp3',
+);
+
+/// A station that has nothing more to offer and notes what it is told.
+class _Station implements StationHandle {
+  final rejected = <String>{};
+  @override
+  String? get flavour => 'Rock';
+  @override
+  List<String> take(int n) => const [];
+  @override
+  void exclude(Iterable<String> paths) {}
+  @override
+  void accept(String path) {}
+  @override
+  void reject(Iterable<String> paths) => rejected.addAll(paths);
+  @override
+  void forgive(Iterable<String> paths) => rejected.removeAll(paths);
+}
+
+class _Library extends ChangeNotifier implements AutoPlayLibrary {
+  @override
+  bool get stationsAvailable => true;
+  @override
+  Future<bool> hasCurrentFeatures(String path) async => true;
+  @override
+  Future<List<String>> recentPaths(int limit) async => const [];
+  @override
+  Future<Map<String, Track>> tracksBrief(List<String> paths) async => {};
+  @override
+  Future<StationHandle?> openStation(
+    String seed, {
+    required Set<String> avoid,
+    required bool focused,
+    required int maxPerArtist,
+    required int maxPerAlbum,
+    required int window,
+  }) async => _Station();
+}
+
+void main() {
+  late PlayerController p;
+  late AutoPlay ap;
+
+  /// Song 0 plays; [picks] are the listener's own and [found] Auto-Play's.
+  Future<void> open(
+    WidgetTester tester, {
+    int picks = 3,
+    int found = 0,
+    int context = 0,
+    double scale = 1,
+  }) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(400, 860);
+    addTearDown(tester.view.reset);
+    final dir = Directory.systemTemp.createTempSync('queue_sheet');
+    await tester.runAsync(() async {
+      p = PlayerController(
+        backend: FakeBackend(),
+        store: QueueStore(dir.path),
+        prefs: Prefs(dir.path),
+        libraryTracks: () async => const [],
+      );
+      await p.init();
+      p.setQueueEntries([
+        for (var i = 0; i <= context; i++) QueueEntry.fromTrack(_song(i)),
+        for (var i = 1; i <= picks; i++)
+          QueueEntry.fromTrack(_song(i)).asQueued(),
+        for (var i = 1; i <= found; i++)
+          QueueEntry({
+            ...QueueEntry.fromTrack(_song(100 + i)).data,
+            kAutoplay: true,
+          }),
+      ]);
+      await p.settled;
+      ap = p.autoplay = AutoPlay(player: p, library: _Library());
+      if (found > 0) {
+        ap
+          ..enabled = true
+          ..anchor = '/q/0.mp3'
+          ..station = _Station();
+      }
+    });
+    addTearDown(() async {
+      p.dispose();
+      dir.deleteSync(recursive: true);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(scale)),
+          child: child!,
+        ),
+        home: Scaffold(body: QueueSheet(player: p)),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  List<String> titles() => [for (final r in p.queue.entries) r.title];
+
+  Future<void> act(WidgetTester tester, Future<void> Function() what) async {
+    await tester.runAsync(() async {
+      await what();
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await p.settled;
+    });
+    await tester.pump();
+  }
+
+  Future<void> swipeAway(WidgetTester tester, String title) => act(
+    tester,
+    () => tester.fling(find.text(title), const Offset(-260, 0), 1500),
+  );
+
+  /// Drags [title]'s handle [rows] rows down.
+  Future<void> move(WidgetTester tester, String title, double rows) =>
+      act(tester, () async {
+        final y = tester.getCenter(find.text(title)).dy;
+        final g = await tester.startGesture(Offset(370, y + 6));
+        for (var i = 0; i < 10; i++) {
+          await g.moveBy(Offset(0, rows * 58 / 10));
+          await tester.pump(const Duration(milliseconds: 30));
+        }
+        await tester.pump(const Duration(milliseconds: 300));
+        await g.up();
+      });
+
+  Future<void> close(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(p.flush);
+  }
+
+  testWidgets('swiped songs come back together, in their places', (
+    tester,
+  ) async {
+    await open(tester, picks: 5);
+    final before = titles();
+    await swipeAway(tester, 'Song 2');
+    expect(find.text('Removed “Song 2”'), findsOneWidget);
+    await swipeAway(tester, 'Song 3');
+    expect(find.text('Removed 2 songs'), findsOneWidget);
+    expect(titles(), ['Song 0', 'Song 1', 'Song 4', 'Song 5']);
+    await act(tester, () => tester.tap(find.text('Undo')));
+    expect(titles(), before);
+    expect(find.text('Undo'), findsNothing);
+    expect(p.queue.current?.title, 'Song 0');
+    await close(tester);
+  });
+
+  testWidgets('Undo also takes back the "not this" to Auto-Play', (
+    tester,
+  ) async {
+    await open(tester, picks: 1, found: 4);
+    expect(find.textContaining('from Song 0 — Artist 0'), findsOneWidget);
+    expect(find.textContaining('1 song · 3 min'), findsOneWidget);
+    await swipeAway(tester, 'Song 102');
+    final station = ap.station! as _Station;
+    expect(ap.removed, {'/q/102.mp3'});
+    expect(station.rejected, {'/q/102.mp3'});
+    await act(tester, () => tester.tap(find.text('Undo')));
+    expect(ap.removed, isEmpty);
+    expect(station.rejected, isEmpty);
+    expect(titles()[3], 'Song 102');
+    await close(tester);
+  });
+
+  testWidgets('a pick stays before Auto-Play; a found song moved up becomes a '
+      'pick', (tester) async {
+    await open(tester, picks: 2, found: 3);
+    await move(tester, 'Song 1', 4);
+    expect(titles(), [
+      'Song 0',
+      'Song 2',
+      'Song 1',
+      'Song 101',
+      'Song 102',
+      'Song 103',
+    ]);
+    await move(tester, 'Song 102', -4);
+    expect(titles().take(3), contains('Song 102'));
+    final moved = p.queue.entries.firstWhere((r) => r.title == 'Song 102');
+    expect(moved.queued, isTrue);
+    expect(moved.autoplay, isFalse);
+    await close(tester);
+  });
+
+  testWidgets('holding a song offers the same without gestures', (
+    tester,
+  ) async {
+    await open(tester, picks: 4);
+    await tester.longPress(find.text('Song 3'));
+    await tester.pumpAndSettle();
+    await act(tester, () => tester.tap(find.text('Play next')));
+    expect(titles(), ['Song 0', 'Song 3', 'Song 1', 'Song 2', 'Song 4']);
+    await tester.longPress(find.text('Song 1'));
+    await tester.pumpAndSettle();
+    await act(tester, () => tester.tap(find.text('Remove from queue')));
+    expect(titles(), ['Song 0', 'Song 3', 'Song 2', 'Song 4']);
+    // The playing song can go too; the next one takes over.
+    await tester.longPress(find.text('Song 0'));
+    await tester.pumpAndSettle();
+    expect(find.text('Play now'), findsNothing);
+    await act(tester, () => tester.tap(find.text('Remove from queue')));
+    expect(p.queue.current?.title, 'Song 3');
+    await close(tester);
+  });
+
+  testWidgets('screen readers can remove a song', (tester) async {
+    final handle = tester.ensureSemantics();
+    await open(tester);
+    final node = tester.getSemantics(find.text('Song 2'));
+    final id = CustomSemanticsAction.getIdentifier(
+      const CustomSemanticsAction(label: 'Remove from queue'),
+    );
+    expect(node.getSemanticsData().customSemanticsActionIds, contains(id));
+    await act(tester, () async {
+      tester.binding.performSemanticsAction(
+        SemanticsActionEvent(
+          type: SemanticsAction.customAction,
+          viewId: tester.view.viewId,
+          nodeId: node.id,
+          arguments: id,
+        ),
+      );
+    });
+    expect(titles(), isNot(contains('Song 2')));
+    await close(tester);
+    handle.dispose();
+  });
+
+  testWidgets('what the player says is shown here, not behind the sheet', (
+    tester,
+  ) async {
+    await open(tester);
+    await act(tester, () async => p.say('Something happened.'));
+    expect(find.text('Something happened.').hitTestable(), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('10,000 songs: only the rows on screen exist', (tester) async {
+    await open(tester, picks: 0, context: 10000);
+    int rows() => find.byIcon(Icons.drag_handle_rounded).evaluate().length;
+    expect(rows(), lessThan(25));
+    expect(find.textContaining('10000 songs'), findsOneWidget);
+    final clock = Stopwatch()..start();
+    for (var i = 0; i < 10; i++) {
+      await tester.fling(
+        find.byType(ReorderableListView),
+        const Offset(0, -400),
+        8000,
+      );
+      await tester.pumpAndSettle();
+    }
+    expect(rows(), lessThan(25));
+    // Far below this on any computer; it catches building the whole queue.
+    expect(clock.elapsed, lessThan(const Duration(seconds: 8)));
+    await swipeAway(
+      tester,
+      (find.textContaining('Song ').hitTestable().evaluate().elementAt(3).widget
+              as Text)
+          .data!,
+    );
+    expect(p.queue.length, 10000);
+    await close(tester);
+  });
+}

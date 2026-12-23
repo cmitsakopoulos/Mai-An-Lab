@@ -295,7 +295,7 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('Playing Next'), findsOneWidget);
+    expect(find.textContaining('Next up'), findsOneWidget);
     expect(find.text('Roadmap'), findsOneWidget);
 
     await tester.tap(find.text('Roadmap'));
@@ -305,7 +305,6 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 60));
     }
-    expect(find.text('Queue Roadmap'), findsOneWidget);
     expect(find.text('Distance'), findsOneWidget);
     expect(find.byType(Slider), findsOneWidget);
     expect(tester.takeException(), isNull);

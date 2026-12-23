@@ -220,6 +220,12 @@ class AutoPlay extends ChangeNotifier {
     }
   }
 
+  /// The listener took [reject] back.
+  void forgive(String path) {
+    if (!removed.remove(path)) return;
+    station?.forgive([path]);
+  }
+
   /// The queue played out while enabled: append a block and play it.
   void onQueueDry() {
     if (!enabled || _fillBusy()) return;

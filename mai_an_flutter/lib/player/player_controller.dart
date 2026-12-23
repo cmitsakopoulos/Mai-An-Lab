@@ -18,8 +18,15 @@ import 'queue_store.dart';
 /// One removal from the queue that can still be taken back
 /// ([PlayerController.undoRemoval]).
 class QueueUndo {
-  QueueUndo._(this._rows, this._set);
+  QueueUndo._(this._rows, this._set, {this.title = '', String? refused})
+    : _refused = refused;
   final RemovedRows _rows;
+
+  /// The song removed, when it was one.
+  final String title;
+
+  /// The recommendation this removal told Auto-Play not to offer again.
+  final String? _refused;
   final int _set;
   bool _used = false;
 
@@ -771,11 +778,18 @@ class PlayerController extends ChangeNotifier {
   /// Remove one row (identity: the same song can be queued twice).
   /// Removing a recommendation is a "not this" for the current station,
   /// reported after the removal so the top-up sees the gap.
-  void removeRow(QueueEntry row) {
+  QueueUndo? removeRow(QueueEntry row) {
     final i = queue.indexOfRow(row);
-    if (i == null) return;
+    if (i == null) return null;
+    final undo = QueueUndo._(
+      queue.note([i]),
+      _queueSet,
+      title: row.title,
+      refused: row.autoplay ? row.path : null,
+    );
     _apply(queue.removeAt(i));
     if (row.autoplay) autoplay?.reject(row.path);
+    return undo;
   }
 
   // Engine edits auto-play makes (audio_engine.remove_indices,
@@ -804,7 +818,14 @@ class PlayerController extends ChangeNotifier {
   /// keeping the queue (auto-play turning on).
   void disableShuffleOrder() => setShuffleOrder(false);
 
-  void moveRow(int from, int to) => _apply(queue.move(from, to));
+  /// Moves a row. A recommendation moved among the listener's own picks
+  /// ([pick]) becomes one of them, so Auto-Play no longer replaces it.
+  void moveRow(int from, int to, {bool pick = false}) {
+    if (pick && queue.entries[from].autoplay) {
+      queue.replace(from, queue.entries[from].asQueued());
+    }
+    _apply(queue.move(from, to));
+  }
 
   /// Empties the queue and stops. The queue sheet's Clear is [clearNext].
   void clearQueue() => _apply(queue.clear());
@@ -829,6 +850,7 @@ class PlayerController extends ChangeNotifier {
   void undoRemoval(QueueUndo undo) {
     if (!canUndo(undo)) return;
     undo._used = true;
+    if (undo._refused case final path?) autoplay?.forgive(path);
     _apply(queue.putBack(undo._rows));
     // A shuffled player scatters new rows over its whole order, the played
     // part included. A fresh order puts them all ahead again.

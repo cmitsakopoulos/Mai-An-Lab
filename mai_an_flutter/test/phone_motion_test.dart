@@ -244,9 +244,9 @@ void main() {
       }
       await t.pump();
       await t.pump(const Duration(milliseconds: 180));
-        // Pulled up, it opened before the finger left the glass.
-        final half = 1 - Curves.easeOutCubic.transform(.5);
-        expect(gone(), fling ? inExclusiveRange(0, half) : closeTo(half, .01));
+      // Pulled up, it opened before the finger left the glass.
+      final half = 1 - Curves.easeOutCubic.transform(.5);
+      expect(gone(), fling ? inExclusiveRange(0, half) : closeTo(half, .01));
       await t.pump(const Duration(milliseconds: 181));
       await t.pump();
       expect(gone(), 0);

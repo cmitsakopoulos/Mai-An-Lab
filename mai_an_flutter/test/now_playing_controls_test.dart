@@ -169,21 +169,19 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(p.shuffle, isTrue);
-      expect(find.text('SHUFFLE'), findsOneWidget);
       await tester.runAsync(() async {
         await tester.tap(inQueue(Icons.shuffle_rounded).first);
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
       await tester.pumpAndSettle();
       expect(p.shuffle, isFalse);
-      expect(find.text('IN ORDER'), findsOneWidget);
 
       // While one is on, the Queue button says so.
       await tester.runAsync(() async {
         await tester.tap(inQueue(Icons.repeat_rounded));
         await p.settled;
       });
-      Navigator.of(tester.element(find.text('Playing Next'))).pop();
+      Navigator.of(tester.element(find.byType(QueueSheet))).pop();
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.repeat_one_rounded), findsOneWidget);
       await tester.runAsync(() async {
