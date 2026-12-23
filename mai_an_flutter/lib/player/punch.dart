@@ -26,6 +26,8 @@ class PunchConfig {
     this.outputDb = -1,
     this.ceilingDb = -0.3,
     this.limiterReleaseMs = 80,
+    this.headroomDb = 3,
+    this.ease = 1,
   });
 
   final bool enabled;
@@ -59,6 +61,15 @@ class PunchConfig {
   /// The output limiter: ceiling (dBFS) and release.
   final double ceilingDb, limiterReleaseMs;
 
+  /// The most a loud song may be turned down so its hits have room to rise
+  /// instead of being pushed back by the limiter. Android and the Companion;
+  /// the iPhone's engine doesn't read it yet.
+  final double headroomDb;
+
+  /// How far a boosted band is eased down between hits (0 = never, 1 = as
+  /// much as its amount says). Same engines as [headroomDb].
+  final double ease;
+
   int get bands => crossoversHz.length + 1;
 
   PunchConfig copyWith({
@@ -75,6 +86,8 @@ class PunchConfig {
     double? outputDb,
     double? ceilingDb,
     double? limiterReleaseMs,
+    double? headroomDb,
+    double? ease,
   }) => PunchConfig(
     enabled: enabled ?? this.enabled,
     preset: preset ?? this.preset,
@@ -89,11 +102,17 @@ class PunchConfig {
     outputDb: outputDb ?? this.outputDb,
     ceilingDb: ceilingDb ?? this.ceilingDb,
     limiterReleaseMs: limiterReleaseMs ?? this.limiterReleaseMs,
+    headroomDb: headroomDb ?? this.headroomDb,
+    ease: ease ?? this.ease,
   );
 
-  /// [name]'s values, keeping the switch.
-  PunchConfig withPreset(String name) {
-    final p = kPunchPresets[name];
+  /// [name]'s values, keeping the switch. [custom]: the user's own presets
+  /// ([punchCustomPresets]).
+  PunchConfig withPreset(
+    String name, [
+    Map<String, PunchConfig> custom = const {},
+  ]) {
+    final p = kPunchPresets[name] ?? custom[name];
     if (p == null) return this;
     return p.copyWith(enabled: enabled, preset: name);
   }
@@ -141,13 +160,20 @@ class PunchConfig {
       outputDb: n('output_db', d.outputDb),
       ceilingDb: n('ceiling_db', d.ceilingDb),
       limiterReleaseMs: n('limiter_release_ms', d.limiterReleaseMs),
+      headroomDb: n('headroom_db', d.headroomDb),
+      ease: n('ease', d.ease),
     );
   }
 
-  /// The `[punch]` table.
+  /// The `[punch]` table (without the user's own presets).
   Map<String, Object?> toToml() => {
     'enabled': enabled,
     'preset': preset,
+    ...values(),
+  };
+
+  /// What a preset holds: everything but the switch and the name.
+  Map<String, Object?> values() => {
     'crossovers_hz': crossoversHz,
     'amounts': amounts,
     'attack_ms': attackMs,
@@ -159,6 +185,8 @@ class PunchConfig {
     'output_db': outputDb,
     'ceiling_db': ceilingDb,
     'limiter_release_ms': limiterReleaseMs,
+    'headroom_db': headroomDb,
+    'ease': ease,
   };
 
   /// What `Punch.fromMap` (PunchProcessor.kt) reads.
@@ -175,6 +203,8 @@ class PunchConfig {
     'outputDb': outputDb,
     'ceilingDb': ceilingDb,
     'limiterReleaseMs': limiterReleaseMs,
+    'headroomDb': headroomDb,
+    'ease': ease,
   };
 }
 
@@ -191,6 +221,8 @@ const kPunchRanges = <String, (double, double)>{
   'output_db': (-12, 3),
   'ceiling_db': (-6, 0),
   'limiter_release_ms': (10, 500),
+  'headroom_db': (0, 6),
+  'ease': (0, 1),
   'crossovers_hz': (30, 12000),
 };
 
@@ -220,6 +252,7 @@ const kPunchPresets = <String, PunchConfig>{
     amounts: [0.35, 0.15, 0.05, 0.0],
     memoryMs: 300,
     maxBoostDb: 5,
+    headroomDb: 2,
   ),
   'Punchy': PunchConfig(),
   'Heavy': PunchConfig(
@@ -228,7 +261,8 @@ const kPunchPresets = <String, PunchConfig>{
     maxBoostDb: 12,
     outputDb: -2,
   ),
-  // Long memory: a drop after a quiet stretch stays lifted for a while.
+  // Long memory: a drop after a quiet stretch stays lifted for a while. Eased
+  // by half, or the quiet stretch itself would be turned down too far.
   'Drop': PunchConfig(
     amounts: [0.7, 0.2, 0.0, 0.0],
     attackMs: 10,
@@ -236,6 +270,7 @@ const kPunchPresets = <String, PunchConfig>{
     memoryMs: 2500,
     maxBoostDb: 9,
     outputDb: -2,
+    ease: 0.5,
   ),
   // Negative amounts: softer attacks, for harsh or fatiguing masters.
   'Tame': PunchConfig(
@@ -245,6 +280,30 @@ const kPunchPresets = <String, PunchConfig>{
     outputDb: 0,
   ),
 };
+
+/// The names a preset of the user's own can't take.
+bool isReservedPunchPreset(String name) =>
+    name == 'Custom' || kPunchPresets.containsKey(name);
+
+/// The user's own presets: `[punch] custom_presets`, a table per name.
+/// [table] is the whole `[punch]` table.
+Map<String, PunchConfig> punchCustomPresets(Object? table) {
+  final own = table is Map ? table['custom_presets'] : null;
+  if (own is! Map) return const {};
+  return {
+    for (final e in own.entries)
+      if (e.value is Map && !isReservedPunchPreset('${e.key}'))
+        '${e.key}': PunchConfig.fromToml({
+          ...e.value as Map<Object?, Object?>,
+          'enabled': false,
+          'preset': '${e.key}',
+        }),
+  };
+}
+
+/// [presets] as `[punch] custom_presets` holds them.
+Map<String, Object?> punchCustomPresetsToml(Map<String, PunchConfig> presets) =>
+    {for (final e in presets.entries) e.key: e.value.values()};
 
 /// The settings to the audio sink (no-op off Android).
 Future<void> applyPunch(PunchConfig c) => MaianNative.punchSet(c.toNative());

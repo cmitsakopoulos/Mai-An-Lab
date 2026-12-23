@@ -30,6 +30,41 @@ void main() {
     expect(back.toNative(), c.toNative());
   });
 
+  test("the user's own presets round-trip, and can't take a built-in name", () {
+    final mine = const PunchConfig(enabled: true, preset: 'Custom').copyWith(
+      crossoversHz: [100, 900],
+      amounts: [0.7, -0.2, 0],
+      ease: 0.25,
+      headroomDb: 1,
+    );
+    var text = updateConfigText('[dsp]\nequalizer_enabled = true\n', {
+      'punch': {
+        ...mine.toToml(),
+        'custom_presets': punchCustomPresetsToml({
+          'My "loud" one': mine,
+          'Heavy': mine,
+        }),
+      },
+    });
+    Object? table() => TomlDocument.parse(text).toMap()['punch'];
+    final own = punchCustomPresets(table());
+    expect(own.keys, ['My "loud" one']);
+    final got = const PunchConfig(
+      enabled: true,
+    ).withPreset('My "loud" one', own);
+    expect(got.preset, 'My "loud" one');
+    expect(got.toNative(), mine.toNative());
+
+    // Writing the settings leaves them alone; the last one can go.
+    text = updateConfigText(text, {'punch': const PunchConfig().toToml()});
+    expect(punchCustomPresets(table()).keys, ['My "loud" one']);
+    text = updateConfigText(text, {
+      'punch': {'custom_presets': <String, Object?>{}},
+    });
+    expect(punchCustomPresets(table()), isEmpty);
+    expect(PunchConfig.fromToml(table()).preset, 'Punchy');
+  });
+
   test('presets keep the switch; amounts pad to the band count', () {
     const on = PunchConfig(enabled: true, preset: 'Custom');
     final heavy = on.withPreset('Heavy');

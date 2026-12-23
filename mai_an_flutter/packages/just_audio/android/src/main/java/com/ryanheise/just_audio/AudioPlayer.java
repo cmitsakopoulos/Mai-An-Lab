@@ -805,11 +805,11 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                 Renderer[] defaultRenderers = new DefaultRenderersFactory(context) {
                     @Override
                     protected AudioSink buildAudioSink(Context ctx, boolean enableFloatOutput, boolean enableAudioTrackPlaybackParams) {
-                        return new DefaultAudioSink.Builder(ctx)
+                        return HeardAudioSink.wrap(new DefaultAudioSink.Builder(ctx)
                             .setEnableFloatOutput(enableFloatOutput)
                             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                             .setAudioProcessors(ExtraAudioProcessors.create())
-                            .build();
+                            .build());
                     }
 
                     // Mai An: so that currentBitrate can be asked for.

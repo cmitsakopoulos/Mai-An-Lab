@@ -303,6 +303,7 @@ export function soundFromPhone(dsp) {
       attackMs: pu.attack_ms, releaseMs: pu.release_ms, memoryMs: pu.memory_ms,
       maxBoostDb: pu.max_boost_db, floorDb: pu.floor_db, smoothMs: pu.smooth_ms,
       outputDb: pu.output_db, ceilingDb: pu.ceiling_db, limiterReleaseMs: pu.limiter_release_ms,
+      headroomDb: pu.headroom_db, ease: pu.ease,
     },
   };
   soundAt = Date.now();

@@ -11,12 +11,6 @@ import '../settings/audio_dsp.dart' show kSystemPresets;
 import '../settings/config_controller.dart';
 import 'rpc.dart';
 
-typedef PunchMeterSample = ({
-  List<double> bands,
-  double limiterDb,
-  bool active,
-});
-
 /// Phone-side RPC handlers for 10-band EQ, Dynamism enhancement, and Punch
 /// (Phase B4).
 ///
@@ -28,8 +22,8 @@ class RemoteDspService {
     this.player,
     this.featureCoverage,
     Future<void> Function(PunchConfig)? onApplyPunch,
-    Future<PunchMeterSample?> Function()? readPunchMeter,
-    this.meterInterval = const Duration(milliseconds: 200),
+    Future<PunchMeter?> Function(Duration window)? readPunchMeter,
+    this.meterInterval = const Duration(milliseconds: 100),
   }) : _applyPunch = onApplyPunch ?? applyPunch,
        _readPunchMeter = readPunchMeter ?? _defaultPunchMeter {
     config.addListener(_onConfigChanged);
@@ -39,7 +33,7 @@ class RemoteDspService {
   final ValueListenable<PlayerController?>? player;
   final Future<(int total, int missing)> Function()? featureCoverage;
   final Future<void> Function(PunchConfig) _applyPunch;
-  final Future<PunchMeterSample?> Function() _readPunchMeter;
+  final Future<PunchMeter?> Function(Duration window) _readPunchMeter;
   final Duration meterInterval;
 
   static const _reservedEqPresets = [...kSystemPresets, 'Custom'];
@@ -72,11 +66,8 @@ class RemoteDspService {
     }
   }
 
-  static Future<PunchMeterSample?> _defaultPunchMeter() async {
-    final m = await MaianNative.punchMeter();
-    if (m == null) return null;
-    return (bands: m.bands, limiterDb: m.limiterDb, active: m.active);
-  }
+  static Future<PunchMeter?> _defaultPunchMeter(Duration window) =>
+      MaianNative.punchMeter(window: window);
 
   void registerRpc(RpcRegistry rpc) {
     rpc.registerAll([
@@ -186,6 +177,9 @@ class RemoteDspService {
       'punch': {
         ...punchCfg.toToml(),
         'presets': kPunchPresets.keys.toList(),
+        'customPresets': punchCustomPresetsToml(
+          punchCustomPresets(config.raw['punch']),
+        ),
         'ranges': {
           for (final e in kPunchRanges.entries) e.key: [e.value.$1, e.value.$2],
         },
@@ -301,7 +295,11 @@ class RemoteDspService {
       }
       final punchMap = _stringMap(rawPunch);
       final basePunch = _livePunch ?? PunchConfig.fromToml(config.raw['punch']);
-      nextPunch = _validatePunchPatch(basePunch, punchMap);
+      nextPunch = _validatePunchPatch(
+        basePunch,
+        punchMap,
+        punchCustomPresets(config.raw['punch']),
+      );
     }
 
     // ── Persist & apply to audio backend ──
@@ -371,38 +369,7 @@ class RemoteDspService {
     }
     final name = rawName.trim();
 
-    if (target == 'punch') {
-      if (action != 'apply') {
-        throw const RpcException(
-          RpcException.badArgs,
-          'Punch presets only support action "apply"',
-        );
-      }
-      if (!kPunchPresets.containsKey(name)) {
-        throw RpcException(
-          RpcException.notFound,
-          'Unknown Punch preset "$name"',
-        );
-      }
-      final cur = _livePunch ?? PunchConfig.fromToml(config.raw['punch']);
-      final next = cur.withPreset(name);
-      _livePunch = null;
-      _writing = true;
-      try {
-        final ok = await config.update({'punch': next.toToml()});
-        if (!ok) {
-          throw const RpcException(
-            RpcException.internal,
-            'Failed to save Punch preset',
-          );
-        }
-        _rev++;
-      } finally {
-        _writing = false;
-      }
-      await _applyPunch(next);
-      return state();
-    }
+    if (target == 'punch') return _applyPunchPreset(action, name, params);
 
     // ── EQ presets ──
     final dspCfg = DspConfig.fromToml(config.raw['dsp']);
@@ -544,6 +511,110 @@ class RemoteDspService {
     }
   }
 
+  /// `dsp.preset` for Punch. `save` takes `punch` (a patch over the current
+  /// settings, as `dsp.set` has it) or saves the settings as they are.
+  Future<Map<String, Object?>> _applyPunchPreset(
+    Object? action,
+    String name,
+    Map<String, Object?> params,
+  ) async {
+    final table = config.raw['punch'];
+    final custom = Map.of(punchCustomPresets(table));
+    final cur = _livePunch ?? PunchConfig.fromToml(table);
+    PunchConfig? next;
+    var saveCustom = false;
+
+    if (name.isEmpty) {
+      throw const RpcException(
+        RpcException.badArgs,
+        'Preset name cannot be empty.',
+      );
+    }
+    switch (action) {
+      case 'apply':
+        if (!kPunchPresets.containsKey(name) && !custom.containsKey(name)) {
+          throw RpcException(
+            RpcException.notFound,
+            'Unknown Punch preset "$name"',
+          );
+        }
+        next = cur.withPreset(name, custom);
+
+      case 'save':
+        if (name.length > 80) {
+          throw const RpcException(
+            RpcException.badArgs,
+            'Preset name must be at most 80 characters.',
+          );
+        }
+        if (isReservedPunchPreset(name)) {
+          throw const RpcException(
+            RpcException.badArgs,
+            'Cannot overwrite default presets.',
+          );
+        }
+        final patch = params['punch'];
+        if (patch != null && patch is! Map) {
+          throw const RpcException(
+            RpcException.badArgs,
+            'punch must be an object',
+          );
+        }
+        next = _validatePunchPatch(
+          cur,
+          patch is Map ? _stringMap(patch) : const {},
+          custom,
+        ).copyWith(preset: name);
+        custom[name] = next;
+        saveCustom = true;
+
+      case 'delete':
+        if (isReservedPunchPreset(name)) {
+          throw const RpcException(
+            RpcException.badArgs,
+            'Cannot delete default presets.',
+          );
+        }
+        if (custom.remove(name) == null) {
+          throw RpcException(
+            RpcException.notFound,
+            'Custom preset "$name" not found.',
+          );
+        }
+        // What is playing stays; it only loses its name.
+        next = cur.preset == name ? cur.copyWith(preset: 'Custom') : cur;
+        saveCustom = true;
+
+      default:
+        throw const RpcException(
+          RpcException.badArgs,
+          'action must be "apply", "save", or "delete"',
+        );
+    }
+
+    _livePunch = null;
+    _writing = true;
+    try {
+      final ok = await config.update({
+        'punch': {
+          ...next.toToml(),
+          if (saveCustom) 'custom_presets': punchCustomPresetsToml(custom),
+        },
+      });
+      if (!ok) {
+        throw RpcException(
+          RpcException.internal,
+          'Failed to $action Punch preset',
+        );
+      }
+      _rev++;
+    } finally {
+      _writing = false;
+    }
+    await _applyPunch(next);
+    return state();
+  }
+
   /// Long-lived subscription streaming live Punch meter & Dynamism boost
   /// (`dsp.meter_sub`). Stopped via `cancel {id}` or link drop.
   Map<String, Object?> _subscribeMeter(
@@ -564,11 +635,14 @@ class RemoteDspService {
       if (!active || busy) return;
       busy = true;
       try {
-        final m = await _readPunchMeter();
+        final m = await _readPunchMeter(meterInterval);
         if (!active) return;
         ctx.emit({
           'bands': m?.bands ?? const <double>[],
+          'levels': m?.levels ?? const <double>[],
+          'averages': m?.averages ?? const <double>[],
           'limiterDb': m?.limiterDb ?? 0.0,
+          'headroomDb': m?.headroomDb ?? 0.0,
           'active': m?.active ?? false,
           'activeBoostDb': player?.value?.loudnessBoost.value ?? 0.0,
         }, sub: subId);
@@ -615,6 +689,7 @@ class RemoteDspService {
   static PunchConfig _validatePunchPatch(
     PunchConfig base,
     Map<String, Object?> patch,
+    Map<String, PunchConfig> custom,
   ) {
     var next = base;
     var handEdited = false;
@@ -639,10 +714,10 @@ class RemoteDspService {
         );
       }
       if (p != 'Custom') {
-        if (!kPunchPresets.containsKey(p)) {
+        if (!kPunchPresets.containsKey(p) && !custom.containsKey(p)) {
           throw RpcException(RpcException.badArgs, 'Unknown Punch preset "$p"');
         }
-        next = next.withPreset(p);
+        next = next.withPreset(p, custom);
       }
     }
 
@@ -737,6 +812,8 @@ class RemoteDspService {
     final output = readNum('output_db');
     final ceiling = readNum('ceiling_db');
     final limRelease = readNum('limiter_release_ms');
+    final headroom = readNum('headroom_db');
+    final ease = readNum('ease');
 
     next = next.copyWith(
       attackMs: attack,
@@ -748,6 +825,8 @@ class RemoteDspService {
       outputDb: output,
       ceilingDb: ceiling,
       limiterReleaseMs: limRelease,
+      headroomDb: headroom,
+      ease: ease,
       preset: handEdited ? 'Custom' : null,
     );
 

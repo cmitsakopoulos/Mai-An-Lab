@@ -39,20 +39,29 @@ const rms = (a, s, e) => Math.sqrt(a.slice(s, e).reduce((x, y) => x + y * y, 0) 
 
 const off = run({enabled: false}, sig);
 const on = run({enabled: true, crossoversHz: [120, 500, 3000], amounts: [0.6, 0.3, 0.1, 0], maxBoostDb: 8, outputDb: 0, ceilingDb: -0.3}, sig);
-// Taming is checked in the top band: at 60 Hz the bands' sum is phase
-// dependent (rest = x − lowpass), as on the phone.
+// Off, and with every amount at 0, the sound is the song's, 20 ms late (the
+// look-ahead is always there, so switching Punch never jumps).
+const D = 960;
+const late = (a, b, eps) => a.every((x, i) => Math.abs(x - (i < D ? 0 : b[i - D])) < eps);
+const rmsAt = f => {
+  const s = Array.from({length: sr}, (_, i) => 0.1 * Math.sin(2 * Math.PI * f * i / sr));
+  const o = run({enabled: true, amounts: [0, 0, 0, 0], outputDb: 0}, s);
+  return 20 * Math.log10(rms(o, sr / 2, sr) / rms(s, sr / 2, sr));
+};
 const sig8k = Array.from({length: n}, (_, i) => (i > sr / 2 && i < sr / 2 + 2400 ? 0.5 : 0.05) * Math.sin(2 * Math.PI * 8000 * i / sr));
 const tame = run({enabled: true, amounts: [0, 0, 0, -0.6], outputDb: 0}, sig8k);
 const loud = sig.map(x => x * 4);
 const limited = run({enabled: true, amounts: [0, 0, 0, 0], outputDb: 0, ceilingDb: -0.3}, loud);
 const junk = run({enabled: true, crossoversHz: ['x', NaN, 5, 1e9], amounts: [99], memoryMs: -1}, sig);
 
-const burst = [sr / 2 + 200, sr / 2 + 2400];
+const burst = [sr / 2 + D + 200, sr / 2 + D + 2400], dry = [sr / 2 + 200, sr / 2 + 2400];
 console.log(JSON.stringify({
-  bypass: off.every((x, i) => Math.abs(x - sig[i]) < 1e-6),
+  bypass: late(off, sig, 1e-6),
+  flat: Math.max(...[40, 120, 300, 500, 1000, 3000, 9000].map(f => Math.abs(rmsAt(f)))),
+  hitStart: 20 * Math.log10(rms(on, sr / 2 + D, sr / 2 + D + 400) / rms(sig, sr / 2, sr / 2 + 400)),
   finite: [on, tame, limited, junk].every(a => a.every(Number.isFinite)),
-  burstGainDb: 20 * Math.log10(rms(on, ...burst) / rms(sig, ...burst)),
-  tameGainDb: 20 * Math.log10(rms(tame, ...burst) / rms(sig8k, ...burst)),
+  burstGainDb: 20 * Math.log10(rms(on, ...burst) / rms(sig, ...dry)),
+  tameGainDb: 20 * Math.log10(rms(tame, ...burst) / rms(sig8k, ...dry)),
   quietGainDb: 20 * Math.log10(rms(on, 30000, 40000) / rms(sig, 30000, 40000)),
   peak: Math.max(...limited.map(Math.abs)),
 }));
@@ -90,7 +99,13 @@ void main() {
       'const WORKLET = ${jsonEncode(uiPunchWorkletJs)};\n$_harness',
     );
     if (r == null) return markTestSkipped('node not installed');
-    expect(r['bypass'], isTrue, reason: 'off is bit-exact');
+    expect(r['bypass'], isTrue, reason: 'off only delays');
+    expect(r['flat'] as num, lessThan(0.1), reason: 'zero amounts are flat');
+    expect(
+      r['hitStart'] as num,
+      greaterThan(1),
+      reason: 'the lift is there when the hit starts',
+    );
     expect(r['finite'], isTrue);
     expect(r['burstGainDb'] as num, greaterThan(1.5));
     expect(r['tameGainDb'] as num, lessThan(-1));

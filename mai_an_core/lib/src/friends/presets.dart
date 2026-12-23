@@ -35,12 +35,25 @@ const kPresetPunchRanges = <String, (double, double)>{
   'ceiling_db': (-6, 0),
   'limiter_release_ms': (10, 500),
 };
+
+/// Newer Punch numbers: kept when a preset has them, and a preset from an
+/// older app that has none is still a preset.
+const kPresetPunchOptional = <String, (double, double)>{
+  'headroom_db': (0, 6),
+  'ease': (0, 1),
+};
 const kPresetPunchAmounts = (-1.0, 1.5);
 const kPresetPunchCrossovers = (30.0, 12000.0);
 
 /// One preset: an EQ curve ([gains]) or Punch settings ([punch]).
 class SoundPreset {
-  const SoundPreset._(this.kind, this.name, {this.note, this.gains, this.punch});
+  const SoundPreset._(
+    this.kind,
+    this.name, {
+    this.note,
+    this.gains,
+    this.punch,
+  });
 
   final String kind;
   final String name;
@@ -98,6 +111,10 @@ class SoundPreset {
       if (d == null) return null;
       out[e.key] = d;
     }
+    for (final e in kPresetPunchOptional.entries) {
+      final d = _num(p[e.key], e.value.$1, e.value.$2);
+      if (d != null) out[e.key] = d;
+    }
     final c = p['crossovers_hz'], a = p['amounts'];
     if (c is! List || c.isEmpty || c.length > 7) return null;
     if (a is! List || a.length != c.length + 1) return null;
@@ -123,8 +140,9 @@ class SoundPreset {
 }
 
 /// What this household can send, from the phone's `dsp.state` ([state]):
-/// its own EQ presets, the EQ as it is when it was moved by hand, and the
-/// Punch settings. Built-in EQ presets are left out: friends have them.
+/// its own EQ and Punch presets, the EQ as it is when it was moved by hand,
+/// and the Punch settings. Built-in EQ presets are left out: friends have
+/// them.
 List<Map<String, Object?>> sendablePresets(Map<String, Object?> state) {
   final out = <Map<String, Object?>>[];
   final eq = state['eq'];
@@ -152,6 +170,18 @@ List<Map<String, Object?>> sendablePresets(Map<String, Object?> state) {
   final punch = state['punch'];
   if (punch is Map) {
     final name = punch['preset'];
+    final own = punch['customPresets'];
+    if (own is Map) {
+      for (final e in own.entries) {
+        if (e.key == name) continue; // Sent below, as it is now.
+        final p = SoundPreset.fromJson({
+          'kind': PresetKind.punch,
+          'name': '${e.key}',
+          'punch': e.value,
+        });
+        if (p != null) out.add(p.toJson());
+      }
+    }
     final p = SoundPreset.fromJson({
       'kind': PresetKind.punch,
       'name': name is String && name != 'Custom' ? name : 'My Punch',

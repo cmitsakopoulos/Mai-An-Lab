@@ -15,6 +15,8 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,15 +30,20 @@ class PunchStressTest {
     }
 
     /** Interleaved [x] (one value per sample, all channels) through [p] in
-     *  buffers of [sizes] frames (cycled); returns what came out. */
+     *  buffers of [sizes] frames (cycled); returns what came out. With
+     *  [end] the stream ends there, so the look-ahead comes out too. */
     private fun push(
         p: PunchProcessor, x: FloatArray, ch: Int, sizes: IntArray = intArrayOf(4096),
-        float: Boolean = false, between: (Int) -> Unit = {},
+        float: Boolean = false, end: Boolean = true, between: (Int) -> Unit = {},
     ): FloatArray {
         val bps = if (float) 4 else 2
         val frames = x.size / ch
-        val out = FloatArray(x.size)
+        // Without an end, frames an earlier push left inside come out as well.
+        val out = FloatArray(x.size + 8192 * ch)
         var o = 0
+        fun take(r: ByteBuffer) {
+            while (r.remaining() >= bps) out[o++] = if (float) r.float else r.short / 32768f
+        }
         var f = 0
         var k = 0
         while (f < frames) {
@@ -48,12 +55,15 @@ class PunchStressTest {
             }
             buf.flip()
             p.queueInput(buf)
-            val r = p.output
-            while (r.remaining() >= bps) out[o++] = if (float) r.float else r.short / 32768f
+            take(p.output)
             f += n
         }
-        assertEquals("every sample comes back", x.size, o)
-        return out
+        if (end) {
+            p.queueEndOfStream()
+            while (!p.isEnded) take(p.output)
+            assertEquals("every sample comes back", x.size, o)
+        }
+        return out.copyOf(o)
     }
 
     private fun music(rate: Int, ch: Int, seconds: Double, seed: Int = 1): FloatArray {
@@ -132,6 +142,7 @@ class PunchStressTest {
     @Test fun formatChangeMidStream() {
         Punch.params = Punch.Params(enabled = true)
         val p = proc(44100, 2)
+        // As the sink does: the old format's last frames come out first.
         push(p, music(44100, 2, 0.5), 2)
         p.configure(AudioProcessor.AudioFormat(22050, 1, C.ENCODING_PCM_16BIT))
         p.flush()
@@ -179,9 +190,10 @@ class PunchStressTest {
         val x = music(rate, 2, 1.0)
         val p = proc(rate, 2)
         Punch.params = Punch.Params(enabled = true)
-        push(p, x, 2)
+        val on = push(p, x, 2, end = false)
         Punch.params = Punch.Params()
-        push(p, x, 2) // the fade-out
+        val fade = push(p, x, 2, end = false)
+        assertEquals("nothing lost, nothing added", 2 * x.size, on.size + fade.size)
         val y = push(p, x, 2)
         val q = FloatArray(x.size) { (x[it] * 32767f).toInt().toShort() / 32768f }
         assertArrayEquals(q, y, 0f)
@@ -193,7 +205,7 @@ class PunchStressTest {
         val rate = 48000
         val x = FloatArray(rate * 2) { (0.3 * sin(2 * PI * 60 * (it / 2) / rate)).toFloat() }
         val p = proc(rate, 2)
-        push(p, x, 2)
+        push(p, x, 2, end = false)
         p.flush()
         val y = push(p, x, 2)
         var peak = 0f
@@ -218,14 +230,14 @@ class PunchStressTest {
                         "outputDb" to rnd.nextDouble(-12.0, 3.0),
                     )
                 )
-                Punch.meterDb.size // the meter reader
+                Punch.meter.read(60_000) // the meter reader
             }
         }
         writer.setUncaughtExceptionHandler { _, e -> err.set(e) }
         writer.start()
         try {
             val p = proc(48000, 2)
-            repeat(5) { assertSane(push(p, music(48000, 2, 1.0, seed = it), 2, intArrayOf(256, 4096, 17))) }
+            repeat(5) { assertSane(push(p, music(48000, 2, 1.0, seed = it), 2, intArrayOf(256, 4096, 17), end = false)) }
         } finally {
             stop.set(true)
             writer.join()
@@ -250,9 +262,33 @@ class PunchStressTest {
     @Test fun meterGoesQuietWhenAudioStops() {
         Punch.params = Punch.Params(enabled = true)
         push(proc(48000, 2), music(48000, 2, 0.2), 2)
-        assertTrue(Punch.meterLive())
+        assertNotNull(Punch.meter.read(60_000))
         Thread.sleep(600)
-        assertFalse("meter still claims audio after a pause", Punch.meterLive())
+        assertNull("meter still claims audio after a pause", Punch.meter.read(60_000))
+    }
+
+    @Test fun meterFollowsWhatIsHeard() {
+        // A quiet second and then a loud one, queued well before it is heard.
+        val rate = 48000
+        val x = FloatArray(rate * 2 * 2) {
+            val a = if (it / 2 < rate) 0.03 else 0.3
+            (a * sin(2 * PI * 60 * (it / 2) / rate)).toFloat()
+        }
+        Punch.params = Punch.Params(enabled = true)
+        try {
+            val p = proc(rate, 2)
+            push(p, x, 2, intArrayOf(4096)) { f -> PunchClock.queued(5_000_000L + f * 1_000_000L / rate) }
+            fun subAt(us: Long): Double {
+                PunchClock.heard(us)
+                return Punch.meter.read(60_000)!!.gains[0]
+            }
+            assertTrue("boost before the hit is heard", abs(subAt(5_900_000L)) < 0.5)
+            assertTrue("no boost as it is heard", subAt(6_060_000L) > 4)
+            Thread.sleep(350)
+            assertNull("paused: nothing is heard", Punch.meter.read(60_000))
+        } finally {
+            PunchClock.forget()
+        }
     }
 
     // ── Speed ───────────────────────────────────────────────────────────────

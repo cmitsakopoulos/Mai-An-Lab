@@ -8,6 +8,9 @@ the app's own audio processors. `ExtraAudioProcessors.java` loads
 `PunchProcessor` from `packages/maian_native` by class name. When upgrading,
 keep the player’s Media3 version aligned with the native plugin’s
 `compileOnly` dependency.
+`HeardAudioSink.java` wraps that sink and tells `PunchClock` (same package, by
+class name) which sound is queued and which one is heard, so Punch's meter
+moves with the music and not up to a second before it.
 
 Also on Android, for lyrics that stay on time:
 

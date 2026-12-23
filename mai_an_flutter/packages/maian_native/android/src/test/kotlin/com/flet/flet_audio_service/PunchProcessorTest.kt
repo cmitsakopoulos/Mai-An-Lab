@@ -6,6 +6,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -27,6 +29,12 @@ class PunchProcessorTest {
         p.flush()
         val out = FloatArray(x.size)
         var o = 0
+        fun take(res: ByteBuffer) {
+            while (res.remaining() >= 4) {
+                out[o++] = res.short / 32768f
+                res.short
+            }
+        }
         var i = 0
         while (i < x.size) {
             val n = minOf(4096, x.size - i)
@@ -37,13 +45,12 @@ class PunchProcessorTest {
             }
             buf.flip()
             p.queueInput(buf)
-            val res = p.output
-            while (res.remaining() >= 4) {
-                out[o++] = res.short / 32768f
-                res.short
-            }
+            take(p.output)
             i += n
         }
+        p.queueEndOfStream()
+        while (!p.isEnded) take(p.output)
+        assertEquals("as long as it went in", x.size, o)
         return out
     }
 
@@ -59,14 +66,75 @@ class PunchProcessorTest {
         for (i in x.indices) assertEquals(x[i], y[i], 1.0f / 16000)
     }
 
-    @Test fun zeroAmountsRebuildTheSignal() {
-        // The band split sums back exactly: only the output trim changes it.
+    /** Gain (dB) at [hz] once settled, from 1 s on. */
+    private fun gainAt(hz: Double, x: FloatArray = tone(hz)): Double {
+        val y = run(x)
+        return 20 * log10(rms(y, rate, x.size - rate / 4) / rms(x, rate, x.size - rate / 4))
+    }
+
+    private fun tone(hz: Double, a: Double = 0.1) =
+        FloatArray(2 * rate) { (a * sin(2 * PI * hz * it / rate)).toFloat() }
+
+    @Test fun zeroAmountsKeepEveryFrequency() {
+        // The bands add up to the song (its phase turned): only the output
+        // trim changes the level.
         Punch.params = Punch.Params(enabled = true, amounts = floatArrayOf(0f, 0f, 0f, 0f), outputDb = 0f)
-        val x = FloatArray(rate) {
-            (0.3 * sin(2 * PI * 60 * it / rate) + 0.2 * sin(2 * PI * 1500 * it / rate)).toFloat()
+        for (hz in listOf(40.0, 120.0, 250.0, 500.0, 1500.0, 3000.0, 9000.0)) {
+            assertEquals("$hz Hz", 0.0, gainAt(hz), 0.05)
+        }
+    }
+
+    @Test fun aBoostNeverCutsItsNeighbour() {
+        // Only the lowest band lifts. The old split, band = rest − low, took
+        // 6 dB off the crossover itself when it gave 6 dB below it.
+        Punch.params = Punch.Params(
+            enabled = true, amounts = floatArrayOf(1f, 0f, 0f, 0f), outputDb = 0f, memoryMs = 60000f, maxBoostDb = 6f,
+        )
+        for (hz in listOf(60.0, 90.0, 120.0, 170.0, 250.0)) {
+            // Quiet, then 20 dB louder: the average stays behind, so the
+            // band sits at its cap.
+            val x = FloatArray(3 * rate) {
+                ((if (it < rate / 2) 0.01 else 0.1) * sin(2 * PI * hz * it / rate)).toFloat()
+            }
+            val db = gainAt(hz, x)
+            assertTrue("$hz Hz: $db dB", db > -0.1 && db < 6.1)
+            if (hz == 120.0) assertEquals("at the split", 3.5, db, 0.4)
+        }
+    }
+
+    @Test fun theLiftIsThereWhenTheHitIs() {
+        Punch.params = Punch.Params(enabled = true, outputDb = 0f)
+        val x = FloatArray(2 * rate) {
+            ((if (it < rate) 0.02 else 0.3) * sin(2 * PI * 60 * it / rate)).toFloat()
         }
         val y = run(x)
-        for (i in x.indices) assertEquals(x[i], y[i], 1.0f / 8000)
+        // The first two cycles of it.
+        val db = 20 * log10(rms(y, rate, rate + 1600) / rms(x, rate, rate + 1600))
+        assertTrue("first 33 ms got $db dB", db > 5)
+    }
+
+    @Test fun aLoudSongIsLoweredNotSquashed() {
+        // A kick over a full-scale bed: with headroom the limiter works less.
+        val x = FloatArray(6 * rate) {
+            val t = (it % (rate / 2)).toDouble() / rate
+            val k = 0.75 * exp(-t / 0.12) * sin(2 * PI * 55 * t)
+            (k + 0.2 * sin(2 * PI * 440.0 * it / rate)).coerceIn(-0.96, 0.96).toFloat()
+        }
+        fun contrast(headroom: Float): Double {
+            Punch.params = Punch.Params(enabled = true, headroomDb = headroom)
+            val y = run(x)
+            var hit = 0.0
+            var rest = 0.0
+            for (beat in 6 until 11) {
+                val o = beat * rate / 2
+                hit += rms(y, o, o + rate / 12)
+                rest += rms(y, o + rate / 3, o + rate / 2 - rate / 40)
+            }
+            return 20 * log10(hit / rest)
+        }
+        val without = contrast(0f)
+        val with = contrast(3f)
+        assertTrue("with $with, without $without", with > without + 0.8)
     }
 
     @Test fun bassAfterAQuietStretchIsLifted() {

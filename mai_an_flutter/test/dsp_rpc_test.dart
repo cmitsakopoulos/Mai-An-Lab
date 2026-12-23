@@ -65,9 +65,16 @@ preset = "Punchy"
       config: config,
       featureCoverage: () async => coverage,
       onApplyPunch: (c) async => appliedPunches.add(c),
-      readPunchMeter: () async {
+      readPunchMeter: (_) async {
         meterCalls++;
-        return (bands: [1.2, 0.4, -0.1, 0.0], limiterDb: -0.5, active: true);
+        return (
+          bands: [1.2, 0.4, -0.1, 0.0],
+          levels: [-12.0, -20.0, -25.0, -40.0],
+          averages: [-14.0, -21.0, -25.0, -40.0],
+          limiterDb: -0.5,
+          headroomDb: -2.0,
+          active: true,
+        );
       },
       meterInterval: const Duration(milliseconds: 25),
     )..registerRpc(rpc);
@@ -241,6 +248,56 @@ preset = "Punchy"
     final dyn = (ok['data']! as Map)['dynamism']! as Map;
     expect(dyn['enabled'], isTrue);
     expect(dyn['autoAnalyse'], isFalse);
+  });
+
+  test('dsp.preset saves, applies and deletes own Punch presets', () async {
+    Map<Object?, Object?> punchOf(Map<String, Object?> r) =>
+        (r['data']! as Map)['punch']! as Map;
+
+    final saved = await callRpc('dsp.preset', {
+      'target': 'punch',
+      'action': 'save',
+      'name': 'Gym',
+      'punch': {'max_boost_db': 11, 'ease': 0.4},
+    });
+    expect(saved['ok'], isTrue);
+    expect(punchOf(saved)['preset'], 'Gym');
+    expect(
+      ((punchOf(saved)['customPresets']! as Map)['Gym'] as Map)['ease'],
+      0.4,
+    );
+
+    await callRpc('dsp.preset', {
+      'target': 'punch',
+      'action': 'apply',
+      'name': 'Subtle',
+    });
+    expect(appliedPunches.last.maxBoostDb, 5);
+    final back = await callRpc('dsp.preset', {
+      'target': 'punch',
+      'action': 'apply',
+      'name': 'Gym',
+    });
+    expect(punchOf(back)['max_boost_db'], 11);
+    expect(appliedPunches.last.ease, 0.4);
+
+    for (final name in ['Heavy', 'Custom', ' ']) {
+      final bad = await callRpc('dsp.preset', {
+        'target': 'punch',
+        'action': 'save',
+        'name': name,
+      });
+      expect(bad['ok'], isFalse, reason: '"$name"');
+    }
+
+    final gone = await callRpc('dsp.preset', {
+      'target': 'punch',
+      'action': 'delete',
+      'name': 'Gym',
+    });
+    expect(punchOf(gone)['customPresets'], isEmpty);
+    expect(punchOf(gone)['preset'], 'Custom');
+    expect(punchOf(gone)['max_boost_db'], 11, reason: 'what plays stays');
   });
 
   test('dsp.set and dsp.preset validate and apply Punch parameters', () async {

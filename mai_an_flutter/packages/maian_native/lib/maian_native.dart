@@ -8,6 +8,16 @@ import 'package:flutter/services.dart';
 /// `job == 'navigate'` carries a route target in [action].
 typedef NotificationAction = ({String job, String action});
 
+/// What [MaianNative.punchMeter] answers.
+typedef PunchMeter = ({
+  List<double> bands,
+  List<double> levels,
+  List<double> averages,
+  double limiterDb,
+  double headroomDb,
+  bool active,
+});
+
 /// Dart side of FletAudioServicePlugin.kt. Same channel name and method names
 /// as the Flet extension, because it is the same Kotlin.
 ///
@@ -386,20 +396,32 @@ abstract final class MaianNative {
       ? _appleEffects.invokeMethod<void>('punchSet', params)
       : _invoke<Object?>('punchSet', params);
 
-  /// Punch's live state: each band's gain (dB), the limiter's reduction
-  /// (dB, ≤ 0), and whether audio is going through it. Null on desktop.
-  static Future<({List<double> bands, double limiterDb, bool active})?>
-  punchMeter() async {
+  /// Punch's live state over the last [window], as it is being heard: each
+  /// band's gain (dB, the furthest from 0), its level and its running average
+  /// (dBFS), what the limiter takes back (dB, ≤ 0), how far a loud song is
+  /// turned down (dB, ≤ 0), and whether audio is going through it. The
+  /// iPhone's engine answers the gains and the limiter only. Null on desktop.
+  static Future<PunchMeter?> punchMeter({
+    Duration window = const Duration(milliseconds: 60),
+  }) async {
+    final args = {'windowMs': window.inMilliseconds};
     final r = !kIsWeb && Platform.isIOS
-        ? await _appleEffects.invokeMapMethod<Object?, Object?>('punchMeter')
-        : await _invoke<Map<Object?, Object?>>('punchMeter');
+        ? await _appleEffects.invokeMapMethod<Object?, Object?>(
+            'punchMeter',
+            args,
+          )
+        : await _invoke<Map<Object?, Object?>>('punchMeter', args);
     if (r == null) return null;
+    List<double> list(String k) => [
+      for (final v in (r[k] as List?) ?? const []) (v as num).toDouble(),
+    ];
+    double number(String k) => (r[k] as num?)?.toDouble() ?? 0;
     return (
-      bands: [
-        for (final v in (r['bands'] as List?) ?? const [])
-          (v as num).toDouble(),
-      ],
-      limiterDb: (r['limiter'] as num?)?.toDouble() ?? 0,
+      bands: list('bands'),
+      levels: list('levels'),
+      averages: list('averages'),
+      limiterDb: number('limiter'),
+      headroomDb: number('headroom'),
       active: r['active'] == true,
     );
   }

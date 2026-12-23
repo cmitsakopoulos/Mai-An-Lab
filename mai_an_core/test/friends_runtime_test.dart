@@ -1540,6 +1540,21 @@ void main() {
       expect(out.map((p) => p['name']), ['Mine', 'My EQ', 'Heavy']);
       expect('${out.last}', isNot(contains('ranges')));
     });
+
+    test('own Punch presets can be sent; the newer numbers go along', () {
+      final now = {...punch['punch']! as Map, 'ease': 0.5, 'headroom_db': 9};
+      final out = sendablePresets({
+        'punch': {
+          ...now,
+          'preset': 'Gym',
+          'customPresets': {'Gym': punch['punch'], 'Car': punch['punch']},
+        },
+      });
+      expect(out.map((p) => p['name']), ['Car', 'Gym']);
+      expect((out.first['punch']! as Map).containsKey('ease'), isFalse);
+      expect((out.last['punch']! as Map)['ease'], 0.5);
+      expect((out.last['punch']! as Map)['headroom_db'], 6);
+    });
   });
 
   group('messages and chats (Together T0)', () {
@@ -1720,31 +1735,34 @@ void main() {
       expect((rows.single as Map)['last_state'], 'refused');
     });
 
-    test('the friend device that answered goes first next time (C11)', () async {
-      const caps = [FriendCap.songCard, FriendCap.message];
-      final ap = a.add('a', caps: caps);
-      final bp = b.add('b', caps: caps);
-      final bm = b.add('m', role: DeviceRole.companion, caps: caps);
-      await a.settleAll();
-      await b.settleAll();
-      await ap.rt.add(await bp.rt.invite());
-      await bp.rt.accept(bp.store.friends.single.identity);
-      await bp.rt.closeInvite();
-      await b.settleAll();
-      final toB = ap.store.friends.single.identity;
-      final dialOrder = ap.store.friend(toB)!.roster.dialOrder;
-      expect(dialOrder.first.key, bm.rt.deviceKey);
-      // Their Companion is asleep: at most one message tries it first.
-      net.up.remove(bm.rt.deviceKey);
-      net.dials.clear();
-      for (final t in ['one', 'two', 'three']) {
-        a.now += 1000;
-        await ap.rt.sendText(toB, t);
-      }
-      expect(net.dials[bm.rt.deviceKey] ?? 0, lessThanOrEqualTo(1));
-      final got = bp.rt.chats.thread(bp.store.friends.single.identity);
-      expect(got.map((m) => m['text']), containsAll(['one', 'two', 'three']));
-    });
+    test(
+      'the friend device that answered goes first next time (C11)',
+      () async {
+        const caps = [FriendCap.songCard, FriendCap.message];
+        final ap = a.add('a', caps: caps);
+        final bp = b.add('b', caps: caps);
+        final bm = b.add('m', role: DeviceRole.companion, caps: caps);
+        await a.settleAll();
+        await b.settleAll();
+        await ap.rt.add(await bp.rt.invite());
+        await bp.rt.accept(bp.store.friends.single.identity);
+        await bp.rt.closeInvite();
+        await b.settleAll();
+        final toB = ap.store.friends.single.identity;
+        final dialOrder = ap.store.friend(toB)!.roster.dialOrder;
+        expect(dialOrder.first.key, bm.rt.deviceKey);
+        // Their Companion is asleep: at most one message tries it first.
+        net.up.remove(bm.rt.deviceKey);
+        net.dials.clear();
+        for (final t in ['one', 'two', 'three']) {
+          a.now += 1000;
+          await ap.rt.sendText(toB, t);
+        }
+        expect(net.dials[bm.rt.deviceKey] ?? 0, lessThanOrEqualTo(1));
+        final got = bp.rt.chats.thread(bp.store.friends.single.identity);
+        expect(got.map((m) => m['text']), containsAll(['one', 'two', 'three']));
+      },
+    );
 
     test('a full inbox makes room from read items, else says too_many', () {
       final store = b.add('x').store..inboxCap = 5;
@@ -1758,11 +1776,15 @@ void main() {
       );
       final oldest = store.messages(friend: who).last;
       store.markRead(oldest);
-      expect(store.receive(who, FriendType.message, 'over', {'text': 'x'}),
-          true);
+      expect(
+        store.receive(who, FriendType.message, 'over', {'text': 'x'}),
+        true,
+      );
       expect(store.messages(friend: who).length, 5);
-      expect(store.messages(friend: who).any((m) => m.key == oldest.key),
-          false);
+      expect(
+        store.messages(friend: who).any((m) => m.key == oldest.key),
+        false,
+      );
     });
 
     test('download links stay plain text; ordinary links can be tapped', () {
@@ -1837,32 +1859,34 @@ void main() {
       expect(ap.store.messages(outgoing: true), hasLength(1));
     });
 
-    test('accepting queues add_accept in handshake-only outbox when offline (P2)', () async {
-      final ap = a.add('a', invitationsOnly: true), bp = b.add('b');
-      await a.settleAll();
-      await b.settleAll();
-      await bp.rt.add(await ap.rt.invite());
-      final asked = ap.store.friends.single;
-      expect(asked.state, FriendState.pendingIn);
+    test(
+      'accepting queues add_accept in handshake-only outbox when offline (P2)',
+      () async {
+        final ap = a.add('a', invitationsOnly: true), bp = b.add('b');
+        await a.settleAll();
+        await b.settleAll();
+        await bp.rt.add(await ap.rt.invite());
+        final asked = ap.store.friends.single;
+        expect(asked.state, FriendState.pendingIn);
 
-      // P2 (§7.4, F13): accepting while requester is offline succeeds locally
-      // and queues add_accept in the handshake-only outbox.
-      final away = net.up.remove(bp.rt.deviceKey)!;
-      await ap.rt.accept(asked.identity);
-      expect(ap.store.friends.single.state, FriendState.friend);
-      expect(
-        ap.store.messages(outgoing: true).map((m) => m.type),
-        [FriendType.addAccept],
-      );
-      // Once the requester comes back online, deliverNow completes it.
-      net.up[bp.rt.deviceKey] = away;
-      await ap.rt.tick(deliverNow: true);
-      expect(bp.store.friends.single.state, FriendState.friend);
-      await expectLater(
-        ap.rt.accept(asked.identity),
-        throwsA(isA<FriendProtocolError>()),
-      );
-    });
+        // P2 (§7.4, F13): accepting while requester is offline succeeds locally
+        // and queues add_accept in the handshake-only outbox.
+        final away = net.up.remove(bp.rt.deviceKey)!;
+        await ap.rt.accept(asked.identity);
+        expect(ap.store.friends.single.state, FriendState.friend);
+        expect(ap.store.messages(outgoing: true).map((m) => m.type), [
+          FriendType.addAccept,
+        ]);
+        // Once the requester comes back online, deliverNow completes it.
+        net.up[bp.rt.deviceKey] = away;
+        await ap.rt.tick(deliverNow: true);
+        expect(bp.store.friends.single.state, FriendState.friend);
+        await expectLater(
+          ap.rt.accept(asked.identity),
+          throwsA(isA<FriendProtocolError>()),
+        );
+      },
+    );
 
     test('accepting before the roster has synced refuses cleanly', () async {
       var keyed = true;
