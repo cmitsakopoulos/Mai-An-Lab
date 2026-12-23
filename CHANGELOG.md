@@ -26,7 +26,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   light up word by word. The lyrics follow your finger on the seek bar and
   follow the computer while it plays there. *Keep the screen on* is in the
   lyrics' ⋮ menu, off by default. *(Untested on devices.)*
-- **Covers in the queue**, for every song and not only the playing one.
+- **Covers in the queue**, for every song and not only the playing one. A
+  thin line joins them, and each song shows the time it will start, such as
+  21:40.
 - **Hide from Hub.** A phone not seen for a week can be hidden from that
   computer's Hub and the phones viewing it, such as the old record of a
   phone you set up again. Pairing and music stay, and it comes back when it

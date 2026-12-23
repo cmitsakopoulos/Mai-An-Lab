@@ -50,6 +50,9 @@ class CoverFlight {
     CurveTween(curve: const Interval(.4, 1, curve: Curves.easeOut)),
   );
 
+  /// 0 to 1 as the covers arrive.
+  Animation<double> get arrival => _rest;
+
   static Widget rest(CoverFlight? flight, Widget child) => flight == null
       ? child
       : FadeTransition(opacity: flight._rest, child: child);

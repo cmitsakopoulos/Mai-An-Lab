@@ -22,6 +22,7 @@ import 'play_mode.dart';
 import 'player_controls.dart';
 import 'player_transport.dart';
 import 'queue_road.dart';
+import 'queue_times.dart';
 
 enum _View { list, roadmap }
 
@@ -82,10 +83,14 @@ class _QueueSheetState extends State<QueueSheet>
     if (view == _view) return;
     _flight.leave(context);
     setState(() => _view = view);
+    _times.active = view == _View.list;
     unawaited(player.prefs.set(_roadPref, view == _View.roadmap));
     if (MediaQuery.disableAnimationsOf(context)) return;
     _fly.forward(from: 0);
   }
+
+  /// When the song playing ends, for the times in the list.
+  late final _times = QueueTimes(player);
 
   /// Made when the road is first looked at.
   SongRoutes? _routes;
@@ -102,6 +107,7 @@ class _QueueSheetState extends State<QueueSheet>
   @override
   void initState() {
     super.initState();
+    _times.active = _view == _View.list;
     _fly = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 520),
@@ -118,6 +124,7 @@ class _QueueSheetState extends State<QueueSheet>
     _messages.cancel();
     _barTimer?.cancel();
     _routes?.dispose();
+    _times.dispose();
     _fly.dispose();
     super.dispose();
   }
@@ -507,6 +514,20 @@ class _QueueSheetState extends State<QueueSheet>
         if (ap.held.isNotEmpty || ap.back != null) _Heading.held,
       ],
     ];
+    final starts = QueueTimes.starts([
+      for (final r in after) r.$2.duration,
+    ], repeatsOne: player.repeat == Repeat.one);
+    // The line ends at the last song, or at Auto-Play while it still looks.
+    final last = items.length - (items.lastOrNull == _Heading.held ? 2 : 1);
+    final own = apOn ? items.indexOf(_Heading.autoplay) : items.length;
+    _Thread thread(int i, {bool sign = false}) => _Thread(
+      color: player.repeat == Repeat.one
+          ? context.tones.text.withValues(alpha: .14)
+          : accent.withValues(alpha: i < own ? .6 : .28),
+      ends: i == last,
+      sign: sign,
+      seen: _flight.arrival,
+    );
     if (items.isEmpty) {
       final empty = _nothing(
         context,
@@ -527,11 +548,13 @@ class _QueueSheetState extends State<QueueSheet>
       padding: const EdgeInsets.only(bottom: 12),
       itemCount: items.length,
       onReorderItem: (from, to) => _reorder(items, after, split, from, to),
-      proxyDecorator: (child, _, _) => Material(
-        color: context.tones.surfaceElevated,
-        elevation: 6,
-        borderRadius: BorderRadius.circular(Tokens.radiusCard),
-        child: child,
+      proxyDecorator: (child, _, _) => _Lifted(
+        child: Material(
+          color: context.tones.surfaceElevated,
+          elevation: 6,
+          borderRadius: BorderRadius.circular(Tokens.radiusCard),
+          child: child,
+        ),
       ),
       itemBuilder: (context, i) => switch (items[i]) {
         final QueueEntry row => _Row(
@@ -539,6 +562,9 @@ class _QueueSheetState extends State<QueueSheet>
           row: row,
           index: i,
           flight: _flight,
+          thread: thread(i),
+          time: starts[i - (split > 0 ? 1 : 0) - (i > own ? 1 : 0)],
+          times: _times,
           canMove: !player.shuffle,
           // Later songs wait while this one repeats.
           faded: player.repeat == Repeat.one,
@@ -552,11 +578,13 @@ class _QueueSheetState extends State<QueueSheet>
         _Heading.next => _Section(
           key: const ValueKey(_Heading.next),
           title: 'Next up',
+          thread: thread(i),
           detail: _summary(player, after.take(split).toList()),
         ),
         _Heading.autoplay => _Section(
           key: const ValueKey(_Heading.autoplay),
           title: 'Auto-Play',
+          thread: thread(i, sign: true),
           icon: Icons.auto_awesome_rounded,
           detail: _from(ap!, finding: split == after.length),
           onTap: switch (autoPlayLibrary(player)) {
@@ -566,7 +594,7 @@ class _QueueSheetState extends State<QueueSheet>
         ),
         _ => Padding(
           key: const ValueKey(_Heading.held),
-          padding: const EdgeInsets.fromLTRB(20, 14, 12, 8),
+          padding: const EdgeInsets.fromLTRB(_textAt, 14, 12, 8),
           child: Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -732,7 +760,8 @@ class _Playing extends StatelessWidget {
       onTap: () => Navigator.of(context).pop(),
       onLongPress: onMenu,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+        // Its middle is in line with the covers below.
+        padding: const EdgeInsets.fromLTRB(18, 8, 20, 0),
         child: Column(
           children: [
             Row(
@@ -798,16 +827,30 @@ class _Names extends StatelessWidget {
     required this.artist,
     this.titleColor,
     this.bold = false,
+    this.time,
   });
 
   final String title, artist;
+
+  /// Stands at the end of the artist's line, so that the title keeps its own.
+  final Widget? time;
   final Color? titleColor;
   final bool bold;
 
   @override
   Widget build(BuildContext context) {
     final large = MediaQuery.textScalerOf(context).scale(13) > 17;
-    final both = artist.trim().toLowerCase() != title.trim().toLowerCase();
+    final both =
+        artist.isNotEmpty &&
+        artist.trim().toLowerCase() != title.trim().toLowerCase();
+    final under = both
+        ? Text(
+            artist,
+            maxLines: large ? 2 : 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: context.tones.dim, fontSize: 13),
+          )
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -822,15 +865,18 @@ class _Names extends StatelessWidget {
             fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
           ),
         ),
-        if (both && artist.isNotEmpty) ...[
-          const SizedBox(height: 2),
-          Text(
-            artist,
-            maxLines: large ? 2 : 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: context.tones.dim, fontSize: 13),
+        if (under != null || time != null) const SizedBox(height: 2),
+        if (large || time == null) ...[
+          ?under,
+          ?time,
+        ] else
+          Row(
+            children: [
+              Expanded(child: under ?? const SizedBox.shrink()),
+              const SizedBox(width: 8),
+              time!,
+            ],
           ),
-        ],
       ],
     );
   }
@@ -840,13 +886,17 @@ class _Section extends StatelessWidget {
   const _Section({
     super.key,
     required this.title,
+    required this.thread,
     this.detail,
     this.icon,
     this.onTap,
   });
 
   final String title;
+  final _Thread thread;
   final String? detail;
+
+  /// A sign on the line.
   final IconData? icon;
   final VoidCallback? onTap;
 
@@ -855,53 +905,117 @@ class _Section extends StatelessWidget {
     final accent = controlAccent(context);
     return Semantics(
       header: true,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 16, 6),
-          child: Row(
-            children: [
-              if (icon != null) ...[
-                Icon(icon, size: 15, color: accent),
-                const SizedBox(width: 6),
-              ],
-              Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    text: title,
-                    children: [
-                      if (detail case final d?)
-                        TextSpan(
-                          text: '  $d',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w400,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
+      child: CustomPaint(
+        painter: thread,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(_lineAt - 9, 16, 16, 6),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: _textAt - _lineAt + 9,
+                  child: icon == null
+                      ? null
+                      : Align(
+                          alignment: Alignment.centerLeft,
+                          child: Icon(icon, size: 18, color: accent),
                         ),
-                    ],
+                ),
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(
+                      text: title,
+                      children: [
+                        if (detail case final d?)
+                          TextSpan(
+                            text: '  $d',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w400,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                      ],
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: context.tones.dim,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+                ),
+                if (onTap != null)
+                  Icon(
+                    Icons.tune_rounded,
+                    size: 18,
                     color: context.tones.dim,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
+                    semanticLabel: 'About Auto-Play',
                   ),
-                ),
-              ),
-              if (onTap != null)
-                Icon(
-                  Icons.tune_rounded,
-                  size: 18,
-                  color: context.tones.dim,
-                  semanticLabel: 'About Auto-Play',
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+/// The middle of the covers, and where the words beside them start.
+const _lineAt = 42.0, _textAt = 76.0;
+
+/// The line that links the covers, as the road does: stops on one way. Each
+/// row draws its own piece behind itself, so it stays while a row is swiped.
+class _Thread extends CustomPainter {
+  _Thread({
+    required this.color,
+    required this.ends,
+    required this.sign,
+    required this.seen,
+  }) : super(repaint: seen);
+
+  final Color color;
+
+  /// Nothing comes after this piece.
+  final bool ends;
+
+  /// There is a sign on the line, which stays clear of it.
+  final bool sign;
+  final Animation<double> seen;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (seen.value == 0) return;
+    final line = Paint()..color = color.withValues(alpha: color.a * seen.value);
+    void piece(double from, double to) => canvas.drawRect(
+      Rect.fromLTRB(_lineAt - 1, from, _lineAt + 1, to),
+      line,
+    );
+    // The space above a heading is 10 more than below it.
+    final middle = size.height / 2 + (sign ? 5 : 0);
+    if (sign) {
+      piece(0, middle - 13);
+      if (!ends) piece(middle + 13, size.height);
+    } else {
+      piece(0, ends ? middle : size.height);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Thread old) =>
+      color != old.color || ends != old.ends || sign != old.sign;
+}
+
+/// Around a row in the hand: it is off the line.
+class _Lifted extends InheritedWidget {
+  const _Lifted({required super.child});
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Lifted>() != null;
+
+  @override
+  bool updateShouldNotify(_Lifted old) => false;
 }
 
 /// A song to come.
@@ -911,6 +1025,9 @@ class _Row extends StatelessWidget {
     required this.row,
     required this.index,
     required this.flight,
+    required this.thread,
+    required this.time,
+    required this.times,
     required this.canMove,
     required this.faded,
     required this.onTap,
@@ -923,6 +1040,11 @@ class _Row extends StatelessWidget {
   /// Among the list's children, headings included.
   final int index;
   final CoverFlight flight;
+  final _Thread thread;
+
+  /// How long after the song playing it starts; null when nobody knows.
+  final Duration? time;
+  final QueueTimes times;
   final bool canMove, faded;
   final VoidCallback onTap, onMenu, onRemove;
 
@@ -933,62 +1055,68 @@ class _Row extends StatelessWidget {
       customSemanticsActions: {
         const CustomSemanticsAction(label: 'Remove from queue'): onRemove,
       },
-      child: Dismissible(
-        key: ObjectKey(row),
-        direction: DismissDirection.endToStart,
-        resizeDuration: Tokens.motionBase,
-        dismissThresholds: const {DismissDirection.endToStart: .35},
-        onDismissed: (_) => onRemove(),
-        background: ColoredBox(
-          color: danger.withValues(alpha: .16),
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: Padding(
-              padding: const EdgeInsets.only(right: 24),
-              child: Icon(Icons.delete_outline_rounded, color: danger),
+      child: CustomPaint(
+        painter: _Lifted.of(context) ? null : thread,
+        child: Dismissible(
+          key: ObjectKey(row),
+          direction: DismissDirection.endToStart,
+          resizeDuration: Tokens.motionBase,
+          dismissThresholds: const {DismissDirection.endToStart: .35},
+          onDismissed: (_) => onRemove(),
+          background: ColoredBox(
+            color: danger.withValues(alpha: .16),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 24),
+                child: Icon(Icons.delete_outline_rounded, color: danger),
+              ),
             ),
           ),
-        ),
-        child: InkWell(
-          onTap: onTap,
-          onLongPress: onMenu,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 7, 6, 7),
-            child: Row(
-              children: [
-                FlyingCover(
-                  row: row,
-                  order: index,
-                  flight: flight,
-                  child: SongCover.of(row, size: 44),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: CoverFlight.rest(
-                    flight,
-                    _Names(
-                      title: row.title,
-                      artist: row.artist,
-                      titleColor: faded ? context.tones.dim : null,
-                    ),
+          child: InkWell(
+            onTap: onTap,
+            onLongPress: onMenu,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 7, 6, 7),
+              child: Row(
+                children: [
+                  FlyingCover(
+                    row: row,
+                    order: index,
+                    flight: flight,
+                    child: SongCover.of(row, size: 44),
                   ),
-                ),
-                if (canMove)
-                  ReorderableDragStartListener(
-                    index: index,
-                    child: Padding(
-                      padding: const EdgeInsets.all(13),
-                      child: Icon(
-                        Icons.drag_handle_rounded,
-                        color: context.tones.dim,
-                        size: 22,
-                        semanticLabel: 'Move',
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: CoverFlight.rest(
+                      flight,
+                      _Names(
+                        title: row.title,
+                        artist: row.artist,
+                        titleColor: faded ? context.tones.dim : null,
+                        time: time == null
+                            ? null
+                            : StartTime(times: times, after: time!),
                       ),
                     ),
-                  )
-                else
-                  const SizedBox(width: 14),
-              ],
+                  ),
+                  if (canMove)
+                    ReorderableDragStartListener(
+                      index: index,
+                      child: Padding(
+                        padding: const EdgeInsets.all(13),
+                        child: Icon(
+                          Icons.drag_handle_rounded,
+                          color: context.tones.dim,
+                          size: 22,
+                          semanticLabel: 'Move',
+                        ),
+                      ),
+                    )
+                  else
+                    const SizedBox(width: 14),
+                ],
+              ),
             ),
           ),
         ),

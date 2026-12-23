@@ -44,6 +44,7 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 | P5 | Mini player polish | Done, needs phone |
 | Z1 | Finish: extra polish, texts, release notes | Done, needs phone |
 | D1 | After the first test: the dial, covers that travel | Done, needs phone |
+| D2 | Queue: a line through the list, start times | Done, needs phone |
 
 Order: P1, C1, L1, then P2 and P3 together, F1, P4, R1 to R4, P5, Z1. C1 comes
 early because the lyrics, the seek bar and the road all depend on it. F1 and P4
@@ -410,6 +411,23 @@ has no room. Screen readers go Previous, Play, Next, Lyrics, Plays on, Queue.
 **Checked.** Full suite 1,993 passed, 10 failed, all known from before.
 
 **Needs phone.** Reach of the dial, and whether 520 ms feels right.
+
+### D2, 2026-12-23: a line through the list, start times
+
+- **The line.** 2 px in the accent, through the middle of the covers, so the list
+  reads as the same road as the Roadmap. Fainter from Auto-Play on, whose sparkle is
+  a sign on it. It ends at the last song, and at Auto-Play while that is still
+  looking. Grey when one song repeats: it leads nowhere then. A song in the hand is
+  off the line.
+- **Start times**, at the right end of the artist's line, such as 21:40. None after
+  a song of unknown length, when one song repeats, or 23 hours ahead and more, where
+  a time alone would mean the wrong day. Screen readers say "starts at".
+
+**Battery.** One or two rectangles per row, still while the list is. The times hang on
+one value, the end of the playing song. It doesn't change during play, so nothing
+runs. While paused it moves on once a minute, and only with the list on screen.
+
+**Needs phone.** Whether the line is too much or too little on a real screen.
 
 ## Decisions
 
