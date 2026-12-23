@@ -45,7 +45,7 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **Hold play/pause in the mini player to go through the queue.** Slide right
   for the next songs, left for the ones before, and stay there to keep going.
   Letting go plays the song on show. This replaces its Next button.
-- **The bitrate as it plays** (Android), beside the quality under the cover,
+- **The bitrate as it plays** (Android), beside the quality at **Plays on**,
   for songs where it changes, such as FLAC. *(Untested on devices.)*
 - **The Hub fills the screen** (phone). The network is the page now, on any
   screen size and on its side, with this phone in the middle. **Friends**
@@ -340,8 +340,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **The equalizer plays what it draws** (Companion). Neighbouring bands added
   up, so all ten at +6 played at up to +8.8 dB. *(Untested on devices.)*
 - **A new player** (phone). Play sits at the bottom, with Previous, Lyrics,
-  Plays on, Queue and Next in a half circle around it. The quality is right
-  under the cover; tap it to change it. The page follows your finger down, covers follow a swipe,
+  Plays on, Queue and Next in a half circle around it. The quality is a small
+  pill at the top right of Plays on; tap it to stream at another quality or
+  play another copy. The page follows your finger down, covers follow a swipe,
   and cover, background and names change together. Tap twice on a side of
   the cover to go 10 seconds back or forward. Shuffle, Auto-Play and repeat
   are at the top of the queue; Add to playlist and Send to a friend are in
@@ -478,6 +479,15 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **The player stays smooth while a song loads** (phone). Every bit that
+  arrived sent the whole queue to the system again (350 kB for a shuffled
+  library of 1,200 songs), built the page twice and started fetching the next
+  song over. Now only real changes do. While songs play on the computer, the
+  page is no longer built again every second. *(Untested on devices.)*
+- **The system's queue after moving, adding or removing songs** (phone) was
+  briefly in the wrong order.
+- The quality in the player is looked up again when it wasn't found at first,
+  instead of staying blank for the whole song.
 - **Queue and lyrics timing** (phone): the queue lists every song, a very long
   title no longer pushes the buttons off the screen, and the time shown is no
   longer up to a second late.
