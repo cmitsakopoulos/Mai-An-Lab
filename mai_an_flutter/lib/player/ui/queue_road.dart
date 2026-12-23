@@ -1172,9 +1172,9 @@ class RoadCard extends StatelessWidget {
                           else
                             // The only thing here that changes by itself, once a
                             // second.
-                            ValueListenableBuilder(
-                              valueListenable: player.position,
-                              builder: (context, _, _) {
+                            ListenableBuilder(
+                              listenable: t.ticks,
+                              builder: (context, _) {
                                 final left = t.duration - t.position;
                                 return detail(
                                   [

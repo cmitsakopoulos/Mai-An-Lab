@@ -139,6 +139,12 @@ class ComputerRemote extends ChangeNotifier {
     }
   }
 
+  /// Told whenever the computer says where its song is, about once a second.
+  /// The remote's own listeners are only told when something else changed, so
+  /// the pages aren't built again for the time alone.
+  Listenable get time => _time;
+  final _time = _Beat();
+
   DateTime? _heardAt;
   Duration _heardPos = Duration.zero;
 
@@ -180,6 +186,25 @@ class ComputerRemote extends ChangeNotifier {
   /// A saved selection alone never holds a link to an unverified Mac.
   bool get hasConfirmedLink =>
       active && !_verifyingHandover && open == true && link()?.uid == _uid;
+
+  Object get _state =>
+      (on, open, _reconnecting, _verifyingHandover, _activatingPhone, _start);
+
+  /// What the computer plays, without where in the song it is.
+  Map<String, Object?>? get _song => switch (_now0) {
+    final n? => {...n}..remove('pos'),
+    null => null,
+  };
+
+  /// [_state] and [_song] when the listeners were last told.
+  (Object, Map<String, Object?>?)? _told;
+
+  @override
+  void notifyListeners() {
+    _told = (_state, _song);
+    super.notifyListeners();
+    _time.tell();
+  }
 
   void _invalidateReads() {
     _read++;
@@ -392,7 +417,12 @@ class ComputerRemote extends ChangeNotifier {
       _lostSince = null;
       open = true;
       if (_acceptSelectionReport(reported)) now = reported;
-      notifyListeners();
+      final told = _told;
+      if (told != null && told.$1 == _state && mapEquals(told.$2, _song)) {
+        _time.tell();
+      } else {
+        notifyListeners();
+      }
     } catch (_) {
       if (read == _read) _lost(closed: false);
     } finally {
@@ -774,4 +804,8 @@ class ComputerRemote extends ChangeNotifier {
     _newSession();
     super.dispose();
   }
+}
+
+class _Beat extends ChangeNotifier {
+  void tell() => notifyListeners();
 }

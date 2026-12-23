@@ -793,9 +793,9 @@ class _Playing extends StatelessWidget {
             // The only thing here that moves by itself: once a second.
             RepaintBoundary(
               child: ExcludeSemantics(
-                child: ValueListenableBuilder(
-                  valueListenable: player.position,
-                  builder: (context, _, _) {
+                child: ListenableBuilder(
+                  listenable: transport.ticks,
+                  builder: (context, _) {
                     final whole = transport.duration.inMilliseconds;
                     return LinearProgressIndicator(
                       value: whole > 0

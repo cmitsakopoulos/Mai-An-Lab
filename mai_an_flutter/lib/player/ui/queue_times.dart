@@ -20,7 +20,7 @@ class QueueTimes extends ValueNotifier<DateTime?> {
       player,
       player.position,
       player.onScreen,
-      ?player.computer,
+      ?player.computer?.time,
     ])..addListener(_look);
   }
 

@@ -23,7 +23,7 @@ class SongClock {
       player,
       player.position,
       player.onScreen,
-      ?player.computer,
+      ?player.computer?.time,
     ])..addListener(_look);
     // Not at once: the owner is usually still being built.
     scheduleMicrotask(_look);

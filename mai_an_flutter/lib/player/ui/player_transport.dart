@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show Listenable;
+
 import '../computer_remote.dart';
 import '../player_controller.dart';
 import '../queue_entry.dart';
@@ -84,6 +86,9 @@ class PlayerTransport {
 
   /// Whether the song's time is moving: not while paused or buffering.
   bool get advancing => remote?.advancing ?? player.advancing;
+
+  /// Tells when [position] moved.
+  Listenable get ticks => remote?.time ?? player.position;
 
   Duration get position => _time('pos', player.position.value);
   Duration get duration => _time('dur', player.duration);

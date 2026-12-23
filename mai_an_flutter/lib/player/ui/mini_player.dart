@@ -175,9 +175,9 @@ class _MiniPlayerState extends State<MiniPlayer> {
             Positioned.fill(
               child: IgnorePointer(
                 child: RepaintBoundary(
-                  child: ValueListenableBuilder(
-                    valueListenable: player.position,
-                    builder: (context, _, _) {
+                  child: ListenableBuilder(
+                    listenable: transport.ticks,
+                    builder: (context, _) {
                       final d = transport.duration.inMilliseconds;
                       final at = transport.position.inMilliseconds;
                       return OutlineProgress(

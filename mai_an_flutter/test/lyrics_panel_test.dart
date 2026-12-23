@@ -31,7 +31,11 @@ void main() {
 
   final seeking = ValueNotifier<Duration?>(null);
 
-  Future<void> open(WidgetTester tester, {bool still = false}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    bool still = false,
+    ComputerRemote Function()? computer,
+  }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 500);
     addTearDown(tester.view.reset);
@@ -63,6 +67,7 @@ void main() {
       ..emit();
     p.lyricsOf = (path, {force = false}) async =>
         SongLyrics.fromText(words, source: 'lrclib');
+    p.computer = computer?.call();
     addTearDown(() async {
       p.computer = null;
       await p.flush();
@@ -315,33 +320,46 @@ void main() {
   });
 
   testWidgets('follow the computer while it plays there', (tester) async {
-    await open(tester);
+    var now = DateTime(2026);
+    Map<String, Object?> said(int pos) => {
+      'open': true,
+      'now': {'path': 'song:x', 'title': 'X', 'pos': pos, 'playing': true},
+    };
+    var pos = 21000;
+    late final ComputerRemote mac;
+    await open(
+      tester,
+      computer: () => mac = ComputerRemote(
+        p,
+        link: () => (
+          uid: 'mac',
+          name: 'Mac',
+          state: () async => said(pos),
+          send: (_) async {},
+        ),
+        clock: () => now,
+      ),
+    );
     final asked = <String>[];
     p.lyricsOf = (path, {force = false}) async {
       asked.add(path);
       return SongLyrics.fromText(words, source: 'lrclib');
     };
-    var now = DateTime(2026);
-    final mac = ComputerRemote(p, link: () => null, clock: () => now)
-      ..on = 'Mac'
-      ..now = {'path': 'song:x', 'title': 'X', 'pos': 21000, 'playing': true};
-    addTearDown(mac.dispose);
-    p.computer = mac;
-    await tester.runAsync(() async {
-      backend.emit();
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    });
+    expect(await mac.handOver(), null);
+    await mac.refresh();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(asked, ['song:x']);
     now = now.add(const Duration(milliseconds: 900));
-    await tester.runAsync(() async {
-      backend.emit();
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    });
+    pos += 900;
+    var told = 0;
+    mac.addListener(() => told++);
+    await mac.refresh();
+    expect(told, 0, reason: 'the time alone builds no page again');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(scaleOf(tester, find.text('After the rest')), 1);
     await tester.pumpWidget(const SizedBox());
+    mac.dispose();
   });
 }

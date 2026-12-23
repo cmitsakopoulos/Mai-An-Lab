@@ -122,17 +122,33 @@ class AudioPlayerHandler extends BaseAudioHandler
           },
         );
 
+    // just_audio says this again on every playback event, up to several times
+    // a second while a song loads. The queue goes to the system whole (350 kB
+    // for a shuffled library of 1,200 songs), so only when it changed.
+    SequenceState? was;
     _player.sequenceStateStream.listen((state) {
-      // whereType: a source with a null/non-MediaItem tag (mid-load sequence
-      // swap) would otherwise throw and kill this listener for good.
-      final items = state.effectiveSequence
-          .map((source) => source.tag)
-          .whereType<MediaItem>()
-          .toList();
-      queue.add(items);
+      final before = was;
+      was = state;
+      final sameQueue =
+          before != null &&
+          identical(before.sequence, state.sequence) &&
+          identical(before.shuffleIndices, state.shuffleIndices) &&
+          before.shuffleModeEnabled == state.shuffleModeEnabled;
+      if (!sameQueue) {
+        // whereType: a source with a null/non-MediaItem tag (mid-load
+        // sequence swap) would otherwise throw and kill this listener for
+        // good.
+        queue.add(
+          state.effectiveSequence
+              .map((source) => source.tag)
+              .whereType<MediaItem>()
+              .toList(),
+        );
+      }
+      final same = sameQueue && before.currentIndex == state.currentIndex;
       final current = state.currentSource?.tag;
       if (current is MediaItem) {
-        mediaItem.add(_decorate(current));
+        if (!same) mediaItem.add(_decorate(current));
         _ledgerOnItem(current);
         // Keyed by item, not index: a reload can keep the index and change
         // the item, and a splice above the playing row the reverse.
@@ -149,7 +165,7 @@ class AudioPlayerHandler extends BaseAudioHandler
             _ensureArt(nextTag);
             // The next song, when it streams, is fetched ahead (D2.5).
             if (streamedSong(nextTag.id) case final uid?) {
-              streamAhead?.call(uid);
+              _fetchAhead(uid, again: !same);
             }
           }
         }
@@ -195,7 +211,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       }
     });
 
-    _player.currentIndexStream.listen((_) => _changed());
+    _player.currentIndexStream.distinct().listen((_) => _changed());
     _player.durationStream.listen((d) {
       _realDuration(d);
       _changed();
@@ -1033,6 +1049,24 @@ class AudioPlayerHandler extends BaseAudioHandler
   /// Fetches a streamed song ahead of its turn.
   void Function(String uid)? streamAhead;
 
+  String? _aheadUid;
+  final _aheadSince = Stopwatch();
+
+  /// Every ask starts the fetch over, so only for another song or a changed
+  /// queue ([again]), and now and then in case the network has come back.
+  void _fetchAhead(String uid, {required bool again}) {
+    if (!again &&
+        uid == _aheadUid &&
+        _aheadSince.elapsed < const Duration(minutes: 1)) {
+      return;
+    }
+    _aheadUid = uid;
+    _aheadSince
+      ..reset()
+      ..start();
+    streamAhead?.call(uid);
+  }
+
   AudioSource _buildAudioSource(String src, MediaItem item) {
     // A streamed row, or a row of this phone's file playing another
     // device's copy this time ([kPlayFrom]).
@@ -1119,8 +1153,10 @@ class AudioPlayerHandler extends BaseAudioHandler
   /// reloaded, so playback continues unless an edit removes the active item
   /// (just_audio then advances). An edit outside the playlist throws, so the
   /// controller repairs instead of silently diverging.
+  ///
+  /// This and the edits below leave [queue] to the sequence listener: the
+  /// player says every edit, and in play order, which [queue] is in.
   Future<void> _spliceQueue(List<SpliceEdit> edits) async {
-    final updated = List<MediaItem>.from(queue.value);
     for (final e in edits) {
       final n = _playlist.children.length;
       if (e.start < 0 || e.deleteCount < 0 || e.start + e.deleteCount > n) {
@@ -1130,19 +1166,14 @@ class AudioPlayerHandler extends BaseAudioHandler
       }
       if (e.deleteCount > 0) {
         await _playlist.removeRange(e.start, e.start + e.deleteCount);
-        if (e.start + e.deleteCount <= updated.length) {
-          updated.removeRange(e.start, e.start + e.deleteCount);
-        }
       }
       if (e.items.isNotEmpty) {
         final items = [for (final t in e.items) mediaItemFor(t)];
         await _playlist.insertAll(e.start, [
           for (final item in items) _buildAudioSource(item.id, item),
         ]);
-        updated.insertAll(e.start.clamp(0, updated.length), items);
       }
     }
-    queue.add(updated);
     _changed();
   }
 
@@ -1170,11 +1201,6 @@ class AudioPlayerHandler extends BaseAudioHandler
       _order.beside = null;
       _ledgerHold = false;
     }
-    final updated = List<MediaItem>.from(queue.value);
-    if (index < updated.length) {
-      updated[index] = item;
-      queue.add(updated);
-    }
     _changed();
   }
 
@@ -1186,12 +1212,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     // Handles every index-shift case and updates currentIndex if the active
     // source moved. No reload, so playback continues uninterrupted.
     await _playlist.move(fromIndex, toIndex);
-    final updated = List<MediaItem>.from(queue.value);
-    if (fromIndex < updated.length) {
-      final item = updated.removeAt(fromIndex);
-      updated.insert(toIndex.clamp(0, updated.length), item);
-      queue.add(updated);
-    }
     _changed();
   }
 }

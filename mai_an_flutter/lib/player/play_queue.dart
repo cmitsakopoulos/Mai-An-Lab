@@ -349,6 +349,20 @@ class PlayQueue {
     return null;
   }
 
+  /// The row after the playing one in play order, as [upcoming] has it.
+  QueueEntry? next(List<int> shuffleOrder) {
+    var i = currentIndex + 1;
+    if (shuffle && shuffleOrder.length == _rows.length) {
+      final pos = shuffleOrder.indexOf(currentIndex);
+      if (pos >= 0) {
+        i = pos + 1 < shuffleOrder.length ? shuffleOrder[pos + 1] : -1;
+      }
+    }
+    return i > 0 && i < _rows.length || i == 0 && currentIndex > 0
+        ? _rows[i]
+        : null;
+  }
+
   /// Rows from the playing one on, in play order (the queue sheet's list).
   List<(int, QueueEntry)> upcoming(List<int> shuffleOrder) {
     if (shuffle &&

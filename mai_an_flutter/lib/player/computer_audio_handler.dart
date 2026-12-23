@@ -19,6 +19,8 @@ class ComputerAudioHandler extends BaseAudioHandler {
     }
 
     remote.addListener(update);
+    // A seek on the computer too.
+    remote.time.addListener(update);
     update();
   }
 

@@ -1175,8 +1175,33 @@ class PlayerController extends ChangeNotifier {
     final cur = queue.current;
     if (cur != null) art = backend.artFor(cur.src);
     _syncTicker();
-    notifyListeners();
+    if (_sight != _told) return notifyListeners();
+    // Only the time or the buffer moved, which happens several times a second
+    // while a song loads. What shows or follows the time listens to
+    // [position]; the pages needn't be built again.
+    if (playing) position.value = livePosition;
   }
+
+  /// All that listeners can see of what the player reports, its time aside.
+  Object get _sight => (
+    playing,
+    processing,
+    advancing,
+    stopped,
+    duration,
+    art,
+    // The next cover is made ready as soon as it is known.
+    switch (queue.next(shuffleIndices)) {
+      final next? => backend.artFor(next.src),
+      null => null,
+    },
+    identityHashCode(shuffleIndices),
+    queue.currentIndex,
+    identityHashCode(queue.current),
+  );
+
+  /// [_sight] when the listeners were last told.
+  Object? _told;
 
   /// `_mirror_native`: adopt the player's row when it is the one it says is
   /// playing; a mismatch is re-checked after a beat before it counts.
@@ -1388,7 +1413,9 @@ class PlayerController extends ChangeNotifier {
 
   @override
   void notifyListeners() {
-    if (!_disposed) super.notifyListeners();
+    if (_disposed) return;
+    _told = _sight;
+    super.notifyListeners();
   }
 
   @override

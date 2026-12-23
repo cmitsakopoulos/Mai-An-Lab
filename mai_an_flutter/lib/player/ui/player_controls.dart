@@ -267,9 +267,9 @@ class _SeekBarState extends State<SeekBar> {
     final p = widget.player;
     final transport = PlayerTransport(p);
     final accent = controlAccent(context);
-    return ValueListenableBuilder(
-      valueListenable: p.position,
-      builder: (context, _, _) {
+    return ListenableBuilder(
+      listenable: transport.ticks,
+      builder: (context, _) {
         final dur = transport.duration;
         final has = dur > Duration.zero;
         final pos = _held != null ? dur * _held! : transport.position;
