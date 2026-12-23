@@ -488,7 +488,15 @@ class LyricsPanelState extends State<LyricsPanel> {
               ),
             if (_path.isNotEmpty)
               PopupMenuButton<String>(
-                icon: Icon(Icons.more_horiz_rounded, color: context.tones.dim),
+                style: IconButton.styleFrom(overlayColor: Colors.transparent),
+                // In line with the song's own.
+                icon: Transform.translate(
+                  offset: const Offset(21, 0),
+                  child: Icon(
+                    Icons.more_vert_rounded,
+                    color: context.tones.dim,
+                  ),
+                ),
                 tooltip: 'Lyrics options',
                 color: context.tones.surface2,
                 onSelected: (v) => switch (v) {

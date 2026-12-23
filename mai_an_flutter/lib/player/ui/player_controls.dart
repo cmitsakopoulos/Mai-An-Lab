@@ -1,10 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 
 import '../../ui/dock_material.dart';
 import '../../ui/tokens.dart';
 import '../playback_backend.dart';
 import '../player_controller.dart';
-import 'player_menus.dart';
 import 'player_transport.dart';
 
 /// The accent as the player's controls use it: the user's colour, moved just
@@ -65,6 +67,54 @@ class _PlayPauseIconState extends State<PlayPauseIcon>
   );
 }
 
+/// Play or pause, in its circle.
+class PlayButton extends StatelessWidget {
+  const PlayButton({super.key, required this.transport, required this.size});
+
+  final PlayerTransport transport;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = controlAccent(context);
+    final playing = transport.playing;
+    return Tooltip(
+      message: playing ? 'Pause' : 'Play',
+      child: Material(
+        color: accent,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: transport.toggle,
+          child: SizedBox.square(
+            dimension: size,
+            child: Center(
+              child: PlayPauseIcon(
+                playing: playing,
+                size: size * .54,
+                color: Tokens.onAccent(accent),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Widget _skip(
+  BuildContext context,
+  PlayerTransport transport,
+  double size, {
+  required bool next,
+}) => IconButton(
+  icon: Icon(next ? Icons.skip_next_rounded : Icons.skip_previous_rounded),
+  color: context.tones.text,
+  iconSize: size,
+  tooltip: next ? 'Next' : 'Previous',
+  onPressed: next ? transport.next : transport.previous,
+);
+
 /// Previous, play or pause, next.
 class TransportRow extends StatelessWidget {
   const TransportRow({
@@ -80,55 +130,109 @@ class TransportRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = controlAccent(context);
-    final playing = transport.playing;
-    final circle = compact ? 52.0 : 72.0;
     final skip = compact ? 30.0 : 40.0;
-    Widget side(IconData icon, String tip, VoidCallback onTap) => IconButton(
-      icon: Icon(icon),
-      color: context.tones.text,
-      iconSize: skip,
-      tooltip: tip,
-      onPressed: onTap,
-    );
+    final gap = SizedBox(width: compact ? 18 : 24);
     // Half a small phone on its side is narrower than the three buttons.
     return FittedBox(
       fit: BoxFit.scaleDown,
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          side(Icons.skip_previous_rounded, 'Previous', transport.previous),
-          SizedBox(width: compact ? 18 : 24),
-          Tooltip(
-            message: playing ? 'Pause' : 'Play',
-            child: Material(
-              color: accent,
-              shape: const CircleBorder(),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: transport.toggle,
-                child: SizedBox.square(
-                  dimension: circle,
-                  child: Center(
-                    child: PlayPauseIcon(
-                      playing: playing,
-                      size: circle * .54,
-                      color: Tokens.onAccent(accent),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          SizedBox(width: compact ? 18 : 24),
-          side(Icons.skip_next_rounded, 'Next', transport.next),
+          _skip(context, transport, skip, next: false),
+          gap,
+          PlayButton(transport: transport, size: compact ? 52 : 72),
+          gap,
+          _skip(context, transport, skip, next: true),
         ],
       ),
     );
   }
 }
 
-/// The seek bar, and under it the times with the quality between them.
+/// Play at the hub and everything else around it on one half circle, an equal
+/// angle apart: Previous, the three [places], Next.
+class PlayerDial extends StatelessWidget {
+  const PlayerDial({
+    super.key,
+    required this.transport,
+    required this.places,
+    this.tight = false,
+  });
+
+  final PlayerTransport transport;
+
+  /// From left to right.
+  final List<PlayerPlace> places;
+
+  /// For a short screen.
+  final bool tight;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final hub = tight ? 66.0 : 76.0;
+      final skip = tight ? 36.0 : 40.0;
+      final skipBox = skip + 16;
+      final r = math.min(tight ? 98.0 : 126.0, (box.maxWidth - skipBox) / 2);
+      final step = math.pi / (places.length + 1);
+      // As wide as two neighbours are apart.
+      final wide = 2 * r * math.sin(step / 2);
+      const above = PlayerPlace.iconAt;
+      final cx = box.maxWidth / 2, cy = r + above;
+      Widget at(double angle, Size size, int order, Widget child) => Positioned(
+        left: cx - r * math.cos(angle) - size.width / 2,
+        top: cy - r * math.sin(angle) - size.height / 2,
+        width: size.width,
+        height: size.height,
+        child: Semantics(sortKey: OrdinalSortKey(order * 1.0), child: child),
+      );
+      return Semantics(
+        container: true,
+        explicitChildNodes: true,
+        child: SizedBox(
+          height: cy + hub / 2,
+          child: Stack(
+            children: [
+              for (final (i, place) in places.indexed)
+                Positioned(
+                  left: cx - r * math.cos(step * (i + 1)) - wide / 2,
+                  // The icon is on the circle, its name hangs below.
+                  top: cy - r * math.sin(step * (i + 1)) - above,
+                  width: wide,
+                  child: Semantics(
+                    sortKey: OrdinalSortKey(3.0 + i),
+                    child: place,
+                  ),
+                ),
+              at(
+                0,
+                Size.square(skipBox),
+                0,
+                _skip(context, transport, skip, next: false),
+              ),
+              Positioned(
+                left: cx - hub / 2,
+                top: cy - hub / 2,
+                child: Semantics(
+                  sortKey: const OrdinalSortKey(1),
+                  child: PlayButton(transport: transport, size: hub),
+                ),
+              ),
+              at(
+                math.pi,
+                Size.square(skipBox),
+                2,
+                _skip(context, transport, skip, next: true),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// The seek bar, and under it the times.
 class SeekBar extends StatefulWidget {
   const SeekBar({super.key, required this.player, this.held});
 
@@ -163,11 +267,9 @@ class _SeekBarState extends State<SeekBar> {
     final p = widget.player;
     final transport = PlayerTransport(p);
     final accent = controlAccent(context);
-    final large = MediaQuery.textScalerOf(context).scale(12) > 17;
-    final quality = QualityButton(player: p, accent: accent);
     return ValueListenableBuilder(
       valueListenable: p.position,
-      builder: (context, _, quality) {
+      builder: (context, _, _) {
         final dur = transport.duration;
         final has = dur > Duration.zero;
         final pos = _held != null ? dur * _held! : transport.position;
@@ -177,25 +279,15 @@ class _SeekBarState extends State<SeekBar> {
           fontFeatures: const [FontFeature.tabularFigures()],
         );
         final times = Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Flexible(
-              flex: large ? 1 : 0,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(fmtTime(pos), style: time),
+            for (final d in [pos, dur])
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(fmtTime(d), style: time),
+                ),
               ),
-            ),
-            if (large)
-              const Spacer()
-            else
-              Expanded(child: Center(child: quality)),
-            Flexible(
-              flex: large ? 1 : 0,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(fmtTime(dur), style: time),
-              ),
-            ),
           ],
         );
         return Column(
@@ -249,11 +341,9 @@ class _SeekBarState extends State<SeekBar> {
               ),
             ),
             times,
-            if (large) quality!,
           ],
         );
       },
-      child: quality,
     );
   }
 }
@@ -315,56 +405,69 @@ class PlayerPlace extends StatelessWidget {
   final List<(IconData, String)> marks;
   final String? hint;
 
+  /// How far the middle of the icon is from the top.
+  static const iconAt = 20.0;
+
   @override
   Widget build(BuildContext context) {
     final accent = controlAccent(context);
     final color = lit ? accent : context.tones.text;
     final large = MediaQuery.textScalerOf(context).scale(12) > 17;
-    return Expanded(
-      child: Semantics(
-        button: true,
-        selected: lit,
-        label: [label, for (final m in marks) m.$2].join(', '),
-        hint: hint,
-        excludeSemantics: true,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(Tokens.radiusCard),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(icon, size: 24, color: color),
-                    for (final m in marks)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 5),
-                        child: Icon(m.$1, size: 14, color: accent),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  label,
-                  // A third of the page holds a word only up to about twice
-                  // its size; beyond that it would break in the middle.
-                  textScaler: MediaQuery.textScalerOf(
-                    context,
-                  ).clamp(maxScaleFactor: 1.9),
-                  maxLines: large ? null : 1,
-                  overflow: large ? null : TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: lit ? accent : context.tones.dim,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+    final name = Text(
+      label,
+      // A third of the page holds a word only up to about twice
+      // its size; beyond that it would break in the middle.
+      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.9),
+      maxLines: large ? null : 1,
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        color: lit ? accent : context.tones.dim,
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+    return Semantics(
+      button: true,
+      selected: lit,
+      label: [label, for (final m in marks) m.$2].join(', '),
+      hint: hint,
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(Tokens.radiusCard),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // The marks stand beside the icon without moving it.
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(icon, size: 24, color: color),
+                  Positioned(
+                    left: 24,
+                    top: 5,
+                    child: Row(
+                      children: [
+                        for (final m in marks)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 5),
+                            child: Icon(m.$1, size: 14, color: accent),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              // A word is never cut: it gives a little on one line, or wraps
+              // when large.
+              if (large)
+                name
+              else
+                FittedBox(fit: BoxFit.scaleDown, child: name),
+            ],
           ),
         ),
       ),

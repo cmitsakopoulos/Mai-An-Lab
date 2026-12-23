@@ -172,7 +172,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(p.position.value.inSeconds, closeTo(150, 2));
       for (final f in [
-        find.byIcon(Icons.more_horiz_rounded),
+        find.byTooltip('More about this song'),
         find.byType(QualityButton),
         find.byIcon(Icons.skip_previous_rounded),
         playing,
@@ -682,7 +682,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('⋯ has the whole title and Dynamism, which moves nothing', (
+  testWidgets('⋮ has the whole title and Dynamism, which moves nothing', (
     tester,
   ) async {
     final p = await openPlayer(
@@ -696,7 +696,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.flash_on_rounded), findsOneWidget);
     expect(tester.getRect(find.byType(Slider)), before);
-    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+    await tester.tap(find.byTooltip('More about this song'));
     await tester.pumpAndSettle();
     expect(find.text('Dynamism is on'), findsOneWidget);
     expect(find.text('Plays this song 3.2 dB louder'), findsOneWidget);

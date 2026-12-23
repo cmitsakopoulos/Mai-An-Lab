@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,7 +8,9 @@ import 'package:mai_an_core/catalogue.dart'
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
+import 'package:mai_an_lab/player/ui/art_hero.dart';
 import 'package:mai_an_lab/player/ui/now_playing.dart';
+import 'package:mai_an_lab/player/ui/player_controls.dart';
 import 'package:mai_an_lab/player/ui/player_menus.dart';
 import 'package:mai_an_lab/player/ui/queue_sheet.dart';
 
@@ -94,18 +97,39 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
-      // Lyrics, plays on and the queue, each centred in an equal share and in
-      // one line.
-      final spots = [
+      // Five buttons on one circle around play, an equal angle apart.
+      final hub = tester.getCenter(find.byType(PlayButton));
+      final spokes = [
         for (final i in [
+          Icons.skip_previous_rounded,
           Icons.lyrics_outlined,
           Icons.speaker_group_outlined,
           Icons.queue_music_rounded,
+          Icons.skip_next_rounded,
         ])
-          tester.getCenter(find.byIcon(i)),
+          tester.getCenter(find.byIcon(i)) - hub,
       ];
-      expect(spots[1].dx - spots[0].dx, closeTo(spots[2].dx - spots[1].dx, .5));
-      expect({for (final x in spots) x.dy}, hasLength(1));
+      for (final (i, s) in spokes.indexed) {
+        expect(s.distance, closeTo(spokes.first.distance, .5));
+        final angle = math.pi * (1 + i / 4);
+        expect(
+          (s - Offset.fromDirection(angle, s.distance)).distance,
+          lessThan(1),
+        );
+      }
+      // The quality is right under the cover, over the names.
+      final quality = tester.getRect(find.byType(QualityButton));
+      final cover = tester.getRect(find.byType(ArtHero));
+      expect(quality.top - cover.bottom, inInclusiveRange(0, 8));
+      expect(quality.center.dx, cover.center.dx);
+      // The dots end where the seek bar does, and open the song's menu.
+      final dots = tester.getCenter(find.byIcon(Icons.more_vert_rounded));
+      expect(dots.dx, closeTo(cover.right, 4));
+      await tester.tapAt(dots);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+      await tester.pumpAndSettle();
       expect(find.text('Lyrics'), findsOneWidget);
 
       // Lyrics take the artwork's place; the line playing is lit.

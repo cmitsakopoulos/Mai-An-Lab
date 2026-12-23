@@ -132,7 +132,7 @@ class _NowPlayingState extends State<NowPlaying> {
     // a tablet.
     final wide = box.maxWidth > box.maxHeight && box.maxWidth >= 480;
     final pad = Tokens.pagePad(context) + 10;
-    final media = _media(context, transport, accent, pad);
+    final media = _media(context, transport, accent, pad, large);
     final controls = _controls(context, transport, accent, pad, large, wide);
     if (wide) {
       return Row(
@@ -159,7 +159,7 @@ class _NowPlayingState extends State<NowPlaying> {
         height: box.maxHeight,
         minMedia: _lyrics
             ? math.max(200, 100 + scaler.scale(14) * 8)
-            : (large ? 150 : 190),
+            : (large ? 180 : 220),
         media: media,
         controls: Center(
           child: ConstrainedBox(
@@ -188,29 +188,46 @@ class _NowPlayingState extends State<NowPlaying> {
     PlayerTransport transport,
     Color accent,
     double pad,
+    bool large,
   ) => AnimatedSwitcher(
     duration: Tokens.motionBase,
     child: _lyrics
         ? Padding(
             key: const ValueKey('lyrics'),
-            padding: EdgeInsets.fromLTRB(pad, 0, pad - 8, 8),
-            child: LyricsPanel(
-              key: _lyricsKey,
-              player: p,
-              accent: accent,
-              seeking: _held,
+            padding: EdgeInsets.fromLTRB(pad, 0, pad, 0),
+            child: Column(
+              children: [
+                Expanded(
+                  child: LyricsPanel(
+                    key: _lyricsKey,
+                    player: p,
+                    accent: accent,
+                    seeking: _held,
+                  ),
+                ),
+                if (!large) QualityButton(player: p, accent: accent),
+              ],
             ),
           )
         : Padding(
             key: const ValueKey('cover'),
-            padding: EdgeInsets.fromLTRB(pad, 8, pad, 12),
+            padding: EdgeInsets.fromLTRB(pad, 8, pad, 0),
             child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 520),
-                child: AspectRatio(
-                  aspectRatio: 1,
-                  child: _Cover(transport: transport),
-                ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 520),
+                      child: AspectRatio(
+                        aspectRatio: 1,
+                        child: _Cover(transport: transport),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  QualityButton(player: p, accent: accent),
+                ],
               ),
             ),
           ),
@@ -229,74 +246,127 @@ class _NowPlayingState extends State<NowPlaying> {
     final artist = or(transport.artist), album = transport.album ?? '';
     final on = p.computer?.on;
     final short = MediaQuery.sizeOf(context).height < 700;
+    // Large names need rows, and a phone on its side hasn't the height.
+    final dial =
+        MediaQuery.textScalerOf(context).scale(12) <= 17 && !(wide && short);
+    final places = [
+      PlayerPlace(
+        icon: _lyrics ? Icons.lyrics_rounded : Icons.lyrics_outlined,
+        label: 'Lyrics',
+        lit: _lyrics,
+        hint: _lyrics ? 'Show the cover' : 'Show the words',
+        onTap: _toggleLyrics,
+      ),
+      PlayerPlace(
+        icon: on == null
+            ? Icons.speaker_group_outlined
+            : Icons.computer_rounded,
+        label: 'Plays on',
+        lit: on != null,
+        hint: on ?? 'This phone',
+        onTap: () => openPlaysOn(context, p),
+      ),
+      PlayerPlace(
+        icon: Icons.queue_music_rounded,
+        label: 'Queue',
+        marks: queueModes(p),
+        onTap: () => QueueSheet.open(context, p),
+      ),
+    ];
     return Padding(
       padding: EdgeInsets.fromLTRB(pad, 4, pad, short ? 8 : 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          // The button reaches over the end of the names, where nothing else
+          // is to be tapped, so that they get the room.
+          Stack(
             children: [
-              // With the lyrics open the cover waits here, and is the way
-              // back to it.
-              if (_lyrics)
-                Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: Semantics(
-                    button: true,
-                    label: 'Show the cover',
-                    child: GestureDetector(
-                      onTap: _toggleLyrics,
-                      child: ArtHero(
-                        path: transport.art,
-                        radius: Tokens.radiusThumb,
-                        child: Artwork(
-                          path: transport.art,
-                          size: 48,
-                          radius: Tokens.radiusThumb,
-                          placeholder: Icons.album_rounded,
-                          placeholderSize: 24,
-                          cacheWidth: 128,
+              Padding(
+                padding: const EdgeInsets.only(right: 22),
+                child: Row(
+                  children: [
+                    // With the lyrics open the cover waits here, and is the way
+                    // back to it.
+                    if (_lyrics)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 12),
+                        child: Semantics(
+                          button: true,
+                          label: 'Show the cover',
+                          child: GestureDetector(
+                            onTap: _toggleLyrics,
+                            child: ArtHero(
+                              path: transport.art,
+                              radius: Tokens.radiusThumb,
+                              child: Artwork(
+                                path: transport.art,
+                                size: 48,
+                                radius: Tokens.radiusThumb,
+                                placeholder: Icons.album_rounded,
+                                placeholderSize: 24,
+                                cacheWidth: 128,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                ),
-              Expanded(
-                child: _Names(
-                  song: (transport.title, artist, album),
-                  children: [
-                    Text(
-                      or(transport.title),
-                      // Large text already scrolls, and one long word needs
-                      // more than two lines.
-                      maxLines: large ? null : 2,
-                      overflow: large ? null : TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: context.tones.text,
-                        fontSize: 21,
-                        height: 1.2,
-                        fontWeight: FontWeight.w700,
+                    Expanded(
+                      child: _Names(
+                        song: (transport.title, artist, album),
+                        children: [
+                          Text(
+                            or(transport.title),
+                            // Large text already scrolls, and one long word needs
+                            // more than two lines.
+                            maxLines: large ? null : 2,
+                            overflow: large ? null : TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: context.tones.text,
+                              fontSize: 21,
+                              height: 1.2,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            album.isEmpty ? artist : '$artist · $album',
+                            maxLines: large ? null : 1,
+                            overflow: large ? null : TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: context.tones.dim,
+                              fontSize: 15,
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      album.isEmpty ? artist : '$artist · $album',
-                      maxLines: large ? null : 1,
-                      overflow: large ? null : TextOverflow.ellipsis,
-                      style: TextStyle(color: context.tones.dim, fontSize: 15),
                     ),
                   ],
                 ),
               ),
-              IconButton(
-                icon: const Icon(Icons.more_horiz_rounded),
-                // In line with the end of the seek bar.
-                alignment: Alignment.centerRight,
-                padding: EdgeInsets.zero,
-                color: context.tones.text,
-                tooltip: 'More about this song',
-                onPressed: () => openSongMenu(context, p),
+              Positioned(
+                right: 0,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: IconButton(
+                    // The dots end where the seek bar does.
+                    icon: Transform.translate(
+                      offset: const Offset(14, 0),
+                      child: const Icon(Icons.more_vert_rounded),
+                    ),
+                    // Its light would be off the dots' centre.
+                    style: IconButton.styleFrom(
+                      overlayColor: Colors.transparent,
+                    ),
+                    alignment: Alignment.centerRight,
+                    padding: EdgeInsets.zero,
+                    color: context.tones.text,
+                    tooltip: 'More about this song',
+                    onPressed: () => openSongMenu(context, p),
+                  ),
+                ),
               ),
             ],
           ),
@@ -307,36 +377,22 @@ class _NowPlayingState extends State<NowPlaying> {
             ),
           SizedBox(height: short ? 6 : 14),
           SeekBar(player: p, held: _held),
-          SizedBox(height: short ? 2 : 8),
-          TransportRow(transport: transport),
-          SizedBox(height: short ? 4 : 14),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              PlayerPlace(
-                icon: _lyrics ? Icons.lyrics_rounded : Icons.lyrics_outlined,
-                label: 'Lyrics',
-                lit: _lyrics,
-                hint: _lyrics ? 'Show the cover' : 'Show the words',
-                onTap: _toggleLyrics,
-              ),
-              PlayerPlace(
-                icon: on == null
-                    ? Icons.speaker_group_outlined
-                    : Icons.computer_rounded,
-                label: 'Plays on',
-                lit: on != null,
-                hint: on ?? 'This phone',
-                onTap: () => openPlaysOn(context, p),
-              ),
-              PlayerPlace(
-                icon: Icons.queue_music_rounded,
-                label: 'Queue',
-                marks: queueModes(p),
-                onTap: () => QueueSheet.open(context, p),
-              ),
-            ],
-          ),
+          // Large lyrics need every line above.
+          if (_lyrics && large)
+            Center(
+              child: QualityButton(player: p, accent: accent),
+            ),
+          if (dial)
+            PlayerDial(transport: transport, places: places, tight: short)
+          else ...[
+            SizedBox(height: short ? 2 : 8),
+            TransportRow(transport: transport),
+            SizedBox(height: short ? 4 : 14),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [for (final x in places) Expanded(child: x)],
+            ),
+          ],
         ],
       ),
     );
