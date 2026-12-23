@@ -531,12 +531,7 @@ class _QueueSheetState extends State<QueueSheet> {
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
-                leading: SongCover(
-                  path: row.path,
-                  artist: row.artist,
-                  album: row.album,
-                  size: 48,
-                ),
+                leading: SongCover.of(row, size: 48),
                 title: Text(row.title),
                 subtitle: Text(row.artist),
               ),
@@ -835,12 +830,7 @@ class _Row extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(20, 7, 6, 7),
             child: Row(
               children: [
-                SongCover(
-                  path: row.path,
-                  artist: row.artist,
-                  album: row.album,
-                  size: 44,
-                ),
+                SongCover.of(row, size: 44),
                 const SizedBox(width: 12),
                 Expanded(
                   child: _Names(

@@ -37,8 +37,8 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 | P2 | Full player layout | Done, needs phone |
 | P3 | Player motion | Done, needs phone |
 | P4 | Queue | Done, needs phone |
-| R1 | Road: stops, geometry and still drawing | Not started |
-| R2 | Road: movement, playing and seeking | Not started |
+| R1 | Road: stops, geometry and still drawing | Done |
+| R2 | Road: movement, playing and seeking | Done, needs phone |
 | R3 | Road: alternative routes | Not started |
 | R4 | Road: Companion | Not started |
 | P5 | Mini player polish | Not started |
@@ -202,6 +202,35 @@ what needs a phone.
   setting, because the live blur was what cost the most.
 - **Needs phone.** Whether swiping is found without being told, and scrolling
   with the whole library shuffled.
+
+### R1, 2026-12-23: road geometry and still drawing
+
+- **Changed.** `song_road.dart` in the core package places everything. A test
+  tries 7 sizes, 6 text sizes and up to 12 stops and 2 turnings, and checks that
+  no name touches a road, a sign, a cover or another name.
+- **Narrow places and large text.** The road runs along the left edge with the
+  songs as a list beside it.
+- **Different from the plan.** No debug switch. The new road is only in the tests
+  until R3 puts it in the queue, so there was nothing to hide.
+- **Critical look.** With turnings on both sides, the next song has no room for
+  its name beside its cover. The card above the road names it.
+
+### R2, 2026-12-23: driving, seeking, looking ahead
+
+- **Changed.** `queue_road.dart`. The arrow drives with the song, slides when you
+  seek and parks as a dot when you pause. At the end of a song it drives to the
+  next stop and the road glides on. Any change of the queue moves the stops from
+  where they are to where they belong, so interrupting it never jumps.
+- **Dragging the arrow** shows the time, leaves a dot where it was, and seeks on
+  release. It stops 1.5 seconds before the end.
+- **Battery.** Two layers. While driving, only the arrow's is drawn again, when it
+  has moved by a pixel and at most 8 times a second. No animation runs in
+  between, checked in a test.
+- **Critical look.** At large text a selected route ran through the other route's
+  sign. The other one now steps aside meanwhile.
+- **Not measured yet.** The frame times in the budget need the phones, in profile
+  mode.
+- **Needs phone.** Catching the arrow with a thumb, and the feel of the glide.
 
 ## Decisions
 
@@ -433,27 +462,27 @@ exact whenever it is read. What is missing is reading it at the right moment.
 
 ## R1: stops, geometry and still drawing
 
-- [ ] `mai_an_core/lib/src/song_road.dart`: pure Dart, next to
+- [x] `mai_an_core/lib/src/song_road.dart`: pure Dart, next to
   `graph_layout.dart`. Takes stops and alternatives; returns lines, sign
   directions, stop positions and label boxes. Same input, same road.
-- [ ] Colours from the accent and `SurfaceTones` only, with at least 3:1
+- [x] Colours from the accent and `SurfaceTones` only, with at least 3:1
   contrast for the arrow, route and signs, and 4.5:1 for text. Check yellow,
   silver, sand, a very dark accent and a very light one, in both themes.
-- [ ] Labels never touch a road or each other. Nothing under 12 px.
-- [ ] Small phones, landscape and large text. At the largest text sizes, the
+- [x] Labels never touch a road or each other. Nothing under 12 px.
+- [x] Small phones, landscape and large text. At the largest text sizes, the
   road runs narrow on one side with the songs as a list.
 - [ ] Built behind a debug switch. The old Roadmap stays until R3 (D14).
-- [ ] iPad and landscape: the road keeps a comfortable width beside the list.
+- [x] iPad and landscape: the road keeps a comfortable width beside the list.
 
 ## R2: movement, playing and seeking
 
-- [ ] The states above, driven by one state object with tests for each change,
+- [x] The states above, driven by one state object with tests for each change,
   including interrupted ones.
-- [ ] Play/pause, Previous and Next below the road. The sheet hides the player's
+- [x] Play/pause, Previous and Next below the road. The sheet hides the player's
   own buttons, so they are needed here; List gets the same row (P4).
-- [ ] Dragging the arrow: 48 dp touch area, seek on release only, light haptic
+- [x] Dragging the arrow: 48 dp touch area, seek on release only, light haptic
   when it reaches either end. Screen readers use the seek bar on the player.
-- [ ] Dragging the road, and Recentre.
+- [x] Dragging the road, and Recentre.
 
 **Fast by design**
 

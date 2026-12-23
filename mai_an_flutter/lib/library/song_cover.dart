@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:maian_native/maian_native.dart';
 
+import '../player/queue_entry.dart';
 import '../ui/tokens.dart';
 import 'track_menu.dart' show sidecarCover;
 
@@ -118,6 +119,11 @@ class SongCover extends StatefulWidget {
     required this.size,
     this.radius,
   });
+
+  SongCover.of(QueueEntry row, {super.key, required this.size, this.radius})
+    : path = row.path,
+      artist = row.artist,
+      album = row.album;
 
   final String path, artist, album;
   final double size;
