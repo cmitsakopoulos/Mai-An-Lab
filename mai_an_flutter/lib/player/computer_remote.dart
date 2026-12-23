@@ -117,7 +117,54 @@ class ComputerRemote extends ChangeNotifier {
 
   /// What the computer said it plays last (`title`, `artist`, `pos`,
   /// `dur` in ms, `playing`, `i`: its place in what was handed over).
-  Map<String, Object?>? now;
+  Map<String, Object?>? get now => _now0;
+  Map<String, Object?>? _now0;
+  set now(Map<String, Object?>? value) {
+    final was = _now0;
+    final guess = livePosition;
+    _now0 = value;
+    _heardAt = _clock();
+    _heardPos = _reported(value);
+    // Two reports of one song rarely agree with the time between them to
+    // the millisecond. Drift towards the computer's time instead of
+    // stepping back and forth around it.
+    final off = _heardPos - guess;
+    if (was != null &&
+        _runs(was) &&
+        _runs(value) &&
+        was['i'] == value!['i'] &&
+        was['title'] == value['title'] &&
+        off.abs() < const Duration(milliseconds: 600)) {
+      _heardPos = guess + off * 0.25;
+    }
+  }
+
+  DateTime? _heardAt;
+  Duration _heardPos = Duration.zero;
+
+  static Duration _reported(Map<String, Object?>? n) =>
+      Duration(milliseconds: (n?['pos'] as num?)?.round() ?? 0);
+  static bool _runs(Map<String, Object?>? n) =>
+      n?['playing'] == true && n?['loading'] != true;
+
+  /// Whether the computer's song is moving on, as far as this phone knows.
+  bool get advancing => active && !_reconnecting && _runs(_now0);
+
+  /// Where the computer's song is now, between two reports. It stops
+  /// guessing after a few seconds without one.
+  Duration get livePosition {
+    final at = _heardAt;
+    if (at == null || !advancing) return _heardPos;
+    final since = _clock().difference(at);
+    if (since.isNegative) return _heardPos;
+    final to = _heardPos + (since < _guessFor ? since : _guessFor);
+    final end = (_now0?['dur'] as num?)?.round() ?? 0;
+    return end > 0 && to.inMilliseconds > end
+        ? Duration(milliseconds: end)
+        : to;
+  }
+
+  static const _guessFor = Duration(seconds: 4);
 
   /// The queue index handed over from.
   int _start = 0;
@@ -455,15 +502,23 @@ class ComputerRemote extends ChangeNotifier {
       }
       _invalidateReads();
       final n = now;
+      // Shown at once, not after the computer's next report.
       if (n != null && op == 'toggle') {
-        now = {...n, 'playing': n['playing'] != true};
+        now = {
+          ...n,
+          'pos': livePosition.inMilliseconds,
+          'playing': n['playing'] != true,
+        };
+        notifyListeners();
+      } else if (n != null && op == 'seek' && extra['ms'] is num) {
+        now = {...n, 'pos': extra['ms']};
         notifyListeners();
       }
       try {
         await l.send({'op': op, ...extra});
       } catch (e) {
         if (session == _session) {
-          if (op == 'toggle') now = n;
+          if (op == 'toggle' || op == 'seek') now = n;
           player.say(_say(e));
           notifyListeners();
         }

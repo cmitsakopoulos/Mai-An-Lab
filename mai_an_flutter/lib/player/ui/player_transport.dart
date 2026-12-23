@@ -42,6 +42,14 @@ class PlayerTransport {
     return computer.now?['path']?.toString() ?? _row?.path;
   }
 
+  /// The song to look things up by: this phone's own path for it when the
+  /// queue holds it, else what the computer calls it.
+  String get songPath {
+    final computer = remote;
+    if (computer == null) return player.currentPath;
+    return _row?.path ?? computer.now?['path']?.toString() ?? '';
+  }
+
   String? get title => remote?.now?['title']?.toString() ?? _row?.title;
   String? get artist => remote?.now?['artist']?.toString() ?? _row?.artist;
   String? get album => remote?.now?['album']?.toString() ?? _row?.album;
@@ -63,6 +71,13 @@ class PlayerTransport {
     final ms = computer.now?[field] as num?;
     return Duration(milliseconds: ms?.round() ?? 0);
   }
+
+  /// The exact time in the song, unlike [position], which moves once a
+  /// second.
+  Duration get livePosition => remote?.livePosition ?? player.livePosition;
+
+  /// Whether the song's time is moving: not while paused or buffering.
+  bool get advancing => remote?.advancing ?? player.advancing;
 
   Duration get position => _time('pos', player.position.value);
   Duration get duration => _time('dur', player.duration);

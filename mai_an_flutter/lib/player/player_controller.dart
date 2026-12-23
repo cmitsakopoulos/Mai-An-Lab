@@ -208,6 +208,18 @@ class PlayerController extends ChangeNotifier {
       ? position.value
       : backend.position;
 
+  /// Whether the song's time is moving: playing, loaded and not buffering.
+  bool get advancing =>
+      playing &&
+      _pending == 0 &&
+      !_needsPush &&
+      !stopped &&
+      backend.processing == Processing.ready;
+
+  /// Whether the app is on screen. Clocks and animations stop with it.
+  ValueListenable<bool> get onScreen => _onScreen;
+  final _onScreen = ValueNotifier(true);
+
   /// Resolved cover for the playing row (a local file), if any.
   String? art;
 
@@ -883,6 +895,7 @@ class PlayerController extends ChangeNotifier {
   void setForeground(bool foreground) {
     if (_foreground == foreground) return;
     _foreground = foreground;
+    _onScreen.value = foreground;
     computer?.setForeground(foreground);
     if (foreground) {
       // Nothing was ticked while hidden.
@@ -1280,14 +1293,24 @@ class PlayerController extends ChangeNotifier {
     final want = playing && _foreground;
     if (want && _ticker == null) {
       position.value = livePosition;
-      _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-        position.value = livePosition;
-      });
+      _tickAtNextSecond();
     } else if (!want && _ticker != null) {
       _ticker!.cancel();
       _ticker = null;
       position.value = livePosition;
     }
+  }
+
+  /// Once a second, just as the song's own seconds turn, so "1:43" isn't
+  /// shown up to a second late.
+  void _tickAtNextSecond([Duration? last]) {
+    final at = livePosition;
+    // Standing still (buffering): an ordinary second.
+    final wait = at == last ? 1000 : 1000 - at.inMilliseconds % 1000 + 5;
+    _ticker = Timer(Duration(milliseconds: wait), () {
+      position.value = livePosition;
+      _tickAtNextSecond(at);
+    });
   }
 
   // ── persistence ──────────────────────────────────────────────────────────
@@ -1384,6 +1407,7 @@ class PlayerController extends ChangeNotifier {
     _queueSave?.cancel();
     _posLoop?.cancel();
     position.dispose();
+    _onScreen.dispose();
     loudnessBoost.dispose();
     _messages.close();
     super.dispose();
