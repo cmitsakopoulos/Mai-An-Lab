@@ -45,6 +45,7 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 | Z1 | Finish: extra polish, texts, release notes | Done, needs phone |
 | D1 | After the first test: the dial, covers that travel | Done, needs phone |
 | D2 | Queue: a line through the list, start times | Done, needs phone |
+| D3 | Lyrics about 0.5 s off at times: two causes fixed | Done, needs phone |
 
 Order: P1, C1, L1, then P2 and P3 together, F1, P4, R1 to R4, P5, Z1. C1 comes
 early because the lyrics, the seek bar and the road all depend on it. F1 and P4
@@ -70,7 +71,9 @@ In order of risk. Details are under "Needs phone" in each entry below.
 - [ ] **Feel.** The covers between List and Roadmap, pulling the player down, catching the arrow with a thumb, the
   change of song, the vibration.
 - [ ] **Lyrics.** On time by ear, on the speaker and on Bluetooth. Keep the screen
-  on, on both phones.
+  on, on both phones. If a song is off: play it from the start, then seek, then
+  pause and resume. Off by the same amount each time means its lyrics file is
+  wrong. A change means the player is.
 - [ ] **Long queue.** Scroll with the whole library shuffled.
 - [ ] **Battery.** An hour with the road open and an hour with lyrics open, and
   frame times in profile mode.
@@ -428,6 +431,36 @@ one value, the end of the playing song. It doesn't change during play, so nothin
 runs. While paused it moves on once a minute, and only with the list on screen.
 
 **Needs phone.** Whether the line is too much or too little on a real screen.
+
+### D3, 2026-12-23: lyrics half a second off, sometimes
+
+The clock in the app, the reading of the lyrics file and its offset were right. What
+was wrong is the time the clock is given.
+
+- **Seeking in MP3s of variable bitrate.** Their seek table has 100 places, each to
+  1/256 of the file, and the player reports the time asked for, not the one it
+  landed on. Measured on three such files, 200 seeks each: a median of 223, 241 and
+  466 ms off, at worst 2.7 s, mostly with the lyrics early. It lasts until the next
+  seek or song. Tapping a line of the lyrics is a seek too. Now Android indexes the
+  frames of these files, and iOS is asked for precise timing in local MP3s.
+- **The position on Android was taken once**, as the sound began after play or a
+  seek, and counted on from there by the clock. The player's own estimate gets better
+  in the seconds after (Media3 1.4.1, `AudioTrackPositionTracker`), and that never
+  reached the app. Now a difference over 40 ms does. How large it was isn't known: it
+  depends on the phone and the headphones.
+- **The lyrics file can be wrong too.** LRCLIB's are typed in by people, and a match
+  may be another release, up to 3 s longer or shorter. Such a song is off by the same
+  amount every time. The Companion's lyrics editor can shift it.
+
+**Not covered.** Songs streamed as MP3: an index needs the whole file up to that
+point. Headphones that report their delay wrongly.
+
+**Battery.** The position check runs in a loop that was there already. The MP3 check
+reads 4 KB as a song is opened. A long seek forward reads the file up to there once.
+
+**Checked.** The Android code compiles, and the MP3 check is right on ten files
+(stereo, mono, MPEG-2, with a picture, constant bitrate, not an MP3). The result on a
+phone has not been heard or measured. The iOS change is one existing option.
 
 ## Decisions
 

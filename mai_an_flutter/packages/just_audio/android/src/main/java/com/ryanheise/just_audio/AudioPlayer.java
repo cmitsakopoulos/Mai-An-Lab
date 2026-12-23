@@ -32,6 +32,7 @@ import androidx.media3.exoplayer.NoSampleRenderer;
 import androidx.media3.exoplayer.Renderer;
 import androidx.media3.exoplayer.RenderersFactory;
 import androidx.media3.extractor.DefaultExtractorsFactory;
+import androidx.media3.extractor.ExtractorsFactory;
 import androidx.media3.common.Metadata;
 import androidx.media3.exoplayer.metadata.MetadataOutput;
 import androidx.media3.extractor.metadata.icy.IcyHeaders;
@@ -125,6 +126,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                 // This method updates bufferedPosition.
                 broadcastImmediatePlaybackEvent();
             }
+            correctPosition();
             switch (player.getPlaybackState()) {
             case Player.STATE_BUFFERING:
                 handler.postDelayed(this, 200);
@@ -283,6 +285,19 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         updatePosition = getCurrentPosition();
         updateTime = System.currentTimeMillis();
         return true;
+    }
+
+    // Mai An: Dart counts on from the last position by the clock, and that one
+    // was taken as the sound began, before the audio output knew its own delay.
+    // Tell it when the player has since found out better.
+    private void correctPosition() {
+        if (!player.isPlaying() || processingState != ProcessingState.ready || seekPos != null) return;
+        final double expected = updatePosition
+                + (System.currentTimeMillis() - updateTime) * (double)player.getPlaybackParameters().speed;
+        if (Math.abs(getCurrentPosition() - expected) > 40) {
+            updatePosition();
+            broadcastImmediatePlaybackEvent();
+        }
     }
 
     private void updatePosition() {
@@ -612,7 +627,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         return mediaSource;
     }
 
-    private DefaultExtractorsFactory buildExtractorsFactory(Map<?, ?> options) {
+    private ExtractorsFactory buildExtractorsFactory(Map<?, ?> options) {
         DefaultExtractorsFactory extractorsFactory = new DefaultExtractorsFactory();
         boolean constantBitrateSeekingEnabled = true;
         boolean constantBitrateSeekingAlwaysEnabled = false;
@@ -628,7 +643,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         extractorsFactory.setConstantBitrateSeekingEnabled(constantBitrateSeekingEnabled);
         extractorsFactory.setConstantBitrateSeekingAlwaysEnabled(constantBitrateSeekingAlwaysEnabled);
         extractorsFactory.setMp3ExtractorFlags(mp3Flags);
-        return extractorsFactory;
+        return new ExactMp3Seeking(extractorsFactory, mp3Flags);
     }
 
     @SuppressWarnings("deprecation")

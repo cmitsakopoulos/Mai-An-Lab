@@ -1052,14 +1052,29 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
     // A bare filesystem path is a local file; AudioSource.uri would treat it
     // as a schemeless network URI and fail to load.
-    if (src.startsWith('/')) return AudioSource.file(src, tag: item);
+    if (src.startsWith('/')) return _file(src, item);
     if (src.startsWith('file://')) {
-      return AudioSource.file(srcToPath(src), tag: item);
+      return _file(srcToPath(src), item);
     }
     final uri = Uri.tryParse(src);
-    if (uri == null || !uri.hasScheme) return AudioSource.file(src, tag: item);
+    if (uri == null || !uri.hasScheme) return _file(src, item);
     return AudioSource.uri(uri, tag: item);
   }
+
+  /// iOS guesses where a seek in an MP3 lands unless asked to work it out,
+  /// and the lyrics would be off from there. Android finds out by itself.
+  AudioSource _file(String path, MediaItem item) =>
+      path.toLowerCase().endsWith('.mp3')
+      ? ProgressiveAudioSource(
+          Uri.file(path),
+          tag: item,
+          options: const ProgressiveAudioSourceOptions(
+            darwinAssetOptions: DarwinAssetOptions(
+              preferPreciseDurationAndTiming: true,
+            ),
+          ),
+        )
+      : AudioSource.file(path, tag: item);
 
   Future<void> _setPlaylist(
     List<MediaItem> items,

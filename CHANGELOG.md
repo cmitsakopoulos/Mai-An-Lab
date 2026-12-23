@@ -417,6 +417,11 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **Queue and lyrics timing** (phone): the queue lists every song, a very long
   title no longer pushes the buttons off the screen, and the time shown is no
   longer up to a second late.
+- **Lyrics stay on time after a seek or a pause** (phone). In MP3s of variable
+  bitrate a seek could land up to a second or more from the time shown, and the
+  lyrics ran early from there. On Android the time also follows the sound more
+  closely after you press play, seek or change to Bluetooth.
+  *(Untested on devices.)*
 - Moving one of your songs below an Auto-Play song no longer puts it on hold.
 - **App updates from the computer take the direct path.** A download that
   starts on a relay first looks for a direct one, follows the phone to Wi-Fi

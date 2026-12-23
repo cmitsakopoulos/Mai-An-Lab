@@ -9,6 +9,15 @@ the app's own audio processors. `ExtraAudioProcessors.java` loads
 keep the player’s Media3 version aligned with the native plugin’s
 `compileOnly` dependency.
 
+Also on Android, for lyrics that stay on time:
+
+- `AudioPlayer.correctPosition`, called from `bufferWatcher` (which already runs
+  twice a second while playing), sends a new position when the one Dart counts
+  on from is more than 40 ms off. Upstream takes it once, as the sound begins.
+- `ExactMp3Seeking.java` wraps the extractors factory. For a local MP3 whose first
+  frame is "Xing" or "VBRI" it sets `FLAG_ENABLE_INDEX_SEEKING`, because the
+  file's own seek table is too coarse. Other files keep the default.
+
 On iOS, `AudioPlayer.m` attaches a MediaToolbox processing tap when it queues
 a local file. A Companion `song:` entry uses `SongAudioSource` and just_audio's
 `http://127.0.0.1:<port>/id/<source-id>` progressive range proxy. For these
