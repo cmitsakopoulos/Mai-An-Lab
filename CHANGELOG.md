@@ -13,6 +13,16 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Added
 
+- **The equalizer and Punch on one graph** (phone and Companion). The line is
+  the equalizer, the outline shows where Punch aims, and what Punch is lifting
+  lights up as you listen. Drag a point, or tap it to type a value. The bars
+  below show how loud each band is against its recent average, and the one on
+  top what the output takes back. *(Untested on devices.)*
+- **Your own Punch presets**, beside your equalizer ones.
+  *(Untested on devices.)*
+- **Hold to compare**: hear the song without the equalizer and Punch, just as
+  loud, so louder doesn't pass for better. In the Companion it is there while
+  songs play on that computer. *(Untested on devices.)*
 - **The Queue Roadmap is a road** (phone and Companion), in your accent
   colour. The playing song is an arrow that drives along it, and the next
   songs are stops. Drag the arrow to seek. Up to two grey side roads show
@@ -321,6 +331,14 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **Punch hits harder and on time** (Android and Companion). It looks 20 ms
+  ahead, so the start of a hit is lifted too, and its bands no longer cancel
+  each other where they meet. A loud song is turned down a little first, up
+  to about 3 dB, so its hits have room to rise. Two new settings: Headroom
+  and Between hits. The iPhone keeps its Punch as it was for now.
+  *(Untested on devices.)*
+- **The equalizer plays what it draws** (Companion). Neighbouring bands added
+  up, so all ten at +6 played at up to +8.8 dB. *(Untested on devices.)*
 - **A new player** (phone). Play sits at the bottom, with Previous, Lyrics,
   Plays on, Queue and Next in a half circle around it. The quality is right
   under the cover; tap it to change it. The page follows your finger down, covers follow a swipe,
@@ -456,8 +474,7 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   and the wipes are one "Reset…" dropdown in Advanced. Cache clearing is one
   row, the config.toml editor opens on its own page, Library views and
   Search-before-you-type are one ticked row each, "Show Jarvis in the Hub"
-  moved to AI Assistant, the boost read-out sits under the Dynamism switch,
-  and About drops its feature list. Log: docs/LOG_5.3_FIXES.md (M1–M8).
+  moved to AI Assistant, and About drops its feature list. Log: docs/LOG_5.3_FIXES.md (M1–M8).
 
 ### Fixed
 
@@ -580,6 +597,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Removed
 
+- **Dynamism**, on the phone and in the Companion. Punch does the same work
+  hit by hit instead of turning the whole song up. Analysing new tracks
+  stays: Auto-Play and the Acoustic Network use it.
 - **The song map in the queue** and its Distance slider (phone). The road took
   its place.
 - **Qobuz and Deezer, deprecated and removed from every app** (Android,

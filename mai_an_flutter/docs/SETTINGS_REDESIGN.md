@@ -134,6 +134,16 @@ The curve and band sliders are one custom tile. Saving a custom preset is a
 name field plus a 'Save Preset' action row; saved presets are their own
 section (tap applies, trash deletes after `confirmDelete`).
 
+**Since then (5.3):** the equalizer and Punch share one graph
+(`sound_graph.dart`; the maths is in `player/sound_curves.dart`), and
+Dynamism is gone with its warning and boost row. Rules of the graph: the line
+is the EQ; a fill only ever means Punch, lifting now (accent) or holding down
+now (second colour); the outline is Punch's reach on a typical hit. "Move the
+EQ / Move Punch" picks what a finger moves; a tapped handle takes a typed
+value. One preset list each, your own below the app's. Punch's other numbers
+are in the closed "Punch fine tuning". The Companion's Sound page draws the
+same graph (`mai_an_mac/src/ui/sound_graph.dart`): change both together.
+
 ### 6. Account (`auth_settings.dart`), AI Assistant (`assistant_settings.dart`)
 - Credentials stay explicit-save (rule 3): `ModernTextField`s in a
   `SettingsCustomTile`, then a 'Save' `SettingsTile.action` row in the same
@@ -219,7 +229,7 @@ disclaimer and About's intro.
 | 5 | Companion & Sync (App Updates text is now the section's ⓘ; Report dialog unchanged) | done | see log |
 | 6 | Cleanup: `ModernTextField.help` removed | done | see log |
 
-Footers still visible: Dynamism warning (status), Soulseek licence
+Footers still visible: Soulseek licence
 disclaimer, About's year, the Report dialog note, and the one-liners above.
 
 ## Shipping each step to the phone (maian)
