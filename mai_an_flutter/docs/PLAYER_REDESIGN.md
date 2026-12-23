@@ -75,9 +75,6 @@ In order of risk. Details are under "Needs phone" in each entry below.
 - [ ] **iPhone.** The first build: `AppDelegate.swift` changed and has not been
   compiled.
 
-Undecided: delete `mini_player_presence.dart` (used by nothing since `60c69194`)
-or keep it.
-
 ## Progress log
 
 Newest last. Each entry: what changed, what moved where, the critical look, and
@@ -333,10 +330,8 @@ artist and opens the player.
 **Removed.** `art_tint.dart`, which worked out a colour from each cover. One
 image decode less for every song.
 
-**Open, for the user.** `mini_player_presence.dart` is used by nothing. The iPhone
-merge of December 2026 (`60c69194`) dropped the dock it served on purpose, so
-the box about keeping its rules is moot. The file is left alone: delete it, or
-keep it if the dock may return.
+**Decided by the user.** `mini_player_presence.dart` is deleted. Nothing used it
+since the iPhone merge (`60c69194`) dropped the dock it served.
 
 **Checked.** Full suite 1,984 passed, 12 failed, all known from before. Looked at
 in light, dark, with a dark accent and with large text.
@@ -366,8 +361,7 @@ in light, dark, with a dark accent and with large text.
 line; the user's own changes there are not part of the commit). The site has no
 picture of the Roadmap.
 
-**Removed.** One unused library query. Nothing else from the old design is left
-except `mini_player_presence.dart`, see P5.
+**Removed.** One unused library query. Nothing else from the old design is left.
 
 **Battery.** Nothing here runs at rest. The lyrics change at most once per line
 while the bar is dragged.
@@ -806,7 +800,8 @@ for the **playing** song (`_ensureArt`).
 - [x] Drop Previous; keep play/pause and Next. Swiping still goes back.
 - [x] Swipes move the title and artwork with the finger.
 - [x] Use the accent instead of the artwork colour (D11).
-- [ ] Keep the iPhone dock rules in `mini_player_presence.dart` as they are.
+- [x] ~~Keep the iPhone dock rules in `mini_player_presence.dart`.~~ Deleted: the
+  dock is gone.
 
 ---
 
