@@ -105,6 +105,7 @@ class Peers {
     this.myRole,
     this.addrsOf,
     this.onPulled,
+    this.onAdded,
     this.onRound,
     this.onChange,
     this.log,
@@ -125,6 +126,9 @@ class Peers {
   /// answer.
   final List<String> Function(String uid)? addrsOf;
   final Future<void> Function(String uid)? onPulled;
+
+  /// A computer was paired from here, before the first round with it.
+  final void Function(String uid)? onAdded;
 
   /// After each good round with a computer (5.2 F11: the household key).
   final Future<void> Function(Peer p)? onRound;
@@ -213,6 +217,7 @@ class Peers {
       role: DeviceRole.parse(paired.$2['role']),
     );
     log?.call('Household: paired with $name');
+    onAdded?.call(uid);
     unawaited(syncOne(p));
     return p;
   }

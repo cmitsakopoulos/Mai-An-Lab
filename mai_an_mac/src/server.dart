@@ -1947,9 +1947,15 @@ class CompanionServer {
     dispatch: _dispatch,
     log: _note,
     onChange: _changed,
-    onPaired: (name) {
+    onPaired: (name, uid) {
       _notify('Phone paired', '$name (by QR code)');
-      return {'token': keys.issue(name: name), 'server_name': deviceName};
+      final key = keys.issue(name: name, uid: uid);
+      _tookBack(uid, name);
+      return {
+        'token': key,
+        'server_name': deviceName,
+        if (home.catalogueOpen) 'device': home.sync.deviceUid,
+      };
     },
     onRelayChanging: (relay) {
       for (final p in live.peers) {
@@ -2690,6 +2696,7 @@ class CompanionServer {
         ? deviceRecord(home.catalogue, uid)?.addrs ?? const []
         : const [],
     onPulled: (uid) => _syncAccepted(peers.byUid(uid)?.name ?? '', peer: uid),
+    onAdded: (uid) => _tookBack(uid, ''),
     onRound: _meetPeerKey,
     onChange: _changed,
     log: _note,
@@ -3648,6 +3655,8 @@ class CompanionServer {
           return await _nowArtUpload(req);
         case 'POST /api/v1/pair':
           return await handlePair(req);
+        case 'POST /api/v1/unpair':
+          return await _unpairSelf(req);
         case 'POST /api/v1/p2p/enroll':
           return await _p2pEnroll(req);
         case 'POST /api/v1/library/convert':
@@ -3856,6 +3865,204 @@ class CompanionServer {
     clients.remove(id);
     final sockets = live.peers.where((p) => p.deviceId == id).toList();
     await Future.wait([for (final p in sockets) live.closeDevice(p.device)]);
+  }
+
+  // ── Forgetting a device ──
+
+  /// Forgets a device in the whole household: the one key [keyId] names
+  /// (from [DeviceKeys.list]), or the one with catalogue id [uid]. It stops
+  /// connecting here at once, and leaves every other device's lists as they
+  /// sync ([SyncEngine.setDeviceGone]); the other computers end its keys
+  /// then too. Its songs, plays and playlists stay. Whether there was one.
+  Future<bool> forgetDevice({String? keyId, String? uid}) async {
+    final key = keyId == null
+        ? null
+        : keys.list().where((d) => d['id'] == keyId).firstOrNull;
+    if (keyId != null && key == null) return false;
+    uid ??= key?['uid'] as String? ?? _onlyPhoneNamed(key);
+    if (home.catalogueOpen && uid == home.sync.deviceUid) return false;
+    var any = false;
+    if (key != null) {
+      any = keys.remove(keyId!);
+      await forgetClient(key);
+    }
+    if (uid != null) {
+      if (home.catalogueOpen) {
+        final d = deviceRecord(home.catalogue, uid);
+        any = home.sync.setDeviceGone(uid, gone: true) || any;
+        any =
+            await _letGo(
+              uid,
+              d?.name ?? '${key?['name'] ?? ''}',
+              phone: (d?.kind ?? key?['kind']) == 'phone',
+              ended: any,
+            ) ||
+            any;
+      } else {
+        any = keys.removeUid(uid) || any;
+        any = peers.remove(uid) || any;
+      }
+    }
+    if (!any) return false;
+    _music = null;
+    _note('Forgot ${key?['name'] ?? 'a device'}');
+    // The others hear of it now, not at their next round.
+    peers.changed();
+    live.poke('library');
+    _changed();
+    return true;
+  }
+
+  /// Devices the household knows that have no key here and are no computer
+  /// this one syncs with: paired with another of its computers, or gone
+  /// quiet. For Settings → Household, where each can be forgotten.
+  List<Map<String, Object?>> knownElsewhere() {
+    if (!home.catalogueOpen) return const [];
+    final paired = keys.list();
+    final uids = {
+      home.sync.deviceUid,
+      for (final p in peers.all) p.uid,
+      for (final k in paired) ?(k['uid'] as String? ?? _onlyPhoneNamed(k)),
+    };
+    return [
+      for (final d in householdDevices(home.catalogue))
+        if (!uids.contains(d.uid)) d.toJson(),
+    ];
+  }
+
+  /// The catalogue id of the phone a key without one belongs to: by its
+  /// name, and only when that can mean one phone.
+  String? _onlyPhoneNamed(Map<String, Object?>? key) {
+    if (key == null || key['kind'] == 'computer' || !home.catalogueOpen) {
+      return null;
+    }
+    final name = key['name'];
+    if (keys.list().where((d) => d['name'] == name).length != 1) return null;
+    final found = [
+      for (final d in householdDevices(home.catalogue))
+        if (d.isPhone && d.name == name) d.uid,
+    ];
+    return found.length == 1 ? found.single : null;
+  }
+
+  /// Ends what device [uid], forgotten, still has here: its keys, its place
+  /// among the other computers, its sockets and its way in from outside.
+  /// [ended]: it had something here just before. Whether it had anything.
+  Future<bool> _letGo(
+    String uid,
+    String name, {
+    required bool phone,
+    bool ended = false,
+  }) async {
+    var any = keys.removeUid(uid);
+    any = peers.remove(uid) || any;
+    friends.forgetDevice(uid);
+    _pulled.remove(uid);
+    _syncMoved.remove(uid);
+    final ids = {'uid:$uid'};
+    // A phone paired by QR code before its key said who it is: by its name,
+    // unless another phone has that name too.
+    if (phone &&
+        name.isNotEmpty &&
+        !householdDevices(home.catalogue).any((d) => d.name == name)) {
+      for (final k in keys.list()) {
+        if (k['kind'] != 'computer' && k['uid'] == null && k['name'] == name) {
+          any = keys.remove('${k['id']}') || any;
+          ids.add(_pairedId(k)!);
+        }
+      }
+      ids.add('name:$name');
+    }
+    for (final id in ids) {
+      clients.remove(id);
+    }
+    if (phone &&
+        (any || ended) &&
+        clients.isEmpty &&
+        !keys.list().any((k) => k['kind'] != 'computer')) {
+      // No phone is left that could use the way in from outside.
+      unawaited(remote.forget());
+    }
+    final sockets = [
+      for (final p in live.peers)
+        if (ids.contains(p.deviceId) ||
+            (p.deviceId == null && ids.contains('name:${p.device}')))
+          p.device,
+    ];
+    await Future.wait([for (final d in sockets) live.closeDevice(d)]);
+    if (any) _changed();
+    return any;
+  }
+
+  /// Another device said some were forgotten: they lose their keys here too.
+  Future<void> letGoneGo() async {
+    if (!home.catalogueOpen) return;
+    for (final d in home.sync.goneDevices()) {
+      await _letGo(d.uid, d.name, phone: d.kind == 'phone');
+    }
+  }
+
+  /// A device was paired: if it had been forgotten, it is back. One that
+  /// doesn't say its id is known by its name, when that can mean only one.
+  void _tookBack(String? uid, String name) {
+    if (!home.catalogueOpen) return;
+    if (uid == null || uid.isEmpty) {
+      final same = [
+        for (final d in home.sync.goneDevices())
+          if (name.isNotEmpty && d.name == name) d.uid,
+      ];
+      if (same.length != 1) return;
+      uid = same.single;
+    }
+    if (home.sync.setDeviceGone(uid, gone: false)) {
+      _music = null;
+      _changed();
+    }
+  }
+
+  /// Whether the device that says it is [uid] may sync: a forgotten one only
+  /// if it was paired again since, or is on the cable with no key at all.
+  Future<bool> _welcome(HttpRequest req, String uid) async {
+    if (!home.sync.isDeviceGone(uid)) return true;
+    final key = _keyOf(req);
+    if (key?['uid'] != null) return true; // A key says who it is, not a body.
+    if (key == null) {
+      // The shared key from before 5.0 can't be ended for one phone alone.
+      if (req.headers.value('authorization') != null) return false;
+      _tookBack(uid, '');
+      return true;
+    }
+    final at = home.sync.goneDevices().firstWhere((d) => d.uid == uid).at;
+    final paired = DateTime.tryParse('${key['paired']}');
+    if (paired != null && paired.isAfter(at)) {
+      _tookBack(uid, '');
+      return true;
+    }
+    keys.remove('${key['id']}');
+    await forgetClient(key);
+    _changed();
+    return false;
+  }
+
+  /// A device unpairs itself (`POST /api/v1/unpair`): its key ends here.
+  /// `leave`: it has no other computer, so the household forgets it.
+  Future<void> _unpairSelf(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final body = await _readJson(req);
+    final key = _keyOf(req);
+    final uid =
+        key?['uid'] as String? ??
+        (body?['device'] is String ? body!['device'] as String : null);
+    final name = _deviceOf(req);
+    await _json(req, {'status': 'ok'});
+    _note('$name unpaired from this computer');
+    if (body?['leave'] == true) {
+      await forgetDevice(keyId: key?['id'] as String?, uid: uid);
+    } else if (key != null) {
+      keys.remove('${key['id']}');
+      await forgetClient(key);
+    }
+    _changed();
   }
 
   void _seen(String name, String? ip, {HttpRequest? req, String? deviceId}) {
@@ -4268,6 +4475,7 @@ class CompanionServer {
       _pinFailures = 0;
       _note('Paired with $name');
       final token = keys.issue(name: name, kind: kind, uid: uid);
+      _tookBack(uid, name);
       if (kind == 'phone') {
         _seen(
           name,
@@ -5194,6 +5402,11 @@ class CompanionServer {
     } else {
       _seen(who, remote, req: req);
     }
+    if (op == 'hello' &&
+        body['device'] is String &&
+        !await _welcome(req, body['device']! as String)) {
+      return _json(req, {'error': 'Unauthorized'}, 401);
+    }
     if (op == 'pull' && body['vector'] is Map) {
       _notePull(peer ?? key?['uid'] as String?, who, body['vector'] as Map);
     }
@@ -5264,6 +5477,7 @@ class CompanionServer {
   Future<void> _syncAccepted(String from, {String? peer}) async {
     peers.changed();
     library.synced();
+    await letGoneGo();
     // A song the phone edited may need its tags rewritten on this Mac's
     // copies.
     locations.projectSoon();

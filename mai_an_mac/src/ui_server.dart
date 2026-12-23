@@ -695,6 +695,7 @@ class UiServer {
     },
     'computers': [for (final p in server.peers.all) p.toPage()],
     'devices': server.keys.list(),
+    'others': server.knownElsewhere(),
   };
 
   /// What Settings → Other devices shows: `urls` are this computer's
@@ -1572,34 +1573,17 @@ class UiServer {
           return _bad(req, 'Device changed. Check the Hub again.', 409);
         }
         return _ok(req);
-      // Remove one paired device (5.0 C.1): its key stops working here.
+      // Forget a device: by its key (5.0 C.1), or by its catalogue id.
       case '/api/household/remove':
         final b = await _body(req);
-        final id = b['id'];
-        // A computer with no key here any more: forget it all the same.
-        final uid = b['uid'];
-        if (id is! String && uid is String && server.peers.remove(uid)) {
-          server.friends.forgetDevice(uid);
-          return _send(
-            req,
-            200,
-            'application/json',
-            jsonEncode(await _household()),
-          );
-        }
-        if (id is! String) return _bad(req, 'Which device?');
-        final gone = server.keys.list().where((d) => d['id'] == id).firstOrNull;
-        if (gone == null || !server.keys.remove(id)) {
-          return _bad(req, 'No such device', 404);
-        }
-        if (gone['kind'] == 'computer' && gone['uid'] is String) {
-          server.peers.remove(gone['uid'] as String);
-        }
-        if (gone['uid'] is String) {
-          server.friends.forgetDevice(gone['uid'] as String);
-        }
-        await server.forgetClient(gone);
-        server.changed();
+        final id = b['id'], uid = b['uid'];
+        if (id is! String && uid is! String) return _bad(req, 'Which device?');
+        // Everywhere, not only here: see [CompanionServer.forgetDevice].
+        final gone = await server.forgetDevice(
+          keyId: id is String ? id : null,
+          uid: uid is String ? uid : null,
+        );
+        if (!gone) return _bad(req, 'No such device', 404);
         return _send(
           req,
           200,

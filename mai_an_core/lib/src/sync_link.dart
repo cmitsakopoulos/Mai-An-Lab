@@ -131,7 +131,12 @@ class EngineStore implements SyncStore {
 
 /// The other device, reached by [send]: `op` is `hello`, `pull` or `accept`.
 class RemoteStore implements SyncStore {
-  RemoteStore(this.send);
+  RemoteStore(this.send, {this.device});
+
+  /// The catalogue id of the device asking, said in `hello`: a computer that
+  /// was told to forget it, by a device it has not heard from yet or for a
+  /// key that names nobody, can then refuse it.
+  final String? device;
 
   final Future<Map<String, Object?>> Function(
     String op,
@@ -141,7 +146,7 @@ class RemoteStore implements SyncStore {
 
   @override
   Future<SyncHello> hello() async =>
-      SyncHello.fromJson(await send('hello', {}));
+      SyncHello.fromJson(await send('hello', {'device': ?device}));
 
   @override
   Future<SyncPage> pull(Map<String, int> theirs, int limit) async =>

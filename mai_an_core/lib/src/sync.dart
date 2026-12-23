@@ -243,6 +243,23 @@ class SyncEngine implements SyncHooks {
         rethrow;
       }
     }
+    if (state('device_gone_read') == null) {
+      // An older build may already have relayed that a device was forgotten.
+      db.execute('SAVEPOINT sync_device_gone');
+      try {
+        e.quiet(() {
+          for (final uid in [for (final d in e.goneDevices()) d.uid]) {
+            e._readable(() => e._device(uid));
+          }
+        });
+        init('device_gone_read', 1);
+        db.execute('RELEASE sync_device_gone');
+      } catch (_) {
+        db.execute('ROLLBACK TO sync_device_gone');
+        db.execute('RELEASE sync_device_gone');
+        rethrow;
+      }
+    }
     cat.sync = e;
     if (deviceName != null) {
       // What this device is called, said once and again if it changes.
@@ -424,11 +441,20 @@ class SyncEngine implements SyncHooks {
     for (final k in dirty['merge'] ?? const <String>{}) {
       songs.addAll(k.split('|'));
     }
+    // Devices first: a forgotten one's locations are not made, and one that
+    // came back has its locations and files made again.
+    for (final k in dirty['device'] ?? const <String>{}) {
+      final was = _cameBack(k);
+      _readable(() => _device(k));
+      if (was == null) continue;
+      dirty = {
+        ...dirty,
+        'location': {...?dirty['location'], ...was.locations},
+        'file': {...?dirty['file'], ...was.files},
+      };
+    }
     for (final k in dirty['location'] ?? const <String>{}) {
       _readable(() => _location(k));
-    }
-    for (final k in dirty['device'] ?? const <String>{}) {
-      _readable(() => _device(k));
     }
     for (final k in dirty['download_job'] ?? const <String>{}) {
       _readable(() => materializeDownloadJob(db, k));
@@ -600,6 +626,7 @@ class SyncEngine implements SyncHooks {
   }
 
   void _device(String uid) {
+    if (isDeviceGone(uid)) return _dropDevice(uid);
     final f = _fieldsOf(_cells('device', uid), deviceSyncFields);
     if (f == null) return;
     db.execute(
@@ -623,6 +650,139 @@ class SyncEngine implements SyncHooks {
         f['keep_format'],
       ],
     );
+  }
+
+  // ── Forgotten devices ──
+
+  /// The field of a `device` that says it left the household (`true`), or
+  /// was paired again (`false`). Any device may write it, unlike the rest of
+  /// the record; the newest one counts. A build that doesn't know it keeps
+  /// it and passes it on.
+  static const goneField = 'gone';
+
+  /// Whether [uid] was forgotten and not paired again since. This device is
+  /// never gone to itself.
+  bool isDeviceGone(String uid) =>
+      uid != deviceUid &&
+      db.select(
+        "SELECT 1 FROM sync_log WHERE entity = 'device' AND key = ? "
+        "AND field = '$goneField' AND value = 'true'",
+        [uid],
+      ).isNotEmpty;
+
+  /// The devices that were forgotten, as they last said they were.
+  List<({String uid, String name, String kind, String? remote, DateTime at})>
+  goneDevices() {
+    final out =
+        <
+          ({String uid, String name, String kind, String? remote, DateTime at})
+        >[];
+    for (final r in db.select(
+      "SELECT key, clock FROM sync_log WHERE entity = 'device' "
+      "AND field = '$goneField' AND value = 'true' AND key <> ? ORDER BY key",
+      [deviceUid],
+    )) {
+      final uid = r['key'] as String;
+      _readable(() {
+        final f = _fieldsOf(_cells('device', uid), deviceSyncFields);
+        final remote = f?['remote'];
+        out.add((
+          uid: uid,
+          name: '${f?['name'] ?? ''}',
+          kind: '${f?['kind'] ?? ''}',
+          remote: remote is String && remote.isNotEmpty ? remote : null,
+          at: DateTime.fromMillisecondsSinceEpoch(
+            int.parse((r['clock'] as String).split('-').first),
+          ),
+        ));
+      });
+    }
+    return out;
+  }
+
+  /// Forgets device [uid] in the whole household ([gone]), or takes it back
+  /// when it is paired again. Its record, its locations and its files leave
+  /// the catalogue, here now and on the others as they sync, so none of them
+  /// counts a copy it holds. Its songs, plays and playlists stay. What it
+  /// said is kept in the log: paired again, it is all there at once.
+  /// Whether anything changed.
+  bool setDeviceGone(String uid, {required bool gone}) {
+    if (uid == deviceUid || isDeviceGone(uid) == gone) return false;
+    if (gone &&
+        db.select(
+          "SELECT 1 FROM sync_log WHERE entity = 'device' AND key = ? LIMIT 1",
+          [uid],
+        ).isEmpty &&
+        db.select('SELECT 1 FROM devices WHERE uid = ?', [uid]).isEmpty) {
+      return false;
+    }
+    db.execute('SAVEPOINT sync_gone');
+    try {
+      final at = clock(), seq = _int('seq') + 1;
+      _set('seq', seq);
+      db.execute(
+        'INSERT OR REPLACE INTO sync_log '
+        '(origin, seq, entity, key, field, value, clock) '
+        "VALUES (?, ?, 'device', ?, '$goneField', ?, ?)",
+        [deviceUid, seq, uid, '$gone', at],
+      );
+      quiet(
+        () => _materialize({
+          'device': {uid},
+        }),
+      );
+      db.execute('RELEASE sync_gone');
+    } catch (_) {
+      db.execute('ROLLBACK TO sync_gone');
+      db.execute('RELEASE sync_gone');
+      rethrow;
+    }
+    return true;
+  }
+
+  void _dropDevice(String uid) {
+    // Its files go with its locations.
+    db.execute('DELETE FROM locations WHERE COALESCE(device, uid) = ?', [uid]);
+    db.execute('DELETE FROM devices WHERE uid = ?', [uid]);
+  }
+
+  /// What the log holds of [uid]'s locations and files, when it was
+  /// forgotten and is back; null when nothing has to be made again.
+  ({Set<String> locations, Set<String> files})? _cameBack(String uid) {
+    if (isDeviceGone(uid) ||
+        db.select('SELECT 1 FROM devices WHERE uid = ?', [uid]).isNotEmpty ||
+        db.select(
+          "SELECT 1 FROM sync_log WHERE entity = 'device' AND key = ? "
+          "AND field = '$goneField'",
+          [uid],
+        ).isEmpty) {
+      return null;
+    }
+    final locations = <String>{
+      for (final r in db.select(
+        "SELECT DISTINCT key FROM sync_log WHERE entity = 'location'",
+      ))
+        if (_locationDevice(r['key'] as String) == uid) r['key'] as String,
+    };
+    return (
+      locations: locations,
+      files: {
+        for (final l in locations)
+          for (final r in db.select(
+            "SELECT DISTINCT key FROM sync_log WHERE entity = 'file' "
+            "AND key >= ? AND key < ?",
+            ['$l|', '$l}'], // '}' comes right after '|'
+          ))
+            r['key'] as String,
+      },
+    );
+  }
+
+  /// The device that holds location [uid], as the log says.
+  String? _locationDevice(String uid) {
+    final f = _fieldsOf(_cells('location', uid), locationSyncFields);
+    final d = f?['device'];
+    return d is String ? d : null;
   }
 
   void _allFacts() {
@@ -732,6 +892,8 @@ class SyncEngine implements SyncHooks {
         base[f] = cell.value;
       }
     }
+    // A forgotten device's: made when it is paired again.
+    if (base['device'] case final String d when isDeviceGone(d)) return;
     final id = db.select('SELECT id FROM locations WHERE uid = ?', [uid]);
     if (id.isEmpty) {
       db.execute(

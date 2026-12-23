@@ -491,11 +491,11 @@ function renderMacBlocks(s) {
     el('div', {class: 'btns'}, btn('New PIN', () => post('/api/rotate-pin'), '', 'undo')), qrPair(s));
   renderRemote(s);
   if (!$('dangerCard').childElementCount) fill('dangerCard', el('div', {class: 'opt', style: 'border-top:0;padding-top:0'},
-    el('div', {}, el('div', {class: 't'}, 'Unpair every phone'), el('div', {class: 'x'}, 'Each phone forgets this computer and needs the PIN again. Transfers waiting for it are kept.')),
+    el('div', {}, el('div', {class: 't'}, 'Unpair everything'), el('div', {class: 'x'}, 'Every phone and every other computer needs the PIN again. To let go of just one, use Forget in Household or on the Hub.')),
     btn('Unpair…', async () => {
       const ok = await confirmPrompt({
-        title: 'Unpair every phone?',
-        message: 'Each phone forgets this computer and needs a new PIN or QR code to reconnect.',
+        title: 'Unpair every phone and computer?',
+        message: 'Each phone needs the new PIN or a QR code to reconnect, and each computer has to be added again. Transfers waiting are kept.',
         confirm: 'Unpair',
         cancel: 'Cancel',
         danger: true,

@@ -1,6 +1,7 @@
 /// Settings → Household (`/js/household.js`, 5.0 C.2–C.5): the other
 /// computers this one shares its library with, pairing with one more by
-/// its address and PIN, and every device paired here, each removable.
+/// its address and PIN, and every device of the household. Each can be
+/// forgotten, whether it is paired here, with another computer, or gone.
 const uiHouseholdJs = r'''
 import {$, el, fill, badge, btn, post, get, notify, agoMs, size, fieldError} from '/js/core.js';
 import {confirmPrompt, openSheet} from '/js/components.js';
@@ -33,7 +34,7 @@ function computerRow(c) {
     el('div', {class: 'grow'},
       el('div', {}, c.name, ' ', c.error ? badge('Trouble', 'warn') : null),
       el('div', {class: 'tiny mute'}, c.address + ' · ' + status)),
-    btn('Remove', () => removeComputer(c), 'ghost small'));
+    btn('Forget', () => forgetComputer(c), 'ghost small'));
 }
 
 function deviceRow(d) {
@@ -41,7 +42,16 @@ function deviceRow(d) {
     el('div', {class: 'grow'},
       el('div', {}, d.name || 'Device'),
       el('div', {class: 'tiny mute'}, (kinds[d.kind] || 'Device') + ' · ' + seen(d.seen))),
-    btn('Remove', () => removeDevice(d), 'ghost small'));
+    btn('Forget', () => forgetHere({id: d.id, uid: d.uid, name: d.name || 'this device'}), 'ghost small'));
+}
+
+/// A device paired with another computer, or gone quiet.
+function otherRow(d) {
+  return el('div', {class: 'row', style: 'gap:8px;padding:6px 0'},
+    el('div', {class: 'grow'},
+      el('div', {}, d.name || 'Device'),
+      el('div', {class: 'tiny mute'}, (d.kind === 'phone' ? 'Phone' : 'Computer') + (d.seen ? ' · last heard of ' + agoMs(d.seen) : ''))),
+    btn('Forget', () => forgetHere({uid: d.uid, name: d.name || 'this device'}), 'ghost small'));
 }
 
 function addForm() {
@@ -81,7 +91,10 @@ function draw() {
     el('div', {class: 'tiny mute', style: 'padding-bottom:10px'},
       'This one: ' + (me.addresses && me.addresses.length ? me.addresses.join(' or ') : 'no network address') + ' · PIN ', el('span', {class: 'mono'}, me.pin || '')),
     el('div', {class: 'small', style: 'font-weight:600;padding-top:6px;border-top:1px solid var(--line)'}, ds.length ? 'Paired devices' : 'No device is paired'),
-    ...ds.map(deviceRow));
+    ...ds.map(deviceRow),
+    ...(info.others || []).length ? [
+      el('div', {class: 'small', style: 'font-weight:600;padding-top:10px;border-top:1px solid var(--line)'}, 'Not paired with this computer'),
+      ...info.others.map(otherRow)] : []);
 }
 
 async function syncNow() {
@@ -89,19 +102,32 @@ async function syncNow() {
   if (r._ok) { info = r; draw(); notify('Synced'); }
 }
 
-async function removeComputer(c) {
-  const ok = await confirmPrompt({title: 'Remove ' + c.name + '?', message: 'The two stop sharing the library. What each has stays. Adding it again needs its PIN.', confirm: 'Remove', danger: true});
-  if (!ok) return;
-  const d = (info.devices || []).find(x => x.uid === c.uid);
-  const r = d ? await post('/api/household/remove', {id: d.id}) : await post('/api/household/remove', {uid: c.uid});
-  if (r._ok) { info = r; draw(); notify(c.name + ' is removed'); }
+/// Asks, then forgets a device in the whole household: by its key here
+/// ([id]), or by its catalogue id ([uid]). [only]: songs nothing else holds.
+/// The household as it is now, or null when nothing was done.
+export async function forgetDevice({id, uid, name, only}) {
+  const ok = await confirmPrompt({
+    title: 'Forget ' + name + '?',
+    message: 'It leaves the Hub on all your devices and can’t connect until it is paired again. Songs, playlists and plays stay in your library' +
+      (only ? ', but ' + (only === 1 ? 'one song is' : only.toLocaleString() + ' songs are') + ' only on it and won’t play from here' : '') +
+      '. Nothing is deleted on it.',
+    confirm: 'Forget', danger: true,
+  });
+  if (!ok) return null;
+  const r = await post('/api/household/remove', id ? {id, uid} : {uid});
+  if (!r._ok) return null;
+  notify('Forgot ' + name);
+  return r;
 }
 
-async function removeDevice(d) {
-  const ok = await confirmPrompt({title: 'Remove ' + (d.name || 'this device') + '?', message: 'Its key stops working here. It needs the PIN to pair again. Other devices stay paired.', confirm: 'Remove', danger: true});
-  if (!ok) return;
-  const r = await post('/api/household/remove', {id: d.id});
-  if (r._ok) { info = r; draw(); notify((d.name || 'The device') + ' is removed'); }
+async function forgetHere(d) {
+  const r = await forgetDevice(d);
+  if (r) { info = r; draw(); }
+}
+
+function forgetComputer(c) {
+  const d = (info.devices || []).find(x => x.uid === c.uid);
+  return forgetHere({id: d && d.id, uid: c.uid, name: c.name});
 }
 
 // ── What this computer keeps (5.0 D.3) ──

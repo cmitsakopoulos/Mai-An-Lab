@@ -45,7 +45,7 @@ class P2pHost {
   final void Function()? onChange;
 
   /// A phone paired by QR code: what it's told (token, server name).
-  final Map<String, Object?> Function(String name)? onPaired;
+  final Map<String, Object?> Function(String name, String? uid)? onPaired;
 
   /// The relay is about to change to this (null: n0's): tell a connected
   /// phone, which then follows.
@@ -307,6 +307,9 @@ class P2pHost {
       final body = jsonDecode(lines[1]);
       if (body is! Map) return await reply({'error': 'Bad pairing request'});
       final name = '${body['device_name'] ?? 'Android phone'}';
+      // Its catalogue id, as pairing by PIN says it (null from an older app).
+      final said = body['device'];
+      final uid = said is String && said.isNotEmpty ? said : null;
       Map<String, Object?>? ok;
       await _serial(() async {
         final p = _pairing;
@@ -327,7 +330,7 @@ class P2pHost {
           '(key ${peer.substring(0, 10)}…)',
         );
         await _applyGate();
-        ok = {'status': 'paired', 'id': id, ...?onPaired?.call(name)};
+        ok = {'status': 'paired', 'id': id, ...?onPaired?.call(name, uid)};
       });
       await reply(ok ?? {'error': 'This pairing code is no longer valid'});
     } catch (_) {

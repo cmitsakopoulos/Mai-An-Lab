@@ -14,7 +14,7 @@ import {
 } from '/js/core.js';
 import {confirmPrompt} from '/js/components.js';
 import {revealItem, installHint} from '/js/core.js';
-import {clearCacheButton, cacheSize} from '/js/household.js';
+import {clearCacheButton, cacheSize, forgetDevice} from '/js/household.js';
 import {renderPhone} from '/js/pages/phone.js';
 import {renderUpdates} from '/js/pages/updates.js';
 import {renderTransfers} from '/js/pages/transfers.js';
@@ -452,7 +452,7 @@ async function hidePhone(here, n) {
     title: 'Hide ' + n.name + '?',
     message: 'Last seen ' + new Date(n.hide_seen).toLocaleDateString() + ' · ID ' + n.uid +
       (n.songs ? ' · ' + compact(n.songs) + ' songs on it' : '') +
-      '. It leaves this computer’s Hub and phones viewing it. Pairing and music stay as they are, and it comes back when it checks in again. If you lost it, use Remove from the household instead.',
+      '. It leaves this computer’s Hub and phones viewing it. Pairing and music stay as they are, and it comes back when it checks in again. If you no longer have it, forget it instead.',
     confirm: 'Hide from Hub',
   });
   if (!ok) return;
@@ -465,14 +465,16 @@ async function hidePhone(here, n) {
 
 function phoneItems(p, n) {
   const here = graph?.here;
+  // A phone drawn only from its connection has no record to forget.
+  const known = n && !n.uid.startsWith('phone:');
   const live = p.live && app.live && app.live.name === p.name;
   return [
     live ? {label: 'Health', icon: 'battery', run: () => go('hub/health')} : null,
     {label: 'Updates', icon: 'up', run: () => go('tools/updates')},
     {label: 'Transfers', icon: 'arrow', run: () => go('tools/transfers')},
-    p.key || n?.hide_seen ? '-' : null,
+    p.key || known ? '-' : null,
     n?.hide_seen ? {label: 'Hide from Hub', icon: 'phone', run: () => hidePhone(here, n)} : null,
-    p.key ? {label: 'Remove from the household', icon: 'trash', danger: true, run: () => removeDevice(p.key.id, p.name)} : null,
+    p.key || known ? {label: 'Forget this phone…', icon: 'trash', danger: true, run: () => forget({id: p.key?.id, uid: known ? n.uid : null, name: p.name, only: n?.only_here})} : null,
     !p.key && (!n || p.client) ? {note: 'Paired before 5.0: it has no key of its own until it pairs again.'} : null,
   ];
 }
@@ -489,6 +491,8 @@ function elsewhere(s, phones, computers) {
     return spoke('off', 'through the others', node(d.kind === 'phone' ? 'phone' : 'chip', '', d.name, sub, e => openMenu(e.currentTarget, [
       {note: d.name + ' shares the library through another device. Pair it here to reach it directly.'},
       {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/household')},
+      '-',
+      {label: 'Forget this device…', icon: 'trash', danger: true, run: () => forget({uid: d.uid, name: d.name})},
     ])));
   });
 }
@@ -525,7 +529,7 @@ function roleItem(uid, name, role) {
 
 function computerMenu(anchor, c) { openMenu(anchor, computerItems(c)); }
 
-function computerItems(c) {
+function computerItems(c, n) {
   return [
     {label: c.running ? 'Syncing…' : 'Sync now', icon: 'refresh', disabled: c.running, run: () => post('/api/household/sync')},
     c.error ? {note: c.error} : null,
@@ -533,20 +537,13 @@ function computerItems(c) {
     roleItem(c.uid, c.name, c.role),
     c.low_power == null ? null : lowPowerItem(c.uid, c.name, c.low_power),
     '-',
-    {label: 'Remove from the household', icon: 'trash', danger: true, run: () => removeDevice(null, c.name, c.uid)},
+    {label: 'Forget this computer…', icon: 'trash', danger: true, run: () => forget({uid: c.uid, name: c.name, only: n?.only_here})},
   ];
 }
 
-async function removeDevice(id, name, uid) {
-  const ok = await confirmPrompt({title: 'Remove ' + name + '?', message: 'Its key stops working here, and it stops sharing the library with this computer. What it holds stays. Pairing again needs the PIN.', confirm: 'Remove', danger: true});
-  if (!ok) return;
-  if (!id && uid) {
-    const all = await get('/api/household');
-    const d = (all.devices || []).find(x => x.uid === uid);
-    id = d && d.id;
-  }
-  const r = await post('/api/household/remove', id ? {id} : {uid});
-  if (r._ok) notify(name + ' is removed');
+/// Forgets a device everywhere, and draws the graph without it.
+async function forget(d) {
+  if (await forgetDevice(d)) await pullGraph(true);
 }
 
 function insKv(ic, label, value, bar, to, title, {cls = ''} = {}) {
@@ -876,11 +873,11 @@ function renderInspector(s) {
           el('h2', {class: 'ell'}, c.name),
           el('div', {class: 'small mute ell', id: 'insSub'}, subText)),
         btn(c.running ? 'Syncing…' : 'Sync now', () => post('/api/household/sync'), 'ghost', 'refresh'),
-        more(computerItems(c), 'Computer actions')),
+        more(computerItems(c, n), 'Computer actions')),
       stats.length ? el('div', {class: 'net-ins-grid'}, stats) : null,
       el('div', {class: 'btns'},
         btn(c.role === 'server' ? 'Make Companion' : 'Make Server', () => roleItem(c.uid, c.name, c.role).run(), 'ghost', c.role === 'server' ? 'play' : 'server'),
-        btn('Remove', () => removeDevice(null, c.name, c.uid), 'ghost danger', 'trash')));
+        btn('Forget…', () => forget({uid: c.uid, name: c.name, only: n?.only_here}), 'ghost danger', 'trash')));
   } else {
     const d = target.device || target.node || {name: 'Device', role: 'companion'};
     kids.push(
@@ -890,7 +887,9 @@ function renderInspector(s) {
           el('h2', {class: 'ell'}, d.name),
           el('div', {class: 'small mute ell', id: 'insSub'}, subText))),
       el('div', {class: 'small mute'}, d.name + ' shares the library through another device. Pair it here to inspect it live and transfer directly.'),
-      el('div', {class: 'btns'}, btn('Pair a phone or computer', () => go('settings/household'), 'primary', 'plus')));
+      el('div', {class: 'btns'},
+        btn('Pair a phone or computer', () => go('settings/household'), 'primary', 'plus'),
+        d.uid ? btn('Forget…', () => forget({uid: d.uid, name: d.name, only: target.node?.only_here}), 'ghost danger', 'trash') : null));
   }
   const wrap = el('div', {class: (animate ? 'net-ins-anim ' : '') + 'stack', style: 'gap:12px'}, kids);
   topSlot.replaceChildren(wrap);
