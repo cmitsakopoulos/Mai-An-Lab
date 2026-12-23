@@ -30,7 +30,7 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 
 | Step | What | Status |
 |---|---|---|
-| P1 | Fix the player and queue bugs | Not started |
+| P1 | Fix the player and queue bugs | Done, needs phone |
 | C1 | Precise playback time | Not started |
 | F1 | Covers for songs that aren't playing yet | Not started |
 | L1 | Lyrics: on time, with a real current line | Not started |
@@ -56,6 +56,29 @@ morning.
 
 Newest last. Each entry: what changed, what moved where, the critical look, and
 what needs a phone.
+
+### P1, 2026-12-23: player and queue bugs
+
+- **Changed.** The title takes 2 lines at most and the artist line 1 (5 each at
+  large text sizes, where the page scrolls anyway). Dragging down from the top
+  of a scrolled page closes the player. The cover stays square while it grows
+  (`art_hero.dart`). The queue lists every song.
+- **Clear** now removes only what is next, and the music keeps playing. Songs
+  Auto-Play added stay, because Auto-Play has its own switch. Shuffled, Clear
+  also drops the songs already heard: "next" is scattered over the whole
+  library there. **Undo** appears in the sheet for 8 seconds, or until used
+  when a screen reader is on.
+- **Moved.** To empty the queue completely, clear it and then remove the playing
+  song. Asking the assistant to clear the queue still stops the music.
+- **Critical look.** Clear without Auto-Play leaves a lone card floating over a
+  see-through sheet; P4's flat rows and pinned song fix that. The Dynamism
+  badge still moves the page until P2 moves it into ⋯.
+- **Battery.** Nothing new runs while idle. The covers drawn during the opening
+  are the two sizes already in memory.
+- **Needs phone.** Pulling down to close at a large text size, on both phones.
+  Clear and Undo with the app in the background.
+- **Tests.** `browse_controller_test` fails a different few tests on each run of
+  the same code, before this work too. Nine other failures also predate it.
 
 ## Decisions
 
@@ -398,17 +421,17 @@ every other line, and it can light up late (C1).
 Each was reproduced in a test on 2026-12-23, except the badge, which shows in
 the screenshots.
 
-- [ ] **Long titles push play/pause off-screen.** A 103-character title on
+- [x] **Long titles push play/pause off-screen.** A 103-character title on
   360×640 puts the button at y=756. Limit the title to 2 lines and the artist
   line to 1, with the full text in ⋯.
-- [ ] **Swipe down stops closing the player** once the page can scroll. Closing
+- [x] **Swipe down stops closing the player** once the page can scroll. Closing
   must also work from the top of a scrolled page.
-- [ ] **Artwork distorts while opening** (291×183 halfway). Use a
+- [x] **Artwork distorts while opening** (291×183 halfway). Use a
   straight-line `RectTween` for the Hero and animate the corner radius.
-- [ ] **Clear stops the music and can't be undone.** Clear only what is next,
+- [x] **Clear stops the music and can't be undone.** Clear only what is next,
   and offer Undo.
-- [ ] **The queue shows 15 songs at most**, while saying "59 remaining".
-- [ ] **The Dynamism badge moves the layout** when it appears.
+- [x] **The queue shows 15 songs at most**, while saying "59 remaining".
+- [ ] (in P2) **The Dynamism badge moves the layout** when it appears.
 
 ## P2: full player
 

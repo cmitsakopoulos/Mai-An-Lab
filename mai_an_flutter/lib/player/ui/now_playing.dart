@@ -19,6 +19,7 @@ import '../autoplay.dart';
 import '../computer_remote.dart';
 import '../playback_backend.dart';
 import '../player_controller.dart';
+import 'art_hero.dart';
 import 'artwork.dart';
 import 'lyrics_panel.dart';
 import 'player_transport.dart';
@@ -155,6 +156,8 @@ class _NowPlayingState extends State<NowPlaying> {
                           ),
                           child: _PlayerLayout(
                             controller: _scroll,
+                            onPulledDown: () =>
+                                Navigator.of(context).maybePop(),
                             header: [
                               Padding(
                                 padding: const EdgeInsets.only(
@@ -273,8 +276,8 @@ class _NowPlayingState extends State<NowPlaying> {
                                           transport.previous();
                                         }
                                       },
-                                      child: Hero(
-                                        tag: 'now_playing_artwork',
+                                      child: ArtHero(
+                                        path: transport.art,
                                         child: DecoratedBox(
                                           // update_play_similar: a 3 px border while
                                           // auto-play is on.
@@ -355,6 +358,10 @@ class _NowPlayingState extends State<NowPlaying> {
                                     Text(
                                       title,
                                       textAlign: TextAlign.center,
+                                      // Large text already scrolls, and one
+                                      // long word needs more than two lines.
+                                      maxLines: large ? 5 : 2,
+                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         color: context.tones.text,
                                         fontSize: 20,
@@ -369,6 +376,8 @@ class _NowPlayingState extends State<NowPlaying> {
                                           ? '$artist\n$album'
                                           : '$artist  ·  $album',
                                       textAlign: TextAlign.center,
+                                      maxLines: large ? 5 : 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         color: context.tones.dim,
                                         fontSize: 14,
@@ -553,9 +562,10 @@ class _NowPlayingState extends State<NowPlaying> {
 /// The header stays outside the scrollable so Queue and Minimize remain
 /// available even at the end. Split any spare height around the artwork,
 /// just like the two spacers in the original full-height player.
-class _PlayerLayout extends StatelessWidget {
+class _PlayerLayout extends StatefulWidget {
   const _PlayerLayout({
     required this.controller,
+    required this.onPulledDown,
     required this.header,
     required this.media,
     required this.controls,
@@ -564,26 +574,76 @@ class _PlayerLayout extends StatelessWidget {
   final List<Widget> header, controls;
   final Widget media;
 
+  /// The page was dragged down while already at its top. A page long enough
+  /// to scroll claims the drag that would otherwise close the player.
+  final VoidCallback onPulledDown;
+
+  @override
+  State<_PlayerLayout> createState() => _PlayerLayoutState();
+}
+
+class _PlayerLayoutState extends State<_PlayerLayout> {
+  /// How far past the top the finger must pull to mean "close".
+  static const _closeAt = 48.0;
+
+  /// Pulled past the top by the drag under way; null unless it began there,
+  /// so scrolling back up in one go doesn't also close the player.
+  double? _pull;
+
+  bool _onScroll(ScrollNotification n) {
+    // Lyrics scroll inside this page and must not close it.
+    if (n.depth != 0) return false;
+    var lifted = false;
+    switch (n) {
+      case ScrollStartNotification(:final dragDetails):
+        final atTop = n.metrics.pixels <= n.metrics.minScrollExtent;
+        _pull = dragDetails != null && atTop ? 0 : null;
+      // Android holds the page still at its top and reports the excess.
+      case OverscrollNotification(:final overscroll, dragDetails: _?):
+        if (_pull case final p?) {
+          _pull = p - math.min(0.0, overscroll);
+        }
+      // iPhone stretches the page, then lets it spring back.
+      case ScrollUpdateNotification(:final dragDetails):
+        if (dragDetails == null) {
+          lifted = true;
+        } else if (_pull != null) {
+          _pull = math.max(0, -n.metrics.pixels);
+        }
+      case ScrollEndNotification():
+        lifted = true;
+    }
+    if (lifted) {
+      final far = (_pull ?? 0) >= _closeAt;
+      _pull = null;
+      if (far) widget.onPulledDown();
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     children: [
-      ...header,
+      ...widget.header,
       Expanded(
         child: LayoutBuilder(
-          builder: (context, box) => SingleChildScrollView(
-            controller: controller,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: box.maxHeight),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const SizedBox(height: 8),
-                  media,
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Column(children: controls),
-                  ),
-                ],
+          builder: (context, box) => NotificationListener<ScrollNotification>(
+            onNotification: _onScroll,
+            child: SingleChildScrollView(
+              controller: widget.controller,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: box.maxHeight),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const SizedBox(height: 8),
+                    widget.media,
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Column(children: widget.controls),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

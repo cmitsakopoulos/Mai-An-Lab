@@ -5,6 +5,7 @@ import '../../ui/frost.dart';
 import '../../ui/tokens.dart';
 import '../player_controller.dart';
 import 'art_tint.dart';
+import 'art_hero.dart';
 import 'artwork.dart';
 import 'now_playing.dart';
 import 'player_transport.dart';
@@ -110,8 +111,8 @@ class MiniPlayer extends StatelessWidget {
                         padding: const EdgeInsets.fromLTRB(10, 10, 6, 8),
                         child: Row(
                           children: [
-                            Hero(
-                              tag: 'now_playing_artwork',
+                            ArtHero(
+                              path: transport.art,
                               child: DecoratedBox(
                                 position: DecorationPosition.foreground,
                                 decoration: BoxDecoration(

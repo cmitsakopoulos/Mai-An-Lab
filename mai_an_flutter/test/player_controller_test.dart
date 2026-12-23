@@ -644,4 +644,37 @@ void main() {
       expect(c.queue.currentIndex, 2);
     },
   );
+
+  test('clearing what is next keeps the music, and can be undone', () async {
+    await c.playTrack(library[0], context: library);
+    await c.settled;
+    backend.position = const Duration(seconds: 42);
+    backend.ops.clear();
+    final undo = c.clearNext()!;
+    await expectInStep();
+    expect(qPaths(), ['/music/song1.mp3']);
+    expect(undo.length, 2);
+    expect(c.playing, isTrue);
+    expect(c.canClearNext, isFalse);
+    expect(c.clearNext(), isNull);
+
+    c.undoRemoval(undo);
+    await expectInStep();
+    expect(qPaths(), [for (final t in library) t.path]);
+    // Neither reloaded nor moved the playing song.
+    expect(backend.ops, ['splice', 'splice']);
+    expect(backend.position, const Duration(seconds: 42));
+    c.undoRemoval(undo);
+    expect(c.queue.length, 3);
+  });
+
+  test('a removal cannot be undone into another queue', () async {
+    await c.playTrack(library[0], context: library);
+    final undo = c.clearNext()!;
+    await c.playTrack(library[2], context: [library[2]]);
+    expect(c.canUndo(undo), isFalse);
+    c.undoRemoval(undo);
+    await expectInStep();
+    expect(qPaths(), ['/music/song3.mp3']);
+  });
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../library/playlist_actions.dart';
@@ -13,15 +15,17 @@ import 'player_transport.dart';
 
 enum _QueueViewMode { list, roadmap }
 
-/// ui/player/queue_sheet.py: "Playing Next". The playing row and the next
-/// rows in play order (15 at most, as in Flet), reorderable outside shuffle,
-/// with an alternative live Roadmap view for visual steering.
+/// ui/player/queue_sheet.py: "Playing Next". The playing row and every row
+/// after it in play order, reorderable outside shuffle, with an alternative
+/// live Roadmap view for visual steering.
 class QueueSheet extends StatefulWidget {
   const QueueSheet({super.key, required this.player});
 
   final PlayerController player;
 
-  static const visibleRows = 15;
+  /// How long a removal can be taken back.
+  @visibleForTesting
+  static Duration undoFor = const Duration(seconds: 8);
 
   static Future<void> open(BuildContext context, PlayerController player) =>
       showFrostedSheet<void>(
@@ -44,303 +48,361 @@ class _QueueSheetState extends State<QueueSheet> {
   PlayerController get player => widget.player;
   _QueueViewMode _mode = _QueueViewMode.list;
 
+  /// The removal the bar at the bottom offers to take back.
+  QueueUndo? _undo;
+  Timer? _undoTimer;
+
+  @override
+  void dispose() {
+    _undoTimer?.cancel();
+    super.dispose();
+  }
+
+  void _clear() {
+    final undo = player.clearNext();
+    if (undo == null) return;
+    setState(() => _undo = undo);
+    _undoTimer?.cancel();
+    // Reaching the bar with a screen reader takes longer than any timer.
+    if (MediaQuery.accessibleNavigationOf(context)) return;
+    _undoTimer = Timer(QueueSheet.undoFor, _dropUndo);
+  }
+
+  void _dropUndo() {
+    _undoTimer?.cancel();
+    if (mounted) setState(() => _undo = null);
+  }
+
+  void _takeBack() {
+    if (_undo case final undo?) player.undoRemoval(undo);
+    _dropUndo();
+  }
+
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
     return SizedBox(
       height: MediaQuery.sizeOf(context).height,
-      child: ListenableBuilder(
-        listenable: Listenable.merge([
-          player,
-          ?player.computer,
-          ?player.autoplay,
-        ]),
-        builder: (context, _) {
-          final q = player.queue;
-          final transport = PlayerTransport(player);
-          final current = transport.currentIndex;
-          final remaining = q.isEmpty ? 0 : q.length - (current ?? -1) - 1;
-          final rows = transport.upcoming.take(QueueSheet.visibleRows).toList();
-          final notice = _notice(player);
-          // Auto-play, Apple Music style: above the first recommendation, or
-          // at the end while the next block is on its way.
-          final ap = player.autoplay;
-          int? header;
-          var pending = false;
-          if (ap != null && ap.enabled && rows.isNotEmpty) {
-            final first = [
-              for (var p = 1; p < rows.length; p++)
-                if (rows[p].$2.autoplay) p,
-            ].firstOrNull;
-            header = first ?? rows.length;
-            pending = first == null;
-          }
-          int toTrack(int c) => header != null && header < c ? c - 1 : c;
-          final large = MediaQuery.textScalerOf(context).scale(13) > 17;
-          final title = Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                _mode == _QueueViewMode.list ? 'Playing Next' : 'Queue Roadmap',
-                style: TextStyle(
-                  color: context.tones.text,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                q.isEmpty
-                    ? 'Nothing queued'
-                    : '$remaining track${remaining == 1 ? '' : 's'} remaining',
-                style: TextStyle(
-                  color: context.tones.dim,
-                  fontSize: 12,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
-          );
-          final actions = <Widget>[
-            if (PlaylistActions.current case final pl? when pl.canSaveQueue)
-              IconButton(
-                icon: const Icon(Icons.playlist_add_rounded),
-                color: context.tones.dim,
-                iconSize: 20,
-                tooltip: 'Save as playlist',
-                onPressed: () => pl.saveQueue(context, openAfter: false),
-              ),
-            TextButton(
-              onPressed: () {
-                player.clearQueue();
-                Navigator.of(context).pop();
-              },
-              child: Text(
-                'Clear',
-                style: TextStyle(
-                  color: accent,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            IconButton(
-              icon: const Icon(Icons.close_rounded),
-              tooltip: 'Close queue',
-              color: context.tones.dim,
-              iconSize: 18,
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-          ];
-          final heading = Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 10, bottom: 6),
-                child: Container(
-                  width: 36,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: context.tones.surfaceElevated,
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 14, 6),
-                child: large
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          title,
-                          Wrap(
-                            alignment: WrapAlignment.end,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: actions,
-                          ),
-                        ],
-                      )
-                    : Row(
-                        children: [
-                          Expanded(child: title),
-                          ...actions,
-                        ],
+      child: Column(
+        children: [
+          Expanded(
+            child: ListenableBuilder(
+              listenable: Listenable.merge([
+                player,
+                ?player.computer,
+                ?player.autoplay,
+              ]),
+              builder: (context, _) {
+                final q = player.queue;
+                final transport = PlayerTransport(player);
+                final current = transport.currentIndex;
+                final rows = transport.upcoming.toList();
+                // The first is the playing one, unless the computer is playing
+                // something this queue doesn't hold.
+                final remaining = rows.length - (current == null ? 0 : 1);
+                final notice = _notice(player);
+                // Auto-play, Apple Music style: above the first recommendation, or
+                // at the end while the next block is on its way.
+                final ap = player.autoplay;
+                int? header;
+                var pending = false;
+                if (ap != null && ap.enabled && rows.isNotEmpty) {
+                  final first = [
+                    for (var p = 1; p < rows.length; p++)
+                      if (rows[p].$2.autoplay) p,
+                  ].firstOrNull;
+                  header = first ?? rows.length;
+                  pending = first == null;
+                }
+                int toTrack(int c) => header != null && header < c ? c - 1 : c;
+                final large = MediaQuery.textScalerOf(context).scale(13) > 17;
+                final title = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _mode == _QueueViewMode.list
+                          ? 'Playing Next'
+                          : 'Queue Roadmap',
+                      style: TextStyle(
+                        color: context.tones.text,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
                       ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
-                child: large
-                    ? Wrap(
-                        spacing: 12,
-                        runSpacing: 4,
-                        alignment: WrapAlignment.spaceEvenly,
-                        children: [
-                          for (final mode in _QueueViewMode.values)
-                            Semantics(
-                              selected: _mode == mode,
-                              child: TextButton.icon(
-                                onPressed: () => setState(() => _mode = mode),
-                                icon: Icon(
-                                  mode == _QueueViewMode.list
-                                      ? Icons.format_list_bulleted_rounded
-                                      : Icons.hub_rounded,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      q.isEmpty
+                          ? 'Nothing queued'
+                          : remaining == 0
+                          ? 'Nothing after this song'
+                          : '$remaining track${remaining == 1 ? '' : 's'} remaining',
+                      style: TextStyle(
+                        color: context.tones.dim,
+                        fontSize: 12,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                );
+                final actions = <Widget>[
+                  if (PlaylistActions.current case final pl?
+                      when pl.canSaveQueue)
+                    IconButton(
+                      icon: const Icon(Icons.playlist_add_rounded),
+                      color: context.tones.dim,
+                      iconSize: 20,
+                      tooltip: 'Save as playlist',
+                      onPressed: () => pl.saveQueue(context, openAfter: false),
+                    ),
+                  if (player.canClearNext)
+                    TextButton(
+                      onPressed: _clear,
+                      child: Text(
+                        'Clear',
+                        style: TextStyle(
+                          color: accent,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    tooltip: 'Close queue',
+                    color: context.tones.dim,
+                    iconSize: 18,
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ];
+                final heading = Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10, bottom: 6),
+                      child: Container(
+                        width: 36,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: context.tones.surfaceElevated,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 4, 14, 6),
+                      child: large
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                title,
+                                Wrap(
+                                  alignment: WrapAlignment.end,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: actions,
                                 ),
-                                label: Text(
-                                  mode == _QueueViewMode.list
-                                      ? 'List'
-                                      : 'Roadmap',
+                              ],
+                            )
+                          : Row(
+                              children: [
+                                Expanded(child: title),
+                                ...actions,
+                              ],
+                            ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+                      child: large
+                          ? Wrap(
+                              spacing: 12,
+                              runSpacing: 4,
+                              alignment: WrapAlignment.spaceEvenly,
+                              children: [
+                                for (final mode in _QueueViewMode.values)
+                                  Semantics(
+                                    selected: _mode == mode,
+                                    child: TextButton.icon(
+                                      onPressed: () =>
+                                          setState(() => _mode = mode),
+                                      icon: Icon(
+                                        mode == _QueueViewMode.list
+                                            ? Icons.format_list_bulleted_rounded
+                                            : Icons.hub_rounded,
+                                      ),
+                                      label: Text(
+                                        mode == _QueueViewMode.list
+                                            ? 'List'
+                                            : 'Roadmap',
+                                      ),
+                                      style: TextButton.styleFrom(
+                                        backgroundColor: _mode == mode
+                                            ? accent.withValues(alpha: .22)
+                                            : null,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            )
+                          : SlidingSegmented<_QueueViewMode>(
+                              selected: _mode,
+                              accent: accent,
+                              height: 36,
+                              iconSize: 16,
+                              onSelect: (m) => setState(() => _mode = m),
+                              segments: const [
+                                Segment(
+                                  value: _QueueViewMode.list,
+                                  label: 'List',
+                                  icon: Icons.format_list_bulleted_rounded,
                                 ),
-                                style: TextButton.styleFrom(
-                                  backgroundColor: _mode == mode
-                                      ? accent.withValues(alpha: .22)
-                                      : null,
+                                Segment(
+                                  value: _QueueViewMode.roadmap,
+                                  label: 'Roadmap',
+                                  icon: Icons.hub_rounded,
+                                ),
+                              ],
+                            ),
+                    ),
+                    Divider(color: context.tones.borderSubtle, height: 1),
+                    if (_mode == _QueueViewMode.list && notice != null)
+                      Container(
+                        margin: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 8,
+                          horizontal: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: 0.1),
+                          border: Border.all(
+                            color: context.tones.tintEdge(accent),
+                          ),
+                          borderRadius: BorderRadius.circular(
+                            Tokens.radiusCard,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(notice.$1, color: accent, size: 16),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                notice.$2,
+                                style: TextStyle(
+                                  color: accent,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
                                 ),
                               ),
                             ),
-                        ],
-                      )
-                    : SlidingSegmented<_QueueViewMode>(
-                        selected: _mode,
-                        accent: accent,
-                        height: 36,
-                        iconSize: 16,
-                        onSelect: (m) => setState(() => _mode = m),
-                        segments: const [
-                          Segment(
-                            value: _QueueViewMode.list,
-                            label: 'List',
-                            icon: Icons.format_list_bulleted_rounded,
-                          ),
-                          Segment(
-                            value: _QueueViewMode.roadmap,
-                            label: 'Roadmap',
-                            icon: Icons.hub_rounded,
-                          ),
-                        ],
-                      ),
-              ),
-              Divider(color: context.tones.borderSubtle, height: 1),
-              if (_mode == _QueueViewMode.list && notice != null)
-                Container(
-                  margin: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 8,
-                    horizontal: 12,
-                  ),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.1),
-                    border: Border.all(color: context.tones.tintEdge(accent)),
-                    borderRadius: BorderRadius.circular(Tokens.radiusCard),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(notice.$1, color: accent, size: 16),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          notice.$2,
-                          style: TextStyle(
-                            color: accent,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                          ),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
-                ),
-            ],
-          );
-          // Let the heading and playback notice scroll with the rows when
-          // they could otherwise consume the entire list viewport.
-          return LayoutBuilder(
-            builder: (context, box) {
-              final scrollHeader = large || box.maxHeight < 500;
-              Widget withHeading(Widget child) => scrollHeader
-                  ? ListView(
-                      children: [
-                        heading,
-                        SizedBox(height: box.maxHeight, child: child),
-                      ],
-                    )
-                  : Column(
-                      children: [
-                        heading,
-                        Expanded(child: child),
-                      ],
-                    );
-              if (_mode == _QueueViewMode.roadmap) {
-                return withHeading(QueueRoadmap(player: player));
-              }
-              if (rows.isEmpty) {
-                return withHeading(
-                  Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.queue_music_rounded,
-                          color: context.tones.dim,
-                          size: 48,
-                        ),
-                        SizedBox(height: 8),
-                        Text(
-                          'Queue is empty',
-                          style: TextStyle(
-                            color: context.tones.dim,
-                            fontSize: 14,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  ],
                 );
-              }
-              final list = ReorderableListView.builder(
-                header: scrollHeader ? heading : null,
-                buildDefaultDragHandles: false,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                itemCount: rows.length + (header == null ? 0 : 1),
-                onReorder: (a, b) {
-                  if (a == header) return;
-                  _reorder(rows, toTrack(a), toTrack(b));
-                },
-                itemBuilder: (context, c) {
-                  if (c == header) {
-                    return _AutoPlayHeader(
-                      key: const ValueKey('q_autoplay_header'),
-                      autoplay: ap!,
-                      pending: pending,
+                // Let the heading and playback notice scroll with the rows when
+                // they could otherwise consume the entire list viewport.
+                return LayoutBuilder(
+                  builder: (context, box) {
+                    final scrollHeader = large || box.maxHeight < 500;
+                    Widget withHeading(Widget child) => scrollHeader
+                        ? ListView(
+                            children: [
+                              heading,
+                              SizedBox(height: box.maxHeight, child: child),
+                            ],
+                          )
+                        : Column(
+                            children: [
+                              heading,
+                              Expanded(child: child),
+                            ],
+                          );
+                    if (_mode == _QueueViewMode.roadmap) {
+                      return withHeading(QueueRoadmap(player: player));
+                    }
+                    if (rows.isEmpty) {
+                      return withHeading(
+                        Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.queue_music_rounded,
+                                color: context.tones.dim,
+                                size: 48,
+                              ),
+                              SizedBox(height: 8),
+                              Text(
+                                'Queue is empty',
+                                style: TextStyle(
+                                  color: context.tones.dim,
+                                  fontSize: 14,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }
+                    final list = ReorderableListView.builder(
+                      header: scrollHeader ? heading : null,
+                      buildDefaultDragHandles: false,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      itemCount: rows.length + (header == null ? 0 : 1),
+                      onReorder: (a, b) {
+                        if (a == header) return;
+                        _reorder(rows, toTrack(a), toTrack(b));
+                      },
+                      itemBuilder: (context, c) {
+                        if (c == header) {
+                          return _AutoPlayHeader(
+                            key: const ValueKey('q_autoplay_header'),
+                            autoplay: ap!,
+                            pending: pending,
+                          );
+                        }
+                        final pos = header != null && header < c ? c - 1 : c;
+                        final (i, row) = rows[pos];
+                        return _QueueRow(
+                          key: ObjectKey(row),
+                          player: player,
+                          row: row,
+                          position: pos,
+                          dragIndex: c,
+                          active: i == current,
+                        );
+                      },
                     );
-                  }
-                  final pos = header != null && header < c ? c - 1 : c;
-                  final (i, row) = rows[pos];
-                  return _QueueRow(
-                    key: ObjectKey(row),
-                    player: player,
-                    row: row,
-                    position: pos,
-                    dragIndex: c,
-                    active: i == current,
-                  );
-                },
+                    return scrollHeader
+                        ? list
+                        : Column(
+                            children: [
+                              heading,
+                              Expanded(child: list),
+                            ],
+                          );
+                  },
+                );
+              },
+            ),
+          ),
+          ListenableBuilder(
+            listenable: player,
+            builder: (context, _) {
+              final undo = _undo;
+              return _UndoBar(
+                message: undo == null || !player.canUndo(undo)
+                    ? null
+                    : 'Cleared ${undo.length} song${undo.length == 1 ? '' : 's'}',
+                onUndo: _takeBack,
               );
-              return scrollHeader
-                  ? list
-                  : Column(
-                      children: [
-                        heading,
-                        Expanded(child: list),
-                      ],
-                    );
             },
-          );
-        },
+          ),
+        ],
       ),
     );
   }
@@ -386,6 +448,68 @@ class _QueueSheetState extends State<QueueSheet> {
       );
     }
     return null;
+  }
+}
+
+/// What was just removed, and the way back. The app's own messages appear
+/// behind an open sheet, where they can be seen but not tapped.
+class _UndoBar extends StatelessWidget {
+  const _UndoBar({required this.message, required this.onUndo});
+
+  /// Null while there is nothing to take back.
+  final String? message;
+  final VoidCallback onUndo;
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.disableAnimationsOf(context);
+    final accent = Theme.of(context).colorScheme.primary;
+    final text = message;
+    return AnimatedSize(
+      duration: still ? Duration.zero : Tokens.motionBase,
+      curve: Tokens.curveIn,
+      alignment: Alignment.topCenter,
+      child: text == null
+          ? const SizedBox(width: double.infinity)
+          : SafeArea(
+              top: false,
+              child: Container(
+                margin: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+                padding: const EdgeInsets.fromLTRB(16, 2, 6, 2),
+                decoration: BoxDecoration(
+                  color: context.tones.surfaceElevated,
+                  borderRadius: BorderRadius.circular(Tokens.radiusCard),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          text,
+                          style: TextStyle(
+                            color: context.tones.text,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: onUndo,
+                      child: Text(
+                        'Undo',
+                        style: TextStyle(
+                          color: accent,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+    );
   }
 }
 

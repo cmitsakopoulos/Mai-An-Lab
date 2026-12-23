@@ -15,6 +15,18 @@ import '../stream/stream_path.dart';
 import 'queue_entry.dart';
 import 'queue_store.dart';
 
+/// One removal from the queue that can still be taken back
+/// ([PlayerController.undoRemoval]).
+class QueueUndo {
+  QueueUndo._(this._rows, this._set);
+  final RemovedRows _rows;
+  final int _set;
+  bool _used = false;
+
+  /// How many songs were removed.
+  int get length => _rows.length;
+}
+
 /// A place songs may play (5.0 D2.7's plays-on menu): this phone, or a
 /// Companion; [why] greys it.
 typedef PlayPlace = ({String name, String detail, bool here, String? why});
@@ -362,6 +374,7 @@ class PlayerController extends ChangeNotifier {
   /// a paused playlist on the phone can still fetch audio, so defer the
   /// native playlist and track-change hooks until playback returns here.
   Future<void> keepComputerQueue(List<QueueEntry> rows, int start) {
+    _queueSet++;
     queue.set(rows, start);
     _completedTerminal = false;
     _needsPush = true;
@@ -595,6 +608,7 @@ class PlayerController extends ChangeNotifier {
             if (stale() || !exact()) return;
           }
           if (returningFrom == null) {
+            _queueSet++;
             queue.set(rows, start);
           } else {
             queue.currentIndex = start;
@@ -780,7 +794,34 @@ class PlayerController extends ChangeNotifier {
 
   void moveRow(int from, int to) => _apply(queue.move(from, to));
 
+  /// Empties the queue and stops. The queue sheet's Clear is [clearNext].
   void clearQueue() => _apply(queue.clear());
+
+  /// Whether [clearNext] has anything to take out.
+  bool get canClearNext => queue.clearable().isNotEmpty;
+
+  /// Takes out what is still to come and leaves the playing song alone.
+  /// Null when there was nothing to clear.
+  QueueUndo? clearNext() {
+    final rows = queue.clearable();
+    if (rows.isEmpty) return null;
+    final undo = QueueUndo._(queue.note(rows), _queueSet);
+    removeIndices(rows);
+    return undo;
+  }
+
+  /// Whether [undo] still belongs to this queue: playing something else
+  /// replaces the queue, and the old songs have no place in the new one.
+  bool canUndo(QueueUndo undo) => !undo._used && undo._set == _queueSet;
+
+  void undoRemoval(QueueUndo undo) {
+    if (!canUndo(undo)) return;
+    undo._used = true;
+    _apply(queue.putBack(undo._rows));
+    // A shuffled player scatters new rows over its whole order, the played
+    // part included. A fresh order puts them all ahead again.
+    if (queue.shuffle && !_needsPush) _op(() => backend.setShuffle(true));
+  }
 
   /// `_toggle_shuffle_async`. On: the current queue is set aside
   /// (.cache/queue_regular.json) and the whole library plays shuffled,
@@ -864,7 +905,11 @@ class PlayerController extends ChangeNotifier {
   bool _needsPush = false;
   Object? _autoplayHeld;
 
+  /// Counts the queues there have been, for [canUndo].
+  int _queueSet = 0;
+
   void _setQueue(List<QueueEntry> rows, int start) {
+    _queueSet++;
     _completedTerminal = false;
     final change = queue.set(rows, start);
     _syncForCurrent();
@@ -877,6 +922,7 @@ class PlayerController extends ChangeNotifier {
   /// track from 0:00 and started playback even when paused; the port keeps
   /// the position and the play/pause state (PORT_MAP §7).
   void _swapQueue(List<QueueEntry> rows, int start) {
+    _queueSet++;
     final keep = position.value;
     final wasPlaying = playing;
     final change = queue.set(rows, start);

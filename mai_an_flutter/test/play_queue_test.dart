@@ -256,4 +256,64 @@ void main() {
       }
     },
   );
+
+  group('clearing what is next', () {
+    test('keeps the played rows, the playing one and auto-play', () {
+      final q = queueOf([
+        row('/old'),
+        row('/now'),
+        row('/u', {kQueued: true}),
+        row('/r', {kAutoplay: true}),
+        row('/lib'),
+      ], 1);
+      final native = List.of(q.entries);
+      final gone = q.clearable();
+      final undo = q.note(gone);
+      applyNative(native, q.removeIndices(gone), q);
+      expect(paths(q), ['/old', '/now', '/r']);
+      expect(q.current!.path, '/now');
+
+      applyNative(native, q.putBack(undo), q);
+      expect(paths(q), ['/old', '/now', '/u', '/r', '/lib']);
+      expect(native, q.entries);
+      expect(q.current!.path, '/now');
+    });
+
+    test('undo keeps songs ahead when the player moved on meanwhile', () {
+      final q = queueOf([row('/now'), row('/a'), row('/b')]);
+      final undo = q.note(q.clearable());
+      q.removeIndices(q.clearable());
+      q.extend([row('/new')]);
+      q.currentIndex = 1;
+      final native = List.of(q.entries);
+      applyNative(native, q.putBack(undo), q);
+      expect(paths(q), ['/now', '/new', '/a', '/b']);
+      expect(native, q.entries);
+      expect(q.current!.path, '/new');
+    });
+
+    test('rows above the playing one go back above it', () {
+      final q = queueOf([row('/a'), row('/b'), row('/now'), row('/c')], 2);
+      final undo = q.note([0, 3]);
+      q.removeIndices([0, 3]);
+      final native = List.of(q.entries);
+      applyNative(native, q.putBack(undo), q);
+      expect(paths(q), ['/a', '/b', '/now', '/c']);
+      expect(native, q.entries);
+      expect(q.currentIndex, 2);
+    });
+
+    test('a shuffled library clears in at most two edits', () {
+      final q = queueOf([for (var i = 0; i < 10000; i++) row('/$i')], 4000)
+        ..shuffle = true;
+      final gone = q.clearable();
+      final undo = q.note(gone);
+      expect((q.removeIndices(gone) as Splice).edits, hasLength(2));
+      expect(paths(q), ['/4000']);
+      q.putBack(undo);
+      expect(q.length, 10000);
+      expect(q.currentIndex, 4000);
+      expect(paths(q)[9999], '/9999');
+    });
+  });
 }

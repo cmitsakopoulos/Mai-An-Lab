@@ -47,6 +47,20 @@ final class Emptied extends QueueChange {
   const Emptied();
 }
 
+/// Rows taken out of a queue, with what it takes to put them back
+/// ([PlayQueue.note], [PlayQueue.putBack]).
+class RemovedRows {
+  const RemovedRows._(this._runs, this.length);
+
+  /// Neighbouring rows, in queue order: the row that stood before them (null
+  /// at the top), where they started, and whether they were still to come.
+  final List<
+    ({QueueEntry? before, int start, bool next, List<QueueEntry> rows})
+  >
+  _runs;
+  final int length;
+}
+
 /// The play queue: the Python side of utils/audio_engine.py (queue list,
 /// current_index, every mutation) and utils/queue_layout.py, without the
 /// Flet bridge. Pure: each mutation edits the list synchronously and returns
@@ -224,6 +238,59 @@ class PlayQueue {
       );
       _rows.insertAll(at, rows);
       edits.add(SpliceEdit(at, 0, List.of(rows)));
+    }
+    return edits.isEmpty ? const NoChange() : Splice(edits);
+  }
+
+  /// The rows Clear takes out: everything still to come except Auto-Play's
+  /// songs, which have their own switch. Shuffled, "to come" is scattered
+  /// over the whole library, so every row but the playing one goes.
+  List<int> clearable() => [
+    for (var i = shuffle ? 0 : currentIndex + 1; i < _rows.length; i++)
+      if (i != currentIndex && !_rows[i].autoplay) i,
+  ];
+
+  /// What [putBack] needs to undo removing [indices]. Call it before they go.
+  RemovedRows note(Iterable<int> indices) {
+    final at = {
+      for (final i in indices)
+        if (i >= 0 && i < _rows.length) i,
+    }.toList()..sort();
+    final runs =
+        <({QueueEntry? before, int start, bool next, List<QueueEntry> rows})>[];
+    for (final (k, i) in at.indexed) {
+      // The playing row splits a run: what follows it was still to come.
+      if (k > 0 && at[k - 1] == i - 1 && i != currentIndex + 1) {
+        runs.last.rows.add(_rows[i]);
+      } else {
+        runs.add((
+          before: i == 0 ? null : _rows[i - 1],
+          start: i,
+          next: i > currentIndex,
+          rows: [_rows[i]],
+        ));
+      }
+    }
+    return RemovedRows._(runs, at.length);
+  }
+
+  /// Puts removed rows back after the rows they followed, as one mutation.
+  /// The queue may have changed since: songs that were still to come never
+  /// land behind the playing one, and the playing row stays the playing row.
+  QueueChange putBack(RemovedRows removed) {
+    if (_rows.isEmpty) {
+      return set([for (final r in removed._runs) ...r.rows]);
+    }
+    final edits = <SpliceEdit>[];
+    for (final r in removed._runs) {
+      final before = r.before;
+      final found = before == null ? -1 : indexOfRow(before);
+      var at = found == null ? r.start : found + 1;
+      if (r.next && at <= currentIndex) at = currentIndex + 1;
+      at = at.clamp(0, _rows.length);
+      _rows.insertAll(at, r.rows);
+      if (at <= currentIndex) currentIndex += r.rows.length;
+      edits.add(SpliceEdit(at, 0, List.of(r.rows)));
     }
     return edits.isEmpty ? const NoChange() : Splice(edits);
   }

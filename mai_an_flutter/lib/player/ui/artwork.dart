@@ -24,7 +24,9 @@ class Artwork extends StatelessWidget {
   /// Null to fill the parent.
   final double? size;
   final double radius;
-  final IconData placeholder;
+
+  /// Null leaves the box empty, for art laid over something else.
+  final IconData? placeholder;
   final double? placeholderSize;
 
   /// Decode width in physical pixels (the art is at most 512 px anyway).
@@ -90,7 +92,7 @@ class Artwork extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            base,
+            if (placeholder != null) base,
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 250),
               child: p == null || p.isEmpty

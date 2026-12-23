@@ -10,6 +10,7 @@ import 'package:mai_an_lab/player/autoplay.dart';
 import 'package:mai_an_lab/player/computer_remote.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
+import 'package:mai_an_lab/player/ui/artwork.dart';
 import 'package:mai_an_lab/player/ui/lyrics_panel.dart';
 import 'package:mai_an_lab/player/ui/mini_player.dart';
 import 'package:mai_an_lab/player/ui/now_playing.dart';
@@ -360,4 +361,146 @@ void main() {
     },
     variant: phones,
   );
+
+  testWidgets('a long title leaves the transport on screen', (tester) async {
+    final p = await openPlayer(
+      tester,
+      const Size(360, 640),
+      1,
+      Brightness.dark,
+      padding: const FakeViewPadding(top: 24, bottom: 16),
+    );
+    final long = Track(
+      id: 9,
+      path: '/m/9.mp3',
+      title: 'Concerto No. 1 in E major, Op. 8 ' * 4,
+      artist: 'Academy of Ancient Music, ' * 4,
+      album: 'The Four Seasons',
+      duration: 300,
+      format: 'mp3',
+    );
+    await tester.runAsync(() async {
+      await p.playTrack(long, context: [long]);
+      await p.settled;
+    });
+    await tester.pumpAndSettle();
+    expect(
+      tester.getBottomLeft(find.byIcon(Icons.pause_rounded)).dy,
+      lessThan(640 - 16),
+    );
+    await tester.tap(minimize);
+    await tester.pumpAndSettle();
+  }, variant: phones);
+
+  testWidgets('dragging down closes a page long enough to scroll', (
+    tester,
+  ) async {
+    await openPlayer(tester, const Size(320, 568), 2, Brightness.dark);
+    final page = find.byType(SingleChildScrollView).first;
+    final scroll = Scrollable.of(tester.element(find.byType(Slider))).position;
+    expect(scroll.maxScrollExtent, greaterThan(100));
+
+    // Scrolling back up in one long drag is not a wish to close.
+    await tester.drag(page, const Offset(0, -80));
+    await tester.pumpAndSettle();
+    expect(scroll.pixels, greaterThan(0));
+    await tester.drag(page, const Offset(0, 300));
+    await tester.pumpAndSettle();
+    expect(find.byType(NowPlaying), findsOneWidget);
+    expect(scroll.pixels, 0);
+
+    await tester.drag(page, const Offset(0, 200));
+    await tester.pumpAndSettle();
+    expect(find.byType(NowPlaying), findsNothing);
+  }, variant: phones);
+
+  testWidgets('the artwork stays square while the player opens', (
+    tester,
+  ) async {
+    await openPlayer(tester, const Size(390, 844), 1, Brightness.dark);
+    await tester.tap(minimize);
+    await tester.pump();
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 40));
+      final flying = find.descendant(
+        of: find.byType(Overlay).first,
+        matching: find.byWidgetPredicate(
+          (w) => w is Artwork && w.cacheWidth == 128 && w.radius == 0,
+        ),
+      );
+      final size = tester.getSize(flying);
+      expect(size.width, closeTo(size.height, .5));
+      expect(size.width, inExclusiveRange(42, 334));
+    }
+    await tester.pumpAndSettle();
+  }, variant: phones);
+
+  testWidgets('the queue shows every song, and Clear can be undone', (
+    tester,
+  ) async {
+    final p = await openPlayer(
+      tester,
+      const Size(390, 844),
+      1,
+      Brightness.dark,
+    );
+    final songs = [
+      for (var i = 1; i <= 60; i++)
+        Track(
+          id: i,
+          path: '/q/$i.mp3',
+          title: 'Song $i',
+          artist: 'Artist',
+          album: 'Album',
+          duration: 200,
+          format: 'mp3',
+        ),
+    ];
+    await tester.runAsync(() async {
+      await p.playTrack(songs.first, context: songs);
+      await p.settled;
+    });
+    await tester.pumpAndSettle();
+    await tester.tap(queue);
+    await tester.pumpAndSettle();
+    expect(find.text('59 tracks remaining'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Song 60'),
+      600,
+      scrollable: find
+          .descendant(
+            of: find.byType(ReorderableListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Clear'));
+      await p.settled;
+    });
+    await tester.pumpAndSettle();
+    expect(find.byType(QueueSheet), findsOneWidget);
+    expect(p.playing, isTrue);
+    expect(p.queue.length, 1);
+    expect(find.text('Clear'), findsNothing);
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Undo').hitTestable());
+      await p.settled;
+    });
+    await tester.pumpAndSettle();
+    expect(p.queue.length, 60);
+    expect(find.text('Undo'), findsNothing);
+
+    QueueSheet.undoFor = const Duration(milliseconds: 20);
+    addTearDown(() => QueueSheet.undoFor = const Duration(seconds: 8));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Clear'));
+      await p.settled;
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Undo'), findsNothing);
+    expect(p.queue.length, 1);
+  }, variant: phones);
 }
