@@ -1,5 +1,5 @@
 // iPhone wording in Settings → Devices & Sync (5.3): the Connection ⓘ
-// names the controls as they are (More › Manual IP connection) and says
+// names the controls as they are (Add a computer › Type its address) and says
 // how the link reaches the Mac away from home; the Streaming ⓘ says what
 // "metered" means in iOS's own words. Android keeps its texts: this host
 // isn't iOS, so the sheets here must show them unchanged.
@@ -29,7 +29,7 @@ class _Clock extends Stopwatch {
 
 void main() {
   test('the iPhone texts name what is there', () {
-    expect(iosConnectionInfo, contains('More › Manual IP connection'));
+    expect(iosConnectionInfo, contains('Add a computer › Type its address'));
     expect(iosConnectionInfo, contains('paired by QR code'));
     expect(iosConnectionInfo, contains('through the relay'));
     expect(iosConnectionInfo, isNot(contains('Remote')));
@@ -91,17 +91,21 @@ void main() {
     await m.handleDiscoveredServer({'ip': mac.host, 'port': mac.port});
     await tester.pumpAndSettle();
 
-    // More › Manual IP connection…, as the iPhone's Connection ⓘ says.
-    await tester.ensureVisible(find.text('More'));
-    await tester.tap(find.text('More'));
+    // Add a computer › Type its address, as the iPhone's Connection ⓘ says.
+    await tester.ensureVisible(find.text('Add a computer'));
+    await tester.tap(find.text('Add a computer'));
     await tester.pumpAndSettle();
-    expect(find.text('Manual IP connection…'), findsOneWidget);
+    expect(find.text('Type its address'), findsOneWidget);
     await tester.tapAt(const Offset(4, 4));
     await tester.pumpAndSettle();
 
     // Not iOS here: Android's Connection ⓘ, as before.
     final about = find.bySemanticsLabel('About Connection');
-    await tester.ensureVisible(about);
+    await tester.scrollUntilVisible(
+      about,
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(about);
     await tester.pumpAndSettle();

@@ -65,7 +65,7 @@ function pairHero(s) {
     el('div', {class: 'phone off'}, icon('phone')),
     el('div', {class: 'grow'},
       el('h2', {}, 'Pair your phone'),
-      el('div', {class: 'lede'}, 'On the phone: Hub → Devices & Sync → Find computer, then enter'),
+      el('div', {class: 'lede'}, 'On the phone: Hub → Devices & Sync → Add a computer, then enter'),
       el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
       el('div', {class: 'small mute'}, 'Or by hand: ', el('span', {class: 'mono'}, s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network')),
       qrPair(s)),

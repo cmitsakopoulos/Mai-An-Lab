@@ -522,12 +522,16 @@ const kSettingRows = [
     'pair',
     'find mac',
   ]),
-  SettingRow(
-    SettingsPage.companion,
-    'companion.manual_ip',
-    'Manual IP connection',
-    ['ip', 'manual', 'connect', 'address'],
-  ),
+  SettingRow(SettingsPage.companion, 'companion.manual_ip', 'Add a computer', [
+    'ip',
+    'manual',
+    'connect',
+    'address',
+    'pair',
+    'qr',
+    'find',
+    'forget',
+  ]),
   SettingRow(SettingsPage.companion, 'companion.reachable', 'Stay reachable', [
     'remote',
     'reachable',
@@ -538,7 +542,7 @@ const kSettingRows = [
   SettingRow(
     SettingsPage.companion,
     'companion.offload',
-    'DSP acoustic offload',
+    'Analysis on the computer',
     ['offload', 'dsp', 'mac', 'analysis'],
   ),
   SettingRow(SettingsPage.companion, 'companion.report', 'Report a problem', [

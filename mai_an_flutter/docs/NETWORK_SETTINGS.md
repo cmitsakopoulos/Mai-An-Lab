@@ -34,7 +34,7 @@ while nothing happens. No phone build is made for this alone.
 2. **Devices**: every device, its own menu (use, always use, its page, low
    power, unpair, forget). The last row is **Add a computer**: scan its code,
    find it nearby, or type its address.
-3. **Music on this phone**: Mirror, Mirror at lower res, Independent; the
+3. **Sync this phone** (the name the Companion uses too): Mirror, Mirror at lower res, Independent; the
    quality; Free up space.
 4. **Streaming**: Stream songs first, then mobile data, then what is kept.
 5. **When Mai An is closed**: Stay reachable; its limits only while it is on.
@@ -43,10 +43,11 @@ while nothing happens. No phone build is made for this alone.
 ## Stages
 
 - [x] **N1 Forget a device**, everywhere at once (core, Companion, phone).
-- [ ] **N2 Status card and Add a computer.**
-- [ ] **N3 Music on this phone, Streaming**: sections, and the picked choice
-  in the accent colour.
-- [ ] **N4 When closed, analysis, support**: order, words, folded limits.
+- [x] **N2 Status card and Add a computer.**
+- [x] **N3 Sync this phone, Streaming**: sections, and the picked choice in
+  the accent colour.
+- [x] **N4 When closed, analysis, support**: words, folded limits.
+- [ ] **On a real phone**: everything above. Nothing here was tried on one.
 
 ## Where things went
 
@@ -54,6 +55,15 @@ while nothing happens. No phone build is made for this alone.
 |---|---|
 | More → Unpair device | the computer's menu under Devices |
 | Computers: pin and bin buttons | the computer's menu under Devices |
+| Test Connection, the computer's page, Low power | the menu of the computer in use |
+| Find computer, More → QR, More → Manual IP | Devices → Add a computer |
+| Transfers from the computer | a row under the status, while songs wait; **Sync now** asks again |
+| Stream songs, under Sync this phone | Streaming, first |
+| Stay reachable's timer and battery limit, always shown | shown while it is on |
+| DSP acoustic offload → Offload to computer | Analysis on the computer → Analyse now |
+
+Dropped: the hint "long-press a track and choose Send to your computer". That
+menu row became Keep on the computer in 5.3.
 
 ## Notes
 

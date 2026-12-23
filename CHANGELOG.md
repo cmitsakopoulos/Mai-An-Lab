@@ -52,6 +52,15 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   It works with nothing connected too. Unpairing a phone now tells the
   computer, and Settings → Devices lists every device with its own menu.
   *(Untested on devices.)*
+- **Settings → Devices & Sync, put in order** (phone). A card on top says
+  which computer you are on, how it is reached and when the library last
+  synced. **Add a computer** holds the three ways to pair. Each device's menu
+  has what you can do with it: sync now, its page, test the connection, low
+  power, always use, unpair, forget. All of streaming is in one place.
+  *(Untested on devices.)*
+- **A phone paired again is woken once, not twice**, and by the key it has
+  now: its wake ticket could stay with the pairing before. *(Untested on
+  devices.)*
 - **Hide from Hub.** A phone not seen for a week can be hidden from that
   computer's Hub and the phones viewing it, such as the old record of a
   phone you set up again. Pairing and music stay, and it comes back when it

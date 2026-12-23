@@ -241,10 +241,11 @@ void main() {
     make(tester);
     await pumpHub(tester);
     expect(
-      find.text('Off · turn on Companion Sync to reach your computer'),
+      find.text('Off · turn it on, then add your computer below'),
       findsOneWidget,
     );
-    expect(find.text('Find computer'), findsOneWidget);
+    expect(find.text('No computer yet'), findsOneWidget);
+    expect(find.text('Add a computer'), findsOneWidget);
     expect(find.text('Unpair from this phone'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('sync-switch')));
@@ -262,7 +263,7 @@ void main() {
     expect(m.enabled, isFalse);
     expect(host.prefs['companion_sync_enabled'], isFalse);
     expect(
-      find.text('Off · turn on Companion Sync to reach your computer'),
+      find.text('Off · turn it on, then add your computer below'),
       findsOneWidget,
     );
     expect(snacks, isEmpty);
@@ -280,23 +281,20 @@ void main() {
     await pumpHub(tester);
     await connect(tester);
 
-    expect(
-      find.text('Connected · Test Mac, macOS (192.168.1.7)'),
-      findsOneWidget,
-    );
-    expect(find.text('Test Connection'), findsOneWidget);
+    expect(find.text('Connected · macOS · 192.168.1.7'), findsOneWidget);
+    expect(find.text('Test Mac'), findsNWidgets(2), reason: 'card, Devices');
     expect(find.text('Unpair from this phone'), findsNothing);
     expect(queue.items, isEmpty);
     expect(
       find.text(
-        '2 tracks waiting for a free connection: home, the cable, or a '
-        'direct path on Wi-Fi.',
+        'Waiting for a free connection: home, the cable, or a direct '
+        'path on Wi-Fi',
       ),
       findsOneWidget,
     );
 
     // Download on a costly path: the transfer dialog, with what it moves.
-    await tester.tap(find.text('Download (2) from the computer'));
+    await tester.tap(find.text('Download 2 songs'));
     await tester.pumpAndSettle();
     expect(find.text('Transfers from Test Mac'), findsOneWidget);
     expect(
@@ -314,22 +312,20 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('device-tok')));
     await tester.pumpAndSettle();
     expect(find.text('Unpair from this phone'), findsOneWidget);
+    expect(find.text('Sync now'), findsOneWidget);
+    expect(find.text('Open its page'), findsOneWidget);
     expect(find.text('Use this computer'), findsNothing);
     await tester.tapAt(const Offset(4, 4));
     await tester.pumpAndSettle();
 
     // Home again: Download fetches them at once.
     m.debugLinkCost = null;
-    await tester.tap(find.text('Download (2) from the computer'));
+    await tester.tap(find.text('Download 2 songs'));
     await tester.pumpAndSettle();
     expect([for (final i in queue.items) i['id']], ['1', '2']);
     expect(snacks.last, 'Queued 2 tracks in Download Dock');
     // The queue change re-polls (as in Flet): in flight, so none left.
-    expect(
-      find.text('No transfers waiting from the computer.'),
-      findsOneWidget,
-    );
-    expect(find.text('Download from the computer'), findsOneWidget);
+    expect(find.textContaining('Download 2'), findsNothing);
   });
 
   testWidgets('Network shows active streams, cache use and refreshes', (
@@ -424,7 +420,7 @@ void main() {
     await pumpHub(tester);
     await connect(tester);
     expect(
-      find.text('Connected · Test Mac, the server, macOS (192.168.1.7)'),
+      find.text('Connected · the server · macOS · 192.168.1.7'),
       findsOneWidget,
     );
     expect(m.computerRole, DeviceRole.server);
@@ -441,7 +437,7 @@ void main() {
     mac.pending = [_t('7')];
     await pumpHub(tester);
     await connect(tester);
-    await tester.tap(find.text('Download (1) from the computer'));
+    await tester.tap(find.text('Download 1 song'));
     await tester.pumpAndSettle();
     expect(find.text('1 track · AAC VBR'), findsOneWidget);
     await tester.tap(find.text('Download (1)'));
@@ -462,10 +458,7 @@ void main() {
     expect(find.text('Transfers from Test Mac'), findsNothing);
     expect([for (final i in queue.items) i['id']], ['1']);
     expect(snacks, contains('Receiving 1 track from Test Mac'));
-    expect(
-      find.text('No transfers waiting from the computer.'),
-      findsOneWidget,
-    );
+    expect(find.text('Download 1 song'), findsNothing);
 
     // The setting that asked first is gone, on the phone and the Mac.
     expect(find.byKey(const ValueKey('ask-switch')), findsNothing);
@@ -633,10 +626,7 @@ void main() {
     expect(m.pinPromptOpen, isFalse);
     expect(host.prefs['companion_paired_token'], 'tok');
     expect(snacks, contains('Connected to Test Mac'));
-    expect(
-      find.text('Connected · Test Mac, macOS (192.168.1.7)'),
-      findsOneWidget,
-    );
+    expect(find.text('Connected · macOS · 192.168.1.7'), findsOneWidget);
   });
 
   testWidgets('Not now snoozes that computer; stop closes an open prompt', (
@@ -660,21 +650,25 @@ void main() {
     expect(m.pinPromptOpen, isFalse);
   });
 
-  testWidgets('Find computer: nothing answers, the diagnosis and Manual IP', (
+  testWidgets('Add a computer: nothing answers, the diagnosis, an address', (
     tester,
   ) async {
     make(tester);
     mac.up = false;
     await pumpHub(tester);
     expect(find.byKey(const ValueKey('manual-ip')), findsNothing);
-    await tester.tap(find.text('Find computer'));
+    await tester.tap(find.text('Add a computer'));
     await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text('Find it nearby'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Searching…'), findsOneWidget);
     await tester.pump(const Duration(seconds: 5));
     await tester.pump();
     expect(find.textContaining('No computer answered.'), findsOneWidget);
     expect(find.byKey(const ValueKey('manual-ip')), findsOneWidget);
-    expect(find.text('Hide manual IP'), findsOneWidget);
+    expect(find.text('Close'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(SettingsTile, 'Connect'));
     await tester.pump();
@@ -832,32 +826,43 @@ void main() {
   testWidgets('low power on the computer: switched here, followed from there', (
     tester,
   ) async {
-    final low = find.byKey(const ValueKey('low-power-switch'));
+    final low = find.text('Low power');
+    Future<void> menu() async {
+      final row = find.byKey(const ValueKey('device-tok'));
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+    }
+
     make(tester, enabled: true);
     pair();
     await pumpHub(tester);
     await connect(tester);
     expect(m.computerLowPower, isNull);
+    await menu();
     expect(low, findsNothing, reason: 'a computer without the switch');
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
 
     // Updated there: the next ping says so.
     mac.lowPower = false;
     m.handleAppResume();
     await tester.pumpAndSettle();
-    expect(low, findsOneWidget);
-    await tester.ensureVisible(low);
+    await menu();
     await tester.tap(low);
     await tester.pumpAndSettle();
     expect(mac.lowPower, isTrue);
     expect(m.computerLowPower, isTrue);
-    expect(find.text('Only syncs and sends songs; the rest waits'), findsOne);
+    expect(find.text('In use · low power'), findsOne);
 
     mac.lowPower = false;
     m.handleAppResume();
     await tester.pumpAndSettle();
-    expect(find.text('Off: everything runs'), findsOne);
+    expect(find.text('In use'), findsOne);
 
     // Out of reach: it says so and stays as it was.
+    await menu();
     mac.up = false;
     await tester.tap(low);
     await tester.pumpAndSettle();
@@ -1076,7 +1081,7 @@ void main() {
 
     Future<void> showCard(WidgetTester tester) async {
       await tester.scrollUntilVisible(
-        find.text('Offload to computer'),
+        find.text('Analyse now'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
@@ -1094,22 +1099,19 @@ void main() {
       make(tester);
       await pumpHub(tester, library: _OffloadLib(['/m/a.flac']));
       await tester.scrollUntilVisible(
-        find.text('DSP ACOUSTIC OFFLOAD'),
+        find.text('ANALYSIS ON THE COMPUTER'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('DSP ACOUSTIC OFFLOAD'), findsOneWidget);
-      expect(
-        find.text('Checking library acoustic features...'),
-        findsOneWidget,
-      );
+      expect(find.text('ANALYSIS ON THE COMPUTER'), findsOneWidget);
+      expect(find.text('Checking your songs…'), findsOneWidget);
       expect(offloadButton(tester).onTap, isNull);
     });
 
     testWidgets('no library: no card', (tester) async {
       make(tester);
       await pumpHub(tester);
-      expect(find.text('DSP ACOUSTIC OFFLOAD'), findsNothing);
+      expect(find.text('ANALYSIS ON THE COMPUTER'), findsNothing);
     });
 
     testWidgets('connected: the count, the offload, the rebuild, the '
@@ -1120,10 +1122,10 @@ void main() {
       await pumpHub(tester, library: lib);
       await connect(tester);
       await showCard(tester);
-      expect(find.text('3 tracks require acoustic analysis.'), findsOneWidget);
+      expect(find.text('3 songs to analyse'), findsOneWidget);
       expect(offloadButton(tester).onTap, isNotNull);
 
-      await tester.tap(find.text('Offload to computer'));
+      await tester.tap(find.text('Analyse now'));
       await tester.pump();
       expect(find.text('Starting…'), findsOneWidget);
       expect(find.text('Cancel'), findsOneWidget);
@@ -1142,12 +1144,7 @@ void main() {
       ]);
       expect(lib.rebuilds, 1);
       expect(syncNotes(), contains('true 3 songs analysed on Test Mac.'));
-      expect(
-        find.text(
-          'All tracks analyzed. Similarity walks and auto-play are ready.',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('Every song is analysed'), findsOneWidget);
       expect(find.text('Cancel'), findsNothing);
       expect(offloadButton(tester).onTap, isNull);
       // About one update a second (the notifier's own clock): the first
@@ -1161,13 +1158,13 @@ void main() {
       await drain(tester);
     });
 
-    testWidgets('one track: "1 track require"', (tester) async {
+    testWidgets('one song: "1 song"', (tester) async {
       make(tester, enabled: true);
       pair();
       await pumpHub(tester, library: _OffloadLib(['/m/1.flac']));
       await connect(tester);
       await showCard(tester);
-      expect(find.text('1 track require acoustic analysis.'), findsOneWidget);
+      expect(find.text('1 song to analyse'), findsOneWidget);
       await drain(tester);
     });
 
@@ -1179,7 +1176,7 @@ void main() {
       await pumpHub(tester, library: lib);
       await connect(tester);
       await showCard(tester);
-      await tester.tap(find.text('Offload to computer'));
+      await tester.tap(find.text('Analyse now'));
       await tester.pump(const Duration(milliseconds: 1500));
       await tester.tap(find.text('Cancel'));
       await tester.pump();
@@ -1191,7 +1188,7 @@ void main() {
         syncNotes(),
         contains('true Analysis on Test Mac stopped: 2 of 3 songs done.'),
       );
-      expect(find.text('1 track require acoustic analysis.'), findsOneWidget);
+      expect(find.text('1 song to analyse'), findsOneWidget);
       expect(offloadButton(tester).onTap, isNotNull);
       await drain(tester);
     });
@@ -1206,7 +1203,7 @@ void main() {
       await pumpHub(tester, library: lib);
       await connect(tester);
       await showCard(tester);
-      await tester.tap(find.text('Offload to computer'));
+      await tester.tap(find.text('Analyse now'));
       await tester.pumpAndSettle();
       const text =
           'Analysis stopped: Test Mac no longer accepts this phone. '
@@ -1231,7 +1228,7 @@ void main() {
       await pumpHub(tester, library: lib);
       await connect(tester);
       await showCard(tester);
-      await tester.tap(find.text('Offload to computer'));
+      await tester.tap(find.text('Analyse now'));
       await tester.pump(const Duration(seconds: 2));
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
@@ -1255,7 +1252,7 @@ void main() {
       await pumpHub(tester, library: lib);
       await connect(tester);
       await showCard(tester);
-      await tester.tap(find.text('Offload to computer'));
+      await tester.tap(find.text('Analyse now'));
       const text =
           'Analysis stopped: lost the connection to Test Mac. What was done '
           'is saved.';
@@ -1277,12 +1274,7 @@ void main() {
       await pumpHub(tester, library: _OffloadLib([]));
       await connect(tester);
       await showCard(tester);
-      expect(
-        find.text(
-          'All tracks analyzed. Similarity walks and auto-play are ready.',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('Every song is analysed'), findsOneWidget);
       expect(offloadButton(tester).onTap, isNull);
       await drain(tester);
     });

@@ -34,13 +34,13 @@ import 'settings_kit.dart';
 import 'settings_page.dart';
 
 /// The Connection ⓘ on iPhone (5.3): how the link finds the Mac there,
-/// naming the controls as they are now (More › Manual IP connection).
+/// naming the controls as they are now (Add a computer › Type its address).
 /// Android keeps its own text.
 const iosConnectionInfo =
     'Finds your computer by itself on the same Wi-Fi, and from anywhere '
     'once paired by QR code: directly when the two networks allow it, else '
     'through the relay. Over the cable, turn on Personal Hotspot and enter '
-    'the Mac’s iPhone USB address under More › Manual IP connection. In the '
+    'the Mac’s iPhone USB address under Add a computer › Type its address. In the '
     'background the link stays while music plays; opening Mai An brings it '
     'back.';
 
@@ -55,10 +55,10 @@ const _meteredWords =
     'A metered network is mobile data, or a Wi-Fi the phone marks '
     'as metered (a hotspot, a capped plan).';
 
-/// ui/views/sync_hub.py, the Android view: Settings → Companion & Sync.
-/// The connection card (the switch, its status, Find Mac / Test
-/// Connection, Unpair, Manual IP and the last diagnosis), Transfers from
-/// Mac and DSP Acoustic Offload. Backups moved to Advanced (5.3 fixes W6).
+/// Settings → Devices & Sync: the computer in use and its switch, the
+/// household's devices with a menu each, what this phone holds, streaming,
+/// Stay reachable, analysis on the computer, and reporting a problem
+/// (docs/NETWORK_SETTINGS.md).
 class SyncHubGroup extends StatefulWidget {
   const SyncHubGroup({
     super.key,
@@ -105,7 +105,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   bool _diagOk = false;
 
   // The offload card.
-  String _dspText = 'Checking library acoustic features...';
+  String _dspText = 'Checking your songs…';
   int? _missing;
   bool _wasOffloading = false;
 
@@ -156,14 +156,15 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   /// again (as Flet does on every state change).
   void _changed() {
     if (!mounted) return;
-    setState(() {});
     // The count lives on the manager (pokes and every check keep it): the
     // Mac is asked here only when the link comes up, not on every change.
     if (_live && !_wasLive) {
+      _manual = false; // It connected: the address is done with.
       unawaited(refreshPending());
       unawaited(refreshDspStats());
     }
     _wasLive = _live;
+    setState(() {});
   }
 
   void _snack(String text, {SyncIcon? icon, bool red = false}) =>
@@ -219,16 +220,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     if (m.isConnected) await m.checkPendingTransfers();
   }
 
-  String get _transfersText {
-    if (!m.isConnected) {
-      return 'Connect to the computer to check pending transfers.';
-    }
-    final n = m.pendingFromMac;
-    return n == 0
-        ? 'No transfers waiting from the computer.'
-        : '$n track${n != 1 ? 's' : ''} ready to download from the computer.';
-  }
-
   Future<void> _downloadTransfers() async {
     if (!m.isConnected) return;
     final transfers = await m.checkPendingTransfers();
@@ -259,9 +250,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       if (paths == null) return;
       missing = paths.length;
       text = missing == 0
-          ? 'All tracks analyzed. Similarity walks and auto-play are ready.'
-          : '$missing track${missing != 1 ? 's' : ''} require acoustic '
-                'analysis.';
+          ? 'Every song is analysed'
+          : '$missing song${missing != 1 ? 's' : ''} to analyse';
     } catch (e) {
       debugPrint('Failed to refresh DSP stats: $e');
       text = 'Status check unavailable: $e';
@@ -312,33 +302,34 @@ class SyncHubGroupState extends State<SyncHubGroup> {
 
   bool get _found => m.isConnected || m.pinPromptOpen;
 
-  /// `_do_find`.
-  /// The Connection section's More dropdown (5.3 fixes S5).
-  Future<void> _more(BuildContext row, bool linked) async {
+  /// The ways to add a computer, in one dropdown. Looking on this network
+  /// is for a phone with none connected: connected, [_find] measures.
+  Future<void> _addComputer(BuildContext row) async {
     final lib = widget.manager.remote?.lib;
     final pick = await showAnchoredMenu<String>(
       row,
-      alignRight: true,
-      width: 280,
+      width: 300,
+      alignRight: false,
       items: [
         if (lib != null)
           const AnchoredMenuItem(
             value: 'qr',
-            label: 'Scan QR code',
-            subtitle: "The code on your computer's page, from anywhere",
+            label: 'Scan its QR code',
+            subtitle: 'On the computer’s page. Works from anywhere',
             leading: Icon(Icons.qr_code_scanner_rounded, size: 20),
           ),
-        if (linked)
+        if (!m.isConnected)
           const AnchoredMenuItem(
-            value: 'page',
-            label: "Open the computer's page",
-            subtitle: "In this phone's browser, signed in",
-            leading: Icon(Icons.open_in_browser_rounded, size: 20),
+            value: 'find',
+            label: 'Find it nearby',
+            subtitle: 'On this network or the cable',
+            leading: Icon(Icons.radar_rounded, size: 20),
           ),
         const AnchoredMenuItem(
           value: 'ip',
-          label: 'Manual IP connection…',
-          leading: Icon(Icons.router_rounded, size: 20),
+          label: 'Type its address',
+          subtitle: 'Such as 192.168.1.50',
+          leading: Icon(Icons.keyboard_rounded, size: 20),
         ),
       ],
     );
@@ -346,13 +337,15 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     switch (pick) {
       case 'qr' when lib != null && !_finding:
         await _scanQr(lib);
-      case 'page' when !_openingPage:
-        await _openPage();
+      case 'find':
+        await _find();
       case 'ip':
         setState(() => _manual = true);
     }
   }
 
+  /// `_do_find`: looks for a computer, or measures the link to the one
+  /// connected.
   Future<void> _find() async {
     if (_finding) return;
     setState(() => _finding = true);
@@ -429,77 +422,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
-    final enabled = m.enabled;
-    final asleep = m.isAsleep;
-    final connected = m.isConnected;
-
-    Color dot = context.tones.dim;
-    var status = 'Off · turn on Companion Sync to reach your computer';
-    var linked = false;
-    if (enabled && asleep) {
-      status = 'Paused · comes back when Mai An opens';
-    } else if (!enabled) {
-      // Off
-    } else if (connected) {
-      linked = true;
-      dot = context.success;
-      final s = m.discoveredServer;
-      final name = '${s?['name'] ?? 'Mai An Companion'}';
-      final ip = '${s?['ip'] ?? ''}';
-      // Over the tunnel: one plain line on how it got there (5.3 direct
-      // first), with the round trip.
-      final dial = m.dialLine;
-      final ms = m.remote?.pathLabel?.split(' · ').skip(1).firstOrNull;
-      final via = m.viaRemote()
-          ? null
-          : (ip == '127.0.0.1' || ip == '::1')
-          ? 'USB'
-          : ip;
-      final os = m.computerOs;
-      final server = m.computerRole == DeviceRole.server;
-      status =
-          'Connected · $name${server ? ', the server' : ''}'
-          '${os == null ? '' : ', $os'}'
-          '${via != null
-              ? ' ($via)'
-              : dial == null
-              ? ' (connecting)'
-              : '\n$dial${ms == null ? '' : ' · $ms'}'}';
-      if (m.linkProblem case final p?) {
-        dot = context.warning;
-        status = 'Paired with $name, not syncing: $p';
-      }
-      final macFv = s?['features_version'];
-      if (macFv != null && macFv != 0 && macFv != kFeaturesVersion) {
-        status +=
-            ' · Companion is on analysis v$macFv, this phone '
-            'v$kFeaturesVersion: update both';
-      }
-    } else if (m.isSearching) {
-      // What was actually tried and what each path said, not a bare
-      // "Searching": the last round's findings, or the path being tried
-      // before the first round is over.
-      dot = context.warning;
-      final err = m.lastError;
-      final now =
-          m.searchDetail ??
-          (m.trying != null
-              ? 'Trying ${m.trying}…'
-              : 'Looking for your computer…');
-      status = err.isNotEmpty ? '$err · $now' : now;
-    } else {
-      status = 'Not connected · looks for your computer when Mai An is open';
-    }
-
-    final findLabel = _finding
-        ? 'Searching…'
-        : (connected ? 'Test Connection' : 'Find computer');
-    final spinner = SizedBox(
-      width: 18,
-      height: 18,
-      child: CircularProgressIndicator(strokeWidth: 2, color: accent),
-    );
-
     final connection = SettingsSection(
       header: 'Connection',
       info: Platform.isIOS
@@ -511,139 +433,35 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                 'otherwise it pauses after 15 minutes to save battery, and '
                 'opening Mai An brings it back.',
       children: [
-        SettingsAnchor(
-          id: 'companion.sync',
-          child: SettingsTile.toggle(
-            switchKey: const ValueKey('sync-switch'),
-            leading: const SettingsIcon(Icons.phonelink_setup_rounded),
-            title: 'Companion sync',
-            value: enabled,
-            onChanged: _toggle,
-          ),
-        ),
-        SettingsCustomTile(
-          child: Row(
-            children: [
-              Container(
-                width: 10,
-                height: 10,
-                decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(status, style: SettingsStyle.value(context)),
-              ),
-            ],
-          ),
-        ),
+        SettingsAnchor(id: 'companion.sync', child: _statusTile()),
         ?_awayTile(),
-        ?_lowPowerTile(),
+        ?_waitingTile(),
         if (widget.openSoulseekLab != null)
           SettingsTile(
             leading: const SettingsIcon(Icons.library_music),
             title: 'Soulseek via Companion',
             onTap: widget.openSoulseekLab,
           ),
-        SettingsTile(
-          leading: const SettingsIcon(Icons.radar_rounded),
-          title: findLabel,
-          titleColor: accent,
-          trailing: _finding ? spinner : null,
-          onTap: _finding ? null : _find,
-        ),
-        // The rarer ways in, in one dropdown (5.3 fixes S5).
-        SettingsAnchor(
-          id: 'companion.manual_ip',
-          child: Builder(
-            builder: (row) => SettingsTile.nav(
-              leading: const SettingsIcon(Icons.more_horiz_rounded),
-              title: 'More',
-              subtitle: linked
-                  ? "QR pairing, the computer's page, manual IP"
-                  : 'QR pairing, manual IP',
-              onTap: () => _more(row, linked),
-            ),
-          ),
-        ),
-        if (_manual)
-          SettingsTile(
-            leading: const SettingsIcon(Icons.router_rounded),
-            title: 'Hide manual IP',
-            titleColor: accent,
-            onTap: () => setState(() => _manual = false),
-          ),
-        if (_manual) ...[
-          SettingsCustomTile(
-            child: ModernTextField(
-              fieldKey: const ValueKey('manual-ip'),
-              label: "Computer's IP address",
-              controller: _ip,
-              hint: 'e.g. 192.168.1.50 or 192.168.1.50:8946',
-              error: _ipError,
-            ),
-          ),
-          SettingsTile.action(
-            leading: const SettingsIcon(Icons.link_rounded),
-            title: 'Connect',
-            onTap: _connectManual,
-          ),
-        ],
-        if (_diag.isNotEmpty)
-          SettingsCustomTile(
-            child: SelectableText(
-              _diag,
-              style: SettingsStyle.subtitle(
-                context,
-              ).copyWith(color: _diagOk ? context.success : context.tones.dim),
-            ),
-          ),
-      ],
-    );
-
-    final transfers = SettingsSection(
-      header: 'Transfers from the computer',
-      info:
-          'To send the other way, long-press a track or album and choose '
-          'Send to your computer.',
-      children: [
-        SettingsTile.action(
-          leading: SettingsIcon(
-            Icons.download_for_offline_rounded,
-            color: context.success,
-          ),
-          title: m.pendingFromMac > 0
-              ? 'Download (${m.pendingFromMac}) from the computer'
-              : 'Download from the computer',
-          subtitle: m.heldForHome > 0
-              ? '${m.heldForHome} track${m.heldForHome != 1 ? 's' : ''} '
-                    'waiting for a free connection: home, the cable, or a '
-                    'direct path on Wi-Fi.'
-              : _transfersText,
-          // With nothing known to wait, a tap asks the Mac again (it used
-          // to be a separate Check Pending row).
-          onTap: linked ? _downloadTransfers : null,
-        ),
       ],
     );
 
     final offload = SettingsAnchor(
       id: 'companion.offload',
       child: SettingsSection(
-        header: 'DSP acoustic offload',
+        header: 'Analysis on the computer',
         info:
-            'Offload acoustic feature extraction (BPM, timbre, key) to your '
-            'computer for high-speed batch processing.',
+            'Auto-Play, mixes and the roadmap need each song’s tempo, key and '
+            'sound. Your computer works them out many times faster than this '
+            'phone, and spares its battery.',
         children: [
           SettingsTile.action(
             key: const ValueKey('offload'),
             leading: SettingsIcon(Icons.bolt_rounded, color: context.warning),
-            title: 'Offload to computer',
+            title: 'Analyse now',
             subtitle: _dspText,
             // Never while one runs (a second would race it), nor once the
             // count says every track is analysed.
-            onTap: linked && !_offloading && _missing != 0
-                ? startOffload
-                : null,
+            onTap: _live && !_offloading && _missing != 0 ? startOffload : null,
           ),
           if (_offload case final o?)
             SettingsAnchor(
@@ -733,14 +551,171 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       spacing: 26,
       children: [
         connection,
-        ?_devicesSection(),
+        _devicesSection(),
         ?reachable,
-        transfers,
         ?_keepSection(),
         ?_streamSection(),
         if (widget.library != null) offload,
         ?problems,
       ],
+    );
+  }
+
+  /// The computer in use, how it is reached, when the library last synced,
+  /// and the switch for all of it.
+  Widget _statusTile() {
+    final (tone, line) = _status();
+    final paired = m.isPaired || m.isConnected;
+    final server = m.computerRole == DeviceRole.server;
+    final sync = m.librarySync;
+    return SettingsCustomTile(
+      child: Row(
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: tone.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: tone.withValues(alpha: 0.45)),
+            ),
+            child: Icon(
+              server ? Icons.dns_rounded : Icons.computer_rounded,
+              color: tone,
+              size: 24,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  paired ? m.macName() : 'No computer yet',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: SettingsStyle.title(
+                    context,
+                  ).copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 2),
+                Text(line, style: SettingsStyle.subtitle(context)),
+                if (sync != null && _live)
+                  ValueListenableBuilder(
+                    valueListenable: sync.busy,
+                    builder: (context, busy, _) => switch (_syncLine(busy)) {
+                      null => const SizedBox.shrink(),
+                      final l => Text(
+                        l,
+                        style: SettingsStyle.subtitle(context),
+                      ),
+                    },
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Semantics(
+            label: 'Companion sync',
+            child: AppSwitch(
+              key: const ValueKey('sync-switch'),
+              value: m.enabled,
+              onChanged: _toggle,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String? _syncLine(bool busy) {
+    final sync = m.librarySync!;
+    if (busy) return 'Syncing the library…';
+    if (sync.lastError != null) {
+      return 'The last library sync failed. It tries again by itself.';
+    }
+    final at = sync.lastAt;
+    return at == null ? null : 'Library synced ${_when(at)}';
+  }
+
+  /// How the link is, as a colour and in words.
+  (Color, String) _status() {
+    final dim = context.tones.dim;
+    if (!m.enabled) {
+      return (
+        dim,
+        m.isPaired
+            ? 'Off · turn it on to reach your computer'
+            : 'Off · turn it on, then add your computer below',
+      );
+    }
+    if (m.isAsleep) return (dim, 'Paused · comes back when Mai An opens');
+    if (m.isConnected) {
+      if (m.linkProblem case final p?) {
+        return (context.warning, 'Paired, not syncing: $p');
+      }
+      final s = m.discoveredServer;
+      final ip = '${s?['ip'] ?? ''}';
+      final String how;
+      if (m.viaRemote()) {
+        // Over the tunnel: one plain line on how it got there (5.3 direct
+        // first), with the round trip.
+        final dial = m.dialLine;
+        final ms = m.remote?.pathLabel?.split(' · ').skip(1).firstOrNull;
+        how = dial == null
+            ? 'Connecting…'
+            : 'Connected\n$dial${ms == null ? '' : ' · $ms'}';
+      } else {
+        how = [
+          'Connected',
+          if (m.computerRole == DeviceRole.server) 'the server',
+          ?m.computerOs,
+          ip == '127.0.0.1' || ip == '::1' ? 'USB' : ip,
+        ].join(' · ');
+      }
+      final v = s?['features_version'];
+      final old = v != null && v != 0 && v != kFeaturesVersion;
+      return (
+        context.success,
+        old
+            ? '$how\nIt is on analysis v$v, this phone v$kFeaturesVersion: '
+                  'update both'
+            : how,
+      );
+    }
+    if (m.isSearching) {
+      // What was actually tried and what each path said, not a bare
+      // "Searching": the last round's findings, or the path being tried
+      // before the first round is over.
+      final now =
+          m.searchDetail ??
+          (m.trying != null
+              ? 'Trying ${m.trying}…'
+              : 'Looking for your computer…');
+      return (
+        context.warning,
+        m.lastError.isEmpty ? now : '${m.lastError} · $now',
+      );
+    }
+    return (dim, 'Not connected · looks for your computer when Mai An is open');
+  }
+
+  /// The songs the computer has waiting for this phone, while there are any.
+  Widget? _waitingTile() {
+    final n = m.pendingFromMac, held = m.heldForHome;
+    if (!_live || (n == 0 && held == 0)) return null;
+    final songs = n > 0 ? n : held;
+    return SettingsTile.action(
+      leading: SettingsIcon(
+        Icons.download_for_offline_rounded,
+        color: context.success,
+      ),
+      title: 'Download $songs song${songs == 1 ? '' : 's'}',
+      subtitle: held > 0
+          ? 'Waiting for a free connection: home, the cable, or a direct '
+                'path on Wi-Fi'
+          : 'Ready on the computer',
+      onTap: _downloadTransfers,
     );
   }
 
@@ -776,6 +751,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         color: c == now ? null : context.tones.dim,
       ),
       title: c.label,
+      // The one picked stands out, not the two that can be tapped.
+      titleColor: c == now
+          ? Theme.of(context).colorScheme.primary
+          : context.tones.text,
       subtitle: switch (c) {
         SyncChoice.mirrorLower when c == now =>
           'Every song in the library, kept here as '
@@ -813,18 +792,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                 SettingsOption(f, f.shortLabel, subtitle: _formatLine(f)),
             ],
             onChanged: (f) => choose(SyncChoice.mirrorLower, lower: f),
-          ),
-        if (st != null)
-          SettingsPickerTile<StreamMode>(
-            leading: const SettingsIcon(Icons.wifi_rounded),
-            title: 'Stream songs',
-            subtitle: st.mode.line,
-            value: st.mode,
-            options: [
-              for (final x in StreamMode.values)
-                SettingsOption(x, x.label, subtitle: x.line),
-            ],
-            onChanged: (x) => unawaited(st.setMode(x)),
           ),
         if (widget.freeUp case final lib?)
           SettingsTile(
@@ -880,6 +847,17 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         'there without asking, Wi-Fi only never does. A song kept whole '
         'plays even when streaming is off.',
     children: [
+      SettingsPickerTile<StreamMode>(
+        leading: const SettingsIcon(Icons.wifi_rounded),
+        title: 'Stream songs',
+        subtitle: st.mode.line,
+        value: st.mode,
+        options: [
+          for (final x in StreamMode.values)
+            SettingsOption(x, x.label, subtitle: x.line),
+        ],
+        onChanged: (x) => unawaited(st.setMode(x)),
+      ),
       SettingsTile.toggle(
         leading: const SettingsIcon(Icons.signal_cellular_alt_rounded),
         title: 'Stream originals on metered networks',
@@ -945,7 +923,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
 
   /// Every device of the household but this phone, computers first: which
   /// one this phone uses, and letting go of one.
-  Widget? _devicesSection() {
+  Widget _devicesSection() {
     final known = m.known.all;
     final rows = <(KnownComputer?, DeviceRecord?)>[
       for (final k in known) (k, _recordOf(k)),
@@ -956,15 +934,19 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         if (d.uid != m.selfUid && !listed.contains(d.uid)) d,
     ]..sort((a, b) => (a.isPhone ? 1 : 0) - (b.isPhone ? 1 : 0));
     rows.addAll([for (final d in rest) (null, d)]);
-    if (rows.isEmpty) return null;
     final accent = Theme.of(context).colorScheme.primary;
     return SettingsSection(
       header: 'Devices',
       info:
-          'The devices that share your library. The phone goes to the server '
-          'when it reaches it, else to the computer it used last; set one to '
-          'always use it when it answers. Pair another computer with Find '
-          'computer, or a QR code in More.',
+          'The devices that share your library; tap one for what you can do '
+          'with it. The phone goes to the server when it reaches it, else to '
+          'the computer it used last, unless you set one to always be used.\n\n'
+          'In low power, a computer only syncs the library and sends and '
+          'receives songs. Analysis, converting copies, file checks and Mirror '
+          'at lower res wait until you turn it off. A song you stream is still '
+          'converted when it needs to be, one at a time. Free up space may not '
+          'count songs newly added there, because the computer has not checked '
+          'those files yet.',
       children: [
         for (final (k, d) in rows)
           Builder(
@@ -1005,6 +987,64 @@ class SyncHubGroupState extends State<SyncHubGroup> {
               );
             },
           ),
+        SettingsAnchor(
+          id: 'companion.manual_ip',
+          child: Builder(
+            builder: (row) => SettingsTile(
+              leading: const SettingsIcon(Icons.add_rounded),
+              title: _finding ? 'Searching…' : 'Add a computer',
+              titleColor: accent,
+              subtitle: known.isEmpty
+                  ? 'Open Mai An Companion on it first'
+                  : null,
+              trailing: _finding
+                  ? SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: accent,
+                      ),
+                    )
+                  : null,
+              onTap: _finding ? null : () => _addComputer(row),
+            ),
+          ),
+        ),
+        if (_manual) ...[
+          SettingsCustomTile(
+            child: ModernTextField(
+              fieldKey: const ValueKey('manual-ip'),
+              label: "Computer's address",
+              controller: _ip,
+              hint: 'e.g. 192.168.1.50 or 192.168.1.50:8946',
+              error: _ipError,
+            ),
+          ),
+          SettingsTile.action(
+            leading: const SettingsIcon(Icons.link_rounded),
+            title: 'Connect',
+            onTap: _connectManual,
+          ),
+          SettingsTile(
+            leading: SettingsIcon(
+              Icons.close_rounded,
+              color: context.tones.dim,
+            ),
+            title: 'Close',
+            titleColor: context.tones.dim,
+            onTap: () => setState(() => _manual = false),
+          ),
+        ],
+        if (_diag.isNotEmpty)
+          SettingsCustomTile(
+            child: SelectableText(
+              _diag,
+              style: SettingsStyle.subtitle(
+                context,
+              ).copyWith(color: _diagOk ? context.success : context.tones.dim),
+            ),
+          ),
       ],
     );
   }
@@ -1033,13 +1073,41 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     bool inUse,
   ) async {
     final pinned = k != null && k.token == m.pinnedToken;
+    final live = inUse && m.isConnected;
+    final low = live ? m.computerLowPower : null;
     final uid = d?.uid;
     final pick = await showAnchoredMenu<String>(
       row,
       alignRight: true,
       width: 280,
       items: [
-        if (k != null && !(inUse && m.isConnected))
+        if (live) ...[
+          const AnchoredMenuItem(
+            value: 'sync',
+            label: 'Sync now',
+            leading: Icon(Icons.sync_rounded, size: 20),
+          ),
+          const AnchoredMenuItem(
+            value: 'page',
+            label: 'Open its page',
+            subtitle: 'In this phone’s browser, signed in',
+            leading: Icon(Icons.open_in_browser_rounded, size: 20),
+          ),
+          const AnchoredMenuItem(
+            value: 'test',
+            label: 'Test the connection',
+            leading: Icon(Icons.network_check_rounded, size: 20),
+          ),
+          if (low != null)
+            AnchoredMenuItem(
+              value: 'low',
+              label: 'Low power',
+              subtitle: 'It only syncs and sends songs; the rest waits',
+              checked: low,
+              leading: const Icon(Icons.battery_saver_rounded, size: 20),
+            ),
+        ],
+        if (k != null && !live)
           const AnchoredMenuItem(
             value: 'use',
             label: 'Use this computer',
@@ -1054,17 +1122,17 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             leading: const Icon(Icons.push_pin_outlined, size: 20),
           ),
         if (k != null)
-          const AnchoredMenuItem(
+          AnchoredMenuItem(
             value: 'unpair',
             label: 'Unpair from this phone',
-            leading: Icon(Icons.link_off_rounded, size: 20),
+            dividerBefore: true,
+            leading: const Icon(Icons.link_off_rounded, size: 20),
           ),
         if (uid != null && canForget(m, uid))
           AnchoredMenuItem(
             value: 'forget',
             label: 'Forget this device',
             subtitle: 'On all your devices',
-            dividerBefore: k != null,
             leading: Icon(
               Icons.delete_outline_rounded,
               size: 20,
@@ -1075,6 +1143,14 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     );
     if (!mounted) return;
     switch (pick) {
+      case 'sync':
+        m.syncNow();
+      case 'page' when !_openingPage:
+        await _openPage();
+      case 'test':
+        await _find();
+      case 'low' when !_settingLowPower:
+        await _setLowPower(!low!);
       case 'use':
         unawaited(m.useComputer(k!));
       case 'pin':
@@ -1101,7 +1177,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   String _computerLine(KnownComputer k, bool inUse) {
     final where = [
       if (k.isServer) ' · the server',
-      if (k.host.isNotEmpty) ' · ${k.host}',
+      if (inUse && m.computerLowPower == true) ' · low power',
+      if (k.host.isNotEmpty && !(inUse && m.isConnected)) ' · ${k.host}',
     ].join();
     if (inUse) {
       return (m.isConnected ? 'In use' : 'Chosen, not reached yet') + where;
@@ -1111,30 +1188,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         '${_daysAgo(DateTime.fromMillisecondsSinceEpoch(k.last))}$where';
   }
 
-  /// Low power on the connected computer (5.3), when it has the switch.
-  Widget? _lowPowerTile() {
-    final on = m.computerLowPower;
-    if (on == null) return null;
-    final name = m.macName();
-    return SettingsTile.toggle(
-      switchKey: const ValueKey('low-power-switch'),
-      leading: const SettingsIcon(Icons.battery_saver_rounded),
-      title: 'Low power on $name',
-      subtitle: on
-          ? 'Only syncs and sends songs; the rest waits'
-          : 'Off: everything runs',
-      info:
-          'In low power, $name only syncs the library and sends and receives '
-          'songs. Analysis, converting copies, file checks and Mirror at '
-          'lower res wait until you turn it off. A song you stream is still '
-          'converted when it needs to be, one at a time.\n\n'
-          'While it is on, Free up space may not count songs newly added '
-          'there, because the computer has not checked those files yet.',
-      value: on,
-      onChanged: _settingLowPower ? null : _setLowPower,
-    );
-  }
-
+  /// Low power on the connected computer (5.3), from its menu.
   bool _settingLowPower = false;
 
   Future<void> _setLowPower(bool on) async {
@@ -1159,7 +1213,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     return SettingsCustomTile(
       key: const ValueKey('sync-away'),
       child: Padding(
-        padding: const EdgeInsets.only(left: 20),
+        padding: const EdgeInsets.only(left: 60),
         child: Text(lines.join('\n'), style: SettingsStyle.subtitle(context)),
       ),
     );
@@ -1196,7 +1250,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     return SettingsAnchor(
       id: 'companion.reachable',
       child: SettingsSection(
-        header: 'Stay reachable',
+        header: 'When Mai An is closed',
         info:
             'While on, your computer can reach this phone from anywhere with Mai An '
             'closed: playlist edits, tracks and updates arrive at once. A '
@@ -1223,8 +1277,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
               title: '+1 hour',
               onTap: () => unawaited(r.extend()),
             ),
-          // Its limits only matter once it can run.
-          if (can || r.on) ...[
+          // Its limits, while there is something to limit.
+          if (r.on) ...[
             SettingsPickerTile<int>(
               leading: const SettingsIcon(Icons.timer_outlined),
               title: 'Turn off after',

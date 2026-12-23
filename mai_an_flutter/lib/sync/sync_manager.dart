@@ -2396,6 +2396,13 @@ class CompanionSyncManager extends ChangeNotifier {
     _promptPin(name, h, p);
   }
 
+  /// The user asked for a sync: the library both ways, then what waits.
+  void syncNow() {
+    touch();
+    _poke('library');
+    _poke('transfers');
+  }
+
   // ── Find Mac and manual connect (user taps) ────────────────────────────────
 
   String? _outcome([String how = '']) {
@@ -2473,7 +2480,7 @@ class CompanionSyncManager extends ChangeNotifier {
     }
     return 'No computer answered. This phone is $myIp. Check Companion Server is '
         'on; if the address the computer shows starts differently, the two '
-        "aren't on the same network. If it matches, type it under Manual IP: "
+        "aren't on the same network. If it matches, type it under Add a computer: "
         'when that fails too, this network keeps devices apart, and only '
         "your phone's hotspot or a USB cable will work.";
   }
