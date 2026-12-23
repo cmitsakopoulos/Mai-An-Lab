@@ -83,9 +83,6 @@ const _tunnelPingTimeout = Duration(seconds: 6);
 /// direct path is faster, free and needs no relay.
 const _homeCheckEvery = Duration(seconds: 60);
 
-/// After a cancelled PIN prompt (or an unpair) the same Mac is not prompted
-/// for again for this long: the probe and the beacon would reopen it at once.
-const _pinSnooze = Duration(seconds: 120);
 const _loopback = {'127.0.0.1', '::1', 'localhost'};
 
 /// Idle auto-off: in the background, with nothing playing or moving and no
@@ -562,7 +559,6 @@ class CompanionSyncManager extends ChangeNotifier {
   int _misses = 0;
   PinPrompt? _pinPrompt;
   TransferPrompt? _transferPrompt;
-  final _pinSnoozedUntil = <String, Duration>{};
   final _promptedTransferIds = <String>{};
   final _notifiedTransferIds = <String>{};
   Duration? _bgPolledAt;
@@ -955,6 +951,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// The user picked [k] from the list: move to it now.
   Future<void> useComputer(KnownComputer k) async {
     if (k.token == _token && isConnected) return;
+    remote?.askAgain();
     if (k.token != _token) {
       endPlaybackUploads();
     }
@@ -1709,7 +1706,10 @@ class CompanionSyncManager extends ChangeNotifier {
     _stopLive('sync-off');
     _afterLive(() => !_enabled, () => remote?.stop());
     _gen++;
-    if (_pinPrompt case final p?) host.dismissPinPrompt(p);
+    if (_pinPrompt case final p?) {
+      _pinPrompt = null; // Not the user's no.
+      host.dismissPinPrompt(p);
+    }
     if (_transferPrompt case final t?) host.dismissTransferPrompt(t);
     client = null;
     notifyListeners();
@@ -1878,7 +1878,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// The computer in use is told (its key for this phone ends there), then
   /// forgotten here; the next one this phone is paired with takes over.
   Future<void> _unpairCurrent() async {
-    final h = client?.host ?? _pref('companion_paired_host', '')! as String;
+    final name = _pref('companion_paired_name', '')! as String;
     final next = rankComputers(known.others(_token)).firstOrNull;
     final c = isConnected ? client : null;
     final told = c == null ? Future<void>.value() : _sayUnpaired(c, next);
@@ -1887,7 +1887,7 @@ class CompanionSyncManager extends ChangeNotifier {
     await _savePref('companion_paired_host', '');
     await _savePref('companion_paired_port', defaultCompanionPort);
     await _savePref('companion_paired_name', '');
-    if (h.isNotEmpty) _pinSnoozedUntil[h] = _clock.elapsed + _pinSnooze;
+    if (name.isNotEmpty) _pinDeclined.add(name);
     _promptedTransferIds.clear();
     _stopLive('unpaired');
     _setDisconnected();
@@ -1923,6 +1923,7 @@ class CompanionSyncManager extends ChangeNotifier {
     if (!isConnected) connectedSince = DateTime.now();
     _remoteMisses = 0;
     _serverTried = false;
+    if (viaRemote(c)) remote?.accepted();
     client = c;
     isConnected = true;
     lastError = '';
@@ -2168,6 +2169,11 @@ class CompanionSyncManager extends ChangeNotifier {
       _roundOver(missed);
       return;
     }
+    if (r.refused) {
+      missed.add(r.trouble!);
+      _roundOver(missed);
+      return;
+    }
     _setTrying('the remote link');
     final rp = await r.ensureRunning();
     if (rp != null && !_attending) {
@@ -2219,7 +2225,8 @@ class CompanionSyncManager extends ChangeNotifier {
     if (r == null) return;
     final list = [
       for (final k in known.all)
-        if (k.p2pMac.isNotEmpty && k.token.isNotEmpty) k,
+        if (k.p2pMac.isNotEmpty && k.token.isNotEmpty && !r.refusedBy(k.p2pMac))
+          k,
     ];
     if (list.isEmpty) return;
     // The pinned computer first (Computers → Pin, 5.3 C6: it used to be
@@ -2241,7 +2248,9 @@ class CompanionSyncManager extends ChangeNotifier {
     ];
     final cur = r.macId;
     KnownComputer? want;
-    if (!_serverTried) {
+    if (r.refused) {
+      want = order.first;
+    } else if (!_serverTried) {
       _serverTried = true;
       if (server.isNotEmpty && server.first.p2pMac != cur) {
         want = server.first;
@@ -2316,7 +2325,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// saved token; the server says whether it accepts it, and an
   /// unauthorized reply leads to the PIN prompt. [interactive] (a user tap)
   /// waits its turn instead of yielding to a background attempt, allows a
-  /// slower answer, rethrows network errors and ignores the PIN snooze.
+  /// slower answer, rethrows network errors and ignores [_pinDeclined].
   Future<void> handleDiscoveredServer(
     Map<String, Object?> server, {
     bool interactive = false,
@@ -2385,10 +2394,7 @@ class CompanionSyncManager extends ChangeNotifier {
       info['name'],
       server['name'],
     ], 'Mai An Companion');
-    if (!interactive &&
-        _clock.elapsed < (_pinSnoozedUntil[h] ?? Duration.zero)) {
-      return;
-    }
+    if (!interactive && !_mayAskPin(name, h, info['uid'])) return;
     // Prompt when the user is looking; resume re-probes.
     if (host.inBackground) return;
     discoveredServer = {'name': name, 'ip': h, 'port': p};
@@ -2422,7 +2428,8 @@ class CompanionSyncManager extends ChangeNotifier {
   Future<String> findMac() async {
     if (!_enabled || isAsleep) await start();
     touch();
-    _pinSnoozedUntil.clear();
+    _pinDeclined.clear();
+    remote?.askAgain();
 
     final c = client;
     if (isConnected && c != null) {
@@ -2488,7 +2495,6 @@ class CompanionSyncManager extends ChangeNotifier {
   Future<String> connectManual(String h, int port) async {
     if (!_enabled || isAsleep) await start();
     touch();
-    _pinSnoozedUntil.remove(h);
     try {
       await handleDiscoveredServer({'ip': h, 'port': port}, interactive: true);
     } catch (e) {
@@ -2500,18 +2506,32 @@ class CompanionSyncManager extends ChangeNotifier {
 
   // ── PIN pairing ────────────────────────────────────────────────────────────
 
+  /// The computers, by name, whose PIN the user did not give: not asked
+  /// for again until they look for a computer themselves, or the app starts
+  /// anew.
+  final _pinDeclined = <String>{};
+
+  /// Whether a computer found on its own may ask for its PIN. A phone that
+  /// has its computers is only asked by one of those (it lost the pairing)
+  /// or one it is plugged into, never by whoever else is on the Wi-Fi.
+  bool _mayAskPin(String name, String h, Object? uid) {
+    if (_pinDeclined.contains(name)) return false;
+    if (known.all.isEmpty || _loopback.contains(h)) return true;
+    return h == _pref('companion_paired_host', '') ||
+        known.all.any((k) => k.host == h || (k.uid.isNotEmpty && k.uid == uid));
+  }
+
   void _promptPin(String name, String h, int port) {
     if (pinPromptOpen) return;
     final p = _pinPrompt = PinPrompt._(this, name, h, port);
     host.showPinPrompt(p);
   }
 
-  /// The UI's PIN dialog went away. Not paired: the same Mac is not asked
-  /// about again for two minutes.
+  /// The UI's PIN dialog went away. Not paired: see [_pinDeclined].
   void pinPromptClosed(PinPrompt p) {
     if (!identical(_pinPrompt, p)) return;
     _pinPrompt = null;
-    if (!p.paired) _pinSnoozedUntil[p.host] = _clock.elapsed + _pinSnooze;
+    if (!p.paired) _pinDeclined.add(p.name);
     notifyListeners();
   }
 

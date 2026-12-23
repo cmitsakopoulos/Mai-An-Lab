@@ -24,7 +24,7 @@ Widget _title(IconData icon, Color color, String text) => Row(
 
 /// manager.py `prompt_pin_dialog`: the Mac's 4-digit PIN. Connect pairs
 /// (the manager closes the dialog on success); Not now, back or a tap
-/// outside snooze this Mac for two minutes.
+/// outside mean no: it is not asked for again until the user looks.
 class PinDialog extends StatefulWidget {
   const PinDialog({super.key, required this.prompt});
   final PinPrompt prompt;

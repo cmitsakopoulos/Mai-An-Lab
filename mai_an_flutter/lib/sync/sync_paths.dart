@@ -128,6 +128,7 @@ extension SyncPaths on CompanionSyncManager {
       for (final k in const ['path', 'addr', 'rtt_ms', 'why', 'n'])
         if (e[k] != null) k: e[k],
     });
+    if (remote?.refusal(e) ?? false) return _remoteRefused();
     if (!viaRemote()) return;
     final label = remote?.pathLabel;
     if (label != _pathLabel) {
@@ -145,6 +146,29 @@ extension SyncPaths on CompanionSyncManager {
         _homeCheckedAt = null;
         unawaited(_tryHomePath(_net.lastPing ?? const {}));
     }
+  }
+
+  /// The computer the tunnel dials no longer knows this phone: the tunnel
+  /// closes, the user hears it once, and another computer is tried.
+  void _remoteRefused() {
+    final r = remote!;
+    final name = _firstNonEmpty([
+      for (final k in known.all)
+        if (k.p2pMac == r.macId) k.name,
+    ], 'The computer');
+    if (viaRemote()) {
+      _setDisconnected('The computer no longer knows this phone');
+    }
+    unawaited(r.stop());
+    if (!host.inBackground) {
+      host.snack(
+        '$name no longer knows this phone. To use it again, pair it under '
+        'Settings → Devices & Sync.',
+        icon: SyncIcon.linkOff,
+      );
+    }
+    _changed();
+    if (_attending) unawaited(probeOnce());
   }
 
   static bool _privateAddr(Object? addr) {
@@ -341,6 +365,7 @@ extension SyncWake on CompanionSyncManager {
   void woken() {
     _journal('phone.woken');
     if (!_enabled) return;
+    remote?.askAgain();
     _lookAfresh();
     if (isAsleep) {
       unawaited(start());

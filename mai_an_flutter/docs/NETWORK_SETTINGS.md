@@ -47,6 +47,10 @@ while nothing happens. No phone build is made for this alone.
 - [x] **N3 Sync this phone, Streaming**: sections, and the picked choice in
   the accent colour.
 - [x] **N4 When closed, analysis, support**: words, folded limits.
+- [x] **N5 Turned away.** The PIN is asked for once, not every two minutes,
+  and never by a stranger's computer when the phone has its own. A computer
+  that no longer knows the phone is dialled three times, not for ever; the
+  phone says so once, marks it under Devices, and tries another computer.
 - [ ] **On a real phone**: everything above. Nothing here was tried on one.
 
 ## Where things went
@@ -64,6 +68,19 @@ while nothing happens. No phone build is made for this alone.
 
 Dropped: the hint "long-press a track and choose Send to your computer". That
 menu row became Keep on the computer in 5.3.
+
+## Next, by what the link journal of 14–23 December shows
+
+1. **A computer that sleeps or closes says goodbye.** After "stopped
+   answering" the phone was back in 20 s (median, screen on, remote link), but
+   after "tunnel closed" in about 4 min. It can't tell a sleeping computer from
+   a lost network, so it searches the same way for both.
+2. **Say what to do on a Wi-Fi that keeps devices apart.** 640 of 787 path
+   readings were relayed, and songs came over the relay at 0.4 to 1 Mbit/s,
+   under what a FLAC needs. Nothing free makes the relay faster; the cable or
+   the phone's hotspot does. The status card can say so where it happens.
+3. **A quieter journal.** 798 of 5774 entries are only a new round trip on
+   the same path.
 
 ## Notes
 

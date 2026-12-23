@@ -182,6 +182,25 @@ Map<String, Object?> _t(
   'size': 3 << 20,
 };
 
+/// A remote link with no library behind it: it only counts the dials.
+class _Tunnel extends RemoteLink {
+  _Tunnel(_Host host)
+    : super(lib: null, pref: host.pref, savePref: host.savePref);
+  int dials = 0;
+
+  @override
+  bool get available => true;
+
+  @override
+  Future<int?> ensureRunning() async {
+    if (!refused) dials++;
+    return null;
+  }
+
+  @override
+  Future<void> stop() async {}
+}
+
 void main() {
   late FakeMac mac;
   late _Host host;
@@ -676,7 +695,7 @@ void main() {
       });
     });
 
-    test('no token: the PIN prompt, then two minutes of snooze', () {
+    test('no token: the PIN is asked for once, then only when looking', () {
       fakeAsync((async) {
         host.prefs['companion_paired_host'] = mac.host;
         final m = make(async)..start();
@@ -687,13 +706,89 @@ void main() {
         // Open: the probe doesn't ask again.
         async.elapse(const Duration(seconds: 9));
         expect(host.pins, hasLength(1));
-        // "Not now": snoozed for 120 s, then asked again.
+        // "Not now" is an answer: it doesn't come back by itself.
         host.dismissPinPrompt(p);
-        async.elapse(const Duration(seconds: 100));
+        async.elapse(const Duration(minutes: 10));
         expect(host.pins, hasLength(1));
-        // After a minute of looking the probe rests 15 s (5.1 N1).
-        async.elapse(const Duration(seconds: 40));
+        // The user looks for a computer: asked again.
+        m.findMac();
+        async.elapse(const Duration(seconds: 5));
         expect(host.pins, hasLength(2));
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test("someone else's computer never asks a phone that has its own", () {
+      fakeAsync((async) {
+        pair();
+        final other = FakeMac()
+          ..name = 'Stranger'
+          ..host = '192.168.1.77'
+          ..token = 'theirs';
+        final m = make(async, other: other)..start();
+        async.flushMicrotasks();
+        expect(m.isConnected, isTrue);
+        mac.up = false;
+        async.elapse(const Duration(seconds: 40));
+        expect(m.isConnected, isFalse);
+        m.handleDiscoveredServer({'ip': other.host, 'port': 8945});
+        async.elapse(const Duration(seconds: 2));
+        expect(host.pins, isEmpty);
+        // Typed by the user, it does.
+        m.connectManual(other.host, 8945);
+        async.elapse(const Duration(seconds: 2));
+        expect(host.pins.single.name, 'Stranger');
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('away, a computer that no longer knows the phone: three knocks, '
+        'said once, then the other computer', () {
+      fakeAsync((async) {
+        pair();
+        mac.up = false;
+        host.prefs['companion_p2p_mac'] = 'a' * 64;
+        host.prefs['companion_known'] = jsonEncode([
+          {'token': 'tok', 'name': 'Test Mac', 'p2p_mac': 'a' * 64, 'last': 2},
+          {'token': 'tok2', 'name': 'Box', 'p2p_mac': 'b' * 64, 'last': 1},
+        ]);
+        final m = make(async);
+        final remote = _Tunnel(host);
+        m.remote = remote;
+        m.start();
+        async.flushMicrotasks();
+        const no = {
+          'kind': 'conn.down',
+          'why': 'closed by peer: not paired (code 1)',
+        };
+        m.tunnelEvent(no);
+        m.tunnelEvent({'kind': 'conn.down', 'why': 'timed out'});
+        m.tunnelEvent(no);
+        expect(remote.refused, isFalse);
+        expect(host.snacks, isEmpty);
+        m.tunnelEvent(no);
+        expect(remote.refusedBy('a' * 64), isTrue);
+        expect(host.snacks.single, startsWith('Test Mac no longer knows'));
+        async.elapse(const Duration(seconds: 10));
+        expect(remote.macId, 'b' * 64);
+
+        // That one too: nothing is dialled any more, and the page says why.
+        for (var i = 0; i < 3; i++) {
+          m.tunnelEvent(no);
+        }
+        expect(remote.refused, isTrue);
+        async.elapse(const Duration(seconds: 5));
+        final dials = remote.dials;
+        async.elapse(const Duration(minutes: 5));
+        expect(remote.dials, dials);
+        expect(m.remoteTrouble, RemoteLink.notKnown);
+        expect(host.snacks, hasLength(2));
+        // The user looks: both are tried again.
+        m.findMac();
+        async.flushMicrotasks();
+        expect(remote.refusedBy('a' * 64), isFalse);
         m.stop();
         async.flushTimers();
       });
@@ -1267,7 +1362,7 @@ void main() {
       });
     });
 
-    test('unpair forgets the computer and snoozes it', () {
+    test('unpair forgets the computer and does not ask for it again', () {
       fakeAsync((async) {
         pair();
         final m = make(async)..start();

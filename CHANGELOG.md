@@ -58,6 +58,13 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   has what you can do with it: sync now, its page, test the connection, low
   power, always use, unpair, forget. All of streaming is in one place.
   *(Untested on devices.)*
+- **A computer asks for its PIN once.** Not now used to hold for two
+  minutes; now the phone asks again only when you look for a computer. A
+  phone that has its own computers is not asked by others on the same Wi-Fi.
+  *(Untested on devices.)*
+- **A computer that no longer knows the phone is left alone.** Away from
+  home the phone kept knocking every 30 seconds. Now it stops after three,
+  says so, and tries your other computer. *(Untested on devices.)*
 - **A phone paired again is woken once, not twice**, and by the key it has
   now: its wake ticket could stay with the pairing before. *(Untested on
   devices.)*

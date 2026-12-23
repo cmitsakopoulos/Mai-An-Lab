@@ -629,26 +629,31 @@ void main() {
     expect(find.text('Connected · macOS · 192.168.1.7'), findsOneWidget);
   });
 
-  testWidgets('Not now snoozes that computer; stop closes an open prompt', (
-    tester,
-  ) async {
-    make(tester);
-    await pumpHub(tester);
-    await connect(tester);
-    await tester.tap(find.text('Not now'));
-    await tester.pumpAndSettle();
-    expect(m.pinPromptOpen, isFalse);
-    await connect(tester);
-    expect(find.byType(AlertDialog), findsNothing, reason: 'snoozed');
+  testWidgets(
+    'Not now is kept until the user looks; stop closes an open prompt',
+    (tester) async {
+      make(tester);
+      await pumpHub(tester);
+      await connect(tester);
+      await tester.tap(find.text('Not now'));
+      await tester.pumpAndSettle();
+      expect(m.pinPromptOpen, isFalse);
+      await connect(tester);
+      expect(find.byType(AlertDialog), findsNothing, reason: 'answered');
 
-    await tester.pump(const Duration(minutes: 3));
-    await connect(tester);
-    expect(find.text('Pair with Test Mac'), findsOneWidget);
-    await m.stop();
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(m.pinPromptOpen, isFalse);
-  });
+      await tester.pump(const Duration(minutes: 3));
+      await connect(tester);
+      expect(find.byType(AlertDialog), findsNothing);
+      await m.connectManual(mac.host, mac.port);
+      await tester.pumpAndSettle();
+      expect(find.text('Pair with Test Mac'), findsOneWidget);
+      await m.stop();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(m.pinPromptOpen, isFalse);
+      await tester.pump(const Duration(minutes: 1));
+    },
+  );
 
   testWidgets('Add a computer: nothing answers, the diagnosis, an address', (
     tester,

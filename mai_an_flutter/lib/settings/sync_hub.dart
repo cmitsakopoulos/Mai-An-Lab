@@ -1180,6 +1180,11 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       if (inUse && m.computerLowPower == true) ' · low power',
       if (k.host.isNotEmpty && !(inUse && m.isConnected)) ' · ${k.host}',
     ].join();
+    if (!(inUse && m.isConnected) &&
+        k.p2pMac.isNotEmpty &&
+        (m.remote?.refusedBy(k.p2pMac) ?? false)) {
+      return "Doesn't know this phone any more · pair it again";
+    }
     if (inUse) {
       return (m.isConnected ? 'In use' : 'Chosen, not reached yet') + where;
     }

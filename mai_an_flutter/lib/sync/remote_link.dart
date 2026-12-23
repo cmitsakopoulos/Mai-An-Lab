@@ -362,6 +362,44 @@ class RemoteLink extends ChangeNotifier {
     return _cached = s;
   }
 
+  /// The computers that turned this phone away [refusals] times in a row:
+  /// they no longer know it (unpaired or forgotten there). Not dialled
+  /// again until [askAgain], pairing, or the app's next start: iroh would
+  /// knock every 30 s for as long as the phone is on.
+  final _refused = <String>{};
+  int _refusals = 0;
+  static const refusals = 3;
+
+  bool refusedBy(String mac) => _refused.contains(mac);
+
+  /// Whether the computer this phone dials turned it away.
+  bool get refused => macId != null && refusedBy(macId!);
+
+  /// One of the tunnel's events: true when the computer just turned the
+  /// phone away for good. A single refusal can be the computer starting.
+  bool refusal(Map<String, Object?> e) {
+    final mac = macId;
+    if (e['kind'] != 'conn.down' || mac == null || _pairing) return false;
+    if (!'${e['why'] ?? ''}'.contains('not paired')) return false;
+    if (++_refusals < refusals) return false;
+    _refusals = 0;
+    return _refused.add(mac);
+  }
+
+  /// The computer answered over the tunnel: it knows this phone.
+  void accepted() {
+    _refusals = 0;
+    _refused.remove(macId);
+  }
+
+  /// The user is looking, or a computer asked for this phone: try them all.
+  void askAgain() {
+    _refusals = 0;
+    _refused.clear();
+  }
+
+  bool _pairing = false;
+
   /// Called on every connection that isn't the tunnel itself: enroll with
   /// a Mac that offers the remote link and doesn't hold this phone's key.
   Future<void> enrollIfNeeded(
@@ -373,12 +411,16 @@ class RemoteLink extends ChangeNotifier {
     try {
       await _secret();
       final me = myId;
-      if (p['phone'] == me && p['id'] == macId && macId != null) return;
+      if (p['phone'] == me && p['id'] == macId && macId != null) {
+        accepted();
+        return;
+      }
       final r = await c.p2pEnroll(me!);
       final mac = r['id'];
       if (mac is! String || mac.isEmpty) return;
       final changed = mac != macId;
       await _savePref('companion_p2p_mac', mac);
+      accepted();
       lastError = null;
       debugPrint('Remote link: enrolled with Mac ${mac.substring(0, 10)}…');
       // A tunnel to a previous Mac is useless now.
@@ -405,6 +447,8 @@ class RemoteLink extends ChangeNotifier {
     await stop();
     await _savePref('companion_p2p_mac', code.id);
     await _savePref('companion_p2p_relay', code.relay ?? '');
+    _pairing = true;
+    final was = _refused.remove(code.id);
     try {
       final port = await ensureRunning();
       if (port == null) {
@@ -424,13 +468,16 @@ class RemoteLink extends ChangeNotifier {
       await stop();
       await _savePref('companion_p2p_mac', prev ?? '');
       await _savePref('companion_p2p_relay', prevRelay ?? '');
+      if (was) _refused.add(code.id);
       rethrow;
+    } finally {
+      _pairing = false;
     }
   }
 
   /// Starts the tunnel if enrolled (no-op while it runs); its port, or null.
   Future<int?> ensureRunning() async {
-    if (!enrolled) return null;
+    if (!enrolled || refused) return null;
     if (_tunnel case final t?) return t.localPort;
     final f = _starting ??= _start();
     try {
@@ -470,6 +517,7 @@ class RemoteLink extends ChangeNotifier {
         return null;
       }
       _tunnel = t;
+      _refusals = 0;
       _events = t.events().listen((e) {
         if (!identical(_tunnel, t)) return;
         onEvent?.call(e);
@@ -490,17 +538,19 @@ class RemoteLink extends ChangeNotifier {
     }
   }
 
+  static const notKnown =
+      "The computer doesn't know this phone any more. Connect at home or "
+      'over the cable, or scan its QR code, to pair again.';
+
   /// Why the tunnel doesn't reach the Mac (A7), for Companion & Sync; null
   /// while it's connected, not running, or still trying for the first time.
   String? get trouble {
+    if (refused) return notKnown;
     if (_tunnel == null) return null;
     final s = status();
     if (s['connected'] == true) return null;
     final err = '${s['last_error'] ?? ''}';
-    if (err.contains('not paired')) {
-      return "The computer doesn't know this phone any more. Connect at home or "
-          'over the cable, or scan its QR code, to pair again.';
-    }
+    if (err.contains('not paired')) return notKnown;
     final c = relayCheck;
     if (c != null && c['ok'] == false) return '${c['error']}';
     if (err.isEmpty) return null;
