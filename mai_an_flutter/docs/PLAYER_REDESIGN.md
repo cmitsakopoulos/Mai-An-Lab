@@ -48,6 +48,7 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 | D3 | Lyrics about 0.5 s off at times: two causes fixed | Done, needs phone |
 | D4 | Mini player: full cover, progress on the outline. Live bitrate | Done, needs phone |
 | D5 | Mini player: hold play/pause to go through the queue; no Next button | Done, needs phone |
+| D6 | Full player: everything centred on the middle of the screen | Done, needs phone |
 
 Order: P1, C1, L1, then P2 and P3 together, F1, P4, R1 to R4, P5, Z1. C1 comes
 early because the lyrics, the seek bar and the road all depend on it. F1 and P4
@@ -522,6 +523,13 @@ the song pulls the next one in from the right. A test found an error when the mi
 player went away under the finger.
 
 **Needs phone.** The speed, the ticks, and whether a slow tap still feels like a tap.
+
+### D6, 2026-12-23: centred on the screen
+
+From the top of the cover to the bottom of the play button, the middle is the middle of
+the screen. Before, it all stood on the bottom and the room to spare was above the
+cover. The lyrics leave the buttons where they are. Side by side, each half is centred.
+On phones too small for the cover at full width it fills the page, as before.
 
 ## Decisions
 

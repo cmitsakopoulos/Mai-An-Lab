@@ -229,6 +229,54 @@ void main() {
       expect(find.byType(NowPlaying), findsNothing);
     }, variant: phones);
   }
+  for (final (size, safe) in const [
+    (Size(390, 844), FakeViewPadding(top: 47, bottom: 34)),
+    (Size(412, 915), FakeViewPadding(top: 50, bottom: 24)),
+    (Size(360, 800), FakeViewPadding(top: 24, bottom: 24)),
+    (Size(430, 932), FakeViewPadding(top: 59, bottom: 34)),
+    (Size(834, 1194), FakeViewPadding(top: 24, bottom: 20)),
+    (Size(1194, 834), FakeViewPadding(top: 24, bottom: 20)),
+  ]) {
+    testWidgets('$size: the cover to the last button is centred on the screen, '
+        'and lyrics move no button', (tester) async {
+      final p = await openPlayer(
+        tester,
+        size,
+        1,
+        Brightness.dark,
+        padding: safe,
+      );
+      final button = find.byType(PlayButton);
+      final cover = tester.getRect(find.byType(ArtHero));
+      final last = tester.getRect(button);
+      if (size.width < size.height) {
+        expect(
+          (cover.top + last.bottom) / 2,
+          moreOrLessEquals(size.height / 2, epsilon: 1),
+        );
+        expect(cover.top, greaterThanOrEqualTo(safe.top + 44));
+        expect(
+          tester.getRect(find.byType(QualityButton)).top,
+          moreOrLessEquals(cover.bottom + 1),
+        );
+      } else {
+        for (final (top, bottom) in [
+          (cover.top, tester.getRect(find.byType(QualityButton)).bottom),
+          (tester.getRect(find.text('Hyperballad').last).top, last.bottom),
+        ]) {
+          expect(
+            (top + bottom) / 2,
+            moreOrLessEquals(size.height / 2, epsilon: 9),
+          );
+        }
+      }
+      await tester.tap(find.text('Lyrics'));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(button), last);
+      expect(p.queue.currentIndex, 0);
+    });
+  }
+
   testWidgets('Safe portrait to landscape, lyrics and remote controls', (
     tester,
   ) async {

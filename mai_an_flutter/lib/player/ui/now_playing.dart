@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -79,6 +80,11 @@ class _NowPlayingState extends State<NowPlaying> {
   @override
   Widget build(BuildContext context) {
     final accent = controlAccent(context);
+    // The middle of the screen, from where the page under the handle begins.
+    final middle =
+        MediaQuery.sizeOf(context).height / 2 -
+        MediaQuery.paddingOf(context).top -
+        _Handle.height;
     return Scaffold(
       backgroundColor: context.tones.bg,
       body: GestureDetector(
@@ -106,7 +112,7 @@ class _NowPlayingState extends State<NowPlaying> {
                       Expanded(
                         child: LayoutBuilder(
                           builder: (context, box) =>
-                              _page(context, box, transport, accent),
+                              _page(context, box, middle, transport, accent),
                         ),
                       ),
                     ],
@@ -123,9 +129,17 @@ class _NowPlayingState extends State<NowPlaying> {
   /// The cover on a large tablet.
   static const _widest = 640.0;
 
+  /// Between the cover and the line about its quality.
+  static const _gap = 1.0;
+
+  /// Room under the last button.
+  static double _under(BuildContext context) =>
+      MediaQuery.sizeOf(context).height < 700 ? 8 : 16;
+
   Widget _page(
     BuildContext context,
     BoxConstraints box,
+    double middle,
     PlayerTransport transport,
     Color accent,
   ) {
@@ -140,15 +154,21 @@ class _NowPlayingState extends State<NowPlaying> {
     if (wide) {
       return Row(
         children: [
-          Expanded(child: media),
+          Expanded(
+            child: _lyrics ? media : _Centred(middle: middle, child: media),
+          ),
           Expanded(
             child: _scroller(
               ConstrainedBox(
                 constraints: BoxConstraints(minHeight: box.maxHeight),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 520),
-                    child: controls,
+                child: _Centred(
+                  middle: middle,
+                  child: Center(
+                    heightFactor: 1,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 520),
+                      child: controls,
+                    ),
                   ),
                 ),
               ),
@@ -160,11 +180,18 @@ class _NowPlayingState extends State<NowPlaying> {
     return _scroller(
       _MediaOverControls(
         height: box.maxHeight,
+        middle: middle,
+        cover: math.min(box.maxWidth - 2 * pad, _widest),
+        under: _under(context),
         minMedia: _lyrics
             ? math.max(200, 100 + scaler.scale(14) * 8)
             : (large ? 180 : 220),
         media: media,
+        quality: _lyrics && large
+            ? const SizedBox.shrink()
+            : QualityButton(player: p, accent: accent),
         controls: Center(
+          heightFactor: 1,
           child: ConstrainedBox(
             // As wide as the widest cover, its margins included.
             constraints: BoxConstraints(maxWidth: _widest + 2 * pad),
@@ -210,17 +237,17 @@ class _NowPlayingState extends State<NowPlaying> {
                     seeking: _held,
                   ),
                 ),
-                if (!large) QualityButton(player: p, accent: accent),
+                if (wide && !large) QualityButton(player: p, accent: accent),
               ],
             ),
           )
         : Padding(
             key: const ValueKey('cover'),
-            padding: EdgeInsets.fromLTRB(pad, 8, pad, 0),
-            // Room to spare goes above the cover rather than between it and
-            // the names under it.
+            padding: EdgeInsets.fromLTRB(pad, wide ? 8 : 0, pad, 0),
             child: Align(
-              alignment: wide ? Alignment.center : Alignment.bottomCenter,
+              // Right above the quality and the names.
+              alignment: Alignment.bottomCenter,
+              heightFactor: wide ? 1 : null,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -233,8 +260,10 @@ class _NowPlayingState extends State<NowPlaying> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 1),
-                  QualityButton(player: p, accent: accent),
+                  if (wide) ...[
+                    const SizedBox(height: _gap),
+                    QualityButton(player: p, accent: accent),
+                  ],
                 ],
               ),
             ),
@@ -282,7 +311,7 @@ class _NowPlayingState extends State<NowPlaying> {
       ),
     ];
     return Padding(
-      padding: EdgeInsets.fromLTRB(pad, 4, pad, short ? 8 : 16),
+      padding: EdgeInsets.fromLTRB(pad, 4, pad, _under(context)),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -447,6 +476,8 @@ class _Names extends StatelessWidget {
 class _Handle extends StatelessWidget {
   const _Handle({super.key});
 
+  static const height = 44.0;
+
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
@@ -456,7 +487,7 @@ class _Handle extends StatelessWidget {
       onTap: () => Navigator.of(context).maybePop(),
       child: SizedBox(
         width: double.infinity,
-        height: 44,
+        height: height,
         child: Center(
           child: Container(
             width: 40,
@@ -686,29 +717,88 @@ class _ClosesFromTopState extends State<_ClosesFromTop> {
   );
 }
 
-/// The controls at their own height, and the cover or lyrics in all the room
-/// that is left, but never less than [minMedia]: then the page scrolls.
-class _MediaOverControls extends MultiChildRenderObjectWidget {
-  _MediaOverControls({
-    required this.height,
-    required this.minMedia,
-    required Widget media,
-    required Widget controls,
-  }) : super(children: [media, controls]);
+/// Its child at its own height, with the middle of it at [middle] as far as
+/// there is room.
+class _Centred extends SingleChildRenderObjectWidget {
+  const _Centred({required this.middle, required super.child});
 
-  final double height, minMedia;
+  final double middle;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderMediaOverControls(height, minMedia);
+      _RenderCentred(middle);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderCentred renderObject) =>
+      renderObject.middle = middle;
+}
+
+class _RenderCentred extends RenderShiftedBox {
+  _RenderCentred(this._middle) : super(null);
+
+  double _middle;
+  set middle(double v) {
+    if (v == _middle) return;
+    _middle = v;
+    markNeedsLayout();
+  }
+
+  @override
+  void performLayout() {
+    final child = this.child!;
+    child.layout(constraints.copyWith(minHeight: 0), parentUsesSize: true);
+    // All the height there is; in a page that scrolls, what it must have.
+    size = Size(
+      child.size.width,
+      constraints.hasBoundedHeight
+          ? constraints.maxHeight
+          : constraints.constrainHeight(child.size.height),
+    );
+    final h = child.size.height;
+    (child.parentData! as BoxParentData).offset = Offset(
+      0,
+      (_middle - h / 2).clamp(0, math.max(0, size.height - h)),
+    );
+  }
+}
+
+/// The cover or the lyrics, the line about the quality, and the controls.
+///
+/// All of it, from the top of the cover to the last button, has its middle at
+/// [middle], the middle of the screen, where there is room for that. The
+/// lyrics leave the controls where the cover has them, and take the rest. The
+/// cover or lyrics get no less than [minMedia]: then the page scrolls.
+class _MediaOverControls extends MultiChildRenderObjectWidget {
+  _MediaOverControls({
+    required this.height,
+    required this.middle,
+    required this.cover,
+    required this.under,
+    required this.minMedia,
+    required Widget media,
+    required Widget quality,
+    required Widget controls,
+  }) : super(children: [media, quality, controls]);
+
+  /// Of the page; [middle] counts from its top.
+  final double height, middle;
+
+  /// The cover's side when nothing limits it, and the room under the last
+  /// button.
+  final double cover, under;
+  final double minMedia;
+
+  List<double> get _sizes => [height, middle, cover, under, minMedia];
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderMediaOverControls(_sizes);
 
   @override
   void updateRenderObject(
     BuildContext context,
     _RenderMediaOverControls renderObject,
-  ) => renderObject
-    ..height = height
-    ..minMedia = minMedia;
+  ) => renderObject.sizes = _sizes;
 }
 
 class _Slot extends ContainerBoxParentData<RenderBox> {}
@@ -717,18 +807,12 @@ class _RenderMediaOverControls extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, _Slot>,
         RenderBoxContainerDefaultsMixin<RenderBox, _Slot> {
-  _RenderMediaOverControls(this._height, this._minMedia);
+  _RenderMediaOverControls(this._sizes);
 
-  double _height, _minMedia;
-  set height(double v) {
-    if (v == _height) return;
-    _height = v;
-    markNeedsLayout();
-  }
-
-  set minMedia(double v) {
-    if (v == _minMedia) return;
-    _minMedia = v;
+  List<double> _sizes;
+  set sizes(List<double> v) {
+    if (listEquals(v, _sizes)) return;
+    _sizes = v;
     markNeedsLayout();
   }
 
@@ -739,14 +823,33 @@ class _RenderMediaOverControls extends RenderBox
 
   @override
   void performLayout() {
+    final [height, middle, cover, under, minMedia] = _sizes;
     final w = constraints.maxWidth;
     final media = firstChild!, controls = lastChild!;
-    controls.layout(BoxConstraints.tightFor(width: w), parentUsesSize: true);
-    final h = math.max(_minMedia, _height - controls.size.height);
-    media.layout(BoxConstraints.tightFor(width: w, height: h));
+    final quality = childAfter(media)!;
+    final wide = BoxConstraints.tightFor(width: w);
+    controls.layout(wide, parentUsesSize: true);
+    // No wider than it is: it takes taps above itself, over the cover's end.
+    quality.layout(wide.loosen(), parentUsesSize: true);
+    const gap = _NowPlayingState._gap;
+    final below = gap + quality.size.height + controls.size.height;
+    var room = math.max(minMedia - gap - quality.size.height, height - below);
+    // Standing on the bottom of the page, how far its middle is too low; it
+    // goes up by that, if the cover leaves as much. The handle has room of
+    // its own.
+    final top = room - math.min(cover, room), bottom = room + below - under;
+    room -= ((top + bottom) / 2 - middle).clamp(0.0, math.max(0.0, top));
+    media.layout(BoxConstraints.tightFor(width: w, height: room));
     (media.parentData! as _Slot).offset = Offset.zero;
-    (controls.parentData! as _Slot).offset = Offset(0, h);
-    size = constraints.constrain(Size(w, h + controls.size.height));
+    (quality.parentData! as _Slot).offset = Offset(
+      (w - quality.size.width) / 2,
+      room + gap,
+    );
+    (controls.parentData! as _Slot).offset = Offset(
+      0,
+      room + gap + quality.size.height,
+    );
+    size = constraints.constrain(Size(w, math.max(height, room + below)));
   }
 
   @override
