@@ -7,12 +7,16 @@ import 'package:mai_an_core/catalogue.dart'
 import '../../ui/frost.dart';
 import '../../ui/tokens.dart';
 import '../player_controller.dart';
+import '../song_clock.dart';
+import 'lyrics_line.dart';
+import 'player_transport.dart';
 
 /// Lyrics (5.1): the words of the song playing, in place of the artwork on
 /// Now playing. Kept in the library (`song_lyrics`), never in the files;
 /// looked up when first opened, by the Companion when one is linked.
-/// Timed ones follow the song: the line being sung lit and kept in view,
-/// and a tap on a line plays from there.
+/// Timed ones follow the song, on this phone or on the computer it plays on:
+/// the line being sung stands out and stays in one place, and a tap on a
+/// line plays from there.
 class LyricsPanel extends StatefulWidget {
   const LyricsPanel({super.key, required this.player, required this.accent});
 
@@ -35,7 +39,18 @@ class LyricsPanelState extends State<LyricsPanel> {
 
   List<LyricLine> _lines = const [];
   List<GlobalKey> _keys = const [];
-  int _cur = -2;
+  final _moment = ValueNotifier(const LyricMoment());
+  late final SongClock _clock;
+
+  /// A line starts to light this long before it is sung, so it is lit when
+  /// the voice comes in rather than catching up with it.
+  static const _lead = 180;
+
+  /// A rest at the start long enough to show as one.
+  static const _intro = 4000;
+
+  /// The longest a change of line takes.
+  static const _move = 350;
 
   /// Until when scrolling by hand holds the follow off.
   DateTime _heldUntil = DateTime(0);
@@ -44,30 +59,34 @@ class LyricsPanelState extends State<LyricsPanel> {
   @override
   void initState() {
     super.initState();
-    p.addListener(_onPlayer);
-    p.position.addListener(_onPos);
+    _clock = SongClock(p, next: _next, onTime: _onTime);
     _load();
   }
 
   @override
   void dispose() {
-    p.removeListener(_onPlayer);
-    p.position.removeListener(_onPos);
+    _clock.dispose();
     _unhold?.cancel();
+    _moment.dispose();
     super.dispose();
   }
 
-  void _onPlayer() {
-    if (p.currentPath != _path) _load();
+  void _onTime(Duration now) {
+    if (!mounted) return;
+    if (PlayerTransport(p).songPath != _path) {
+      _load();
+      return;
+    }
+    _show(now);
   }
 
   Future<void> _load({bool force = false}) async {
-    final path = p.currentPath, ask = p.lyricsOf, n = ++_ask;
+    final path = PlayerTransport(p).songPath, ask = p.lyricsOf, n = ++_ask;
     setState(() {
       _path = path;
       _error = null;
       _loading = path.isNotEmpty && ask != null;
-      if (!force) _show(null);
+      if (!force) _take(null);
     });
     if (!_loading) return;
     SongLyrics? got;
@@ -83,7 +102,7 @@ class LyricsPanelState extends State<LyricsPanel> {
     setState(() {
       _loading = false;
       _error = err;
-      if (got != null || !force) _show(got);
+      if (got != null || !force) _take(got);
     });
     if (force && err == null) {
       p.say(
@@ -92,29 +111,89 @@ class LyricsPanelState extends State<LyricsPanel> {
             : 'LRCLIB has none for this song',
       );
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) => _onPos(jump: true));
+    _settle();
   }
 
-  void _show(SongLyrics? l) {
+  /// New words are laid out next: go to the current line without a glide,
+  /// and wait for the line after it.
+  void _settle() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) _clock.replan();
+  });
+
+  void _take(SongLyrics? l) {
     _l = l;
-    _lines = l?.lines ?? const [];
+    final all = l?.lines ?? const <LyricLine>[];
+    _lines = [
+      // The rest before the first line counts down like any other.
+      if (all.isNotEmpty && all.first.text.isNotEmpty && all.first.ms >= _intro)
+        const LyricLine(0, ''),
+      for (final (i, line) in all.indexed)
+        // Files often mark one rest several times over.
+        if (line.text.isNotEmpty || i == 0 || all[i - 1].text.isNotEmpty) line,
+    ];
     _keys = [for (final _ in _lines) GlobalKey()];
-    _cur = -2;
+    _moment.value = const LyricMoment();
   }
 
-  void _onPos({bool jump = false}) {
-    if (_lines.isEmpty || !mounted) return;
-    // A little ahead: a line lights as it starts to be sung, not after.
-    final i = lyricIndexAt(_lines, p.position.value.inMilliseconds + 250);
-    if (i == _cur && !jump) return;
-    final was = _cur;
-    setState(() => _cur = i);
-    _follow(jump || (i - was).abs() > 3);
+  /// When what [now] shows changes next: a line, a word, or a step of a rest.
+  Duration? _next(Duration now) {
+    if (_lines.isEmpty) return null;
+    final at = now.inMilliseconds + _lead;
+    final i = lyricIndexAt(_lines, at);
+    var to = i + 1 < _lines.length ? _lines[i + 1].ms : null;
+    if (i >= 0) {
+      final line = _lines[i];
+      for (final w in line.words) {
+        if (w.ms > at) {
+          if (to == null || w.ms < to) to = w.ms;
+          break;
+        }
+      }
+      if (line.text.isEmpty && to != null) {
+        final step = _gapStep(line.ms, to);
+        to = line.ms + ((at - line.ms) ~/ step + 1) * step;
+      }
+    }
+    return to == null ? null : Duration(milliseconds: to - _lead);
   }
+
+  /// How long one step of the dots takes in a rest from [from] to [to].
+  static int _gapStep(int from, int to) =>
+      ((to - from) / LyricGapDots.steps).ceil().clamp(150, 1 << 31);
+
+  void _show(Duration now) {
+    if (_lines.isEmpty) return;
+    final at = now.inMilliseconds + _lead;
+    final was = _moment.value;
+    final i = lyricIndexAt(_lines, at);
+    final line = i < 0 ? null : _lines[i];
+    final end = i + 1 < _lines.length ? _lines[i + 1].ms : null;
+    final moved = i != was.line;
+    final jump = moved && (was.line == -2 || (i - was.line).abs() > 3);
+    // Quick lines settle quicker, so the movement never falls behind.
+    final move = MediaQuery.disableAnimationsOf(context) || jump
+        ? 0
+        : end == null
+        ? _move
+        : ((end - (line?.ms ?? 0)) * .6).round().clamp(120, _move);
+    _moment.value = LyricMoment(
+      line: i,
+      word: line == null ? 0 : line.words.where((w) => w.ms <= at).length,
+      gap: line == null || line.text.isNotEmpty || end == null
+          ? 0
+          : (at - line.ms) ~/ _gapStep(line.ms, end),
+      move: moved ? Duration(milliseconds: move) : was.move,
+      reading: _held,
+    );
+    if (moved) _follow(jump);
+  }
+
+  bool get _held => DateTime.now().isBefore(_heldUntil);
 
   void _follow(bool jump) {
-    if (DateTime.now().isBefore(_heldUntil) || _cur < 0) return;
-    final ctx = _keys[_cur].currentContext;
+    final at = _moment.value;
+    if (_held || at.line < 0 || at.line >= _keys.length) return;
+    final ctx = _keys[at.line].currentContext;
     if (ctx == null) return;
     // Follow only inside the lyrics. A new line must not yank the outer
     // player away from the controls while the user is seeking.
@@ -123,8 +202,11 @@ class LyricsPanelState extends State<LyricsPanel> {
       alignment: 0.36,
       duration: jump || MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
-          : const Duration(milliseconds: 380),
-      curve: Curves.easeOutCubic,
+          : at.move > Duration.zero
+          ? at.move
+          : const Duration(milliseconds: _move),
+      // The same movement as the lines themselves.
+      curve: Tokens.curveIn,
     );
   }
 
@@ -134,14 +216,17 @@ class LyricsPanelState extends State<LyricsPanel> {
     _unhold = Timer(const Duration(seconds: 5), () {
       if (!mounted) return;
       setState(() {});
+      _clock.replan();
       _follow(false);
     });
     setState(() {});
+    _clock.replan();
   }
 
   void _resume() {
     _unhold?.cancel();
     setState(() => _heldUntil = DateTime(0));
+    _clock.replan();
     _follow(false);
   }
 
@@ -225,8 +310,9 @@ class LyricsPanelState extends State<LyricsPanel> {
       if (!mounted || path != _path) return;
       setState(() {
         _error = null;
-        _show(l);
+        _take(l);
       });
+      _settle();
       p.say('Lyrics saved');
     } catch (_) {
       p.say('Couldn’t save the lyrics');
@@ -241,6 +327,8 @@ class LyricsPanelState extends State<LyricsPanel> {
 
   @override
   Widget build(BuildContext context) {
+    // Under another page or sheet there is nothing to keep up with.
+    _clock.active = ModalRoute.isCurrentOf(context) ?? true;
     final l = _l;
     Widget body;
     if (_path.isEmpty) {
@@ -309,14 +397,25 @@ class LyricsPanelState extends State<LyricsPanel> {
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (var i = 0; i < _lines.length; i++) _line(i),
-            const SizedBox(height: 160),
+            for (final (i, line) in _lines.indexed)
+              LyricLineView(
+                key: _keys[i],
+                line: line,
+                index: i,
+                moment: _moment,
+                accent: widget.accent,
+                last: i == _lines.length - 1,
+                onTap: () {
+                  PlayerTransport(p).seek(Duration(milliseconds: line.ms));
+                  _resume();
+                },
+              ),
           ],
         ),
       );
     }
 
-    final held = _lines.isNotEmpty && DateTime.now().isBefore(_heldUntil);
+    final held = _lines.isNotEmpty && _held;
     return Column(
       children: [
         Row(
@@ -411,43 +510,18 @@ class LyricsPanelState extends State<LyricsPanel> {
             stops: [0, 0.07, 0.88, 1],
           ).createShader(r),
           blendMode: BlendMode.dstIn,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.only(top: 18, bottom: 24),
-            child: SizedBox(width: double.infinity, child: child),
+          child: LayoutBuilder(
+            builder: (context, box) => SingleChildScrollView(
+              padding: EdgeInsets.only(
+                top: 18,
+                // Timed: the last line can stand where every other did.
+                bottom: _lines.isEmpty ? 24 : box.maxHeight * .64,
+              ),
+              child: SizedBox(width: double.infinity, child: child),
+            ),
           ),
         ),
       );
-
-  Widget _line(int i) {
-    final ln = _lines[i];
-    final now = i == _cur, past = i < _cur;
-    final gap = ln.text.trim().isEmpty;
-    return InkWell(
-      key: _keys[i],
-      borderRadius: BorderRadius.circular(10),
-      onTap: () {
-        p.seek(Duration(milliseconds: ln.ms));
-        _resume();
-      },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
-        child: AnimatedDefaultTextStyle(
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : const Duration(milliseconds: 220),
-          style: TextStyle(
-            fontSize: 22,
-            height: 1.25,
-            fontWeight: FontWeight.w800,
-            color: now
-                ? context.tones.text
-                : context.tones.text.withValues(alpha: past ? 0.28 : 0.42),
-          ),
-          child: Text(gap ? '♪' : ln.text),
-        ),
-      ),
-    );
-  }
 
   Widget _empty(
     IconData icon,

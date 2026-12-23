@@ -24,6 +24,48 @@ plain words
       );
     });
 
+    test('word times are kept beside the same text', () {
+      List<(int, String)> words(String lrc) {
+        final l = parseLrc(lrc)!.single;
+        return [
+          for (final (i, w) in l.words.indexed)
+            (
+              w.ms,
+              l.text.substring(
+                w.at,
+                i + 1 < l.words.length ? l.words[i + 1].at : l.text.length,
+              ),
+            ),
+        ];
+      }
+
+      expect(
+        words(
+          '[offset:100]\n[00:12.30] <00:12.30>First  <00:12.50> line '
+          '<00:13.00>here<00:13.40>',
+        ),
+        [(12200, 'First '), (12400, 'line '), (12900, 'here'), (13300, '')],
+      );
+      // Words before the first time start with the line.
+      expect(words('[00:12.30]First <00:12.50>line'), [
+        (12300, 'First '),
+        (12500, 'line'),
+      ]);
+      // Syllables, without a space between them.
+      expect(words('[00:01.00]<00:01.00>Hal<00:01.20>le<00:01.40>lujah'), [
+        (1000, 'Hal'),
+        (1200, 'le'),
+        (1400, 'lujah'),
+      ]);
+      // Nothing to gain from one time, times running backwards, or a chorus
+      // whose word times fit only one of its places.
+      expect(words('[00:12.30]<00:12.30>First line'), isEmpty);
+      expect(words('[00:12.30]<00:12.90>First <00:12.50>line'), isEmpty);
+      final chorus = parseLrc('[00:05.0][00:20.0]<00:05.0>Oh <00:06.0>no')!;
+      expect(chorus.last.text, 'Oh no');
+      expect(chorus.every((l) => l.words.isEmpty), isTrue);
+    });
+
     test('text with no times is not LRC', () {
       expect(parseLrc('just\nwords'), isNull);
       expect(

@@ -1,0 +1,271 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show SongLyrics;
+import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/player/computer_remote.dart';
+import 'package:mai_an_lab/player/player_controller.dart';
+import 'package:mai_an_lab/player/queue_store.dart';
+import 'package:mai_an_lab/player/ui/lyrics_line.dart';
+import 'package:mai_an_lab/player/ui/lyrics_panel.dart';
+import 'package:mai_an_lab/ui/tokens.dart';
+
+import 'fake_backend.dart';
+
+const words = '''
+[00:06.00]First line
+[00:08.00]<00:08.00>Sung <00:08.40>word <00:09.00>by <00:09.50>word
+[00:10.00]
+[00:10.50]
+[00:22.00]After the rest
+[00:24.00]Last line
+[00:26.00]Goodbye
+''';
+
+void main() {
+  late Directory dir;
+  late FakeBackend backend;
+  late PlayerController p;
+
+  Future<void> open(WidgetTester tester, {bool still = false}) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 500);
+    addTearDown(tester.view.reset);
+    dir = Directory.systemTemp.createTempSync('lyrics');
+    backend = FakeBackend();
+    await tester.runAsync(() async {
+      p = PlayerController(
+        backend: backend,
+        store: QueueStore(dir.path),
+        prefs: Prefs(dir.path),
+        libraryTracks: () async => const [],
+      );
+      await p.init();
+      const t = Track(
+        id: 1,
+        path: '/m/1.mp3',
+        title: 'One',
+        artist: 'A',
+        album: 'B',
+        duration: 60,
+        format: 'mp3',
+      );
+      await p.playTrack(t, context: const [t]);
+      await p.settled;
+    });
+    // The tests move the time themselves.
+    backend
+      ..playing = false
+      ..emit();
+    p.lyricsOf = (path, {force = false}) async =>
+        SongLyrics.fromText(words, source: 'lrclib');
+    addTearDown(() async {
+      p.computer = null;
+      await p.flush();
+      p.dispose();
+      dir.deleteSync(recursive: true);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: MediaQuery(
+          data: MediaQueryData(
+            size: const Size(390, 500),
+            disableAnimations: still,
+          ),
+          child: Scaffold(
+            body: LyricsPanel(player: p, accent: Colors.amber),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> at(WidgetTester tester, int ms) async {
+    backend
+      ..position = Duration(milliseconds: ms)
+      ..emit();
+    await tester.pumpAndSettle();
+  }
+
+  LyricLineView view(Finder text) =>
+      (find
+              .ancestor(of: text, matching: find.byType(LyricLineView))
+              .evaluate()
+              .single
+              .widget
+          as LyricLineView);
+
+  double scaleOf(WidgetTester tester, Finder text) => tester
+      .widget<Transform>(
+        find.ancestor(of: text, matching: find.byType(Transform)).first,
+      )
+      .transform
+      .storage
+      .first;
+
+  double fadeOf(WidgetTester tester, Finder text) => tester
+      .widget<AnimatedOpacity>(
+        find.ancestor(of: text, matching: find.byType(AnimatedOpacity)).first,
+      )
+      .opacity;
+
+  testWidgets('the current line stands out, and others fade by distance', (
+    tester,
+  ) async {
+    await open(tester);
+    final first = find.text('First line'),
+        rest = find.text('After the rest'),
+        last = find.text('Last line');
+    await at(tester, 5700);
+    expect(scaleOf(tester, first), LyricLineView.restScale);
+    final height = tester.getSize(find.byType(LyricLineView).at(1));
+    // It lights just before it is sung, not on the next whole second.
+    await at(tester, 5830);
+    expect(scaleOf(tester, first), 1);
+    expect(fadeOf(tester, first), 1);
+    // It grew without being laid out again.
+    expect(tester.getSize(find.byType(LyricLineView).at(1)), height);
+    expect(fadeOf(tester, rest), lessThan(.5));
+
+    await at(tester, 22000);
+    expect(scaleOf(tester, first), LyricLineView.restScale);
+    expect(scaleOf(tester, rest), 1);
+    expect(fadeOf(tester, last), greaterThan(fadeOf(tester, first)));
+  });
+
+  testWidgets('the current line stays in one place', (tester) async {
+    await open(tester);
+    await at(tester, 22000);
+    final y = tester.getCenter(find.text('After the rest')).dy;
+    await at(tester, 24000);
+    expect(tester.getCenter(find.text('Last line')).dy, closeTo(y, 1));
+  });
+
+  testWidgets('words light as they are sung', (tester) async {
+    await open(tester);
+    List<double> alphas() {
+      final out = <double>[];
+      tester
+          .widget<RichText>(find.text('Sung word by word', findRichText: true))
+          .text
+          .visitChildren((span) {
+            if (span is TextSpan && span.text != null) {
+              out.add(span.style!.color!.a);
+            }
+            return true;
+          });
+      return out;
+    }
+
+    await at(tester, 8000);
+    expect(alphas(), [1, for (var i = 0; i < 3; i++) closeTo(.45, .01)]);
+    await at(tester, 9000);
+    expect(alphas(), [1, 1, 1, closeTo(.45, .01)]);
+  });
+
+  testWidgets('dots fill through a rest, the one at the start too', (
+    tester,
+  ) async {
+    await open(tester);
+    int filled(int i) =>
+        tester.widget<LyricGapDots>(find.byType(LyricGapDots).at(i)).filled;
+    // Two marks for one rest show once; the start has its own.
+    expect(find.byType(LyricGapDots), findsNWidgets(2));
+    await at(tester, 3000);
+    expect(filled(0), 6);
+    await at(tester, 10000);
+    expect(filled(0), 0);
+    expect(filled(1), 0);
+    await at(tester, 16000);
+    expect(filled(1), 6);
+    await at(tester, 21700);
+    expect(filled(1), 11);
+  });
+
+  testWidgets('scrolling by hand makes every line readable', (tester) async {
+    await open(tester);
+    await at(tester, 6000);
+    expect(fadeOf(tester, find.text('Goodbye')), lessThan(.5));
+    await tester.drag(find.byType(Scrollable), const Offset(0, -60));
+    await tester.pump();
+    expect(fadeOf(tester, find.text('Goodbye')), .7);
+    await tester.tap(find.text('Follow'));
+    await tester.pumpAndSettle();
+    expect(fadeOf(tester, find.text('Goodbye')), lessThan(.5));
+  });
+
+  testWidgets('Reduce Motion changes lines at once', (tester) async {
+    await open(tester, still: true);
+    await at(tester, 6000);
+    backend
+      ..position = const Duration(seconds: 22)
+      ..emit();
+    await tester.pump();
+    await tester.pump();
+    expect(scaleOf(tester, find.text('After the rest')), 1);
+    expect(tester.hasRunningAnimations, isFalse);
+  });
+
+  testWidgets('a line change redraws only the lines near it', (tester) async {
+    await open(tester);
+    await at(tester, 6000);
+    final before = tester.widget(
+      find
+          .descendant(
+            of: find.byType(LyricLineView).last,
+            matching: find.byType(AnimatedOpacity),
+          )
+          .first,
+    );
+    // "Goodbye" is far below both of these lines.
+    await at(tester, 8000);
+    expect(
+      identical(
+        before,
+        tester.widget(
+          find
+              .descendant(
+                of: find.byType(LyricLineView).last,
+                matching: find.byType(AnimatedOpacity),
+              )
+              .first,
+        ),
+      ),
+      isTrue,
+    );
+  });
+
+  testWidgets('follow the computer while it plays there', (tester) async {
+    await open(tester);
+    final asked = <String>[];
+    p.lyricsOf = (path, {force = false}) async {
+      asked.add(path);
+      return SongLyrics.fromText(words, source: 'lrclib');
+    };
+    var now = DateTime(2026);
+    final mac = ComputerRemote(p, link: () => null, clock: () => now)
+      ..on = 'Mac'
+      ..now = {'path': 'song:x', 'title': 'X', 'pos': 21000, 'playing': true};
+    addTearDown(mac.dispose);
+    p.computer = mac;
+    await tester.runAsync(() async {
+      backend.emit();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(asked, ['song:x']);
+    now = now.add(const Duration(milliseconds: 900));
+    await tester.runAsync(() async {
+      backend.emit();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(scaleOf(tester, find.text('After the rest')), 1);
+    await tester.pumpWidget(const SizedBox());
+  });
+}

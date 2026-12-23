@@ -268,7 +268,9 @@ void main() {
     expect(p.position.value.inSeconds, 8);
     await reveal(tester, find.byIcon(Icons.lyrics_rounded));
     final y = tester.getCenter(find.byIcon(Icons.lyrics_rounded)).dy;
-    p.position.value = const Duration(seconds: 16);
+    (p.backend as FakeBackend)
+      ..position = const Duration(seconds: 16)
+      ..emit();
     await tester.pumpAndSettle();
     expect(tester.getCenter(find.byIcon(Icons.lyrics_rounded)).dy, y);
     tester.platformDispatcher.accessibilityFeaturesTestValue =
@@ -277,7 +279,9 @@ void main() {
     await tester.pumpAndSettle();
     final inner = Scrollable.of(tester.element(find.text('Line 16'))).position;
     final before = inner.pixels;
-    p.position.value = const Duration(seconds: 17);
+    (p.backend as FakeBackend)
+      ..position = const Duration(seconds: 17)
+      ..emit();
     await tester.pump();
     expect(inner.pixels, greaterThan(before));
     expect(inner.isScrollingNotifier.value, isFalse);

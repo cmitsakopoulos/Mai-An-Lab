@@ -21,12 +21,19 @@ const kLyricsStatuses = ['synced', 'plain', 'instrumental', 'missing'];
 /// A miss is asked again after this long: LRCLIB grows.
 const kLyricsRetryAfter = Duration(days: 30);
 
+/// When a word of a line is sung: at [ms], from character [at] of the line's
+/// text up to the next word. One at the very end says when the line is over.
+typedef LyricWord = ({int ms, int at});
+
 /// One line of timed lyrics: when it starts (ms) and what it says ('' for
 /// a gap).
 class LyricLine {
-  const LyricLine(this.ms, this.text);
+  const LyricLine(this.ms, this.text, {this.words = const []});
   final int ms;
   final String text;
+
+  /// The times of its words; empty for most files, which only time lines.
+  final List<LyricWord> words;
 
   Map<String, Object?> toJson() => {'ms': ms, 'text': text};
 }
@@ -107,13 +114,71 @@ class SongLyrics {
 }
 
 final _stamp = RegExp(r'\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]');
-final _word = RegExp(r'<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>');
+final _word = RegExp(r'<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>');
 final _offset = RegExp(r'^\[offset:\s*([+-]?\d+)\s*\]', caseSensitive: false);
 final _meta = RegExp(r'^\[[a-z]+:.*\]$', caseSensitive: false);
 
+/// A stamp's groups (minutes, seconds, fraction) as milliseconds.
+int _stampMs(Match m) {
+  final frac = m.group(3) ?? '0';
+  final ms = switch (frac.length) {
+    1 => int.parse(frac) * 100,
+    2 => int.parse(frac) * 10,
+    _ => int.parse(frac),
+  };
+  return int.parse(m.group(1)!) * 60000 + int.parse(m.group(2)!) * 1000 + ms;
+}
+
+/// The words of a line without their times, and the times. Times that don't
+/// run forward from the line's own are worth nothing and are left out.
+(String, List<LyricWord>) _wordsOf(String line, int lineMs) {
+  final text = StringBuffer();
+  final words = <LyricWord>[];
+  var spaced = true;
+  void add(String piece, int? ms) {
+    final t = piece.replaceAll(RegExp(r'\s+'), ' ');
+    final body = spaced ? t.trimLeft() : t;
+    if (ms != null) {
+      words.add((
+        ms: ms,
+        at: text.length + (body.length - body.trimLeft().length),
+      ));
+    }
+    text.write(body);
+    if (body.isNotEmpty) spaced = body.endsWith(' ');
+  }
+
+  int? ms;
+  var from = 0;
+  for (final m in _word.allMatches(line)) {
+    add(line.substring(from, m.start), ms);
+    ms = _stampMs(m);
+    from = m.end;
+  }
+  add(line.substring(from), ms);
+  final out = text.toString().trim();
+  var last = lineMs;
+  for (final w in words) {
+    if (w.ms < last) return (out, const []);
+    last = w.ms;
+  }
+  // Words before the first time start with the line.
+  if (words.isNotEmpty && words.first.at > 0) {
+    words.insert(0, (ms: lineMs, at: 0));
+  }
+  final kept = [
+    for (final w in words) (ms: w.ms, at: w.at.clamp(0, out.length)),
+  ];
+  // A single time for the whole line says no more than the line's own.
+  return (
+    out,
+    kept.where((w) => w.at < out.length).length < 2 ? const [] : kept,
+  );
+}
+
 /// The timed lines of LRC [text], in order; null when no line has a time.
 /// A line may carry several times (a chorus); word times (`<00:12.34>`) are
-/// dropped; `[offset:±ms]` moves every line (a positive offset makes the
+/// kept beside the text, unless the line has several; `[offset:±ms]` moves every line (a positive offset makes the
 /// lyrics come earlier, as LRC has it).
 List<LyricLine>? parseLrc(String text) {
   var offset = 0;
@@ -131,21 +196,22 @@ List<LyricLine>? parseLrc(String text) {
     while (true) {
       final m = _stamp.matchAsPrefix(rest);
       if (m == null) break;
-      final frac = m.group(3) ?? '0';
-      final ms = switch (frac.length) {
-        1 => int.parse(frac) * 100,
-        2 => int.parse(frac) * 10,
-        _ => int.parse(frac),
-      };
-      times.add(
-        int.parse(m.group(1)!) * 60000 + int.parse(m.group(2)!) * 1000 + ms,
-      );
+      times.add(_stampMs(m));
       rest = rest.substring(m.end).trimLeft();
     }
     if (times.isEmpty) continue;
-    final words = rest.replaceAll(_word, '').replaceAll(RegExp(r'\s+'), ' ');
+    final (words, at) = _wordsOf(rest, times.first);
+    int shifted(int ms) => (ms - offset).clamp(0, 1 << 31);
     for (final t in times) {
-      out.add(LyricLine((t - offset).clamp(0, 1 << 31), words.trim()));
+      out.add(
+        LyricLine(
+          shifted(t),
+          words,
+          words: times.length > 1
+              ? const []
+              : [for (final w in at) (ms: shifted(w.ms), at: w.at)],
+        ),
+      );
     }
   }
   if (out.isEmpty) return null;

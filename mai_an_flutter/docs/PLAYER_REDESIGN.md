@@ -31,9 +31,9 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 | Step | What | Status |
 |---|---|---|
 | P1 | Fix the player and queue bugs | Done, needs phone |
-| C1 | Precise playback time | Not started |
+| C1 | Precise playback time | Done, needs phone |
 | F1 | Covers for songs that aren't playing yet | Not started |
-| L1 | Lyrics: on time, with a real current line | Not started |
+| L1 | Lyrics: on time, with a real current line | Done, needs phone |
 | P2 | Full player layout | Not started |
 | P3 | Player motion | Not started |
 | P4 | Queue | Not started |
@@ -79,6 +79,40 @@ what needs a phone.
   Clear and Undo with the app in the background.
 - **Tests.** `browse_controller_test` fails a different few tests on each run of
   the same code, before this work too. Nine other failures also predate it.
+
+### C1, 2026-12-23: precise playback time
+
+- **Changed.** `SongClock` (`lib/player/song_clock.dart`) wakes at an exact
+  moment of the song and re-plans on play, pause, seek, buffering and song
+  change. The computer's position is estimated between its reports and drifts
+  towards them instead of jumping; after 4 seconds without news it stops
+  guessing. Play, pause and seek on the computer show at once.
+- **Also better.** The time shown now turns with the song's own seconds. It
+  could be almost a second late before.
+- **Critical look.** The seek bar keeps the one-second tick: on a phone it moves
+  about a pixel a second, so more updates would cost battery for nothing.
+- **Battery.** One timer, no per-frame work, none while paused, hidden or
+  covered.
+- **Needs phone.** The head start (0.18 s, was 0.25 s) on the speaker and on
+  Bluetooth, and playing on a computer.
+
+### L1, 2026-12-23: lyrics
+
+- **Changed.** The current line stands at full size with a soft accent glow.
+  The others shrink and fade with distance, and the list glides in the same
+  movement (350 ms, less when lines come quickly). Rests, including one before
+  the first line, show three dots that fill until the next line. Files with
+  word times light word by word; the parser used to drop those times.
+- **Also better.** Lyrics follow the computer while it plays there. While the
+  listener scrolls by hand every line becomes readable. The last line can now
+  reach the same spot as every other.
+- **Critical look.** The first glow was too strong: it outshone the words not
+  sung yet and looked like a smudge on the light theme. It is weaker now, only
+  on sung words, and off in the light theme.
+- **Battery.** A new line redraws the lines within three of it, not the whole
+  song. Nothing moves between lines. The clock stops under the queue sheet.
+- **Left.** More room for the lyrics comes with P2's layout.
+- **Needs phone.** Timing by ear, and a song with word times.
 
 ## Decisions
 
@@ -298,15 +332,15 @@ fine for "1:42", but the arrow would jump, and timed lyrics can light up to
 This is smaller than first planned: on the phone, `livePosition` is already
 exact whenever it is read. What is missing is reading it at the right moment.
 
-- [ ] A helper that wakes up at a given song time, and re-plans on play, pause,
+- [x] A helper that wakes up at a given song time, and re-plans on play, pause,
   seek, song change and buffering. Used by lyrics, the arrow and the seek bar.
-- [ ] Playing on a computer: its position arrives once a second, so estimate in
+- [x] Playing on a computer: its position arrives once a second, so estimate in
   between. Lyrics read the phone's own time today; make them follow the
   computer.
 - [ ] Set the lyrics' head start again. 0.25 s was making up for the slow
   updates and may now be too early. Check on the speaker and on Bluetooth, which
   adds its own delay.
-- [ ] Stops completely in the background.
+- [x] Stops completely in the background.
 
 ## R1: stops, geometry and still drawing
 
@@ -395,25 +429,25 @@ only, never titles or paths):
 Today the current line only gets brighter. It keeps the size and weight of
 every other line, and it can light up late (C1).
 
-- [ ] **On time.** Each line lights from C1's clock, not the one-second tick.
-- [ ] **Clear focus.** The current line is larger, in full white with a soft
+- [x] **On time.** Each line lights from C1's clock, not the one-second tick.
+- [x] **Clear focus.** The current line is larger, in full white with a soft
   glow in the accent colour. Others shrink and fade the further they are.
-- [ ] **One connected movement.** The old line settles back as the new one
+- [x] **One connected movement.** The old line settles back as the new one
   rises, while the list glides so the current line stays in the same place.
   About 350 ms, shorter when lines come quickly, so it never falls behind.
-- [ ] **Instrumental gaps.** Three dots fill up until the next line, replacing
+- [x] **Instrumental gaps.** Three dots fill up until the next line, replacing
   the static ♪. This is exact, because both times are known.
-- [ ] **Word by word, only when the file has word times.** Some LRC files do,
+- [x] **Word by word, only when the file has word times.** Some LRC files do,
   and `parseLrc` throws them away today. Keep them, and light each word as it is
   sung. Without them, light the whole line: guessing word timing looks wrong
   straight away.
 - [ ] **More room.** Lyrics use the header space too, not only the artwork's
   square.
-- [ ] **Cheap.** Size changes by scaling, so text isn't laid out again on every
+- [x] **Cheap.** Size changes by scaling, so text isn't laid out again on every
   frame and never re-wraps mid-animation. Only lines near the current one
   animate. The glow is on one line only.
-- [ ] Untimed lyrics stay calm: readable, no false highlighting.
-- [ ] Keep tap to play from a line, holding while the user scrolls, **Follow**,
+- [x] Untimed lyrics stay calm: readable, no false highlighting.
+- [x] Keep tap to play from a line, holding while the user scrolls, **Follow**,
   and Reduce Motion.
 
 ## P1: bugs
