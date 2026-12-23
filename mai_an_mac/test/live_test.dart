@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 
 import '../src/home.dart';
 import '../src/live_link.dart';
+import '../src/os/power_watch.dart';
 import '../src/phone_away.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
@@ -333,6 +334,54 @@ void main() {
     srv.resetPairing();
     await p.closed.future.timeout(const Duration(seconds: 2));
     expect(srv.live.up, isFalse);
+  });
+
+  test('going to sleep tells the phone, locking the screen does not', () async {
+    final power = StreamController<PowerEvent>();
+    addTearDown(power.close);
+    await srv.stop();
+    srv = CompanionServer(
+      home: srv.home,
+      settings: srv.settings,
+      port: 0,
+      pin: '4821',
+      deviceName: 'Mac',
+      trustLoopback: false,
+      beaconUdpPort: 0,
+      beaconTargets: const [],
+    )..powerEvents = () => power.stream;
+    srv.notifier = (_, _) {};
+    await srv.start();
+    base = 'http://127.0.0.1:${srv.port}';
+    final p = await Phone.connect(await pair());
+    await p.next();
+    power.add(PowerEvent.lock);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(srv.live.up, isTrue);
+    power.add(PowerEvent.sleep);
+    expect(await p.closed.future.timeout(const Duration(seconds: 2)), 1000);
+    expect(p.ws.closeReason, 'sleep');
+    // It didn't sleep after all, or woke: the phone is welcome.
+    final again = await Phone.connect(await pair());
+    await again.next();
+    expect(srv.live.up, isTrue);
+    await again.ws.close();
+  });
+
+  test('quitting says so', () async {
+    final p = await Phone.connect(await pair());
+    await p.next();
+    await srv.stop();
+    await p.closed.future.timeout(const Duration(seconds: 2));
+    expect(p.ws.closeReason, 'quit');
+  });
+
+  test('logind: about to sleep, not waking up', () {
+    const at =
+        '/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep';
+    expect(PowerWatch.parseLogind('$at (true,)'), PowerEvent.sleep);
+    expect(PowerWatch.parseLogind('$at (false,)'), isNull);
+    expect(PowerWatch.parseLogind('The name org.freedesktop.login1'), isNull);
   });
 
   test('an open socket keeps the phone connected', () async {

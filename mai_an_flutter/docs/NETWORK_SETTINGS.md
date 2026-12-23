@@ -71,18 +71,39 @@ menu row became Keep on the computer in 5.3.
 
 ## Next, by what the link journal of 14–23 December shows
 
-1. **A computer that sleeps says goodbye.** The phone only hears that it
-   "stopped answering", and can't tell sleep from a lost network, so it keeps
-   searching. The Mac already sees its own sleep (`power_watch.dart`, used for
-   Soulseek only) and Linux can (logind's PrepareForSleep). How many of the 97
-   drops were sleep is not known: 92 were with the Mac, whose own journal was
-   not read.
-2. **Say what to do on a Wi-Fi that keeps devices apart.** 640 of 787 path
-   readings were relayed, and songs came over the relay at 0.4 to 1 Mbit/s,
-   under what a FLAC needs. Nothing free makes the relay faster; the cable or
-   the phone's hotspot does. The status card can say so where it happens.
-3. **A quieter journal.** 798 of 5774 entries are only a new round trip on
-   the same path.
+All three are built and tested here, **not tried on devices**.
+
+1. [x] **A computer that sleeps says goodbye.** The Companion closes the live
+   link with `sleep` (Mac: `MaiAnPower`, now always on; Linux: logind through
+   `gdbus`), `quit` or `phone-connection-off`. The phone shows "Asleep since
+   14:32", stops the tunnel and looks every 2 minutes instead of every 4 to
+   60 seconds. The computer's beacon, opening the app, a network change or
+   asking for a song looks at once. With another paired computer that didn't
+   say it sleeps, the search goes on as before. Best effort: a computer that
+   loses its network first has still only "stopped answering".
+2. [x] **Say what to do when only the relay is left.** After 10 seconds or
+   more on the relay, the page says what is in the way and what gets past it.
+   On a Wi-Fi that keeps devices apart, the Companion no longer suggests
+   opening a router port: that can't help there.
+3. [x] **A quieter journal.** A path is written down when it changes between
+   direct and relayed, not at each new round trip.
+
+## Direct links between different networks
+
+They work without the same Wi-Fi, a cable or an opened port. In the journal of
+14–23 December the phone, on mobile data, had a direct path to a public IPv4
+address 24 times (about 35 to 95 ms).
+
+- **Usual way:** the relay introduces the two, both send at once, and each
+  router lets the answer in (hole punching).
+- **An opened port** (UPnP, NAT-PMP, PCP, or forwarded by hand) makes it
+  dependable, also when the phone's network is strict. The code is there; it
+  has not met a real home router yet.
+- **Can't work:** UDP blocked at either end; or strict NAT at both ends with
+  no opened port and no IPv6. Behind carrier NAT a port opened on the home
+  router doesn't help either.
+- **Still to test:** a computer at home behind its own router with the phone
+  on mobile data, and how fast a song comes over such a path.
 
 ## Notes
 

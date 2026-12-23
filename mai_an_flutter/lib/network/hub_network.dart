@@ -212,7 +212,11 @@ class HubNetworkState extends State<HubNetwork> {
         borderRadius: BorderRadius.circular(99),
       ),
       child: Text(
-        '${m.isSearching ? 'Looking for $name' : 'Not connected'}'
+        '${m.computerSlept != null
+            ? '$name is asleep'
+            : m.isSearching
+            ? 'Looking for $name'
+            : 'Not connected'}'
         ' · as of ${_when(at).replaceFirst(RegExp('^(at|on) '), '')}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,

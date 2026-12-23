@@ -435,6 +435,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       children: [
         SettingsAnchor(id: 'companion.sync', child: _statusTile()),
         ?_awayTile(),
+        ?_relayTile(),
         ?_waitingTile(),
         if (widget.openSoulseekLab != null)
           SettingsTile(
@@ -660,7 +661,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       if (m.viaRemote()) {
         // Over the tunnel: one plain line on how it got there (5.3 direct
         // first), with the round trip.
-        final dial = m.dialLine;
+        // With a tip below, that says why and what to do.
+        final dial = m.relayTip == null ? m.dialLine : 'Through the relay';
         final ms = m.remote?.pathLabel?.split(' · ').skip(1).firstOrNull;
         how = dial == null
             ? 'Connecting…'
@@ -683,6 +685,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             : how,
       );
     }
+    if (m.computerSlept case final t?) {
+      return (dim, 'Asleep since ${_clockTime(t)} · connects when it wakes');
+    }
     if (m.isSearching) {
       // What was actually tried and what each path said, not a bare
       // "Searching": the last round's findings, or the path being tried
@@ -698,6 +703,26 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       );
     }
     return (dim, 'Not connected · looks for your computer when Mai An is open');
+  }
+
+  /// The network leaves only the slow relay: why, and what gets past it.
+  Widget? _relayTile() {
+    final tip = m.relayTip;
+    if (tip == null) return null;
+    final line = m.dialLine;
+    return SettingsTile(
+      key: const ValueKey('relay-tip'),
+      leading: SettingsIcon(Icons.speed_rounded, color: context.warning),
+      title: tip.title,
+      subtitle: tip.detail,
+      info:
+          'Your devices find each other through a relay, then link '
+          'directly. That works across different networks too, mostly '
+          'without changing anything on a router. Some networks don\'t '
+          'allow it; then the relay carries the library and playlists, and '
+          'songs in lower quality. It can\'t read any of it.'
+          '${line == null ? '' : '\n\nRight now: $line.'}',
+    );
   }
 
   /// The songs the computer has waiting for this phone, while there are any.
@@ -1223,6 +1248,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       ),
     );
   }
+
+  /// "14:32", with the day when it isn't today.
+  String _clockTime(DateTime t) =>
+      _when(t).replaceFirst(RegExp('^(at|on) '), '');
 
   String _when(DateTime t) {
     final now = DateTime.now();

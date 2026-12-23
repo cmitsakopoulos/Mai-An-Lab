@@ -65,6 +65,14 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **A computer that no longer knows the phone is left alone.** Away from
   home the phone kept knocking every 30 seconds. Now it stops after three,
   says so, and tries your other computer. *(Untested on devices.)*
+- **A computer says when it goes to sleep** (Mac and Linux). The phone shows
+  since when it is asleep and hardly looks for it until it is back, which
+  spares the battery. It also says when the Companion was closed there.
+  *(Untested on devices.)*
+- **Stuck on the slow relay? Devices & Sync says why, and what helps**: the
+  cable, the phone's hotspot, mobile data or the router. The Companion no
+  longer suggests opening a router port on a Wi-Fi that keeps devices apart.
+  *(Untested on devices.)*
 - **A phone paired again is woken once, not twice**, and by the key it has
   now: its wake ticket could stay with the pairing before. *(Untested on
   devices.)*

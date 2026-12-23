@@ -19,7 +19,8 @@ import 'rpc.dart';
 ///                event {sub, data}, ping
 /// A phone that lets go on purpose closes with 1000 and says why
 /// (`background`, `idle`, `sync-off`, `unpaired`, `reachable-off:<why>`):
-/// see phone_away.dart.
+/// see phone_away.dart. This computer does the same ([sleeping], [quit],
+/// [switchedOff]).
 class LiveLink {
   LiveLink({
     this.onChange,
@@ -31,6 +32,11 @@ class LiveLink {
   });
 
   static const version = 2;
+
+  /// Close reasons a phone knows (`SyncGoodbye` in its sync_paths.dart).
+  static const sleeping = 'sleep',
+      quit = 'quit',
+      switchedOff = 'phone-connection-off';
 
   /// Something the page shows changed (a socket came or went).
   final void Function()? onChange;

@@ -507,6 +507,67 @@ String? p2pDialLine(
       '${facts.isEmpty ? '' : ' (${facts.join('; ')})'}';
 }
 
+/// What keeps a link on the relay, in a few words, and what gets past it.
+typedef RelayTip = ({String title, String detail});
+
+/// The [RelayTip] for a link that stays relayed ([name] and [peer] as in
+/// [p2pDialLine]), or null when the network check found nothing to act on.
+RelayTip? p2pRelayTip(
+  Map<String, Object?> status, {
+  required String name,
+  Map<Object?, Object?>? peer,
+}) {
+  final net = status['net'];
+  if (p2pRelayed(status) != true || net is! Map) return null;
+  if (net['captive_portal'] == true) {
+    return (
+      title: 'This network wants you to sign in',
+      detail: 'Open a web page to sign in. Until then the link is slow.',
+    );
+  }
+  if (p2pKeptApart(status)) {
+    return (
+      title: 'This Wi-Fi keeps your devices apart',
+      detail:
+          'Songs play in lower quality. For full speed plug in the USB '
+          'cable, let $name join this phone\'s hotspot, or switch this '
+          'phone to mobile data.',
+    );
+  }
+  if (net['udp_v4'] != true && net['udp_v6'] != true) {
+    return (
+      title: 'This network blocks direct links',
+      detail:
+          'Songs play in lower quality. Another network, or the USB cable, '
+          'gives full speed.',
+    );
+  }
+  if (peer == null) return null;
+  if (peer['v4'] != true && peer['v6'] != true) {
+    return (
+      title: '$name\'s network blocks direct links',
+      detail: 'Songs play in lower quality until $name is on another network.',
+    );
+  }
+  if (peer['opened'] == true) return null;
+  return (
+    title: '$name\'s router doesn\'t let this phone in',
+    detail:
+        'Songs play in lower quality. If the router is yours, turn on UPnP '
+        'on it, or forward the port the Companion shows in its settings.',
+  );
+}
+
+/// Whether both ends sit behind the same public address and still can't
+/// reach each other: a Wi-Fi that keeps its devices apart. Opening a port
+/// on a router doesn't help there.
+bool p2pKeptApart(Map<String, Object?> status) {
+  final net = status['net'];
+  return net is Map &&
+      (net['udp_v4'] == true || net['udp_v6'] == true) &&
+      _sharesPublicIp(net['global_v4'], status['peer_addrs']);
+}
+
 /// Whether the peer is seen at our own public IPv4 address: both behind
 /// the same router, yet relayed.
 bool _sharesPublicIp(Object? mine, Object? peer) {

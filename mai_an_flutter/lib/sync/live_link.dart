@@ -15,6 +15,7 @@ class LiveLink {
     required this.headers,
     required this.onFrame,
     this.onState,
+    this.onGoodbye,
     this.capabilities,
     this.device = '',
     this.sleeps = false,
@@ -66,6 +67,11 @@ class LiveLink {
 
   /// The link came up (true) or went down (false).
   final void Function(bool up, {required bool reconnected})? onState;
+
+  /// The computer closed the link on purpose and said why (`sleep`,
+  /// `quit`, …). Comes before [onState]; stopping the link here ends it
+  /// without a reconnect.
+  final void Function(String why)? onGoodbye;
 
   final Future<WebSocket> Function(String, Map<String, String>) _connect;
   final List<Duration> backoff;
@@ -207,6 +213,9 @@ class LiveLink {
 
   void _dropped(int gen, WebSocket ws, bool announced) {
     if (gen != _gen || !identical(_ws, ws)) return;
+    final why = ws.closeCode == 1000 ? ws.closeReason ?? '' : '';
+    if (why.isNotEmpty) onGoodbye?.call(why);
+    if (gen != _gen) return; // Stopped by it.
     _ws = null;
     if (announced) onState?.call(false, reconnected: false);
     _scheduleRetry(gen);

@@ -606,6 +606,8 @@ class P2pHost {
       'net': s['net'],
       'portmap': s['portmap'],
       'why_relayed': p2pWhyRelayed(s),
+      // Behind one address and still relayed: no router port helps.
+      'kept_apart': p2pRelayed(s) == true && p2pKeptApart(s),
       'outside_seen': settings.get('p2p_outside_seen'),
       'bytes_up': s['bytes_up'],
       'bytes_down': s['bytes_down'],

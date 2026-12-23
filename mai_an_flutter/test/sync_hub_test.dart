@@ -36,6 +36,7 @@ import 'package:mai_an_lab/sync/companion_client.dart'
 import 'package:mai_an_lab/sync/keep_here.dart';
 import 'package:mai_an_lab/sync/library_sync.dart';
 import 'package:mai_an_lab/sync/offload_library.dart';
+import 'package:mai_an_lab/sync/remote_link.dart';
 import 'package:mai_an_lab/sync/send.dart';
 import 'package:mai_an_lab/sync/state_bundles.dart';
 import 'package:mai_an_lab/sync/link_cost.dart';
@@ -43,6 +44,39 @@ import 'package:mai_an_lab/sync/sync_manager.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
 import 'sync_fakes.dart';
+
+/// A tunnel stuck on the relay: both ends behind one public address.
+class _Relayed extends RemoteLink {
+  _Relayed() : super(lib: null, pref: (_) => null, savePref: (_, _) async {});
+  bool running = false;
+  @override
+  bool get available => true;
+  @override
+  bool get enrolled => true;
+  @override
+  bool get active => running;
+  @override
+  bool carries(String host, int port) => running && port == 45555;
+  @override
+  Future<int?> ensureRunning() async {
+    running = true;
+    return 45555;
+  }
+
+  @override
+  Future<void> stop() async => running = false;
+  @override
+  String? get pathLabel => 'relayed · 80 ms';
+  @override
+  Map<String, Object?> status() => const {
+    'connected': true,
+    'path': {
+      'selected': {'kind': 'relay', 'rtt_ms': 80},
+    },
+    'net': {'udp_v4': true, 'global_v4': '203.0.113.5:48945'},
+    'peer_addrs': ['203.0.113.5:61022'],
+  };
+}
 
 class _NetworkCache extends StreamCache {
   _NetworkCache(super.dir);
@@ -267,6 +301,55 @@ void main() {
       findsOneWidget,
     );
     expect(snacks, isEmpty);
+    await drain(tester);
+  });
+
+  testWidgets('a computer that went to sleep: when, and no searching', (
+    tester,
+  ) async {
+    make(tester, enabled: true);
+    pair();
+    await pumpHub(tester, network: true);
+    await connect(tester);
+    m.goodbye('sleep');
+    await tester.pump();
+    expect(
+      find.textContaining(RegExp(r'^Asleep since .+ · connects when it wakes')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Looking for'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await drain(tester);
+  });
+
+  testWidgets('a Wi-Fi that keeps the devices apart: the card says what to '
+      'do, and why on ⓘ', (tester) async {
+    make(tester, enabled: true);
+    host.savePref('companion_paired_token', 'tok');
+    mac
+      ..host = '127.0.0.1'
+      ..port = 45555;
+    m.remote = _Relayed();
+    await pumpHub(tester);
+    await m.probeOnce();
+    await tester.pump();
+    expect(m.viaRemote(), isTrue);
+    expect(find.byKey(const ValueKey('relay-tip')), findsNothing);
+    await m.start();
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pump();
+    expect(find.text('This Wi-Fi keeps your devices apart'), findsOneWidget);
+    expect(find.text('Connected\nThrough the relay · 80 ms'), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('relay-tip')),
+        matching: find.byType(SettingsInfoButton),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.textContaining('Right now: Through the relay'), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await drain(tester);
   });
 

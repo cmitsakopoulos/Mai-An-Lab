@@ -58,6 +58,42 @@ void main() {
     );
   });
 
+  test('what gets past a relay, by what stands in the way', () {
+    String? tip(
+      Map<String, Object?> net, {
+      List<String> at = const [],
+      Map<String, Object?>? peer,
+      String kind = 'relay',
+    }) => p2pRelayTip(
+      {
+        'connected': true,
+        'path': {
+          'selected': {'kind': kind},
+        },
+        'net': net,
+        'peer_addrs': at,
+      },
+      name: 'Studio Mac',
+      peer: peer,
+    )?.title;
+    const open = {'udp_v4': true, 'global_v4': '203.0.113.5:48945'};
+    const same = ['203.0.113.5:61022'];
+    expect(tip(open, at: same), contains('keeps your devices apart'));
+    expect(tip(open, at: same, kind: 'direct'), isNull);
+    expect(tip({...open, 'captive_portal': true}), contains('sign in'));
+    expect(tip({'udp_v4': false}), 'This network blocks direct links');
+    expect(tip(open), isNull, reason: 'the computer has not said');
+    expect(
+      tip(open, peer: {'v4': false, 'v6': false}),
+      "Studio Mac's network blocks direct links",
+    );
+    expect(
+      tip(open, peer: {'v4': true, 'opened': false}),
+      "Studio Mac's router doesn't let this phone in",
+    );
+    expect(tip(open, peer: {'v4': true, 'opened': true}), isNull);
+  });
+
   test('path history per network (5.3 R2)', () {
     Map<String, Object?> st(String ip, String kind, int connects) => {
       'connected': true,

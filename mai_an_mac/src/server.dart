@@ -1,5 +1,5 @@
 import 'package:mai_an_core/soulseek.dart'
-    show OfflineReason, SoulseekBlock, SoulseekBlockedException, SoulseekPhase;
+    show OfflineReason, SoulseekBlock, SoulseekBlockedException;
 import 'package:mai_an_core/search_result.dart' show SearchResult;
 import 'package:mai_an_core/link_journal.dart';
 import 'package:crypto/crypto.dart' show sha256;
@@ -1477,32 +1477,43 @@ class CompanionServer {
           storePath: '${home.root.path}/soulseek.json',
           onAlert: notify,
         )
-        ..session.beforeLogin = _beforeSoulseekLogin
-        ..session.addListener(_watchPower);
+        ..session.beforeLogin = _beforeSoulseekLogin;
   bool _soulseekMade = false;
 
-  /// Sleep, lock and user switch as they happen; null: the app bundle's
-  /// `MaiAnPower` helper, when there is one (tests pass their own).
+  /// Sleep, lock and user switch as they happen; null: what this system
+  /// has ([PowerWatch.find]; tests pass their own).
   Stream<PowerEvent> Function()? powerEvents;
   PowerWatch? _power;
   StreamSubscription<PowerEvent>? _powerSub;
 
-  /// The first time Soulseek goes online, watch for sleep, lock and user
-  /// switch: each logs it out (D21).
+  /// Sleep, lock and user switch each log Soulseek out (D21); sleep is
+  /// also said to the phones.
   void _watchPower() {
-    if (_powerSub != null || _soulseek.session.phase == SoulseekPhase.offline)
-      return;
+    if (_powerSub != null) return;
     Stream<PowerEvent>? events = powerEvents?.call();
-    if (events == null && Platform.isMacOS) {
+    if (events == null) {
       final w = _power = PowerWatch.find();
       if (w != null) {
         unawaited(w.start());
         events = w.events;
       }
     }
-    _powerSub = (events ?? const Stream<PowerEvent>.empty()).listen(
-      (e) => unawaited(_soulseek.computerAway(sleeping: e == PowerEvent.sleep)),
-    );
+    _powerSub = events?.listen((e) {
+      final sleeping = e == PowerEvent.sleep;
+      // First: the network may be gone a moment later.
+      if (sleeping) _sayGoodnight();
+      if (_soulseekMade) {
+        unawaited(_soulseek.computerAway(sleeping: sleeping));
+      }
+    });
+  }
+
+  /// This computer is about to sleep: the phones hear it as their live
+  /// link's close reason, show it, and stop looking for this computer until
+  /// it is back. An older phone just sees the link end.
+  void _sayGoodnight() {
+    linkWatch.journal.add('sleep.soon', {'phones': live.peers.length});
+    unawaited(live.closeAll(LiveLink.sleeping).catchError((_) {}));
   }
 
   /// How long the Companion's window stays closed before Soulseek logs out
@@ -2443,6 +2454,7 @@ class CompanionServer {
         unawaited(friends.networkChanged(online: online));
     linkWatch.start();
     _watchNet();
+    _watchPower();
     return port;
   }
 
@@ -2485,8 +2497,8 @@ class CompanionServer {
     await u?.stop();
   }
 
-  Future<void> _unlisten() async {
-    await live.closeAll('Phone connection off');
+  Future<void> _unlisten([String why = LiveLink.switchedOff]) async {
+    await live.closeAll(why);
     await _stopUsb();
     if (p2p) await remote.stop();
     _beacon?.stop();
@@ -2541,7 +2553,7 @@ class CompanionServer {
     updates.stop();
     locations.stop();
     await builder.close();
-    await _unlisten();
+    await _unlisten(LiveLink.quit);
     _sleepHolders = 0;
     _caffeinate?.kill();
     _caffeinate = null;

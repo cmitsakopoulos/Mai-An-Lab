@@ -37,7 +37,14 @@ import 'problem_reports.dart';
 import 'discovery.dart';
 import 'link_cost.dart';
 import 'p2p_link.dart'
-    show P2pError, P2pPairCode, p2pDialLine, p2pReach, p2pRelayed;
+    show
+        P2pError,
+        P2pPairCode,
+        RelayTip,
+        p2pDialLine,
+        p2pReach,
+        p2pRelayTip,
+        p2pRelayed;
 import 'reachability.dart';
 import 'remote_link.dart';
 import 'dsp_offload.dart';
@@ -534,8 +541,10 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// Actually looking for the Mac: on, awake, not connected, and in the
   /// foreground, playing or reachable. Otherwise nothing probes, so
-  /// nothing claims to.
-  bool get isSearching => _enabled && !isAsleep && !isConnected && _attending;
+  /// nothing claims to. Not for computers that said they sleep: those are
+  /// only looked at now and then ([SyncPaths.lookAsleep]).
+  bool get isSearching =>
+      _enabled && !isAsleep && !isConnected && _attending && !_allSleep;
 
   /// What the last round of looking found, path by path, for the Sync
   /// screen: "No answer at 192.168.1.20 · remote link: connecting". Null
@@ -952,6 +961,7 @@ class CompanionSyncManager extends ChangeNotifier {
   Future<void> useComputer(KnownComputer k) async {
     if (k.token == _token && isConnected) return;
     remote?.askAgain();
+    _net.slept.clear();
     if (k.token != _token) {
       endPlaybackUploads();
     }
@@ -1929,6 +1939,7 @@ class CompanionSyncManager extends ChangeNotifier {
     lastError = '';
     searchDetail = null;
     trying = null;
+    _net.slept.remove(c.authToken ?? _token);
     _misses = 0;
     final name = _firstNonEmpty([
       info['name'],
@@ -2029,7 +2040,7 @@ class CompanionSyncManager extends ChangeNotifier {
   String? get remoteTrouble {
     final r = remote;
     if (isConnected || !_enabled || isAsleep || !isPaired) return null;
-    if (r == null || !r.available) return null;
+    if (r == null || !r.available || computerSlept != null) return null;
     if (!r.enrolled) {
       return 'Away from home this phone reaches the computer once it has '
           'connected at home or over the cable, or scanned its QR code.';
@@ -2054,6 +2065,8 @@ class CompanionSyncManager extends ChangeNotifier {
     searchDetail = null;
     _misses = 0;
     _pathLabel = null;
+    _pathKind = null;
+    _net.relayedSince = null;
     if (_enabled && !isAsleep) _startListener();
     if (was) {
       _markConnected();
@@ -2067,7 +2080,7 @@ class CompanionSyncManager extends ChangeNotifier {
   // ── discovery and connection ───────────────────────────────────────────────
 
   void _onBeaconReceived(Map<String, Object?> server) {
-    if (!_enabled || isAsleep || isConnected) return;
+    if (!_enabled || isAsleep || isConnected || _fallingAsleep) return;
     unawaited(handleDiscoveredServer(server));
   }
 
@@ -2138,7 +2151,7 @@ class CompanionSyncManager extends ChangeNotifier {
   }
 
   Future<void> probeOnce() async {
-    if (isConnected || pinPromptOpen || !_attending) return;
+    if (isConnected || pinPromptOpen || !_attending || _fallingAsleep) return;
     // Away from the saved network, start the tunnel alongside: it takes
     // seconds, and the LAN can't answer anyway.
     await _warmRemote();
@@ -2201,6 +2214,8 @@ class CompanionSyncManager extends ChangeNotifier {
     unawaited(r.maybeCheckRelay());
     missed.add('Remote link: ${r.trouble ?? r.pathLabel ?? 'connecting'}');
     _roundOver(missed);
+    // Not left dialling a computer that said it sleeps.
+    if (_allSleep) unawaited(r.stop());
   }
 
   /// Away rounds in a row the remote link didn't reach the computer in
@@ -2228,6 +2243,8 @@ class CompanionSyncManager extends ChangeNotifier {
         if (k.p2pMac.isNotEmpty && k.token.isNotEmpty && !r.refusedBy(k.p2pMac))
           k,
     ];
+    // One that said it went to sleep, only when every one did.
+    if (!_allSleep) list.removeWhere((k) => _net.slept.containsKey(k.token));
     if (list.isEmpty) return;
     // The pinned computer first (Computers → Pin, 5.3 C6: it used to be
     // Stream from first), then the server, then the rest.
@@ -2248,7 +2265,7 @@ class CompanionSyncManager extends ChangeNotifier {
     ];
     final cur = r.macId;
     KnownComputer? want;
-    if (r.refused) {
+    if (r.refused || !order.any((k) => k.p2pMac == cur)) {
       want = order.first;
     } else if (!_serverTried) {
       _serverTried = true;
@@ -2430,6 +2447,7 @@ class CompanionSyncManager extends ChangeNotifier {
     touch();
     _pinDeclined.clear();
     remote?.askAgain();
+    _net.slept.clear();
 
     final c = client;
     if (isConnected && c != null) {
@@ -2701,14 +2719,22 @@ class CompanionSyncManager extends ChangeNotifier {
         ),
       );
     }
+    // The journal keeps a change of path, not each new round trip on the
+    // same one.
+    final kind = label?.split(' · ').first;
+    if (kind != _pathKind) {
+      _journal('path', {'link': 'remote', 'label': label, 'was': _pathKind});
+      _pathKind = kind;
+    }
     if (label != _pathLabel) {
-      _journal('path', {'link': 'remote', 'label': label, 'was': _pathLabel});
       _pathLabel = label;
       notifyListeners();
     }
   }
 
-  String? _pathLabel;
+  /// The tunnel's path as shown ("relayed · 80 ms"), and its kind as last
+  /// journalled ("relayed").
+  String? _pathLabel, _pathKind;
   Duration? _homeCheckedAt;
 
   /// Over the remote link, back on the Mac's network: move to the LAN.
@@ -2871,6 +2897,9 @@ class CompanionSyncManager extends ChangeNotifier {
       onFrame: (f) => _onLiveFrame(f, link),
       onState: (up, {required reconnected}) =>
           _onLinkState(link, up, reconnected: reconnected),
+      onGoodbye: (why) {
+        if (identical(link, _live)) goodbye(why);
+      },
       backoff: _liveBackoff ?? LiveLink.defaultBackoff,
     );
     _live = link..start();
@@ -3098,6 +3127,7 @@ class CompanionSyncManager extends ChangeNotifier {
       if (gen != _gen || !_enabled || isAsleep) break;
       // Before the background skip, so a pocketed phone stops too.
       if (await _maybeSleep()) break;
+      _watchRelay();
       // The live socket is the liveness witness: REST only now and then.
       if (_quietTick()) continue;
       if (host.inBackground && _keepUp) {

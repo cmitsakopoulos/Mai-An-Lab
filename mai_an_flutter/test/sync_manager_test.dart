@@ -30,6 +30,7 @@ import 'package:mai_an_lab/sync/friends_phone.dart';
 import 'package:mai_an_lab/sync/household_login_bridge.dart';
 import 'package:mai_an_lab/sync/link_cost.dart';
 import 'package:mai_an_lab/sync/mac_copy_hold.dart';
+import 'package:mai_an_lab/sync/p2p_link.dart' show p2pPathLabel;
 import 'package:mai_an_lab/sync/remote_link.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
 
@@ -148,15 +149,21 @@ class _FakeRemote extends RemoteLink {
 
   /// The tunnel's selected path: "relay", "direct", or null (none yet).
   String? kind;
+  int rtt = 10;
+  Map<String, Object?> facts = const {};
   @override
   Map<String, Object?> status() => kind == null
       ? const {}
       : {
           'connected': true,
           'path': {
-            'selected': {'kind': kind, 'rtt_ms': 10},
+            'selected': {'kind': kind, 'rtt_ms': rtt},
           },
+          ...facts,
         };
+
+  @override
+  String? get pathLabel => running ? p2pPathLabel(status()) : null;
 
   @override
   Future<void> stop() async {
@@ -789,6 +796,123 @@ void main() {
         m.findMac();
         async.flushMicrotasks();
         expect(remote.refusedBy('a' * 64), isFalse);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('a computer that goes to sleep: said so, and barely looked for', () {
+      fakeAsync((async) {
+        pair();
+        final m = make(async)..start();
+        async.flushMicrotasks();
+        expect(m.isConnected, isTrue);
+        m.goodbye('sleep');
+        expect(m.isConnected, isFalse);
+        expect(m.computerSlept, isNotNull);
+        expect(m.isSearching, isFalse);
+        expect(m.lastError, 'Test Mac went to sleep');
+        expect(m.remoteTrouble, isNull);
+        // Still falling asleep: it would answer, and isn't asked.
+        final pings = mac.pings;
+        async.elapse(const Duration(seconds: 14));
+        expect(mac.pings, pings);
+        expect(m.isConnected, isFalse);
+        mac.up = false;
+        async.elapse(const Duration(minutes: 20));
+        // A look every two minutes, at its two addresses.
+        expect(mac.pings - pings, lessThanOrEqualTo(22));
+        expect(m.computerSlept, isNotNull);
+        // Awake again: found without the user, and nothing of it is left.
+        mac.up = true;
+        async.elapse(const Duration(minutes: 2));
+        expect(m.isConnected, isTrue);
+        expect(m.computerSlept, isNull);
+        mac.up = false;
+        async.elapse(const Duration(seconds: 40));
+        expect(m.isSearching, isTrue, reason: 'lost, not asleep');
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('asleep: opening the app or asking for it looks at once', () {
+      fakeAsync((async) {
+        pair();
+        final m = make(async)..start();
+        async.flushMicrotasks();
+        m.goodbye('sleep');
+        async.elapse(const Duration(seconds: 40));
+        m.goodbye('sleep'); // Connected again after the settle: it says so.
+        async.elapse(const Duration(seconds: 5));
+        expect(m.isConnected, isFalse);
+        m.findMac();
+        async.elapse(const Duration(seconds: 20));
+        expect(m.isConnected, isTrue);
+        // Closed, not asleep: looked for as usual.
+        m.goodbye('quit');
+        expect(m.lastError, 'Mai An Companion was closed on Test Mac');
+        expect(m.isSearching, isTrue);
+        async.elapse(const Duration(seconds: 5));
+        expect(m.isConnected, isTrue);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('one of two asleep: the other is still looked for', () {
+      fakeAsync((async) {
+        pair();
+        host.prefs['companion_known'] = jsonEncode([
+          {'token': 'tok', 'name': 'Test Mac', 'last': 2},
+          {'token': 'tok2', 'name': 'Box', 'last': 1},
+        ]);
+        final m = make(async)..start();
+        async.flushMicrotasks();
+        m.goodbye('sleep');
+        mac.up = false;
+        expect(m.isSearching, isTrue);
+        final pings = mac.pings;
+        async.elapse(const Duration(minutes: 1));
+        expect(mac.pings - pings, greaterThan(5));
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('stuck on the relay: what to do, after a moment; the journal keeps '
+        'the path, not each round trip', () {
+      fakeAsync((async) {
+        final paths = <Object?>[];
+        final remote = _FakeRemote(45555)
+          ..kind = 'relay'
+          ..facts = const {
+            'net': {'udp_v4': true, 'global_v4': '203.0.113.5:48945'},
+            'peer_addrs': ['203.0.113.5:61022'],
+          };
+        host.prefs['companion_paired_token'] = 'tok';
+        mac
+          ..host = '127.0.0.1'
+          ..port = 45555;
+        final m = make(async)
+          ..remote = remote
+          ..onLinkEvent = (kind, data) {
+            if (kind == 'path') paths.add(data['label']);
+          };
+        m.start();
+        async.flushMicrotasks();
+        expect(m.viaRemote(), isTrue);
+        expect(m.relayTip, isNull, reason: 'direct may still come');
+        for (var i = 0; i < 6; i++) {
+          remote.rtt += 7;
+          async.elapse(const Duration(seconds: 15));
+        }
+        expect(m.relayTip!.title, 'This Wi-Fi keeps your devices apart');
+        expect(paths, hasLength(1));
+        remote.kind = 'direct';
+        async.elapse(const Duration(seconds: 15));
+        expect(m.relayTip, isNull);
+        expect(paths, hasLength(2));
         m.stop();
         async.flushTimers();
       });

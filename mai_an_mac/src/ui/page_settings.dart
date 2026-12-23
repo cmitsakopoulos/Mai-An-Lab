@@ -613,6 +613,7 @@ function renderRemote(s) {
   const bound = (r.udp_ports || [])[0];
   const lan = (s.ips || [])[0];
   u.hint.textContent = r.port_error ? r.port_error + '. The link uses UDP ' + (bound || 'another port') + ' for now.'
+    : r.kept_apart ? 'This Wi-Fi keeps your phone and this computer apart. Opening a router port doesn\'t help here. For full speed use the USB cable, join the phone\'s hotspot, or switch the phone to mobile data.'
     : r.udp_port && r.connected && r.path && r.path.startsWith('relayed') && !(pm && pm.mapped)
       ? 'The phone is on a relay. To let it come straight in from outside, forward UDP port ' + r.udp_port + ' on your router to this computer' + (lan ? ' (' + lan + ')' : '') + '. It can\'t help when your internet provider shares one public address among many homes (carrier NAT): then only IPv6 gets in.'
         + (r.outside_seen ? ' It did come straight in on ' + new Date(r.outside_seen).toLocaleDateString(undefined, {day: 'numeric', month: 'short'}) + '.' : '')

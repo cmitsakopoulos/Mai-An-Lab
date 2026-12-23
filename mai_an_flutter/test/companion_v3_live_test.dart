@@ -192,6 +192,33 @@ void main() {
     });
     tearDown(() => server.close(force: true));
 
+    test('a goodbye with its reason; stopping there ends it', () async {
+      final whys = <String>[];
+      final states = <bool>[];
+      late final LiveLink l;
+      l = LiveLink(
+        url: 'ws://127.0.0.1:${server.port}/api/v1/live',
+        headers: {'Authorization': 'Bearer tok'},
+        onFrame: (_) {},
+        onState: (up, {required reconnected}) => states.add(up),
+        onGoodbye: (why) {
+          whys.add(why);
+          if (why == 'sleep') l.stop();
+        },
+        backoff: _fast,
+      )..start();
+      await _until(() => l.up);
+      await sockets.last.close(1000, 'quit');
+      await _until(() => whys.length == 1 && sockets.length == 2 && l.up);
+      await sockets.last.close(1000, 'sleep');
+      await _until(() => whys.length == 2);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(whys, ['quit', 'sleep']);
+      expect(sockets, hasLength(2), reason: 'not dialled again');
+      expect(l.retryPending, isFalse);
+      expect(states, [true, false, true, false]);
+    });
+
     test('hello, a poke, a drop, a reconnect, then stop', () async {
       final frames = <Map<String, Object?>>[];
       final states = <String>[];

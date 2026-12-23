@@ -26,6 +26,19 @@ class _NetState {
 
   /// Heartbeat ticks skipped while the live socket was up.
   int quiet = 0;
+
+  /// The computers that said they were going to sleep (their keys) and
+  /// when, until they answer again or the user looks for one.
+  final slept = <String, DateTime>{};
+
+  /// The last such goodbye: for [SyncPaths.settleAsleep] after it nothing
+  /// is dialled, or a computer still falling asleep would answer.
+  Duration? goodbyeAt;
+
+  /// Since when the tunnel has run over a relay, and whether the screen
+  /// was told there is something to do about it ([SyncPaths.relayTip]).
+  Duration? relayedSince;
+  bool tipShown = false;
 }
 
 final _netStates = Expando<_NetState>();
@@ -190,6 +203,9 @@ extension SyncPaths on CompanionSyncManager {
       _net.lookingSince = null;
       return _probeInterval;
     }
+    if (_allSleep && _waiting == 0) {
+      return _fallingAsleep ? settleAsleep : lookAsleep;
+    }
     final now = _clock.elapsed;
     final since = _net.lookingSince ??= now;
     final d = now - since;
@@ -205,6 +221,98 @@ extension SyncPaths on CompanionSyncManager {
       if (!w.isCompleted) w.complete();
     });
     return w.future.whenComplete(t.cancel);
+  }
+
+  // ── a computer that says goodbye ──────────────────────────────────────
+
+  static const settleAsleep = Duration(seconds: 15);
+
+  /// How often a sleeping computer is looked for: its beacon tells sooner
+  /// at home, and opening the app, changing network or asking for a song
+  /// looks at once.
+  static const lookAsleep = Duration(minutes: 2);
+
+  bool get _fallingAsleep {
+    final at = _net.goodbyeAt;
+    return at != null && _clock.elapsed - at < settleAsleep;
+  }
+
+  /// Every computer this phone could use said it went to sleep.
+  bool get _allSleep {
+    final slept = _net.slept;
+    if (slept.isEmpty) return false;
+    final keys = {
+      for (final k in known.all)
+        if (k.token.isNotEmpty) k.token,
+      if (_token.isNotEmpty) _token,
+    };
+    return keys.every(slept.containsKey);
+  }
+
+  /// When the computer in use said it was going to sleep, while it hasn't
+  /// answered since; null otherwise.
+  DateTime? get computerSlept => isConnected ? null : _net.slept[_token];
+
+  /// The computer closed the live link and said why.
+  void goodbye(String why) {
+    if (!isConnected) return;
+    final name = _macName('The computer');
+    switch (why) {
+      case 'sleep':
+        _net.slept[client?.authToken ?? _token] = DateTime.now();
+        _net.goodbyeAt = _clock.elapsed;
+        _setDisconnected('$name went to sleep');
+        // iroh would knock every 30 s.
+        if (remote case final r? when r.active) {
+          _afterLive(() => !isConnected && _fallingAsleep, r.stop);
+        }
+      // Back in seconds when it restarts for an update: looked for as
+      // usual, the reason shown meanwhile.
+      case 'quit':
+        _setDisconnected('Mai An Companion was closed on $name');
+      case 'phone-connection-off':
+        _setDisconnected('$name turned its phone connection off');
+    }
+  }
+
+  // ── a network that leaves only the relay ──────────────────────────────
+
+  /// How long a link may stay on the relay before the screen says what to
+  /// do about it: a direct path usually takes a few seconds.
+  static const relayGrace = Duration(seconds: 10);
+
+  /// What keeps this link on the relay and what gets past it, once it has
+  /// been there for [relayGrace]; null when direct, or nothing is known.
+  RelayTip? get relayTip {
+    final r = remote, since = _net.relayedSince;
+    if (r == null || since == null || !viaRemote()) return null;
+    if (_clock.elapsed - since < relayGrace) return null;
+    return p2pRelayTip(
+      r.status(),
+      name: _macName('the computer'),
+      peer: r.macReach,
+    );
+  }
+
+  /// Each heartbeat, costing no request: follows how long the relay has
+  /// carried the link, and tells the screen when the tip comes or goes.
+  void _watchRelay() {
+    final r = remote;
+    final relayed =
+        r != null &&
+        isConnected &&
+        viaRemote() &&
+        p2pRelayed(r.status()) == true;
+    if (!relayed) {
+      _net.relayedSince = null;
+    } else {
+      _net.relayedSince ??= _clock.elapsed;
+    }
+    final show = relayTip != null;
+    if (show != _net.tipShown) {
+      _net.tipShown = show;
+      _changed();
+    }
   }
 
   /// Something changed: look again now, and quickly for a while.
