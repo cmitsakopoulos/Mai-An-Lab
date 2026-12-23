@@ -71,10 +71,12 @@ menu row became Keep on the computer in 5.3.
 
 ## Next, by what the link journal of 14–23 December shows
 
-1. **A computer that sleeps or closes says goodbye.** After "stopped
-   answering" the phone was back in 20 s (median, screen on, remote link), but
-   after "tunnel closed" in about 4 min. It can't tell a sleeping computer from
-   a lost network, so it searches the same way for both.
+1. **A computer that sleeps says goodbye.** The phone only hears that it
+   "stopped answering", and can't tell sleep from a lost network, so it keeps
+   searching. The Mac already sees its own sleep (`power_watch.dart`, used for
+   Soulseek only) and Linux can (logind's PrepareForSleep). How many of the 97
+   drops were sleep is not known: 92 were with the Mac, whose own journal was
+   not read.
 2. **Say what to do on a Wi-Fi that keeps devices apart.** 640 of 787 path
    readings were relayed, and songs came over the relay at 0.4 to 1 Mbit/s,
    under what a FLAC needs. Nothing free makes the relay faster; the cable or
