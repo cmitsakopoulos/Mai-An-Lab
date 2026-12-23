@@ -454,6 +454,13 @@ class LibraryRepository {
   Future<List<Map<String, Object?>>> householdDevices() =>
       _db.run(householdDevicesJob);
 
+  /// Forgets the device [uid] everywhere ([gone]), or takes it back.
+  Future<bool> setDeviceGone(String uid, {required bool gone}) =>
+      _writeR((db) => setDeviceGoneJob(db, uid, gone));
+
+  /// The devices forgotten and not paired since.
+  Future<List<Map<String, Object?>>> goneDevices() => _db.run(goneDevicesJob);
+
   /// A page of changes the holder of [theirs] has not seen.
   Future<Map<String, Object?>> syncPull(Map<String, int> theirs, int limit) =>
       _db.run((db) => syncPullJob(db, theirs, limit));

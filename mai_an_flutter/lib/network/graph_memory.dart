@@ -84,6 +84,17 @@ class GraphMemory {
     }
   }
 
+  /// Forgets it: the phone has no computer now.
+  Future<void> clear() async {
+    _loaded = true;
+    _net = null;
+    _at = null;
+    _self = null;
+    _savedAt = null;
+    _savedShape = '';
+    await _write(pref, '');
+  }
+
   /// Who is there and how each is reached: a change is written at once.
   static String _shape(Map<String, Object?> n) {
     final g = n['graph'];
@@ -94,6 +105,28 @@ class GraphMemory {
       for (final e in (g['edges'] as List?) ?? const [])
         if (e is Map) '${e['b']}:${e['path']}',
     ].join(',');
+  }
+
+  /// [graph] without the devices in [gone] and their links. The computer it
+  /// is seen from stays: without it there is no graph.
+  static Map<String, Object?> without(
+    Map<String, Object?> graph,
+    Set<String> gone,
+  ) {
+    bool out(Object? uid) => uid != graph['here'] && gone.contains(uid);
+    final nodes = (graph['nodes'] as List?) ?? const [];
+    if (!nodes.any((n) => n is Map && out(n['uid']))) return graph;
+    return {
+      ...graph,
+      'nodes': [
+        for (final n in nodes)
+          if (n is! Map || !out(n['uid'])) n,
+      ],
+      'edges': [
+        for (final e in (graph['edges'] as List?) ?? const [])
+          if (e is! Map || !(out(e['a']) || out(e['b']))) e,
+      ],
+    };
   }
 
   /// The lens last picked, by name.

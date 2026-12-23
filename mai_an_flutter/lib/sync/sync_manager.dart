@@ -879,7 +879,7 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// Remembers the computer in use from its prefs, if it isn't yet (a phone
   /// paired before 5.0, about to pair with another).
-  Future<void> _rememberCurrent() async {
+  Future<void> rememberCurrent() async {
     final t = _token;
     if (t.isEmpty || known.byToken(t) != null) return;
     final h = _pref('companion_paired_host', '')! as String;
@@ -918,6 +918,10 @@ class CompanionSyncManager extends ChangeNotifier {
             ? (r.relay ?? '')
             : '',
         last: DateTime.now().millisecondsSinceEpoch,
+        // A key not in the list yet: paired just now.
+        paired: known.byToken(t) == null
+            ? DateTime.now().millisecondsSinceEpoch
+            : 0,
         // A computer before 5.0 says nothing: it is a Companion.
         role: DeviceRole.parse(info['role']).name,
       ),
@@ -992,6 +996,13 @@ class CompanionSyncManager extends ChangeNotifier {
   /// (5.0 D2.2): each device's own record, passed on by every sync.
   List<DeviceRecord> household = const [];
 
+  /// The devices the household forgot: kept off the Hub until the computer
+  /// it is drawn from has heard too.
+  Set<String> goneDevices = const {};
+
+  /// This phone's own id in the household, once the library was read.
+  String? selfUid;
+
   /// Reads [household] again from the library.
   Future<void> refreshHousehold() async {
     final repo = librarySync?.repository();
@@ -1000,10 +1011,77 @@ class CompanionSyncManager extends ChangeNotifier {
       household = [
         for (final j in await repo.householdDevices()) DeviceRecord.fromJson(j),
       ];
+      selfUid = await librarySync?.deviceUid();
+      await _heedGone(repo);
       notifyListeners();
     } catch (e) {
       debugPrint('household: $e');
     }
+  }
+
+  /// Lets go of every computer that was forgotten, here or on another
+  /// device, unless this phone was paired with it again since.
+  Future<void> _heedGone(LibraryRepository repo) async {
+    final gone = <String>{};
+    for (final d in await repo.goneDevices()) {
+      final uid = d['uid']! as String, at = d['at']! as int;
+      KnownComputer? k;
+      for (final x in known.all) {
+        if (x.uid == uid) k = x;
+      }
+      if (k != null && k.paired > at && repo.writable) {
+        await repo.setDeviceGone(uid, gone: false);
+        continue;
+      }
+      gone.add(uid);
+      if (k == null) continue;
+      final byMe = _forgetting == uid;
+      await _letGo(k);
+      if (!byMe) {
+        host.snack(
+          '${k.name} was forgotten on another device.',
+          icon: SyncIcon.linkOff,
+        );
+      }
+    }
+    goneDevices = gone;
+    // The Hub as a forgotten computer saw it says nothing any more.
+    final graph = graphMemory.net?['graph'];
+    if (graph is Map && gone.contains(graph['here'])) await graphMemory.clear();
+  }
+
+  String? _forgetting;
+
+  /// Forgets the device [uid] on every device of the household (this phone
+  /// says it when it next syncs): it leaves the lists, its copies stop
+  /// counting, and a computer this phone is paired with is let go. Songs,
+  /// plays and playlists stay. False when it could not be written down.
+  Future<bool> forgetDevice(String uid) async {
+    final repo = librarySync?.repository();
+    if (repo == null || !repo.writable || uid == selfUid) return false;
+    _forgetting = uid;
+    try {
+      await repo.setDeviceGone(uid, gone: true);
+      await refreshHousehold();
+    } catch (e) {
+      debugPrint('forgetting a device: $e');
+      return false;
+    } finally {
+      _forgetting = null;
+    }
+    // Grey songs only it had, and what may be freed, read again.
+    await librarySync?.onChanged?.call();
+    final c = client;
+    if (c != null && isConnected) {
+      unawaited(
+        librarySync!.run(
+          c,
+          stop: () => !identical(client, c),
+          keepFormat: keepHere.format,
+        ),
+      );
+    }
+    return true;
   }
 
   /// Where [k] may be on the home network: the address it was last
@@ -1083,10 +1161,19 @@ class CompanionSyncManager extends ChangeNotifier {
     });
   }
 
-  /// Forget [k]; the one in use is unpaired as before.
-  Future<void> forgetComputer(KnownComputer k) async {
+  /// Unpairs this phone from [k]; the household keeps both.
+  Future<void> unpairFrom(KnownComputer k) async {
+    await _letGo(k);
+    final name = k.name.isEmpty ? 'Mai An Companion' : k.name;
+    host.snack('Unpaired from $name.', icon: SyncIcon.linkOff);
+  }
+
+  /// [k]'s key and its pin go. The one in use: the link too, and the phone
+  /// moves to another computer it is paired with.
+  Future<void> _letGo(KnownComputer k) async {
     if (k.token == pinnedToken) await _savePref(_pinPref, '');
-    if (k.token == _token) return unpair();
+    if (k.token == _token) return _unpairCurrent();
+    // Not in use, so not told: its key for this phone just goes unused.
     await known.forget(k.token);
     notifyListeners();
   }
@@ -1782,7 +1869,20 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// Unpair: forget the saved credentials and resume searching.
   Future<void> unpair() async {
+    final k = currentComputer;
+    if (k != null) return unpairFrom(k);
+    await _unpairCurrent();
+    host.snack('Unpaired from Mai An Companion.', icon: SyncIcon.linkOff);
+  }
+
+  /// The computer in use is told (its key for this phone ends there), then
+  /// forgotten here; the next one this phone is paired with takes over.
+  Future<void> _unpairCurrent() async {
     final h = client?.host ?? _pref('companion_paired_host', '')! as String;
+    final next = rankComputers(known.others(_token)).firstOrNull;
+    final c = isConnected ? client : null;
+    final told = c == null ? Future<void>.value() : _sayUnpaired(c, next);
+    if (_token == pinnedToken) await _savePref(_pinPref, '');
     await _dropCurrent();
     await _savePref('companion_paired_host', '');
     await _savePref('companion_paired_port', defaultCompanionPort);
@@ -1791,11 +1891,30 @@ class CompanionSyncManager extends ChangeNotifier {
     _promptedTransferIds.clear();
     _stopLive('unpaired');
     _setDisconnected();
-    final r = remote;
-    if (r != null) _afterLive(() => true, r.forget);
+    // Its tunnel may be what the goodbye travels on.
+    _afterLive(() => true, () async {
+      await told;
+      // Paired again meanwhile: the link is the new one's.
+      if (_token.isNotEmpty) return;
+      if (next == null) return remote?.forget();
+      // Sync turned off stays off.
+      return _enabled ? useComputer(next) : _adopt(next);
+    });
     discoveredServer = null;
+    // Another computer's household is the same one: the Hub keeps it.
+    if (next == null) await graphMemory.clear();
     notifyListeners();
-    host.snack('Unpaired from Mai An Companion.', icon: SyncIcon.linkOff);
+  }
+
+  Future<void> _sayUnpaired(CompanionClient c, KnownComputer? next) async {
+    try {
+      await c.unpair(
+        leave: next == null,
+        device: selfUid ?? await librarySync?.deviceUid(),
+      );
+    } catch (e) {
+      debugPrint('unpair: the computer was not told: $e');
+    }
   }
 
   // ── connection state ───────────────────────────────────────────────────────
@@ -2395,7 +2514,7 @@ class CompanionSyncManager extends ChangeNotifier {
       return 'Please enter the 4-digit PIN.';
     }
     final c = _newClient(p.host, p.port, null, await _deviceNameOf());
-    await _rememberCurrent();
+    await rememberCurrent();
     try {
       final token = await c.pair(pin, device: await librarySync?.deviceUid());
       await _savePref('companion_paired_token', token);
@@ -2425,11 +2544,15 @@ class CompanionSyncManager extends ChangeNotifier {
       return "This phone can't use the remote link.";
     }
     final sameMac = r.macId == code.id;
-    await _rememberCurrent();
+    await rememberCurrent();
     if (isConnected) _setDisconnected('Pairing by QR code');
     final Map<String, Object?> res;
     try {
-      res = await r.pair(code, deviceName: await _deviceNameOf());
+      res = await r.pair(
+        code,
+        deviceName: await _deviceNameOf(),
+        device: await librarySync?.deviceUid(),
+      );
     } on P2pError catch (e) {
       return e.message;
     } catch (e) {

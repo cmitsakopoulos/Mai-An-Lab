@@ -11,6 +11,7 @@ class KnownComputer {
     this.p2pMac = '',
     this.p2pRelay = '',
     this.last = 0,
+    this.paired = 0,
     this.role = '',
   });
 
@@ -23,6 +24,7 @@ class KnownComputer {
     p2pMac: '${j['p2p_mac'] ?? ''}',
     p2pRelay: '${j['p2p_relay'] ?? ''}',
     last: (j['last'] as num?)?.toInt() ?? 0,
+    paired: (j['paired'] as num?)?.toInt() ?? 0,
     role: '${j['role'] ?? ''}',
   );
 
@@ -41,6 +43,10 @@ class KnownComputer {
   /// When the phone last connected to it (ms since the epoch).
   final int last;
 
+  /// When the phone was paired with it (ms), 0 when that was before 5.3: a
+  /// computer forgotten before this is back, one forgotten after it is not.
+  final int paired;
+
   /// `companion` or `server` as it last said (5.0 D2.2); '' before then.
   final String role;
 
@@ -54,6 +60,7 @@ class KnownComputer {
     String? p2pMac,
     String? p2pRelay,
     int? last,
+    int? paired,
     String? role,
   }) => KnownComputer(
     token: token,
@@ -64,6 +71,7 @@ class KnownComputer {
     p2pMac: p2pMac ?? this.p2pMac,
     p2pRelay: p2pRelay ?? this.p2pRelay,
     last: last ?? this.last,
+    paired: paired ?? this.paired,
     role: role ?? this.role,
   );
 
@@ -76,6 +84,7 @@ class KnownComputer {
     'p2p_mac': p2pMac,
     'p2p_relay': p2pRelay,
     'last': last,
+    if (paired > 0) 'paired': paired,
     if (role.isNotEmpty) 'role': role,
   };
 }
@@ -140,6 +149,7 @@ class KnownComputers {
         p2pMac: c.p2pMac.isEmpty ? old.p2pMac : c.p2pMac,
         p2pRelay: c.p2pMac.isEmpty ? old.p2pRelay : c.p2pRelay,
         last: c.last == 0 ? old.last : c.last,
+        paired: c.paired == 0 ? old.paired : c.paired,
         role: c.role.isEmpty ? old.role : c.role,
       );
     }

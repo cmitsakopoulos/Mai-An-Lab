@@ -298,6 +298,20 @@ class CompanionClient {
     );
   }
 
+  /// This phone unpairs itself: its key ends on the computer too. [leave]:
+  /// it was the phone's only computer, so the household forgets the phone.
+  /// A computer from before this says 404, which is as good as told.
+  Future<void> unpair({required bool leave, String? device}) async {
+    final r = await _request(
+      'POST',
+      '/api/v1/unpair',
+      total: const Duration(seconds: 4),
+      json: {'leave': leave, 'device': ?device},
+      redirects: false,
+    );
+    if (r.status != 404) _check(r, 'Unpair');
+  }
+
   /// The DSP offload: tracks the Mac's cache already knows come back at
   /// once (no audio sent); the rest are uploaded one by one and their
   /// features stored in batches of 10 through [persist]. Whatever was

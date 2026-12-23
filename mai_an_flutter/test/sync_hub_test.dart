@@ -245,7 +245,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Find computer'), findsOneWidget);
-    expect(find.text('Unpair device'), findsNothing);
+    expect(find.text('Unpair from this phone'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('sync-switch')));
     await tester.pump();
@@ -285,7 +285,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Test Connection'), findsOneWidget);
-    expect(find.text('Unpair device'), findsNothing);
+    expect(find.text('Unpair from this phone'), findsNothing);
     expect(queue.items, isEmpty);
     expect(
       find.text(
@@ -309,11 +309,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Transfers from Test Mac'), findsNothing);
     expect(m.transferPromptOpen, isFalse);
-    // Unpair sits in the Connection section's More dropdown (S5).
-    await tester.ensureVisible(find.text('More'));
-    await tester.tap(find.text('More'));
+    // Unpair sits in the computer's own menu, under Devices.
+    await tester.ensureVisible(find.byKey(const ValueKey('device-tok')));
+    await tester.tap(find.byKey(const ValueKey('device-tok')));
     await tester.pumpAndSettle();
-    expect(find.text('Unpair device'), findsOneWidget);
+    expect(find.text('Unpair from this phone'), findsOneWidget);
+    expect(find.text('Use this computer'), findsNothing);
     await tester.tapAt(const Offset(4, 4));
     await tester.pumpAndSettle();
 

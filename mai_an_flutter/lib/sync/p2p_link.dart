@@ -591,11 +591,13 @@ class P2pPairCode {
 /// Proves the pairing secret to the Mac through a dial tunnel to it (its
 /// local port): the Mac's pairing socket answers with one JSON line,
 /// `{"status": "paired", "token", "server_name", "id"}` or `{"error"}`.
+/// [device]: this phone's catalogue id, as when pairing with the PIN.
 /// Throws [P2pError] for an error reply or a dropped line.
 Future<Map<String, Object?>> p2pPair(
   int port, {
   required String secret,
   required String deviceName,
+  String? device,
   Duration timeout = const Duration(seconds: 30),
 }) async {
   final sock = await Socket.connect(
@@ -604,7 +606,7 @@ Future<Map<String, Object?>> p2pPair(
   ).timeout(timeout);
   try {
     sock.write(
-      '${jsonEncode({'secret': secret, 'device_name': deviceName})}\n',
+      '${jsonEncode({'secret': secret, 'device_name': deviceName, 'device': ?device})}\n',
     );
     await sock.flush();
     final bytes = <int>[];

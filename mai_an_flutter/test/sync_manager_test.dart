@@ -1278,7 +1278,7 @@ void main() {
         expect(host.prefs['companion_paired_token'], '');
         expect(host.prefs['companion_paired_host'], '');
         expect(host.prefs['companion_paired_port'], 8945);
-        expect(host.snacks.last, 'Unpaired from Mai An Companion.');
+        expect(host.snacks.last, 'Unpaired from Test Mac.');
         m.stop();
         async.flushTimers();
       });
@@ -1330,7 +1330,7 @@ void main() {
         expect(m.currentComputer!.token, 'tok2');
 
         // Forget the other: Box stays in use, one is left.
-        m.forgetComputer(m.known.byToken('tok')!);
+        m.unpairFrom(m.known.byToken('tok')!);
         async.flushMicrotasks();
         expect([for (final k in m.known.all) k.name], ['Box']);
         expect(m.isConnected, isTrue);
@@ -1390,7 +1390,7 @@ void main() {
         // Forgetting the pinned computer drops the pin.
         m.pinComputer(m.known.byToken('tok'));
         async.flushMicrotasks();
-        m.forgetComputer(m.known.byToken('tok')!);
+        m.unpairFrom(m.known.byToken('tok')!);
         async.flushMicrotasks();
         expect(m.pinnedToken, '');
         m.stop();

@@ -92,7 +92,10 @@ class LibrarySyncer {
         final fmt = keepFormat ?? this.keepFormat?.call();
         report = await syncWith(
           _PhoneStore(repo, name, keepFormat: fmt?.wire),
-          RemoteStore((op, body) => c.syncCall(op, body)),
+          RemoteStore(
+            (op, body) => c.syncCall(op, body),
+            device: await deviceUid(),
+          ),
           page: page,
           stop: stop,
         );

@@ -396,6 +396,7 @@ class RemoteLink extends ChangeNotifier {
   Future<Map<String, Object?>> pair(
     P2pPairCode code, {
     required String deviceName,
+    String? device,
   }) async {
     if (!available) {
       throw P2pError("This phone can't use the remote link.");
@@ -413,6 +414,7 @@ class RemoteLink extends ChangeNotifier {
         port,
         secret: code.secret,
         deviceName: deviceName,
+        device: device,
       );
       lastError = null;
       debugPrint('Remote link: paired with ${code.id.substring(0, 10)}…');

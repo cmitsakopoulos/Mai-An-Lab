@@ -45,6 +45,13 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   in or a friend who starts a song. When nobody plays, it says so. Pull
   down to refresh.
   *(Untested on devices.)*
+- **Forget a device**, from the Hub or Settings on any phone or computer. It
+  leaves every device's lists as they sync, can't connect until it is paired
+  again, and the songs on it no longer count as copies for Free up space.
+  Your songs, playlists and plays stay, and pairing it again brings it back.
+  It works with nothing connected too. Unpairing a phone now tells the
+  computer, and Settings → Devices lists every device with its own menu.
+  *(Untested on devices.)*
 - **Hide from Hub.** A phone not seen for a week can be hidden from that
   computer's Hub and the phones viewing it, such as the old record of a
   phone you set up again. Pairing and music stay, and it comes back when it

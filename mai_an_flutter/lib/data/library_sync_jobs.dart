@@ -64,6 +64,17 @@ List<Map<String, Object?>> householdDevicesJob(Database db) => [
   for (final d in householdDevices(catalogueOf(db))) d.toJson(),
 ];
 
+/// Forgets [uid] on every device ([gone]), or takes it back; whether it
+/// changed anything (`SyncEngine.setDeviceGone`).
+bool setDeviceGoneJob(Database db, String uid, bool gone) =>
+    syncEngineOf(db).setDeviceGone(uid, gone: gone);
+
+/// The devices forgotten and not paired since: uid, name and when (ms).
+List<Map<String, Object?>> goneDevicesJob(Database db) => [
+  for (final d in syncEngineOf(db).goneDevices())
+    {'uid': d.uid, 'name': d.name, 'at': d.at.millisecondsSinceEpoch},
+];
+
 /// A page of what the holder of [theirs] has not seen, with what this phone
 /// had seen at that moment.
 Map<String, Object?> syncPullJob(

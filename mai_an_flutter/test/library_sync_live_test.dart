@@ -238,6 +238,30 @@ void main() {
     expect(end.pushed, 0);
   }, timeout: const Timeout(Duration(minutes: 3)));
 
+  test('the phone unpairs: its key ends and the household forgets it; '
+      'paired again, it is back', () async {
+    if (!canRun) return;
+    expect(await syncer.run(client), isNotNull, reason: '$out');
+    final mac = macDb();
+    addTearDown(mac.close);
+    int phones() =>
+        mac
+                .select("SELECT count(*) AS n FROM devices WHERE kind = 'phone'")
+                .single['n']
+            as int;
+    expect(phones(), 1);
+
+    final uid = await syncer.deviceUid();
+    await client.unpair(leave: true, device: uid);
+    await _until(() => phones() == 0, reason: 'still listed:\n$out');
+    expect((await client.ping())['authorized'], isFalse);
+    expect(await syncer.run(client), isNull, reason: 'its key ended');
+
+    await client.pair('4821', device: uid);
+    expect(await syncer.run(client), isNotNull, reason: '${syncer.lastError}');
+    expect(phones(), 1);
+  });
+
   test(
     'with the link up, a change on either side reaches the other by itself',
     () async {

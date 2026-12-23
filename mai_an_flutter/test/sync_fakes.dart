@@ -73,6 +73,10 @@ class FakeMac {
   String? keeps;
   final kept = <String>[];
 
+  /// The phones that unpaired themselves: whether each left the household.
+  final unpaired = <bool>[];
+  final syncOps = <String>[];
+
   /// Low power there (5.3); null: a computer from before the switch.
   bool? lowPower;
 
@@ -145,6 +149,22 @@ class FakeCompanionClient extends CompanionClient {
       'unknown': const [],
       'choice': mac.keeps ?? 'independent',
     };
+  }
+
+  /// No library behind the fake: a sync round fails at once, off the wire.
+  @override
+  Future<Map<String, Object?>> syncCall(
+    String op,
+    Map<String, Object?> body,
+  ) async {
+    mac.syncOps.add(op);
+    throw const CompanionHttpError('no library sync here');
+  }
+
+  @override
+  Future<void> unpair({required bool leave, String? device}) async {
+    _reach();
+    mac.unpaired.add(leave);
   }
 
   @override

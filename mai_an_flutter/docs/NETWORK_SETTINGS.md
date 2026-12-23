@@ -1,0 +1,67 @@
+# Network settings: critique and plan (5.3)
+
+Settings → Devices & Sync on the phone (`lib/settings/sync_hub.dart`), and
+forgetting a device, on the phone and the Companion. Built in stages, one
+commit each. Rules: no feature is lost, the page stays on the settings kit
+(`docs/SETTINGS_REDESIGN.md`), the accent colour leads, nothing animates
+while nothing happens. No phone build is made for this alone.
+
+## What is wrong
+
+1. **A device could not be forgotten.** Remove on the Companion only ended a
+   key, so the device stayed in every Hub. The phone could unpair only while
+   connected, and forget only with two computers.
+2. **The page answers the wrong question first.** It opens with a switch and a
+   line of diagnosis. What people come for is: am I connected, to what, and is
+   everything in sync?
+3. **Adding a computer is in three places**: Find computer, More → QR, More →
+   Manual IP. None of them says "add a computer", and "More" says nothing.
+4. **The computer's own settings sit among the phone's.** Low power and the
+   computer's page belong to that computer.
+5. **Eight sections, two of them about the same thing.** "Stream songs" is
+   under Sync this phone, the rest of streaming under Streaming.
+6. **Rows that do nothing take room.** Transfers says "No transfers waiting"
+   for good; Stay reachable shows its limits while it is off.
+7. **The choice you made is the plain one.** In Mirror / Lower / Independent
+   the two you did *not* pick are in the accent colour.
+8. **Words**: "DSP acoustic offload", "Test Connection", "Manual IP".
+
+## The page after
+
+1. **Status card**: the computer in use, how it is reached, when the library
+   last synced, and the switch. What waits to be downloaded is a row here, only
+   while something waits.
+2. **Devices**: every device, its own menu (use, always use, its page, low
+   power, unpair, forget). The last row is **Add a computer**: scan its code,
+   find it nearby, or type its address.
+3. **Music on this phone**: Mirror, Mirror at lower res, Independent; the
+   quality; Free up space.
+4. **Streaming**: Stream songs first, then mobile data, then what is kept.
+5. **When Mai An is closed**: Stay reachable; its limits only while it is on.
+6. **Analysis on the computer** and **Report a problem** last.
+
+## Stages
+
+- [x] **N1 Forget a device**, everywhere at once (core, Companion, phone).
+- [ ] **N2 Status card and Add a computer.**
+- [ ] **N3 Music on this phone, Streaming**: sections, and the picked choice
+  in the accent colour.
+- [ ] **N4 When closed, analysis, support**: order, words, folded limits.
+
+## Where things went
+
+| Was | Is |
+|---|---|
+| More → Unpair device | the computer's menu under Devices |
+| Computers: pin and bin buttons | the computer's menu under Devices |
+
+## Notes
+
+- **Forget** is for every device of the household, **Unpair** is this phone
+  and one computer. Both say what stays.
+- Forgetting works with nothing connected: the phone writes it down and the
+  others hear at the next sync. A computer paired again after it was
+  forgotten is taken back (`KnownComputer.paired`).
+- Unpairing tells the computer when it is connected (`POST /api/v1/unpair`).
+  Its only computer then forgets the phone, so no ghost stays in the Hub.
+  Otherwise the phone moves to the next computer it is paired with.

@@ -9,6 +9,8 @@ import '../settings/settings_kit.dart';
 import '../sync/known_computers.dart';
 import '../sync/sync_manager.dart';
 import '../ui/tokens.dart';
+import 'forget_device.dart';
+import 'graph_memory.dart';
 import 'household_graph.dart';
 
 /// The household's network on the Hub (5.3; was the Network card in
@@ -183,6 +185,11 @@ class HubNetworkState extends State<HubNetwork> {
     }
     return () => unawaited(m.useComputer(k));
   }
+
+  /// Forgetting [n] on every device, when it is one this phone knows.
+  VoidCallback? _forgetTap(GNode n) => !canForget(m, n.uid)
+      ? null
+      : () => unawaited(askForgetDevice(context, m, uid: n.uid, name: n.name));
 
   String _when(DateTime t) {
     final now = DateTime.now();
@@ -363,6 +370,13 @@ class HubNetworkState extends State<HubNetwork> {
       }
       graphJson = _stale;
     }
+    // Forgotten here: off at once, before the computer has heard.
+    if (graphJson is Map && m.goneDevices.isNotEmpty) {
+      graphJson = GraphMemory.without(
+        graphJson.cast<String, Object?>(),
+        m.goneDevices,
+      );
+    }
     final graph = HouseholdModel.parse(
       graphJson,
       wiredPhone: wired ? self : null,
@@ -415,6 +429,7 @@ class HubNetworkState extends State<HubNetwork> {
         selfUid: live ? uid : null,
         onHide: live ? hide : null,
         useComputer: _useTap,
+        forget: _forgetTap,
         stale: stale,
         searching: stale && m.isSearching,
         lens: widget.lens,
@@ -508,7 +523,10 @@ class HubNetworkState extends State<HubNetwork> {
   /// D2.2), each device as it last said it was.
   Widget? _householdSection() {
     final devices = m.household;
-    if (devices.length < 2) return null;
+    // Paired with nothing: a place to link a computer says more.
+    if (devices.length < 2 || (!m.isPaired && m.known.all.isEmpty)) {
+      return null;
+    }
     return SettingsSection(
       header: 'Network',
       headerTrailing: _open,

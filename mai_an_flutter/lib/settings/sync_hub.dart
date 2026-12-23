@@ -6,7 +6,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show DeviceRole, FormatProfile, StreamQuality;
+    show DeviceRecord, DeviceRole, FormatProfile, StreamQuality;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/notify.dart';
@@ -27,6 +27,7 @@ import '../sync/sync_manager.dart';
 import '../library/free_up.dart';
 import '../library/grey_actions.dart' show sizeLabel;
 import '../library/library_dialogs.dart' show confirmDelete;
+import '../network/forget_device.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/tokens.dart';
 import 'settings_kit.dart';
@@ -134,6 +135,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     final o = _offload;
     o?.addListener(_offloadChanged);
     if (_live) unawaited(refreshPending());
+    unawaited(m.rememberCurrent());
+    unawaited(m.refreshHousehold());
     _wasLive = _live;
     if (_live) unawaited(refreshDspStats());
   }
@@ -337,17 +340,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           label: 'Manual IP connection…',
           leading: Icon(Icons.router_rounded, size: 20),
         ),
-        if (linked)
-          AnchoredMenuItem(
-            value: 'unpair',
-            label: 'Unpair device',
-            dividerBefore: true,
-            leading: Icon(
-              Icons.link_off_rounded,
-              size: 20,
-              color: context.danger,
-            ),
-          ),
       ],
     );
     if (!mounted) return;
@@ -358,8 +350,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         await _openPage();
       case 'ip':
         setState(() => _manual = true);
-      case 'unpair':
-        await _confirmUnpair();
     }
   }
 
@@ -470,7 +460,11 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       status =
           'Connected · $name${server ? ', the server' : ''}'
           '${os == null ? '' : ', $os'}'
-          '${via != null ? ' ($via)' : dial == null ? ' (connecting)' : '\n$dial${ms == null ? '' : ' · $ms'}'}';
+          '${via != null
+              ? ' ($via)'
+              : dial == null
+              ? ' (connecting)'
+              : '\n$dial${ms == null ? '' : ' · $ms'}'}';
       if (m.linkProblem case final p?) {
         dot = context.warning;
         status = 'Paired with $name, not syncing: $p';
@@ -565,7 +559,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
               leading: const SettingsIcon(Icons.more_horiz_rounded),
               title: 'More',
               subtitle: linked
-                  ? "QR pairing, the computer's page, manual IP, unpair"
+                  ? "QR pairing, the computer's page, manual IP"
                   : 'QR pairing, manual IP',
               onTap: () => _more(row, linked),
             ),
@@ -739,7 +733,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       spacing: 26,
       children: [
         connection,
-        ?_computersSection(),
+        ?_devicesSection(),
         ?reachable,
         transfers,
         ?_keepSection(),
@@ -872,7 +866,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         'has it: tap a grey song, then Play. It plays as it arrives and '
         'is kept here so the next play needs no network. The '
         'household\'s server is asked first when it has the song, else '
-        'the device with the best copy; pin a computer under Computers '
+        'the device with the best copy; set one to always be used under Devices '
         'to prefer it.\n\n'
         '${Platform.isIOS ? iosMeteredWords : _meteredWords} On other networks songs '
         'stream as the original. On a metered one they stream at the '
@@ -949,95 +943,172 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     ],
   );
 
-  /// The computers this phone is paired with (5.0 C.4), when there are
-  /// several: which is in use, moving to another, forgetting one.
-  Widget? _computersSection() {
-    final all = m.known.all;
-    if (all.length < 2) return null;
-    final current = m.currentComputer?.token;
+  /// Every device of the household but this phone, computers first: which
+  /// one this phone uses, and letting go of one.
+  Widget? _devicesSection() {
+    final known = m.known.all;
+    final rows = <(KnownComputer?, DeviceRecord?)>[
+      for (final k in known) (k, _recordOf(k)),
+    ];
+    final listed = {for (final (_, d) in rows) ?d?.uid};
+    final rest = [
+      for (final d in m.household)
+        if (d.uid != m.selfUid && !listed.contains(d.uid)) d,
+    ]..sort((a, b) => (a.isPhone ? 1 : 0) - (b.isPhone ? 1 : 0));
+    rows.addAll([for (final d in rest) (null, d)]);
+    if (rows.isEmpty) return null;
+    final accent = Theme.of(context).colorScheme.primary;
     return SettingsSection(
-      header: 'Computers',
+      header: 'Devices',
       info:
-          'Every computer this phone is paired with. They share one library, '
-          'so any of them will do: the phone goes to the server when it '
-          'reaches it, else to the one it used last. Pin one to always use '
-          'it when it answers. Pair another with Manual IP or Scan QR code.',
+          'The devices that share your library. The phone goes to the server '
+          'when it reaches it, else to the computer it used last; set one to '
+          'always use it when it answers. Pair another computer with Find '
+          'computer, or a QR code in More.',
       children: [
-        for (final k in all)
-          SettingsTile(
-            leading: SettingsIcon(
-              k.token == current
-                  ? Icons.check_circle_rounded
-                  : Icons.computer_rounded,
-            ),
-            title: k.name.isEmpty ? 'Mai An Companion' : k.name,
-            subtitle: _computerLine(k, k.token == current),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  icon: Icon(
-                    k.token == m.pinnedToken
-                        ? Icons.push_pin_rounded
-                        : Icons.push_pin_outlined,
-                    size: 20,
-                  ),
-                  color: k.token == m.pinnedToken
-                      ? Theme.of(context).colorScheme.primary
-                      : null,
-                  tooltip: k.token == m.pinnedToken
-                      ? 'Stop always using it'
-                      : 'Always use this one',
-                  onPressed: () => unawaited(
-                    m.pinComputer(k.token == m.pinnedToken ? null : k),
-                  ),
+        for (final (k, d) in rows)
+          Builder(
+            builder: (row) {
+              final inUse = k != null && k.token == m.currentComputer?.token;
+              return SettingsTile(
+                key: ValueKey('device-${d?.uid ?? k!.token}'),
+                leading: SettingsIcon(
+                  k == null && d!.isPhone
+                      ? Icons.smartphone_rounded
+                      : Icons.computer_rounded,
+                  color: inUse && m.isConnected
+                      ? context.success
+                      : context.tones.dim,
                 ),
-                IconButton(
-                  icon: const Icon(Icons.delete_outline_rounded, size: 20),
-                  color: context.danger,
-                  tooltip: 'Forget this computer',
-                  onPressed: () => _confirmForget(k),
+                title: _deviceName(k, d),
+                subtitle: k != null ? _computerLine(k, inUse) : _recordLine(d!),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (k != null && k.token == m.pinnedToken)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Icon(
+                          Icons.push_pin_rounded,
+                          size: 18,
+                          color: accent,
+                        ),
+                      ),
+                    Icon(
+                      Icons.more_horiz_rounded,
+                      size: 20,
+                      color: context.tones.dim,
+                    ),
+                  ],
                 ),
-              ],
-            ),
-            onTap: k.token == current && m.isConnected
-                ? null
-                : () => unawaited(m.useComputer(k)),
+                onTap: () => _deviceMenu(row, k, d, inUse),
+              );
+            },
           ),
       ],
     );
   }
 
+  /// What the household says of [k]; by name when the phone was paired
+  /// before computers said their id.
+  DeviceRecord? _recordOf(KnownComputer k) {
+    for (final d in m.household) {
+      if (d.isPhone) continue;
+      if (k.uid.isEmpty ? d.name == k.name : d.uid == k.uid) return d;
+    }
+    return null;
+  }
+
+  static String _deviceName(KnownComputer? k, DeviceRecord? d) {
+    for (final n in [k?.name, d?.name]) {
+      if (n != null && n.isNotEmpty) return n;
+    }
+    return d?.isPhone == true ? 'Phone' : 'Mai An Companion';
+  }
+
+  Future<void> _deviceMenu(
+    BuildContext row,
+    KnownComputer? k,
+    DeviceRecord? d,
+    bool inUse,
+  ) async {
+    final pinned = k != null && k.token == m.pinnedToken;
+    final uid = d?.uid;
+    final pick = await showAnchoredMenu<String>(
+      row,
+      alignRight: true,
+      width: 280,
+      items: [
+        if (k != null && !(inUse && m.isConnected))
+          const AnchoredMenuItem(
+            value: 'use',
+            label: 'Use this computer',
+            leading: Icon(Icons.swap_horiz_rounded, size: 20),
+          ),
+        if (k != null && (pinned || m.known.all.length > 1))
+          AnchoredMenuItem(
+            value: 'pin',
+            label: 'Always use this one',
+            subtitle: 'Whenever it answers',
+            checked: pinned,
+            leading: const Icon(Icons.push_pin_outlined, size: 20),
+          ),
+        if (k != null)
+          const AnchoredMenuItem(
+            value: 'unpair',
+            label: 'Unpair from this phone',
+            leading: Icon(Icons.link_off_rounded, size: 20),
+          ),
+        if (uid != null && canForget(m, uid))
+          AnchoredMenuItem(
+            value: 'forget',
+            label: 'Forget this device',
+            subtitle: 'On all your devices',
+            dividerBefore: k != null,
+            leading: Icon(
+              Icons.delete_outline_rounded,
+              size: 20,
+              color: context.danger,
+            ),
+          ),
+      ],
+    );
+    if (!mounted) return;
+    switch (pick) {
+      case 'use':
+        unawaited(m.useComputer(k!));
+      case 'pin':
+        unawaited(m.pinComputer(pinned ? null : k));
+      case 'unpair':
+        await _confirmUnpair(k!, inUse);
+      case 'forget':
+        await askForgetDevice(context, m, uid: uid!, name: _deviceName(k, d));
+    }
+  }
+
+  String _recordLine(DeviceRecord d) => [
+    d.isPhone ? 'Phone' : '${d.role.label} · not paired with this phone',
+    if (d.seen case final t?) 'last heard of ${_daysAgo(t)}',
+  ].join(' · ');
+
+  static String _daysAgo(DateTime d) =>
+      switch (DateTime.now().difference(d).inDays) {
+        <= 0 => 'today',
+        1 => 'yesterday',
+        final n => '$n days ago',
+      };
+
   String _computerLine(KnownComputer k, bool inUse) {
     final where = [
       if (k.isServer) ' · the server',
-      if (k.token == m.pinnedToken) ' · always used',
       if (k.host.isNotEmpty) ' · ${k.host}',
     ].join();
     if (inUse) {
       return (m.isConnected ? 'In use' : 'Chosen, not reached yet') + where;
     }
-    if (k.last == 0) return 'Tap to use it$where';
-    final d = DateTime.fromMillisecondsSinceEpoch(k.last);
-    final days = DateTime.now().difference(d).inDays;
-    final when = days == 0
-        ? 'today'
-        : days == 1
-        ? 'yesterday'
-        : '$days days ago';
-    return 'Last used $when · tap to use it$where';
-  }
-
-  Future<void> _confirmForget(KnownComputer k) async {
-    final ok = await confirmDelete(
-      context,
-      title: 'Forget ${k.name.isEmpty ? 'this computer' : k.name}?',
-      message:
-          'This phone stops using it. Pairing again needs the PIN shown on '
-          'that computer. The others stay paired.',
-      confirmLabel: 'Forget',
-    );
-    if (ok && mounted) unawaited(m.forgetComputer(k));
+    if (k.last == 0) return 'Paired$where';
+    return 'Last used '
+        '${_daysAgo(DateTime.fromMillisecondsSinceEpoch(k.last))}$where';
   }
 
   /// Low power on the connected computer (5.3), when it has the switch.
@@ -1191,16 +1262,26 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     }
   }
 
-  Future<void> _confirmUnpair() async {
+  Future<void> _confirmUnpair(KnownComputer k, bool inUse) async {
+    final name = _deviceName(k, null);
+    final last = m.known.all.length < 2;
     final ok = await confirmDelete(
       context,
-      title: 'Unpair this phone?',
-      message:
-          'The computer forgets this phone. Pairing again needs the PIN shown on '
-          'the computer.',
+      title: 'Unpair from $name?',
+      message: [
+        'This phone stops using it. Pairing again needs the PIN shown on '
+            'that computer.',
+        last
+            ? 'Songs on this phone stay; the ones only on your computer '
+                  'won’t play until you pair again.'
+            : 'Your other computers stay paired.',
+        if (!(inUse && m.isConnected))
+          'It is not connected, so it lists this phone until you forget the '
+              'phone there.',
+      ].join('\n\n'),
       confirmLabel: 'Unpair',
     );
-    if (ok && mounted) unawaited(m.unpair());
+    if (ok && mounted) unawaited(m.unpairFrom(k));
   }
 }
 

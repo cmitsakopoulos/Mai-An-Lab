@@ -425,6 +425,7 @@ class HouseholdGraph extends StatefulWidget {
     this.selfName,
     this.selfUid,
     this.onHide,
+    this.forget,
     this.useComputer,
     this.lens = GraphLens.links,
     this.stale = false,
@@ -440,6 +441,9 @@ class HouseholdGraph extends StatefulWidget {
   final String? selfName;
   final String? selfUid;
   final ValueChanged<GNode>? onHide;
+
+  /// Forgetting a device everywhere, when this phone may (null: it can't).
+  final VoidCallback? Function(GNode n)? forget;
 
   /// Moving to the computer [uid], when this phone may (null: it can't).
   final VoidCallback? Function(String uid)? useComputer;
@@ -808,33 +812,34 @@ class _HouseholdGraphState extends State<HouseholdGraph>
         for (final f in e?.flows ?? const <GFlow>[])
           (_flowIcon(f), _flowLine(f, n)),
       ],
-      action: canHide
-          ? (
-              'Hide from Hub',
-              Icons.visibility_off_outlined,
-              () async {
-                final day = MaterialLocalizations.of(
-                  context,
-                ).formatMediumDate(DateTime.fromMillisecondsSinceEpoch(stamp));
-                final ok = await confirmDelete(
-                  context,
-                  title: 'Hide ${n.name}?',
-                  message:
-                      'Last seen $day · ID ${n.uid}'
-                      '${(n.songs ?? 0) > 0 ? ' · ${n.songs} songs on it' : ''}'
-                      '\n\n'
-                      'It leaves the connected computer’s Hub and phones viewing '
-                      'it. Pairing and music stay as they are, and it comes back '
-                      'when it checks in again. If you lost it, remove it from '
-                      'the household on the computer instead.',
-                  confirmLabel: 'Hide from Hub',
-                );
-                if (ok && mounted) hide(n);
-              },
-            )
-          : use == null
-          ? null
-          : ('Use this computer', Icons.swap_horiz_rounded, use),
+      actions: [
+        if (use != null) ('Use this computer', Icons.swap_horiz_rounded, use),
+        if (canHide)
+          (
+            'Hide from Hub',
+            Icons.visibility_off_outlined,
+            () async {
+              final day = MaterialLocalizations.of(
+                context,
+              ).formatMediumDate(DateTime.fromMillisecondsSinceEpoch(stamp));
+              final ok = await confirmDelete(
+                context,
+                title: 'Hide ${n.name}?',
+                message:
+                    'Last seen $day · ID ${n.uid}'
+                    '${(n.songs ?? 0) > 0 ? ' · ${n.songs} songs on it' : ''}'
+                    '\n\n'
+                    'It leaves the connected computer’s Hub and phones viewing '
+                    'it. Pairing and music stay as they are, and it comes back '
+                    'when it checks in again. If it is gone for good, forget '
+                    'it instead.',
+                confirmLabel: 'Hide from Hub',
+              );
+              if (ok && mounted) hide(n);
+            },
+          ),
+      ],
+      forget: _isSelf(n) ? null : widget.forget?.call(n),
     );
   }
 
@@ -876,7 +881,8 @@ class _HouseholdGraphState extends State<HouseholdGraph>
     required String status,
     required Color tone,
     required List<(IconData, String)> facts,
-    (String, IconData, VoidCallback)? action,
+    List<(String, IconData, VoidCallback)> actions = const [],
+    VoidCallback? forget,
   }) {
     setState(() => _picked = pick);
     showFrostedSheet<void>(
@@ -948,8 +954,8 @@ class _HouseholdGraphState extends State<HouseholdGraph>
                     ],
                   ),
                 ),
-              if (action case (final label, final ic, final run)) ...[
-                const SizedBox(height: 12),
+              for (final (i, (label, ic, run)) in actions.indexed) ...[
+                SizedBox(height: i == 0 ? 12 : 8),
                 FilledButton.tonalIcon(
                   onPressed: () {
                     Navigator.pop(context);
@@ -957,6 +963,18 @@ class _HouseholdGraphState extends State<HouseholdGraph>
                   },
                   icon: Icon(ic, size: 18),
                   label: Text(label),
+                ),
+              ],
+              if (forget != null) ...[
+                SizedBox(height: actions.isEmpty ? 12 : 4),
+                TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: context.danger),
+                  onPressed: () {
+                    Navigator.pop(context);
+                    forget();
+                  },
+                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                  label: const Text('Forget this device'),
                 ),
               ],
             ],
