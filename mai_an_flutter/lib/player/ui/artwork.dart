@@ -109,6 +109,9 @@ class Artwork extends StatelessWidget {
               // The old cover stays whole underneath until the new one covers
               // it. Two half-clear covers would let the page through.
               switchOutCurve: const Threshold(0),
+              // Filling the box, also when that isn't square.
+              layoutBuilder: (now, was) =>
+                  Stack(fit: StackFit.expand, children: [...was, ?now]),
               child: p == null || p.isEmpty
                   ? const SizedBox.shrink()
                   : imageFor(p),

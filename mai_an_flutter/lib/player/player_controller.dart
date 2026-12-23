@@ -110,6 +110,10 @@ class PlayerController extends ChangeNotifier {
   /// null goes back to the setting. The row at [path] plays again at it.
   Future<void> Function(String path, FormatProfile? quality)? pickQuality;
 
+  /// How many bits per second the song takes at the moment heard; 0 or null
+  /// when that isn't known. Only Android can tell.
+  Future<int?> Function()? liveBitrate;
+
   /// Where songs may play: this phone first, then each Companion.
   List<PlayPlace> Function()? playPlaces;
 

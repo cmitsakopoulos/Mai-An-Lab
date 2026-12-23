@@ -29,6 +29,8 @@ import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.exoplayer.NoSampleRenderer;
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
+import androidx.media3.exoplayer.audio.AudioRendererEventListener;
 import androidx.media3.exoplayer.Renderer;
 import androidx.media3.exoplayer.RenderersFactory;
 import androidx.media3.extractor.DefaultExtractorsFactory;
@@ -90,6 +92,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
     private long updateTime;
     private long bufferedPosition;
     private Long seekPos;
+    private BitrateRenderer bitrateRenderer;
     private Result prepareResult;
     private Result playResult;
     private Result seekResult;
@@ -463,6 +466,9 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                         initialPosition == null ? C.TIME_UNSET : initialPosition / 1000,
                         initialIndex, result);
                 break;
+            case "currentBitrate":
+                result.success(bitrateRenderer == null ? 0 : bitrateRenderer.bitrate());
+                break;
             case "play":
                 play(result);
                 break;
@@ -804,6 +810,22 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                             .setAudioProcessors(ExtraAudioProcessors.create())
                             .build();
+                    }
+
+                    // Mai An: so that currentBitrate can be asked for.
+                    @Override
+                    protected void buildAudioRenderers(
+                            Context ctx,
+                            int extensionRendererMode,
+                            MediaCodecSelector selector,
+                            boolean enableDecoderFallback,
+                            AudioSink sink,
+                            Handler eventHandler,
+                            AudioRendererEventListener eventListener,
+                            ArrayList<Renderer> out) {
+                        bitrateRenderer = new BitrateRenderer(ctx, getCodecAdapterFactory(),
+                                selector, enableDecoderFallback, eventHandler, eventListener, sink);
+                        out.add(bitrateRenderer);
                     }
                 }
                     .createRenderers(eventHandler, videoListener, audioListener, textOutput, metadataOutput);

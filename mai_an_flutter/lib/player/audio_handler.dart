@@ -260,6 +260,9 @@ class AudioPlayerHandler extends BaseAudioHandler
   Duration get position => _player.position;
   @override
   Duration? get duration => _player.duration;
+
+  /// See [PlayerController.liveBitrate].
+  Future<int?> currentBitrate() => _player.currentBitrate();
   @override
   int? get currentIndex => _player.currentIndex;
   @override

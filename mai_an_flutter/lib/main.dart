@@ -1212,6 +1212,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   if (p.backend case final AudioPlayerHandler h) {
     h.streamSource = (uid, item) => SongAudioSource(streamer, uid, tag: item);
     h.streamAhead = (uid) => unawaited(streamer.prefetch(uid));
+    p.liveBitrate = h.currentBitrate;
   }
   // Now playing's quality and plays-on menus (5.0 D2.7).
   p.copyChoices = (path) async {

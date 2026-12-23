@@ -467,6 +467,22 @@ class AudioPlayer {
   /// A stream of [PlayerEvent]s.
   Stream<PlayerEvent> get playerEventStream => _playerEventSubject.stream;
 
+  /// Mai An: bits per second of the song as stored, over the last two seconds
+  /// heard. 0 while unknown; null where the platform can't tell (iOS).
+  Future<int?> currentBitrate() async {
+    final id = _id;
+    if (id == null) return null;
+    try {
+      return await MethodChannel(
+        'com.ryanheise.just_audio.methods.$id',
+      ).invokeMethod<int>('currentBitrate');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
   /// The latest [PlaybackEvent].
   PlaybackEvent get playbackEvent => _playerEventSubject.nvalue!.playbackEvent;
 

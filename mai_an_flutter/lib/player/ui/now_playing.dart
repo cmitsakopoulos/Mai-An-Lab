@@ -120,6 +120,9 @@ class _NowPlayingState extends State<NowPlaying> {
     );
   }
 
+  /// The cover on a large tablet.
+  static const _widest = 640.0;
+
   Widget _page(
     BuildContext context,
     BoxConstraints box,
@@ -132,7 +135,7 @@ class _NowPlayingState extends State<NowPlaying> {
     // a tablet.
     final wide = box.maxWidth > box.maxHeight && box.maxWidth >= 480;
     final pad = Tokens.pagePad(context) + 10;
-    final media = _media(context, transport, accent, pad, large);
+    final media = _media(context, transport, accent, pad, large, wide);
     final controls = _controls(context, transport, accent, pad, large, wide);
     if (wide) {
       return Row(
@@ -163,7 +166,8 @@ class _NowPlayingState extends State<NowPlaying> {
         media: media,
         controls: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
+            // As wide as the widest cover, its margins included.
+            constraints: BoxConstraints(maxWidth: _widest + 2 * pad),
             child: controls,
           ),
         ),
@@ -189,6 +193,7 @@ class _NowPlayingState extends State<NowPlaying> {
     Color accent,
     double pad,
     bool large,
+    bool wide,
   ) => AnimatedSwitcher(
     duration: Tokens.motionBase,
     child: _lyrics
@@ -212,20 +217,23 @@ class _NowPlayingState extends State<NowPlaying> {
         : Padding(
             key: const ValueKey('cover'),
             padding: EdgeInsets.fromLTRB(pad, 8, pad, 0),
-            child: Center(
+            // Room to spare goes above the cover rather than between it and
+            // the names under it.
+            child: Align(
+              alignment: wide ? Alignment.center : Alignment.bottomCenter,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Flexible(
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 520),
+                      constraints: const BoxConstraints(maxWidth: _widest),
                       child: AspectRatio(
                         aspectRatio: 1,
                         child: _Cover(transport: transport),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 1),
                   QualityButton(player: p, accent: accent),
                 ],
               ),
@@ -306,7 +314,7 @@ class _NowPlayingState extends State<NowPlaying> {
                                 radius: Tokens.radiusThumb,
                                 placeholder: Icons.album_rounded,
                                 placeholderSize: 24,
-                                cacheWidth: 128,
+                                cacheWidth: ArtHero.smallDecode,
                               ),
                             ),
                           ),

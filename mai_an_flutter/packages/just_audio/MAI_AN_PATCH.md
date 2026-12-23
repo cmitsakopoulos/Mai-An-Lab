@@ -18,6 +18,10 @@ Also on Android, for lyrics that stay on time:
   frame is "Xing" or "VBRI" it sets `FLAG_ENABLE_INDEX_SEEKING`, because the
   file's own seek table is too coarse. Other files keep the default.
 
+`BitrateRenderer.java` takes the place of Media3's audio renderer and notes the size
+of each piece before decoding. `AudioPlayer.currentBitrate()` in Dart asks for the
+last two seconds heard. iOS answers null.
+
 On iOS, `AudioPlayer.m` attaches a MediaToolbox processing tap when it queues
 a local file. A Companion `song:` entry uses `SongAudioSource` and just_audio's
 `http://127.0.0.1:<port>/id/<source-id>` progressive range proxy. For these

@@ -8,11 +8,13 @@ import '../player_controller.dart';
 import 'art_hero.dart';
 import 'artwork.dart';
 import 'now_playing.dart';
+import 'outline_progress.dart';
 import 'player_controls.dart';
 import 'player_transport.dart';
 import 'swipe_song.dart';
 
-/// The floating pill above the tab bar: what plays, play/pause and Next. A tap
+/// The floating pill above the tab bar: the cover filling its left end, what
+/// plays, play/pause and Next. Its outline is the progress of the song. A tap
 /// or a pull up opens the player; a swipe changes the song, going back too.
 /// Hidden until something has played; dimmed when playback stopped.
 class MiniPlayer extends StatefulWidget {
@@ -143,15 +145,41 @@ class _MiniPlayerState extends State<MiniPlayer> {
                         child: SwipeSong(
                           onNext: transport.next,
                           onPrevious: transport.previous,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 9, 0, 13),
-                            child: Row(
-                              children: [
-                                _art(transport, primary),
-                                const SizedBox(width: 11),
-                                Expanded(child: _names(context, title, artist)),
-                              ],
-                            ),
+                          // The names decide the height, which grows with
+                          // large text; the cover fills what there is.
+                          child: Stack(
+                            children: [
+                              Positioned(
+                                left: 0,
+                                top: 0,
+                                bottom: 0,
+                                width: _cover,
+                                child: _art(transport),
+                              ),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minHeight: _cover,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    _cover + 12,
+                                    8,
+                                    0,
+                                    8,
+                                  ),
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    heightFactor: 1,
+                                    child: _names(
+                                      context,
+                                      title,
+                                      artist,
+                                      accent,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -178,24 +206,18 @@ class _MiniPlayerState extends State<MiniPlayer> {
                 ],
               ),
             ),
-            // Just inside the edge, clear of the round corners.
-            Positioned(
-              left: _radius - 6,
-              right: _radius - 6,
-              bottom: 5,
-              child: ExcludeSemantics(
+            Positioned.fill(
+              child: IgnorePointer(
                 child: RepaintBoundary(
                   child: ValueListenableBuilder(
                     valueListenable: player.position,
                     builder: (context, _, _) {
                       final d = transport.duration.inMilliseconds;
                       final at = transport.position.inMilliseconds;
-                      return LinearProgressIndicator(
+                      return OutlineProgress(
                         value: d > 0 ? (at / d).clamp(0.0, 1.0) : 0,
-                        minHeight: 2,
-                        borderRadius: BorderRadius.circular(1),
                         color: accent,
-                        backgroundColor: tones.text.withValues(alpha: .1),
+                        radius: _radius,
                       );
                     },
                   ),
@@ -208,32 +230,31 @@ class _MiniPlayerState extends State<MiniPlayer> {
     );
   }
 
-  static const _radius = 20.0;
+  static const _radius = ArtHero.miniRadius;
 
-  /// The cover, with a ring in the accent while Auto-Play is on.
-  Widget _art(PlayerTransport transport, Color primary) => ArtHero(
+  /// The cover's width, and the least height of the pill.
+  static const _cover = 64.0;
+
+  /// The pill itself cuts its corners.
+  Widget _art(PlayerTransport transport) => ArtHero(
     path: transport.art,
-    radius: ArtHero.miniRadius,
-    child: DecoratedBox(
-      position: DecorationPosition.foreground,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(Tokens.radiusThumb),
-        border: player.autoplay?.enabled ?? false
-            ? Border.all(color: primary, width: 1.5)
-            : null,
-      ),
-      child: Artwork(
-        path: transport.art,
-        size: 42,
-        radius: Tokens.radiusThumb,
-        placeholder: Icons.music_note_rounded,
-        placeholderSize: 22,
-        cacheWidth: 128,
-      ),
+    radius: 0,
+    child: Artwork(
+      path: transport.art,
+      size: null,
+      radius: 0,
+      placeholder: Icons.music_note_rounded,
+      placeholderSize: 26,
+      cacheWidth: ArtHero.smallDecode,
     ),
   );
 
-  Widget _names(BuildContext context, String title, String artist) {
+  Widget _names(
+    BuildContext context,
+    String title,
+    String artist,
+    Color accent,
+  ) {
     final tones = context.tones;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -251,16 +272,31 @@ class _MiniPlayerState extends State<MiniPlayer> {
         ),
         if (artist.isNotEmpty) ...[
           const SizedBox(height: 2),
-          Text(
-            artist,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: MediaQuery.highContrastOf(context)
-                  ? tones.text
-                  : tones.dim,
-              fontSize: 12,
-            ),
+          Row(
+            children: [
+              if (player.autoplay?.enabled ?? false)
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Icon(
+                    Icons.auto_awesome_rounded,
+                    size: 12,
+                    color: accent,
+                  ),
+                ),
+              Expanded(
+                child: Text(
+                  artist,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: MediaQuery.highContrastOf(context)
+                        ? tones.text
+                        : tones.dim,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ],

@@ -29,6 +29,11 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **Covers in the queue**, for every song and not only the playing one. A
   thin line joins them, and each song shows the time it will start, such as
   21:40.
+- **A new mini player.** The cover fills its left end, and its outline is the
+  progress: two lines run along the top and the bottom from left to right.
+  A sparkle by the artist says Auto-Play is on.
+- **The bitrate as it plays** (Android), beside the quality under the cover,
+  for songs where it changes, such as FLAC. *(Untested on devices.)*
 - **Hide from Hub.** A phone not seen for a week can be hidden from that
   computer's Hub and the phones viewing it, such as the old record of a
   phone you set up again. Pairing and music stay, and it comes back when it

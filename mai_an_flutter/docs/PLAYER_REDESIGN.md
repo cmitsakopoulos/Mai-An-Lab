@@ -46,6 +46,7 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 | D1 | After the first test: the dial, covers that travel | Done, needs phone |
 | D2 | Queue: a line through the list, start times | Done, needs phone |
 | D3 | Lyrics about 0.5 s off at times: two causes fixed | Done, needs phone |
+| D4 | Mini player: full cover, progress on the outline. Live bitrate | Done, needs phone |
 
 Order: P1, C1, L1, then P2 and P3 together, F1, P4, R1 to R4, P5, Z1. C1 comes
 early because the lyrics, the seek bar and the road all depend on it. F1 and P4
@@ -461,6 +462,37 @@ reads 4 KB as a song is opened. A long seek forward reads the file up to there o
 **Checked.** The Android code compiles, and the MP3 check is right on ten files
 (stereo, mono, MPEG-2, with a picture, constant bitrate, not an MP3). The result on a
 phone has not been heard or measured. The iOS change is one existing option.
+
+### D4, 2026-12-23: the mini player's outline, live bitrate
+
+- **Mini player.** The cover fills the left end, edge to edge. The progress is the
+  outline itself: two lines leave the middle of the left side, run along the top and
+  the bottom, and meet on the right as the song ends. They step once a second, and
+  glide only on a seek or another song. The height is the same as before.
+- **Where it went.** The accent ring round the cover, which said Auto-Play is on, would
+  be mistaken for progress. A small sparkle before the artist says it now.
+- **Quality** stands half as far from the cover (9 px, was 18) and from the title
+  (17, was 33). It still takes taps 14 px above itself, over the cover's end. Room to
+  spare on tall phones goes above the cover. On tablets the cover may be 640 wide
+  (was 520), and the controls as wide as it.
+- **Live bitrate.** "FLAC 16/44.1 · 874 kbps", only for songs where it varies by more
+  than 3 %. Each digit rolls by itself, up for more and down for less. The player
+  counts the bytes of the last two seconds heard, so it works for every compressed
+  format and for streams. Not on iPhones, nor while a computer plays.
+
+**Battery.** The bitrate is asked for every other second, only with the player open,
+nothing over it, and the song playing. A changed digit takes 320 ms, in a layer of its
+own. The outline is two strokes a second, like the line before it.
+
+**Critical look.** The first version let the cover's own size set the pill's height, and
+left tablets with a large empty top. The wider tap area didn't work until a test found
+that the accessibility node cut it off.
+
+**Checked.** The bitrate against a count by hand on a real variable MP3: within 0.01 %
+at 93 moments.
+
+**Needs phone.** Whether the outline can be read on bright covers, and the bitrate with
+FLAC, MP3 and a streamed song.
 
 ## Decisions
 

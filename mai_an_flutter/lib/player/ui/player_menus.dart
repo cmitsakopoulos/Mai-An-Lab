@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:mai_an_core/catalogue.dart'
     show CopyChoice, FormatProfile, QualityMenu;
 
@@ -12,10 +13,11 @@ import '../../ui/tokens.dart';
 import '../computer_remote.dart';
 import '../player_controller.dart';
 import 'artwork.dart';
+import 'live_rate.dart';
 import 'player_transport.dart';
 
-/// Quality (5.0 D2.7): which copy of the song plays, "FLAC 24/96" between
-/// the times. Opens the copies: on this phone, or streamed from a device
+/// Quality (5.0 D2.7): which copy of the song plays, "FLAC 24/96" under
+/// the cover, and how much it takes right now if that varies. Opens the copies: on this phone, or streamed from a device
 /// that has one, each with its size and where it is; one that can't play
 /// greyed with why. A copy holds for this play only. A streamed song also
 /// lists the streaming quality (5.3): a pick there holds for the songs
@@ -39,6 +41,21 @@ typedef _QualityPick = ({
 typedef _Menus = ({List<CopyChoice> copies, QualityMenu? quality});
 
 class _QualityButtonState extends State<QualityButton> {
+  late final _rate = LiveRate(widget.player);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Not under a menu or another page.
+    _rate.active = ModalRoute.isCurrentOf(context) ?? true;
+  }
+
+  @override
+  void dispose() {
+    _rate.dispose();
+    super.dispose();
+  }
+
   String? _path;
   Future<_Menus>? _menus;
 
@@ -147,17 +164,16 @@ class _QualityButtonState extends State<QualityButton> {
       final choice = q != null || list.where((c) => c.playable).length > 1;
       final can = widget.player.copyChoices != null;
       final color = can && choice ? widget.accent : context.tones.dim;
-      return Semantics(
-        button: can,
-        label: 'Quality: $label',
-        excludeSemantics: true,
-        child: InkWell(
-          onTap: can ? _open : null,
-          borderRadius: BorderRadius.circular(Tokens.radiusChip),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 38),
+      return _Reach(
+        child: Semantics(
+          button: can,
+          label: 'Quality: $label',
+          excludeSemantics: true,
+          child: InkWell(
+            onTap: can ? _open : null,
+            borderRadius: BorderRadius.circular(Tokens.radiusChip),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -175,10 +191,9 @@ class _QualityButtonState extends State<QualityButton> {
                         : const SizedBox.shrink(),
                   ),
                   Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    child: _QualityText(
+                      label: label,
+                      rate: _rate,
                       style: TextStyle(
                         color: color,
                         fontSize: 12,
@@ -194,6 +209,70 @@ class _QualityButtonState extends State<QualityButton> {
       );
     },
   );
+}
+
+/// "FLAC 16/44.1 · 874 kbps": the second half only while it says something.
+class _QualityText extends StatelessWidget {
+  const _QualityText({
+    required this.label,
+    required this.rate,
+    required this.style,
+  });
+
+  final String label;
+  final LiveRate rate;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: rate,
+    builder: (context, now, _) => AnimatedSize(
+      duration: Tokens.motionBase,
+      curve: Tokens.curveIn,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              // "MP3 245" names the average; the number now takes its place.
+              now == null ? label : label.replaceFirst(RegExp(r' \d+$'), ''),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: style,
+            ),
+          ),
+          if (now != null) ...[
+            Text(' · ', style: style),
+            // The page behind doesn't repaint with the digits.
+            RepaintBoundary(child: RollingNumber(now, style: style)),
+            Text(' kbps', style: style),
+          ],
+        ],
+      ),
+    ),
+  );
+}
+
+/// Takes taps a little above itself too, over the end of the cover: the line
+/// stands close to it, and would be hard to hit otherwise.
+class _Reach extends SingleChildRenderObjectWidget {
+  const _Reach({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderReach();
+}
+
+class _RenderReach extends RenderProxyBox {
+  static const _above = 14.0;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      super.hitTest(
+        result,
+        position: position.dy < 0 && position.dy >= -_above
+            ? Offset(position.dx, 0)
+            : position,
+      );
 }
 
 List<PlayPlace> _placesOf(PlayerController player) =>

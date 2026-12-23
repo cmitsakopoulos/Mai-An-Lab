@@ -14,6 +14,7 @@ import 'package:mai_an_lab/player/ui/art_hero.dart';
 import 'package:mai_an_lab/player/ui/artwork.dart';
 import 'package:mai_an_lab/player/ui/lyrics_panel.dart';
 import 'package:mai_an_lab/player/ui/mini_player.dart';
+import 'package:mai_an_lab/player/ui/outline_progress.dart';
 import 'package:mai_an_lab/player/ui/now_playing.dart';
 import 'package:mai_an_lab/player/ui/player_controls.dart';
 import 'package:mai_an_lab/player/ui/player_menus.dart';
@@ -444,12 +445,17 @@ void main() {
       final flying = find.descendant(
         of: find.byType(Overlay).first,
         matching: find.byWidgetPredicate(
-          (w) => w is Artwork && w.cacheWidth == 128 && w.radius == 0,
+          (w) =>
+              w is Artwork &&
+              w.cacheWidth == ArtHero.smallDecode &&
+              // The mini player has its own, with a note while there is none.
+              w.placeholder == Icons.album_rounded &&
+              w.radius == 0,
         ),
       );
       final size = tester.getSize(flying);
       expect(size.width, closeTo(size.height, .5));
-      expect(size.width, inExclusiveRange(42, 334));
+      expect(size.width, inExclusiveRange(63, 334));
     }
     await tester.pumpAndSettle();
   }, variant: phones);
@@ -599,12 +605,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(mini).dx, x, reason: 'a short pull springs back');
 
-    // The line stays clear of the round corners.
-    final pill = tester.getRect(find.byType(GlassSurface));
-    final line = tester.getRect(find.byType(LinearProgressIndicator));
-    expect(line.left, greaterThanOrEqualTo(pill.left + 14));
-    expect(line.right, lessThanOrEqualTo(pill.right - 14));
-    expect(line.bottom, lessThan(pill.bottom - 2));
+    // The cover fills the left end, and the progress is the pill's outline.
+    final pill = tester.getRect(
+      find
+          .descendant(
+            of: find.byType(GlassSurface),
+            matching: find.byType(ClipRRect),
+          )
+          .first,
+    );
+    final cover = tester.getRect(
+      find.descendant(of: find.byType(MiniPlayer), matching: art),
+    );
+    expect(cover.topLeft, pill.topLeft);
+    expect(cover.bottom, pill.bottom);
+    expect(cover.width, cover.height);
+    expect(tester.getRect(find.byType(OutlineProgress)), pill);
 
     final node = tester.getSemantics(
       find.bySemanticsLabel(RegExp('^Hyperballad, ')),
