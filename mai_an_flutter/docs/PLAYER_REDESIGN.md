@@ -47,6 +47,7 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 | D2 | Queue: a line through the list, start times | Done, needs phone |
 | D3 | Lyrics about 0.5 s off at times: two causes fixed | Done, needs phone |
 | D4 | Mini player: full cover, progress on the outline. Live bitrate | Done, needs phone |
+| D5 | Mini player: hold play/pause to go through the queue; no Next button | Done, needs phone |
 
 Order: P1, C1, L1, then P2 and P3 together, F1, P4, R1 to R4, P5, Z1. C1 comes
 early because the lyrics, the seek bar and the road all depend on it. F1 and P4
@@ -493,6 +494,34 @@ at 93 moments.
 
 **Needs phone.** Whether the outline can be read on bright covers, and the bitrate with
 FLAC, MP3 and a streamed song.
+
+### D5, 2026-12-23: hold play/pause to go through the queue
+
+The user's idea, for the mini player only.
+
+- **The lever.** Hold play/pause and slide: right for the next songs, left for the ones
+  before. 22 px moves one song. Staying there goes on, first after 480 ms, then
+  quicker, up to 8 songs a second. Each song is a tick under the finger.
+- **Nothing plays until the finger lets go.** The cover and the title show the song it
+  stands on, with "3 ahead · Artist". So going twelve songs on loads one song, not
+  twelve. Going back to the playing song, or up and away, changes nothing.
+- **Where it went.** Next is gone from the mini player. A flick on play/pause does the
+  same without waiting, and so does the swipe over the song. Screen readers have Next
+  song and Previous song as actions.
+- **Finding it.** Previous and Next come out from behind the button at every touch, so
+  a plain pause shows them too. A hold says "Slide to go through the queue".
+- It follows the shuffled order, goes round when the queue repeats, and works while a
+  computer plays.
+
+**Battery.** One timer, only while the button is pushed. Nothing is drawn at rest.
+
+**Critical look.** The button stands near the edge of the screen, so there is no room
+to slide far to the right. That is why staying there goes on, and the distance doesn't
+count. Right means forward here, as with the buttons it replaces, while the swipe over
+the song pulls the next one in from the right. A test found an error when the mini
+player went away under the finger.
+
+**Needs phone.** The speed, the ticks, and whether a slow tap still feels like a tap.
 
 ## Decisions
 

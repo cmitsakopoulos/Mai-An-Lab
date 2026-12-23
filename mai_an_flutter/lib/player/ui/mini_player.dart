@@ -9,13 +9,14 @@ import 'art_hero.dart';
 import 'artwork.dart';
 import 'now_playing.dart';
 import 'outline_progress.dart';
-import 'player_controls.dart';
 import 'player_transport.dart';
+import 'queue_lever.dart';
 import 'swipe_song.dart';
 
 /// The floating pill above the tab bar: the cover filling its left end, what
-/// plays, play/pause and Next. Its outline is the progress of the song. A tap
-/// or a pull up opens the player; a swipe changes the song, going back too.
+/// plays, and play/pause. Its outline is the progress of the song. A tap or a
+/// pull up opens the player; a swipe changes the song, going back too. Holding
+/// play/pause goes through the queue ([QueueLever]).
 /// Hidden until something has played; dimmed when playback stopped.
 class MiniPlayer extends StatefulWidget {
   const MiniPlayer({super.key, required this.player, this.grouped = false});
@@ -38,9 +39,12 @@ class _MiniPlayerState extends State<MiniPlayer> {
   final _pull = ValueNotifier(0.0);
   static const _opensAt = 32.0;
 
+  late final _lever = QueueLever(player);
+
   @override
   void dispose() {
     _pull.dispose();
+    _lever.dispose();
     super.dispose();
   }
 
@@ -137,6 +141,8 @@ class _MiniPlayerState extends State<MiniPlayer> {
                       onTapHint: 'Open the player',
                       onTap: _open,
                       customSemanticsActions: {
+                        const CustomSemanticsAction(label: 'Next song'):
+                            transport.next,
                         const CustomSemanticsAction(label: 'Previous song'):
                             transport.previous,
                       },
@@ -147,62 +153,22 @@ class _MiniPlayerState extends State<MiniPlayer> {
                           onPrevious: transport.previous,
                           // The names decide the height, which grows with
                           // large text; the cover fills what there is.
-                          child: Stack(
-                            children: [
-                              Positioned(
-                                left: 0,
-                                top: 0,
-                                bottom: 0,
-                                width: _cover,
-                                child: _art(transport),
-                              ),
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  minHeight: _cover,
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    _cover + 12,
-                                    8,
-                                    0,
-                                    8,
-                                  ),
-                                  child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    heightFactor: 1,
-                                    child: _names(
-                                      context,
-                                      title,
-                                      artist,
-                                      accent,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
+                          child: ListenableBuilder(
+                            listenable: _lever,
+                            builder: (context, _) =>
+                                _song(context, transport, accent),
                           ),
                         ),
                       ),
                     ),
                   ),
                   const SizedBox(width: 4),
-                  IconButton(
-                    icon: PlayPauseIcon(
-                      playing: transport.playing,
-                      size: 30,
-                      color: accent,
-                    ),
-                    tooltip: transport.playing ? 'Pause' : 'Play',
-                    onPressed: transport.toggle,
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.skip_next_rounded),
+                  LeverButton(
+                    lever: _lever,
+                    transport: transport,
+                    accent: accent,
                     color: tones.text.withValues(alpha: contrast ? 1 : .82),
-                    iconSize: 26,
-                    tooltip: 'Next',
-                    onPressed: transport.next,
                   ),
-                  const SizedBox(width: 6),
                 ],
               ),
             ),
@@ -235,12 +201,68 @@ class _MiniPlayerState extends State<MiniPlayer> {
   /// The cover's width, and the least height of the pill.
   static const _cover = 64.0;
 
+  /// The cover and the names: of the song that plays, or of the one a held
+  /// play/pause button has got to.
+  Widget _song(BuildContext context, PlayerTransport transport, Color accent) {
+    final by = _lever.by, to = _lever.song;
+    final String title, artist;
+    if (by == 0) {
+      title = transport.title ?? 'Unknown';
+      artist = _lever.leaving
+          ? 'Let go to stay on this song'
+          : _lever.held
+          ? 'Slide to go through the queue'
+          : transport.artist ?? '';
+    } else {
+      final far = '${by.abs()} ${by > 0 ? 'ahead' : 'back'}';
+      title = to?.title ?? (by > 0 ? 'Next song' : 'Previous song');
+      artist = to == null
+          ? (player.continuesAtEnd ? 'Auto-Play picks it' : far)
+          : to.artist.isEmpty
+          ? far
+          : '$far · ${to.artist}';
+    }
+    return Stack(
+      children: [
+        Positioned(
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: _cover,
+          child: _art(
+            by == 0
+                ? transport.art
+                : to == null
+                ? null
+                : player.backend.artFor(to.src),
+          ),
+        ),
+        // The names decide the height, which grows with large text; the cover
+        // fills what there is.
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: _cover),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(_cover + 12, 8, 0, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              heightFactor: 1,
+              child: _Arriving(
+                by: by,
+                child: _names(context, title, artist, accent),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   /// The pill itself cuts its corners.
-  Widget _art(PlayerTransport transport) => ArtHero(
-    path: transport.art,
+  Widget _art(String? path) => ArtHero(
+    path: path,
     radius: 0,
     child: Artwork(
-      path: transport.art,
+      path: path,
       size: null,
       radius: 0,
       placeholder: Icons.music_note_rounded,
@@ -302,4 +324,54 @@ class _MiniPlayerState extends State<MiniPlayer> {
       ],
     );
   }
+}
+
+/// The names of the next song in the queue come in from the side it is on.
+class _Arriving extends StatefulWidget {
+  const _Arriving({required this.by, required this.child});
+
+  final int by;
+  final Widget child;
+
+  @override
+  State<_Arriving> createState() => _ArrivingState();
+}
+
+class _ArrivingState extends State<_Arriving>
+    with SingleTickerProviderStateMixin {
+  late final _in = AnimationController(
+    vsync: this,
+    duration: Tokens.motionFast,
+    value: 1,
+  );
+  double _way = 1;
+
+  @override
+  void didUpdateWidget(_Arriving old) {
+    super.didUpdateWidget(old);
+    // Letting go leaves the names where they are.
+    if (widget.by == old.by || widget.by == 0) return;
+    if (MediaQuery.disableAnimationsOf(context)) return;
+    _way = widget.by > old.by ? 1 : -1;
+    _in.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _in.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _in,
+    child: widget.child,
+    builder: (context, child) {
+      final left = 1 - Tokens.curveIn.transform(_in.value);
+      return Transform.translate(
+        offset: Offset(18 * _way * left, 0),
+        child: child,
+      );
+    },
+  );
 }

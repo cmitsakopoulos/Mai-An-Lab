@@ -32,6 +32,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **A new mini player.** The cover fills its left end, and its outline is the
   progress: two lines run along the top and the bottom from left to right.
   A sparkle by the artist says Auto-Play is on.
+- **Hold play/pause in the mini player to go through the queue.** Slide right
+  for the next songs, left for the ones before, and stay there to keep going.
+  Letting go plays the song on show. This replaces its Next button.
 - **The bitrate as it plays** (Android), beside the quality under the cover,
   for songs where it changes, such as FLAC. *(Untested on devices.)*
 - **The Hub fills the screen** (phone). The network is the page now, on any

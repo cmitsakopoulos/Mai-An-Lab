@@ -14,6 +14,7 @@ import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
 import 'package:mai_an_lab/player/ui/mini_player.dart';
 import 'package:mai_an_lab/player/ui/now_playing.dart';
+import 'package:mai_an_lab/player/ui/queue_lever.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
 
 import 'package:mai_an_lab/sync/queue_share.dart';
@@ -1253,8 +1254,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Song 1'), findsOneWidget);
     expect(find.byTooltip('Pause'), findsOneWidget);
-    // No Previous button here: a swipe goes back.
-    expect(find.byIcon(Icons.skip_previous_rounded), findsNothing);
+    // No Previous or Next here: a swipe or a held Pause changes the song.
+    expect(find.byTooltip('Previous'), findsNothing);
+    expect(find.byTooltip('Next'), findsNothing);
     await tester.fling(find.text('Song 1'), const Offset(100, 0), 850);
     await settleCommand();
     expect(mac.sent.last, {'op': 'previous'});
@@ -1279,6 +1281,26 @@ void main() {
     expect(find.text('Reconnecting to Studio Mac'), findsOneWidget);
     mac.read = null;
     await tester.runAsync(remote.refresh);
+    await tester.pumpAndSettle();
+
+    // Pause held and pushed goes through the queue on the computer too.
+    await tester.tap(find.byKey(const ValueKey('close player')));
+    await tester.pumpAndSettle();
+    final hold = await tester.startGesture(
+      tester.getCenter(find.byType(LeverButton)),
+    );
+    await tester.pump(const Duration(milliseconds: 230));
+    await hold.moveBy(const Offset(30, 0));
+    await tester.pump();
+    expect(find.text('Song 2'), findsOneWidget);
+    final sent = mac.sent.length;
+    await hold.moveBy(const Offset(-30, 0));
+    await hold.moveBy(const Offset(-30, 0));
+    await tester.pump();
+    await hold.up();
+    await settleCommand();
+    expect(mac.sent, hasLength(sent), reason: 'back on the same song');
+    await tester.tap(find.text('Song 1'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Queue'));
