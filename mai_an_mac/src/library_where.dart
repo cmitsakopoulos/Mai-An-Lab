@@ -205,6 +205,16 @@ class LibraryWhere {
     return sid != null && k.contains(_uidOf[sid]);
   }
 
+  /// The phone's file of [ref] (one of its paths, or `song:<id or uid>`).
+  String? phoneFileOf(String ref) {
+    _refresh();
+    if (_songOfPath.containsKey(ref)) return ref;
+    if (!ref.startsWith('song:')) return null;
+    final key = ref.substring(5);
+    final id = int.tryParse(key) ?? _cat.songIdByUid(key);
+    return id == null ? null : _phonePathOf[id];
+  }
+
   /// The phone's path of each of these songs (uids) that it holds.
   Map<String, String> phonePathsOf(Iterable<String> uids) {
     _refresh();

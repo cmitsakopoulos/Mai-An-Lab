@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:mai_an_core/song_road.dart';
 import 'package:test/test.dart';
 
 import '../src/home.dart';
@@ -150,6 +151,35 @@ void main() {
         expect(body, uiModules[path]);
       }
 
+      // The road's geometry is core's, as the phone draws it.
+      Future<Map<String, Object?>> road(Map<String, Object?> body) async {
+        final r = await c.postUrl(
+          Uri.parse('http://localhost:${ui.port}/api/road'),
+        );
+        r.headers
+          ..set('x-maian', '1')
+          ..contentType = ContentType.json;
+        r.write(jsonEncode(body));
+        final resp = await r.close();
+        expect(resp.statusCode, 200);
+        return (jsonDecode(await utf8.decodeStream(resp)) as Map).cast();
+      }
+
+      final laid = await road({'w': 370, 'h': 520, 'stops': 6, 'turns': 2});
+      expect(
+        jsonEncode(laid['road']),
+        jsonEncode(
+          SongRoad.lay(
+            width: 370,
+            height: 520,
+            stops: 6,
+            turns: 2,
+            preview: 0,
+          ).toJson(),
+        ),
+      );
+      expect(await road({'w': 'x', 'ref': 'song:99'}), {'phone': null});
+
       final missReq = await c.getUrl(
         Uri.parse('http://localhost:${ui.port}/js/does_not_exist.js'),
       );
@@ -159,27 +189,36 @@ void main() {
     },
   );
 
-  test('Home hosts unified search bar, conditional Downloads button, and Sort inside Filters', () {
-    expect(uiHtml, isNot(contains('id="searchCaption"')));
-    expect(uiHtml, isNot(contains('id="homeSub"')));
-    expect(uiHtml, isNot(contains('data-page="search"')));
-    expect(uiModules['/js/pages/search.js']!, isNot(contains('landingCards')));
-    expect(uiModules['/js/pages/search.js']!, isNot(contains('Instant search over')));
-    expect(uiHtml, contains('id="homeSearchBar"'));
-    expect(uiHtml, contains('id="homeDownloadsBtn"'));
-    expect(uiHtml, contains('id="slskStatusBtn"'));
-    expect(uiHtml, contains('id="searchHidden"'));
-    final actionsStart = uiHtml.indexOf('id="searchActions"');
-    final refineStart = uiHtml.indexOf('id="searchRefine"');
-    final sortIdx = uiHtml.indexOf('id="searchSort"');
-    expect(actionsStart, greaterThan(0));
-    expect(refineStart, greaterThan(actionsStart));
-    expect(
-      sortIdx,
-      greaterThan(refineStart),
-      reason: 'searchSort lives in #searchRefine, not #searchActions',
-    );
-  });
+  test(
+    'Home hosts unified search bar, conditional Downloads button, and Sort inside Filters',
+    () {
+      expect(uiHtml, isNot(contains('id="searchCaption"')));
+      expect(uiHtml, isNot(contains('id="homeSub"')));
+      expect(uiHtml, isNot(contains('data-page="search"')));
+      expect(
+        uiModules['/js/pages/search.js']!,
+        isNot(contains('landingCards')),
+      );
+      expect(
+        uiModules['/js/pages/search.js']!,
+        isNot(contains('Instant search over')),
+      );
+      expect(uiHtml, contains('id="homeSearchBar"'));
+      expect(uiHtml, contains('id="homeDownloadsBtn"'));
+      expect(uiHtml, contains('id="slskStatusBtn"'));
+      expect(uiHtml, contains('id="searchHidden"'));
+      final actionsStart = uiHtml.indexOf('id="searchActions"');
+      final refineStart = uiHtml.indexOf('id="searchRefine"');
+      final sortIdx = uiHtml.indexOf('id="searchSort"');
+      expect(actionsStart, greaterThan(0));
+      expect(refineStart, greaterThan(actionsStart));
+      expect(
+        sortIdx,
+        greaterThan(refineStart),
+        reason: 'searchSort lives in #searchRefine, not #searchActions',
+      );
+    },
+  );
 
   test('Top segmented header replaces left sidebar', () {
     expect(uiHtml, contains('class="topbar"'));
@@ -189,8 +228,14 @@ void main() {
     expect(uiHtml, contains('class="menu top-nav" id="menu"'));
     expect(uiHtml, isNot(contains('id="quit"')));
     final topLeftEnd = uiHtml.indexOf('<nav class="menu top-nav"');
-    final topLeftHtml = uiHtml.substring(uiHtml.indexOf('class="top-left"'), topLeftEnd);
-    expect(topLeftHtml.indexOf('class="logo"'), lessThan(topLeftHtml.indexOf('id="pageTitle"')));
+    final topLeftHtml = uiHtml.substring(
+      uiHtml.indexOf('class="top-left"'),
+      topLeftEnd,
+    );
+    expect(
+      topLeftHtml.indexOf('class="logo"'),
+      lessThan(topLeftHtml.indexOf('id="pageTitle"')),
+    );
     final navStart = uiHtml.indexOf('id="menu"');
     final navEnd = uiHtml.indexOf('</nav>', navStart);
     final navHtml = uiHtml.substring(navStart, navEnd);
@@ -216,117 +261,152 @@ void main() {
     );
   });
 
-  test('Metadata Studio exposes Albums & Tracks, Lyrics, and Artists split-pane shell', () {
-    expect(uiHtml, contains('id="metaViews"'));
-    expect(uiHtml, contains('data-mv="tracks"'));
-    expect(uiHtml, contains('data-mv="lyrics"'));
-    expect(uiHtml, contains('data-mv="artists"'));
-    expect(uiHtml, contains('id="metaKpis"'));
-    final metaJs = uiModules['/js/pages/metadata.js']!;
-    expect(metaJs, contains('/api/meta/songs'));
-    expect(metaJs, contains('/api/meta/artwork'));
-    expect(metaJs, contains('/api/meta/covers/search'));
-    expect(metaJs, contains('Tap-to-Sync'));
-  });
+  test(
+    'Metadata Studio exposes Albums & Tracks, Lyrics, and Artists split-pane shell',
+    () {
+      expect(uiHtml, contains('id="metaViews"'));
+      expect(uiHtml, contains('data-mv="tracks"'));
+      expect(uiHtml, contains('data-mv="lyrics"'));
+      expect(uiHtml, contains('data-mv="artists"'));
+      expect(uiHtml, contains('id="metaKpis"'));
+      final metaJs = uiModules['/js/pages/metadata.js']!;
+      expect(metaJs, contains('/api/meta/songs'));
+      expect(metaJs, contains('/api/meta/artwork'));
+      expect(metaJs, contains('/api/meta/covers/search'));
+      expect(metaJs, contains('Tap-to-Sync'));
+    },
+  );
 
-  test('Library context menu organizes secondary actions into cascading submenus', () {
-    final coreJs = uiModules['/js/core.js']!;
-    final libJs = uiModules['/js/pages/library.js']!;
-    expect(coreJs, contains('openSubMenu'));
-    expect(libJs, contains("'Playlists'"));
-    expect(libJs, contains("'Tags & artwork'"));
-    expect(libJs, contains("'Go to & Radio'"));
-    expect(libJs, contains("'Files & Convert'"));
-    expect(libJs, contains("'Delete'"));
-  });
+  test(
+    'Library context menu organizes secondary actions into cascading submenus',
+    () {
+      final coreJs = uiModules['/js/core.js']!;
+      final libJs = uiModules['/js/pages/library.js']!;
+      expect(coreJs, contains('openSubMenu'));
+      expect(libJs, contains("'Playlists'"));
+      expect(libJs, contains("'Tags & artwork'"));
+      expect(libJs, contains("'Go to & Radio'"));
+      expect(libJs, contains("'Files & Convert'"));
+      expect(libJs, contains("'Delete'"));
+    },
+  );
 
-  test('Playlists lives in Library and Metadata, Review, Jarvis live in Tools', () {
-    final navStart = uiHtml.indexOf('id="menu"');
-    final navEnd = uiHtml.indexOf('</nav>', navStart);
-    final navHtml = uiHtml.substring(navStart, navEnd);
-    expect(navHtml, contains('href="#tools"'));
-    expect(navHtml, isNot(contains('href="#playlists"')));
-    expect(navHtml, isNot(contains('href="#jarvis"')));
-    expect(uiHtml, contains('data-page="tools"'));
-    expect(uiHtml, contains('id="toolsTabs"'));
-    expect(uiHtml, contains('id="libPlaylists"'));
-    expect(uiHtml, isNot(contains('data-page="playlists"')));
-    expect(uiHtml, isNot(contains('data-page="jarvis"')));
-  });
+  test(
+    'Playlists lives in Library and Metadata, Review, Jarvis live in Tools',
+    () {
+      final navStart = uiHtml.indexOf('id="menu"');
+      final navEnd = uiHtml.indexOf('</nav>', navStart);
+      final navHtml = uiHtml.substring(navStart, navEnd);
+      expect(navHtml, contains('href="#tools"'));
+      expect(navHtml, isNot(contains('href="#playlists"')));
+      expect(navHtml, isNot(contains('href="#jarvis"')));
+      expect(uiHtml, contains('data-page="tools"'));
+      expect(uiHtml, contains('id="toolsTabs"'));
+      expect(uiHtml, contains('id="libPlaylists"'));
+      expect(uiHtml, isNot(contains('data-page="playlists"')));
+      expect(uiHtml, isNot(contains('data-page="jarvis"')));
+    },
+  );
 
-  test('Library defaults to equal-flushed tiled Overview and supports Tracks, Albums, Artists, Genres, Playlists', () {
-    final libJs = uiModules['/js/pages/library.js']!;
-    final plJs = uiModules['/js/pages/playlists.js']!;
-    expect(uiHtml, contains('id="libOverview"'));
-    expect(uiHtml, contains('id="libOvGrid"'));
-    expect(uiHtml, contains('id="libBrowser"'));
-    expect(uiHtml, contains('id="libGrid"'));
-    expect(uiHtml, contains('data-v="overview"'));
-    expect(uiHtml, contains('data-v="albums"'));
-    expect(uiHtml, contains('data-v="artists"'));
-    expect(uiHtml, contains('data-v="genres"'));
-    expect(uiHtml, contains('data-v="playlists"'));
-    expect(uiHtml, contains('id="plGrid"'));
-    expect(uiHtml, contains('id="plBackGrid"'));
-    expect(libJs, contains('/api/library/groups?by=overview'));
-    expect(libJs, contains("view: 'overview'"));
-    expect(libJs, contains('lib-tile'));
-    expect(plJs, contains('drawPlaylistGrid'));
-    expect(uiCss, contains('--tile-flush:14px'));
-    expect(uiCss, contains('gap:var(--tile-flush)'));
-    expect(uiCss, contains('padding:var(--tile-flush)'));
-    expect(uiCss, contains('@keyframes lib-tile-in'));
-  });
+  test(
+    'Library defaults to equal-flushed tiled Overview and supports Tracks, Albums, Artists, Genres, Playlists',
+    () {
+      final libJs = uiModules['/js/pages/library.js']!;
+      final plJs = uiModules['/js/pages/playlists.js']!;
+      expect(uiHtml, contains('id="libOverview"'));
+      expect(uiHtml, contains('id="libOvGrid"'));
+      expect(uiHtml, contains('id="libBrowser"'));
+      expect(uiHtml, contains('id="libGrid"'));
+      expect(uiHtml, contains('data-v="overview"'));
+      expect(uiHtml, contains('data-v="albums"'));
+      expect(uiHtml, contains('data-v="artists"'));
+      expect(uiHtml, contains('data-v="genres"'));
+      expect(uiHtml, contains('data-v="playlists"'));
+      expect(uiHtml, contains('id="plGrid"'));
+      expect(uiHtml, contains('id="plBackGrid"'));
+      expect(libJs, contains('/api/library/groups?by=overview'));
+      expect(libJs, contains("view: 'overview'"));
+      expect(libJs, contains('lib-tile'));
+      expect(plJs, contains('drawPlaylistGrid'));
+      expect(uiCss, contains('--tile-flush:14px'));
+      expect(uiCss, contains('gap:var(--tile-flush)'));
+      expect(uiCss, contains('padding:var(--tile-flush)'));
+      expect(uiCss, contains('@keyframes lib-tile-in'));
+    },
+  );
 
-  test('The Network page folded in (5.3): household + inspector on the Hub, Transfers/Updates/Diagnostics in Tools', () {
-    final devJs = uiModules['/js/pages/devices.js']!;
-    final phoneJs = uiModules['/js/pages/phone.js']!;
-    final ngJs = uiModules['/js/netgraph.js']!;
-    final hubStart = uiHtml.indexOf('<section class="page" data-page="hub"');
-    final hubHtml = uiHtml.substring(hubStart, uiHtml.indexOf('</section>\n', hubStart));
-    expect(hubHtml, contains('id="netWorkspace"'));
-    expect(hubHtml, contains('id="nodeInspector"'));
-    expect(hubHtml, contains('id="netDock"'));
-    expect(hubHtml, contains('id="sec-attention"'));
-    expect(uiHtml, isNot(contains('data-page="devices"')));
-    expect(uiHtml, isNot(contains('href="#devices"')));
-    expect(uiHtml, isNot(contains('id="devTabs"')));
-    expect(uiHtml, isNot(contains('id="devCards"')));
-    expect(uiHtml, isNot(contains('id="cacheList"')));
-    final toolsStart = uiHtml.indexOf('<section class="page" data-page="tools"');
-    final toolsHtml = uiHtml.substring(toolsStart, uiHtml.indexOf('<!-- ── Audio', toolsStart));
-    final tabStart = toolsHtml.indexOf('id="toolsTabs"');
-    final tabHtml = toolsHtml.substring(tabStart, toolsHtml.indexOf('</div>', tabStart));
-    for (final t in ['transfers', 'updates', 'diagnostics']) {
-      expect(tabHtml, contains('data-tv="$t"'));
-      expect(toolsHtml, contains('class="dev-panel" data-tab="$t"'));
-    }
-    expect(tabHtml, isNot(contains('data-tv="health"')));
-    expect(tabHtml, isNot(contains('data-tv="care"')));
-    final appJs = uiModules['/js/app.js']!;
-    expect(appJs, isNot(contains('renderDevices')));
-    expect(appJs, contains("if (first === 'devices' || first === 'network')"));
-    expect(devJs, contains('renderInspector'));
-    expect(devJs, contains('netSigOf'));
-    expect(phoneJs, contains('chartsDrawnSig'));
-    expect(ngJs, contains('ng-sel-ring'));
-    expect(uiCss, contains('ng-relay-pulse'));
-    expect(uiCss, contains('.net-workspace'));
-  });
+  test(
+    'The Network page folded in (5.3): household + inspector on the Hub, Transfers/Updates/Diagnostics in Tools',
+    () {
+      final devJs = uiModules['/js/pages/devices.js']!;
+      final phoneJs = uiModules['/js/pages/phone.js']!;
+      final ngJs = uiModules['/js/netgraph.js']!;
+      final hubStart = uiHtml.indexOf('<section class="page" data-page="hub"');
+      final hubHtml = uiHtml.substring(
+        hubStart,
+        uiHtml.indexOf('</section>\n', hubStart),
+      );
+      expect(hubHtml, contains('id="netWorkspace"'));
+      expect(hubHtml, contains('id="nodeInspector"'));
+      expect(hubHtml, contains('id="netDock"'));
+      expect(hubHtml, contains('id="sec-attention"'));
+      expect(uiHtml, isNot(contains('data-page="devices"')));
+      expect(uiHtml, isNot(contains('href="#devices"')));
+      expect(uiHtml, isNot(contains('id="devTabs"')));
+      expect(uiHtml, isNot(contains('id="devCards"')));
+      expect(uiHtml, isNot(contains('id="cacheList"')));
+      final toolsStart = uiHtml.indexOf(
+        '<section class="page" data-page="tools"',
+      );
+      final toolsHtml = uiHtml.substring(
+        toolsStart,
+        uiHtml.indexOf('<!-- ── Audio', toolsStart),
+      );
+      final tabStart = toolsHtml.indexOf('id="toolsTabs"');
+      final tabHtml = toolsHtml.substring(
+        tabStart,
+        toolsHtml.indexOf('</div>', tabStart),
+      );
+      for (final t in ['transfers', 'updates', 'diagnostics']) {
+        expect(tabHtml, contains('data-tv="$t"'));
+        expect(toolsHtml, contains('class="dev-panel" data-tab="$t"'));
+      }
+      expect(tabHtml, isNot(contains('data-tv="health"')));
+      expect(tabHtml, isNot(contains('data-tv="care"')));
+      final appJs = uiModules['/js/app.js']!;
+      expect(appJs, isNot(contains('renderDevices')));
+      expect(
+        appJs,
+        contains("if (first === 'devices' || first === 'network')"),
+      );
+      expect(devJs, contains('renderInspector'));
+      expect(devJs, contains('netSigOf'));
+      expect(phoneJs, contains('chartsDrawnSig'));
+      expect(ngJs, contains('ng-sel-ring'));
+      expect(uiCss, contains('ng-relay-pulse'));
+      expect(uiCss, contains('.net-workspace'));
+    },
+  );
 
-  test('Quit skips second confirmation, offline phone notice lives in topbar, and Home search bar is large', () {
-    final appJs = uiModules['/js/app.js']!;
-    final homeJs = uiModules['/js/pages/home.js']!;
-    // The pairing card redraws when a QR code comes or goes, not only with
-    // a new PIN or address.
-    expect(homeJs, contains('qr.expires_at'));
-    expect(appJs, isNot(contains('Stop Mai An Companion?')));
-    expect(appJs, isNot(contains('confirmPrompt')));
-    expect(appJs, contains("s.last_client + ' not connected'"));
-    expect(homeJs, contains('if (live || s.last_client) { hero.hidden = true;'));
-    expect(uiCss, contains('.home-search-bar .sbox{max-width:none'));
-    expect(uiCss, contains('min-height:54px'));
-  });
+  test(
+    'Quit skips second confirmation, offline phone notice lives in topbar, and Home search bar is large',
+    () {
+      final appJs = uiModules['/js/app.js']!;
+      final homeJs = uiModules['/js/pages/home.js']!;
+      // The pairing card redraws when a QR code comes or goes, not only with
+      // a new PIN or address.
+      expect(homeJs, contains('qr.expires_at'));
+      expect(appJs, isNot(contains('Stop Mai An Companion?')));
+      expect(appJs, isNot(contains('confirmPrompt')));
+      expect(appJs, contains("s.last_client + ' not connected'"));
+      expect(
+        homeJs,
+        contains('if (live || s.last_client) { hero.hidden = true;'),
+      );
+      expect(uiCss, contains('.home-search-bar .sbox{max-width:none'));
+      expect(uiCss, contains('min-height:54px'));
+    },
+  );
 }
 
 const _graphPhoneChecks = r'''

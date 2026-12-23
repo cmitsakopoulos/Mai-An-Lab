@@ -11,6 +11,8 @@ import 'package:mai_an_lab/player/queue_store.dart';
 import 'package:mai_an_lab/player/song_routes.dart';
 import 'package:mai_an_lab/stations/alternatives.dart';
 import 'package:mai_an_lab/stations/station.dart';
+import 'package:mai_an_lab/sync/routes_rpc.dart';
+import 'package:mai_an_lab/sync/rpc.dart';
 
 import 'fake_backend.dart';
 
@@ -405,6 +407,71 @@ void main() {
     await settle();
     expect(queue(), ['/a', '/b', '/c', '/d', '/e']);
     expect(ap.enabled, isFalse);
+  });
+
+  group('from the computer', () {
+    late RoutesRpc rpc;
+    setUp(() => rpc = RoutesRpc(() => p));
+
+    final moved = throwsA(
+      isA<RpcException>().having((e) => e.message, 'message', contains('on')),
+    );
+
+    test('asks, takes and goes back', () async {
+      await play();
+      final before = rows();
+      final r = await rpc.routes({'path': '/a'});
+      final list = r['routes']! as List;
+      expect([for (final x in list) (x as Map)['label']], ['Jazz', 'Calmer']);
+      final songs = (list.first as Map)['songs'] as List;
+      expect((songs.first as Map)['path'], '/jazz//a/0');
+      expect((songs.first as Map)['dur'], 200000);
+
+      final paths = [for (final s in songs) (s as Map)['path']];
+      final done = await rpc.take({
+        'from': '/a',
+        'label': 'Jazz',
+        'paths': paths,
+      });
+      await settle();
+      expect(done['said'], 'Jazz after this song. Auto-Play is on.');
+      expect(queue().take(3), ['/a', '/jazz//a/0', '/jazz//a/1']);
+      expect(routes.canGoBack, isTrue);
+      rpc.back();
+      await settle();
+      expect(rows(), before);
+      expect(rpc.back, throwsA(isA<RpcException>()));
+    });
+
+    test('not when the song moved on, repeats, or is nearly over', () async {
+      await play();
+      final before = rows();
+      final f = {
+        'from': '/z',
+        'paths': ['/jazz//a/0'],
+      };
+      await expectLater(rpc.take(f), moved);
+      f['from'] = '/a';
+      backend
+        ..position = const Duration(milliseconds: 198500)
+        ..emit();
+      await expectLater(rpc.take(f), moved);
+      expect(rows(), before);
+      backend
+        ..position = Duration.zero
+        ..emit();
+      p.cycleRepeat();
+      await settle();
+      expect((await rpc.routes({'path': '/a'}))['routes'], isEmpty);
+      await expectLater(rpc.take(f), moved);
+    });
+
+    test('for a song playing there, without what is queued there', () async {
+      await play();
+      expect((await rpc.routes({'path': '/x'}))['routes'], isEmpty);
+      final r = await rpc.routes({'path': '/x', 'here': true});
+      expect(r['routes'], hasLength(2));
+    });
   });
 
   group('finding them', () {

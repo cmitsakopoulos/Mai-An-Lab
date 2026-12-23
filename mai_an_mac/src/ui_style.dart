@@ -812,12 +812,48 @@ button.pill .clr svg{width:12px;height:12px}
 .np-seek{font-size:11px;font-weight:700;padding:3px 7px;border-radius:7px;height:28px;color:var(--mute)}
 .mini-boost{cursor:pointer;padding:3px 8px;font-size:11px;border-radius:999px}
 .qd-tabs{padding:10px 16px 2px;display:flex;align-items:center;justify-content:space-between;gap:8px}
-.qd-roadmap{flex:1;display:flex;flex-direction:column;gap:10px;padding:10px 14px 16px;overflow:auto}
-.rm-wrap{position:relative;background:var(--card2);border:1px solid var(--line);border-radius:14px;overflow:hidden;flex:none}
-.rm-canvas{width:100%;height:300px;display:block;cursor:pointer}
-.rm-bar{display:flex;align-items:center;gap:10px;padding:4px 2px}
-.rm-bar input[type=range]{flex:1}
-.rm-info{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.qd-roadmap{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;padding:10px 14px 14px;--rd:color-mix(in srgb,var(--ink) 24%,var(--card));--rd-side:color-mix(in srgb,var(--ink) 11%,var(--card))}
+/* The queue as a road (/js/road.js). Everything hangs from the bottom of
+   .rd-inner and is moved by transform; at rest nothing animates. */
+.rd-card{display:flex;align-items:center;gap:10px;min-height:58px;padding:8px 12px;border-radius:12px;background:var(--card2);border:1px solid var(--line);flex:none}
+.rd-ic svg{width:22px;height:22px;color:var(--accent)}
+.rd-stage{position:relative;flex:1;min-height:120px}
+.rd-view{position:absolute;inset:0;overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:none;
+  -webkit-mask:linear-gradient(transparent,#000 28px);mask:linear-gradient(transparent,#000 28px)}
+.rd-view::-webkit-scrollbar{display:none}
+.rd-inner{position:relative;overflow:hidden}
+.rd-roads{position:absolute;inset:0}
+.rd-roads path{fill:none;stroke-width:14;stroke-linejoin:round}
+.rd-main{stroke:var(--rd)} .rd-side{stroke:var(--rd-side)}
+.rd-roads .rd-way{stroke:var(--accent);stroke-width:4;opacity:.7}
+.rd-driven{position:absolute;width:14px;border-radius:7px;background:var(--accent)}
+.rd-inner>button,.rd-name,.rd-arrow{position:absolute;left:0;bottom:0}
+.rd-inner>button,.rd-name{transition:transform .32s cubic-bezier(.2,.8,.2,1),opacity .2s,width .2s,height .2s}
+.rd-stop{padding:0;border:0;border-radius:11px;background:none;box-shadow:0 0 0 4px var(--card);cursor:pointer;overflow:visible}
+.rd-stop .cover{width:100%;height:100%;border-radius:11px;overflow:hidden}
+.rd-stop.next{box-shadow:0 0 0 2.5px var(--accent),0 0 0 6px var(--card)}
+.rd-stop.dim{background:var(--card)} .rd-stop.dim .cover{opacity:.35}
+.rd-stop.gone,.rd-name.gone{opacity:0;pointer-events:none}
+.rd-sign{width:36px;height:36px;padding:0;border:0;border-radius:10px;display:grid;place-items:center;background:var(--card3);color:var(--ink);box-shadow:0 0 0 4px var(--card);cursor:pointer}
+.rd-sign svg{width:20px;height:20px}
+.rd-sign:hover{background:color-mix(in srgb,var(--ink) 20%,var(--card3))}
+.rd-sign.on{background:var(--accent);color:var(--accent-ink);box-shadow:0 0 0 4px var(--card),0 0 0 7px var(--accent-soft)}
+.rd-stop:focus-visible,.rd-sign:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+.rd-name{pointer-events:none;line-height:1.25;height:35px;display:flex;flex-direction:column;justify-content:center}
+.rd-name b{font-size:13px} .rd-name small{font-size:11.5px;color:var(--mute)}
+.rd-arrow{width:38px;height:38px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;box-shadow:0 0 0 4px var(--card);cursor:grab;touch-action:none}
+.rd-arrow::after{content:'';position:absolute;inset:-6px}
+.rd-arrow svg{width:23px;height:23px}
+.rd-arrow.drag{cursor:grabbing;box-shadow:0 0 0 4px var(--card),0 0 0 10px var(--accent-soft)}
+.rd-name.rd-now{transition:none}
+.rd-inner.glide .rd-arrow,.rd-inner.glide .rd-now{transition:transform .34s cubic-bezier(.2,.8,.2,1)}
+.rd-inner.glide .rd-driven{transition:height .34s cubic-bezier(.2,.8,.2,1)}
+.rd-home{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);display:inline-flex;gap:6px;align-items:center;background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.rd-home svg{width:15px;height:15px}
+.rd-foot{display:flex;gap:8px;align-items:center;min-height:36px;flex:none}
+.rd-foot button{justify-content:center}
+.rd-card button svg{width:17px;height:17px}
+@media (prefers-reduced-motion:reduce){.rd-inner *{transition:none!important}}
 .qd-find{position:relative;padding:10px 14px 4px}
 /* Lyrics (5.1): the line playing lit and kept a third of the way down; a
    click on a line plays from there. */

@@ -22,6 +22,7 @@ import 'net.dart' show lanIp;
 import 'package:mai_an_core/friends.dart'
     show PlayerNow, FriendActionRefused, friendAction;
 import 'package:mai_an_core/song_graph.dart';
+import 'package:mai_an_core/song_road.dart';
 import 'package:mai_an_core/provider_credentials.dart';
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
@@ -2158,6 +2159,32 @@ class UiServer {
             } catch (_) {}
           }
         }
+      case '/api/road':
+        // Where everything on the drawer's road sits, by the phone's own
+        // geometry, and the phone's file of a song playing here ([ref]).
+        final b = await _body(req);
+        double side(Object? v) =>
+            (v is num ? v.toDouble() : 0.0).clamp(0.0, 4000.0);
+        int count(Object? v, int most) =>
+            (v is num ? v.toInt() : 0).clamp(0, most);
+        final w = side(b['w']), h = side(b['h']);
+        final ref = b['ref'];
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode({
+            if (w >= 160 && h >= 120)
+              'road': SongRoad.lay(
+                width: w,
+                height: h,
+                stops: count(b['stops'], 20),
+                turns: count(b['turns'], 2),
+                preview: count(b['preview'], 4),
+              ).toJson(),
+            if (ref is String) 'phone': server.where.phoneFileOf(ref),
+          }),
+        );
       case '/api/roadmap':
         // The Queue Roadmap from this catalogue (5.1), whoever plays.
         final b = await _body(req);

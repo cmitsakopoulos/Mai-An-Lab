@@ -122,6 +122,7 @@ import 'sync/reachability.dart';
 import 'network/wake_channel.dart';
 import 'network/wake_session.dart';
 import 'network/phone_journal.dart';
+import 'sync/routes_rpc.dart';
 import 'sync/rpc.dart';
 import 'sync/search_rpc.dart';
 import 'sync/settings_rpc.dart';
@@ -957,6 +958,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
         ),
   ).registerRpc(sync.rpc);
   RemoteUpkeepService(library: library).registerRpc(sync.rpc);
+  RoutesRpc(() => player.value).registerRpc(sync.rpc);
   RemoteAssistantService(
     assistant: assistant,
     loadConfig: () => settings.config.assistant,

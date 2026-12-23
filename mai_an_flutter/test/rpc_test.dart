@@ -36,6 +36,8 @@ class _FakePlayer extends ChangeNotifier implements RemotePlayer {
   @override
   String? get autoplayGenre => _autoplayGenre;
   @override
+  bool get onRoute => false;
+  @override
   double get loudnessBoost => _loudnessBoost;
   @override
   void setAutoplay(bool on) {

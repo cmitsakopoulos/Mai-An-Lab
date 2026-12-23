@@ -171,8 +171,15 @@ class AutoPlay extends ChangeNotifier {
 
   // ── other routes ────────────────────────────────────────────────────────
 
-  /// At most two other ways to go after [path] (docs/PLAYER_REDESIGN.md).
-  Future<List<SongRoute>> routesFrom(String path) async {
+  /// The library's songs at [paths], in order.
+  Future<List<QueueEntry>> rowsOf(List<String> paths) => _tracks(paths);
+
+  /// At most two other ways to go after [path] (docs/PLAYER_REDESIGN.md),
+  /// without the songs in [avoid].
+  Future<List<SongRoute>> routesFrom(
+    String path, {
+    Set<String> avoid = const {},
+  }) async {
     if (path.isEmpty || !library.stationsAvailable) return const [];
     final ahead = player.queue
         .upcoming(player.shuffleIndices)
@@ -181,7 +188,7 @@ class AutoPlay extends ChangeNotifier {
         .map((r) => r.$2.path);
     final found = await library.alternatives(
       path,
-      avoid: {..._avoid(), ...ahead},
+      avoid: {..._avoid(), ...ahead, ...avoid},
     );
     if (found.isEmpty) return const [];
     final rows = await _tracks([for (final a in found) ...a.paths]);

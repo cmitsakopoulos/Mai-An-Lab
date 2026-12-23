@@ -29,6 +29,11 @@ class DemoRpc {
   void Function(bool on)? onAutoplay;
   void Function(String path)? onRadio;
 
+  /// Other ways to go, on the drawer's road.
+  List<Map<String, Object?>> Function()? routes;
+  void Function(List<String> paths)? onRoute;
+  void Function()? onRouteBack;
+
   final List<Map<String, Object?>> _chat = [];
   final _searches = RankedSearches();
   bool _soulseekOnline = false;
@@ -76,6 +81,9 @@ class DemoRpc {
     'soulseek.search': 1,
     'player.autoplay': 1,
     'player.start_radio': 1,
+    'player.routes': 1,
+    'player.take_route': 1,
+    'player.route_back': 1,
     'assistant.state': 1,
     'assistant.subscribe': 1,
     'assistant.send': 1,
@@ -141,9 +149,7 @@ class DemoRpc {
     'assistant.ollama_model': 'llama3.2',
     'assistant.personality_prompt': '',
   };
-  final Set<String> _secrets = {
-    'assistant.gemini_api_key',
-  };
+  final Set<String> _secrets = {'assistant.gemini_api_key'};
 
   Map<String, Object?> _f(
     String key,
@@ -894,6 +900,14 @@ class DemoRpc {
       case 'player.start_radio':
         onRadio?.call('${p['path']}');
         return ok({'started': true});
+      case 'player.routes':
+        return ok({'path': p['path'], 'routes': routes?.call() ?? const []});
+      case 'player.take_route':
+        onRoute?.call([for (final x in p['paths'] as List) '$x']);
+        return ok({'ok': true, 'said': '${p['label']} after this song.'});
+      case 'player.route_back':
+        onRouteBack?.call();
+        return ok({'ok': true});
       case 'assistant.state' || 'assistant.subscribe':
         return ok(
           f['m'] == 'assistant.state' ? _assistant() : {'state': _assistant()},

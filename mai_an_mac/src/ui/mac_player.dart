@@ -15,7 +15,7 @@ import {coverKey} from '/js/covers.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 
 const OUT_KEY = 'maian.output', SOUND_KEY = 'maian.mac_sound';
-const MP = {q: [], base: [], i: -1, repeat: 'none', shuffle: false, rev: 0, fails: 0, started: 0, heard: 0, lastT: 0, source: 'you', art: null, seekTo: null};
+const MP = {q: [], base: [], i: -1, repeat: 'none', shuffle: false, rev: 0, fails: 0, started: 0, heard: 0, lastT: 0, source: 'you', art: null, seekTo: null, back: null};
 let audio = null, ctx = null, chain = null, onChange = () => {};
 // A 0-sample WAV, played inside the click: WebKit then lets the song start
 // after the Mac (or the phone) answers.
@@ -467,6 +467,7 @@ export async function macPlay(refs, start = 0, what = null, opts = {}) {
   MP.q = [...before, ...rest];
   MP.base = MP.q.slice();
   MP.shuffle = false;
+  MP.back = null;
   load(before.length, opts.paused !== true, opts.at ?? null);
   if (!opts.quiet || skip) notify((opts.quiet ? '' : 'Playing ' + (what || (rest.length === 1 ? '“' + (rest[0].title || 'it') + '”' : nTracks(rest.length))) + ' on this computer. ') + (skip ? skip + '.' : ''));
   return true;
@@ -531,6 +532,44 @@ function shuffle(on) {
   changed();
 }
 
+/// Goes on with [refs] after the song playing ([from]), which plays on.
+/// What was to come waits for [macRouteBack]. False when it moved on.
+export async function macRoute(refs, from) {
+  const it = MP.q[MP.i], requested = selection;
+  if (!it || it.ref !== from) return false;
+  const all = await resolve(refs), items = playable(all, 'you');
+  if (requested !== selection || MP.q[MP.i] !== it) return false;
+  if (!items.length) { notify(skipped(all) || 'Nothing to play', {kind: 'problem'}); return false; }
+  for (const x of items) x.route = true;
+  const later = MP.q.slice(MP.i + 1);
+  // Turning again keeps the first queue, and songs added since.
+  if (MP.back) MP.back.later.unshift(...later.filter(x => !x.route));
+  else MP.back = {later, base: MP.base.slice(), shuffle: MP.shuffle, at: MP.i};
+  MP.q = [...MP.q.slice(0, MP.i + 1), ...items];
+  MP.base = MP.q.slice();
+  MP.shuffle = false;
+  changed();
+  if (audio && !audio.paused) prefetchNext();
+  return true;
+}
+
+/// Back to the queue from before [macRoute], without what was heard since.
+export function macRouteBack() {
+  const b = MP.back;
+  if (!b || !MP.q[MP.i]) return false;
+  MP.back = null;
+  const heard = new Set(MP.q.slice(b.at + 1, MP.i + 1).map(x => x.ref));
+  const added = MP.q.slice(MP.i + 1).filter(x => !x.route);
+  const later = [...added, ...b.later.filter(x => !heard.has(x.ref))];
+  MP.q = [...MP.q.slice(0, MP.i + 1), ...later];
+  const known = new Set(b.base);
+  MP.base = [...b.base, ...MP.q.filter(x => !known.has(x))];
+  MP.shuffle = b.shuffle;
+  changed();
+  if (audio && !audio.paused) prefetchNext();
+  return true;
+}
+
 /// Snapshot only. The phone must accept the current row before we stop.
 /// Numeric song ids are local to this computer, so send the shared uid.
 export function macTakeOver() {
@@ -549,7 +588,7 @@ export function stopMac() {
   audio.pause();
   audio.removeAttribute('src');
   audio.load();
-  MP.q = []; MP.base = []; MP.i = -1; MP.handed = false;
+  MP.q = []; MP.base = []; MP.i = -1; MP.handed = false; MP.back = null;
   changed();
 }
 
@@ -614,7 +653,7 @@ export function macNow() {
     shuffle: MP.shuffle, repeat: MP.repeat, autoplay: false, mac: true,
     from: it.from, holder: it.device, format: it.format, location: it.location, lossless: it.lossless,
     copy: it.loc != null ? {loc: it.loc, path: it.path} : null, label: it.label, chosen: !!it.was,
-    i: MP.handed ? it.n : null,
+    i: MP.handed ? it.n ?? null : null, onRoute: !!MP.back,
   };
 }
 

@@ -66,6 +66,8 @@ class _Player extends ChangeNotifier implements RemotePlayer {
   @override
   String? autoplayGenre;
   @override
+  bool onRoute = false;
+  @override
   double loudnessBoost = 0.0;
 
   @override

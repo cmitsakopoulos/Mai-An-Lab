@@ -78,11 +78,7 @@ class SongRoutes extends ChangeNotifier {
     // Back on the own queue, by whichever switch: the same forks again.
     if (_away && !canGoBack) _from = null;
     _away = canGoBack;
-    // A song that repeats has no fork, and a computer plays its own queue.
-    final from =
-        p.computer?.active == true || p.repeat == Repeat.one || p.stopped
-        ? null
-        : p.queue.current;
+    final from = hasFork(p) ? p.queue.current : null;
     if (identical(from, _from)) {
       if (_picked != null && _tooLate) cancel();
       return;
@@ -97,12 +93,15 @@ class SongRoutes extends ChangeNotifier {
     });
   }
 
-  bool get _tooLate {
-    final p = player;
-    return p != null &&
-        p.duration > Duration.zero &&
-        p.duration - p.livePosition < deadline;
-  }
+  bool get _tooLate => player != null && tooLate(player!);
+
+  static bool tooLate(PlayerController p) =>
+      p.duration > Duration.zero && p.duration - p.livePosition < deadline;
+
+  /// Whether the playing song has a fork at its end: one that repeats has
+  /// none, and a computer plays its own queue.
+  static bool hasFork(PlayerController p) =>
+      p.computer?.active != true && p.repeat != Repeat.one && !p.stopped;
 
   void pick(int i) {
     if (i == _picked || i < 0 || i >= _routes.length || _tooLate) return;
@@ -119,16 +118,24 @@ class SongRoutes extends ChangeNotifier {
   /// Goes the picked way after the playing song. What changed, in words, or
   /// null when the song had moved on.
   String? take() {
-    final p = player, way = route, ap = player?.autoplay;
-    if (p == null || way == null || ap == null) return null;
+    final p = player, way = route;
+    if (p == null || way == null) return null;
     if (_tooLate || !identical(p.queue.current, _from)) {
       cancel();
       return null;
     }
+    final said = go(p, way);
+    // The fork has been passed. The next song brings its own.
+    if (said != null) show(const []);
+    return said;
+  }
+
+  /// Goes [way] after [p]'s playing song, and says what changed.
+  static String? go(PlayerController p, SongRoute way) {
+    final ap = p.autoplay;
+    if (ap == null) return null;
     final shuffled = p.shuffle, on = ap.enabled;
     if (!ap.takeRoute(way.songs)) return null;
-    // The fork has been passed. The next song brings its own.
-    show(const []);
     return [
       '${way.label} after this song.',
       if (shuffled) 'Shuffle is off.',

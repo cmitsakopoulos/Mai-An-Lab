@@ -132,4 +132,38 @@ pending.get('a')();
 await Promise.all([first, stop]);
 assert.equal(player.macNow(), null);
 ''');
+  check('another route waits for the song, and leads back', r'''
+globalThis.post = async (path, body) => path === '/api/play/resolve'
+  ? {_ok: true, items: body.refs.map(ref => ({ref, url: '/' + ref, title: ref}))}
+  : {_ok: true};
+const {macPlay, macRoute, macRouteBack, macQueue, macNow, macCmd, macEnqueue} = player;
+globalThis.nTracks = n => n + ' tracks';
+const paths = () => macQueue().rows.map(r => r.path).join();
+await macPlay(['a', 'b', 'c', 'd']);
+const now = macNow().path;
+assert.equal(await macRoute(['r1', 'r2', 'r3'], 'other'), false);
+assert.equal(paths(), 'a,b,c,d');
+assert.equal(await macRoute(['r1', 'r2', 'r3'], 'a'), true);
+assert.equal(macNow().path, now);
+assert.equal(macNow().onRoute, true);
+assert.equal(paths(), 'a,r1,r2,r3');
+assert.equal(macRouteBack(), true);
+assert.equal(paths(), 'a,b,c,d');
+assert.equal(macNow().onRoute, false);
+assert.equal(macRouteBack(), false);
+
+// Turning twice, a song added, one of the old ones heard on the way.
+await macRoute(['b', 'r2'], 'a');
+await macCmd('next');
+await macEnqueue('queue_next', ['mine']);
+await macRoute(['z1'], 'b');
+assert.equal(paths(), 'b,z1');
+macRouteBack();
+assert.equal(paths(), 'b,mine,c,d');
+
+// Another choice forgets the way back.
+await macRoute(['r1'], 'b');
+await macPlay(['x', 'y']);
+assert.equal(macNow().onRoute, false);
+''');
 }

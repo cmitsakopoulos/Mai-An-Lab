@@ -422,6 +422,7 @@ Future<void> _livePhone(
   var i = 0, playing = true, pos = 84000, rev = 1;
   var shuffle = false, repeat = 'none', autoplay = true;
   var at = DateTime.now();
+  List<Map<String, Object?>>? before;
   int posNow() =>
       pos + (playing ? DateTime.now().difference(at).inMilliseconds : 0);
   void sendQueue() {
@@ -468,6 +469,7 @@ Future<void> _livePhone(
         'repeat': repeat,
         'autoplay': autoplay,
         'autoplayGenre': 'Trip-Hop',
+        if (before != null) 'onRoute': true,
         'art': i == 0 ? 'dec0de00c0fe' : null,
         'can': ['shuffle', 'repeat', 'play_paths'],
         'at': at.millisecondsSinceEpoch,
@@ -506,14 +508,7 @@ Future<void> _livePhone(
     ..add(data);
   final src = File('${tmp.path}/cover.bmp')..writeAsBytesSync(bmp.takeBytes());
   final jpg = '${tmp.path}/cover.jpg';
-  await Process.run('/usr/bin/sips', [
-    '-s',
-    'format',
-    'jpeg',
-    src.path,
-    '--out',
-    jpg,
-  ]);
+  await _toJpeg(src.path, jpg);
   final c = HttpClient();
   final r = await c.postUrl(Uri.parse('$base/api/v1/now/art?key=dec0de00c0fe'));
   r.add(File(jpg).readAsBytesSync());
@@ -562,6 +557,51 @@ Future<void> _livePhone(
     ..onRadio = (_) {
       autoplay = true;
       send();
+    }
+    ..routes = () {
+      Map<String, Object?> way(String label, int from) => {
+        'label': label,
+        'songs': [
+          for (final c in cat.skip(from).take(5))
+            {
+              'path': c['p'],
+              'title': c['t'],
+              'artist': c['a'],
+              'dur': (c['d'] as int) * 1000,
+            },
+        ],
+      };
+      return [way('Jazz', 26), way('Calmer', 33)];
+    }
+    ..onRoute = (paths) {
+      before ??= tracks.sublist(i + 1);
+      tracks
+        ..removeRange(i + 1, tracks.length)
+        ..addAll([
+          for (final p in paths)
+            for (final c in cat)
+              if (c['p'] == p)
+                {
+                  ...row(
+                    '${c['t']}',
+                    '${c['a']}',
+                    '${c['al']}',
+                    (c['d'] as int) * 1000,
+                    p,
+                  ),
+                  'ap': true,
+                },
+        ]);
+      send();
+      sendQueue();
+    }
+    ..onRouteBack = () {
+      tracks
+        ..removeRange(i + 1, tracks.length)
+        ..addAll(before ?? const []);
+      before = null;
+      send();
+      sendQueue();
     };
   ws.add(jsonEncode({'t': 'can', 'methods': DemoRpc.can}));
   ws.listen((d) {
@@ -575,7 +615,7 @@ Future<void> _livePhone(
       return;
     }
     if (f['t'] != 'cmd') return;
-    final before = i;
+    final was = i;
     var queueChanged = false;
     switch (f['op']) {
       case 'queue_next' || 'queue_last':
@@ -661,7 +701,7 @@ Future<void> _livePhone(
     }
     ws.add(jsonEncode({'t': 'ack', 'id': f['id'], 'ok': true}));
     send();
-    if (queueChanged || i != before) sendQueue();
+    if (queueChanged || i != was) sendQueue();
   });
   send();
   sendQueue();
@@ -705,15 +745,15 @@ Future<List<int>> _gradientJpeg(
     ..add(data);
   final src = File('$dir/$name.bmp')..writeAsBytesSync(bmp.takeBytes());
   final jpg = '$dir/$name.jpg';
-  await Process.run('/usr/bin/sips', [
-    '-s',
-    'format',
-    'jpeg',
-    src.path,
-    '--out',
-    jpg,
-  ]);
+  await _toJpeg(src.path, jpg);
   return File(jpg).readAsBytesSync();
 }
+
+/// macOS has sips; elsewhere ffmpeg does it.
+Future<void> _toJpeg(String from, String to) => Platform.isMacOS
+    ? Process.run('/usr/bin/sips', [
+        ...['-s', 'format', 'jpeg', from, '--out', to],
+      ])
+    : Process.run('ffmpeg', ['-loglevel', 'error', '-y', '-i', from, to]);
 
 List<int> _le32(int v) => [v & 255, v >> 8 & 255, v >> 16 & 255, v >> 24 & 255];

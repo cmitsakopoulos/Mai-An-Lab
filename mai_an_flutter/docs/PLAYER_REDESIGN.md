@@ -40,7 +40,7 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 | R1 | Road: stops, geometry and still drawing | Done |
 | R2 | Road: movement, playing and seeking | Done, needs phone |
 | R3 | Road: alternative routes | Built, needs phone and real library |
-| R4 | Road: Companion | Not started |
+| R4 | Road: Companion | Built, needs phone |
 | P5 | Mini player polish | Not started |
 | Z1 | Finish: extra polish, texts, release notes | Not started |
 
@@ -263,6 +263,34 @@ what needs a phone.
   takes on a phone, and whether they are any good: please listen to about 10.
   On the invented libraries the mood route is nearly always there, and the
   genre route depends on artists who belong to two genres.
+
+### R4, 2026-12-23: the road in the Companion
+
+- **Changed.** The drawer's Roadmap is the same road, in the Companion's accent
+  (`src/ui/road.dart`). Drag the arrow to seek, scroll to look ahead, click a
+  song for Play now, Start Radio, details or Remove, and click a grey road to
+  look at it. In a narrow window it runs along the left edge.
+- **One geometry.** The page asks the computer where things go (`/api/road`), and
+  that uses the phone's own `SongRoad`.
+- **Routes.** The phone finds them (`player.routes`) and takes them
+  (`player.take_route`, `player.route_back`) with the same rules as in the app.
+  When the computer itself plays, the route goes into its queue with 15 more
+  similar songs, because nothing refills a queue there. **My queue** goes back.
+- **Different from the plan.** New commands instead of new fields. The replies to
+  `stations.roadmap` and `songRoadmap` are unchanged, so an older Companion with
+  this phone works as before. An older phone, or none connected, shows the road
+  without grey roads.
+- **Left out.** Choosing a route **on the phone** while a computer plays. That
+  needs a change to the handover between the two, which can't be tried without
+  both devices. The phone shows the computer's road without grey roads; choose
+  one on the computer.
+- **Critical look.** Seen in Firefox with the demo phone, dark and light. Fixed:
+  a seam at the fork, the road showing through a dimmed cover, and "My queue"
+  with a refresh sign.
+- **Battery.** Nothing animates at rest. While driving, the page changes once or
+  twice a second, and not at all when hidden.
+- **Needs phone.** A real phone and Companion: taking a route with the phone
+  playing and with the computer playing, and an old version on either side.
 
 ## Decisions
 
@@ -503,7 +531,7 @@ exact whenever it is read. What is missing is reading it at the right moment.
 - [x] Labels never touch a road or each other. Nothing under 12 px.
 - [x] Small phones, landscape and large text. At the largest text sizes, the
   road runs narrow on one side with the songs as a list.
-- [ ] Built behind a debug switch. The old Roadmap stays until R3 (D14).
+- [x] The old Roadmap stays until R3 (D14). No debug switch was needed.
 - [x] iPad and landscape: the road keeps a comfortable width beside the list.
 
 ## R2: movement, playing and seeking
@@ -563,7 +591,7 @@ only, never titles or paths):
 
 ## R4: Companion
 
-- [ ] Draw the same road in `mai_an_mac/src/ui/player.dart`, from the same core
+- [x] Draw the same road in `mai_an_mac/src/ui/player.dart`, from the same core
   geometry and the Companion's own accent.
 - [ ] Alternatives while playing on a computer, with a new command if needed.
 - [ ] `stations.roadmap` and `songRoadmap` gain the new fields. Existing ones

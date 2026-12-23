@@ -8,6 +8,7 @@ import 'ui/net_graph.dart';
 import 'ui/omni.dart';
 import 'ui/suggest.dart';
 import 'ui/lyrics.dart';
+import 'ui/road.dart';
 import 'ui/covers.dart';
 import 'ui/page_assistant.dart';
 import 'ui/page_audio.dart';
@@ -61,6 +62,7 @@ final Map<String, String> uiModules = Map.unmodifiable({
   '/js/omni.js': uiOmniJs,
   '/js/suggest.js': uiSuggestJs,
   '/js/lyrics.js': uiLyricsJs,
+  '/js/road.js': uiRoadJs,
   '/js/macplayer.js': uiMacPlayerJs,
   '/js/song.js': uiSongSheetJs,
   '/js/punch-worklet.js': uiPunchWorkletJs,

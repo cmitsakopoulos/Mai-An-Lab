@@ -10,10 +10,11 @@ import {confirmAction, hasOpenOverlay} from '/js/components.js';
 import {openSong} from '/js/song.js';
 import {sendToFriend} from '/js/friends.js';
 import {mountLyrics, showLyrics, tickLyrics} from '/js/lyrics.js';
+import {mountRoad, showRoad, tickRoad, freshRoutes} from '/js/road.js';
 import {
   MAC_OPS, macNow, macQueue, macCmd, macPlay, macEnqueue, macTakeOver, macActive,
   chosenOutput, setOutput, onMacChange, onServer, SERVER_NO_PLAY, stopMac,
-  macCopy, macReplan, canPlay as browserPlays,
+  macCopy, macReplan, macRoute, macRouteBack, canPlay as browserPlays,
 } from '/js/macplayer.js';
 
 let npBase = 0, npAt = 0, npScrub = false, npWant = null, npArt;
@@ -64,7 +65,15 @@ export function renderMini(s) {
   const was = app.NP && app.NP.path;
   app.NP = n;
   if (was !== n.path && document.body.dataset.page === 'library') app.paintNowRow();
-  if (was !== n.path && app.qdOpen && qdMode === 'roadmap') fetchRoadmap();
+  if (app.qdOpen && qdMode === 'roadmap') {
+    // Another song, or what the road shows of this one changed.
+    const road = [n.path, n.repeat, n.shuffle, !!n.autoplay, !!n.onRoute].join('|');
+    if (road !== roadSig) {
+      if (roadWas && !n.onRoute) freshRoutes();
+      roadSig = road; showRoad();
+    }
+    roadWas = !!n.onRoute;
+  }
   if (was !== n.path && app.qdOpen && qdMode === 'lyrics') showLyrics();
   npBase = n.pos + (n.playing ? n.age : 0);
   npAt = performance.now();
@@ -330,6 +339,7 @@ function tickMini() {
   bar.setAttribute('aria-valuetext', clock(p) + ' of ' + clock(app.NP.dur));
   seekLoop();
   if (app.qdOpen && qdMode === 'lyrics') tickLyrics();
+  if (app.qdOpen && qdMode === 'roadmap') tickRoad();
 }
 
 // ── The seek bar: fill, hover ghost and knob, moved by transform ──
@@ -413,7 +423,6 @@ export async function startRadio(path, label) {
   try {
     await rpcCall('player.start_radio', {path}, {timeoutMs: 10000});
     notify('Started Radio from ' + (label || 'track'));
-    if (app.qdOpen && qdMode === 'roadmap') setTimeout(fetchRoadmap, 400);
   } catch (e) {
     notify(e.message || 'Could not start Radio', {kind: 'problem'});
   }
@@ -434,18 +443,17 @@ function setRepeat(mode) {
   nowCmd('repeat', {mode});
 }
 
-// ── Play queue drawer & Queue Roadmap ──
+// ── Play queue drawer: the queue, its road and the lyrics ──
 let QD = null, qdRev = null, qdDrag = null, npSig = '';
 let qdMode = 'list'; // 'list' | 'roadmap' | 'lyrics'
-let rmData = null, rmDist = 0.35, rmLoading = false, rmSel = null, rmPreview = [], rmHits = [], rmDistTimer = null;
+let roadSig = '', roadWas = false;
 
 /// The queue, when there is one to show: the Mac's, or the phone's over a
 /// live link.
 const hasQueue = () => !!app.S && (isMac() ? macActive() : !!(app.S.queue && app.S.live && app.S.live.up));
 
 function syncQdMode() {
-  // The Roadmap is drawn from this computer's catalogue (5.1), whoever plays.
-  const canRm = !!app.S, canQ = hasQueue();
+  const canQ = hasQueue(), canRm = canQ;
   if (!canRm && qdMode === 'roadmap') qdMode = 'list';
   if (!canQ && qdMode === 'list') qdMode = 'lyrics';
   const wrap = $('qdModeWrap');
@@ -464,306 +472,60 @@ function syncQdMode() {
   $('miniQueue').setAttribute('aria-pressed', String(!!app.qdOpen && qdMode !== 'lyrics'));
 }
 
-async function fetchRoadmap() {
-  if (!app.qdOpen || qdMode !== 'roadmap') return;
-  rmLoading = true;
-  if (!rmData) fill('qdRoadmap', empty('spark', 'Loading Queue Roadmap…', 'Reading acoustic coordinates from the library.'));
+// ── The road's other ways (`/js/road.js`) ──
+// The phone's station engine finds them, whoever plays; an older phone, or
+// none connected, leaves the road without forks.
+async function findRoutes(n, rows) {
+  if (!rpcCan(app.S, 'player.routes')) return [];
+  const mac = isMac();
+  let path = n.path;
+  if (mac) {
+    // The phone's own copy of the song playing here.
+    const r = await post('/api/road', {ref: n.path});
+    path = r.phone;
+    if (!path) return [];
+  }
+  const avoid = rows.map(r => r.path).filter(p => p && !macOnly(p));
+  const d = await rpcCall('player.routes', {path, here: mac, avoid}, {timeoutMs: 8000});
+  return (d && d.routes) || [];
+}
+
+async function takeRoute(n, way) {
+  const paths = way.songs.map(s => s.path);
   try {
-    // What plays and what comes next, from whichever player has it.
-    const q = isMac() ? macQueue() : await get('/api/now/queue').catch(() => null);
-    const rows = (q && q.rows) || [];
-    const one = r => ({path: r.path, title: r.title, artist: r.artist, autoplay: !!r.ap});
-    const r = await post('/api/roadmap', {
-      current: rows.length ? one(rows[0]) : null,
-      upcoming: rows.slice(1, 13).map(one),
-      distance: rmDist, maxNeighbors: 16, maxClusters: 10,
-    });
-    if (!r._ok) throw new Error(r.error || 'Could not load Queue Roadmap');
-    rmData = r;
-    rmSel = null;
-    rmPreview = [];
-  } catch (e) {
-    rmData = {error: e.message || 'Could not load Queue Roadmap'};
-  } finally {
-    rmLoading = false;
-    if (app.qdOpen && qdMode === 'roadmap') drawRoadmap();
+    if (isMac()) {
+      // Nothing refills a queue here, so it gets a longer stretch at once.
+      const more = await rpcCall('stations.walk', {seed: paths[0], length: 15, avoid: paths}, {timeoutMs: 10000}).catch(() => null);
+      for (const s of (more && more.steps) || []) if (s.path && !paths.includes(s.path)) paths.push(s.path);
+      if (!await macRoute(paths, n.path)) return false;
+      notify(way.label + ' after this song');
+    } else {
+      const d = await rpcCall('player.take_route', {from: n.path, label: way.label, paths}, {timeoutMs: 8000});
+      notify((d && d.said) || way.label + ' after this song');
+    }
+    return true;
+  } catch (e) { notify(e.message || 'That didn\'t work', {kind: 'problem'}); return false; }
+}
+
+async function routeBack() {
+  if (isMac()) return macRouteBack();
+  try { await rpcCall('player.route_back', {}, {timeoutMs: 8000}); return true; } catch (e) {
+    notify(e.message || 'That didn\'t work', {kind: 'problem'}); return false;
   }
 }
 
-async function previewRoadmapSeed(path) {
-  rmPreview = [];
-  if (!path || !rpcCan(app.S, 'stations.walk')) return;
-  try {
-    const tr = await rpcCall('stations.walk', {seed: path, length: 5}, {timeoutMs: 10000});
-    const pts = [];
-    if (tr && tr.seed) pts.push(tr.seed.path);
-    for (const s of (tr && tr.steps) || []) pts.push(s.path);
-    rmPreview = pts;
-    if (app.qdOpen && qdMode === 'roadmap') paintRoadmapCanvas();
-  } catch (_) {}
-}
-
-function drawRoadmap() {
-  const host = $('qdRoadmap');
-  if (!host) return;
-  if (!rmData) {
-    fill('qdRoadmap', empty('spark', 'Loading Queue Roadmap…', ''));
-    return;
-  }
-  if (rmData.error) {
-    fill('qdRoadmap', notice('bad', 'alert', rmData.error, btn('Retry', fetchRoadmap, 'ghost', 'refresh')));
-    return;
-  }
-  if (!rmData.hasPca) {
-    fill('qdRoadmap', empty('wave', 'No acoustic map yet',
-      'Analyse tracks on the phone (Phone health → Library upkeep); once the analysis syncs here, the Queue Roadmap draws itself.'));
-    return;
-  }
-  const canvas = el('canvas', {class: 'rm-canvas', id: 'rmCanvas', 'aria-label': 'Live Queue Roadmap'});
-  canvas.addEventListener('click', e => {
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    let best = null, bestD = Infinity;
-    for (const h of rmHits) {
-      const d = Math.hypot(x - h.x, y - h.y);
-      if (d <= h.r + 10 && d < bestD) { best = h; bestD = d; }
-    }
-    rmSel = best;
-    rmPreview = [];
-    drawRoadmapInfo();
-    paintRoadmapCanvas();
-    if (best && best.seedPath && best.kind !== 'current') {
-      previewRoadmapSeed(best.seedPath);
-    }
-  });
-
-  const distVal = el('span', {class: 'tiny mute num', style: 'min-width:36px;text-align:right'}, Math.round(rmDist * 100) + '%');
-  const distSlider = el('input', {
-    type: 'range', min: '0', max: '100', step: '5', value: String(Math.round(rmDist * 100)),
-    'aria-label': 'Roadmap distance',
-    oninput: e => {
-      rmDist = Number(e.target.value) / 100;
-      distVal.textContent = Math.round(rmDist * 100) + '%';
-      clearTimeout(rmDistTimer);
-      rmDistTimer = setTimeout(fetchRoadmap, 180);
-    },
-  });
-
-  const infoBox = el('div', {id: 'rmInfo'});
-  fill('qdRoadmap',
-    el('div', {class: 'rm-bar'},
-      el('span', {class: 'tiny mute'}, 'Close'),
-      distSlider,
-      el('span', {class: 'tiny mute'}, 'Far'),
-      distVal,
-      btn('', fetchRoadmap, 'ghost icon', 'refresh'),
-    ),
-    el('div', {class: 'rm-wrap'}, canvas),
-    el('div', {class: 'legend'},
-      el('span', {}, el('i', {style: 'background:var(--accent)'}), 'Now & Up Next'),
-      el('span', {}, el('i', {style: 'background:var(--teal)'}), 'Neighbours'),
-      el('span', {}, el('i', {style: 'background:var(--violet)'}), 'Clusters'),
-    ),
-    infoBox,
-  );
-  drawRoadmapInfo();
-  requestAnimationFrame(paintRoadmapCanvas);
-}
-
-function drawRoadmapInfo() {
-  const box = $('rmInfo');
-  if (!box) return;
-  if (!rmSel) {
-    box.replaceChildren(el('div', {class: 'tiny mute'},
-      'Click any neighbour dot or distant genre cluster to preview its trail and reseed Radio from there.'));
-    return;
-  }
-  const s = rmSel;
-  const acts = [];
-  if (s.seedPath && rpcCan(app.S, 'player.start_radio')) {
-    acts.push(btn('Start Radio here', () => startRadio(s.seedPath, s.title), 'primary', 'spark'));
-  }
-  if (s.seedPath && canDo('play_paths')) {
-    acts.push(btn('Play next', () => enqueue('queue_next', [s.seedPath], '“' + s.title + '”'), '', 'playnext'));
-    acts.push(btn('Play now', () => playPaths([s.seedPath], 0, '“' + s.title + '”'), 'ghost', 'play'));
-  }
-  box.replaceChildren(el('div', {class: 'rm-info'},
-    el('div', {class: 'row between'},
-      el('div', {class: 'grow ell'},
-        el('b', {class: 'small ell', style: 'display:block'}, s.title),
-        el('div', {class: 'tiny mute ell'}, s.sub),
-      ),
-      badge(s.tag, s.tone || ''),
-    ),
-    acts.length ? el('div', {class: 'btns'}, acts) : null,
-  ));
-}
-
-function paintRoadmapCanvas() {
-  const canvas = $('rmCanvas');
-  if (!canvas || !rmData || !rmData.hasPca) return;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const w = canvas.clientWidth || 360;
-  const h = canvas.clientHeight || 300;
-  canvas.width = Math.round(w * dpr);
-  canvas.height = Math.round(h * dpr);
-  const ctx = canvas.getContext('2d');
-  ctx.scale(dpr, dpr);
-  ctx.clearRect(0, 0, w, h);
-
-  const cx = w / 2, cy = h / 2;
-  const pad = 28;
-  const radius = Math.min(cx, cy) - pad;
-
-  // Gather all coordinates to compute uniform scale.
-  let maxR = 0.001;
-  const pts = [
-    ...(rmData.upcoming || []),
-    ...(rmData.neighbors || []),
-    ...(rmData.clusters || []),
-  ];
-  for (const p of pts) {
-    if (typeof p.x === 'number' && typeof p.y === 'number') {
-      const r = Math.hypot(p.x, p.y);
-      if (r > maxR) maxR = r;
-    }
-  }
-  const toScreen = (x, y) => [cx + (x / maxR) * radius, cy - (y / maxR) * radius];
-
-  // Concentric radar rings.
-  ctx.strokeStyle = 'rgba(255,255,255,0.07)';
-  ctx.lineWidth = 1;
-  for (const f of [0.33, 0.66, 1.0]) {
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius * f, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  rmHits = [];
-  const coordByPath = new Map();
-  if (rmData.current && rmData.current.path) coordByPath.set(rmData.current.path, [cx, cy]);
-
-  // Distant clusters.
-  for (const c of (rmData.clusters || [])) {
-    const [sx, sy] = toScreen(c.x, c.y);
-    const r = Math.max(11, Math.min(22, 9 + Math.sqrt(c.count || 1) * 1.8));
-    const isSel = rmSel && rmSel.kind === 'cluster' && rmSel.title === c.label;
-    ctx.beginPath();
-    ctx.arc(sx, sy, r, 0, Math.PI * 2);
-    ctx.fillStyle = isSel ? 'rgba(191,90,242,0.42)' : 'rgba(191,90,242,0.18)';
-    ctx.fill();
-    ctx.strokeStyle = isSel ? '#ffd60a' : 'rgba(191,90,242,0.7)';
-    ctx.lineWidth = isSel ? 2 : 1.2;
-    ctx.stroke();
-    ctx.fillStyle = '#e5e5ea';
-    ctx.font = '600 10px -apple-system,system-ui,sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(String(c.label || '').slice(0, 14), sx, sy + r + 11);
-    const rep = c.representative || {};
-    if (rep.path) coordByPath.set(rep.path, [sx, sy]);
-    rmHits.push({
-      kind: 'cluster', x: sx, y: sy, r,
-      title: c.label || 'Cluster',
-      sub: (c.count || 0) + ' tracks · rep: ' + (rep.title || '') + (rep.artist ? ' — ' + rep.artist : ''),
-      tag: (c.count || 0) + ' tracks', tone: 'blue',
-      seedPath: rep.path,
-    });
-  }
-
-  // Immediate neighbours.
-  for (const nb of (rmData.neighbors || [])) {
-    const [sx, sy] = toScreen(nb.x, nb.y);
-    coordByPath.set(nb.path, [sx, sy]);
-    const isSel = rmSel && rmSel.seedPath === nb.path;
-    ctx.beginPath();
-    ctx.arc(sx, sy, isSel ? 6.5 : 4.5, 0, Math.PI * 2);
-    ctx.fillStyle = isSel ? '#ffd60a' : '#40c8e0';
-    ctx.fill();
-    rmHits.push({
-      kind: 'neighbor', x: sx, y: sy, r: 7,
-      title: nb.title || (nb.path || '').split('/').pop(),
-      sub: [nb.artist, nb.genre].filter(Boolean).join(' · '),
-      tag: 'Neighbour', tone: '',
-      seedPath: nb.path,
-    });
-  }
-
-  // Upcoming queue path.
-  const upCoords = [[cx, cy]];
-  for (const u of (rmData.upcoming || [])) {
-    if (typeof u.x !== 'number' || typeof u.y !== 'number') continue;
-    const [sx, sy] = toScreen(u.x, u.y);
-    coordByPath.set(u.path, [sx, sy]);
-    upCoords.push([sx, sy]);
-  }
-  if (upCoords.length > 1) {
-    ctx.beginPath();
-    ctx.moveTo(upCoords[0][0], upCoords[0][1]);
-    for (let i = 1; i < upCoords.length; i++) ctx.lineTo(upCoords[i][0], upCoords[i][1]);
-    ctx.strokeStyle = 'rgba(255,214,10,0.65)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-  }
-  for (const u of (rmData.upcoming || [])) {
-    if (typeof u.x !== 'number' || typeof u.y !== 'number') continue;
-    const [sx, sy] = toScreen(u.x, u.y);
-    const isSel = rmSel && rmSel.seedPath === u.path;
-    ctx.beginPath();
-    ctx.arc(sx, sy, isSel ? 9 : 7.5, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffd60a';
-    ctx.fill();
-    ctx.fillStyle = '#151200';
-    ctx.font = '700 9.5px -apple-system,system-ui,sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(String(u.step), sx, sy + 0.5);
-    rmHits.push({
-      kind: 'upcoming', x: sx, y: sy, r: 9,
-      title: u.title || (u.path || '').split('/').pop(),
-      sub: [u.artist, u.genre].filter(Boolean).join(' · '),
-      tag: u.autoplay ? 'Auto-play #' + u.step : 'Up next #' + u.step, tone: 'acc',
-      seedPath: u.path,
-    });
-  }
-
-  // Preview trajectory if user clicked an off-queue node/cluster.
-  if (rmPreview.length > 1) {
-    const linePts = rmPreview.map(p => coordByPath.get(p)).filter(Boolean);
-    if (linePts.length > 1) {
-      ctx.save();
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(linePts[0][0], linePts[0][1]);
-      for (let i = 1; i < linePts.length; i++) ctx.lineTo(linePts[i][0], linePts[i][1]);
-      ctx.strokeStyle = '#30d158';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-
-  // Center node: Now Playing.
-  ctx.beginPath();
-  ctx.arc(cx, cy, 13, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255,214,10,0.22)';
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(cx, cy, 7.5, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffd60a';
-  ctx.fill();
-  ctx.strokeStyle = '#151200';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  if (rmData.current) {
-    rmHits.push({
-      kind: 'current', x: cx, y: cy, r: 12,
-      title: rmData.current.title || 'Now playing',
-      sub: [rmData.current.artist, rmData.current.genre].filter(Boolean).join(' · '),
-      tag: 'Now playing', tone: 'ok',
-      seedPath: rmData.current.path,
-    });
-  }
+/// What can be done with a song on the road.
+function roadMenu(b, r) {
+  const what = '“' + (r.title || 'It') + '”', queued = r.i != null;
+  openMenu(b, [
+    queued ? {label: 'Play now', icon: 'play', run: () => queueCmd('play_at', {index: r.i, path: r.path})}
+      : {label: 'Play now', icon: 'play', disabled: !canDo('play_paths'), run: () => playPaths([r.path], 0, what)},
+    queued ? null : {label: 'Play next', icon: 'playnext', disabled: !!queueWhy(), run: () => enqueue('queue_next', [r.path], what)},
+    {label: 'Start Radio from this song', icon: 'spark', disabled: macOnly(r.path) || !rpcCan(app.S, 'player.start_radio'), run: () => startRadio(r.path, r.title)},
+    {label: 'Song details…', icon: 'info', run: () => openSong(r.path)},
+    queued ? '-' : null,
+    queued ? {label: 'Remove from the queue', icon: 'x', danger: true, run: async () => { await queueCmd('remove', {index: r.i, path: r.path}); showRoad(); }} : null,
+  ].filter(Boolean));
 }
 
 export function queueWhy() {
@@ -855,7 +617,7 @@ export function renderQueue(s) {
   const after = Math.max(0, q.total - 1);
   $('miniQueue').title = (after ? 'Up next: ' + after.toLocaleString() + ' track' + (after === 1 ? '' : 's') : 'Up next');
   $('miniQueueN').textContent = after ? (after > 999 ? '999+' : String(after)) : '';
-  if (app.qdOpen && q.rev !== qdRev && qdDrag == null) fetchQueue();
+  if (app.qdOpen && q.rev !== qdRev && qdDrag == null) { fetchQueue(); if (qdMode === 'roadmap') showRoad(); }
 }
 
 async function fetchQueue() {
@@ -878,7 +640,7 @@ export function openQueue(mode) {
   drawNP();
   syncQdMode();
   if (qdMode === 'roadmap') {
-    fetchRoadmap();
+    showRoad();
   } else if (qdMode === 'lyrics') {
     showLyrics();
   } else {
@@ -1042,7 +804,7 @@ export function initPlayer() {
       if (!m || m === qdMode) return;
       qdMode = m;
       syncQdMode();
-      if (qdMode === 'roadmap') fetchRoadmap();
+      if (qdMode === 'roadmap') showRoad();
       else if (qdMode === 'lyrics') showLyrics();
       else fetchQueue();
     });
@@ -1119,6 +881,15 @@ export function initPlayer() {
     who: () => app.NP ? {title: app.NP.title, artist: app.NP.artist} : {},
     pos: () => npPos(),
     seek: ms => { if (!app.NP) return; npBase = ms; npAt = performance.now(); tickMini(); nowCmd('seek', {ms: Math.round(ms)}); },
+  });
+  mountRoad($('qdRoadmap'), {
+    now: () => app.NP,
+    pos: () => npPos(),
+    seek: ms => { if (!app.NP) return; npBase = ms; npAt = performance.now(); tickMini(); nowCmd('seek', {ms}); },
+    queue: () => isMac() ? Promise.resolve(macQueue()) : get('/api/now/queue'),
+    routes: findRoutes, take: takeRoute, back: routeBack,
+    onRoute: () => !!(app.NP && app.NP.onRoute),
+    menu: roadMenu,
   });
   $('qdClose').addEventListener('click', closeQueue);
   $('qdScrim').addEventListener('click', closeQueue);

@@ -21,6 +21,9 @@ abstract interface class RemotePlayer implements Listenable {
   Repeat get repeat;
   bool get autoplay;
   String? get autoplayGenre;
+
+  /// Another route was taken, and there is a queue to go back to.
+  bool get onRoute;
   double get loudnessBoost;
 
   /// Where playback really is (the UI's position isn't ticked in the
@@ -86,6 +89,8 @@ class PlayerRemote implements RemotePlayer {
   bool get autoplay => p.autoplay?.enabled ?? false;
   @override
   String? get autoplayGenre => p.autoplay?.currentGenre;
+  @override
+  bool get onRoute => p.autoplay?.back != null;
   @override
   double get loudnessBoost => p.loudnessBoost.value;
   @override
@@ -247,6 +252,7 @@ class NowShare {
       player.repeat.name,
       player.autoplay,
       player.autoplayGenre ?? '',
+      player.onRoute,
       (player.loudnessBoost * 10).round(),
       player.duration.inSeconds,
       player.art ?? '',
@@ -314,6 +320,7 @@ class NowShare {
       'repeat': player.repeat.name,
       'autoplay': player.autoplay,
       if (player.autoplayGenre != null) 'autoplayGenre': player.autoplayGenre,
+      if (player.onRoute) 'onRoute': true,
       'loudnessBoost': double.parse(player.loudnessBoost.toStringAsFixed(2)),
       'art': key != null && _artSent.contains(key) ? key : null,
       'can': can,
