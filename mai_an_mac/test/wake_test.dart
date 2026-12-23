@@ -112,6 +112,32 @@ void main() {
     expect(w.anyWakeable, isFalse);
   });
 
+  test('one phone is woken once, however often it paired', () async {
+    const g = 'https://g.example/', shared = DeviceKeys.sharedId;
+    String pair(String? uid) =>
+        keys.check(keys.issue(name: 'Pixel', uid: uid))!['id']! as String;
+    // Paired by an app that said no id, then again by one that did.
+    final old = pair(null);
+    keys.setWake(old, '1.t', gateway: g);
+    keys.setWake(shared, '1.t', gateway: g);
+    expect(keys.wakeablePhones(), [old]);
+    final id = pair('pixel-uid');
+    keys.setWake(id, '1.t', gateway: g);
+    expect(keys.wakeablePhones(), [id]);
+    // Again: the new key replaces that one and keeps its ticket.
+    final again = pair('pixel-uid');
+    expect(again, isNot(id));
+    expect(await waker().wakePhones(why: 'opened'), {again: 'sent'});
+    expect(posts, hasLength(1));
+    // Kept twice by an older version: still one call.
+    keys.settings.set('shared_key_wake', {'ticket': '1.t', 'gateway': g});
+    expect(keys.wakeablePhones(), [again]);
+    // Another phone is another ticket.
+    final other = pair('other-uid');
+    keys.setWake(other, '1.other', gateway: g);
+    expect(keys.wakeablePhones(), unorderedEquals([again, other]));
+  });
+
   test('what a page only reads never wakes the phone', () {
     for (final m in [
       'player.play',

@@ -127,7 +127,13 @@ class WakeSession {
   void _changed() {
     if (sync.isConnected) {
       final c = sync.client, key = sync.wakeComputerKey;
-      if (c != null && key != null && wake.ticket != null) {
+      // Only over the connection that carries this key: just paired over the
+      // cable, the one still up has none, and the computer would keep the
+      // ticket under no device.
+      if (c != null &&
+          key != null &&
+          c.authToken == key &&
+          wake.ticket != null) {
         unawaited(wake.offerTo(key, c.postWake));
       }
       if (_since != null) _reachedAt ??= _clock();

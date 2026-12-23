@@ -55,8 +55,14 @@ class DeviceKeys {
         .replaceAll('=', '');
     final now = _clock().toUtc().toIso8601String();
     final all = _all;
+    // Its wake ticket is the phone's, not the key's: it stays.
+    Object? wake;
     if (uid != null && uid.isNotEmpty) {
-      all.removeWhere((_, d) => d['uid'] == uid);
+      all.removeWhere((_, d) {
+        if (d['uid'] != uid) return false;
+        wake ??= d['wake'];
+        return true;
+      });
     }
     all[_hash(key)] = {
       'name': name,
@@ -64,6 +70,7 @@ class DeviceKeys {
       'uid': ?(uid == null || uid.isEmpty ? null : uid),
       'paired': now,
       'seen': now,
+      'wake': ?wake,
     };
     _save(all);
     return key;
@@ -134,9 +141,16 @@ class DeviceKeys {
 
   /// Keeps the wake ticket device [id] gave, and its gateway (5.1 N3);
   /// null [ticket] forgets it. Whether the device is paired here.
+  ///
+  /// A ticket names one phone, so one key holds it: a phone paired again
+  /// takes it along from the key it had, or it would be woken twice.
   bool setWake(String id, String? ticket, {String? gateway}) {
     if (id == sharedId) {
       final none = ticket == null || ticket.isEmpty || gateway == null;
+      if (!none && _all.values.any((d) => _ticketOf(d['wake']) == ticket)) {
+        settings.set(_sharedWake, null);
+        return true;
+      }
       settings.set(
         _sharedWake,
         none ? null : {'ticket': ticket, 'gateway': gateway},
@@ -149,6 +163,12 @@ class DeviceKeys {
     if (ticket == null || ticket.isEmpty || gateway == null) {
       if (all[h]!.remove('wake') == null) return true;
     } else {
+      for (final d in all.values) {
+        if (_ticketOf(d['wake']) == ticket) d.remove('wake');
+      }
+      if (_ticketOf(settings.get(_sharedWake)) == ticket) {
+        settings.set(_sharedWake, null);
+      }
       all[h]!['wake'] = {'ticket': ticket, 'gateway': gateway};
     }
     settings.set(_key, all);
@@ -169,12 +189,21 @@ class DeviceKeys {
     return null;
   }
 
-  /// The ids of the phones that can be woken, the shared key's included.
-  List<String> wakeablePhones() => [
-    for (final d in list())
-      if (d['kind'] == 'phone' && d['wakeable'] == true) '${d['id']}',
-    if (wakeOf(sharedId) != null) sharedId,
-  ];
+  static Object? _ticketOf(Object? wake) => wake is Map ? wake['ticket'] : null;
+
+  /// The ids of the phones that can be woken, the shared key's included;
+  /// one per ticket (settings from before 5.3 may hold one twice).
+  List<String> wakeablePhones() {
+    final seen = <String>{};
+    return [
+      for (final id in [
+        for (final d in list())
+          if (d['kind'] == 'phone' && d['wakeable'] == true) '${d['id']}',
+        sharedId,
+      ])
+        if (wakeOf(id) case final w? when seen.add(w.ticket)) id,
+    ];
+  }
 
   static String _hash(String key) =>
       sha256.convert(utf8.encode(key)).toString();

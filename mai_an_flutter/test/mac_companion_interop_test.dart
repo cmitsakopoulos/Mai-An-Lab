@@ -80,6 +80,7 @@ class _Mac {
       '--no-open',
       '--no-notify',
       '--no-announce',
+      '--no-usb',
       '--no-trust-loopback',
       '--port',
       '0',

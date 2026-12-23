@@ -97,6 +97,7 @@ void main() {
       '--no-open',
       '--no-notify',
       '--no-announce',
+      '--no-usb',
       '--no-trust-loopback',
       '--port',
       '0',
@@ -246,7 +247,9 @@ void main() {
     addTearDown(mac.close);
     int phones() =>
         mac
-                .select("SELECT count(*) AS n FROM devices WHERE kind = 'phone'")
+                .select(
+                  "SELECT count(*) AS n FROM devices WHERE kind = 'phone'",
+                )
                 .single['n']
             as int;
     expect(phones(), 1);
