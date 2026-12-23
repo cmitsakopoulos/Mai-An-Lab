@@ -1,0 +1,546 @@
+# Player redesign: plan
+
+Started 2026-12-23. Covers the mini player, the full player, the lyrics, the
+queue and the Roadmap. This file is the plan and the record of progress:
+update the status table as steps land.
+
+All work stays on the current branch, `ios/5.3`.
+
+## Standing instructions (from the user, 2026-12-23)
+
+These come before anything else in this file.
+
+1. **Work step by step and commit in stages.** This is an overnight job; the
+   user tests on a phone in the morning.
+2. **At each stage, critically evaluate** the result and ask what could be
+   better, before moving on. Write the answer in the progress log.
+3. **Don't sacrifice features.** Make them easier to use. Anything moved must
+   still be reachable, and the log says where it went.
+4. **Animation and design are crucial, but never at the cost of the battery.**
+   Keep draw calls, repaints and blurs low; nothing animates while idle, paused
+   or hidden. Check it at every stage that draws.
+5. **After a large step, set a 1-hour timer** to wake up and continue.
+
+Working rules that follow from these: commit only files belonging to the step
+(`docs/site.json`, `app_version.dart` and `pubspec.yaml` hold the user's own
+uncommitted changes), don't push, and mark what still needs a real phone as
+**needs phone**, not as done.
+
+## Status
+
+| Step | What | Status |
+|---|---|---|
+| P1 | Fix the player and queue bugs | Not started |
+| C1 | Precise playback time | Not started |
+| F1 | Covers for songs that aren't playing yet | Not started |
+| L1 | Lyrics: on time, with a real current line | Not started |
+| P2 | Full player layout | Not started |
+| P3 | Player motion | Not started |
+| P4 | Queue | Not started |
+| R1 | Road: stops, geometry and still drawing | Not started |
+| R2 | Road: movement, playing and seeking | Not started |
+| R3 | Road: alternative routes | Not started |
+| R4 | Road: Companion | Not started |
+| P5 | Mini player polish | Not started |
+| Z1 | Finish: extra polish, texts, release notes | Not started |
+
+Order: P1, C1, L1, then P2 and P3 together, F1, P4, R1 to R4, P5, Z1. C1 comes
+early because the lyrics, the seek bar and the road all depend on it. F1 and P4
+come before R1 because the road needs covers and sits inside the queue sheet.
+
+Each step has its own commits and leaves the app fit to release. Work doesn't
+wait for phone tests overnight: they are collected in the progress log for the
+morning.
+
+## Progress log
+
+Newest last. Each entry: what changed, what moved where, the critical look, and
+what needs a phone.
+
+## Decisions
+
+| # | Decision | Status |
+|---|---|---|
+| D1 | The Roadmap stays and is rebuilt. | Agreed |
+| D2 | Work stays on `ios/5.3`. | Agreed |
+| D3 | **The Roadmap becomes a road.** The playing song is an arrow driving along it, queued songs are stops, and branches are other ways to go. Proposed by the user; replaces an earlier idea, a radial map. | Agreed |
+| D4 | The Roadmap uses the user's accent, with alternatives in grey. | Agreed |
+| D5 | Alternatives show turn signs, not genre icons. | Agreed |
+| D6 | Tapping an alternative selects it; a button confirms it. | Agreed |
+| D7 | Taking a route never pauses, restarts or cuts off the playing song. | Agreed |
+| D8 | Dragging the arrow seeks, and never skips or changes route. | Agreed |
+| D9 | The arrow moves while the road stays still. The view moves only when the song changes. | Agreed |
+| D10 | Alternatives use the station engine's data with a new way of choosing. Its runners-up are too similar (see Alternatives). | Agreed |
+| D11 | The accent is used for controls across the whole player, mini player and lyrics too. Artwork colours only the background. | Agreed |
+| D12 | ±10 s moves from two buttons to a double-tap on the artwork. The seek bar stays as the visible alternative. | Agreed |
+| D13 | Taking a route turns Auto-Play on and shuffle off, and says so. **Back to my queue** restores both. | Agreed |
+| D14 | The old Roadmap stays in the app until R3 is done. | Agreed |
+
+---
+
+# Part 1: the Roadmap as a road
+
+![Concept: driving, choosing another route, dragging the arrow](images/road-concept.png)
+
+*Concept drawn with Flutter, using invented songs and placeholder covers. Left:
+driving. Middle: another route selected, waiting for the button. Right: dragging
+the arrow, with a different accent and the light theme.*
+
+## Why a road
+
+- **It matches what the queue is.** A queue is a sequence. On a map of sound,
+  the route zigzags, because Auto-Play mostly follows artists' genre tags
+  rather than sound (`artist_graph.dart`).
+- **Song changes are calm.** The next stop becomes the current one. A map
+  re-centred on a new song has to move every dot.
+- **It works without analysis.** Unanalysed libraries still get a road; they
+  only miss the alternatives. Today's map shows them nothing.
+- **It is light.** A handful of stops, and almost nothing to redraw.
+
+**What we give up:** seeing the whole library laid out by sound. If that is
+missed later, it belongs in the Library as its own page. The best layout tested
+for that was radial: the playing song in the middle, distance from it exact, and
+only the angle optimised. On invented libraries with 27 dots it got 89% of the
+closest 8 songs right, against 55% for today's two axes spread out. It was
+slightly worse at distances between all pairs (0.56 against 0.62).
+
+## Look
+
+Closer to a navigation app than an illustration.
+
+- **One colour: the user's accent.** It marks the arrow, the driven road, the
+  line ahead, the next stop and the main button. Everything else is grey from
+  `SurfaceTones`. It follows a change of accent or theme at once.
+- **Never colour alone.** Some accents are close to grey (silver, sand), so the
+  active route also has its centre line, and alternatives are darker and
+  without one.
+- **Flat.** No glow, gradients behind the road, tapering or tilt.
+- **Straight road ahead.** Bends that stood for "how different it sounds" are
+  dropped: nobody would guess it, and it made the road look decorative.
+- **Real album covers** on the stops ahead, in the app's usual rounded square.
+- **No genre icons.** Alternatives show a turn sign, left or right, taken from
+  the shape of the road. Words say what is different, using tags the library
+  already has, so there is no list of genres to maintain.
+
+| On screen | Meaning |
+|---|---|
+| Arrow | The playing song, at its real position |
+| Solid accent road | The part already played |
+| Accent line ahead | The route that will be played |
+| Large cover, outlined | The next song |
+| Smaller, fading covers | The songs after it; drag up for more |
+| Grey road with a turn sign | An alternative route |
+| Card at the top | What is next, and when |
+
+**The fork is the end of the song.** The stretch from the bottom to the fork is
+the whole of the current song. The short piece from the fork to the next stop
+is driven only as the song changes. (The first concept had the fork part-way
+along, so the arrow would have passed the turning too early.)
+
+Every stretch has the same length, whatever the song's duration, so the fork is
+always on screen.
+
+## Using it
+
+| Question | Answer |
+|---|---|
+| What does tapping a grey route do? | It **selects** it. The accent line swings onto it, the old way turns grey, its next songs appear, and the card describes it. Nothing has changed yet. |
+| Does it need confirming? | **Yes: "Take this route"**, with Cancel beside it. Tapping elsewhere or the main road also cancels. |
+| Why not switch on the first tap? | Taps go astray while dragging the view, and people want to look before choosing. Looking is free; changing the queue saves it, syncs it and edits the player's playlist. |
+| Does it pause or restart the song? | **No.** The playing song carries on and the turn happens at its end. |
+| What if I want it now? | Take the route, then press Next. No extra button needed. |
+| What if the song ends while I'm still looking? | The selection closes and the main route continues. It never chooses for the user. |
+| Can I go back? | Yes. The card shows **Back to my queue** while the old queue is on hold. |
+| Can I drag the arrow? | **Yes, to seek.** It grows, shows the time, and leaves a dot where it was. The song jumps only on release. |
+| Can I drag it past the fork, or onto a side road? | No. It stops just short of the end. One gesture should do one thing: dragging seeks, tapping chooses. |
+| How do I look further ahead? | Drag the road. **Recentre** appears and returns to the arrow. |
+| How do I open a stop? | Tap it for title, artist, reason, **Play now** and **Remove**. |
+
+## Starting, stopping and everything between
+
+| State | What it looks like |
+|---|---|
+| Opening the page | The accent line draws once from the arrow to the next stop, 300 ms. Not repeated. |
+| Start | The parked dot opens into the arrow and the line ahead brightens, 220 ms |
+| Playing | The arrow creeps forward, the solid road grows |
+| Pause | The arrow closes into a parked dot, the line ahead dims, and movement stops |
+| Buffering | The arrow stays put and the card says "Loading". No spinner on the road |
+| Seeking | The arrow slides to its new place, 220 ms |
+| Song ends | The arrow drives from the fork to the next stop, then the view glides up, 450 ms in all |
+| Next | The same, 320 ms |
+| Previous | The view glides back down |
+| Route selected | The line swings onto the branch, 260 ms |
+| Route taken | The button and the other routes fade; new alternatives appear for the next fork |
+| Playback error | Parked, with the reason on the card |
+
+With Reduce Motion, all of these change without moving. Every animation can be
+interrupted: pressing Next twice must land on the right song at once.
+
+## Special cases
+
+| Case | Road |
+|---|---|
+| No good alternatives | A plain road. Never pad with weak ones |
+| Repeat one | The next stop is the same song; no alternatives |
+| Repeat all | After the last stop it leads to the first again |
+| Shuffle | Follows the real shuffled order |
+| Queue ends, Auto-Play off | The road ends; alternatives become ways to carry on |
+| Not analysed | Road without alternatives |
+| Playing on a computer | Shows the computer's song, position and stops. No alternatives until R4 |
+| Nothing playing | Message, no road |
+
+## Alternatives
+
+**Correction (2026-12-23).** This plan first said the station engine's runners-up
+could be shown as alternatives. Tested, they can't: in 80 trials on invented
+libraries, **every** runner-up had the same main genre as the next song. That is
+what the engine is for, so "Jazz" would never have appeared.
+
+At the next fork, offer at most two, one of each kind:
+
+| Kind | How it is found | How often, in the test |
+|---|---|---|
+| **Another genre** | The closest artist whose main genre is none of the current artist's top three, and who is still related (affinity of at least 0.1) | 38% to 95% of songs; none when no artist spans two genres |
+| **Another mood** | A closely related song with clearly lower or higher energy | Always, but the invented energy values were random, so expect less |
+
+- The whole search took under 11 ms at 10,000 songs on a desktop, so speed isn't
+  the worry. Quality is, and only the real library can show that.
+- **Follow the new direction, don't just visit it.** The route is a station
+  opened from the alternative song, as Auto-Play does. In a 150-song library,
+  only 5 of 22 such routes reached 5 songs: hide a route with fewer than 5.
+- **Only songs that can play now:** on this phone, or streamable at the moment.
+- **Labels:** the genre's name, "Calmer" or "More energy". Never "cluster" or
+  "reseed".
+- **Use a separate station**, opened from the playing song. The live one has
+  already moved on: it picks about 4 songs ahead.
+- **No genre tags in the library:** offer mood only.
+- Worked out once per song, off the UI thread. The road never waits for it.
+
+### What taking a route changes
+
+Auto-Play, shuffle and "Play next" each already set queues aside in their own
+way, so the rules have to be exact:
+
+- **Songs added with "Play next"** normally stay in front. A route would then
+  start after them, not at the fork. Taking a route sets them aside too, and
+  **Back** returns them.
+- **Auto-Play turns on**, because a route has no end. If it was off, Back turns
+  it off again.
+- **Shuffle turns off.** Shuffle replaces the queue with the whole library, so
+  Back must return to that, not to a copy of thousands of rows.
+- **Back to my queue** restores the songs that were still to come, in order,
+  after the playing song. Songs heard meanwhile aren't replayed.
+- The set-aside queue survives closing the app. It is dropped when the user
+  plays something else, and taking a second route keeps the **first** queue.
+
+## Engineering view
+
+The drawing is the easy part. These decide whether it feels solid:
+
+1. **The player leads, the road follows.** The road is worked out from the
+   player's state. An animation never triggers playback and never waits to
+   finish before the state is true. Otherwise quick taps, headphone buttons and
+   the lock screen leave it out of step.
+2. **Taking a route is one change.** Selecting only lives in memory. Confirming
+   makes one `replaceRows` edit, which already exists and never touches the
+   playing song. Before it, check that the queue is still the one the user was
+   looking at; if not, work the route out again.
+3. **There is a deadline.** The next song is prepared before the current one
+   ends. A change in the last moments may cause a gap or play the old song.
+   Alternatives close before that; R3 measures how long is needed on each phone.
+4. **`startRadio` can't be reused:** it starts playing straight away. `AutoPlay`
+   needs a new operation that sets the old queue aside and moves the station's
+   starting point without touching the current song.
+5. **Gestures compete.** The road sits in a sheet that closes when dragged down,
+   scrolls when dragged, and has an arrow that drags. The arrow claims touches
+   that start on it, the road takes the rest, and the sheet closes only from its
+   handle and header.
+6. **Undo can't be a normal message.** The app's messages appear behind an open
+   sheet: in a test, Undo was drawn but couldn't be tapped. The queue sheet needs
+   its own.
+7. **The same song can be queued twice.** Follow queue rows, never file paths.
+8. **Playing on a computer is different.** The phone hands over a whole queue
+   today (`ComputerRemote.select`). Changing only what comes next may need a new
+   Companion command, so it waits for R4.
+
+**Effort and risk:** R1 is small. R2 is the most work, because of interruptions.
+R3 carries the most risk, because it changes the queue while music plays.
+
+## C1: precise playback time
+
+`PlayerController.position` changes **once a second** (`_syncTicker`). That is
+fine for "1:42", but the arrow would jump, and timed lyrics can light up to
+0.75 s late, even with the 0.25 s head start they have now.
+
+This is smaller than first planned: on the phone, `livePosition` is already
+exact whenever it is read. What is missing is reading it at the right moment.
+
+- [ ] A helper that wakes up at a given song time, and re-plans on play, pause,
+  seek, song change and buffering. Used by lyrics, the arrow and the seek bar.
+- [ ] Playing on a computer: its position arrives once a second, so estimate in
+  between. Lyrics read the phone's own time today; make them follow the
+  computer.
+- [ ] Set the lyrics' head start again. 0.25 s was making up for the slow
+  updates and may now be too early. Check on the speaker and on Bluetooth, which
+  adds its own delay.
+- [ ] Stops completely in the background.
+
+## R1: stops, geometry and still drawing
+
+- [ ] `mai_an_core/lib/src/song_road.dart`: pure Dart, next to
+  `graph_layout.dart`. Takes stops and alternatives; returns lines, sign
+  directions, stop positions and label boxes. Same input, same road.
+- [ ] Colours from the accent and `SurfaceTones` only, with at least 3:1
+  contrast for the arrow, route and signs, and 4.5:1 for text. Check yellow,
+  silver, sand, a very dark accent and a very light one, in both themes.
+- [ ] Labels never touch a road or each other. Nothing under 12 px.
+- [ ] Small phones, landscape and large text. At the largest text sizes, the
+  road runs narrow on one side with the songs as a list.
+- [ ] Built behind a debug switch. The old Roadmap stays until R3 (D14).
+- [ ] iPad and landscape: the road keeps a comfortable width beside the list.
+
+## R2: movement, playing and seeking
+
+- [ ] The states above, driven by one state object with tests for each change,
+  including interrupted ones.
+- [ ] Play/pause, Previous and Next below the road. The sheet hides the player's
+  own buttons, so they are needed here; List gets the same row (P4).
+- [ ] Dragging the arrow: 48 dp touch area, seek on release only, light haptic
+  when it reaches either end. Screen readers use the seek bar on the player.
+- [ ] Dragging the road, and Recentre.
+
+**Fast by design**
+
+- **Draw only when something would visibly change.** The arrow moves about 1 px
+  a second over a 4-minute song, so it needs only a few small updates a second,
+  not 60 or 120. While driving, use a timer from C1, not a continuous animation.
+- **Two layers:** road and stops (redrawn when the queue or selection changes),
+  and the arrow with the driven road. Moving the view moves the layers.
+- **The road's background is solid.** The sheet's live blur would otherwise be
+  recalculated on every update.
+- Lines and text are worked out once per queue change.
+
+**Budget, in profile mode on the Pixel and the iPhone**
+
+| | Target |
+|---|---|
+| Road visible after opening | under 100 ms |
+| Alternatives ready | under 500 ms |
+| Tapping a route to seeing it selected | under 100 ms |
+| Gliding and dragging, 95% of frames | under 8 ms |
+| Updates per second while driving | 8 or fewer |
+| Updates while paused or hidden | 0 |
+
+## R3: alternative routes
+
+- [ ] Alternatives from the station engine, with the rules above.
+- [ ] Select, Cancel, **Take this route**, Back to my queue.
+- [ ] Back restores the queue, Auto-Play and shuffle as they were.
+- [ ] Screen readers get a list in road order: next, then alternatives, then
+  later songs, each with its actions.
+- [ ] Tests: cancelling changes nothing; Back restores the exact queue; the song
+  ends while a route is selected; the queue changes while a route is selected;
+  confirming close to the deadline; turning twice; shuffle; repeat; songs added
+  with "Play next"; closing and reopening the app; headphone and lock-screen
+  buttons during a change.
+- [ ] Then remove the old map: `queue_roadmap.dart`, the Distance slider and the
+  pulse.
+
+**Check on the real library before R3 is finished** (a copy, printing totals
+only, never titles or paths):
+
+- [ ] How often a song has one or two alternatives. One is fine; if most songs
+  have none, loosen the rules.
+- [ ] Whether they are any good: the user listens to 10 of them.
+- [ ] How long they take to work out.
+
+## R4: Companion
+
+- [ ] Draw the same road in `mai_an_mac/src/ui/player.dart`, from the same core
+  geometry and the Companion's own accent.
+- [ ] Alternatives while playing on a computer, with a new command if needed.
+- [ ] `stations.roadmap` and `songRoadmap` gain the new fields. Existing ones
+  (`x`, `y`, `neighbors`, `clusters`) stay, so older versions keep working.
+- [ ] Check new phone with old Companion, and old phone with new Companion.
+
+---
+
+# Part 2: lyrics, player and queue
+
+## L1: lyrics
+
+Today the current line only gets brighter. It keeps the size and weight of
+every other line, and it can light up late (C1).
+
+- [ ] **On time.** Each line lights from C1's clock, not the one-second tick.
+- [ ] **Clear focus.** The current line is larger, in full white with a soft
+  glow in the accent colour. Others shrink and fade the further they are.
+- [ ] **One connected movement.** The old line settles back as the new one
+  rises, while the list glides so the current line stays in the same place.
+  About 350 ms, shorter when lines come quickly, so it never falls behind.
+- [ ] **Instrumental gaps.** Three dots fill up until the next line, replacing
+  the static ♪. This is exact, because both times are known.
+- [ ] **Word by word, only when the file has word times.** Some LRC files do,
+  and `parseLrc` throws them away today. Keep them, and light each word as it is
+  sung. Without them, light the whole line: guessing word timing looks wrong
+  straight away.
+- [ ] **More room.** Lyrics use the header space too, not only the artwork's
+  square.
+- [ ] **Cheap.** Size changes by scaling, so text isn't laid out again on every
+  frame and never re-wraps mid-animation. Only lines near the current one
+  animate. The glow is on one line only.
+- [ ] Untimed lyrics stay calm: readable, no false highlighting.
+- [ ] Keep tap to play from a line, holding while the user scrolls, **Follow**,
+  and Reduce Motion.
+
+## P1: bugs
+
+Each was reproduced in a test on 2026-12-23, except the badge, which shows in
+the screenshots.
+
+- [ ] **Long titles push play/pause off-screen.** A 103-character title on
+  360×640 puts the button at y=756. Limit the title to 2 lines and the artist
+  line to 1, with the full text in ⋯.
+- [ ] **Swipe down stops closing the player** once the page can scroll. Closing
+  must also work from the top of a scrolled page.
+- [ ] **Artwork distorts while opening** (291×183 halfway). Use a
+  straight-line `RectTween` for the Hero and animate the corner radius.
+- [ ] **Clear stops the music and can't be undone.** Clear only what is next,
+  and offer Undo.
+- [ ] **The queue shows 15 songs at most**, while saying "59 remaining".
+- [ ] **The Dynamism badge moves the layout** when it appears.
+
+## P2: full player
+
+```
+            ───              handle: drag or tap to close
+        [ artwork ]          swipe to skip, double-tap sides for ±10 s
+ Title                  ⋯    2 lines at most
+ Artist · Album
+ ━━━━━●──────────────
+ 1:42      FLAC 24/96   5:21  tap for quality
+      ⏮     ( ▶ )     ⏭
+ Lyrics    Plays on    Queue
+```
+
+- [ ] Transport directly under the seek bar. Play/pause is the strongest thing
+  on the page.
+- [ ] Shuffle, Auto-Play and repeat move to the queue. Show a small mark on
+  **Queue** when any is on, so the state isn't hidden.
+- [ ] ⋯ holds add to playlist, send to a friend and Dynamism.
+- [ ] Remove "NOW PLAYING", the down arrow, tap-to-pause on the artwork and the
+  Auto-Play border. The handle keeps a full-size, labelled "Close" target.
+- [ ] Use the accent for controls (D11), with enough contrast in light and dark.
+  Today the mini player uses the artwork colour and the full player the accent.
+- [ ] Quality fits the time row at any length: "AAC 320 · your choice" shortens
+  before it pushes the times apart.
+- [ ] **Landscape and iPad:** artwork or lyrics on the left, controls on the
+  right. Today it is the portrait page, scrolled.
+- [ ] Keep: large text and "Playing on <computer>".
+
+## P3: motion
+
+- [ ] Opening, closing and skipping follow the finger and settle by speed.
+- [ ] Play/pause morphs. Artwork shrinks slightly when paused.
+- [ ] Timings come from `Tokens.motion*`. Reduce Motion is respected everywhere;
+  today only the lyrics do.
+
+## F1: covers for songs that aren't playing yet
+
+The new queue rows and road stops show covers, but the player finds a cover only
+for the **playing** song (`_ensureArt`).
+
+- [ ] Ask for a cover when a row or stop comes into view, through the existing
+  `MaianNative.resolveArtwork`, a few at a time.
+- [ ] Decode at the size shown and keep a limited number in memory.
+- [ ] Clear placeholder for streamed songs and songs without a cover.
+- [ ] Fetch the next song's cover and colour early, so song changes don't flash.
+
+## P4: queue
+
+- [ ] Flat rows with covers instead of bordered cards. No green artist names.
+- [ ] Playing song pinned. Sections: **Next up** and **Auto-Play**, which keeps
+  its "from <song>" note.
+- [ ] Swipe to remove, with Undo inside the sheet. Screen readers get a Remove
+  action.
+- [ ] Undo also takes back the "not this" that removing an Auto-Play song sends
+  to the station. Otherwise the song returns but stays disliked.
+- [ ] Shuffle, Auto-Play and repeat in one row at the top, replacing the
+  paragraph-long notices.
+- [ ] **Keep what the old screens offered:** Save as playlist, and the Auto-Play
+  sheet with its Analyse button and "some songs aren't analysed" mark.
+- [ ] Smooth with a very long queue: shuffle queues the whole library. Test with
+  10,000 songs.
+- [ ] Play/pause, Previous and Next at the bottom, for List and Roadmap.
+- [ ] Close by the handle or header. The X goes.
+- [ ] Keep the **List / Roadmap** switch. The name fits now.
+
+## P5: mini player
+
+- [ ] Progress moves to an inset line at the bottom, clear of the corners.
+- [ ] Drop Previous; keep play/pause and Next. Swiping still goes back.
+- [ ] Swipes move the title and artwork with the finger.
+- [ ] Use the accent instead of the artwork colour (D11).
+- [ ] Keep the iPhone dock rules in `mini_player_presence.dart` as they are.
+
+---
+
+## Z1: finish
+
+**Extra polish, in order of value**
+
+- [ ] **Lyrics while seeking:** dragging the seek bar with lyrics open shows the
+  line at that moment.
+- [ ] **One change of song:** cover, background, title and arrow change
+  together, instead of each at its own pace.
+- [ ] **Seek bar** thickens slightly while held and shows the time.
+- [ ] **Vibration:** a tick when a route is selected, a click when it is taken.
+  Three vibration settings belong to a screen the app no longer shows
+  (`network_tap`, `network_walk`, `network_reseed`); rename and reuse them.
+- [ ] **Swipe up on the player** opens the queue.
+- [ ] **One hint, once:** "Tap a grey road to change direction".
+- [ ] **Keep the screen on** while timed lyrics are open and playing. A setting,
+  off by default.
+
+**Left out on purpose:** a waveform seek bar (every song would need decoding
+first), beat-driven effects, 3D, and automatic route changes.
+
+**Before release**
+
+- [ ] Remove code and settings nothing uses any more.
+- [ ] `CHANGELOG.md` entry.
+- [ ] `docs/site.json` describes the Roadmap as a path "on that map", which will
+  be wrong. Update the text and screenshots.
+
+---
+
+# Checking each step
+
+- `flutter analyze` and `flutter test`; `dart test` in `mai_an_core` when it
+  changes.
+- Tests that describe the old design must be **rewritten to the new
+  behaviour**, not deleted: `now_playing_layout_test.dart`,
+  `now_playing_controls_test.dart`, `stations_rpc_test.dart`, and
+  `song_graph_test.dart` in core.
+- Time-based behaviour is tested with a controlled clock, not real waiting.
+- Screenshots at 360×640, 390×844, 412×915, landscape and iPad, light and dark,
+  at normal and 3.1× text, with Reduce Motion and Increase Contrast.
+- On real phones: a phone call or another app interrupting, Bluetooth, the lock
+  screen, and going to the background during an animation.
+- The user checks it on a phone before the step is marked done.
+
+**Needed before R3:** a copy of the real library, and time on both phones.
+
+# Risks
+
+| Risk | What we do |
+|---|---|
+| The road looks good but people use the list | It opens on whichever was used last. Judge after phone testing |
+| Alternatives are dull or too alike on the real library | The check in R3 decides how many to show |
+| Changing the queue near the end of a song causes a gap or a wrong song | Alternatives close early; tested on both phones |
+| The movement drains the battery | The update limit in R2 is a requirement, measured on both phones |
+| Hidden gestures | Every gesture has a visible or screen-reader alternative |
+| Moving shuffle and repeat adds a tap | State mark on Queue; revisit after phone testing |
+| Back to my queue restores the wrong thing | Exact rules above, and a test for each combination of Auto-Play, shuffle and "Play next" |
+| It is a lot to land at once in 5.3 | Every step can ship alone, and the old Roadmap stays until the new one is complete |
+| Older phones and Companions | Reply fields are only added, never changed |
