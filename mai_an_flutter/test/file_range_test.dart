@@ -1,12 +1,15 @@
 // Any part of the phone's files, for a device that streams them (5.0 D2.4).
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mai_an_core/catalogue.dart' show FormatProfile, StreamWatch;
+import 'package:mai_an_core/catalogue.dart'
+    show FormatProfile, LinkPace, StreamWatch;
 import 'package:mai_an_lab/convert/transcoder.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/stream/stream_converter.dart';
+import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/sync/file_range_rpc.dart';
 import 'package:mai_an_lab/sync/rpc.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -51,7 +54,7 @@ void main() {
           return current;
         },
         onKeep: (_, _, _, _, _) => progress++,
-        upload: () => (_) async {
+        upload: () => (_, _) async {
           if (fail) throw const SocketException('disconnected');
           return 'handle';
         },
@@ -73,6 +76,75 @@ void main() {
       expect((finishes, progress), (3, 1));
     },
   );
+
+  test('5.3: a part the computer stopped waiting for is not sent on, and '
+      'the next one is', () async {
+    LinkPace.forget();
+    final said = <String, Map<String, Object?>>{};
+    var hangs = true, dropped = 0;
+    final started = Completer<void>();
+    final rpc = RpcRegistry();
+    FileRangeService(
+      find: ({sha, loc, path}) async => {'path': song.path},
+      watch: StreamWatch((k, d) => said[k] = d),
+      upload: () => (bytes, cancel) async {
+        if (!hangs) return 'handle';
+        started.complete();
+        await cancel;
+        dropped++;
+        throw const HttpException('called off');
+      },
+    ).registerRpc(rpc);
+    final sent = <Map<String, Object?>>[];
+    Map<String, Object?> call(String id) => {
+      'id': id,
+      'm': 'file.range',
+      'p': {'sha': 'abc', 'start': 0, 'length': 4},
+    };
+    rpc.handleCall(call('r1'), sent.add);
+    await started.future;
+    rpc.handleCancel({'id': 'r1'}, sent.add);
+    await pumpEventQueue();
+    expect(dropped, 1);
+    expect(rpc.inFlightCount, 0);
+    expect(sent, hasLength(1), reason: 'answered once: cancelled');
+    expect(said['stream.fail']?['why'], contains('stopped waiting'));
+    expect(FileRangeService.pace.weak, isTrue);
+    hangs = false;
+    rpc.handleCall(call('r2'), sent.add);
+    for (var i = 0; i < 50 && sent.length < 2; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(sent.last['ok'], isTrue);
+    LinkPace.forget();
+  });
+
+  test('5.3: an upload called off drops what was still on its way', () async {
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final got = Completer<void>(), ended = Completer<Object?>();
+    server.listen(
+      (s) => s.listen(
+        (_) => got.isCompleted ? null : got.complete(),
+        onError: ended.complete,
+        onDone: () => ended.isCompleted ? null : ended.complete(null),
+      ),
+    );
+    final cancel = Completer<void>();
+    final up = CompanionClient(
+      '127.0.0.1',
+      port: server.port,
+    ).uploadRpcBlob(List.filled(200000, 7), cancel: cancel.future);
+    final failed = expectLater(up, throwsA(isA<HttpException>()));
+    await got.future;
+    cancel.complete();
+    await failed;
+    // A reset, not an end: the tunnel tells the two apart.
+    expect(
+      await ended.future.timeout(const Duration(seconds: 5)),
+      isA<SocketException>(),
+    );
+    await server.close();
+  });
 
   test('a part of its own files, by hash or by name; nothing else', () async {
     final lib = LibraryController(
@@ -118,7 +190,7 @@ void main() {
           kept.add((k, p, start, length, total)),
       find: repo.ownFile,
       upload: () => connected
-          ? (bytes) async {
+          ? (bytes, _) async {
               final h = 'h${staged.length}';
               staged[h] = bytes;
               return h;
@@ -205,7 +277,7 @@ void main() {
     final gated = FileRangeService(
       find: repo.ownFile,
       upload: () =>
-          (bytes) async => 'c',
+          (bytes, _) async => 'c',
       refuse: () async => no,
       // The stream journal (5.3): the refusal, the parts, the end.
       watch: StreamWatch((k, d) => said[k] = d),
@@ -251,7 +323,7 @@ void main() {
     final fills = FileRangeService(
       find: repo.ownFile,
       upload: () =>
-          (bytes) async => 'c',
+          (bytes, _) async => 'c',
       refuse: () async => null,
       refuseFill: () async => fillNo,
       watch: StreamWatch((k, d) => said[k] = d),
@@ -320,7 +392,7 @@ void main() {
         'size': 10,
       },
       upload: () =>
-          (bytes) async => String.fromCharCodes(bytes),
+          (bytes, _) async => String.fromCharCodes(bytes),
       convert: conv?.convert,
     );
 

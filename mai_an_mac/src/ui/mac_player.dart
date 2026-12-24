@@ -229,7 +229,7 @@ function graph() {
       return;
     }
     MP.fails++;
-    notify('“' + (it.title || 'This track') + '” couldn\'t play here' + (MP.fails >= 3 ? '; stopped' : ''), {kind: 'problem'});
+    notify('“' + (it.title || 'This track') + '” couldn\'t play here' + (it.stream && it.from === 'phone' && app.S?.remote?.connected && app.S.remote.weak ? ': the connection to the phone is weak' : '') + (MP.fails >= 3 ? '; stopped' : ''), {kind: 'problem'});
     if (MP.fails < 3) advance(1, true); else { audio.pause(); changed(); }
   });
   audio.addEventListener('timeupdate', () => {

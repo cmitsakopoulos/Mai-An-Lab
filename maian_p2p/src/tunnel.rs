@@ -645,7 +645,7 @@ async fn dial_accept(l: TcpListener, s: Arc<Shared>) {
             match conn.open_bi().await {
                 Ok((mut send, recv)) => {
                     if send.write_all(&[KIND_TCP]).await.is_ok() {
-                        pipe(tcp, send, recv, &s).await;
+                        pipe(tcp, send, recv, &s, true).await;
                     }
                 }
                 Err(e) => s.error(format!("open stream: {e}")),
@@ -743,7 +743,7 @@ async fn serve(endpoint: Endpoint, target: SocketAddr, s: Arc<Shared>) {
                                     {
                                         return;
                                     }
-                                    pipe(tcp, send, recv, &s).await
+                                    pipe(tcp, send, recv, &s, false).await
                                 }
                                 Err(e) => s.error(format!("connect {to}: {e}")),
                             }
@@ -805,26 +805,56 @@ fn up(s: &Shared, conn: &Connection) {
     tokio::spawn(paths::watch(conn.clone(), s.log.clone()));
 }
 
+/// The code a stream is reset with when the program using it gave up.
+const GAVE_UP: u32 = 1;
+
 /// Copy both ways until each side has finished, counting bytes.
-/// "up" is TCP → QUIC, "down" is QUIC → TCP, on either side.
-async fn pipe(tcp: TcpStream, mut send: SendStream, mut recv: RecvStream, s: &Arc<Shared>) {
+/// "up" is TCP → QUIC, "down" is QUIC → TCP, on either side. [dialled]:
+/// the TCP side is the program that opened the stream.
+///
+/// A program that gives up on a request closes its socket with a reset.
+/// The stream is then reset too, so what it had already handed over is
+/// dropped: up to a whole song part waits here on a weak link, and it
+/// would go on holding up whatever is asked next.
+async fn pipe(tcp: TcpStream, mut send: SendStream, mut recv: RecvStream, s: &Arc<Shared>, dialled: bool) {
     let _ = tcp.set_nodelay(true);
     s.streams_total.fetch_add(1, Ordering::Relaxed);
     s.streams_open.fetch_add(1, Ordering::Relaxed);
     let (mut tr, mut tw) = tcp.into_split();
+    // An OS error is the TCP side's, any other the stream's. Only the end
+    // that asked can call it off: a server that answers early and closes
+    // still has its answer delivered.
     let up = async {
-        let n = tokio::io::copy(&mut tr, &mut send).await.unwrap_or(0);
-        let _ = send.finish();
-        n
+        match tokio::io::copy(&mut tr, &mut send).await {
+            Err(e) if dialled && e.raw_os_error().is_some() => Err(()),
+            r => {
+                let _ = send.finish();
+                Ok(r.unwrap_or(0))
+            }
+        }
     };
     let down = async {
-        let n = tokio::io::copy(&mut recv, &mut tw).await.unwrap_or(0);
-        let _ = tw.shutdown().await;
-        n
+        match tokio::io::copy(&mut recv, &mut tw).await {
+            Err(e) if !dialled && e.raw_os_error().is_none() => Err(()),
+            r => {
+                let _ = tw.shutdown().await;
+                Ok(r.unwrap_or(0))
+            }
+        }
     };
-    let (u, d) = tokio::join!(up, down);
-    s.bytes_up.fetch_add(u, Ordering::Relaxed);
-    s.bytes_down.fetch_add(d, Ordering::Relaxed);
+    match tokio::try_join!(up, down) {
+        Ok((u, d)) => {
+            s.bytes_up.fetch_add(u, Ordering::Relaxed);
+            s.bytes_down.fetch_add(d, Ordering::Relaxed);
+        }
+        Err(()) => {
+            let _ = send.reset(GAVE_UP.into());
+            let _ = recv.stop(GAVE_UP.into());
+            // The server learns it was called off, not that it ended.
+            let _ = tw.as_ref().set_zero_linger();
+            tw.forget(); // dropped as it is, it would end it cleanly first
+        }
+    }
     s.streams_open.fetch_sub(1, Ordering::Relaxed);
 }
 
@@ -938,6 +968,74 @@ mod tests {
         let (m, _) = mac(key.public()).await;
         let p = phone(key, m.id(), vec![]).await;
         assert!(!wait_connected(&p, Duration::from_secs(3)).await);
+        p.stop().await;
+        m.stop().await;
+    }
+
+    /// A server that reads all it gets, and says how each connection ended.
+    async fn listening_server() -> (SocketAddr, tokio::sync::mpsc::UnboundedReceiver<(usize, bool)>) {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a = l.local_addr().unwrap();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((mut t, _)) = l.accept().await {
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    use tokio::io::AsyncReadExt;
+                    let (mut got, mut buf) = (0, [0u8; 4096]);
+                    let clean = loop {
+                        match t.read(&mut buf).await {
+                            Ok(0) => break true,
+                            Ok(n) => got += n,
+                            Err(_) => break false,
+                        }
+                    };
+                    let _ = t.write_all(b"done").await;
+                    let _ = tx.send((got, clean));
+                });
+            }
+        });
+        (a, rx)
+    }
+
+    /// An upload called off (its socket reset) is called off at the other
+    /// end too, and one that only finished sending still gets its answer.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_request_called_off_is_called_off_at_the_other_end() {
+        use tokio::io::AsyncReadExt;
+        let key = SecretKey::generate();
+        let (target, mut ended) = listening_server().await;
+        let gate = Gate { allow: [key.public()].into_iter().collect(), ..Gate::default() };
+        let relay: RelayUrl = DEAD_RELAY.parse().unwrap();
+        let m = Tunnel::start(SecretKey::generate(), Role::Serve { gate, target }, Some(relay), None, vec![])
+            .await
+            .unwrap();
+        let port = m.endpoint.bound_sockets().iter().find(|a| a.is_ipv4()).unwrap().port();
+        let p = phone(key, m.id(), vec![SocketAddr::from(([127, 0, 0, 1], port))]).await;
+        assert!(wait_connected(&p, Duration::from_secs(10)).await, "{}", p.status());
+        let within = Duration::from_secs(5);
+
+        let mut tcp = TcpStream::connect(p.local.unwrap()).await.unwrap();
+        tcp.write_all(b"whole").await.unwrap();
+        tcp.shutdown().await.unwrap();
+        let mut answer = String::new();
+        tokio::time::timeout(within, tcp.read_to_string(&mut answer)).await.unwrap().unwrap();
+        assert_eq!(answer, "done");
+        assert_eq!(tokio::time::timeout(within, ended.recv()).await.unwrap(), Some((5, true)));
+
+        let mut tcp = TcpStream::connect(p.local.unwrap()).await.unwrap();
+        tcp.write_all(b"part of it").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        tcp.set_zero_linger().unwrap();
+        drop(tcp);
+        let (_, clean) = tokio::time::timeout(within, ended.recv()).await.unwrap().unwrap();
+        assert!(!clean, "the server must not take it for a finished request");
+        let t0 = Instant::now();
+        while (p.status()["streams_open"] != 0 || m.status()["streams_open"] != 0) && t0.elapsed() < within {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(p.status()["streams_open"], 0, "{}", p.status());
+        assert_eq!(m.status()["streams_open"], 0, "{}", m.status());
         p.stop().await;
         m.stop().await;
     }

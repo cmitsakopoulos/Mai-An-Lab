@@ -90,6 +90,7 @@ void main() {
 
   setUp(() {
     SongStream.retryPauses = const [Duration.zero, Duration.zero];
+    LinkPace.forget();
     dir = Directory.systemTemp.createTempSync('mai_an_stream');
     clock = 1000;
     cache = StreamCache(Directory('${dir.path}/cache'), now: () => clock);
@@ -242,6 +243,66 @@ void main() {
       expect(s.from?.name, 'box');
       expect(s.lastError, contains('gone'));
       expect(s.done, isTrue);
+    });
+
+    test('5.3: on a weak link the parts get smaller, and what came is '
+        'kept', () async {
+      final file = bytesOf(300 << 10);
+      final asked = <(int, int)>[];
+      final s = await SongStream.open(
+        cache,
+        'weak',
+        sources: [
+          RangeSource('pixel', 'Pixel 8', (start, length) async {
+            asked.add((start, length));
+            // Nothing over 40 KB makes it in the time allowed.
+            if (length > 40 << 10) {
+              throw const PartTimedOut('The phone did not answer');
+            }
+            return (
+              bytes: Uint8List.sublistView(file, start, start + length),
+              total: file.length,
+            );
+          }),
+        ],
+      );
+      expect(asked, [(0, 128 << 10), (0, 32 << 10)]);
+      expect(LinkPace.of('pixel').part, greaterThanOrEqualTo(32 << 10));
+      expect(await collect(s.read(0, file.length)), file);
+      expect(s.done, isTrue);
+      // No byte that arrived was asked for again.
+      final got = [
+        for (final a in asked)
+          if (a.$2 <= 40 << 10) a.$1,
+      ];
+      expect(got.toSet(), hasLength(got.length));
+    });
+
+    test('5.3: a link too weak for any part says so, and whether it is '
+        'direct', () async {
+      Future<void> fails(String device, bool direct, String words) =>
+          expectLater(
+            SongStream.open(
+              cache,
+              device,
+              sources: [
+                RangeSource(
+                  device,
+                  'Pixel 8',
+                  (_, _) => throw const PartTimedOut('No answer'),
+                  direct: direct,
+                ),
+              ],
+            ),
+            throwsA(
+              isA<StreamFailed>().having((e) => e.message, 'message', words),
+            ),
+          );
+      const end =
+          'to Pixel 8, but the connection is weak: the song didn\'t '
+          'arrive in time';
+      await fails('a', true, 'Connected directly $end');
+      await fails('b', false, 'Connected $end');
     });
 
     test('a copy of another size is passed over; with no source left it '

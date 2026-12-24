@@ -11,6 +11,7 @@ import 'package:mai_an_core/catalogue.dart'
         FillWhy,
         FormatProfile,
         KeepMode,
+        LinkPace,
         SongCopy,
         StreamDevice,
         StreamNotNow,
@@ -35,6 +36,7 @@ import 'known_computers.dart';
 import 'library_sync.dart';
 import 'problem_reports.dart';
 import 'discovery.dart';
+import 'file_range_rpc.dart' show FileRangeService;
 import 'link_cost.dart';
 import 'p2p_link.dart'
     show
@@ -1306,6 +1308,7 @@ class CompanionSyncManager extends ChangeNotifier {
           uid: curUid,
           name: cur?.name ?? 'The computer',
           connected: true,
+          direct: cost != null && !cost.relayed,
           fetch: via(live),
           cap: cap,
           fetchConverted: _noConvert.contains(curUid)
@@ -1387,7 +1390,12 @@ class CompanionSyncManager extends ChangeNotifier {
     final r = remote;
     if (r == null || !viaRemote()) return null;
     final name = '${discoveredServer?['name'] ?? 'the computer'}';
-    var line = p2pDialLine(r.status(), name: name, peer: r.macReach);
+    var line = p2pDialLine(
+      r.status(),
+      name: name,
+      peer: r.macReach,
+      weak: LinkPace.of(_computerUidNow()).weak || FileRangeService.pace.weak,
+    );
     if (line == null) return null;
     // An older computer says nothing of its network: mobile data's usual
     // reason, as before.

@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:mai_an_core/catalogue.dart'
-    show FormatProfile, StreamWatch, maxRangeBytes, variantFormat;
+    show FormatProfile, LinkPace, StreamWatch, maxRangeBytes, variantFormat;
 
 import 'rpc.dart';
 
@@ -14,7 +14,9 @@ typedef OwnFileFinder =
     });
 
 /// Sends [bytes] to the computer for an RPC answer; returns their handle.
-typedef BlobUpload = Future<String> Function(List<int> bytes);
+/// Once [cancel] completes it stops sending and fails.
+typedef BlobUpload =
+    Future<String> Function(List<int> bytes, Future<void>? cancel);
 
 /// Any part of one of the phone's files (5.0 D2.4), for a device that
 /// streams it: the phone's half of `GET /api/v1/file`, over the link it
@@ -96,14 +98,27 @@ class FileRangeService {
         name: 'file.range',
         version: convert == null ? 1 : 2,
         summarize: (p) => 'start=${p['start']} length=${p['length']}',
-        handler: (p, _) => range(p),
+        handler: range,
       ),
     );
   }
 
+  /// How fast parts go out to the computer: weak or not (5.3).
+  static LinkPace get pace => LinkPace.of('serve');
+
+  /// The computer stopped waiting for the part (or its link dropped): it is
+  /// asked for again, smaller, so nothing more of this one goes out.
+  static const _calledOff = RpcException(
+    RpcException.cancelled,
+    'The computer stopped waiting for this part',
+  );
+
   static String? _str(Object? v) => v is String && v.isNotEmpty ? v : null;
 
-  Future<Map<String, Object?>> range(Map<String, Object?> p) async {
+  Future<Map<String, Object?>> range(
+    Map<String, Object?> p, [
+    RpcContext? call,
+  ]) async {
     final sha = _str(p['sha']), loc = _str(p['loc']), path = _str(p['path']);
     final start = p['start'], length = p['length'];
     if ((sha == null && (loc == null || path == null)) ||
@@ -170,6 +185,7 @@ class FileRangeService {
         rethrow;
       }
     }
+    if (call?.cancelled ?? false) throw _calledOff;
     final raf = await File(serve).open();
     bool Function()? finish;
     try {
@@ -200,10 +216,23 @@ class FileRangeService {
         total - start,
       ].reduce((a, b) => a < b ? a : b);
       final bytes = await raf.read(n);
+      if (call?.cancelled ?? false) throw _calledOff;
       final String handle;
+      final sent = Stopwatch()..start();
       try {
-        handle = await up(bytes);
+        handle = await up(bytes, call?.onCancel);
+        pace.moved(bytes.length, sent.elapsedMilliseconds);
       } catch (e) {
+        if (call?.cancelled ?? false) {
+          pace.gaveUp(bytes.length);
+          watch?.fail(
+            key,
+            'the computer stopped waiting for a part of '
+            '${bytes.length >> 10} KB after ${sent.elapsed.inSeconds} s',
+            about(at),
+          );
+          throw _calledOff;
+        }
         watch?.fail(key, 'sending a part failed: $e', about(at));
         rethrow;
       }

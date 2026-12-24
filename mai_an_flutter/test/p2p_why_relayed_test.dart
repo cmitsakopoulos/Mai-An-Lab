@@ -227,6 +227,15 @@ void main() {
         ),
         'Reached Pixel directly across the internet',
       );
+      expect(
+        p2pDialLine(
+          st('direct', 'Ip(46.193.1.23:48945)'),
+          name: 'Studio',
+          weak: true,
+        ),
+        'Reached Studio directly at its home address, but the connection is '
+        'weak',
+      );
       expect(p2pDialLine(const {'connected': false}, name: 'x'), isNull);
     });
 

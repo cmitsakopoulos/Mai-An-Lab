@@ -26,5 +26,6 @@ export 'src/fill.dart';
 export 'src/graph_layout.dart';
 export 'src/graph_motion.dart';
 export 'src/network_graph.dart';
+export 'src/link_pace.dart';
 export 'src/lyrics.dart';
 export 'src/formats.dart';

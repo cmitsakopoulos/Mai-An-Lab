@@ -10,6 +10,7 @@ import 'catalogue.dart';
 import 'copies.dart';
 import 'fill.dart';
 import 'formats.dart';
+import 'link_pace.dart';
 import 'stream_cache.dart';
 
 /// The cache's name for a copy's file (5.0 D2.5): its hash, else its
@@ -26,10 +27,35 @@ typedef RangeFetch =
 
 /// A device holding a copy of the file, and how to get parts of it.
 class RangeSource {
-  const RangeSource(this.device, this.name, this.fetch);
+  const RangeSource(
+    this.device,
+    this.name,
+    this.fetch, {
+    this.direct = false,
+    this.converts = false,
+  });
   final String device;
   final String name;
   final RangeFetch fetch;
+
+  /// As [StreamDevice.direct].
+  final bool direct;
+
+  /// The device converts the song before it sends the first part, so that
+  /// part's time says nothing of the link.
+  final bool converts;
+}
+
+/// The device is linked, but the part didn't come in the time allowed
+/// (5.3): the link is too weak for it, and a smaller part may come.
+class PartTimedOut implements TimeoutException {
+  const PartTimedOut(this.message, [this.duration]);
+  @override
+  final String message;
+  @override
+  final Duration? duration;
+  @override
+  String toString() => message;
 }
 
 /// No device could send the part asked for.
@@ -129,7 +155,7 @@ class SongStream {
       readAheadSeconds,
       onFetched: onFetched,
     );
-    final first = await s._fetch(0, chunk);
+    final first = await s._fetch(0, s._part);
     s.entry = await cache.open(key, total: first.total, sha: sha, ext: ext);
     await s.entry!.write(0, first.bytes);
     await s._finishIfWhole();
@@ -138,6 +164,8 @@ class SongStream {
 
   CacheEntry? entry;
   final List<RangeSource> sources;
+
+  /// The most asked for at once; a slow link gets less ([LinkPace]).
   final int chunk;
   RangeFetched? onFetched;
   int _at = 0;
@@ -165,6 +193,12 @@ class SongStream {
     _ahead.clear();
   }
 
+  /// How much to ask the device sending now for.
+  int get _part => switch (from) {
+    final s? => math.min(chunk, LinkPace.of(s.device).part),
+    null => chunk,
+  };
+
   _AheadRange? _covering(int at) {
     for (final r in _ahead) {
       if (r.start <= at && at < r.end) return r;
@@ -178,7 +212,7 @@ class SongStream {
   }
 
   int _nextFetchEnd(int at, int end) {
-    var next = math.min(end, math.min(at + chunk, _e.nextHeld(at)));
+    var next = math.min(end, math.min(at + _part, _e.nextHeld(at)));
     for (final other in _ahead) {
       if (other.start > at) next = math.min(next, other.start);
     }
@@ -213,7 +247,7 @@ class SongStream {
         // Leave that trailing fraction for the next window update.
         if (next == end &&
             end < total &&
-            next - at < math.min(chunk, _aheadBytes) ~/ 2) {
+            next - at < math.min(_part, _aheadBytes) ~/ 2) {
           return;
         }
         final bytes = _loadingAhead = _speculate(
@@ -249,6 +283,9 @@ class SongStream {
 
   /// Why the last source was dropped, when one was.
   String? lastError;
+
+  /// The device that failed so.
+  RangeSource? lastFrom;
 
   /// The failure [lastError] says.
   Object? lastCause;
@@ -297,7 +334,7 @@ class SongStream {
     } else {
       final want = ahead
           ? _nextFetchEnd(at, total) - at
-          : math.min(chunk, _e.nextHeld(at) - at);
+          : math.min(_part, _e.nextHeld(at) - at);
       _demandFetches++;
       demandAt = DateTime.now();
       try {
@@ -325,7 +362,7 @@ class SongStream {
         at = held;
         continue;
       }
-      final want = math.min(chunk, _e.nextHeld(at) - at);
+      final want = math.min(_part, _e.nextHeld(at) - at);
       final got = await _fetch(at, want);
       await _e.write(at, got.bytes);
       at += got.bytes.length;
@@ -346,10 +383,16 @@ class SongStream {
     var again = 0;
     while (_at < sources.length) {
       final s = sources[_at];
+      final pace = LinkPace.of(s.device);
+      final timed = !(s.converts && start == 0);
+      // Asked again after a timeout it is smaller: what comes is kept, and
+      // the next part carries on from there.
+      final ask = speculative ? length : math.min(length, _part);
       try {
         final sw = Stopwatch()..start();
-        final r = await s.fetch(start, length);
+        final r = await s.fetch(start, ask);
         sw.stop();
+        if (timed) pace.moved(r.bytes.length, sw.elapsedMilliseconds);
         if (entry != null && r.total != total) {
           throw StreamFailed('${s.name} has a different file');
         }
@@ -363,8 +406,10 @@ class SongStream {
         );
         return r;
       } catch (e) {
+        if (timed && e is TimeoutException) pace.gaveUp(ask);
         if (speculative) rethrow;
         lastError = '$e';
+        lastFrom = s;
         lastCause = e;
         // 5.1 N2: a dropped link (not a "no") is asked again, on whatever
         // path it uses now, before the next device is tried.
@@ -376,12 +421,19 @@ class SongStream {
         if (_at < sources.length && identical(sources[_at], s)) _at++;
       }
     }
-    throw StreamFailed(
-      sources.isEmpty
-          ? 'No device that has it is reachable'
-          : 'No device could send it${lastError == null ? '' : ' ($lastError)'}',
-      cause: lastCause,
-    );
+    throw StreamFailed(_failure, cause: lastCause);
+  }
+
+  String get _failure {
+    if (sources.isEmpty) return 'No device that has it is reachable';
+    final by = lastFrom;
+    if (by != null &&
+        lastCause is TimeoutException &&
+        LinkPace.of(by.device).weak) {
+      return 'Connected ${by.direct ? 'directly ' : ''}to ${by.name}, but '
+          'the connection is weak: the song didn\'t arrive in time';
+    }
+    return 'No device could send it${lastError == null ? '' : ' ($lastError)'}';
   }
 }
 
@@ -398,6 +450,7 @@ class StreamDevice {
     required this.name,
     required this.fetch,
     this.connected = false,
+    this.direct = false,
     bool slow = false,
     FormatProfile? cap,
     this.fetchConverted,
@@ -428,6 +481,10 @@ class StreamDevice {
   /// In touch now (the computer in use): the copy chosen comes from one of
   /// these. The others are only tried when it stops answering.
   final bool connected;
+
+  /// Reached over the internet with no relay between: said when the link
+  /// turns out weak (5.3).
+  final bool direct;
   final Future<({Uint8List bytes, int total})> Function(
     SongCopy copy,
     int start,
@@ -732,7 +789,13 @@ StreamPlan planStream(
         copy: conv,
         variant: as,
         sources: [
-          RangeSource(holder.uid, holder.name, (s, n) => fetch(conv, s, n, as)),
+          RangeSource(
+            holder.uid,
+            holder.name,
+            (s, n) => fetch(conv, s, n, as),
+            direct: holder.direct,
+            converts: true,
+          ),
         ],
       );
     }
@@ -766,7 +829,12 @@ StreamPlan planStream(
     sources: [
       for (final o in [head, ...tail])
         if (byUid[o.device] case final d?)
-          RangeSource(d.uid, d.name, (s, n) => d.fetch(o, s, n)),
+          RangeSource(
+            d.uid,
+            d.name,
+            (s, n) => d.fetch(o, s, n),
+            direct: d.direct,
+          ),
     ],
   );
 }

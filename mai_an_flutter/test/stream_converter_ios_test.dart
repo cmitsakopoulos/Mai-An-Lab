@@ -118,7 +118,7 @@ void main() {
       'size': song.lengthSync(),
     },
     upload: () =>
-        (bytes) async => String.fromCharCodes(bytes),
+        (bytes, _) async => String.fromCharCodes(bytes),
     convert: conv?.convert,
   );
 
@@ -187,10 +187,7 @@ void main() {
             .having((e) => e.message, 'message', contains('OSStatus')),
       ),
     );
-    expect(
-      Directory('${dir.path}/conv').listSync().whereType<File>(),
-      isEmpty,
-    );
+    expect(Directory('${dir.path}/conv').listSync().whereType<File>(), isEmpty);
     fail = false;
     battery = {
       'percent': 9,

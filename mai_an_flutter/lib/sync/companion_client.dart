@@ -945,31 +945,80 @@ class CompanionClient {
   }
 
   /// Link protocol 2: upload a large RPC payload to the Mac and receive its
-  /// `{handle, bytes, content_type}` so the WebSocket stays small.
+  /// `{handle, bytes, content_type}` so the WebSocket stays small. Once
+  /// [cancel] completes the upload is dropped where it is and this throws.
   Future<Map<String, Object?>> uploadRpcBlob(
     List<int> bytes, {
     String contentType = 'application/octet-stream',
     String? handle,
+    Future<void>? cancel,
   }) async {
     _gate('/api/v1/rpc/blob');
     final q = handle == null || handle.isEmpty
         ? ''
         : '?handle=${Uri.encodeQueryComponent(handle)}';
-    final http = HttpClient()..connectionTimeout = _transferConnect;
-    try {
+    Socket? socket;
+    var over = false;
+    final http = HttpClient()
+      ..connectionTimeout = _transferConnect
+      ..connectionFactory = (url, _, _) async {
+        final task = await Socket.startConnect(url.host, url.port);
+        return ConnectionTask.fromSocket(
+          task.socket.then((s) {
+            if (over) _dropOnClose(s);
+            return socket = s;
+          }),
+          task.cancel,
+        );
+      };
+    Future<_Reply> send() async {
       final req = await http.postUrl(Uri.parse('$baseUrl/api/v1/rpc/blob$q'));
       headers().forEach(req.headers.set);
       req.headers.set(HttpHeaders.contentTypeHeader, contentType);
       req.contentLength = bytes.length;
       req.add(bytes);
-      final r = await _Reply.read(
+      return _Reply.read(
         await req.close().timeout(_transferRead),
         _transferRead,
       );
+    }
+
+    var answered = false;
+    try {
+      final r = await Future.any([
+        send(),
+        if (cancel != null)
+          cancel.then<_Reply>(
+            (_) => throw const HttpException('The upload was called off'),
+          ),
+      ]);
+      answered = true;
       _check(r, 'RPC payload upload');
       return r.json();
     } finally {
+      over = true;
+      // Closed as usual, the tunnel would still send all it was given.
+      if (!answered && socket != null) _dropOnClose(socket!);
       http.close(force: true);
+    }
+  }
+
+  /// Makes closing [s] a reset (`SO_LINGER` 0) rather than an end: what is
+  /// still on its way is dropped, by the remote link's tunnel too
+  /// (maian_p2p `pipe`).
+  static void _dropOnClose(Socket s) {
+    final apple = Platform.isIOS || Platform.isMacOS;
+    final linger = ByteData(8)..setInt32(0, 1, Endian.host);
+    try {
+      s.setRawOption(
+        RawSocketOption(
+          apple ? 0xffff : 1, // SOL_SOCKET
+          apple ? 0x80 : 13, // SO_LINGER
+          linger.buffer.asUint8List(),
+        ),
+      );
+    } catch (_) {
+      // Closed already.
     }
   }
 

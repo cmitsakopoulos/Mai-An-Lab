@@ -8,6 +8,20 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Songs over a weak link (2026-12-24)
+
+**UNTESTED on devices.** A phone on mobile data was linked directly, yet no
+song played: the line lost 6 to 45% of its packets, 512 KB took longer than the
+30 s allowed, and what the computer gave up on was still being sent. Measured
+on a simulated link (256 kbit/s, 2% loss): 32 KB after three abandoned uploads
+took 8 s, now 2 to 3 s (1.4 s with nothing abandoned).
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| WL1 | **A cancelled part stops.** `file.range` ignored the computer's `cancel`. It now drops the upload and closes its socket with a reset (`SO_LINGER` 0). The tunnel passes a reset on as a stream reset, so the bytes it had already taken are dropped too; before, it treated any close as a normal end and sent them all. | `mai_an_flutter/lib/sync/file_range_rpc.dart`, `companion_client.dart`, `lib/main.dart`, `maian_p2p/src/tunnel.rs` | all | new `MaianP2P.xcframework`; the reset uses Apple's own constants, check on an iPhone |
+| WL2 | **Parts sized to the link** (`LinkPace`, per device): the first is 128 KB, doubling up to 512 KB while quick, cut to about 4 s' worth when slow, an eighth (at least 32 KB) after a timeout. Parts that arrived stay in the cache, so a retry carries on. Works with an older phone or Companion at the other end. | `mai_an_core/lib/src/link_pace.dart`, `song_stream.dart`, `fill.dart`, `mai_an_mac/src/playback.dart` | all | shared Dart |
+| WL3 | **"Connected directly to …, but the connection is weak"** when parts time out, and "…, but the connection is weak" on the link's status line for two minutes after a part that was too slow (under 256 kbit/s) or never came. An iPhone that may just be asleep isn't called weak. | `song_stream.dart`, `p2p_link.dart`, `sync_manager.dart`, `mai_an_mac/src/server.dart`, `src/ui/mac_player.dart` | all | shared Dart |
+
 ## Hide from Hub (Raul, PR #4; 2026-12-23)
 
 **UNTESTED on devices.** Synthetic graph, sync, restart and phone widget tests only.

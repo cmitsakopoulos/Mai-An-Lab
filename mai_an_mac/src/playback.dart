@@ -32,6 +32,7 @@ class MacPlayback {
     this.askPhone,
     this.phoneLive,
     this.phoneRemote,
+    this.phoneDirect,
     this.phoneSleeps,
     this.phoneCap,
     this.phoneConverts,
@@ -88,6 +89,9 @@ class MacPlayback {
   /// Whether the phone is reached over the remote link (a relay, mobile
   /// data): slow and maybe costly, so little is fetched ahead.
   final bool Function()? phoneRemote;
+
+  /// Whether it is reached over the remote link with no relay between.
+  final bool Function()? phoneDirect;
 
   /// Whether the phone stops answering soon after its screen locks (an
   /// iPhone): only then are its songs copied ahead ([keepAhead]). An
@@ -176,6 +180,11 @@ class MacPlayback {
       'as': ?as,
     }, Duration(seconds: as != null && start == 0 ? 120 : 30));
     final d = r.data;
+    // Linked, and it didn't come in time (5.3): asked again, smaller. A
+    // phone that stops when it locks may just be asleep.
+    if (r.code == 'timeout' && !(phoneSleeps?.call() ?? false)) {
+      throw PartTimedOut(r.error ?? 'The phone did not answer');
+    }
     if (!r.ok || d is! Map) {
       throw StateError(r.error ?? 'The phone couldn\'t send it');
     }
@@ -411,12 +420,14 @@ class MacPlayback {
         for (final c in all)
           if (c.locationKind == 'phone' && !c.here) c.device,
       };
+      _phones.addAll(phones);
       for (final uid in phones) {
         out.add(
           StreamDevice(
             uid: uid,
             name: phoneName?.call() ?? 'the phone',
             connected: true,
+            direct: phoneDirect?.call() ?? false,
             // Limited: a copy at the cap elsewhere first, else the
             // smallest (5.3 R4, R8, stream quality).
             cap: phoneCap?.call(),
@@ -444,6 +455,12 @@ class MacPlayback {
     }
     return out;
   }
+
+  /// Phones streamed from since the start, by uid.
+  final _phones = <String>{};
+
+  /// Song parts come from the phone too slowly to play (5.3).
+  bool get phoneWeak => _phones.any((uid) => LinkPace.of(uid).weak);
 
   // A pull may already be waiting for a sleeping phone when iOS delivers
   // the same range. Unblock that reader without waiting for the RPC timeout.

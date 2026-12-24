@@ -991,6 +991,9 @@ class CompanionServer {
     phoneRemote: () => live.peers.any(
       (p) => p.ip == 'remote' && p.can.containsKey('file.range'),
     ),
+    phoneDirect: () =>
+        live.peers.any((p) => p.ip == 'remote') &&
+        p2pRelayed(remote.status()) == false,
     phoneSleeps: () => live.peers.any((p) => p.sleeps),
     phoneCap: () {
       final n = phoneNet;
@@ -5567,6 +5570,7 @@ class CompanionServer {
       peer: phone.reach,
       here: 'this computer',
       far: 'across the internet',
+      weak: playback.phoneWeak,
     );
   }
 
@@ -5973,7 +5977,11 @@ class CompanionServer {
       ],
       'port': port,
       'pin': pin,
-      'remote': {...remote.toJson(), 'dial': ?remoteDialLine},
+      'remote': {
+        ...remote.toJson(),
+        'dial': ?remoteDialLine,
+        if (playback.phoneWeak) 'weak': true,
+      },
       'ffmpeg': ffmpeg?.path,
       'cached_tracks': cache.length,
       'receive_dir': receiveDir,

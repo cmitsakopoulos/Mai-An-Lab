@@ -5,7 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart'
-    show StreamDevice, StreamNotNow, StreamPlan, StreamRefused;
+    show PartTimedOut, StreamDevice, StreamNotNow, StreamPlan, StreamRefused;
 import 'package:mai_an_core/metadata_objects.dart';
 import 'package:mai_an_core/tagger.dart';
 import 'package:test/test.dart';
@@ -958,5 +958,29 @@ void main() {
       'start': 0,
       'length': 1,
     });
+  });
+
+  test('5.3: a phone too slow for a part is asked for a smaller one', () async {
+    var sleeps = false;
+    final pb = MacPlayback(
+      home,
+      askPhone: (m, p, t) async =>
+          const RpcResult.err('timeout', 'The phone did not answer'),
+      phoneSleeps: () => sleeps,
+      takeBlob: (_) => null,
+    );
+    Matcher says<T>() => throwsA(
+      isA<T>().having((e) => '$e', 'words', contains('did not answer')),
+    );
+    await expectLater(
+      pb.phoneRange(sha: 'ab', start: 0, length: 9),
+      says<PartTimedOut>(),
+    );
+    // An iPhone with its screen off may only be asleep: not a weak link.
+    sleeps = true;
+    await expectLater(
+      pb.phoneRange(sha: 'ab', start: 0, length: 9),
+      says<StateError>(),
+    );
   });
 }

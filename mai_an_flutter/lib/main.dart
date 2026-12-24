@@ -838,7 +838,8 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     upload: () {
       final c = sync.client;
       if (c == null || !sync.isConnected) return null;
-      return (bytes) async => '${(await c.uploadRpcBlob(bytes))['handle']}';
+      return (bytes, cancel) async =>
+          '${(await c.uploadRpcBlob(bytes, cancel: cancel))['handle']}';
     },
     // 5.3: Stream songs alone decides what goes over mobile data, both
     // ways; a relay alone never asks.

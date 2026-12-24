@@ -296,6 +296,7 @@ StreamPlan planFill(
           holder!.uid,
           holder.name,
           (s, n) => conv(c, s, n, target.wire),
+          converts: true,
         ),
       ],
     );

@@ -467,13 +467,15 @@ String p2pReachWords(Map<Object?, Object?> r) {
 /// relay: Studio Mac's router didn't let us in (this phone: NAT, IPv4
 /// only; Studio Mac: NAT, IPv4 and IPv6)". [peer] is the other end's
 /// [p2pReach], when it said; [here] names this end; [far] says where a
-/// direct path from outside reached it. Null while not connected.
+/// direct path from outside reached it. [weak]: song parts come too slowly
+/// over it (`LinkPace.weak`). Null while not connected.
 String? p2pDialLine(
   Map<String, Object?> status, {
   required String name,
   Map<Object?, Object?>? peer,
   String here = 'this phone',
   String far = 'at its home address',
+  bool weak = false,
 }) {
   final relayed = p2pRelayed(status);
   if (relayed == null) return null;
@@ -482,7 +484,8 @@ String? p2pDialLine(
     final addr = sel is Map ? '${sel['addr'] ?? ''}' : '';
     final v6 = addr.startsWith('[') || ':'.allMatches(addr).length > 1;
     final where = p2pOutsideAddr(status) != null ? far : 'on the same network';
-    return 'Reached $name directly $where${v6 ? ' over IPv6' : ''}';
+    return 'Reached $name directly $where${v6 ? ' over IPv6' : ''}'
+        '${weak ? ', but the connection is weak' : ''}';
   }
   final mine = p2pReach(status);
   final strict = mine?['strict'] == true && peer?['strict'] == true;
