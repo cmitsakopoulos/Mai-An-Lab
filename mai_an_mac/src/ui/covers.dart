@@ -155,18 +155,21 @@ export function coverArt(path, {seed = '', size = null, cls = '', round = null, 
   return box;
 }
 
+/// Covers in the library changed: ask again as tiles are drawn.
+export function forgetAllCovers() { known.clear(); artists.known.clear(); }
+
 /// Artist pictures were just turned on: ask again for names that had none.
 export function forgetArtists() { artists.known.clear(); }
 
 /// An artist's picture, round, over a placeholder with their initial. The
-/// phone finds it online (by exact name) the first time it is asked. Only
-/// while "Show artist pictures" is on (off by default).
+/// library's own (5.3), else, while "Show artist pictures" is on (off by
+/// default), the phone finds it online by exact name.
 export function artistArt(name, {size = null, cls = '', lazy = true} = {}) {
   const box = el('div', {class: 'cover artist' + (cls ? ' ' + cls : '')});
   if (size) box.style.cssText = `width:${size}px;height:${size}px`;
   box.append(placeholder(name || '?', {glyph: name ? null : 'user'}));
-  box.dataset.pic = 'a:' + (name || '') + '|' + !!(app.S && app.S.artist_pictures);
-  if (!(app.S && app.S.artist_pictures)) return box;
+  box.dataset.pic = 'a:' + (name || '') + '|' + !!(app.S && app.S.artist_art);
+  if (!(app.S && app.S.artist_art)) return box;
   const show = key => { if (key) box.append(img(key)); };
   const c = name ? artists.cached(name) : null;
   if (c !== undefined) show(c);

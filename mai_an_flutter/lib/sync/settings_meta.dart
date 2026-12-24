@@ -287,6 +287,11 @@ const kSettingMeta = <String, SettingMeta>{
     keywords: ['metadata', 'artist', 'enrich', 'tags', 'bio'],
     def: true,
   ),
+  'general.fill_song_details': SettingMeta(
+    'discovery',
+    keywords: ['metadata', 'song', 'fill', 'cover', 'artwork', 'picture'],
+    def: false,
+  ),
 
   // Jarvis
   'appearance.show_jarvis': SettingMeta(

@@ -875,6 +875,23 @@ class CompanionClient {
     return l;
   }
 
+  /// How filling in missing details goes on the computer (5.3), after doing
+  /// what [body] says: `{on}`, `{undo: uid}` or `{undoAll: true}`. Null when
+  /// it is older than that.
+  Future<Map<String, Object?>?> facts([
+    Map<String, Object?> body = const {},
+  ]) async {
+    final r = await _request(
+      body.isEmpty ? 'GET' : 'POST',
+      '/api/v1/facts',
+      total: const Duration(seconds: 15),
+      json: body.isEmpty ? null : body,
+    );
+    if (r.status == 404) return null;
+    _check(r, 'Missing details');
+    return r.json();
+  }
+
   /// The computer's player (5.0 D2.9): `open` (its page is, so it can
   /// play), `now` (what it plays), `role`, `name`.
   Future<Map<String, Object?>> getPlayer() async {

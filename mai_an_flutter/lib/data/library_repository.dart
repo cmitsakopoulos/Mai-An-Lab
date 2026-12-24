@@ -7,6 +7,8 @@ import 'package:mai_an_core/catalogue.dart'
     show SongCopy, SongLyrics, FileFacts, hasLosslessCopyElsewhere;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:mai_an_core/download_history.dart';
+import 'package:mai_an_core/song_match.dart'
+    show ArtPicture, CoverCheck, FillPlan, LibraryArt, SongQuery;
 import 'package:mai_an_core/party.dart' as party;
 import 'package:mai_an_core/party.dart' show PartySong;
 import 'package:mai_an_core/download_jobs.dart' as remote;
@@ -291,6 +293,32 @@ class LibraryRepository {
       _writeR(catalogueReviewJob(id, same));
   Future<int> catalogueSettle(List<int> ids, {required bool accept}) =>
       _writeR(catalogueSettleJob(ids, accept));
+
+  // Filling in what songs lack (5.3; metadata/song_facts.dart).
+  Future<({String name, bool on})?> factsElsewhere() =>
+      _db.run(factsElsewhereJob);
+  Future<List<SongQuery>> songsToFill(int limit) =>
+      _writeR(songsToFillJob(limit));
+  Future<int> applyFill(FillPlan plan) => _writeR(applyFillJob(plan));
+  Future<int> undoFills({String? uid}) => _writeR(undoFillsJob(uid));
+  Future<Map<String, Object?>> factsStatus() => _writeR(factsStatusJob);
+  Future<({int looked, int songs, bool computer})> factsAsk() =>
+      _writeR(factsAskJob);
+
+  // The covers and artists' pictures the library keeps (5.3).
+  Future<List<CoverCheck>> coversToCheck(Set<String> skip) =>
+      _writeR(coversToCheckJob(skip));
+  Future<bool> keepFileCover(CoverCheck c, ArtPicture? p) =>
+      _writeR(keepFileCoverJob(c, p));
+  Future<void> allCoversChecked() => _writeR(allCoversCheckedJob);
+  Future<void> fileCoversChanged(List<String> paths) =>
+      _writeR(fileCoversChangedJob(paths));
+  Future<LibraryArt?> libraryCover(String path) =>
+      _db.run(libraryCoverJob(path));
+  Future<Uint8List?> artThumb(String hash) => _db.run(artThumbJob(hash));
+  Future<({Map<int, String> artists, String covers})> libraryArt() =>
+      _db.run(libraryArtJob);
+
   Future<void> endBulkImport() => _write(endBulkImportJob);
   Future<void> pruneOrphans() => _write(pruneOrphansJob);
   Future<void> checkpoint() => _write(checkpointJob);

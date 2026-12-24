@@ -8,6 +8,8 @@ import '../core/notify.dart';
 import '../core/py_text.dart';
 import '../core/py_values.dart';
 import '../ui/tokens.dart';
+import 'song_facts.dart';
+import 'song_facts_view.dart';
 import 'workbench_controller.dart';
 import '../ui/frost.dart';
 import '../ui/glass_search_bar.dart';
@@ -49,9 +51,12 @@ String _clip(String s, int n) {
 
 /// The Settings → Metadata page.
 class WorkbenchPage extends StatefulWidget {
-  const WorkbenchPage({super.key, required this.controller});
+  const WorkbenchPage({super.key, required this.controller, this.facts});
 
   final WorkbenchController controller;
+
+  /// Filling in what songs lack (5.3); null leaves its card out.
+  final SongFacts? facts;
 
   @override
   State<WorkbenchPage> createState() => _WorkbenchPageState();
@@ -116,6 +121,11 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (widget.facts case final f?)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: FactsCard(facts: f),
+          ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: _hero(context),

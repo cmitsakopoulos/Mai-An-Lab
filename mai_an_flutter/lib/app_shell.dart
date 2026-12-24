@@ -903,6 +903,7 @@ class AppShellState extends State<AppShell> {
                       onOpenInLibrary: openInLibrary,
                       searchHistory: widget.searchHistory,
                       onOpenSettings: _openSettings,
+                      facts: widget.settings?.songFacts,
                     ),
                   ),
                 ),

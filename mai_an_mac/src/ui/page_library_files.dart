@@ -261,7 +261,7 @@ function propRow(p) {
   const accept = btn('Use it', () => settle(p, true, viaEditor), 'primary' + (b ? ' busy' : ''));
   // A tool's suggestion (4.1, MCP) names the tool; a file's, the file.
   const tool = !p.file && String(p.source || '').startsWith('mcp:') ? p.source.slice(4) : null;
-  const looked = !p.file ? {musicbrainz: 'MusicBrainz', lrclib: 'LRCLIB'}[p.source] : null;
+  const looked = !p.file ? {musicbrainz: 'MusicBrainz', lrclib: 'LRCLIB', auto: 'MusicBrainz and Deezer'}[p.source] : null;
   const from = p.file ? where(p.file) + ' · ' + p.file.path : tool ? null : p.source;
   // Lyrics are long: their first line stands in.
   const short = v => { const t = String(v), l = t.split('\n'); return l.length > 1 ? l[0] + ' …' : t; };

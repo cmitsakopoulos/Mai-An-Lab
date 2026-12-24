@@ -385,7 +385,7 @@ async function load(i, play = true, at = null) {
   MP.art = null;
   MP.loading = false;
   if (!it) { audio.pause(); audio.removeAttribute('src'); audio.load(); changed(); return; }
-  if (!it.ref.startsWith('song:')) coverKey(it.ref).then(k => { if (MP.q[MP.i] === it) { MP.art = k; changed(); } });
+  coverKey(it.ref).then(k => { if (MP.q[MP.i] === it) { MP.art = k; changed(); } });
   if (!it.url) {
     audio.pause();
     MP.loading = true;

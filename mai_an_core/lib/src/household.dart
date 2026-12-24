@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'catalogue.dart';
 import 'formats.dart';
 import 'roles.dart';
+import 'song_match/art.dart' show coversChecked;
 
 /// What a device can do for the others (5.0 D2.2).
 abstract final class DeviceCan {
@@ -17,6 +18,18 @@ abstract final class DeviceCan {
 
   /// It analyses songs for the household (DSP).
   static const analyse = 'analyse';
+
+  /// It finds out and fills in what songs lack, for the household (5.3).
+  /// Said only while that is switched on.
+  static const facts = 'facts';
+
+  /// The same, switched off there: the household doesn't want it, so its
+  /// phones don't start doing it instead.
+  static const factsOff = 'facts-off';
+
+  /// The covers its music files have are in the library (5.3): what is still
+  /// missing may be looked up online. [sayWhoIAm] says it by itself.
+  static const covers = 'covers';
 }
 
 /// One device of the household as it says it is (5.0 D2.2): kept in the
@@ -203,7 +216,12 @@ bool sayWhoIAm(
     'role': role.name,
     'addrs': jsonEncode(addrs),
     'remote': remote,
-    'can': jsonEncode((can ?? canFor(role)).toList()..sort()),
+    'can': jsonEncode(
+      {
+        ...(can ?? canFor(role)),
+        if (coversChecked(cat.db)) DeviceCan.covers,
+      }.toList()..sort(),
+    ),
     'keep_format': ?formatWire,
   };
   final old = cat.db.select('SELECT * FROM devices WHERE uid = ?', [uid]);

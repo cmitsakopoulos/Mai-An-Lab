@@ -1,0 +1,316 @@
+// Filling in what songs lack on the Companion (5.3): when it works, what it
+// says of itself, and what the page and a phone see and undo.
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:mai_an_core/catalogue.dart';
+import 'package:mai_an_core/song_match.dart';
+import 'package:test/test.dart';
+
+import '../src/facts.dart';
+import '../src/ffmpeg.dart';
+import '../src/home.dart';
+import '../src/server.dart';
+
+/// Knows every song, and gives it an ISRC.
+class _Knows implements SongSource {
+  _Knows(this.witness, {this.cover, this.picture});
+  final String? cover, picture;
+  @override
+  final Witness witness;
+  @override
+  String get name => witness.name;
+  @override
+  Future<List<Candidate>> find(SongQuery q) async => [
+    Candidate(
+      source: name,
+      witness: witness,
+      id: 'id-${q.id}',
+      title: q.title,
+      artist: q.artist,
+      album: q.album,
+      seconds: q.seconds,
+      isrcs: {'USABC120000${q.id}'},
+      cover: cover,
+      artistPicture: picture,
+    ),
+  ];
+  @override
+  Future<Candidate> complete(Candidate c) async => c;
+  @override
+  void close() {}
+}
+
+Uint8List _jpeg(int tone) => Uint8List.fromList([
+  0xFF, 0xD8, 0xFF, 0xE0, 0, 4, tone, 0, 0xFF, 0xC0, 0, 11, 8, //
+  0, 250, 0, 250, 1, 1, 0x11, 0, 0xFF, 0xD9,
+]);
+
+const _cover = 'https://a.dzcdn.net/images/cover/ab/1000x1000-0.jpg';
+const _picture = 'https://a.dzcdn.net/images/artist/ab/1000x1000-0.jpg';
+
+void main() {
+  late Directory tmp;
+  late MaiAnHome home;
+  late Settings settings;
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('facts_test_');
+    home = MaiAnHome('${tmp.path}/home');
+    settings = Settings.load(home);
+    final cat = home.catalogue;
+    final loc = cat.ensureLocation(uid: 'l', kind: 'folder', name: 'Music');
+    for (var i = 1; i <= 3; i++) {
+      cat.addFile(
+        loc,
+        '$i.flac',
+        tags: {'title': 'Song $i', 'artist': 'Ann', 'album': 'Days'},
+        facts: const FileFacts(codec: 'flac', duration: 200),
+      );
+    }
+  });
+  tearDown(() {
+    tmp.deleteSync(recursive: true);
+  });
+
+  FactsService service({
+    void Function()? onSwitch,
+    String? cover,
+    String? picture,
+    Ffmpeg? ffmpeg,
+  }) {
+    final f = FactsService(
+      home,
+      settings,
+      version: 'test',
+      onSwitch: onSwitch,
+      ffmpeg: () => ffmpeg,
+      matcher: () => SongMatcher(
+        first: [
+          _Knows(Witness.label, cover: cover, picture: picture),
+          _Knows(Witness.community),
+        ],
+      ),
+      art: () => ArtWeb(
+        userAgent: 't',
+        fetch: (u) async => _jpeg(u.path.contains('/artist/') ? 5 : 2),
+      ),
+    );
+    addTearDown(f.close);
+    return f;
+  }
+
+  test('nothing is done, or said, until it is switched on', () async {
+    var said = 0;
+    final f = service(cover: _cover, onSwitch: () => said++);
+    await f.filler.run();
+    final s = f.act(const {});
+    expect((s['on'], s['filled'], s['covers']), (false, 0, 0));
+    expect((f.refused, f.wanted, said), (false, false, 0));
+    expect(home.catalogue.db.select('SELECT 1 FROM song_revisions'), isEmpty);
+    f.setOn(true);
+    await f.filler.run();
+    expect(f.act(const {})['filled'], 3);
+  });
+
+  test('covers and pictures: found, shown by the page, taken back', () async {
+    final f = service(cover: _cover, picture: _picture)..setOn(true);
+    await f.filler.run();
+    final s = f.act(const {});
+    expect((s['covers'], s['pictures']), (1, 1));
+    final art = (s['art'] as List).cast<Map<String, Object?>>();
+    final album = art.singleWhere((a) => a['title'] == 'Days');
+
+    final server = CompanionServer(
+      home: home,
+      settings: settings,
+      port: 0,
+      deviceName: 'T',
+      beaconUdpPort: 0,
+      beaconTargets: const [],
+    )..notifier = (_, _) {};
+    expect(await server.coversFor(['song:1', 'song:99', '/no/such.flac']), {
+      'song:1': album['hash'],
+      'song:99': null,
+      '/no/such.flac': null,
+    });
+    expect(server.nowArt(album['hash'] as String)!.readAsBytesSync(), _jpeg(2));
+    expect(server.nowArt('0' * 32), isNull);
+    expect(server.showsArtists, isTrue);
+    expect((await server.picturesFor(['ann', 'Bo'])).keys, ['ann']);
+
+    expect(f.act({'undo': album['uid']})['covers'], 0);
+    expect(f.act({'undoAll': true})['pictures'], 0);
+    await f.filler.run();
+    expect(f.status()['covers'], 0, reason: 'what was undone stays away');
+  });
+
+  test(
+    'the files’ own covers stay, small ones too: only gaps are filled',
+    () async {
+      final ff = await Ffmpeg.find();
+      if (ff == null) return markTestSkipped('no ffmpeg here');
+      final dir = Directory('${tmp.path}/music')..createSync();
+      Future<void> make(String album, int size, {String? folder}) async {
+        final d = Directory('${dir.path}/$album')..createSync();
+        final img = '${d.path}/${folder ?? 'x.png'}';
+        await Process.run(ff.path, [
+          '-loglevel', 'error', '-f', 'lavfi', //
+          '-i', 'testsrc=size=${size}x$size', '-frames:v', '1', img,
+        ]);
+        await Process.run(ff.path, [
+          '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', //
+          if (folder == null) ...['-i', img, '-map', '0', '-map', '1'],
+          if (folder == null) ...['-disposition:v', 'attached_pic'],
+          '${d.path}/1.flac',
+        ]);
+      }
+
+      await make('Inside', 600);
+      await make('Beside', 120, folder: 'cover.png');
+      final cat = home.catalogue;
+      final loc = cat.ensureLocation(
+        uid: 'real',
+        kind: 'folder',
+        name: 'Real',
+        root: dir.path,
+        device: home.sync.deviceUid,
+      );
+      for (final (i, a) in ['Inside', 'Beside', 'Gone'].indexed) {
+        cat.addFile(
+          loc,
+          '$a/1.flac',
+          tags: {'title': a, 'artist': 'Bo', 'album': a},
+          facts: FileFacts(codec: 'flac', duration: 100.0 + i),
+        );
+      }
+      final f = service(cover: _cover, ffmpeg: ff)..setOn(true);
+      await f.filler.run();
+      final rows = {
+        for (final r in cat.db.select(
+          'SELECT al.title, aw.origin, aw.width, aw.size FROM albums al '
+          'JOIN artwork aw ON aw.hash = al.artwork',
+        ))
+          r['title']: (r['origin'], r['width']),
+      };
+      expect(rows, {
+        'Inside': ('file', 600),
+        'Beside': ('file', 120),
+        'Days': ('web', null),
+      });
+      expect(f.act(const {})['covers'], 1);
+    },
+  );
+
+  test('fills in without touching the files, and takes it back', () async {
+    final f = service()..setOn(true);
+    await f.filler.run();
+    expect(home.catalogue.staleCount(), 0, reason: 'no file is rewritten');
+    final s = f.act(const {});
+    expect(
+      (s['on'], s['state'], s['songs'], s['waiting'], s['filled']),
+      (true, 'idle', 3, 0, 3),
+    );
+    final first = (s['recent'] as List).first as Map;
+    expect((first['fields'] as Map).keys, {'isrc', 'mb_recording'});
+    expect(jsonDecode(jsonEncode(s)), isA<Map<String, Object?>>());
+    final u = f.act({'undo': first['uid']});
+    expect((u['undone'], u['filled']), (1, 2));
+    expect(f.act({'undoAll': true})['filled'], 0);
+    await f.filler.run();
+    expect(f.status()['filled'], 0, reason: 'what was undone stays empty');
+  });
+
+  test('Home asks once, then shows what the first songs brought', () async {
+    final cat = home.catalogue;
+    final f = service(cover: _cover);
+    expect(f.card(), {'ask': 'on', 'songs': 3});
+    f.setOn(false);
+    expect(f.card(), isNull, reason: 'answered');
+    f.setOn(true);
+    expect(f.card(), isNull);
+    final loc = cat.ensureLocation(uid: 'l', kind: 'folder', name: 'Music');
+    for (var i = 4; i <= 40; i++) {
+      cat.addFile(
+        loc,
+        '$i.flac',
+        tags: {'title': 'Song $i', 'artist': 'Ann', 'album': 'Days'},
+        facts: const FileFacts(codec: 'flac', duration: 200),
+      );
+    }
+    await f.filler.run();
+    final c = f.card()!;
+    expect((c['ask'], c['filled'], c['covers']), ('look', firstLook, 1));
+    expect(c['art'], hasLength(1));
+    expect(f.status()['state'], 'review');
+    await f.filler.run();
+    expect(f.status()['filled'], firstLook, reason: 'it waits');
+    // A phone may say so too.
+    expect(f.act({'go': true})['state'], 'idle');
+    expect(f.card(), isNull);
+    await f.filler.run();
+    expect(f.status()['filled'], 40);
+  });
+
+  test('stopped at the first look, switching it on again is a yes', () async {
+    final f = service()..setOn(true);
+    for (var i = 0; i < firstLook; i++) {
+      home.catalogue.db.execute(
+        "INSERT OR REPLACE INTO song_lookups VALUES (?, '', 'sure', 0)",
+        ['u$i'],
+      );
+    }
+    expect(f.reviewing, isTrue);
+    f.setOn(false);
+    expect(f.card(), isNull);
+    f.setOn(true);
+    expect((f.reviewing, f.card()), (false, null));
+  });
+
+  test('switched off it does nothing, and says so to the household', () async {
+    var said = 0;
+    final f = service(onSwitch: () => said++);
+    f.act({'on': true});
+    f.act({'on': false});
+    expect((said, f.refused), (2, true));
+    await f.filler.run();
+    expect((f.status()['on'], f.status()['filled']), (false, 0));
+    expect(Settings.load(home).get('auto_facts'), false);
+  });
+
+  test('a phone asks for it, with its key only', () async {
+    final server = CompanionServer(
+      home: home,
+      settings: settings,
+      port: 0,
+      deviceName: 'T',
+      trustLoopback: false, // as over Wi-Fi
+      beaconUdpPort: 0,
+      beaconTargets: const [],
+    )..notifier = (_, _) {};
+    await server.start();
+    addTearDown(server.stop);
+    Future<(int, Map)> call(String method, {Object? body, String? key}) async {
+      final c = HttpClient();
+      final r = await c.openUrl(
+        method,
+        Uri.parse('http://127.0.0.1:${server.port}/api/v1/facts'),
+      );
+      r.headers.set('x-link-protocol', '$linkProtocol');
+      if (key != null) r.headers.set('authorization', 'Bearer $key');
+      if (body != null) r.write(jsonEncode(body));
+      final a = await r.close();
+      final j = jsonDecode(await utf8.decodeStream(a)) as Map;
+      c.close();
+      return (a.statusCode, j);
+    }
+
+    expect((await call('GET')).$1, 401);
+    final (status, j) = await call('GET', key: server.token);
+    expect((status, j['on'], j['waiting']), (200, false, 3));
+    final yes = await call('POST', key: server.token, body: {'on': true});
+    expect(yes.$2['on'], true);
+    final off = await call('POST', key: server.token, body: {'on': false});
+    expect(off.$2['on'], false);
+  });
+}

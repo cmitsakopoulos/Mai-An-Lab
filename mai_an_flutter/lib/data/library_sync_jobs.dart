@@ -82,10 +82,7 @@ Map<String, Object?> syncPullJob(
   Map<String, int> theirs,
   int limit,
 ) {
-  final e = syncEngineOf(db);
-  final n = limit.clamp(1, kSyncMaxPage);
-  final rows = e.pull(theirs, limit: n);
-  return SyncPage(rows, e.vector(), more: rows.length >= n).toJson();
+  return syncPageOf(syncEngineOf(db), theirs, limit).toJson();
 }
 
 /// A page of the other device's changes, in one transaction; [seen] (the

@@ -9,6 +9,7 @@ import '../ui/expandable_tile.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'genre_colors.dart';
+import 'library_pictures.dart';
 import 'playlist_actions.dart';
 import 'playlist_cover.dart';
 import 'smart_playlists.dart';
@@ -438,9 +439,21 @@ class _ArtistTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ValueListenableBuilder(
+      valueListenable: LibraryPictures.artists,
+      builder: (context, pictures, _) => _tile(context, pictures),
+    );
+  }
+
+  /// With [pictures] in the library every artist has a round one, those
+  /// without a picture their icon in it; with none, the icon alone.
+  Widget _tile(BuildContext context, Map<int, String> pictures) {
     final palette = CategoryPalette.of(context);
     return ExpandableTile(
       icon: CategoryIcons.artist,
+      leading: pictures.isEmpty
+          ? null
+          : LibraryPicture(pictures[artist.id], size: 40, artist: true),
       accent: palette.artist,
       indent: depth * 16.0,
       title: artist.displayName,

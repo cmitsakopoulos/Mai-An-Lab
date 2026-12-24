@@ -6,8 +6,8 @@ import {
   get, post, compact, mmss, agoMs, openMenu, popper, pillMenu, setPill, pick,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan, uploadRpcBlob} from '/js/rpc.js';
-import {confirmAction, openSheet, hasOpenOverlay} from '/js/components.js';
-import {coverArt, placeholder, forgetCovers} from '/js/covers.js';
+import {confirmAction, confirmPrompt, openSheet, hasOpenOverlay} from '/js/components.js';
+import {coverArt, coverUrl, placeholder, forgetAllCovers, forgetCovers} from '/js/covers.js';
 import {canPlay} from '/js/macplayer.js';
 import {morphKids} from '/js/morph.js';
 
@@ -443,6 +443,108 @@ function setTracksMode(mode) {
   MT.activeKey = null;
   MT.drillTrackId = null;
   loadMetaSongs({silent: true});
+}
+
+// ── Filling in what songs lack, by itself (5.3) ──
+
+const MF = {data: null, timer: 0, busy: null};
+const FACT = {isrc: 'ISRC', mb_recording: 'MusicBrainz ID', year: 'year', track_no: 'track number', genre: 'genre'};
+
+export async function loadFacts(body) {
+  clearTimeout(MF.timer);
+  MF.timer = 0;
+  // A press waits for the look under way; a look needn't start twice.
+  while (MF.busy) { if (!body) return null; await MF.busy; }
+  let r = null;
+  MF.busy = post('/api/facts', body || {}).catch(() => null); // the page says so itself when the app is gone
+  r = await MF.busy;
+  MF.busy = null;
+  if (r && r._ok) MF.data = r;
+  drawFacts();
+  clearTimeout(MF.timer);
+  if (onMeta() && MB.view === 'tracks' && !document.hidden) MF.timer = setTimeout(() => loadFacts(), MF.data && MF.data.state === 'working' ? 6000 : 30000);
+  return r;
+}
+
+function factsText(d) {
+  if (!d.on) return 'Off. Nothing is looked up, and nothing changes.';
+  if (d.by) return d.by + ' does this for all your devices.';
+  const looked = compact(Math.max(0, d.songs - d.waiting)) + ' of ' + compact(d.songs) + ' songs checked';
+  if (d.state === 'review') return 'Waiting for you to look at what the first ' + compact(d.looked) + ' songs brought.';
+  if (d.state === 'waiting') return looked + '. The services are busy or out of reach; it goes on by itself.';
+  if (d.waiting) return looked + (d.now ? ' · ' + d.now : '');
+  return 'All songs checked. New ones are looked up as they arrive.';
+}
+
+function drawFacts() {
+  const slot = $('metaFacts');
+  if (!slot) return;
+  const d = MF.data;
+  if (MB.view !== 'tracks' || !d) { slot.replaceChildren(); return; }
+  const found = foundText(d);
+  const sw = el('input', {type: 'checkbox', checked: d.on, 'aria-label': 'Fill in missing details', onchange: e => loadFacts({on: e.target.checked})});
+  morphKids(slot, el('div', {class: 'card facts', style: 'margin-bottom:12px'},
+    el('div', {class: 'row', style: 'gap:12px;align-items:center;flex-wrap:wrap'},
+      el('div', {class: 'grow', style: 'min-width:220px'},
+        el('b', {}, 'Fill in missing details'),
+        el('div', {class: 'small mute ell'}, factsText(d))),
+      d.state === 'review' ? btn('Keep going', () => loadFacts({go: true}), 'primary') : null,
+      found ? btn(found + ' found', openFacts, 'ghost') : null,
+      el('label', {class: 'switch', title: 'Looks songs up on MusicBrainz, Deezer and iTunes by name, and fills in what is missing when they agree. Covers and artist pictures come from Deezer and the Cover Art Archive. Music files are not changed.'}, sw, el('span', {})))));
+}
+
+const plural = (n, one) => compact(n) + ' ' + one + (n === 1 ? '' : 's');
+/// "12 songs, 3 covers, 1 artist picture", or '' for nothing.
+export function foundText(d) {
+  return [d.filled ? plural(d.filled, 'song') : '', d.covers ? plural(d.covers, 'cover') : '',
+    d.pictures ? plural(d.pictures, 'artist picture') : ''].filter(Boolean).join(', ');
+}
+
+/// A picture the library keeps, by its key.
+function thumb(key, round) {
+  return el('img', {src: coverUrl(key), alt: '', loading: 'lazy', width: 48, height: 48, style: 'object-fit:cover;flex:none;border-radius:' + (round ? '50%' : '6px')});
+}
+
+export function openFacts() {
+  const line = f => Object.entries(f.fields || {}).map(([k, v]) => (FACT[k] || k) + (k === 'mb_recording' ? '' : ' ' + v)).join(' · ');
+  const undone = async (body, msg) => {
+    const r = await loadFacts(body);
+    if (!r || !r._ok) return;
+    notify(msg);
+    forgetAllCovers();
+    MT.songCache.clear();
+    draw();
+  };
+  const sheet = openSheet({
+    title: 'Found for your library',
+    subtitle: 'Only what was missing was filled in. Details need independent sources that agree; a cover or picture needs one exact match. All of it is kept in the library, not in your music files. What you undo stays empty.',
+    onClose: () => loadMetaSongs({silent: true}),
+  });
+  const draw = () => {
+    const d = MF.data || {}, rows = d.recent || [], art = d.art || [], any = rows.length || art.length;
+    const head = (text, on) => on ? el('h3', {style: 'margin:14px 0 4px'}, text) : null;
+    sheet.setBody(any ? [
+      head('Covers and artist pictures', art.length),
+      ...art.map(a => el('div', {class: 'item'}, thumb(a.hash, !a.title),
+        el('div', {class: 't'}, el('b', {}, a.title || a.artist), el('small', {}, a.title ? a.artist : 'Artist')),
+        el('div', {class: 'end'}, btn('Undo', () => undone({undo: a.uid}, 'Undone'), 'ghost small', 'undo')))),
+      head('Details', rows.length),
+      ...rows.map(f => el('div', {class: 'item'},
+        el('div', {class: 't'}, el('b', {}, [f.artist, f.title].filter(Boolean).join(' – ')),
+          el('small', {}, line(f)), el('small', {class: 'mute'}, agoMs(f.at * 1000))),
+        el('div', {class: 'end'}, btn('Undo', () => undone({undo: f.uid}, 'Undone'), 'ghost small', 'undo')))),
+      d.filled > rows.length ? el('div', {class: 'tiny mute'}, 'The newest ' + rows.length + ' changes are listed.') : null,
+    ] : empty('check', 'Nothing filled in', 'What is found shows here, with an Undo beside it.'));
+    sheet.setActions([any ? btn('Undo all', async () => {
+      const ok = await confirmPrompt({
+        title: 'Undo everything filled in?',
+        message: 'What was found goes (' + foundText(d) + ') and isn’t looked up again. Anything you typed yourself stays.',
+        confirm: 'Undo all', danger: true,
+      });
+      if (ok) await undone({undoAll: true}, 'Everything filled in was taken back');
+    }, 'ghost danger', 'undo') : null, btn('Close', () => sheet.close(), 'ghost')]);
+  };
+  draw();
 }
 
 function drawTracksStudio({forceInsp = false} = {}) {
@@ -1712,6 +1814,8 @@ function cleanupInspectors() {
 
 export function renderMetadata(s) {
   syncMetaViewTabs();
+  if (MB.view !== 'tracks') drawFacts();
+  else if (!MF.timer && !MF.busy) loadFacts();
   if (MB.view === 'tracks') {
     if (activeLyricsStop) { activeLyricsStop(); activeLyricsStop = null; }
     renderTracksStudio(s);

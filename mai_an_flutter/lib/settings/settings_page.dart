@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../core/notify.dart';
 import '../core/haptics.dart';
 import '../library/library_controller.dart';
+import '../metadata/song_facts.dart';
 import '../metadata/workbench_controller.dart';
 import '../metadata/workbench_view.dart';
 import '../player/player_controller.dart';
@@ -48,6 +49,7 @@ class SettingsDeps {
     this.sync,
     this.bundles,
     this.workbench,
+    this.songFacts,
     this.soulseekShares,
     this.iphoneSharing,
     this.iphoneSoulseek,
@@ -70,6 +72,9 @@ class SettingsDeps {
   /// The metadata workbench; null leaves Settings → Metadata out (a
   /// read-only library, tests).
   final WorkbenchController? workbench;
+
+  /// Filling in what songs lack (5.3), on the same page.
+  final SongFacts? songFacts;
 
   /// What Soulseek shares; null leaves the share settings out (tests).
   final ShareLibrary? soulseekShares;
@@ -307,7 +312,9 @@ class _SettingsSubpageState extends State<SettingsSubpage> {
       SettingsPage.audio => AudioDspGroup(deps: d),
       SettingsPage.haptics => HapticsGroup(deps: d),
       SettingsPage.metadata => switch (d.workbench) {
-        final w? => _BelowHeader(child: WorkbenchPage(controller: w)),
+        final w? => _BelowHeader(
+          child: WorkbenchPage(controller: w, facts: d.songFacts),
+        ),
         null => const Center(child: Dim('The library is read-only.')),
       },
       SettingsPage.permissions => const PermissionsGroup(),

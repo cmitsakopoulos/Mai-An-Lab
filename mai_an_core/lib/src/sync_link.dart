@@ -96,6 +96,14 @@ abstract interface class SyncStore {
   Future<Map<String, int>> accept(List<SyncRow> rows, {Map<String, int>? seen});
 }
 
+/// A page of what the holder of [theirs] has not seen of [engine]'s changes:
+/// at most [limit], and about [kSyncPageChars] in size.
+SyncPage syncPageOf(SyncEngine engine, Map<String, int> theirs, int limit) {
+  final n = limit.clamp(1, kSyncMaxPage);
+  final p = engine.pullUpTo(theirs, limit: n, chars: kSyncPageChars);
+  return SyncPage(p.rows, engine.vector(), more: p.cut || p.rows.length >= n);
+}
+
 /// A device's own side, over its [engine].
 class EngineStore implements SyncStore {
   EngineStore(this.engine, {this.name = '', this.kind = ''});
@@ -113,9 +121,7 @@ class EngineStore implements SyncStore {
 
   @override
   Future<SyncPage> pull(Map<String, int> theirs, int limit) async {
-    final n = limit.clamp(1, kSyncMaxPage);
-    final rows = engine.pull(theirs, limit: n);
-    return SyncPage(rows, engine.vector(), more: rows.length >= n);
+    return syncPageOf(engine, theirs, limit);
   }
 
   @override

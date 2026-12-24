@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:sqlite3/sqlite3.dart';
@@ -502,7 +503,14 @@ class Catalogue {
     Map<String, Object?> fields, {
     double? duration,
     double? created,
-  }) => _insertSong(fields, duration, uid: uid, created: created);
+    Map<String, String?> found = const {},
+  }) {
+    final id = _insertSong(fields, duration, uid: uid, created: created);
+    if (found.values.any((v) => v != null)) {
+      applySyncedFields(id, const {}, author: 'sync', found: found);
+    }
+    return id;
+  }
 
   /// The fields whose change moves a song between albums or artists, or
   /// changes what its album shows.
@@ -529,19 +537,86 @@ class Catalogue {
     required String author,
   }) => _edit(id, changes, author, force: false);
 
+  /// The fields that may hold what was found online ([fillSong]). `found_`
+  /// and the name is the column that says so: the value found, as JSON, or
+  /// `[value]` once a person has set the field since.
+  static const foundFields = ['track_no', 'year', 'genre', 'isrc'];
+
+  /// Whether the tag for [field] is not [song]'s to write: what it holds was
+  /// found online, and no file gets that. Undone, it is blank, and the file
+  /// was never told either.
+  static bool leavesTag(Map<String, Object?> song, String field) {
+    if (_notInFiles.contains(field)) return true;
+    final f = _foundIn(song, field);
+    return f != null &&
+        !f.edited &&
+        (song[field] == null || '${song[field]}' == f.value);
+  }
+
+  /// What a file's tag for [field] should say, if not [leavesTag]. Found
+  /// again after a person's own words were undone, it is written as blank.
+  static Object? tagOf(Map<String, Object?> song, String field) {
+    final f = _foundIn(song, field);
+    return f != null && '${song[field]}' == f.value ? null : song[field];
+  }
+
+  static ({String value, bool edited})? _foundIn(
+    Map<String, Object?> song,
+    String field,
+  ) {
+    final raw = song['found_$field'];
+    if (raw is! String) return null;
+    try {
+      return switch (jsonDecode(raw)) {
+        [final Object v] => (value: '$v', edited: true),
+        final List<Object?> _ || null => null,
+        final Object v => (value: '$v', edited: false),
+      };
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// Whether a file that shows [a]'s tag for [f] shows [b]'s too.
+  static bool _sameTag(
+    Map<String, Object?> a,
+    Map<String, Object?> b,
+    String f,
+  ) => leavesTag(b, f)
+      ? leavesTag(a, f) || tagOf(a, f) == null
+      : !leavesTag(a, f) && '${tagOf(a, f)}' == '${tagOf(b, f)}';
+
+  /// [editSong] with what was found online: it stays in the library, no
+  /// music file is written.
+  int fillSong(int id, Map<String, Object?> found, {required String author}) =>
+      _edit(
+        id,
+        found,
+        author,
+        force: false,
+        found: {
+          if (normalised)
+            for (final f in foundFields)
+              if (_clean(f, found[f]) case final v?) f: jsonEncode('$v'),
+        },
+      );
+
   /// [editSong] for a change that comes from another device through sync: it
-  /// closes no proposal (that device sent what it closed).
+  /// closes no proposal (that device sent what it closed). [found] is what
+  /// its `found_` columns become ([foundFields]).
   int applySyncedFields(
     int id,
     Map<String, Object?> changes, {
     required String author,
-  }) => _edit(id, changes, author, force: true);
+    Map<String, String?> found = const {},
+  }) => _edit(id, changes, author, force: true, found: found);
 
   int _edit(
     int id,
     Map<String, Object?> changes,
     String author, {
     required bool force,
+    Map<String, String?> found = const {},
   }) {
     for (final k in changes.keys) {
       if (!songFields.contains(k)) {
@@ -557,9 +632,38 @@ class Catalogue {
         if ('${s[k]}' != '$nv') diff[k] = (s[k], nv);
       });
       final rev = s['meta_rev'] as int;
-      if (diff.isEmpty) return rev;
+      final marks = {...found};
+      if (!force) {
+        // A person's own words go into the files, found before or not.
+        for (final k in diff.keys) {
+          final f = marks.containsKey(k) ? null : _foundIn(s, k);
+          if (f == null || f.edited) continue;
+          if (!leavesTag(s, k) || !leavesTag({...s, k: diff[k]!.$2}, k)) {
+            marks[k] = jsonEncode([f.value]);
+          }
+        }
+      }
+      final after = {
+        ...s,
+        for (final e in diff.entries) e.key: e.value.$2,
+        for (final e in marks.entries) 'found_${e.key}': e.value,
+      };
+      if (diff.isEmpty) {
+        if (marks.isNotEmpty) {
+          db.execute(
+            'UPDATE songs SET '
+            '${[for (final k in marks.keys) 'found_$k = ?'].join(', ')} '
+            'WHERE id = ?',
+            [...marks.values, id],
+          );
+        }
+        return rev;
+      }
       final next = rev + 1, t = now();
-      final sets = [for (final k in diff.keys) '$k = ?'];
+      final sets = [
+        for (final k in diff.keys) '$k = ?',
+        for (final k in marks.keys) 'found_$k = ?',
+      ];
       final artist = diff.containsKey('artist')
           ? diff['artist']!.$2
           : s['artist'];
@@ -569,6 +673,7 @@ class Catalogue {
         'match_key = ? WHERE id = ?',
         [
           for (final d in diff.values) d.$2,
+          ...marks.values,
           next,
           t,
           matchKey(_text(artist), _text(title)),
@@ -598,9 +703,20 @@ class Catalogue {
         );
       }
       if (diff.keys.any(_linkFields.contains)) _link(id);
+      // Nothing a file shows changed: files that were current still are.
+      if (diff.keys.every((k) => _sameTag(s, after, k))) {
+        db.execute(
+          'UPDATE files SET written_rev = ? WHERE song_id = ? '
+          'AND written_rev >= ?',
+          [next, id, rev],
+        );
+      }
       return next;
     });
   }
+
+  /// Fields no file's tags are written from (see trackFromSong).
+  static const _notInFiles = {'mb_recording', 'artwork'};
 
   /// The song's history, newest first: `[{rev, at, author, changes: {field:
   /// [before, after]}}]`.
@@ -1370,7 +1486,19 @@ class Catalogue {
       for (final f in songFields)
         if (k[f] == null && d[f] != null) f: d[f],
     };
-    if (fill.isNotEmpty) editSong(keep, fill, author: author);
+    if (fill.isNotEmpty) {
+      _edit(
+        keep,
+        fill,
+        author,
+        force: false,
+        found: {
+          for (final f in foundFields)
+            if (fill.containsKey(f) && d['found_$f'] != null)
+              f: d['found_$f'] as String,
+        },
+      );
+    }
     sync?.mergeStarting(d['uid'] as String);
     _moveInto(keep, drop);
     sync?.mergeDone(

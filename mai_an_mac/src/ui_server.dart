@@ -1058,13 +1058,13 @@ class UiServer {
           req,
           200,
           'application/json',
-          jsonEncode({'covers': await server.covers.lookup(paths)}),
+          jsonEncode({'covers': await server.coversFor(paths)}),
         );
       // Artist pictures by name (4.2.0), the same way.
       case '/api/artists':
         final b = await _body(req);
-        // Off (the default): nothing is asked of the phone.
-        if (!server.settings.artistPictures) {
+        // Off (the default) and none in the library.
+        if (!server.showsArtists) {
           return _send(
             req,
             200,
@@ -1082,7 +1082,7 @@ class UiServer {
           req,
           200,
           'application/json',
-          jsonEncode({'covers': await server.artistPics.lookup(names)}),
+          jsonEncode({'covers': await server.picturesFor(names)}),
         );
       // A cover was edited on these tracks: ask the phone again next time.
       case '/api/covers/forget':
@@ -1942,6 +1942,13 @@ class UiServer {
           'application/json',
           jsonEncode(server.lyrics.status()),
         );
+      case '/api/facts':
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode(server.facts.act(await _body(req))),
+        );
       case '/api/lookup/use':
         final b = await _body(req);
         final id = b['id'], ch = b['changes'], src = b['source'];
@@ -2067,6 +2074,7 @@ class UiServer {
             coverPath: tmpCover?.path,
             removeCover: remove,
           );
+          server.facts.coversChanged(songIds);
           final ph = List.filled(songIds.length, '?').join(',');
           final phonePaths = <String>[
             for (final r in server.home.catalogue.db.select(

@@ -205,7 +205,8 @@ Map<String, Object?> dump(Dev d) {
   final artwork = {
     for (final r in db.select('SELECT * FROM artwork'))
       r['hash'] as String: {
-        for (final f in ['type', 'size', 'width', 'height']) f: r[f],
+        for (final f in ['type', 'size', 'width', 'height', 'origin', 'url'])
+          f: r[f],
         'thumb': r['thumb'] is List ? (r['thumb'] as List).join(',') : null,
       },
   };

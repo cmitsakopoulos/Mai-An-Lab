@@ -31,6 +31,7 @@ class AppConfig {
     this.assistant = const AssistantConfig(),
     this.sources = const SourceConfig(),
     this.autoEnrichMetadata = true,
+    this.fillSongDetails = false,
     this.checkUpdates = true,
   });
 
@@ -42,6 +43,10 @@ class AppConfig {
   /// automatic artist-metadata pass at launch and after a scan. No settings
   /// row writes it; default on.
   final bool autoEnrichMetadata;
+
+  /// `general.fill_song_details` (5.3): looks up what songs lack, covers and
+  /// artists' pictures (metadata/song_facts.dart). Off until switched on.
+  final bool fillSongDetails;
 
   /// `general.library_sort` (Flet library.py: the initial sort).
   final LibrarySort librarySort;
@@ -148,6 +153,10 @@ class AppConfig {
       autoEnrichMetadata: LibraryTabs.parseBool(
         general is Map ? general['auto_enrich_metadata'] : null,
         true,
+      ),
+      fillSongDetails: LibraryTabs.parseBool(
+        general is Map ? general['fill_song_details'] : null,
+        false,
       ),
       checkUpdates: LibraryTabs.parseBool(
         general is Map ? general['check_updates'] : null,

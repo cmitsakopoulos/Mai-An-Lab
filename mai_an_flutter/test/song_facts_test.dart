@@ -1,0 +1,404 @@
+// Filling in what songs lack on the phone (5.3): by itself when no computer
+// does it, only in sight and off mobile data; the computer's switch, list and
+// Undo when one does; the card on Settings → Metadata, and Home's, which asks
+// once and after the first songs.
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart' show FontLoader;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show DeviceCan;
+import 'package:mai_an_core/song_match.dart';
+import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/metadata/song_facts.dart';
+import 'package:mai_an_lab/metadata/song_facts_view.dart';
+import 'package:mai_an_lab/sync/companion_client.dart';
+import 'package:mai_an_lab/ui/app_switch.dart';
+import 'package:mai_an_lab/ui/tokens.dart';
+
+/// Knows every song and gives it an ISRC and a year.
+class _Knows implements SongSource {
+  _Knows(this.witness, this.asked);
+  @override
+  final Witness witness;
+  final List<String> asked;
+  @override
+  String get name => witness.name;
+  @override
+  Future<List<Candidate>> find(SongQuery q) async {
+    asked.add(q.title);
+    return [
+      Candidate(
+        source: name,
+        witness: witness,
+        id: 'id-${q.id}',
+        title: q.title,
+        artist: q.artist,
+        album: q.album,
+        seconds: q.seconds,
+        isrcs: {'USABC120000${q.id}'},
+      ),
+    ];
+  }
+
+  @override
+  Future<Candidate> complete(Candidate c) async => c;
+  @override
+  void close() {}
+}
+
+void main() {
+  late Directory dir;
+  late LibraryRepository repo;
+  final asked = <String>[], told = <String>{};
+  var on = true, sight = true, mobile = false, reloads = 0;
+  CompanionClient? client;
+
+  Future<void> open() async {
+    asked.clear();
+    told.clear();
+    (on, sight, mobile, reloads) = (true, true, false, 0);
+    client = null;
+    dir = Directory.systemTemp.createTempSync('song_facts');
+    repo = await LibraryRepository.open(
+      '${dir.path}/library.db',
+      writable: true,
+      fletSeed: [
+        ("INSERT INTO artists (id, name) VALUES (1, 'Ana')", const []),
+        (
+          "INSERT INTO albums (id, artist_id, title) VALUES (1, 1, 'One')",
+          const [],
+        ),
+        for (final i in [1, 2])
+          (
+            'INSERT INTO tracks (id, album_id, title, track_num, path, '
+                "duration, format, added_date) VALUES ($i, 1, 'Song $i', $i, "
+                "'/m/$i.flac', 200, 'flac', 100)",
+            const [],
+          ),
+      ],
+    );
+  }
+
+  Future<void> shut() async {
+    await repo.close();
+    dir.deleteSync(recursive: true);
+  }
+
+  SongFacts make() => SongFacts(
+    repository: () => repo,
+    companion: () => client,
+    enabled: () => on,
+    setEnabled: (v) async {
+      on = v;
+      return true;
+    },
+    inSight: () => sight,
+    metered: () async => mobile,
+    reloadLibrary: () async => reloads++,
+    told: told.contains,
+    tell: told.add,
+    userAgent: 'test',
+    matcher: () => SongMatcher(
+      first: [_Knows(Witness.label, asked), _Knows(Witness.community, asked)],
+    ),
+  );
+
+  /// A computer's record as a sync brings it.
+  Future<void> computer({required bool does}) => repo.debugExecute([
+    (
+      'INSERT OR REPLACE INTO devices (uid, name, kind, role, created, seen, can) '
+          "VALUES ('pc', 'Desk', 'mac', 'companion', 1, ?, ?)",
+      [
+        DateTime.now().millisecondsSinceEpoch / 1000,
+        jsonEncode([does ? DeviceCan.facts : DeviceCan.factsOff]),
+      ],
+    ),
+  ]);
+
+  group('the service', () {
+    late SongFacts f;
+    setUp(() async {
+      await open();
+      f = make();
+    });
+    tearDown(() async {
+      f.dispose();
+      await shut();
+    });
+
+    test('with no computer the phone does it, and takes it back', () async {
+      await f.filler.run();
+      expect(reloads, 1, reason: 'once, not per song');
+      await f.refresh();
+      expect((f.view!.filled, f.view!.waiting, f.view!.by), (2, 0, null));
+      expect(f.view!.recent.first['fields'], containsPair('isrc', isNotNull));
+      await f.act({'undo': f.view!.recent.first['uid']});
+      expect(f.view!.filled, 1);
+      await f.act({'undoAll': true});
+      expect(f.view!.filled, 0);
+      asked.clear();
+      await f.filler.run();
+      expect(asked, isEmpty, reason: 'nothing is left to ask about');
+      expect(f.filler.filled, 2);
+    });
+
+    test('not when off, out of sight, on mobile data or with nobody', () async {
+      on = false;
+      await f.filler.run();
+      (on, sight) = (true, false);
+      await f.filler.run();
+      (sight, mobile) = (true, true);
+      await f.filler.run();
+      expect(asked, isEmpty);
+      await f.refresh();
+      expect(factsLine(f.view!), contains('Wi-Fi'));
+      mobile = false;
+      await f.filler.run();
+      expect(asked, isNotEmpty);
+    });
+
+    test('Home asks once, unless there is a computer to ask at', () async {
+      on = false;
+      await f.refreshAsk();
+      expect(f.ask, FactsAsk.turnOn);
+      await computer(does: false);
+      await repo.debugExecute([
+        ("UPDATE devices SET can = '[]' WHERE uid = 'pc'", const []),
+      ]);
+      await f.refreshAsk();
+      expect(f.ask, isNull, reason: 'the computer asks');
+      await repo.debugExecute([
+        ("DELETE FROM devices WHERE uid = 'pc'", const []),
+      ]);
+      await f.refreshAsk();
+      expect(f.ask, FactsAsk.turnOn);
+      await f.act({'on': false});
+      expect((on, f.ask), (false, null));
+      await f.filler.run();
+      expect(asked, isEmpty);
+    });
+
+    test('after the first songs it waits to be told to go on', () async {
+      await f.refresh(); // makes its table
+      await repo.debugExecute([
+        for (var i = 0; i < firstLook; i++)
+          (
+            'INSERT INTO song_lookups (uid, key, verdict, at) '
+                "VALUES ('u$i', '', 'sure', 0)",
+            const [],
+          ),
+      ]);
+      await f.filler.run();
+      expect((f.filler.state, asked.length), ('review', 0));
+      await f.refreshAsk();
+      expect((f.ask, f.view!.state), (FactsAsk.look, 'review'));
+      await f.act({'go': true});
+      expect(f.ask, isNull);
+      expect(f.view!.state, isNot('review'));
+      // It goes on by itself.
+      for (var i = 0; i < 100 && f.filler.done < 2; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect((asked.isEmpty, f.filler.done), (false, 2));
+    });
+
+    test('a computer goes first, also when it is switched off there', () async {
+      await computer(does: true);
+      await f.filler.run();
+      expect(asked, isEmpty);
+      await f.refresh();
+      expect(factsLine(f.view!), 'Desk does this for all your devices.');
+      await computer(does: false);
+      await f.filler.run();
+      expect(asked, isEmpty);
+      await f.refresh();
+      expect(
+        (f.view!.on, factsLine(f.view!)),
+        (false, 'Switched off on Desk.'),
+      );
+      await expectLater(f.act({'on': true}), throwsStateError);
+      expect(on, isTrue, reason: 'the phone\'s own switch is left alone');
+    });
+
+    test('its list, switch and Undo are the computer\'s', () async {
+      HttpOverrides.global = null; // the widget test's blocks the network
+      await computer(does: true);
+      final got = <Object?>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        final body = await utf8.decodeStream(req);
+        got.add('${req.method} ${req.uri.path} $body');
+        req.response
+          ..headers.contentType = ContentType.json
+          ..write(
+            jsonEncode({
+              'on': !body.contains('false'),
+              'state': 'working',
+              'songs': 10,
+              'waiting': 4,
+              'filled': 1,
+              'recent': [
+                {
+                  'uid': 'u1',
+                  'title': 'T',
+                  'artist': 'A',
+                  'fields': {'year': '1997'},
+                },
+              ],
+            }),
+          );
+        await req.response.close();
+      });
+      client = CompanionClient('127.0.0.1', port: server.port, authToken: 't');
+      await f.refresh();
+      expect(factsLine(f.view!), '6 of 10 songs checked on Desk');
+      await f.act({'undo': 'u1'});
+      await f.act({'on': false});
+      expect(f.view!.on, isFalse);
+      expect(got, [
+        'GET /api/v1/facts ',
+        'POST /api/v1/facts {"undo":"u1"}',
+        'POST /api/v1/facts {"on":false}',
+      ]);
+    });
+  });
+
+  testWidgets('the card and its list, on a small phone', (tester) async {
+    tester.view.physicalSize = const Size(360 * 3, 700 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(open);
+    final f = make();
+    Future<void> settle() async {
+      for (var i = 0; i < 6; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+    }
+
+    await tester.runAsync(() => f.filler.run());
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: Scaffold(
+          body: Center(child: FactsCard(facts: f)),
+        ),
+      ),
+    );
+    await settle();
+    await tester.tap(find.text('2 songs found'));
+    await settle();
+    expect(find.text('Undo'), findsNWidgets(2));
+    await tester.tap(find.text('Undo').first);
+    await settle();
+    expect(find.text('Undo'), findsOneWidget);
+    await tester.tapAt(const Offset(20, 20));
+    await settle();
+    await tester.tap(find.byType(AppSwitch));
+    await settle();
+    expect(on, isFalse);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    f.dispose();
+    await tester.runAsync(shut);
+  });
+
+  testWidgets('Home\'s card, on a small phone', (tester) async {
+    tester.view.physicalSize = const Size(320 * 3, 700 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(open);
+    on = false;
+    final f = make();
+    Future<void> settle() async {
+      for (var i = 0; i < 6; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+    }
+
+    if (Platform.environment['FONTS'] case final fonts?) {
+      await tester.runAsync(() async {
+        final b = File('$fonts/Roboto-Regular.ttf').readAsBytesSync();
+        await (FontLoader(
+          'Roboto',
+        )..addFont(Future.value(ByteData.sublistView(b)))).load();
+      });
+    }
+    final shot = GlobalKey();
+    Future<void> save(String name) async {
+      final out = Platform.environment['SHOT'];
+      if (out == null) return;
+      await tester.runAsync(() async {
+        final o = shot.currentContext!.findRenderObject()!;
+        final img = await (o as RenderRepaintBoundary).toImage(pixelRatio: 2);
+        final png = await img.toByteData(format: ui.ImageByteFormat.png);
+        File('$out/$name.png').writeAsBytesSync(png!.buffer.asUint8List());
+      });
+    }
+
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: shot,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: Tokens.theme(),
+          home: Scaffold(
+            body: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [FactsHomeCard(facts: f)],
+            ),
+          ),
+        ),
+      ),
+    );
+    await settle();
+    expect(find.text('Fill in missing details?'), findsOneWidget);
+    await save('ask');
+    await tester.tap(find.text('Turn on'));
+    await settle();
+    expect(on, isTrue);
+    expect(find.text('Fill in missing details?'), findsNothing);
+    // Nothing begun on the test's clock is awaited off it: that never ends.
+    for (var i = 0; i < 10 && f.filler.done < 2; i++) {
+      await settle();
+    }
+    expect(f.filler.done, 2);
+    await tester.runAsync(
+      () => repo.debugExecute([
+        for (var i = 0; i < firstLook; i++)
+          (
+            'INSERT INTO song_lookups (uid, key, verdict, at) '
+                "VALUES ('u$i', '', 'sure', 0)",
+            const [],
+          ),
+      ]),
+    );
+    f.refreshAsk().ignore();
+    await settle();
+    expect(find.text('Does this look right?'), findsOneWidget);
+    expect(find.textContaining('2 songs'), findsOneWidget);
+    await save('look');
+    await tester.tap(find.text('See them'));
+    await settle();
+    expect(find.text('Undo'), findsNWidgets(2));
+    await tester.tap(find.text('Keep going').last);
+    await settle();
+    expect(find.text('Does this look right?'), findsNothing);
+    expect(on, isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    f.dispose();
+    await tester.runAsync(shut);
+  });
+}

@@ -3,10 +3,13 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/adopt.dart';
 import 'package:mai_an_core/catalogue.dart';
+import 'package:mai_an_core/song_match.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/db_worker.dart';
+import '../stream/stream_path.dart' show streamedSong;
 import 'library_compat.dart';
+import 'library_sync_jobs.dart' show songUidAtJob;
 import 'library_schema.dart'
     show createLookupTables, migrateLibrary, recountPlays;
 import 'scan_writes.dart';
@@ -401,3 +404,99 @@ DbJob<int> catalogueSettleJob(List<int> ids, bool accept) => (db) {
   }
   return n;
 };
+
+// ── Filling in what songs lack (5.3; core `song_match`) ──
+
+/// The computer that does it for the household instead of this phone: its
+/// name, and whether it is switched on there. Null when none does.
+({String name, bool on})? factsElsewhereJob(Database db) {
+  final d = fillsInstead(db, self: syncEngineOf(db).deviceUid, willing: false);
+  return d == null ? null : (name: d.name, on: d.can.contains(DeviceCan.facts));
+}
+
+/// The next songs to look up, at most [limit].
+DbJob<List<SongQuery>> songsToFillJob(int limit) =>
+    (db) => songsToFill(db, limit: limit);
+
+/// Does what a lookup came to.
+DbJob<int> applyFillJob(FillPlan plan) =>
+    (db) => applyFill(catalogueOf(db), plan);
+
+/// Takes back what was filled in here: of song [uid], or everything.
+DbJob<int> undoFillsJob(String? uid) =>
+    (db) => undoFills(catalogueOf(db), uid: uid);
+
+/// How far it is ([fillCounts]), the newest ones filled in (`recent`) and the
+/// covers and pictures found (`art`).
+Map<String, Object?> factsStatusJob(Database db) {
+  catalogueOf(db);
+  return {
+    ...fillCounts(db),
+    'recent': recentFills(db, limit: 200),
+    'art': foundArt(db, limit: 200),
+  };
+}
+
+/// How many songs were looked up here, how many there are, and whether the
+/// household has a computer, which then does the asking.
+({int looked, int songs, bool computer}) factsAskJob(Database db) => (
+  looked: songsLooked(db),
+  songs: db.select('SELECT COUNT(*) FROM songs').first.columnAt(0) as int,
+  computer: computerAsks(db, self: syncEngineOf(db).deviceUid),
+);
+
+// ── Covers and artists' pictures the library keeps (5.3; core `art.dart`) ──
+
+DbJob<List<CoverCheck>> coversToCheckJob(Set<String> skip) => (db) {
+  syncEngineOf(db); // whose files are this phone's
+  return coversToCheck(db, skip: skip);
+};
+
+DbJob<bool> keepFileCoverJob(CoverCheck c, ArtPicture? p) =>
+    (db) => keepFileCover(catalogueOf(db), c, p);
+
+void allCoversCheckedJob(Database db) => allCoversChecked(db);
+
+/// The covers of the files at [paths] were edited.
+DbJob<void> fileCoversChangedJob(List<String> paths) => (db) {
+  final cat = catalogueOf(db);
+  fileCoversChanged(cat, [
+    for (final p in paths)
+      if (songUidAtJob(db, p) case final uid?)
+        for (final r in db.select('SELECT id FROM songs WHERE uid = ?', [uid]))
+          r['id'] as int,
+  ]);
+};
+
+/// The library's cover of the row at [path] (a file here, or a streamed
+/// song), or null.
+DbJob<LibraryArt?> libraryCoverJob(String path) => (db) {
+  final uid = streamedSong(path) ?? songUidAtJob(db, path);
+  return uid == null ? null : coverOfSong(db, uid);
+};
+
+DbJob<Uint8List?> artThumbJob(String hash) =>
+    (db) => artThumb(db, hash);
+
+/// The artists' pictures (artist → hash), and a mark that changes with the
+/// covers.
+({Map<int, String> artists, String covers}) libraryArtJob(Database db) {
+  final n = db
+      .select(
+        'SELECT COUNT(*), MAX(rowid) FROM artwork WHERE thumb IS NOT NULL',
+      )
+      .first;
+  final a = db
+      .select('SELECT COUNT(*) FROM albums WHERE artwork IS NOT NULL')
+      .first;
+  return (
+    artists: {
+      for (final r in db.select(
+        'SELECT ar.id, aw.hash FROM artists ar '
+        'JOIN artwork aw ON aw.hash = ar.picture WHERE aw.thumb IS NOT NULL',
+      ))
+        r['id'] as int: r['hash'] as String,
+    },
+    covers: '${n.columnAt(0)}:${n.columnAt(1)}:${a.columnAt(0)}',
+  );
+}

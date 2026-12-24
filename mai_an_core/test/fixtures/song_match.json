@@ -1,0 +1,41 @@
+{
+  "song": {
+    "title": "Better Things Explicit",
+    "artist": "Ann/Lil Someone",
+    "album": "Days",
+    "duration": 200.4
+  },
+  "answers": {
+    "api.deezer.com/search": {"data": [
+      {"id": 1, "title": "Better Things (Live)", "duration": 201,
+       "artist": {"name": "Ann"}, "album": {"id": 8, "title": "Days"}},
+      {"id": 2, "title": "Better Things (feat. Lil Someone)", "duration": 200,
+       "artist": {"name": "Ann", "picture_xl": "https://img/artist/ab/1.jpg"},
+       "album": {"id": 9, "title": "Days (Deluxe Edition)", "cover_xl": "https://img/cover/cd/1.jpg"}}
+    ]},
+    "api.deezer.com/track/2": {
+      "id": 2, "title": "Better Things (feat. Lil Someone)", "duration": 200,
+      "isrc": "USABC1200001", "track_position": 4,
+      "artist": {"name": "Ann", "picture_xl": "https://img/artist/ab/1.jpg"},
+      "album": {"id": 9, "title": "Days (Deluxe Edition)", "cover_xl": "https://img/cover/cd/1.jpg"}},
+    "api.deezer.com/album/9": {
+      "id": 9, "release_date": "2019-05-01",
+      "genres": {"data": [{"name": "Rap/Hip Hop"}]}},
+    "musicbrainz.org/ws/2/recording": {"recordings": [
+      {"id": "11111111-2222-3333-4444-555555555555", "title": "Better Things",
+       "length": 200600, "first-release-date": "2012-03-02",
+       "isrcs": ["USABC1200001"],
+       "artist-credit": [{"name": "Ann", "joinphrase": " feat. "}, {"name": "Lil Someone"}],
+       "releases": [{"id": "r1", "title": "Days", "date": "2012-03-02",
+         "media": [{"position": 1, "track": [{"number": "4"}]}]}]}
+    ]}
+  },
+  "verdict": "sure",
+  "fields": {
+    "mb_recording": ["fill", "11111111-2222-3333-4444-555555555555"],
+    "isrc": ["fill", "USABC1200001"],
+    "track_no": ["fill", 4],
+    "genre": ["hold", "Rap/Hip Hop"],
+    "year": ["fill", "2012"]
+  }
+}

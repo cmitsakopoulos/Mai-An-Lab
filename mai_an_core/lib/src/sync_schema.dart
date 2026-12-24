@@ -48,6 +48,9 @@ import 'package:sqlite3/sqlite3.dart';
 ///   end with the same open ones.
 const kSyncDefaultLimit = 500;
 
+/// About how much one page holds, in characters: covers come 25,000 each.
+const kSyncPageChars = 2 << 20;
+
 void createSyncTables(Database db) {
   db.execute('''
     CREATE TABLE IF NOT EXISTS sync_state (
@@ -146,6 +149,12 @@ String _bump(int n) => "UPDATE sync_state SET v = v + $n WHERE k = 'seq';";
 
 /// A song's fields, in the order of its creation record.
 const songSyncFields = [
+  // Which of the others were found online, so no device writes them into a
+  // file (5.3, `Catalogue.foundFields`). First, so they arrive first.
+  'found_track_no',
+  'found_year',
+  'found_genre',
+  'found_isrc',
   'title',
   'artist',
   'album_artist',
@@ -179,14 +188,29 @@ const fileSyncFields = [
 const locationSyncFields = ['kind', 'name', 'device'];
 
 /// What is known *about* an artist or an album, not what they are made of.
-const artistSyncFields = ['sort_name', 'mbid', 'country', 'area', 'genres'];
+const artistSyncFields = [
+  'sort_name',
+  'mbid',
+  'country',
+  'area',
+  'genres',
+  'picture',
+];
 const albumSyncFields = ['genre_bucket', 'mb_release', 'artwork'];
 
 /// A name that stands for an artist (`canonical` is the artist's name).
 const aliasSyncFields = ['alias', 'canonical', 'enrichment', 'created'];
 
 /// A cover: `thumb` is hex in the log.
-const artworkSyncFields = ['type', 'size', 'width', 'height', 'thumb'];
+const artworkSyncFields = [
+  'type',
+  'size',
+  'width',
+  'height',
+  'thumb',
+  'origin',
+  'url',
+];
 
 /// A device's record (5.0 D2.2 adds role, addresses as JSON `host:port`,
 /// its remote-link id, when it last said so, and what it can do as JSON;
@@ -569,7 +593,7 @@ void installSyncTriggers(Database db) {
     "AFTER INSERT WHEN $_idle AND new.type != ''",
     'artwork',
     '$syncTickSql '
-        "${syncLogSql(0, 'artwork', 'new.hash', '', "json_object('type', new.type, 'size', new.size, 'width', new.width, 'height', new.height, 'thumb', ${thumb('new')})")} "
+        "${syncLogSql(0, 'artwork', 'new.hash', '', "json_object('type', new.type, 'size', new.size, 'width', new.width, 'height', new.height, 'thumb', ${thumb('new')}, 'origin', new.origin, 'url', new.url)")} "
         '${_bump(1)}',
   );
   trigger(

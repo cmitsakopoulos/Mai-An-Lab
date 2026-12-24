@@ -1,5 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
+import 'catalogue.dart';
 import 'entities.dart';
 import 'lyrics.dart';
 import 'sync_schema.dart';
@@ -57,6 +58,20 @@ bool upgradeSchema(Database db) {
   return true;
 }
 
+void _addColumns(Database db, String table, List<String> cols) {
+  final have = {
+    for (final c in db.select('PRAGMA table_info($table)')) c['name'],
+  };
+  for (final c in cols) {
+    if (!have.contains(c)) db.execute('ALTER TABLE $table ADD COLUMN $c TEXT');
+  }
+}
+
+/// 5.3: which of a song's facts were found online ([Catalogue.foundFields]).
+void _addFound(Database db) => _addColumns(db, 'songs', [
+  for (final f in Catalogue.foundFields) 'found_$f',
+]);
+
 /// Runs [body] in one transaction with foreign keys set aside (they are put
 /// back as they were, and checked before the commit): the way tables are
 /// rebuilt. Must not be called inside a transaction.
@@ -112,6 +127,7 @@ void _createNew(Database db) {
       .any((c) => c['name'] == 'sha256')) {
     db.execute('ALTER TABLE files ADD COLUMN sha256 TEXT');
   }
+  _addFound(db);
   createSyncTables(db);
   createLyricsTable(db); // 5.1
   // 5.2 O2: an additive catalogue table. Existing local queues are separate.
@@ -191,6 +207,10 @@ void _createNew(Database db) {
       height INTEGER,
       thumb  BLOB                             -- a small copy, synced
     )''');
+  // 5.3: where a cover came from (`file` or `web`), the page of a larger one,
+  // and artists' pictures.
+  _addColumns(db, 'artwork', const ['origin', 'url']);
+  _addColumns(db, 'artists', const ['picture']);
   db.execute('''
     CREATE TABLE IF NOT EXISTS albums (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -409,6 +429,7 @@ void _rebuildOld(Database db) {
         'year, genre, composer, isrc, lyrics, mb_recording, duration, match_key, '
         'meta_rev, owner, created, updated',
   );
+  _addFound(db); // the new table has none
   db.execute('CREATE INDEX IF NOT EXISTS idx_songs_match ON songs(match_key)');
   db.execute('CREATE INDEX IF NOT EXISTS idx_songs_isrc ON songs(isrc)');
   db.execute('CREATE INDEX IF NOT EXISTS idx_songs_album ON songs(album_id)');

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mai_an_core/soulseek/notifier.dart' show soulseekLog;
 import 'package:mai_an_core/friends.dart' show PresetKind, sendablePresets;
+import 'package:mai_an_core/song_match.dart' show ArtWeb;
 import 'package:maian_native/maian_native.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -17,6 +18,7 @@ import 'assistant/chat_memory.dart';
 import 'assistant/metadata_tools.dart';
 import 'assistant/voice_service.dart';
 import 'core/app_config.dart';
+import 'core/app_version.dart';
 import 'core/app_visibility.dart';
 import 'core/cache_pruner.dart';
 import 'core/config_file.dart';
@@ -38,10 +40,13 @@ import 'library/browse_controller.dart';
 import 'library/playlist_undo.dart';
 import 'library/library_controller.dart';
 import 'library/artist_pictures.dart';
+import 'library/library_pictures.dart';
 import 'library/playlist_cover.dart' show coverFileFor, forgetCoverArt;
+import 'library/song_cover.dart' show SongCovers;
 import 'library/track_menu.dart' show sidecarCover;
 import 'metadata/metadata_ai.dart';
 import 'metadata/metadata_service.dart';
+import 'metadata/song_facts.dart';
 import 'metadata/workbench_controller.dart';
 import 'onboarding/onboarding.dart';
 import 'onboarding/first_run.dart';
@@ -760,6 +765,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     };
   // MusicBrainz covers for the Mac's tag editor (4.2.0), rate-limited.
   final coverFetcher = ReleaseFetcher();
+  Future<void> Function(List<String> paths)? coversEdited;
   RemoteMetadataService(
     repository: () => library.repository,
     metadata: metadata,
@@ -782,6 +788,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       forgetCoverArt();
       final b = player.value?.backend;
       if (b is AudioPlayerHandler) b.forgetArt(paths);
+      unawaited(coversEdited?.call([...paths]));
       PaintingBinding.instance.imageCache
         ..clear()
         ..clearLiveImages();
@@ -1132,6 +1139,54 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   final onboard = writable && await needsOnboarding(dataDir);
   final storage = onboard ? await storagePathsFor(dataDir) : null;
   final firstFolder = onboard ? await resolveLibraryFolder(dataDir) : '';
+  // What songs lack (5.3): a computer finds it out for the household, else
+  // this phone does.
+  const factsAgent = 'MaiAn/$kAppVersion'; // the app, never whose it is
+  final songFacts = writable
+      ? SongFacts(
+          repository: () => library.repository,
+          companion: () => sync.isConnected ? sync.client : null,
+          enabled: () => settings.config.fillSongDetails,
+          setEnabled: (on) => settings.update({
+            'general': {'fill_song_details': on},
+          }),
+          inSight: () => ProgressNotifier.appInForeground,
+          reloadLibrary: library.reload,
+          told: syncPrefs.getBool,
+          tell: (k) => unawaited(syncPrefs.set(k, true)),
+          metered: sync.meteredProbe,
+          turn: metadata.whenIdle,
+          userAgent: factsAgent,
+          fileCover: MaianNative.makesSmallCovers ? fileCoverOf : null,
+        )
+      : null;
+  if (songFacts != null) {
+    LibraryPictures.setUp(
+      repository: () => library.repository,
+      web: () => ArtWeb(userAgent: factsAgent),
+      mayFetch: songFacts.mayFetchCover,
+    );
+    // Each reload may have brought covers and pictures: a sync, or a pass.
+    var seen = library.dataGeneration;
+    void look() {
+      if (library.dataGeneration == seen) return;
+      seen = library.dataGeneration;
+      unawaited(LibraryPictures.refresh());
+    }
+
+    library.addListener(look);
+    unawaited(loaded.then((_) => LibraryPictures.refresh()));
+    SongCovers.changed.addListener(() {
+      if (player.value?.backend case final AudioPlayerHandler b) {
+        b.libraryCoversChanged();
+      }
+    });
+    coversEdited = songFacts.coversEdited;
+    library.onIndexed = () {
+      metadata.schedule();
+      songFacts.schedule();
+    };
+  }
   settingsDeps = SettingsDeps(
     iphoneSharing: iphoneSharing,
     iphoneSoulseekMusic: iphoneMusic,
@@ -1144,6 +1199,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     sync: sync,
     bundles: bundles,
     workbench: workbench,
+    songFacts: songFacts,
     soulseekShares: Platform.isIOS && !directAvailable ? null : soulseekShares,
   );
   runApp(
@@ -1407,6 +1463,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     // main.py: the artist-metadata catch-up, once per launch and well
     // behind the UI; then the new-releases daily gate.
     metadata.scheduleBoot();
+    songFacts?.schedule(SongFacts.bootDelay);
     releasesScheduler.ensureRefresh(delay: NewReleasesScheduler.bootDelay);
   }
   unawaited(cachePruner.pruneIfDue());
@@ -1590,6 +1647,7 @@ class _MaiAnAppState extends State<MaiAnApp> with WidgetsBindingObserver {
         widget.assistant?.handleAppResume();
         // Pick up listens that finished while in the background.
         widget.ledger?.schedule(Duration.zero);
+        widget.settings.songFacts?.schedule();
         unawaited(widget.cachePruner?.pruneIfDue());
         // Re-checks a link that may have died while hidden, or re-probes
         // and restarts discovery, and offers transfers queued meanwhile.

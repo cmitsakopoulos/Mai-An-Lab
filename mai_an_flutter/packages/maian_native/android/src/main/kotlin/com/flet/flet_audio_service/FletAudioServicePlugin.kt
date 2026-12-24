@@ -28,6 +28,7 @@ import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.PluginRegistry
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -319,6 +320,20 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                     resolveArtwork(audioPath, sidecar, key)
                 } catch (t: Throwable) {
                     Log.w(TAG, "resolveArtwork failed for $audioPath", t)
+                    null
+                }
+                mainHandler.post { result.success(out) }
+            }
+        } else if (call.method == "smallCover") {
+            val audioPath = call.argument<String>("path") ?: ""
+            val sidecar = call.argument<String>("sidecar")
+            val maxPx = call.argument<Int>("maxPx") ?: 250
+            val maxBytes = call.argument<Int>("maxBytes") ?: 40000
+            artExecutor.submit {
+                val out = try {
+                    smallCover(audioPath, sidecar, maxPx, maxBytes)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "smallCover failed for $audioPath", t)
                     null
                 }
                 mainHandler.post { result.success(out) }
@@ -647,14 +662,10 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
 
         var bitmap: Bitmap? = null
         if (audioPath.isNotEmpty() && !audioPath.startsWith("http")) {
-            val mmr = MediaMetadataRetriever()
             try {
-                mmr.setDataSource(audioPath)
-                mmr.embeddedPicture?.let { bytes -> bitmap = decodeScaled(bytes, null) }
+                embeddedCover(audioPath)?.let { bytes -> bitmap = decodeScaled(bytes, null) }
             } catch (t: Throwable) {
-                Log.d(TAG, "no embedded art for $audioPath: ${t.message}")
-            } finally {
-                try { mmr.release() } catch (_: Throwable) {}
+                Log.d(TAG, "embedded art unreadable in $audioPath: ${t.message}")
             }
         }
         if (bitmap == null && !sidecar.isNullOrEmpty()) {
@@ -671,21 +682,69 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         return if (tmp.renameTo(out)) out.absolutePath else null
     }
 
-    private fun decodeScaled(bytes: ByteArray?, path: String?): Bitmap? {
+    private fun embeddedCover(audioPath: String): ByteArray? {
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(audioPath)
+            mmr.embeddedPicture
+        } catch (t: Throwable) {
+            Log.d(TAG, "no embedded art for $audioPath: ${t.message}")
+            null
+        } finally {
+            try { mmr.release() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun boundsOf(bytes: ByteArray?, path: String?): BitmapFactory.Options {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         if (bytes != null) BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         else BitmapFactory.decodeFile(path, bounds)
+        return bounds
+    }
+
+    /**
+     * The small copy of a song's cover the library keeps on every device
+     * (5.3): its own picture, else its folder's, as a JPEG of at most [maxPx]
+     * and [maxBytes], with the size of the whole picture. Null without one.
+     */
+    private fun smallCover(audioPath: String, sidecar: String?, maxPx: Int, maxBytes: Int): Map<String, Any>? {
+        for (fromFile in listOf(true, false)) {
+            val bytes = if (fromFile) (embeddedCover(audioPath) ?: continue) else null
+            val path = if (fromFile) null else (sidecar ?: continue)
+            val bounds = boundsOf(bytes, path)
+            val bmp = decodeScaled(bytes, path, maxPx) ?: continue
+            try {
+                // A picture with a lot in it needs more bytes: coarser then.
+                for (quality in intArrayOf(85, 70, 50)) {
+                    val out = ByteArrayOutputStream()
+                    bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                    if (out.size() > maxBytes) continue
+                    return mapOf(
+                        "bytes" to out.toByteArray(),
+                        "width" to bounds.outWidth,
+                        "height" to bounds.outHeight,
+                    )
+                }
+            } finally {
+                bmp.recycle()
+            }
+        }
+        return null
+    }
+
+    private fun decodeScaled(bytes: ByteArray?, path: String?, maxPx: Int = artMaxPx): Bitmap? {
+        val bounds = boundsOf(bytes, path)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         var sample = 1
-        while (bounds.outWidth / (sample * 2) >= artMaxPx && bounds.outHeight / (sample * 2) >= artMaxPx) {
+        while (bounds.outWidth / (sample * 2) >= maxPx && bounds.outHeight / (sample * 2) >= maxPx) {
             sample *= 2
         }
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         val decoded = (if (bytes != null) BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
                        else BitmapFactory.decodeFile(path, opts)) ?: return null
         val longest = max(decoded.width, decoded.height)
-        if (longest <= artMaxPx) return decoded
-        val scale = artMaxPx.toFloat() / longest
+        if (longest <= maxPx) return decoded
+        val scale = maxPx.toFloat() / longest
         val scaled = Bitmap.createScaledBitmap(
             decoded, (decoded.width * scale).toInt(), (decoded.height * scale).toInt(), true)
         if (scaled !== decoded) decoded.recycle()

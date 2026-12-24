@@ -6,10 +6,12 @@ import 'package:maian_native/maian_native.dart';
 
 import '../player/queue_entry.dart';
 import '../ui/tokens.dart';
+import 'library_pictures.dart';
 import 'track_menu.dart' show sidecarCover;
 
 /// Finds the cover files of songs, whether or not they are playing: embedded
-/// art, then the folder's cover file, as the player does. Kept per album.
+/// art, then the folder's cover file, as the player does, then the small one
+/// the library keeps (a streamed song has only that). Kept per album.
 abstract final class SongCovers {
   static final Map<String, String?> _found = {};
   static final Map<String, Future<String?>> _pending = {};
@@ -47,6 +49,14 @@ abstract final class SongCovers {
 
   static Future<String?> _resolve(String key, String path) async {
     if (resolver case final find?) return find(path);
+    final own = await _ownCover(key, path);
+    if (own != null) return own;
+    final kept = await LibraryPictures.coverOf(path);
+    return kept == null ? null : await LibraryPictures.file(kept.hash);
+  }
+
+  /// The file's own cover, or its folder's.
+  static Future<String?> _ownCover(String key, String path) async {
     // A stream has no file to look in.
     if (!path.startsWith('/')) return null;
     try {
@@ -139,6 +149,7 @@ class SongCover extends StatefulWidget {
 
 class _SongCoverState extends State<SongCover> {
   String? _file;
+  int _answers = 0;
   _Ask? _asked;
 
   @override
@@ -165,7 +176,12 @@ class _SongCoverState extends State<SongCover> {
     super.dispose();
   }
 
-  void _again() => setState(_look);
+  void _again() => setState(() {
+    // What is shown stays until the answer is there.
+    final shown = _file;
+    _look();
+    if (_asked != null) _file = shown;
+  });
 
   void _look() {
     SongCovers._waiting.remove(_asked);
@@ -175,9 +191,12 @@ class _SongCoverState extends State<SongCover> {
     if (SongCovers.knows(key)) return;
     late final _Ask ask;
     ask = _Ask(key, widget.path, (file) {
-      if (mounted && _asked == ask && file != null) {
-        setState(() => _file = file);
-      }
+      if (!mounted || _asked != ask || (file == null && _file == null)) return;
+      setState(() {
+        // Also when the name is the same: the picture in it may not be.
+        _file = file;
+        _answers++;
+      });
     });
     _asked = ask;
     SongCovers._ask(ask);
@@ -209,6 +228,7 @@ class _SongCoverState extends State<SongCover> {
           : ClipRRect(
               borderRadius: radius,
               child: Image.file(
+                key: ValueKey(_answers),
                 File(file),
                 fit: BoxFit.cover,
                 cacheWidth:

@@ -449,6 +449,7 @@ Future<int> _serve(_Args a) async {
     stderr.writeln('Could not start: $e');
     return 1;
   }
+  server.startFacts();
   if (a.opts['watch-apk'] case final d? when d.isNotEmpty) {
     server.updates.setWatchDir(d);
   } else if (a.opts['default-watch-apk'] case final d?

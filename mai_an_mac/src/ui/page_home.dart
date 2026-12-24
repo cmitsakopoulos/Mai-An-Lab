@@ -16,6 +16,7 @@ import {coverArt, coverUrl, mosaic} from '/js/covers.js';
 import {renderListening} from '/js/pages/listening.js';
 import {morphKids, morphFill} from '/js/morph.js';
 import {addLocation} from '/js/library_files.js';
+import {loadFacts, foundText, openFacts} from '/js/pages/metadata.js';
 
 const HM = {
   landing: null, landingAt: 0, landingBusy: false,
@@ -45,6 +46,7 @@ export function renderHome(s) {
   notifCard(s);
   pairHero(s);
   foldersCard(s);
+  factsCard(s);
   renderMoving(s);
   load(s);
   drawShelves(s);
@@ -93,6 +95,46 @@ function foldersCard(s) {
     el('div', {class: 'btns'},
       btn('Add a folder or drive…', () => addLocation(), 'primary', 'folder'),
       btn('Not now', () => { localStorage.setItem(FOLDERS_LATER, '1'); foldersCard(app.S || s); }, 'ghost'))));
+}
+
+/// "about 2 hours" for looking up [n] songs, some six seconds each.
+function lookupTime(n) {
+  const min = n / 10;
+  return min < 50 ? 'about ' + Math.max(5, Math.ceil(min / 5) * 5) + ' minutes'
+    : min < 90 ? 'about an hour' : 'about ' + Math.round(min / 60) + ' hours';
+}
+
+/// Filling in what songs lack (5.3): asked here once, and again when the
+/// first songs show what it brings.
+function factsCard(s) {
+  const card = $('factsCard'), f = s.facts;
+  if (!changed('facts', JSON.stringify(f || null))) return;
+  card.hidden = !f;
+  if (!f) { card.replaceChildren(); return; }
+  const say = async (body, msg) => {
+    const r = await loadFacts(body);
+    if (r && r._ok) { if (msg) notify(msg); } else notify('That couldn’t be saved');
+  };
+  const ask = f.ask === 'on', found = ask ? '' : foundText(f);
+  card.replaceChildren(el('div', {class: 'row', style: 'gap:14px;align-items:center;flex-wrap:wrap;padding:4px 2px'},
+    el('div', {class: 'thumb'}, icon('disc')),
+    el('div', {class: 'grow', style: 'min-width:280px;flex-basis:420px'}, ...(ask ? [
+      el('h2', {}, 'Fill in missing details?'),
+      el('div', {class: 'lede'}, 'Covers, artist pictures, years, genres and track numbers that your songs lack can be looked up. Only gaps are filled: nothing you have changes, your music files stay as they are, and all of it can be undone.'),
+      el('div', {class: 'small mute', style: 'margin-top:6px'}, 'Song and artist names are sent to MusicBrainz, Deezer and iTunes. Pictures come from Deezer and the Cover Art Archive. It takes ' + lookupTime(f.songs) + ' on this computer, for all your devices. After the first 20 songs it stops and shows you what it found.'),
+    ] : [
+      el('h2', {}, found ? 'Does this look right?' : 'Nothing found yet'),
+      el('div', {class: 'lede'}, found ? 'Filled in so far: ' + found + '. It goes on with the rest when you say so.' : 'The first songs brought nothing that was missing. It goes on with the rest when you say so.'),
+      f.art.length ? el('div', {class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-top:10px'}, ...f.art.map(a => el('img', {src: coverUrl(a.hash), alt: '', width: 48, height: 48, style: 'object-fit:cover;border-radius:' + (a.artist ? '50%' : '6px')}))) : null,
+    ])),
+    el('div', {class: 'btns'}, ...(ask ? [
+      btn('Turn on', () => say({on: true}, 'Looking up what is missing'), 'primary'),
+      btn('Not now', () => say({on: false}, 'You can turn it on in Tools → Metadata'), 'ghost'),
+    ] : [
+      btn('Keep going', () => say({go: true}), 'primary'),
+      found ? btn('See what was found', async () => { if (await loadFacts()) openFacts(); }, 'ghost') : null,
+      btn('Stop', () => say({on: false}, 'Stopped. What was found stays until you undo it'), 'ghost'),
+    ]))));
 }
 
 /// Notifications turned off for the Companion (PLAN_NOTIFICATIONS.md, M6):

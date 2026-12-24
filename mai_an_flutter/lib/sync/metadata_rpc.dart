@@ -522,7 +522,16 @@ class RemoteMetadataService {
             : null;
         final removeCover = coverPath == null && setMap['coverRemove'] == true;
 
-        final genres = genre
+        // The library may know these although the file doesn't say them (found
+        // online, or the album's): only an edit writes them into the file.
+        final tag = existingTag;
+        bool inFile(String key, Object? own) =>
+            setMap.containsKey(key) || tag == null || '${own ?? ''}' != '';
+        final yearInFile = inFile('year', tag?.year);
+        final genreInFile = inFile('genre', tag?.genre);
+        final trackInFile = inFile('tracknumber', tag?.track);
+
+        final genres = (genreInFile ? genre : '')
             .split(',')
             .map((g) => g.trim())
             .where((g) => g.isNotEmpty)
@@ -538,12 +547,12 @@ class RemoteMetadataService {
             artist: albumartist.isEmpty
                 ? (artist.isEmpty ? 'Unknown Artist' : artist)
                 : albumartist,
-            year: year,
+            year: yearInFile ? year : '',
             tracktotal: existingTag?.trackTotal ?? 0,
             disctotal: existingTag?.discTotal ?? 0,
             genres: genres.isEmpty ? null : genres,
           ),
-          tracknumber: trackNum ?? 0,
+          tracknumber: trackInFile ? trackNum ?? 0 : 0,
           discnumber: discNum ?? 0,
           composer: existingTag?.composer,
         );
@@ -584,9 +593,9 @@ class RemoteMetadataService {
                 'artist': trackMeta.artist,
                 'album_artist': trackMeta.album.artist,
                 'album': trackMeta.album.album,
-                'year': year,
-                'genre': genre,
-                'track_no': trackNum,
+                if (yearInFile) 'year': year,
+                if (genreInFile) 'genre': genre,
+                if (trackInFile) 'track_no': trackNum,
                 'disc_no': discNum,
               },
               author: 'mac',

@@ -13,6 +13,8 @@ import '../downloads/quality_selector.dart';
 import '../library/browse_controller.dart';
 import '../library/browse_view.dart' show ViewBar;
 import '../player/ui/artwork.dart';
+import '../metadata/song_facts.dart';
+import '../metadata/song_facts_view.dart' show FactsHomeCard;
 import '../settings/settings_search.dart';
 import '../ui/frost.dart';
 import '../ui/page_header.dart';
@@ -50,6 +52,7 @@ class SearchScreen extends StatefulWidget {
     this.searchHistory,
     this.onOpenSettings,
     this.onSnack,
+    this.facts,
   });
 
   final LandingController landing;
@@ -76,6 +79,9 @@ class SearchScreen extends StatefulWidget {
 
   /// Optional app-level snackbar helper.
   final void Function(String text, {IconData? icon})? onSnack;
+
+  /// Filling in what songs lack: Home asks for it once.
+  final SongFacts? facts;
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
@@ -1329,6 +1335,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final newReleasesCard = _buildNewReleasesCard(context);
     return [
       const NotificationsOffBanner(),
+      if (widget.facts case final f?) FactsHomeCard(facts: f),
       if (ctrl.remoteEnabled &&
           !ctrl.hasAnyCredentials &&
           widget.onOpenSettings != null)

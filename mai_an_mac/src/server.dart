@@ -10,8 +10,11 @@ import 'package:mai_an_core/download_jobs.dart';
 import 'package:mai_an_core/formats.dart' show effectiveDownloadFormat;
 import 'package:mai_an_core/party.dart';
 import 'package:mai_an_core/hub_lines.dart';
+import 'package:mai_an_core/song_match.dart'
+    show artThumb, coverOfSong, pictureOfArtist;
 import 'package:mai_an_core/catalogue.dart'
     show
+        DeviceCan,
         DeviceRole,
         StreamPlan,
         formatTier,
@@ -63,6 +66,7 @@ import 'dart:typed_data';
 import 'beacon.dart';
 import 'friends_host.dart';
 import 'covers.dart';
+import 'facts.dart';
 import 'features.dart';
 import 'ffmpeg.dart';
 import 'lite_copies.dart';
@@ -399,12 +403,72 @@ class CompanionServer {
   static final _artKey = RegExp(r'^[0-9a-f]{8,40}$');
   Directory get _artDir => Directory('${home.cache.path}/art');
 
-  /// A cover the phone sent, by key; null if we don't have it.
+  /// A cover the phone sent, or one of the library's (5.3), by key; null if
+  /// we don't have it.
   File? nowArt(String key) {
     if (!_artKey.hasMatch(key)) return null;
     final f = File('${_artDir.path}/$key.jpg');
-    return f.existsSync() ? f : null;
+    if (f.existsSync()) return f;
+    final kept = artThumb(home.catalogue.db, key);
+    if (kept == null) return null;
+    _artDir.createSync(recursive: true);
+    return f..writeAsBytesSync(kept);
   }
+
+  /// Covers for the page by ref: a phone's path, or `song:<id>`. What the
+  /// library keeps (5.3) spares asking the phone, and is there without it.
+  Future<Map<String, String?>> coversFor(List<String> refs) async {
+    final db = home.catalogue.db;
+    final out = <String, String?>{}, ask = <String>[];
+    for (final ref in refs) {
+      final song = ref.startsWith('song:')
+          ? db.select('SELECT uid FROM songs WHERE id = ?', [
+              int.tryParse(ref.substring(5)),
+            ])
+          : db.select(
+              'SELECT s.uid FROM files f JOIN songs s ON s.id = f.song_id '
+              'JOIN locations l ON l.id = f.location_id '
+              "WHERE f.path = ? AND l.kind = 'phone' LIMIT 1",
+              [ref],
+            );
+      final kept = song.isEmpty
+          ? null
+          : coverOfSong(db, song.first['uid'] as String);
+      final key = covers.known(ref) ?? kept?.hash;
+      if (key == null) {
+        ask.add(ref);
+      } else {
+        out[ref] = key;
+      }
+    }
+    if (ask.isNotEmpty) out.addAll(await covers.lookup(ask));
+    return out;
+  }
+
+  /// Artists' pictures for the page by name: the library's (5.3), else, where
+  /// that is switched on, what the phone finds by name.
+  Future<Map<String, String?>> picturesFor(List<String> names) async {
+    final db = home.catalogue.db;
+    final out = <String, String?>{
+      for (final n in names) n: ?pictureOfArtist(db, n)?.hash,
+    };
+    final ask = [
+      for (final n in names)
+        if (!out.containsKey(n)) n,
+    ];
+    if (ask.isNotEmpty && settings.artistPictures) {
+      out.addAll(await artistPics.lookup(ask));
+    }
+    return out;
+  }
+
+  /// Whether the page shows artists' pictures: the library has some, or the
+  /// phone is to find them.
+  bool get showsArtists =>
+      settings.artistPictures ||
+      home.catalogue.db
+          .select('SELECT 1 FROM artists WHERE picture IS NOT NULL LIMIT 1')
+          .isNotEmpty;
 
   /// Album covers by track path (step 1e); see [CoverIndex].
   late final CoverIndex covers = CoverIndex(
@@ -936,6 +1000,16 @@ class CompanionServer {
     version: appVersion,
     onStored: _changed,
   );
+
+  /// What songs lack, found out and filled in by itself (5.3).
+  late final FactsService facts = FactsService(
+    home,
+    settings,
+    version: appVersion,
+    onChange: _changed,
+    onSwitch: () => unawaited(sayRecord(force: true)),
+    ffmpeg: () => ffmpeg,
+  );
   late final McpEndpoint mcp = McpEndpoint(
     McpTools(
       cat: home.catalogue,
@@ -1466,20 +1540,18 @@ class CompanionServer {
 
   /// 5.2 F8: the one Soulseek session this computer runs, the phone's own
   /// code over the signed host engine; online only while a job needs it.
-  late final _soulseek =
-      MacSoulseek(
-          package: _enginePackage,
-          minimumVersion: () => _minimumEngine,
-          rememberVersion: (version) {
-            if (version > _minimumEngine) {
-              settings.set('host_engine_version', version);
-            }
-          },
-          musicRoot: () => receiveDir,
-          storePath: '${home.root.path}/soulseek.json',
-          onAlert: notify,
-        )
-        ..session.beforeLogin = _beforeSoulseekLogin;
+  late final _soulseek = MacSoulseek(
+    package: _enginePackage,
+    minimumVersion: () => _minimumEngine,
+    rememberVersion: (version) {
+      if (version > _minimumEngine) {
+        settings.set('host_engine_version', version);
+      }
+    },
+    musicRoot: () => receiveDir,
+    storePath: '${home.root.path}/soulseek.json',
+    onAlert: notify,
+  )..session.beforeLogin = _beforeSoulseekLogin;
   bool _soulseekMade = false;
 
   /// Sleep, lock and user switch as they happen; null: what this system
@@ -1663,8 +1735,7 @@ class CompanionServer {
   }
 
   /// This Mac's Soulseek for the page: its state, or why it can't be used.
-  Map<String, Object?> get soulseekHere =>
-      vpnCheck && ffmpeg?.probe != null
+  Map<String, Object?> get soulseekHere => vpnCheck && ffmpeg?.probe != null
       ? _soulseekRpc.state()
       : {'available': false, 'unavailable': soulseekUnavailable};
   MacSoulseek get _soulseekLive {
@@ -1832,7 +1903,12 @@ class CompanionServer {
       name: deviceName,
       kind: 'mac',
       role: role,
-      can: {...canFor(role), ..._downloadCapabilities},
+      can: {
+        ...canFor(role),
+        ..._downloadCapabilities,
+        if (_factsHere && facts.on) DeviceCan.facts,
+        if (_factsHere && facts.refused) DeviceCan.factsOff,
+      },
       addrs: addrs,
       remote: remote.available ? remote.id : null,
       keepFormat: layout.format,
@@ -2548,6 +2624,7 @@ class CompanionServer {
     await _netSub?.cancel();
     await _netWatch?.close();
     if (_soulseekMade) await _soulseek.close();
+    if (_factsHere) facts.close();
     linkWatch.stop();
     _unwatch?.cancel();
     updates.stop();
@@ -3730,6 +3807,9 @@ class CompanionServer {
           return await _hideHubPhone(req);
         case 'GET /api/v1/lyrics':
           return await _lyricsForPhone(req);
+        case 'GET /api/v1/facts':
+        case 'POST /api/v1/facts':
+          return await _factsForPhone(req);
         case 'POST /api/v1/soulseek':
           return await _soulseekForPhone(req);
         case 'GET /api/v1/song/file':
@@ -3822,6 +3902,22 @@ class CompanionServer {
     return trustLoopback &&
         !remote.carried(req) &&
         (req.connectionInfo?.remoteAddress.isLoopback ?? false);
+  }
+
+  bool _factsHere = false;
+
+  /// Starts filling in what songs lack, and says so to the household.
+  void startFacts() {
+    _factsHere = true;
+    facts.start();
+    unawaited(sayRecord(force: true));
+  }
+
+  /// What was filled in here, for a phone's own page of it (5.3).
+  Future<void> _factsForPhone(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final b = req.method == 'POST' ? await _readJson(req) : null;
+    return _json(req, facts.act(b ?? const {}));
   }
 
   /// A song's lyrics for the phone (5.1): kept ones, else looked up here
@@ -5966,6 +6062,7 @@ class CompanionServer {
     return {
       'version': appVersion,
       'notifications': ?notificationsState(),
+      'facts': ?(_factsHere && home.catalogueOpen ? facts.card() : null),
       'name': deviceName,
       'ips': [
         for (final i in ifaces)
@@ -6020,6 +6117,7 @@ class CompanionServer {
       },
       'notify': settings.notify,
       'artist_pictures': settings.artistPictures,
+      'artist_art': showsArtists,
       'companion_update': ?selfUpdate?.toJson(),
       'catalogue': {
         'rev': locations.rev,

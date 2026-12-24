@@ -244,14 +244,23 @@ plain words
       storeLyrics(
         a.db,
         y,
-        SongLyrics(status: 'missing', source: 'lrclib', fetched: now),
+        SongLyrics(status: 'missing', source: kLyricsMissSource, fetched: now),
       );
       expect(songsWantingLyrics(a.db), isEmpty);
       storeLyrics(
         a.db,
         y,
-        const SongLyrics(status: 'missing', source: 'lrclib', fetched: 1),
+        const SongLyrics(
+          status: 'missing',
+          source: kLyricsMissSource,
+          fetched: 1,
+        ),
       );
+      expect(songsWantingLyrics(a.db), [y]);
+      // A miss from before names were cleaned is asked again at once.
+      final old = SongLyrics(status: 'missing', source: 'lrclib', fetched: now);
+      expect(old.stale, isTrue);
+      storeLyrics(a.db, y, old);
       expect(songsWantingLyrics(a.db), [y]);
       expect(lyricsCoverage(a.db), {
         'found': 1,
@@ -354,6 +363,23 @@ plain words
       final l = await lib.find(title: 'X', artist: 'Ann', seconds: 200);
       expect(l.status, 'plain');
       expect(l.text, 'w');
+    });
+
+    test('names are cleaned when they find nothing as they are', () async {
+      answer = (u) =>
+          u.queryParameters['track_name'] == 'X' &&
+              u.queryParameters['artist_name'] == 'Migos'
+          ? {'syncedLyrics': '[00:01.00]hi', 'duration': 200}
+          : u.path.endsWith('/search')
+          ? <Object>[]
+          : null;
+      final l = await lib.find(
+        title: 'X (feat. Bob) Explicit',
+        artist: 'Migos/Lil Uzi Vert',
+        seconds: 200,
+      );
+      expect(l.status, 'synced');
+      expect(asked, hasLength(3));
     });
 
     test('instrumental, missing, busy', () async {

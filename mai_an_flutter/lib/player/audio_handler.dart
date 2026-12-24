@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:maian_native/maian_native.dart';
 
+import '../library/library_pictures.dart';
 import '../stream/stream_path.dart';
 import 'dsp.dart';
 import 'ios_audio_activation.dart';
@@ -597,6 +598,14 @@ class AudioPlayerHandler extends BaseAudioHandler
     if (cur != null && !_artById.containsKey(cur.id)) _ensureArt(cur);
   }
 
+  /// The library's covers changed (5.3): songs without one of their own may
+  /// have one now. The playing song's stays until it is looked up again.
+  void libraryCoversChanged() {
+    final cur = mediaItem.value;
+    _artById.removeWhere((src, _) => src != cur?.id);
+    if (cur != null) unawaited(_ensureArt(cur, again: true));
+  }
+
   /// [item] as the system shows it: the resolved art, and the length the
   /// player measured once it has. The item's own length is the library's,
   /// which can be wrong (a misread variable-bitrate MP3, or a file with
@@ -633,9 +642,9 @@ class AudioPlayerHandler extends BaseAudioHandler
     mediaItem.add(cur.copyWith(duration: d));
   }
 
-  Future<void> _ensureArt(MediaItem item) async {
+  Future<void> _ensureArt(MediaItem item, {bool again = false}) async {
     final src = item.id;
-    if (_artById.containsKey(src)) return;
+    if (!again && _artById.containsKey(src)) return;
     if (_artPending[src] case final pending?) return pending;
     final String path;
     if (src.startsWith('file://')) {
@@ -643,7 +652,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     } else if (src.startsWith('/')) {
       path = src;
     } else {
-      return; // network stream
+      path = ''; // a stream: only the library may have its cover
     }
     final album = item.album ?? '';
     // Album-level key so one decode serves every track on the album; the file
@@ -652,23 +661,42 @@ class AudioPlayerHandler extends BaseAudioHandler
         (album.isEmpty || album == 'Unknown Album' || album == 'Flet Music')
         ? path
         : '${item.artist ?? ''}\u0000$album';
-    return _artPending[src] = () async {
-      final sidecar = await _sidecarFor(path);
-      final resolved = await MaianNative.resolveArtwork(
-        path: path,
-        sidecar: sidecar,
-        key: key,
-      );
-      // iOS: the folder's cover when the file's own can't be read.
-      final out = resolved ?? (Platform.isIOS ? sidecar : null);
-      _artPending.remove(src);
+    void show(String? file) {
       if (_artById.length > 4000) _artById.clear();
-      _artById[src] = out == null ? null : Uri.file(out);
+      _artById[src] = file == null ? null : Uri.file(file);
       final cur = mediaItem.value;
-      if (out != null && cur != null && cur.id == src) {
-        mediaItem.add(cur.copyWith(artUri: Uri.file(out)));
+      if (file != null && cur != null && cur.id == src) {
+        mediaItem.add(cur.copyWith(artUri: Uri.file(file)));
       }
       _changed();
+    }
+
+    return _artPending[src] = () async {
+      String? out;
+      if (path.isNotEmpty) {
+        final sidecar = await _sidecarFor(path);
+        final resolved = await MaianNative.resolveArtwork(
+          path: path,
+          sidecar: sidecar,
+          key: key,
+        );
+        // iOS: the folder's cover when the file's own can't be read.
+        out = resolved ?? (Platform.isIOS ? sidecar : null);
+      }
+      final kept = out != null
+          ? null
+          : await LibraryPictures.coverOf(path.isEmpty ? src : path);
+      if (kept != null) {
+        out = await LibraryPictures.whole(kept, fetch: false);
+        if (out == null) {
+          out = await LibraryPictures.file(kept.hash);
+          // The small one, until the whole one is fetched.
+          if (out != null) show(out);
+          out = await LibraryPictures.whole(kept, fetch: true) ?? out;
+        }
+      }
+      _artPending.remove(src);
+      show(out);
     }();
   }
 

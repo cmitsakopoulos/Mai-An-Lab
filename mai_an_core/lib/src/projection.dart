@@ -13,9 +13,18 @@ import 'tinytag.dart';
 /// the file shows it.
 
 /// The tag fields a projection of [song] owns (see [kOwnableTagFields]):
-/// all of them, since 4.5 every song is the whole catalogue's.
+/// all of them, except what was found online, which stays in the library
+/// ([Catalogue.leavesTag]).
 Set<String> projectedFields(Map<String, Object?> song) => {
-  ...kOwnableTagFields,
+  for (final f in kOwnableTagFields)
+    if (!Catalogue.leavesTag(song, _songField[f] ?? f)) f,
+};
+
+/// The song's names of tag fields that are called otherwise.
+const _songField = {
+  'albumartist': 'album_artist',
+  'tracknumber': 'track_no',
+  'discnumber': 'disc_no',
 };
 
 /// [song] as the tagger takes it. Totals (the song has none) are the file's
@@ -25,9 +34,10 @@ TrackMetadata trackFromSong(
   int trackTotal = 0,
   int discTotal = 0,
 }) {
-  String t(String k) => song[k]?.toString() ?? '';
+  Object? v(String k) => Catalogue.tagOf(song, k);
+  String t(String k) => v(k)?.toString() ?? '';
   final genre = t('genre');
-  int n(String k) => (song[k] as num?)?.toInt() ?? 0;
+  int n(String k) => (v(k) as num?)?.toInt() ?? 0;
   return TrackMetadata(
     id: '',
     title: t('title'),
@@ -43,7 +53,7 @@ TrackMetadata trackFromSong(
     ),
     tracknumber: n('track_no'),
     discnumber: n('disc_no'),
-    isrc: song['isrc'] as String?,
+    isrc: v('isrc') as String?,
     composer: song['composer'] as String?,
     lyrics: song['lyrics'] as String?,
   );

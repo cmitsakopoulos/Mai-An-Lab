@@ -272,6 +272,35 @@ abstract final class MaianNative {
     return cover;
   }
 
+  /// Whether [smallCover] works here. The iPhone's side isn't written yet.
+  static bool get makesSmallCovers => _android;
+
+  /// The cover of the song file at [path] (its own, else [sidecar], its
+  /// folder's) as a JPEG of at most [maxPx] and [maxBytes], with the size of
+  /// the whole picture; null without one.
+  static Future<({Uint8List bytes, int width, int height})?> smallCover({
+    required String path,
+    String? sidecar,
+    required int maxPx,
+    required int maxBytes,
+  }) async {
+    final r = await _invoke<Map<Object?, Object?>>('smallCover', {
+      'path': path,
+      'sidecar': sidecar,
+      'maxPx': maxPx,
+      'maxBytes': maxBytes,
+    });
+    return switch (r) {
+      {
+        'bytes': final Uint8List bytes,
+        'width': final int width,
+        'height': final int height,
+      } =>
+        (bytes: bytes, width: width, height: height),
+      _ => null,
+    };
+  }
+
   /// Dates a cover in the app's cache to now, so that clearing old ones out
   /// leaves it: the screens keep its path for as long as the app runs.
   @visibleForTesting

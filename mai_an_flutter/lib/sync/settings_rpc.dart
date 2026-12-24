@@ -774,6 +774,14 @@ class RemoteSettingsService {
                 'Runs the artist-metadata enrichment pass at launch and after library scans.',
             'value': c.autoEnrichMetadata,
           },
+          {
+            'key': 'general.fill_song_details',
+            'type': 'bool',
+            'label': 'Fill in missing details',
+            'help':
+                'Looks songs up by name on MusicBrainz, Deezer and iTunes, and fills in missing details, covers and artist pictures. Music files are not changed. Left to a computer that does it.',
+            'value': c.fillSongDetails,
+          },
         ],
       },
       if (!isIPhone)

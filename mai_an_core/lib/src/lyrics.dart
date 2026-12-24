@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:sqlite3/sqlite3.dart';
 
+import 'song_match/names.dart';
+
 /// Lyrics (5.1): kept in the catalogue, never in the files. One row per song
 /// in `song_lyrics`, synced whole like a song's analysis, so a device that
 /// looked them up once (the Companion, as a rule) hands every other device
@@ -20,6 +22,10 @@ const kLyricsStatuses = ['synced', 'plain', 'instrumental', 'missing'];
 
 /// A miss is asked again after this long: LRCLIB grows.
 const kLyricsRetryAfter = Duration(days: 30);
+
+/// The source of a miss since 5.3, when lookups began to clean the names they
+/// send. A miss from before (`lrclib`) is asked about once more right away.
+const kLyricsMissSource = 'lrclib+names';
 
 /// When a word of a line is sung: at [ms], from character [at] of the line's
 /// text up to the next word. One at the very end says when the line is over.
@@ -66,8 +72,9 @@ class SongLyrics {
   bool get stale =>
       status == 'missing' &&
       source != 'manual' &&
-      DateTime.now().millisecondsSinceEpoch / 1000 - fetched >
-          kLyricsRetryAfter.inSeconds;
+      (source == 'lrclib' ||
+          DateTime.now().millisecondsSinceEpoch / 1000 - fetched >
+              kLyricsRetryAfter.inSeconds);
 
   /// The timed lines (empty unless [synced]).
   List<LyricLine> get lines => synced ? (parseLrc(text) ?? const []) : const [];
@@ -373,7 +380,8 @@ List<int> songsWantingLyrics(Database db, {int limit = 100000}) {
       'SELECT s.id FROM songs s LEFT JOIN song_lyrics l ON l.song_id = s.id '
       "WHERE COALESCE(TRIM(s.title), '') != '' AND COALESCE(TRIM(s.artist), '') != '' "
       "AND COALESCE(TRIM(s.lyrics), '') = '' "
-      "AND (l.song_id IS NULL OR (l.status = 'missing' AND l.source != 'manual' AND l.fetched < ?)) "
+      "AND (l.song_id IS NULL OR (l.status = 'missing' AND l.source != 'manual' "
+      "AND (l.source = 'lrclib' OR l.fetched < ?))) "
       'ORDER BY s.id LIMIT ?',
       [cutoff, limit],
     ))
@@ -472,6 +480,12 @@ class LrcLib {
     return x == y || x.contains(y) || y.contains(x);
   }
 
+  static SongLyrics _miss() => SongLyrics(
+    status: 'missing',
+    source: kLyricsMissSource,
+    fetched: DateTime.now().millisecondsSinceEpoch / 1000,
+  );
+
   static SongLyrics _of(Map hit, {bool timedOk = true}) {
     final now = DateTime.now().millisecondsSinceEpoch / 1000;
     final synced = hit['syncedLyrics'];
@@ -495,24 +509,49 @@ class LrcLib {
     if (hit['instrumental'] == true) {
       return SongLyrics(status: 'instrumental', source: 'lrclib', fetched: now);
     }
-    return SongLyrics(status: 'missing', source: 'lrclib', fetched: now);
+    return _miss();
   }
 
   /// The lyrics of a song: an exact match first (title, artist, album,
-  /// length), then a search, preferring timed ones close in length. A song
-  /// LRCLIB doesn't know comes back `missing`; a failed lookup throws
-  /// [LyricsLookupError].
+  /// length), then a search, preferring timed ones close in length. Where
+  /// that finds no timed ones, the same with the names cleaned ("(Explicit)"
+  /// and guests left out). A song LRCLIB doesn't know comes back `missing`; a
+  /// failed lookup throws [LyricsLookupError].
   Future<SongLyrics> find({
     required String title,
     required String artist,
     String album = '',
     double? seconds,
   }) async {
-    final now = DateTime.now().millisecondsSinceEpoch / 1000;
-    if (title.isEmpty || artist.isEmpty) {
-      return SongLyrics(status: 'missing', source: 'lrclib', fetched: now);
-    }
+    if (title.isEmpty || artist.isEmpty) return _miss();
     final dur = seconds?.round();
+    final asIs = await _ask(title, artist, album, dur);
+    if (asIs != null && (asIs.synced || asIs.status == 'instrumental')) {
+      return asIs;
+    }
+    final t = cleanTitle(title), a = leadArtist(artist);
+    if (t == title && a == artist) return asIs ?? _miss();
+    final SongLyrics? cleaned;
+    try {
+      cleaned = await _ask(t, a, album, dur);
+    } on LyricsLookupError {
+      if (asIs != null) return asIs;
+      rethrow;
+    }
+    // Plain words found for the song as it is named are kept over plain
+    // words found for the cleaned name.
+    return cleaned != null && (asIs == null || cleaned.synced)
+        ? cleaned
+        : asIs ?? _miss();
+  }
+
+  /// What LRCLIB has under just these names; null for nothing.
+  Future<SongLyrics?> _ask(
+    String title,
+    String artist,
+    String album,
+    int? dur,
+  ) async {
     final exact = await _get(
       Uri.parse('$base/get').replace(
         queryParameters: {
@@ -528,10 +567,9 @@ class LrcLib {
       if (l.synced || l.status == 'instrumental') return l;
       // Plain only: a search may have a timed version of the same song.
       final better = await _search(title, artist, dur, timedOnly: true);
-      return better ?? l;
+      return better ?? (l.found ? l : null);
     }
-    return await _search(title, artist, dur) ??
-        SongLyrics(status: 'missing', source: 'lrclib', fetched: now);
+    return _search(title, artist, dur);
   }
 
   Future<SongLyrics?> _search(

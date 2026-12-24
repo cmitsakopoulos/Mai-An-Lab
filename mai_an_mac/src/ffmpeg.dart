@@ -279,9 +279,14 @@ class Ffmpeg {
 
   /// A JPEG of the image [src] at most [max] px on its longer side (never
   /// enlarged), written to [out]. False when ffmpeg can't read it.
-  Future<bool> coverJpeg(String src, String out, {int max = 320}) async {
+  Future<bool> coverJpeg(
+    String src,
+    String out, {
+    int max = 320,
+    int quality = 3,
+  }) async {
     try {
-      final r = await _run(coverJpegArgs(src, out, max: max));
+      final r = await _run(coverJpegArgs(src, out, max: max, quality: quality));
       final f = File(out);
       if (r.exitCode == 0 && f.existsSync() && f.lengthSync() > 0) return true;
     } catch (_) {}
@@ -289,6 +294,22 @@ class Ffmpeg {
       File(out).deleteSync();
     } catch (_) {}
     return false;
+  }
+
+  /// The width and height of the picture in [src] (an image, or the cover in
+  /// an audio file), or null.
+  Future<({int width, int height})?> pictureSize(String src) async {
+    try {
+      final r = await _run(['-hide_banner', '-i', src]);
+      final m = RegExp(
+        r'Video: .*?[ ,](\d{2,5})x(\d{2,5})',
+      ).firstMatch('${r.stderr}');
+      return m == null
+          ? null
+          : (width: int.parse(m[1]!), height: int.parse(m[2]!));
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Convert [src] to [profile] at [outPath] via an atomic sibling temp file.
@@ -479,7 +500,12 @@ int? _bitDepthFromSampleFmt(String? fmt) => switch (fmt) {
 /// ffmpeg's arguments for [Ffmpeg.coverJpeg]: fit inside [max]×[max]
 /// keeping the aspect, never larger than the original, one frame, a good
 /// JPEG (`-q:v 3`); a PNG's transparency goes on black, as `sips` did.
-List<String> coverJpegArgs(String src, String out, {int max = 320}) => [
+List<String> coverJpegArgs(
+  String src,
+  String out, {
+  int max = 320,
+  int quality = 3,
+}) => [
   '-hide_banner',
   '-loglevel',
   'error',
@@ -492,7 +518,7 @@ List<String> coverJpegArgs(String src, String out, {int max = 320}) => [
   '-frames:v',
   '1',
   '-q:v',
-  '3',
+  '$quality',
   '-f',
   'mjpeg',
   out,

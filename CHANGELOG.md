@@ -13,6 +13,27 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Added
 
+- **Missing details can fill themselves in** (phone and Companion). Off until
+  you agree: Home asks once, on the computer, or on the phone if there is no
+  computer. Songs without a year, genre, track number, ISRC or MusicBrainz ID
+  are looked up on MusicBrainz, Deezer and iTunes, and a gap is filled only
+  when independent sources agree. What a song already says is never changed or
+  questioned. After the first 20 songs it stops and shows what it found, and
+  goes on when you say so. What was found stays in the library, on all your
+  devices, and is never written into a music file; your own edits still are.
+  Tools → Metadata and Settings → Metadata show it all, with Undo and Undo
+  all; what you undo stays empty. One computer does it for all your devices,
+  or the phone itself without one (while the app is open, not on mobile data).
+  Song and artist names go to those services.
+  *(Untested on devices.)*
+- **Covers and artist pictures in the library** (phone and Companion). With the
+  same switch on, small copies of the covers in your files are kept in the
+  library and synced, so every device shows them, for streamed songs and
+  offline too. Only albums without a cover get one, from Deezer or the Cover
+  Art Archive, and artists get their picture, both from the matched song
+  rather than the name alone. Music files are not touched. On the iPhone,
+  reading the covers in its own files is still to come.
+  *(Untested on devices.)*
 - **The equalizer and Punch on one graph** (phone and Companion). The line is
   the equalizer, the outline shows where Punch aims, and what Punch is lifting
   lights up as you listen. Drag a point, or tap it to type a value. The bars

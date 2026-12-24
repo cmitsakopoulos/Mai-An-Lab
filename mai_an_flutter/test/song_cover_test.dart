@@ -103,7 +103,18 @@ void main() {
     SongCovers.forget();
     await t.pump();
     expect(asked, hasLength(2));
+    expect(find.byType(Image), findsOneWidget, reason: 'until the answer');
+    // The same file with another picture in it is read anew.
+    final before = t.state(find.byType(Image));
+    answers['/m/0.flac']!.complete('/covers/0.jpg');
+    await t.pump();
+    await t.pump();
+    expect(t.state(find.byType(Image)), isNot(same(before)));
+
+    SongCovers.forget();
+    await t.pump();
     answers['/m/0.flac']!.complete(null);
+    await t.pump();
     await t.pump();
     expect(find.byType(Image), findsNothing);
   });

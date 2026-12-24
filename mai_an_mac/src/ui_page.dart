@@ -91,6 +91,7 @@ const uiHtml = r'''<!doctype html>
       <div class="card" id="notifCard" hidden></div>
       <div class="hero" id="hero" hidden></div>
       <div class="card" id="foldersCard" hidden style="margin-top:16px"></div>
+      <div class="card" id="factsCard" hidden style="margin-top:16px"></div>
       <div class="card" id="nowCard" hidden style="margin-top:16px"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Right now</h2></div><div id="now"></div></div>
       <section class="sec" id="sec-releases" hidden></section>
       <section class="sec" id="sec-mine" hidden></section>
@@ -284,6 +285,7 @@ const uiHtml = r'''<!doctype html>
         <span class="grow"></span>
         <div class="row" id="metaHeadRight" style="gap:8px;flex-wrap:wrap"></div>
       </div>
+      <div id="metaFacts"></div>
       <div id="metaBody"></div>
     </div>
     <div id="libReview" hidden>

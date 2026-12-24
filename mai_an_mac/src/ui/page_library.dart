@@ -303,7 +303,7 @@ async function renderBrowser(s) {
   const countEl = $('libGroupCount');
   if (countEl) countEl.textContent = compact(list.length) + ' ' + (list.length === 1 ? by : kind);
 
-  const sig = JSON.stringify([kind, LB.gsort, LB.gdesc, LB.gq, LB.gLimit, L.at, L.rev, s.artist_pictures, app.canDo('play_paths'), list.length, list[0] && list[0].name]);
+  const sig = JSON.stringify([kind, LB.gsort, LB.gdesc, LB.gq, LB.gLimit, L.at, L.rev, s.artist_art, app.canDo('play_paths'), list.length, list[0] && list[0].name]);
   if (sig === LB.gSig) return;
   LB.gSig = sig;
   const grid = $('libGrid');
@@ -320,7 +320,7 @@ async function renderBrowser(s) {
       const covs = (g.covers && g.covers.length) ? g.covers : (g.cover ? [g.cover] : []);
       art = covs.length > 1 ? mosaic(covs.map(p => ({p})), {glyph: 'disc'}) : coverArt(covs[0] || '', {seed: g.name + (g.artist || '')});
     } else if (by === 'artist') {
-      art = s.artist_pictures ? artistArt(g.name) : mosaic((g.covers || []).map(p => ({p})), {color: '#30D158', glyph: 'user'});
+      art = s.artist_art ? artistArt(g.name) : mosaic((g.covers || []).map(p => ({p})), {color: '#30D158', glyph: 'user'});
     } else {
       art = mosaic((g.covers || []).map(p => ({p})), {color: '#5E5CE6', glyph: 'spark'});
     }

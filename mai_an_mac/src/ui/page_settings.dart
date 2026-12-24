@@ -723,7 +723,7 @@ export function initSettings() {
   $('notify').addEventListener('change', e => post('/api/notify', {on: e.target.checked}));
   $('cuAuto').addEventListener('change', e => post('/api/companion-update/auto', {on: e.target.checked}));
   $('artistPics').addEventListener('change', e => {
-    if (app.S) app.S.artist_pictures = e.target.checked;
+    if (app.S) app.S.artist_pictures = app.S.artist_art = e.target.checked;
     if (e.target.checked) forgetArtists();
     post('/api/artist-pictures', {on: e.target.checked});
   });

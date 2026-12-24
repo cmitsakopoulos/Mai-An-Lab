@@ -14,6 +14,7 @@ import 'sync_schema.dart';
 export 'sync_schema.dart'
     show
         kSyncDefaultLimit,
+        kSyncPageChars,
         songSyncFields,
         fileSyncFields,
         locationSyncFields,
@@ -243,6 +244,35 @@ class SyncEngine implements SyncHooks {
         rethrow;
       }
     }
+    if (state('artwork_read') == null) {
+      // 5.3: an older build kept artists' pictures, where covers came from and
+      // which facts were found online without reading them.
+      db.execute('SAVEPOINT sync_artwork');
+      try {
+        e.quiet(() {
+          for (final r in db.select(
+            "SELECT DISTINCT entity, key FROM sync_log WHERE entity = 'artwork' "
+            "OR (entity = 'artist' AND field = 'picture') "
+            "OR (entity = 'song' AND substr(field, 1, 6) = 'found_')",
+          )) {
+            final key = r['key'] as String;
+            e._readable(
+              () => switch (r['entity']) {
+                'artwork' => e._artwork(key),
+                'song' => e._song(e._merges().of(key), e._merges()),
+                _ => e._facts('artist', key),
+              },
+            );
+          }
+        });
+        init('artwork_read', 1);
+        db.execute('RELEASE sync_artwork');
+      } catch (_) {
+        db.execute('ROLLBACK TO sync_artwork');
+        db.execute('RELEASE sync_artwork');
+        rethrow;
+      }
+    }
     if (state('device_gone_read') == null) {
       // An older build may already have relayed that a device was forgotten.
       db.execute('SAVEPOINT sync_device_gone');
@@ -315,25 +345,51 @@ class SyncEngine implements SyncHooks {
   /// Up to [limit] changes the holder of [theirs] has not seen, in the order
   /// they came to this log (so each row's causes come before it, except where
   /// a newer change moved a row to the end: the receiver waits for those).
-  List<SyncRow> pull(Map<String, int> theirs, {int limit = kSyncDefaultLimit}) {
-    return [
-      for (final r in db.select(
-        'WITH v AS (SELECT key AS origin, value AS seq FROM json_each(?)) '
-        'SELECT l.* FROM sync_log l LEFT JOIN v ON v.origin = l.origin '
-        'WHERE l.seq > COALESCE(v.seq, 0) '
-        'AND NOT (${DownloadHistory.privateCellSql}) ORDER BY l.id LIMIT ?',
-        [jsonEncode(theirs), limit],
-      ))
-        SyncRow(
-          origin: r['origin'] as String,
-          seq: r['seq'] as int,
-          entity: r['entity'] as String,
-          key: r['key'] as String,
-          field: r['field'] as String,
-          value: r['value'] as String?,
-          clock: r['clock'] as String,
-        ),
-    ];
+  List<SyncRow> pull(
+    Map<String, int> theirs, {
+    int limit = kSyncDefaultLimit,
+  }) => pullUpTo(theirs, limit: limit).rows;
+
+  /// [pull], ending once the page holds [chars] characters: `cut` then, and
+  /// at least one change.
+  ({List<SyncRow> rows, bool cut}) pullUpTo(
+    Map<String, int> theirs, {
+    required int limit,
+    int? chars,
+  }) {
+    final out = <SyncRow>[];
+    var size = 0;
+    final st = db.prepare(
+      'WITH v AS (SELECT key AS origin, value AS seq FROM json_each(?)) '
+      'SELECT l.* FROM sync_log l LEFT JOIN v ON v.origin = l.origin '
+      'WHERE l.seq > COALESCE(v.seq, 0) '
+      'AND NOT (${DownloadHistory.privateCellSql}) ORDER BY l.id LIMIT ?',
+    );
+    try {
+      final rows = st.selectCursor([jsonEncode(theirs), limit]);
+      while (rows.moveNext()) {
+        final r = rows.current;
+        final value = r['value'] as String?;
+        size += value?.length ?? 0;
+        if (chars != null && size > chars && out.isNotEmpty) {
+          return (rows: out, cut: true);
+        }
+        out.add(
+          SyncRow(
+            origin: r['origin'] as String,
+            seq: r['seq'] as int,
+            entity: r['entity'] as String,
+            key: r['key'] as String,
+            field: r['field'] as String,
+            value: value,
+            clock: r['clock'] as String,
+          ),
+        );
+      }
+    } finally {
+      st.close();
+    }
+    return (rows: out, cut: false);
   }
 
   // ── Applying ──
@@ -587,7 +643,9 @@ class SyncEngine implements SyncHooks {
     for (final f in fields) {
       final value = c[f]?.value;
       if (row.first[f]?.toString() == value?.toString()) continue;
-      if (f == 'artwork' && value != null) _artworkStub('$value');
+      if ((f == 'artwork' || f == 'picture') && value != null) {
+        _artworkStub('$value');
+      }
       sets.add('$f = ?');
       args.add(value);
     }
@@ -610,10 +668,11 @@ class SyncEngine implements SyncHooks {
     if (f == null) return;
     final thumb = f['thumb'] as String?;
     db.execute(
-      'INSERT INTO artwork (hash, type, size, width, height, thumb) '
-      'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (hash) DO UPDATE SET '
+      'INSERT INTO artwork (hash, type, size, width, height, thumb, origin, '
+      'url) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (hash) DO UPDATE SET '
       'type = excluded.type, size = excluded.size, width = excluded.width, '
-      'height = excluded.height, thumb = excluded.thumb',
+      'height = excluded.height, thumb = excluded.thumb, '
+      'origin = excluded.origin, url = excluded.url',
       [
         hash,
         f['type'],
@@ -621,6 +680,8 @@ class SyncEngine implements SyncHooks {
         f['width'],
         f['height'],
         thumb == null || thumb.isEmpty ? null : _unhex(thumb),
+        f['origin'],
+        f['url'],
       ],
     );
   }
@@ -976,6 +1037,10 @@ class SyncEngine implements SyncHooks {
       }
     }
     final meta = {for (final f in Catalogue.songFields) f: fields[f]?.value};
+    final found = {
+      for (final f in Catalogue.foundFields)
+        f: fields['found_$f']?.value as String?,
+    };
     if (meta['artwork'] != null) _artworkStub('${meta['artwork']}');
     final duration = (fields['duration']?.value as num?)?.toDouble();
     final createdAt = (fields['created']?.value as num?)?.toDouble();
@@ -985,6 +1050,7 @@ class SyncEngine implements SyncHooks {
         meta,
         duration: duration,
         created: createdAt,
+        found: found,
       );
     } else {
       final cur = cat.song(row)!;
@@ -992,7 +1058,8 @@ class SyncEngine implements SyncHooks {
       for (final f in Catalogue.songFields) {
         if (cur[f]?.toString() != meta[f]?.toString()) changes[f] = meta[f];
       }
-      if (changes.isNotEmpty) {
+      found.removeWhere((f, v) => cur['found_$f'] == v);
+      if (changes.isNotEmpty || found.isNotEmpty) {
         // The newest change's origin is the author.
         final who = [
           for (final f in changes.keys)
@@ -1002,6 +1069,7 @@ class SyncEngine implements SyncHooks {
           row,
           changes,
           author: who.isEmpty ? 'sync' : 'sync:${_short(who.first.origin)}',
+          found: found,
         );
       }
       if ((cur['duration'] as num?)?.toDouble() != duration &&
@@ -1511,17 +1579,36 @@ class SyncEngine implements SyncHooks {
     db.execute(log('merge', "'$other|$survivor'", '', "'{}'"));
     // The merged song says what it is now, as newer than anything either had,
     // so another device that merges the same two gets the same fields.
+    void say(String f) => db.execute(
+      log(
+        'song',
+        's.uid',
+        f,
+        'json_quote(s.$f)',
+        from: 'FROM songs s WHERE s.id = ?',
+      ),
+      [keepId],
+    );
+    final now = db.select('SELECT * FROM songs WHERE id = ?', [keepId]).first;
     for (final f in songSyncFields) {
-      db.execute(
-        log(
-          'song',
-          's.uid',
+      if (now[f] != null || f == 'duration') say(f);
+    }
+    // Blank is said only where one of the two was emptied, and at a time of
+    // its own: that tells it from what older builds said of every field.
+    final emptied = [
+      for (final f in songSyncFields)
+        if (now[f] == null &&
+            f != 'duration' &&
+            db.select(
+              "SELECT 1 FROM sync_log WHERE entity = 'song' "
+              'AND key IN (?, ?) AND field = ?',
+              [dropUid, keepUid, f],
+            ).isNotEmpty)
           f,
-          'json_quote(s.$f)',
-          from: 'FROM songs s WHERE s.id = ?',
-        ),
-        [keepId],
-      );
+    ];
+    if (emptied.isNotEmpty) {
+      db.execute(syncTickSql);
+      emptied.forEach(say);
     }
     db.execute("UPDATE sync_state SET v = v + $i WHERE k = 'seq'");
     // The merged song has the newest analysis either had, as every other
