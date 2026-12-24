@@ -677,4 +677,84 @@ void main() {
     await expectInStep();
     expect(qPaths(), ['/music/song3.mp3']);
   });
+
+  group('listening along', () {
+    final theirs = QueueEntry.fromTrack(track(9));
+
+    test('the own queue waits and comes back', () async {
+      await c.playTrack(library[1], context: library);
+      await c.settled;
+      c.followSong(theirs, at: const Duration(seconds: 30), playing: true);
+      await expectInStep();
+      expect(c.followsFriend, isTrue);
+      expect(qPaths(), ['/music/song9.mp3']);
+      expect(backend.position, const Duration(seconds: 30));
+
+      // Killed now, the app starts with the listener's own songs.
+      await c.saveQueue();
+      final s = jsonDecode(
+        File('${dir.path}/queue_state.json').readAsStringSync(),
+      );
+      expect((s['queue'] as List).length, 2);
+
+      String? said;
+      final sub = c.messages.listen((m) => said = m);
+      addTearDown(sub.cancel);
+      c.next();
+      await c.settled;
+      expect(said, PlayerController.friendPicks);
+      expect(qPaths(), ['/music/song9.mp3']);
+
+      c.unfollow();
+      await expectInStep();
+      expect(c.followsFriend, isFalse);
+      expect(qPaths(), [
+        '/music/song9.mp3',
+        '/music/song2.mp3',
+        '/music/song3.mp3',
+      ]);
+    });
+
+    test('shuffle and repeat are off meanwhile', () async {
+      await c.playTrack(library[0], context: library);
+      await c.toggleShuffle();
+      c.cycleRepeat();
+      await c.settled;
+      final repeat = backend.repeat;
+      expect(repeat, isNot(Repeat.none));
+      c.followSong(theirs, at: Duration.zero, playing: true);
+      await c.settled;
+      expect(backend.repeat, Repeat.none);
+      expect(backend.shuffleOn, isFalse);
+      c.unfollow();
+      await pumpEventQueue();
+      await c.settled;
+      expect(backend.repeat, repeat);
+      expect(backend.shuffleOn, isTrue);
+      expect(c.queue.length, 4);
+    });
+
+    test('songs chosen meanwhile stay', () async {
+      await c.playTrack(library[0], context: library);
+      c.followSong(theirs, at: Duration.zero, playing: true);
+      await c.playTrack(library[2], context: [library[2]]);
+      await c.settled;
+      c.unfollow();
+      await expectInStep();
+      expect(qPaths(), ['/music/song3.mp3']);
+    });
+  });
+
+  test("shuffled, guests' songs play next, in turn", () async {
+    await c.playTrack(library[0], context: library);
+    await c.toggleShuffle();
+    await c.settled;
+    await c.queueGuest(track(7));
+    await c.queueGuest(track(8));
+    await c.settled;
+    expect(
+      [for (final r in c.comingUp.take(2)) r.path],
+      ['/music/song7.mp3', '/music/song8.mp3'],
+    );
+  });
 }

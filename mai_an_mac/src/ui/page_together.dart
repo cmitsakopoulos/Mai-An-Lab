@@ -167,6 +167,7 @@ function withCard(...parts) {
 function activity() {
   const out = [], L = info.listen || {};
   for (const f of (info.friends || []).filter(f => f.state === 'pendingIn')) out.push({ic: 'people', t: f.name + ' wants to be friends'});
+  if (L.joining && !L.following) out.push({ic: 'play', t: 'Joining ' + L.joining.name + '…'});
   if (L.following) out.push({ic: 'play', t: 'Listening along with ' + L.following.name});
   const lead = L.leading || [];
   if (lead.length) out.push({ic: 'people', t: lead.map(x => x.name).join(', ') + (lead.length === 1 ? ' is' : ' are') + ' listening along with you'});
@@ -213,10 +214,17 @@ function tickShow(roll) {
 
 function playing() {
   const L = info.listen || {}, now = info.now || [], rows = [];
+  if (L.joining && !L.following) {
+    rows.push(el('div', {class: 'tg-row'},
+      el('div', {class: 'grow small'}, 'Joining ' + L.joining.name + '…', el('div', {class: 'tiny mute'}, 'Asking their Mai An'))));
+  }
   if (L.following) {
+    const f = L.following, song = f.song && f.song.title;
+    const how = !song ? 'Nothing is playing yet' : f.status === 'loading' ? 'Getting ' + song + ' ready…' : f.status === 'held' ? song + ' · paused here'
+      : f.status === 'waiting' ? song + ' can\'t play here · waiting for the next song' : songLine(f.song) + (f.playing ? '' : ' · ' + f.name + ' paused');
     rows.push(el('div', {class: 'tg-row'},
       el('div', {class: 'grow small'}, badge('Listening along', 'acc'), ' with ' + L.following.name,
-        el('div', {class: 'tiny mute'}, L.following.song ? songLine(L.following.song) + (L.following.playing ? '' : ' · paused') : 'Waiting for a song')),
+        el('div', {class: 'tiny mute'}, how)),
       btn('Leave', () => act('listen/leave'), 'ghost')));
   }
   const lead = L.leading || [];
@@ -230,7 +238,7 @@ function playing() {
     }
   }
   for (const n of now) {
-    if (L.following && L.following.friend === n.friend) continue;
+    if ((L.following || L.joining || {}).friend === n.friend) continue;
     const m = n.match || {};
     const tag = m.where === 'none' ? badge('Not in your library', 'dev') : m.confidence === 'probable' ? badge('Probably in yours', 'warn') : badge('In your library', 'ok');
     rows.push(el('div', {class: 'tg-row'},

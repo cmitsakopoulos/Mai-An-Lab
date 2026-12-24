@@ -14,8 +14,8 @@ import 'downloads/downloads_page.dart';
 import 'downloads/download_queue.dart';
 import 'library/browse_controller.dart';
 import 'library/library_controller.dart';
-import 'library/grey_actions.dart' show streamGrey;
-import 'stream/stream_path.dart' show streamedSong;
+import 'library/grey_actions.dart' show allowGreyStream, streamGrey;
+import 'stream/stream_path.dart' show streamPath, streamedSong;
 import 'together/together_screen.dart';
 import 'package:mai_an_core/friends.dart' show friendErrorText;
 import 'package:maian_native/maian_native.dart';
@@ -31,6 +31,7 @@ import 'library/selection.dart';
 import 'onboarding/first_run_permissions.dart';
 import 'onboarding/onboarding.dart';
 import 'player/player_controller.dart';
+import 'player/queue_entry.dart' show QueueEntry;
 import 'player/ui/mini_player.dart';
 import 'search/landing_controller.dart';
 import 'search/search_controller.dart';
@@ -210,6 +211,12 @@ class AppShellState extends State<AppShell> {
         ))
         ..playerNow = _playerForFriends
         ..obey = _obeyListen
+        ..canStream = _canStream
+        ..cantFollow = (() => widget.player.value?.computer?.active == true
+            ? 'Music plays on your computer now. Bring it back to this phone '
+                  'to listen along.'
+            : null)
+        ..onFollowEnd = (() => widget.player.value?.unfollow())
         ..onListenNote = (t) =>
             notify('Listening along', t, navigateTo: 'together');
       // Replies typed on message notifications: now, and any kept from
@@ -421,15 +428,7 @@ class AppShellState extends State<AppShell> {
       );
     }
     final path = p.currentPath;
-    final rows = p.queue.entries;
-    final next = [
-      for (
-        var i = p.queue.currentIndex + 1;
-        i < rows.length && i < p.queue.currentIndex + 201;
-        i++
-      )
-        rows[i].path,
-    ];
+    final next = [for (final r in p.comingUp.take(200)) r.path];
     final local = [
       for (final x in [path, ...next])
         if (streamedSong(x) == null) x,
@@ -446,23 +445,34 @@ class AppShellState extends State<AppShell> {
     );
   }
 
-  /// Puts a guest's song at the end of the queue; false when this phone
-  /// has no file for it.
+  /// Puts a guest's song next in the queue, behind the other guests'; false
+  /// when this phone has no file for it.
   Future<bool> _addPartySong(String uid, String by) async {
     final p = widget.player.value;
     final t = await widget.settings?.sync?.party?.repository()?.trackOfSong(
       uid,
     );
     if (p == null || t == null || t.path.isEmpty) return false;
-    p.queueLast(t);
+    await p.queueGuest(t);
     return true;
   }
 
-  ({String path, String? songUid, int posMs, bool playing})
+  bool _canStream() {
+    final sync = widget.settings?.sync;
+    return sync != null && sync.isConnected && sync.streamer != null;
+  }
+
+  ({String path, String? songUid, int posMs, bool playing, bool stopped})
   _playerForFriends() {
     final p = widget.player.value;
     if (p == null || p.stopped) {
-      return (path: '', songUid: null, posMs: 0, playing: false);
+      return (
+        path: '',
+        songUid: null,
+        posMs: 0,
+        playing: false,
+        stopped: p != null,
+      );
     }
     final path = p.currentPath;
     return (
@@ -470,11 +480,13 @@ class AppShellState extends State<AppShell> {
       songUid: streamedSong(path),
       posMs: p.livePosition.inMilliseconds,
       playing: p.playing,
+      stopped: false,
     );
   }
 
   /// Does what listening along asks: this phone's copy of the leader's
-  /// song (or the household's, streamed), at their place.
+  /// song (or the household's, streamed), at their place. A song that can't
+  /// play is left out: the runtime asks once more, then waits for the next.
   Future<void> _obeyListen(Map<String, Object?> o, int ageMs) async {
     final p = widget.player.value;
     if (p == null) return;
@@ -486,9 +498,29 @@ class AppShellState extends State<AppShell> {
         final uid = o['song_uid'];
         if (uid is! String) return;
         final took = Stopwatch()..start();
-        await _playFriendSong(uid, null);
-        p.seek(Duration(milliseconds: pos(took.elapsedMilliseconds)));
-        if (!playing) p.pause();
+        final f = widget.settings?.sync?.friends;
+        final t = await f?.repository()?.trackOfSong(uid);
+        if (t == null) return;
+        var row = QueueEntry.fromTrack(t);
+        if (t.path.isEmpty) {
+          final sync = widget.settings?.sync;
+          if (!await allowGreyStream(
+            sync,
+            uid,
+            t.title,
+            say: (m) => notifyText('Listening along', m),
+          )) {
+            return;
+          }
+          row = row.withTags({'path': streamPath(uid)});
+        }
+        // Left while the song was looked up.
+        if ((f?.state['listen'] as Map?)?['following'] == null) return;
+        p.followSong(
+          row,
+          at: Duration(milliseconds: pos(took.elapsedMilliseconds)),
+          playing: playing,
+        );
       case 'seek':
         p.seek(Duration(milliseconds: pos()));
       case 'play':
@@ -669,6 +701,9 @@ class AppShellState extends State<AppShell> {
         ..onNewShared = null
         ..playerNow = null
         ..obey = null
+        ..canStream = null
+        ..cantFollow = null
+        ..onFollowEnd = null
         ..onListenNote = null;
     }
     _replies?.cancel();

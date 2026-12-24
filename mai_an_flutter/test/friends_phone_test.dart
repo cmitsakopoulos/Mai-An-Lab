@@ -168,7 +168,13 @@ void main() {
         var reported = 0;
         f.playerNow = () {
           reported++;
-          return (path: '', songUid: null, posMs: 0, playing: false);
+          return (
+            path: '',
+            songUid: null,
+            posMs: 0,
+            playing: false,
+            stopped: false,
+          );
         };
         await f.report();
         expect(reported, 0, reason: 'listen_on is off');
@@ -179,6 +185,18 @@ void main() {
               (e) => e.message,
               'message',
               'Not a friend',
+            ),
+          ),
+        );
+        // Playing on a computer: refused before anything is asked.
+        f.cantFollow = () => 'On your computer';
+        await expectLater(
+          f.act('listen/join', {'friend': 'nobody'}),
+          throwsA(
+            isA<FriendActionRefused>().having(
+              (e) => e.message,
+              'message',
+              'On your computer',
             ),
           ),
         );

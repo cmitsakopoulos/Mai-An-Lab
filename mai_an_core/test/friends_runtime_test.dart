@@ -389,9 +389,7 @@ void main() {
                 song,
               ]).single['uid']
               as String;
-      ap.rt.listen.report(
-        PlayerNow(songUid: uid, posMs: 0, playing: true),
-      );
+      ap.rt.listen.report(PlayerNow(songUid: uid, posMs: 0, playing: true));
       later(linger);
       ap.rt.standIn = ac.store.deviceUid;
       await ap.rt.tick();
@@ -1188,10 +1186,21 @@ void main() {
       );
       expect(step.order, isNull);
 
-      // Drifted 400 ms, more than 3 s after the load: seek.
+      // A little off is not worth a jump in the music.
       later(3000);
       step = bp.rt.listen.report(
-        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 14900, playing: true),
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 14800, playing: true),
+      );
+      expect(step.order, isNull);
+
+      // Drifted 700 ms: looked at once more, then a seek.
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 15200, playing: true),
+      );
+      expect(step.order, isNull);
+      expect(step.everyMs, 1000);
+      step = bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, y), posMs: 15200, playing: true),
       );
       expect(step.order!.kind, ListenOrderKind.seek);
       expect(step.order!.posMs, closeTo(14500, 20));
@@ -1250,13 +1259,125 @@ void main() {
       expect(step.order!.songUid, uidOf(bp.dev, w2));
 
       // Ben picks something else a while later: he took over.
-      later(5000);
+      later(1000);
+      bp.rt.listen.report(
+        PlayerNow(songUid: uidOf(bp.dev, w2), posMs: 1000, playing: true),
+      );
+      later(4000);
       step = bp.rt.listen.report(
         PlayerNow(songUid: uidOf(bp.dev, y), posMs: 0, playing: true),
       );
       expect(step.order, isNull);
       await flush();
       expect((bp.rt.toJson()['listen']! as Map)['following'], isNull);
+      expect((ap.rt.toJson()['listen']! as Map)['leading'], isEmpty);
+    });
+
+    Map<Object?, Object?>? following(RtDev d) =>
+        (d.rt.toJson()['listen']! as Map)['following'] as Map?;
+
+    /// Ana plays 'One' from the start and Ben follows, in step.
+    Future<(RtDev, RtDev, String, String)> together() async {
+      final (ap, bp) = await friends();
+      final (x, y) = song(ap, bp, 'One');
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, x), posMs: 0, playing: true),
+      );
+      await flush();
+      await bp.rt.listen.join(bp.store.friends.single.identity);
+      await flush();
+      expect(
+        bp.rt.listen.report(const PlayerNow()).order!.kind,
+        ListenOrderKind.load,
+      );
+      expect(following(bp)!['status'], 'loading');
+      return (ap, bp, uidOf(ap.dev, x), uidOf(bp.dev, y));
+    }
+
+    test('a report that waited its turn is not drift', () async {
+      final (_, bp, _, y) = await together();
+      later(10000);
+      final read = b.now;
+      // Something else kept the library busy for two seconds.
+      later(2000);
+      for (var i = 0; i < 3; i++) {
+        final step = bp.rt.listen.report(
+          PlayerNow(songUid: y, posMs: 10000, playing: true, at: read),
+        );
+        expect(step.order, isNull);
+        expect(step.everyMs, 3000);
+      }
+      expect(following(bp)!['status'], 'on');
+    });
+
+    test('a player that is slow to seek: learned, not chased', () async {
+      final (_, bp, _, y) = await together();
+      // Its clock: it lands 600 ms behind wherever it is sent.
+      var from = 0, at = b.now, seeks = 0;
+      void land(ListenOrder o) {
+        from = o.posMs - 600;
+        at = b.now;
+      }
+
+      from = -2500;
+      for (var s = 0; s < 60; s++) {
+        later(1000);
+        final step = bp.rt.listen.report(
+          PlayerNow(songUid: y, posMs: from + b.now - at, playing: true),
+        );
+        if (step.order case final o?) {
+          expect(o.kind, ListenOrderKind.seek);
+          seeks++;
+          land(o);
+        }
+      }
+      expect(seeks, lessThanOrEqualTo(2));
+    });
+
+    test('a pause here stays one when their next song starts', () async {
+      final (ap, bp, _, y) = await together();
+      final (n, n2) = song(ap, bp, 'Next');
+      later(3000);
+      bp.rt.listen.report(PlayerNow(songUid: y, posMs: 3000, playing: true));
+      later(3000);
+      bp.rt.listen.report(PlayerNow(songUid: y, posMs: 4000));
+      expect(following(bp)!['status'], 'held');
+      ap.rt.listen.report(
+        PlayerNow(songUid: uidOf(ap.dev, n), posMs: 0, playing: true),
+      );
+      await flush();
+      var step = bp.rt.listen.report(PlayerNow(songUid: y, posMs: 4000));
+      expect(step.order!.kind, ListenOrderKind.load);
+      expect(step.order!.playing, false);
+      later(4000);
+      final next = uidOf(bp.dev, n2);
+      step = bp.rt.listen.report(PlayerNow(songUid: next));
+      expect(step.order, isNull);
+      // Play again: straight to where she is.
+      step = bp.rt.listen.report(PlayerNow(songUid: next, playing: true));
+      expect(step.order!.kind, ListenOrderKind.seek);
+      expect(step.order!.posMs, closeTo(4000, 50));
+    });
+
+    test('a song that never comes is given up, not asked forever', () async {
+      final (_, bp, _, _) = await together();
+      var loads = 1;
+      for (var s = 0; s < 40; s++) {
+        later(1000);
+        final step = bp.rt.listen.report(const PlayerNow());
+        if (step.order?.kind == ListenOrderKind.load) loads++;
+      }
+      expect(loads, 2);
+      expect(following(bp)!['status'], 'waiting');
+    });
+
+    test('stopping the player leaves', () async {
+      final (ap, bp, _, y) = await together();
+      later(1000);
+      bp.rt.listen.report(PlayerNow(songUid: y, posMs: 1000, playing: true));
+      bp.rt.listen.report(const PlayerNow(stopped: true));
+      await flush();
+      expect(following(bp), isNull);
       expect((ap.rt.toJson()['listen']! as Map)['leading'], isEmpty);
     });
 

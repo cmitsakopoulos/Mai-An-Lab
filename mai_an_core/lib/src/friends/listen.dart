@@ -12,15 +12,36 @@ import 'store.dart';
 /// (its uid, null when nothing from the library plays), the position at
 /// the moment of the report, and whether it plays.
 class PlayerNow {
-  const PlayerNow({this.songUid, this.posMs = 0, this.playing = false});
+  const PlayerNow({
+    this.songUid,
+    this.posMs = 0,
+    this.playing = false,
+    this.at,
+    this.stopped = false,
+    this.streams = false,
+  });
   final String? songUid;
   final int posMs;
   final bool playing;
+
+  /// When [posMs] was read, by this device's clock. A report waits its turn
+  /// behind other work; without this the wait would look like drift. Null:
+  /// just now.
+  final int? at;
+
+  /// The listener stopped the player: not the same as a song that ran out.
+  final bool stopped;
+
+  /// Songs that only the household's other devices hold can play here now.
+  final bool streams;
 
   static PlayerNow fromJson(Map<String, Object?> v) => PlayerNow(
     songUid: v['song_uid'] is String ? v['song_uid'] as String : null,
     posMs: (v['pos'] as num?)?.toInt() ?? 0,
     playing: v['playing'] == true,
+    at: (v['at'] as num?)?.toInt(),
+    stopped: v['stopped'] == true,
+    streams: v['streams'] == true,
   );
 }
 
@@ -80,13 +101,26 @@ const kFollowerSilentMs = 45 * 1000;
 const kListenPingMs = 10 * 1000;
 
 /// Drift past this is corrected with a seek, at most once per
-/// [kListenSeekGapMs].
-const kListenDriftMs = 150;
+/// [kListenSeekGapMs]. A seek is heard, and nobody hears both houses at once:
+/// it takes two reports in a row, unless it is past [kListenLostMs].
+const kListenDriftMs = 400;
+const kListenLostMs = 1500;
 const kListenSeekGapMs = 3000;
 
-/// After an order to load a song, a different song playing for longer than
-/// this means the listener took over.
-const kListenTakeOverMs = 4000;
+/// Corrections closer together than this don't help (a slow player, a poor
+/// link): each one allows twice the drift before the next.
+const kListenCalmMs = 30 * 1000;
+
+/// How long a song has to load before it is asked for once more, and then
+/// given up.
+const kListenLoadMs = 6000;
+
+/// How long asking to join may take.
+const kListenJoinWait = Duration(seconds: 12);
+
+/// How listening along goes here: `loading`, `on`, `held` (paused here),
+/// or `waiting` (their song can't play here; the next one may).
+enum ListenStatus { loading, on, held, waiting }
 
 /// The note on the card left for a song the follower doesn't have (Q7).
 const kListenMissedNote = 'Played while you listened along';
@@ -144,10 +178,33 @@ class _Following {
 
   /// The leader state seq whose play/pause was already ordered.
   int applied = -1;
+
+  /// The song this device was told to load, when, how often, and what played
+  /// before; [arrived] once the player had it.
   String? loaded;
   int loadAt = 0;
+  int loads = 0;
+  String? before;
+  bool arrived = false;
+
+  /// Songs that would not load here.
+  final failed = <String>{};
+
   int lastSeek = 0;
-  bool held = false;
+  bool drifted = false;
+
+  /// Corrections that didn't last, and when the last one was.
+  int tries = 0;
+  int correctedAt = 0;
+
+  /// How long a seek takes to be heard here, learned from the last ones.
+  int lead = 0;
+  int learnFrom = -1;
+
+  /// The listener paused here: nothing starts to play again before they do.
+  bool paused = false;
+
+  ListenStatus status = ListenStatus.loading;
   final missed = <String>{};
 
   void sample(int t0, int t1, int t3) {
@@ -198,6 +255,9 @@ class FriendListen {
   int _seq = 0;
   _Following? _following;
 
+  /// Who this device is asking to join, while the answer is awaited.
+  String? _joining;
+
   String? _note;
   int _noteSeq = 0;
 
@@ -239,7 +299,7 @@ class FriendListen {
   ListenStep report(PlayerNow now) {
     final t = store.nowMs;
     _now = now;
-    _nowAt = t;
+    _nowAt = (now.at ?? t).clamp(t - 10000, t);
     _songFor(now.songUid);
     _dropSilent(t);
     _pushNowPlaying(t);
@@ -249,8 +309,13 @@ class FriendListen {
       return ListenStep(everyMs: _followers.isNotEmpty ? 2000 : null);
     }
     if (t - f.lastPing >= kListenPingMs) unawaited(_ping(f));
+    final was = f.status;
     final o = _follow(f, now, t);
-    return ListenStep(order: o, everyMs: _following == null ? null : 1000);
+    if (_following == null) return ListenStep(order: o);
+    if (f.status != was) onChange?.call();
+    // In step there is little to look after: what the leader does is pushed.
+    final calm = o == null && f.status != ListenStatus.loading && !f.drifted;
+    return ListenStep(order: o, everyMs: calm ? 3000 : 1000);
   }
 
   /// Called every few minutes: the now-playing heartbeat, silent
@@ -452,11 +517,12 @@ class FriendListen {
     _followers.clear();
     _lead = null;
     onChange?.call();
-    await Future.wait([
-      for (final e in all)
-        if (store.friend(e.value.friend) case final f?)
-          _tell(f, e.key, {'op': 'end'}),
-    ]);
+    // Nothing here waits for them: one who is away finds out by asking.
+    for (final e in all) {
+      if (store.friend(e.value.friend) case final f?) {
+        unawaited(_tell(f, e.key, {'op': 'end'}));
+      }
+    }
   }
 
   /// Hands the lead to follower [device]: it leads from here on, the other
@@ -489,7 +555,16 @@ class FriendListen {
     if (device is! String || v?['listen'] != true) {
       throw StateError('${f.name} isn\'t sharing listen-along');
     }
-    await _join(f, device);
+    if (_following?.device == device) return;
+    if (_joining != null) throw StateError('Already joining');
+    _joining = identity;
+    onChange?.call();
+    try {
+      await _join(f, device);
+    } finally {
+      _joining = null;
+      onChange?.call();
+    }
   }
 
   Future<void> _join(FriendRecord f, String device) async {
@@ -500,9 +575,13 @@ class FriendListen {
     final reply = await _tell(f, device, {
       'op': 'join',
       'back': f.grants.listenAlong,
-    });
+    }).timeout(kListenJoinWait, onTimeout: () => null);
     final t3 = store.nowMs;
-    if (reply == null) throw StateError('${f.name} can\'t be reached');
+    if (reply == null) {
+      // An answer still on its way would leave them with a listener who isn't.
+      unawaited(_tell(f, device, {'op': 'leave'}));
+      throw StateError('${f.name} can\'t be reached right now');
+    }
     if (reply.type != FriendType.ok) {
       throw StateError(switch (reply.body['reason']) {
         'not_allowed' => '${f.name} hasn\'t allowed listening along',
@@ -532,7 +611,7 @@ class FriendListen {
     _following = null;
     onChange?.call();
     final f = store.friend(fo.friend);
-    if (f != null) await _tell(f, fo.device, {'op': 'leave'});
+    if (f != null) unawaited(_tell(f, fo.device, {'op': 'leave'}));
   }
 
   void _wake() {
@@ -571,96 +650,165 @@ class FriendListen {
     }
   }
 
+  /// The listener does something of their own: the leader is told.
+  void _tookOver(_Following fo) {
+    _following = null;
+    final f = store.friend(fo.friend);
+    if (f != null) unawaited(_tell(f, fo.device, {'op': 'leave'}));
+    _say('You stopped listening along with ${_name(fo.friend)}');
+  }
+
   ListenOrder? _follow(_Following fo, PlayerNow now, int t) {
     final st = fo.state;
-    final leaderNow = t + fo.offset;
-    final expected = (st.pos + (st.playing ? leaderNow - st.at : 0)).clamp(
-      0,
-      36000000,
-    );
+    int leaderAt(int when) =>
+        (st.pos + (st.playing ? when + fo.offset - st.at : 0)).clamp(
+          0,
+          36000000,
+        );
+    final expected = leaderAt(t);
     final song = st.song;
     final match = song == null ? null : _match(song);
-    final target = match?.where == MatchWhere.here ? match!.songUid : null;
+    final target = switch (match) {
+      ForeignMatch(where: MatchWhere.here, :final songUid?) => songUid,
+      ForeignMatch(where: MatchWhere.household, :final songUid?)
+          when now.streams =>
+        songUid,
+      _ => null,
+    };
 
-    // The listener picked something else: they took over.
+    if (now.songUid != null && now.songUid == fo.loaded) fo.arrived = true;
+    if (now.playing) fo.paused = false;
+    if (now.stopped && fo.arrived) {
+      _tookOver(fo);
+      return null;
+    }
+    // The listener picked something else. A song that never came (what was
+    // on before still is) is no choice of theirs.
     if (fo.loaded != null &&
         now.songUid != null &&
         now.songUid != fo.loaded &&
         now.songUid != target &&
-        t - fo.loadAt > kListenTakeOverMs) {
-      _following = null;
-      final f = store.friend(fo.friend);
-      if (f != null) unawaited(_tell(f, fo.device, {'op': 'leave'}));
-      _say('You stopped listening along with ${_name(fo.friend)}');
+        (fo.arrived || now.songUid != fo.before)) {
+      _tookOver(fo);
       return null;
     }
 
-    if (target == null) {
+    if (target == null || fo.failed.contains(target)) {
       // Q7: nothing to play here; wait for a song this household has, and
       // leave the missed one as a card.
-      if (song != null) _missed(fo, song);
+      fo.status = song == null ? ListenStatus.on : ListenStatus.waiting;
+      if (song != null && target == null) _missed(fo, song, match!);
       if (fo.applied == st.seq) return null;
       fo
         ..applied = st.seq
         ..loaded = now.songUid ?? ''
+        ..arrived = true
         ..loadAt = t;
       return now.playing ? ListenOrder(ListenOrderKind.pause, at: t) : null;
     }
 
     if (now.songUid != target) {
-      if (fo.loaded == target && t - fo.loadAt <= kListenTakeOverMs) {
-        return null; // Still loading.
+      if (fo.loaded == target) {
+        if (t - fo.loadAt <= kListenLoadMs) return null; // Still loading.
+        if (fo.loads >= 2) {
+          fo
+            ..failed.add(target)
+            ..applied = -1;
+          _say('${song!.title} won\'t play here: waiting for the next song');
+          return _follow(fo, now, t);
+        }
+      } else {
+        fo
+          ..loads = 0
+          ..before = now.songUid
+          ..arrived = false;
       }
       fo
         ..loaded = target
         ..loadAt = t
+        ..loads += 1
         ..lastSeek = t
+        ..learnFrom = -1
+        ..drifted = false
         ..applied = st.seq
-        ..held = false;
+        ..status = ListenStatus.loading;
       return ListenOrder(
         ListenOrderKind.load,
         songUid: target,
         posMs: expected,
+        playing: st.playing && !fo.paused,
+        at: t,
+      );
+    }
+    fo
+      ..loaded = target
+      ..arrived = true;
+
+    ListenOrder go(ListenOrderKind kind) {
+      fo
+        ..lastSeek = t
+        ..drifted = false
+        ..learnFrom = st.playing ? st.seq : -1;
+      return ListenOrder(
+        kind,
+        posMs: expected + (st.playing ? fo.lead : 0),
         playing: st.playing,
         at: t,
       );
     }
-    fo.loaded ??= target;
 
-    if (fo.applied != st.seq) {
-      fo
-        ..applied = st.seq
-        ..held = false;
+    final moved = fo.applied != st.seq;
+    if (moved) {
+      fo.applied = st.seq;
+      if (fo.paused && st.playing) {
+        fo.status = ListenStatus.held;
+        return null;
+      }
       if (now.playing != st.playing) {
-        fo.lastSeek = t;
-        return ListenOrder(
-          st.playing ? ListenOrderKind.play : ListenOrderKind.pause,
-          posMs: expected,
-          playing: st.playing,
-          at: t,
-        );
+        fo.status = ListenStatus.on;
+        return go(st.playing ? ListenOrderKind.play : ListenOrderKind.pause);
       }
     } else if (now.playing != st.playing) {
       // The listener paused (or played) on their own: hold until they
       // match the leader again.
-      if (t - fo.lastSeek > 2000) fo.held = true;
+      if (t - fo.lastSeek <= 2000) return null;
+      // The song ran out here a moment before theirs did: no pause.
+      final length = song!.duration;
+      final over =
+          !now.playing && length != null && expected > length * 1000 - 5000;
+      if (!now.playing && !over) fo.paused = true;
+      fo.status = over ? ListenStatus.on : ListenStatus.held;
       return null;
     }
-    if (fo.held) {
-      fo.held = false;
+    final back = fo.status == ListenStatus.held;
+    fo.status = ListenStatus.on;
+
+    // Behind (−) or ahead (+) at the moment the position was read.
+    final drift = now.posMs - leaderAt(_nowAt);
+    if (fo.learnFrom == st.seq && t - fo.lastSeek >= 900) {
+      // What the last seek missed by is what it takes to be heard.
+      fo.learnFrom = -1;
+      if (drift.abs() < 2500) fo.lead = (fo.lead - drift).clamp(0, 2000);
     }
-    final drift = (now.posMs - expected).abs();
-    final limit = st.playing ? kListenDriftMs : 1000;
-    if (drift > limit && t - fo.lastSeek > kListenSeekGapMs) {
-      fo.lastSeek = t;
-      return ListenOrder(
-        ListenOrderKind.seek,
-        posMs: expected,
-        playing: st.playing,
-        at: t,
-      );
+    final limit = !st.playing
+        ? 1000
+        : kListenDriftMs << (fo.tries > 3 ? 3 : fo.tries);
+    final off = drift.abs();
+    if (off <= limit) {
+      fo.drifted = false;
+      if (t - fo.correctedAt > kListenCalmMs) fo.tries = 0;
+      return null;
     }
-    return null;
+    // The leader jumped, or the listener comes back: at once.
+    if (moved || back) return go(ListenOrderKind.seek);
+    if (t - fo.lastSeek <= kListenSeekGapMs) return null;
+    if (!fo.drifted && off < limit + kListenLostMs) {
+      fo.drifted = true;
+      return null;
+    }
+    fo.tries = t - fo.correctedAt < kListenCalmMs ? fo.tries + 1 : 0;
+    fo.correctedAt = t;
+    return go(ListenOrderKind.seek);
   }
 
   final _matches = <String, ForeignMatch>{};
@@ -671,9 +819,16 @@ class FriendListen {
     return _matches[k] ??= matchForeign(_cat, s);
   }
 
-  void _missed(_Following fo, ForeignSong song) {
+  void _missed(_Following fo, ForeignSong song, ForeignMatch match) {
     final k = jsonEncode(song.toJson());
     if (!fo.missed.add(k)) return;
+    if (match.found) {
+      _say(
+        '${song.title} is on another of your devices: '
+        'waiting for the next song',
+      );
+      return;
+    }
     final f = store.friend(fo.friend);
     if (f == null) return;
     final card = SongCard(song, note: kListenMissedNote);
@@ -758,6 +913,10 @@ class FriendListen {
   Map<String, Object?> toJson() {
     final fo = _following;
     return {
+      'joining': switch (_joining) {
+        final id? => {'friend': id, 'name': _name(id)},
+        null => null,
+      },
       'following': fo == null
           ? null
           : {
@@ -765,6 +924,7 @@ class FriendListen {
               'name': _name(fo.friend),
               'song': fo.state.song?.toJson(),
               'playing': fo.state.playing,
+              'status': fo.status.name,
             },
       'leading': [
         for (final e in _followers.entries)

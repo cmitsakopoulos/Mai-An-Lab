@@ -81,8 +81,8 @@ async function friendObey(o, lag) {
 
 // ── Party queue (F5) ──
 // While a party is on, this player tells the Companion what plays and
-// what's queued; the answer has the guests' songs, which go to the end of
-// the queue here, and whether they voted to skip.
+// what's queued; the answer has the guests' songs, which play next here in
+// turn, and whether they voted to skip.
 const PQ = {timer: null, soon: null, busy: false, again: false, rev: -1};
 const partyOn = () => !onServer() && !!(app.S && app.S.party && app.S.party.on);
 function partySoon() {
@@ -106,7 +106,7 @@ async function partyReport() {
       ref: it ? it.ref : null, pos: audio && it ? audio.currentTime * 1000 : 0, dur: d || null,
       playing: !!(it && audio && !audio.paused), next: MP.q.slice(MP.i + 1, MP.i + 201).map(x => x.ref),
     });
-    for (const a of (r && r.add) || []) await macEnqueue('queue_last', [a.ref], 'A song from ' + (a.by || 'a guest'));
+    for (const a of (r && r.add) || []) await macEnqueue('queue_guest', [a.ref], 'A song from ' + (a.by || 'a guest'));
     if (r && r.skip && MP.q[MP.i]) { advance(1, false); notify('Skipped: the guests voted'); }
   } catch (_) {} finally { PQ.busy = false; }
   clearTimeout(PQ.timer);
@@ -465,7 +465,8 @@ export async function macEnqueue(op, refs, what) {
   try { const all = await resolve(refs.slice(0, 500)); skip = skipped(all); items = playable(all, 'you'); } catch (e) { notify(e.message, {kind: 'problem'}); return; }
   if (!items.length) { notify(skip || 'Nothing to add', {kind: 'problem'}); return; }
   if (!MP.q.length) { MP.q = items; MP.base = items.slice(); load(0); return; }
-  const at = op === 'queue_next' ? MP.i + 1 : MP.q.length;
+  let at = op === 'queue_last' ? MP.q.length : MP.i + 1;
+  if (op === 'queue_guest') { while (at < MP.q.length && MP.q[at].guest) at++; for (const x of items) x.guest = true; }
   MP.q.splice(at, 0, ...items);
   MP.base.push(...items);
   changed();

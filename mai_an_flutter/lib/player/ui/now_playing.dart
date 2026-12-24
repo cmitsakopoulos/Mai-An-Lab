@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import '../../together/listening.dart' show ListeningLine;
 import '../../ui/tokens.dart';
 import '../player_controller.dart';
 import 'art_backdrop.dart';
@@ -530,6 +531,7 @@ class _NowPlayingState extends State<NowPlaying>
               alignment: Alignment.centerLeft,
               child: PlayingOnLine(player: p, remote: c, accent: accent),
             ),
+          ListeningLine(accent: accent),
           SizedBox(height: short ? 6 : 14),
           SeekBar(player: p, held: _held),
           if (dial)

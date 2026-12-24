@@ -20,11 +20,14 @@ import '../sync/sync_manager.dart';
 import '../ui/page_header.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/frost.dart' show ShellInsets, showFrostedSheet;
+import '../ui/app_switch.dart';
 import '../ui/sliding_segmented.dart';
+import '../ui/swift_route.dart';
 import '../ui/tokens.dart';
 import 'chat_page.dart';
 import 'friends_orbit.dart';
 import 'hub_activity.dart';
+import 'listening.dart';
 
 /// What the Hub's stage shows: the household's devices and how they are
 /// linked, what each of them holds, or the friends.
@@ -249,17 +252,30 @@ class TogetherScreenState extends State<TogetherScreen>
   void openChat(String identity) {
     for (final x in (f?.state['friends'] as List?) ?? const []) {
       if (x is Map && x['identity'] == identity) {
-        _openChat(identity, '${x['name']}');
+        unawaited(_openChat(identity, '${x['name']}'));
         return;
       }
     }
   }
 
-  void _openChat(String identity, String name) {
+  bool _opening = false;
+
+  /// The chat opens with its messages there. They were mostly read ahead; if
+  /// not, a moment is waited for them, never longer.
+  Future<void> _openChat(String identity, String name) async {
     final f = this.f;
-    if (f == null) return;
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
+    if (f == null || _opening) return;
+    _opening = true;
+    try {
+      await f
+          .readAhead(identity)
+          .timeout(const Duration(milliseconds: 150), onTimeout: () {});
+    } finally {
+      _opening = false;
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      SwiftPageRoute<void>(
         builder: (_) => ChatPage(
           friends: f,
           identity: identity,
@@ -277,7 +293,7 @@ class TogetherScreenState extends State<TogetherScreen>
     if (a == null) return;
     unawaited(a.onShow());
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      SwiftPageRoute<void>(
         builder: (ctx) => Scaffold(
           backgroundColor: ctx.tones.bg,
           body: SafeArea(
@@ -667,11 +683,12 @@ class TogetherScreenState extends State<TogetherScreen>
                         icon: const Icon(Icons.headphones_rounded, size: 18),
                         label: const Text('Listen along'),
                       ),
+                    if (!now.invited) _letIn(ctx, now),
                     if (!now.invited)
                       FilledButton.tonalIcon(
                         onPressed: () {
                           Navigator.pop(ctx);
-                          _openChat(now.id, now.name);
+                          unawaited(_openChat(now.id, now.name));
                         },
                         icon: const Icon(Icons.forum_rounded, size: 18),
                         label: Text(
@@ -693,6 +710,56 @@ class TogetherScreenState extends State<TogetherScreen>
             ),
           );
         },
+      ),
+    );
+  }
+
+  /// Whether they may join in with what plays here. Off until allowed, and
+  /// without it neither side would find out that this exists.
+  Widget _letIn(BuildContext ctx, HubFriend x) {
+    final grants = [
+      for (final y in (f?.state['friends'] as List?) ?? const [])
+        if (y is Map && y['identity'] == x.id) y['grants'] as Map?,
+    ].firstOrNull;
+    if (grants == null) return const SizedBox.shrink();
+    final on = grants['now_playing'] == true && grants['listen_along'] == true;
+    void set(bool v) => unawaited(
+      _act('grants', {
+        'identity': x.id,
+        'listen_along': v,
+        if (v) 'now_playing': true,
+      }),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: MergeSemantics(
+        child: InkWell(
+          onTap: () => set(!on),
+          borderRadius: BorderRadius.circular(Tokens.radiusControl),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Let ${x.name} listen along',
+                        style: TextStyle(color: ctx.tones.text),
+                      ),
+                      Text(
+                        'They see what you play and can join in',
+                        style: TextStyle(color: ctx.tones.dim, fontSize: 12.5),
+                      ),
+                    ],
+                  ),
+                ),
+                AppSwitch(value: on, onChanged: set),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -737,8 +804,9 @@ class TogetherScreenState extends State<TogetherScreen>
   /// while it is open.
   void _openMessages() {
     final listen = Listenable.merge([?f, _chatsRev]);
+    unawaited(_readAhead());
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      SwiftPageRoute<void>(
         builder: (ctx) => Scaffold(
           backgroundColor: ctx.tones.bg,
           body: SafeArea(
@@ -783,6 +851,14 @@ class TogetherScreenState extends State<TogetherScreen>
         ),
       ),
     );
+  }
+
+  /// The chats most likely to be opened next, one after another.
+  Future<void> _readAhead() async {
+    for (final c in _chats.take(6).toList()) {
+      if (!mounted || c['last'] == null) return;
+      await f?.readAhead('${c['identity']}');
+    }
   }
 
   String _messagesLine() {
@@ -917,7 +993,10 @@ class TogetherScreenState extends State<TogetherScreen>
     final accent = Theme.of(context).colorScheme.primary;
     final pending = c['state'] == 'pendingOut';
     return _Row(
-      avatar: FriendAvatar(name: name, size: 48),
+      avatar: Hero(
+        tag: FriendAvatar.chatTag(id),
+        child: FriendAvatar(name: name, size: 48),
+      ),
       title: name,
       subtitle: pending
           ? 'Waiting for them to accept'
@@ -972,7 +1051,7 @@ class TogetherScreenState extends State<TogetherScreen>
       ),
       onTap: pending
           ? () => _page(SettingsPage.friends)
-          : () => _openChat(id, name),
+          : () => unawaited(_openChat(id, name)),
     );
   }
 
@@ -1006,45 +1085,39 @@ class TogetherScreenState extends State<TogetherScreen>
       ),
   ];
 
-  String _song(Object? song) {
-    if (song is! Map) return '';
-    final a = song['artist'];
-    return a is String && a.isNotEmpty
-        ? '${song['title']} · $a'
-        : '${song['title']}';
-  }
+  String _song(Object? song) => ListenNow.songLine(song);
 
   /// What friends play, and listening along (each plays its own copy),
   /// for the activity card.
   List<HubActivity> _listening(Map<String, Object?> s) {
     final l = (s['listen'] as Map?) ?? const {};
-    final following = l['following'] as Map?;
+    final along = ListenNow.of(s);
     final leading = [
       for (final x in (l['leading'] as List?) ?? const [])
         if (x is Map) x,
     ];
     final now = [
       for (final x in (s['now'] as List?) ?? const [])
-        if (x is Map && x['friend'] != following?['friend']) x,
+        if (x is Map && x['friend'] != along?.friend) x,
     ];
     return [
-      if (following != null)
+      if (along != null)
         HubActivity(
           id: 'following',
+          stays: true,
           avatar: FriendAvatar(
-            name: '${following['name']}',
+            name: along.name,
             size: 40,
             icon: Icons.headphones_rounded,
           ),
-          title: 'Listening along with ${following['name']}',
-          subtitle:
-              _song(following['song']) +
-              (following['playing'] == true ? '' : ' · paused'),
+          title: along.title,
+          subtitle: along.line,
           actions: [
-            HubActivityButton(
-              'Leave',
-              onPressed: _busy ? null : () => _act('listen/leave'),
-            ),
+            if (!along.joining)
+              HubActivityButton(
+                'Leave',
+                onPressed: _busy ? null : () => _act('listen/leave'),
+              ),
           ],
         ),
       if (leading.isNotEmpty)

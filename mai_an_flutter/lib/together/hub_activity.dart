@@ -15,7 +15,12 @@ class HubActivity {
     this.mark,
     this.actions = const [],
     this.onTap,
+    this.stays = false,
   });
+
+  /// Something you are in the middle of: the card doesn't roll on from it by
+  /// itself, so its button stays under the finger.
+  final bool stays;
 
   /// Stable across rebuilds, so the card keeps its place in the rotation.
   final String id;
@@ -69,7 +74,9 @@ class _HubActivityCardState extends State<HubActivityCard> {
   void didUpdateWidget(HubActivityCard old) {
     super.didUpdateWidget(old);
     // Stay on the same line when the list changes around it.
-    final i = widget.items.indexWhere((x) => x.id == _id);
+    final was = {for (final x in old.items) x.id};
+    final came = widget.items.indexWhere((x) => x.stays && !was.contains(x.id));
+    final i = came >= 0 ? came : widget.items.indexWhere((x) => x.id == _id);
     _at = i >= 0
         ? i
         : _at.clamp(0, widget.items.isEmpty ? 0 : widget.items.length - 1);
@@ -86,7 +93,10 @@ class _HubActivityCardState extends State<HubActivityCard> {
     _timer?.cancel();
     _timer = widget.items.length < 2
         ? null
-        : Timer.periodic(HubActivityCard.dwell, (_) => _step(1));
+        : Timer.periodic(HubActivityCard.dwell, (_) {
+            if (widget.items.any((x) => x.stays && x.id == _id)) return;
+            _step(1);
+          });
   }
 
   void _step(int d) {

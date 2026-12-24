@@ -23,6 +23,15 @@ void main() {
     expect(o.indices, [1, 3, 0, 2]);
   });
 
+  test('an insert behind a row plays right after it', () {
+    final o = QueueShuffleOrder()..indices.addAll([2, 0, 3, 1]);
+    o
+      ..behind = 0
+      ..insert(4, 1);
+    expect(o.indices, [2, 0, 4, 3, 1]);
+    expect(o.behind, isNull, reason: 'for one insert');
+  });
+
   test('other inserts still go in at random', () {
     final o = QueueShuffleOrder()..indices.addAll([0, 1, 2]);
     o.insert(3, 2);

@@ -6,10 +6,14 @@ import 'queue_entry.dart';
 /// insert [items] there. Edits apply in order, each against the playlist as
 /// the previous one left it (the Flet `splice` op).
 class SpliceEdit {
-  const SpliceEdit(this.start, this.deleteCount, this.items);
+  const SpliceEdit(this.start, this.deleteCount, this.items, {this.behind});
   final int start;
   final int deleteCount;
   final List<QueueEntry> items;
+
+  /// Shuffled: the row (an index before the insert) that [items] play right
+  /// after. Null: anywhere.
+  final int? behind;
 
   @override
   String toString() => 'SpliceEdit($start, $deleteCount, ${items.length})';
@@ -151,6 +155,23 @@ class PlayQueue {
     final at = shuffle ? _rows.length : upNextEnd();
     _rows.insertAll(at, rows);
     return Splice([SpliceEdit(at, 0, rows)]);
+  }
+
+  /// Add to Queue that keeps its place when shuffled too: after the playing
+  /// song and those queued behind it, not somewhere in the whole library.
+  QueueChange queueSoon(QueueEntry track, List<int> shuffleOrder) {
+    if (!shuffle || _rows.isEmpty) return queueLast(track);
+    if (track.path.isEmpty) return const NoChange();
+    var behind = currentIndex;
+    for (final i in shuffleOrder.skip(shuffleOrder.indexOf(currentIndex) + 1)) {
+      if (i >= _rows.length || !_rows[i].queued) break;
+      behind = i;
+    }
+    final row = track.asQueued();
+    _rows.add(row);
+    return Splice([
+      SpliceEdit(_rows.length - 1, 0, [row], behind: behind),
+    ]);
   }
 
   /// Append as one mutation.

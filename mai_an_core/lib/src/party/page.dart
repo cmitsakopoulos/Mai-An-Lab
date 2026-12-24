@@ -80,16 +80,19 @@ input { font:inherit; width:100%; padding:10px 14px; border-radius:999px; border
     guest = Array.from(b, x => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'[x & 63]).join('');
     try { localStorage.setItem('maian-party-guest', guest); } catch (e) {}
   }
-  let S = null, over = false, timer = null, msgT = null;
+  let S = null, over = false, away = false, timer = null, msgT = null;
 
   function say(t) { const m = $('msg'); m.textContent = t; m.classList.add('on'); clearTimeout(msgT); msgT = setTimeout(() => m.classList.remove('on'), 3500); }
   function time(ms) { const s = Math.max(0, Math.floor((ms || 0) / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
-  function end() { over = true; clearTimeout(timer); $('party').classList.add('hide'); $('ended').classList.remove('hide'); }
+  function end(why) { over = true; if (why) $('ended').replaceChildren(el('h1', null, why)); clearTimeout(timer); $('party').classList.add('hide'); $('ended').classList.remove('hide'); }
 
   async function api(path, body) {
-    const r = await fetch(base + '/api/' + path, body ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({g: guest, ...body})} : {cache: 'no-store'});
+    let r;
+    try { r = await fetch(base + '/api/' + path, body ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({g: guest, ...body})} : {cache: 'no-store'}); }
+    catch (e) { const f = new Error('Can\'t reach the party. Are you on the host\'s Wi-Fi?'); f.away = true; throw f; }
     let j = {}; try { j = await r.json(); } catch (e) {}
     if (r.status === 410 || r.status === 404) { end(); throw new Error(''); }
+    if (r.status === 403 && path.startsWith('state')) { end(j.error); throw new Error(''); }
     if (!r.ok) throw new Error(j.error || 'Something went wrong');
     return j;
   }
@@ -137,8 +140,8 @@ input { font:inherit; width:100%; padding:10px 14px; border-radius:999px; border
 
   async function refresh() {
     clearTimeout(timer);
-    try { S = await api('state?g=' + encodeURIComponent(guest)); draw(); }
-    catch (e) { if (e.message) say(e.message); }
+    try { S = await api('state?g=' + encodeURIComponent(guest)); away = false; draw(); }
+    catch (e) { if (e.message && !(e.away && away)) say(e.message); away = !!e.away; }
     if (!over) timer = setTimeout(refresh, document.hidden ? 15000 : 3000);
   }
 

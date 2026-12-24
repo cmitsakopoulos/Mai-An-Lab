@@ -11,7 +11,7 @@ import 'settings_page.dart' show Dim, GroupBody;
 
 /// Settings → Party (PLAN_FRIENDS F5), the same as the Companion's Party
 /// card: guests on this Wi-Fi open a link, search your songs by name, add
-/// them to the end of your queue and vote to skip. They get song names
+/// them to your queue and vote to skip. They get song names
 /// only, never music, files or where anything is.
 class PartyGroup extends StatefulWidget {
   const PartyGroup({super.key, required this.party});
@@ -52,8 +52,8 @@ class _PartyGroupState extends State<PartyGroup> {
         header: 'Start a party',
         info:
             'Guests on the same Wi-Fi open a link or scan a code. They '
-            'search your songs by name and add them to the end of your '
-            'queue, a few each, and can vote to skip. They see song names '
+            'search your songs by name and add a few each, which play next '
+            'in turn, and can vote to skip. They see song names '
             'only: never your music, files, logins or devices. The link '
             'stops working when the party ends.',
         children: [

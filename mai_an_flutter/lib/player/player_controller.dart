@@ -270,7 +270,7 @@ class PlayerController extends ChangeNotifier {
       unawaited(ap.loadHistory());
     }
     _repeat = Repeat.parse(prefs['repeat_mode']);
-    _op(() => backend.setRepeat(_repeat));
+    _op(_sendRepeat);
     backend.remoteControls = (next: next, previous: previous);
     _changesSub = backend.changes.listen((_) => _onBackendChange());
     _failSub = backend.failures.listen(_onFailure);
@@ -458,8 +458,78 @@ class PlayerController extends ChangeNotifier {
   /// `audio_engine.pause()`.
   void pause() => _op(backend.pause);
 
+  // ── Listening along with a friend (F4) ──
+
+  /// The listener's own queue from the song they were on, while a friend
+  /// picks the songs; null otherwise.
+  List<QueueEntry>? _own;
+  bool _ownShuffle = false, _ownAutoplay = false;
+  int _friendSet = -1;
+  Duration _ownAt = Duration.zero;
+
+  /// Whether a friend picks the songs now.
+  bool get followsFriend => _own != null;
+
+  /// Plays [row], the friend's song, from [at]. It stands alone: no shuffle,
+  /// repeat or Auto-Play carries on behind it when it ends a moment before
+  /// theirs does. The own queue is kept for [unfollow].
+  void followSong(
+    QueueEntry row, {
+    required Duration at,
+    required bool playing,
+  }) {
+    final next = [
+      for (final r in queue.entries.skip(queue.currentIndex))
+        if (!r.autoplay) r,
+    ];
+    if (_own case final own?) {
+      // Songs the listener added meanwhile; the first is the friend's.
+      if (_friendSet == _queueSet) own.addAll(next.skip(1));
+    } else {
+      _own = queue.shuffle ? [] : next;
+      _ownAt = stopped ? position.value : livePosition;
+      _ownShuffle = queue.shuffle;
+      _ownAutoplay = autoplay?.enabled ?? false;
+      if (_ownAutoplay) autoplay!.enabled = false;
+      queue.shuffle = false;
+    }
+    _completedTerminal = false;
+    queue.set([row], 0);
+    _friendSet = ++_queueSet;
+    _syncForCurrent();
+    position.value = at;
+    _queueMutated();
+    _push(0, autoplay: playing, seekTo: at);
+    notifyListeners();
+  }
+
+  /// The listener picks again: the song goes on, and what they had is next.
+  /// If they chose something else meanwhile, that stays.
+  void unfollow() {
+    final own = _own;
+    if (own == null) return;
+    _own = null;
+    _op(_sendRepeat);
+    final chose = _friendSet != _queueSet;
+    if (!chose && own.isNotEmpty) _apply(queue.extend(own));
+    if (_ownShuffle) unawaited(shuffleLibrary());
+    if (_ownAutoplay) {
+      final ap = autoplay!..enabled = true;
+      chose ? ap.start(currentPath) : ap.resume(currentPath);
+    }
+    notifyListeners();
+  }
+
+  /// Said when a button would change songs that a friend picks.
+  static const friendPicks =
+      'Your friend picks the songs. Leave to choose your own.';
+
   void next() {
     if (queue.isEmpty) return;
+    if (followsFriend && _friendSet == _queueSet && queue.length == 1) {
+      _messages.add(friendPicks);
+      return;
+    }
     _completedTerminal = false;
     if (_repeat == Repeat.one) {
       if (_needsPush || stopped) {
@@ -492,6 +562,10 @@ class PlayerController extends ChangeNotifier {
   }
 
   void previous() {
+    if (followsFriend && _friendSet == _queueSet && queue.length == 1) {
+      _messages.add(friendPicks);
+      return;
+    }
     // The player's own position when nothing is pending: [position] isn't
     // ticked in the background, where the notification's Previous lands.
     final at = (_pending > 0 || _needsPush || stopped)
@@ -541,6 +615,25 @@ class PlayerController extends ChangeNotifier {
 
   void queueNext(Track t) => _apply(queue.queueNext(QueueEntry.fromTrack(t)));
   void queueLast(Track t) => _apply(queue.queueLast(QueueEntry.fromTrack(t)));
+
+  /// A party guest's song: next, behind those guests sent before.
+  Future<void> queueGuest(Track t) async {
+    // The order after the edits before this one.
+    await settled;
+    _apply(queue.queueSoon(QueueEntry.fromTrack(t), shuffleIndices));
+  }
+
+  /// The rows to come, in the order they play.
+  Iterable<QueueEntry> get comingUp {
+    final order = shuffleIndices, rows = queue.entries;
+    if (!queue.shuffle || order.length != rows.length) {
+      return rows.skip(queue.currentIndex + 1);
+    }
+    return order
+        .skip(order.indexOf(queue.currentIndex) + 1)
+        .map((i) => rows[i]);
+  }
+
   void queueLastMany(List<Track> ts) => _apply(
     queue.queueLastMany([for (final t in ts) QueueEntry.fromTrack(t)]),
   );
@@ -933,7 +1026,7 @@ class PlayerController extends ChangeNotifier {
 
   void cycleRepeat() {
     _repeat = Repeat.values[(_repeat.index + 1) % Repeat.values.length];
-    _op(() => backend.setRepeat(_repeat));
+    _op(_sendRepeat);
     unawaited(prefs.set('repeat_mode', _repeat.name));
     notifyListeners();
   }
@@ -1042,6 +1135,17 @@ class PlayerController extends ChangeNotifier {
     });
   }
 
+  Repeat? _sentRepeat;
+
+  /// Repeat as it is now, to the player. Every push sends it too, as it
+  /// replaces the ops waiting before it.
+  Future<void> _sendRepeat() async {
+    final r = followsFriend ? Repeat.none : _repeat;
+    if (r == _sentRepeat) return;
+    await backend.setRepeat(r);
+    _sentRepeat = r;
+  }
+
   void _push(
     int start, {
     required bool autoplay,
@@ -1053,6 +1157,7 @@ class PlayerController extends ChangeNotifier {
     final rows = List.of(queue.entries);
     final shuffle = queue.shuffle;
     _op(push: true, () async {
+      await _sendRepeat();
       await backend.setPlaylist(
         rows,
         start,
@@ -1361,16 +1466,32 @@ class PlayerController extends ChangeNotifier {
     });
   }
 
-  Future<void> saveQueue() => store.saveQueueState(
-    queue: List.of(queue.entries),
-    index: queue.currentIndex,
-    position: _s(position.value),
-    duration: _s(duration),
-    autoplayHeld: autoplay != null ? autoplay!.heldJson : _autoplayHeld,
-    routeBack: autoplay != null ? autoplay!.back?.toJson() : _routeBack,
-  );
+  Future<void> saveQueue() {
+    final own = _keptOwn;
+    return store.saveQueueState(
+      queue: List.of(own ?? queue.entries),
+      index: own != null ? 0 : queue.currentIndex,
+      position: _s(own != null ? _ownAt : position.value),
+      duration: own != null ? own.first.duration : _s(duration),
+      autoplayHeld: autoplay != null ? autoplay!.heldJson : _autoplayHeld,
+      routeBack: autoplay != null ? autoplay!.back?.toJson() : _routeBack,
+    );
+  }
 
-  Future<void> _savePosition() => store.savePosition(
+  /// The listener's own queue while a friend picks the songs: what the next
+  /// start of the app finds, not the friend's song.
+  List<QueueEntry>? get _keptOwn {
+    final own = _own;
+    return own != null && own.isNotEmpty && _friendSet == _queueSet
+        ? own
+        : null;
+  }
+
+  Future<void> _savePosition() async {
+    if (_keptOwn == null) await _savePositionHere();
+  }
+
+  Future<void> _savePositionHere() => store.savePosition(
     queue: List.of(queue.entries),
     index: queue.currentIndex,
     position: _s(position.value),

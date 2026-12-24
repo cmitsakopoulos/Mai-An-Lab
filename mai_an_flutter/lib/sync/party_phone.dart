@@ -20,8 +20,8 @@ typedef PartyPlayerNow = ({
 
 /// The phone's party queue (PLAN_FRIENDS F5), the same as the Companion's:
 /// guests on the Wi-Fi open a page this phone serves while the party is on,
-/// search the library by name, add songs to the end of the queue here and
-/// vote to skip. Nothing but song names leaves the phone. The page's port
+/// search the library by name, add songs to the queue here (they play next)
+/// and vote to skip. Nothing but song names leaves the phone. The page's port
 /// is open only during the party.
 class PhoneParty extends ChangeNotifier {
   PhoneParty({
@@ -45,7 +45,7 @@ class PhoneParty extends ChangeNotifier {
   /// The player as it is now; set by the app shell, which has it.
   Future<PartyPlayerNow> Function()? playerNow;
 
-  /// Adds song [uid] to the end of the queue, from guest [by]; false when
+  /// Adds song [uid] to the queue, from guest [by]; false when
   /// it can't play here.
   Future<bool> Function(String uid, String by)? addSong;
 

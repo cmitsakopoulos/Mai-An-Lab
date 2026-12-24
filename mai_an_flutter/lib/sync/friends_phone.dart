@@ -79,6 +79,56 @@ class PhoneFriends extends ChangeNotifier {
   /// while the app is in the background, whatever page it was left on.
   String? chatOnScreen;
 
+  /// Each chat as it was last read, so a chat opens with its messages in
+  /// place and what is new since joins them.
+  /// [stamp] is the chat's in the state then: another one there now means the
+  /// thread moved on.
+  final threads =
+      <
+        String,
+        ({List<Map<String, Object?>> items, bool more, Object? stamp})
+      >{};
+
+  /// The stamp of the chat with [identity] in the state now.
+  Object? chatStamp(String identity) {
+    for (final x in (state['friends'] as List?) ?? const []) {
+      if (x is Map && x['identity'] == identity) return x['chat'];
+    }
+    return null;
+  }
+
+  /// How many messages a chat opens with.
+  static const chatPage = 200;
+
+  /// The thread in [r], or null when the friends runtime didn't answer (the
+  /// library is opening): nothing was read, and nothing was sent.
+  static List<Map<String, Object?>>? threadOf(Map<String, Object?> r) =>
+      switch (r['thread']) {
+        final List<Object?> l => [
+          for (final x in l)
+            if (x is Map) x.cast<String, Object?>(),
+        ],
+        _ => null,
+      };
+
+  /// Reads the chat with [identity] ahead of opening it. Never throws.
+  Future<void> readAhead(String identity) async {
+    final had = threads[identity];
+    if (had != null && had.stamp == chatStamp(identity)) return;
+    try {
+      final r = await act('chat', {'identity': identity, 'limit': chatPage});
+      if (threadOf(r) case final t?) {
+        threads[identity] = (
+          items: t,
+          more: r['more'] == true,
+          stamp: chatStamp(identity),
+        );
+      }
+    } catch (e) {
+      debugPrint('friends chat: ${e.runtimeType}');
+    }
+  }
+
   /// What was typed to a friend and not sent, while the app runs.
   final drafts = <String, String>{};
 
@@ -101,8 +151,19 @@ class PhoneFriends extends ChangeNotifier {
 
   /// The player as it is now (F4): its path ('' when nothing), the song's
   /// uid when it streams, the position and whether it plays.
-  ({String path, String? songUid, int posMs, bool playing}) Function()?
+  ({String path, String? songUid, int posMs, bool playing, bool stopped})
+  Function()?
   playerNow;
+
+  /// Whether the household's other devices can stream to this phone now: a
+  /// friend's song that only they hold plays too.
+  bool Function()? canStream;
+
+  /// Why this phone can't listen along now (it plays on a computer), or null.
+  String? Function()? cantFollow;
+
+  /// Listening along is over: the player goes back to the listener.
+  VoidCallback? onFollowEnd;
 
   /// Carries out a listen-along order (`op`, `song_uid`, `pos`,
   /// `playing`); [ageMs] since `pos` was right.
@@ -193,6 +254,9 @@ class PhoneFriends extends ChangeNotifier {
     // The identity is sealed under the household key: a phone that never
     // had one makes it when it names the household.
     if (action == 'name') await logins.ensureKey();
+    if (action == 'listen/join') {
+      if (cantFollow?.call() case final why?) throw FriendActionRefused(why);
+    }
     final r = await _call(action, body);
     if (r['refused'] case final String why) {
       throw FriendActionRefused(why, (r['status'] as num?)?.toInt() ?? 409);
@@ -210,7 +274,10 @@ class PhoneFriends extends ChangeNotifier {
     if (_over) return null;
     final port = _news ??= ReceivePort('friends')
       ..listen((m) {
-        if (m is Map<String, Object?> && !_over) _show(m);
+        if (_over) return;
+        if (m is Map<String, Object?>) _show(m);
+        // Listening along: there is something for the player to do now.
+        if (m == _wake) unawaited(report(woken: true));
       });
     return port.sendPort;
   }
@@ -322,7 +389,11 @@ class PhoneFriends extends ChangeNotifier {
       onListenNote?.call('${note['text']}');
     }
     final wasOn = state['listen_on'] == true;
+    final followed = (state['listen'] as Map?)?['following'] != null;
     state = s;
+    if (followed && (s['listen'] as Map?)?['following'] == null) {
+      onFollowEnd?.call();
+    }
     notifyListeners();
     if (prior['available'] == true) {
       _announceRequests(prior, s);
@@ -510,10 +581,13 @@ class PhoneFriends extends ChangeNotifier {
   /// Tells the friends runtime what plays here and carries out what it
   /// answers while listening along. Then again as often as it asks, or
   /// every 10 s while playing (followers join a leader between changes).
-  Future<void> report() async {
-    if (state['listen_on'] != true) return;
+  ///
+  /// [woken] by the runtime itself, which may be ahead of [state].
+  Future<void> report({bool woken = false}) async {
+    if (!woken && state['listen_on'] != true) return;
     final now = playerNow?.call();
     if (now == null) return;
+    final at = DateTime.now().millisecondsSinceEpoch;
     if (_reporting) {
       _reportAgain = true;
       return;
@@ -538,6 +612,9 @@ class PhoneFriends extends ChangeNotifier {
             'song_uid': ?now.songUid,
             'pos': now.posMs,
             'playing': now.playing,
+            'stopped': now.stopped,
+            'at': at,
+            'streams': canStream?.call() ?? false,
           }),
           _newsPort(),
         ),
@@ -559,7 +636,7 @@ class PhoneFriends extends ChangeNotifier {
     }
     if (_reportAgain) {
       _reportAgain = false;
-      unawaited(report());
+      unawaited(report(woken: true));
       return;
     }
     every ??= now.playing ? 10000 : null;
@@ -619,6 +696,9 @@ Future<Map<String, Object?>> Function(Database) _stopJob() => (db) async {
   await w?.rt.close();
   return const {};
 };
+
+/// Sent instead of a state: the player is wanted.
+const _wake = 'player';
 
 final _held = Expando<_WorkerFriends>('friends');
 
@@ -716,6 +796,7 @@ Future<Map<String, Object?>> _run(
                 ),
     );
     made.rt.changes.listen((_) => made.changed());
+    made.rt.onListenWake = () => made.news?.send(_wake);
     _held[db] = made;
   }
   w
@@ -756,11 +837,11 @@ Future<Map<String, Object?>> _run(
         args['song_uid'] as String? ??
         (path is String && path.isNotEmpty ? songUidAtJob(db, path) : null);
     final step = rt.listen.report(
-      PlayerNow(
-        songUid: uid,
-        posMs: (args['pos'] as num?)?.toInt() ?? 0,
-        playing: args['playing'] == true && uid != null,
-      ),
+      PlayerNow.fromJson({
+        ...args,
+        'song_uid': uid,
+        'playing': args['playing'] == true && uid != null,
+      }),
     );
     return {...step.toJson(), 'listen': rt.listen.toJson()};
   }

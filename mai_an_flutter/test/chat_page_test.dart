@@ -48,6 +48,9 @@ class _Fake extends PhoneFriends {
     notifyListeners();
   }
 
+  /// The state moved, the thread didn't.
+  void moved2() => notifyListeners();
+
   void arrives(String text) {
     thread.add({
       'key': 'in:${thread.length}',
@@ -221,5 +224,102 @@ void main() {
     await _type(t, 'half a thought');
     await t.pumpAndSettle();
     expect(f.drafts, isEmpty);
+  });
+
+  testWidgets('a chat read ahead opens with its messages in place', (t) async {
+    final f = _Fake()..arrives('hello');
+    await f.readAhead(_raul);
+    f.acts.clear();
+    await f.readAhead(_raul);
+    expect(f.acts, isEmpty, reason: 'nothing moved');
+    await t.pumpWidget(
+      MaterialApp(
+        home: ChatPage(friends: f, identity: _raul, name: 'Raul'),
+      ),
+    );
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    final at = t.getRect(find.textContaining('hello'));
+    await t.pumpAndSettle();
+    expect(t.getRect(find.textContaining('hello')), at);
+    f.arrives('again');
+    f.acts.clear();
+    await f.readAhead(_raul);
+    expect(f.acts, contains('chat'));
+    await t.pumpAndSettle();
+  });
+
+  testWidgets('those above glide up as a message comes', (t) async {
+    final f = _Fake();
+    await _open(t, f);
+    f.arrives('first');
+    await t.pumpAndSettle();
+    double y() => t.getTopLeft(find.textContaining('first')).dy;
+    final before = y();
+    f.arrives('second');
+    await t.pump();
+    await t.pump();
+    expect(before - y(), lessThan(8), reason: 'no jump');
+    await t.pump(const Duration(milliseconds: 80));
+    final halfway = y();
+    expect(halfway, lessThan(before));
+    // Something else moves meanwhile: it goes on from there.
+    f.moved();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 16));
+    expect(y(), lessThanOrEqualTo(halfway));
+    await t.pumpAndSettle();
+    expect(y(), lessThan(halfway));
+  });
+
+  testWidgets('Reduce Motion: a message is simply there', (t) async {
+    final f = _Fake();
+    await t.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: ChatPage(friends: f, identity: _raul, name: 'Raul'),
+      ),
+    );
+    await t.pumpAndSettle();
+    f.arrives('first');
+    await t.pump();
+    await t.pump();
+    final at = t.getRect(find.textContaining('first'));
+    await t.pumpAndSettle();
+    expect(t.getRect(find.textContaining('first')), at);
+  });
+
+  testWidgets('joining and listening along show in the chat', (t) async {
+    final f = _Fake();
+    await _open(t, f);
+    f.state = {
+      ...f.state,
+      'listen': {
+        'joining': {'friend': _raul, 'name': 'Raul'},
+      },
+    };
+    f.moved2();
+    await t.pumpAndSettle();
+    expect(find.text('Joining Raul…'), findsOneWidget);
+    f.state = {
+      ...f.state,
+      'listen': {
+        'following': {
+          'friend': _raul,
+          'name': 'Raul',
+          'status': 'waiting',
+          'playing': true,
+          'song': {'title': 'Isobel', 'artist': 'Björk'},
+        },
+      },
+    };
+    f.moved2();
+    await t.pumpAndSettle();
+    expect(find.textContaining("Isobel can't play here"), findsOneWidget);
+    await t.tap(find.text('Leave'));
+    await t.pumpAndSettle();
+    expect(f.acts, contains('listen/leave'));
   });
 }

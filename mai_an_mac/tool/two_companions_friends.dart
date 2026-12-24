@@ -18,7 +18,9 @@
 //   3. Offline-then-online `add_accept` (queued in outbox while requester is
 //      offline, delivered over real iroh when requester returns -> both `friend`)
 //   4. Persistent invite auto-done on accept + revoke of a second invite
-//   5. Chat both ways with nobody ticking, how long each step takes, and a
+//   5. Listening along: join, the song and place that come, pause, the next
+//      song, leaving
+//   6. Chat both ways with nobody ticking, how long each step takes, and a
 //      message to a friend who is away and comes back
 //
 // With `--serve`, keeps both Companions alive with their UI URLs printed until
@@ -27,7 +29,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:mai_an_core/friends.dart' show FriendInvite;
+import 'package:mai_an_core/catalogue.dart' show FileFacts;
+import 'package:mai_an_core/friends.dart'
+    show FriendInvite, ListenOrder, ListenOrderKind, PlayerNow;
 
 import '../src/home.dart';
 import '../src/os/os.dart';
@@ -402,6 +406,109 @@ Future<void> main(List<String> args) async {
         '${answered + came} ms, "delivered" after ${answered + came + said} ms',
       );
     }
+
+    // 8. Listening along. Both players are made up: Alice's plays by the
+    // clock, Bob's does what it is told.
+    String songUid(_Companion c, String title) {
+      final db = c.srv.home.catalogue.db;
+      return db.select('SELECT uid FROM songs WHERE title = ?', [
+            title,
+          ]).single['uid']!
+          as String;
+    }
+
+    for (final c in [alice, bob]) {
+      final cat = c.srv.home.catalogue;
+      for (final t in ['Isobel', 'Hyperballad']) {
+        cat.addFile(
+          cat.selfLocation(kind: 'folder', name: 'Music'),
+          '/none/$t.flac',
+          tags: {'title': t, 'artist': 'Björk'},
+          facts: const FileFacts(codec: 'flac', bitrate: 900, duration: 200),
+        );
+      }
+    }
+    await alice.api('grants', {
+      'identity': bobId,
+      'now_playing': true,
+      'listen_along': true,
+    });
+    var title = 'Isobel';
+    var playing = true;
+    final clock = Stopwatch()..start();
+    void alicePlays() => alice!.srv.friends.runtime!.listen.report(
+      PlayerNow(
+        songUid: songUid(alice, title),
+        posMs: clock.elapsedMilliseconds,
+        playing: playing,
+      ),
+    );
+    alicePlays();
+    final told = await until('Bob sees what Alice plays', () async {
+      final now = ((await bob!.api(''))['now'] as List?) ?? const [];
+      return now.any((x) => (x as Map)['can_listen'] == true);
+    });
+    final joined = Stopwatch()..start();
+    await bob.api('listen/join', {'friend': aliceId});
+    final answeredIn = joined.elapsedMilliseconds;
+    String? bobSong;
+    var bobAt = 0, bobPlays = false;
+    final bobClock = Stopwatch()..start();
+    int bobPos() => bobAt + (bobPlays ? bobClock.elapsedMilliseconds : 0);
+    Future<ListenOrder> order(ListenOrderKind kind) async {
+      late ListenOrder got;
+      await until('Bob is told to ${kind.name}', () async {
+        final o = bob!.srv.friends.runtime!.listen
+            .report(
+              PlayerNow(songUid: bobSong, posMs: bobPos(), playing: bobPlays),
+            )
+            .order;
+        if (o == null) return false;
+        bobSong = o.songUid ?? bobSong;
+        bobAt = o.posMs;
+        bobPlays = o.playing;
+        bobClock.reset();
+        got = o;
+        return o.kind == kind;
+      });
+      return got;
+    }
+
+    await order(ListenOrderKind.load);
+    _expect(bobSong == songUid(bob, 'Isobel'), "Bob plays his own copy");
+    final off = bobPos() - clock.elapsedMilliseconds;
+    _expect(off.abs() < 400, 'Bob is where Alice is ($off ms off)');
+    stdout.writeln(
+      'Step 8a OK: what plays seen after $told ms; join answered in '
+      '$answeredIn ms, song there after ${joined.elapsedMilliseconds} ms, '
+      '$off ms off',
+    );
+    playing = false;
+    clock.stop();
+    final paused = Stopwatch()..start();
+    alicePlays();
+    await order(ListenOrderKind.pause);
+    stdout.writeln(
+      'Step 8b OK: paused with her after ${paused.elapsedMilliseconds} ms',
+    );
+    title = 'Hyperballad';
+    playing = true;
+    clock
+      ..reset()
+      ..start();
+    final next = Stopwatch()..start();
+    alicePlays();
+    await order(ListenOrderKind.load);
+    _expect(bobSong == songUid(bob, title), 'Bob goes on to the next song');
+    stdout.writeln(
+      'Step 8c OK: next song after ${next.elapsedMilliseconds} ms',
+    );
+    await bob.api('listen/leave', const {});
+    await until('Alice sees that he left', () async {
+      final l = (await alice!.api(''))['listen'] as Map?;
+      return ((l?['leading'] as List?) ?? const []).isEmpty;
+    });
+    stdout.writeln('Step 8d OK: left, on both sides');
 
     await bob.srv.friends.stop();
     final w = Stopwatch()..start();

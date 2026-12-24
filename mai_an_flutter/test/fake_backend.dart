@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:mai_an_lab/player/audio_handler.dart' show QueueShuffleOrder;
 import 'package:mai_an_lab/player/play_queue.dart';
 import 'package:mai_an_lab/player/playback_backend.dart';
 import 'package:mai_an_lab/player/queue_entry.dart';
@@ -118,6 +119,14 @@ class FakeBackend implements PlaybackBackend {
       if (e.start + e.deleteCount > rows.length) throw RangeError('splice');
       rows.removeRange(e.start, e.start + e.deleteCount);
       rows.insertAll(e.start, e.items);
+      if (shuffleOn && e.behind != null) {
+        order =
+            (QueueShuffleOrder()
+                  ..indices.addAll(order)
+                  ..behind = e.behind
+                  ..insert(e.start, e.items.length))
+                .indices;
+      }
       _shift(e);
     }
     emit();

@@ -15,8 +15,10 @@ import '../settings/friend_playlists_ui.dart' show showSharedPlaylists;
 import '../sync/friends_phone.dart';
 import '../ui/frost.dart';
 import '../ui/page_header.dart';
+import '../ui/reveal.dart';
 import '../ui/tokens.dart';
 import 'friend_sheets.dart';
+import 'listening.dart';
 
 /// One friend's chat (Together plan T2, redone in 5.3 fixes C6/C7):
 /// messages, song cards and presets both ways, laid out like the chat apps
@@ -48,20 +50,30 @@ class ChatPage extends StatefulWidget {
 /// "Earlier messages", or an item with its place in a group.
 sealed class _Line {
   const _Line();
+
+  /// Keeps a line itself when others come before it: what it was doing goes
+  /// on, and nothing is drawn anew.
+  Key get key;
 }
 
 class _DayLine extends _Line {
   const _DayLine(this.label);
   final String label;
+  @override
+  Key get key => ValueKey('day:$label');
 }
 
 class _UnreadLine extends _Line {
   const _UnreadLine(this.count);
   final int count;
+  @override
+  Key get key => const ValueKey('unread');
 }
 
 class _EarlierLine extends _Line {
   const _EarlierLine();
+  @override
+  Key get key => const ValueKey('earlier');
 }
 
 class _ItemLine extends _Line {
@@ -72,6 +84,8 @@ class _ItemLine extends _Line {
     this.status = false,
   });
   final Map<String, Object?> item;
+  @override
+  Key get key => ValueKey('${item['key']}');
 
   /// Your newest message with nothing after it: how it went is said under
   /// it in words.
@@ -95,7 +109,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   List<Map<String, Object?>> _shared = const [];
   bool _loaded = false;
   bool _more = false;
-  int _limit = 200;
+  int _limit = PhoneFriends.chatPage;
+
+  /// The thread was read since the page opened. Until then it is as it was
+  /// left, and what the first read adds was there before: it doesn't arrive.
+  bool _read = false;
+
+  /// Reading takes long enough to say so.
+  bool _slow = false;
+  Timer? _slowly;
 
   /// The thread's stamp in the friends state when it was last read. The
   /// state's moves on whenever anything in the thread does.
@@ -110,7 +132,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// been seen: it stays unread and is announced.
   bool _inSight = true;
 
-  /// Keys seen on screen; new ones slide in once.
+  /// Keys seen; one that comes while the chat is watched makes its way in,
+  /// once.
   final Set<String> _known = {};
   final Set<String> _fresh = {};
 
@@ -145,11 +168,23 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final has = _text.text.trim().isNotEmpty;
       if (has != _hasText) setState(() => _hasText = has);
     });
+    if (f.threads[widget.identity] case final t?) {
+      _thread = t.items;
+      _more = t.more;
+      _known.addAll([for (final x in t.items) '${x['key']}']);
+      _markUnread(t.items);
+      _loaded = true;
+    } else {
+      _slowly = Timer(const Duration(milliseconds: 400), () {
+        if (!_loaded) setState(() => _slow = true);
+      });
+    }
     unawaited(_load());
   }
 
   @override
   void dispose() {
+    _slowly?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     f.removeListener(_changed);
     if (f.chatOnScreen == widget.identity) f.chatOnScreen = null;
@@ -229,25 +264,28 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// in, counts arrivals while scrolled away, places the unread divider on
   /// the first load.
   void _take(List<Map<String, Object?>> t, bool more) {
-    final first = !_loaded && _known.isEmpty;
-    var arrived = 0;
-    for (final x in t) {
-      final k = '${x['key']}';
-      if (_known.add(k) && !first) {
-        _fresh.add(k);
-        if (x['out'] != true) arrived++;
-      }
+    final first = !_read;
+    // Only what comes after everything seen is new. Earlier messages, and a
+    // pile that waited behind another app, simply are there.
+    final seen = t.lastIndexWhere((x) => _known.contains('${x['key']}'));
+    final fresh = [
+      for (final x in t.skip(seen + 1))
+        if (!first) x,
+    ];
+    if (fresh.length <= 3 && _inSight) {
+      _fresh.addAll([for (final x in fresh) '${x['key']}']);
     }
-    if (first) {
-      final unread = [
-        for (final x in t)
-          if (x['out'] != true && x['read'] == false) x,
-      ];
-      if (unread.isNotEmpty) {
-        _unreadFrom = '${unread.first['key']}';
-        _unreadCount = unread.length;
-      }
-    }
+    final arrived = fresh.where((x) => x['out'] != true).length;
+    _known.addAll([for (final x in t) '${x['key']}']);
+    _read = true;
+    f.threads[widget.identity] = (
+      items: t.length > PhoneFriends.chatPage
+          ? t.sublist(t.length - PhoneFriends.chatPage)
+          : t,
+      more: more || t.length > PhoneFriends.chatPage,
+      stamp: f.chatStamp(widget.identity),
+    );
+    if (first) _markUnread(t);
     // Bubbles the runtime now holds are its own.
     if (_pending.isNotEmpty) {
       final held = {for (final x in t) x['key']};
@@ -256,6 +294,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _thread = t;
     _more = more;
     if (_away && arrived > 0) _newBelow += arrived;
+  }
+
+  /// Places the unread divider, as the chat is when it opens.
+  void _markUnread(List<Map<String, Object?>> t) {
+    final unread = [
+      for (final x in t)
+        if (x['out'] != true && x['read'] == false) x,
+    ];
+    if (unread.isEmpty) return;
+    _unreadFrom = '${unread.first['key']}';
+    _unreadCount = unread.length;
   }
 
   /// Reads the thread. Asked while it is reading, it reads once more only if
@@ -274,7 +323,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           'limit': _limit,
         });
         if (!mounted) return;
-        final t = _threadOf(r);
+        final t = PhoneFriends.threadOf(r);
         if (t == null) {
           // The library isn't open yet: the state that says it is brings
           // us back here.
@@ -293,6 +342,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       } while (_loadAgain &&
           (_friend?['chat'] == null || _friend?['chat'] != _stamp));
     } on FriendActionRefused catch (e) {
+      if (e.status == 404) f.threads.remove(widget.identity);
       if (e.status == 404 && mounted) {
         unawaited(Navigator.of(context).maybePop());
       }
@@ -306,17 +356,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       }
     }
   }
-
-  /// The thread in [r], or null when the friends runtime didn't answer (the
-  /// library is opening): nothing was read, and nothing was sent.
-  static List<Map<String, Object?>>? _threadOf(Map<String, Object?> r) =>
-      switch (r['thread']) {
-        final List<Object?> l => [
-          for (final x in l)
-            if (x is Map) x.cast<String, Object?>(),
-        ],
-        _ => null,
-      };
 
   bool _loadingShared = false;
 
@@ -391,7 +430,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         'id': id,
         'limit': _limit,
       });
-      final t = _threadOf(r);
+      final t = PhoneFriends.threadOf(r);
       if (t != null) {
         if (mounted) {
           setState(() {
@@ -612,7 +651,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       backgroundColor: context.tones.bg,
       body: PageHeader(
         title: widget.name,
-        titleLeading: FriendAvatar(name: widget.name, size: 34),
+        titleLeading: Hero(
+          tag: FriendAvatar.chatTag(widget.identity),
+          child: FriendAvatar(name: widget.name, size: 34),
+        ),
         caption: friendSeen(friend),
         captionBelow: true,
         // A conversation starts at the bottom: no large title.
@@ -684,11 +726,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       style: TextStyle(color: context.tones.dim, fontSize: 12),
                     ),
                   ),
-                ?_live(accent),
-                if (_shared.isNotEmpty) _sharedStrip(accent),
+                Reveal(child: _live(accent)),
+                Reveal(child: _shared.isEmpty ? null : _sharedStrip(accent)),
                 Expanded(
                   child: !_loaded
-                      ? const Center(child: CircularProgressIndicator())
+                      ? _slow
+                            ? const Center(child: CircularProgressIndicator())
+                            : const SizedBox.expand()
                       : lines.isEmpty
                       ? Center(
                           child: Padding(
@@ -714,8 +758,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                   ScrollViewKeyboardDismissBehavior.onDrag,
                               padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
                               itemCount: lines.length,
-                              itemBuilder: (context, i) =>
-                                  _line(lines[lines.length - 1 - i], accent),
+                              findChildIndexCallback: (key) {
+                                final i = lines.indexWhere((l) => l.key == key);
+                                return i < 0 ? null : lines.length - 1 - i;
+                              },
+                              itemBuilder: (context, i) {
+                                final l = lines[lines.length - 1 - i];
+                                return KeyedSubtree(
+                                  key: l.key,
+                                  child: _line(l, accent),
+                                );
+                              },
                             ),
                             Positioned(
                               right: 12,
@@ -837,17 +890,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   /// "Alex is playing Song" with Listen along while it's live (T3).
   Widget? _live(Color accent) {
-    final listen = (f.state['listen'] as Map?) ?? const {};
-    final following = listen['following'] as Map?;
-    if (following != null && following['friend'] == widget.identity) {
+    final along = ListenNow.of(f.state);
+    if (along != null && along.friend == widget.identity) {
       return _strip(
         accent,
         icon: Icons.headphones_rounded,
-        text:
-            'Listening along · ${_songLine(following['song'])}'
-            '${following['playing'] == true ? '' : ' · paused'}',
-        action: 'Leave',
-        onTap: () => _do('listen/leave', const {}),
+        text: along.joining ? along.title : 'Listening along · ${along.line}',
+        action: along.joining ? null : 'Leave',
+        onTap: () => _listen('listen/leave', const {}),
       );
     }
     for (final x in (f.state['now'] as List?) ?? const []) {
@@ -858,24 +908,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         icon: Icons.music_note_rounded,
         text:
             '${x['playing'] == true ? 'Playing' : 'Paused'} · '
-            '${_songLine(x['song'])}',
+            '${ListenNow.songLine(x['song'])}',
         pill: MatchPill(x['match']),
         action: x['can_listen'] == true && has ? 'Listen along' : null,
-        onTap: () async {
-          await _do('listen/join', {'friend': x['friend']});
-          unawaited(f.report());
-        },
+        onTap: () => _listen('listen/join', {'friend': x['friend']}),
       );
     }
     return null;
   }
 
-  String _songLine(Object? song) {
-    if (song is! Map) return '';
-    final a = song['artist'];
-    return a is String && a.isNotEmpty
-        ? '${song['title']} · $a'
-        : '${song['title']}';
+  /// Joins or leaves; how it goes shows in the strip.
+  Future<void> _listen(String action, Map<String, Object?> body) async {
+    try {
+      await f.act(action, body);
+    } catch (e) {
+      notify('Listening along', friendErrorText(e), kind: NoticeKind.problem);
+    }
   }
 
   Widget _strip(
@@ -1037,7 +1085,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       'preset' => _presetBubble(x, out, accent, tail: l.last),
       _ => const SizedBox.shrink(),
     };
-    Widget row = Align(
+    final row = Align(
       alignment: out ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -1048,37 +1096,27 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           child: GestureDetector(
             onTap: () => _tapItem(x),
             onLongPress: () => _itemMenu(x),
-            child: l.status ? _withStatus(child, x) : child,
+            child: out ? _withStatus(child, x, shown: l.status) : child,
           ),
         ),
       ),
     );
-    if (_fresh.contains(key)) {
-      row = TweenAnimationBuilder<double>(
-        key: ValueKey('in:$key'),
-        tween: Tween(begin: 0, end: 1),
-        duration: Tokens.motionSlow,
-        curve: Tokens.curveIn,
-        onEnd: () => _fresh.remove(key),
-        builder: (_, v, child) => Opacity(
-          opacity: v,
-          child: Transform.translate(
-            offset: Offset(out ? 18 * (1 - v) : -18 * (1 - v), 14 * (1 - v)),
-            child: Transform.scale(
-              scale: 0.94 + 0.06 * v,
-              alignment: out ? Alignment.bottomRight : Alignment.bottomLeft,
-              child: child,
-            ),
-          ),
-        ),
-        child: row,
-      );
-    }
-    return KeyedSubtree(key: ValueKey(key), child: row);
+    return _Arrives(
+      arriving: _fresh.contains(key),
+      out: out,
+      onStart: () => _fresh.remove(key),
+      child: row,
+    );
   }
 
   /// How your newest message went, in words under it.
-  Widget _withStatus(Widget bubble, Map<String, Object?> x) {
+  /// The words fold away once another message is the newest.
+  Widget _withStatus(
+    Widget bubble,
+    Map<String, Object?> x, {
+    required bool shown,
+  }) {
+    final still = MediaQuery.disableAnimationsOf(context);
     final name = widget.name;
     final words = switch (x['state']) {
       'sending' => 'Sending…',
@@ -1094,26 +1132,31 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         bubble,
-        Padding(
-          padding: const EdgeInsets.fromLTRB(6, 3, 4, 2),
-          child: Semantics(
-            liveRegion: true,
-            child: AnimatedSwitcher(
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : Tokens.motionBase,
-              child: Text(
-                words,
-                key: ValueKey(words),
-                style: TextStyle(
-                  color: problem
-                      ? context.tones.ink(Tokens.amber)
-                      : context.tones.dim,
-                  fontSize: 11.5,
+        AnimatedSize(
+          duration: still ? Duration.zero : Tokens.motionSlow,
+          curve: Tokens.curveIn,
+          alignment: Alignment.topRight,
+          child: !shown
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 3, 4, 2),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: AnimatedSwitcher(
+                      duration: still ? Duration.zero : Tokens.motionBase,
+                      child: Text(
+                        words,
+                        key: ValueKey(words),
+                        style: TextStyle(
+                          color: problem
+                              ? context.tones.ink(Tokens.amber)
+                              : context.tones.dim,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          ),
         ),
       ],
     );
@@ -1491,6 +1534,9 @@ String _fullTime(int ms) => ms <= 0 ? '' : '${chatDay(ms)} ${hourMinute(ms)}';
 
 /// A friend's round initial, coloured from their name.
 class FriendAvatar extends StatelessWidget {
+  /// Their picture in Messages goes to the top of the chat, and back.
+  static String chatTag(String identity) => 'chat:$identity';
+
   const FriendAvatar({
     super.key,
     required this.name,
@@ -1581,4 +1627,65 @@ String chatTime(int ms) {
 String clock(int ms) {
   final s = ms ~/ 1000;
   return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+}
+
+/// A message that comes while the chat is watched: it rises out of the field
+/// below, and those above move up with it. Any other is just its child.
+class _Arrives extends StatefulWidget {
+  const _Arrives({
+    required this.arriving,
+    required this.out,
+    required this.onStart,
+    required this.child,
+  });
+
+  /// Looked at once, when the message is first drawn.
+  final bool arriving;
+  final bool out;
+  final VoidCallback onStart;
+  final Widget child;
+
+  @override
+  State<_Arrives> createState() => _ArrivesState();
+}
+
+class _ArrivesState extends State<_Arrives>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _in;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!widget.arriving || _in != null) return;
+    widget.onStart();
+    if (MediaQuery.disableAnimationsOf(context)) return;
+    _in = AnimationController(vsync: this, duration: Tokens.motionSlow)
+      ..forward();
+  }
+
+  @override
+  void dispose() {
+    _in?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _in;
+    return AnimatedBuilder(
+      animation: c ?? kAlwaysCompleteAnimation,
+      child: widget.child,
+      builder: (context, child) {
+        final v = Tokens.curveIn.transform(c?.value ?? 1);
+        return ClipRect(
+          clipBehavior: v == 1 ? Clip.none : Clip.hardEdge,
+          child: Align(
+            alignment: widget.out ? Alignment.topRight : Alignment.topLeft,
+            heightFactor: v,
+            child: Opacity(opacity: v, child: child),
+          ),
+        );
+      },
+    );
+  }
 }

@@ -1173,9 +1173,14 @@ class AudioPlayerHandler extends BaseAudioHandler
       }
       if (e.items.isNotEmpty) {
         final items = [for (final t in e.items) mediaItemFor(t)];
-        await _playlist.insertAll(e.start, [
-          for (final item in items) _buildAudioSource(item.id, item),
-        ]);
+        _order.behind = e.behind;
+        try {
+          await _playlist.insertAll(e.start, [
+            for (final item in items) _buildAudioSource(item.id, item),
+          ]);
+        } finally {
+          _order.behind = null;
+        }
       }
     }
     _changed();
@@ -1223,24 +1228,28 @@ class AudioPlayerHandler extends BaseAudioHandler
 /// just_audio's shuffle order, except that an insert asked to go [beside] a
 /// row goes just before it in the order instead of at random: a source
 /// swapped in takes the old one's place, so the songs to come stay as they
-/// were.
+/// were. One asked to go [behind] a row plays right after it.
 @visibleForTesting
 class QueueShuffleOrder extends DefaultShuffleOrder {
   /// The row (an index before the insert) the next insert goes before;
   /// null: at random.
   int? beside;
 
+  /// The row the next insert plays right after; null: at random.
+  int? behind;
+
   @override
   void insert(int index, int count) {
-    final at = beside;
+    final after = behind != null;
+    final at = behind ?? beside;
     if (at == null) return super.insert(index, count);
-    beside = null;
+    beside = behind = null;
     for (var i = 0; i < indices.length; i++) {
       if (indices[i] >= index) indices[i] += count;
     }
     final shifted = at >= index ? at + count : at;
     final pos = indices.indexOf(shifted);
-    indices.insertAll(pos < 0 ? indices.length : pos, [
+    indices.insertAll(pos < 0 ? indices.length : pos + (after ? 1 : 0), [
       for (var k = 0; k < count; k++) index + k,
     ]);
   }
