@@ -49,9 +49,14 @@ class FriendInvite {
     if (match == null) return null;
     var candidate = match.group(1)!;
     while (candidate.isNotEmpty &&
-        const {'.', ',', ';', ':', '!', '?'}.contains(
-          candidate[candidate.length - 1],
-        )) {
+        const {
+          '.',
+          ',',
+          ';',
+          ':',
+          '!',
+          '?',
+        }.contains(candidate[candidate.length - 1])) {
       candidate = candidate.substring(0, candidate.length - 1);
     }
     return candidate.isEmpty ? null : candidate;
@@ -141,6 +146,16 @@ class FriendService {
   /// (P2 §7.3: trigger immediate delivery of queued items waiting for them).
   void Function(String identity)? onPeerHeard;
 
+  /// When each friend was last heard from or reached by this device, ms.
+  /// Kept in memory: written down, every message would be one more change
+  /// for the household to sync.
+  final seen = <String, int>{};
+
+  void _sawPeer(String identity, String device) {
+    seen[identity] = store.nowMs;
+    _answered[identity] = device;
+  }
+
   void on(String type, FriendHandler h) {
     if (!FriendType.requests.contains(type) ||
         FriendType.capFor(type) == null) {
@@ -227,6 +242,7 @@ class FriendService {
     if (m.type == FriendType.addAccept) return _addAccept(f, m);
     if (m.type == FriendType.addCancel) return _addCancel(f, m);
     if (!f.isFriend) throw const FriendProtocolError('not_friends');
+    seen[f.identity] = store.nowMs;
     onPeerHeard?.call(f.identity);
 
     f = f.copyWith(lastSeen: store.nowMs);
@@ -296,6 +312,8 @@ class FriendService {
     final ok = await Roster.accept(f.roster, r);
     if (ok == null) return null;
     _log(peer, 'roster ${ok.version}', friend: f.identity);
+    // Their devices changed: always-on ones first again.
+    _answered.remove(f.identity);
     return f.copyWith(roster: ok);
   }
 
@@ -478,7 +496,9 @@ class FriendService {
     }
     final updated = await _takeRoster(f, m.body['roster'], '') ?? f;
     store.removePendingMessages(f.identity, type: FriendType.addRequest);
-    store.putFriend(updated.copyWith(state: FriendState.friend, clearAsk: true));
+    store.putFriend(
+      updated.copyWith(state: FriendState.friend, clearAsk: true),
+    );
     onChange?.call();
     return FriendMessage.ok();
   }
@@ -535,7 +555,7 @@ class FriendService {
       try {
         final reply = await transport.request(d.key, bytes, relay: d.relay);
         final decoded = FriendMessage.decode(reply);
-        _answered[f.identity] = d.key;
+        _sawPeer(f.identity, d.key);
         return decoded;
       } catch (e) {
         last = e;
@@ -622,40 +642,44 @@ class FriendService {
         stagger = Timer(raceStagger, launchNext);
       }
       unawaited(
-        transport.request(d.key, bytes, relay: d.relay).then(
-          (raw) {
-            inFlight--;
-            if (done.isCompleted) return;
-            try {
-              final reply = FriendMessage.decode(raw);
-              if (reply.type == FriendType.ok || isFinal(reply, d.key)) {
-                stagger?.cancel();
-                done.complete(reply);
-                return;
-              }
-              recordRefusal(reply, d.key);
-            } catch (e) {
-              lastError = e;
-            }
-            if (nextIndex < order.length) {
-              stagger?.cancel();
-              launchNext();
-            } else {
-              finishIfExhausted();
-            }
-          },
-          onError: (Object e) {
-            inFlight--;
-            if (done.isCompleted) return;
-            lastError = e;
-            if (nextIndex < order.length) {
-              stagger?.cancel();
-              launchNext();
-            } else {
-              finishIfExhausted();
-            }
-          },
-        ),
+        transport
+            .request(d.key, bytes, relay: d.relay)
+            .then(
+              (raw) {
+                inFlight--;
+                if (done.isCompleted) return;
+                try {
+                  final reply = FriendMessage.decode(raw);
+                  _sawPeer(friendId, d.key);
+                  if (reply.type == FriendType.ok || isFinal(reply, d.key)) {
+                    stagger?.cancel();
+                    done.complete(reply);
+                    return;
+                  }
+                  recordRefusal(reply, d.key);
+                } catch (e) {
+                  lastError = e;
+                }
+                if (nextIndex < order.length) {
+                  stagger?.cancel();
+                  launchNext();
+                } else {
+                  finishIfExhausted();
+                }
+              },
+              onError: (Object e) {
+                inFlight--;
+                if (_answered[friendId] == d.key) _answered.remove(friendId);
+                if (done.isCompleted) return;
+                lastError = e;
+                if (nextIndex < order.length) {
+                  stagger?.cancel();
+                  launchNext();
+                } else {
+                  finishIfExhausted();
+                }
+              },
+            ),
       );
     };
 
@@ -752,7 +776,7 @@ class FriendService {
       store.deleteMessage(old);
     }
     onChange?.call();
-    return store.friend(r.identity)!;
+    return store.friend(r.identity) ?? f;
   }
 
   /// Withdraws an outgoing pending request: drops queued `add_request`, sends
@@ -798,6 +822,10 @@ class FriendService {
     return changed;
   }
 
+  /// Goodbyes on their way to somebody no longer held here: the endpoint
+  /// stays up for them.
+  int parting = 0;
+
   static const _finalAddRequestRefusals = {
     'expired',
     'revoked',
@@ -821,9 +849,28 @@ class FriendService {
     if (token is! String || own == null) {
       return (delivered: false, finalRefusal: null, linkDown: null);
     }
-    final ask =
+    // As the request stands once the answer is in: another attempt may have
+    // got through meanwhile, or it was cancelled, and a late failure must
+    // not undo that.
+    FriendAskState askOf(FriendRecord? now) =>
+        now?.ask ??
         f.ask ??
         FriendAskState(inviteDevice: prefer, firstAt: m.at, tries: m.tries);
+    ({bool delivered, String? finalRefusal, FriendLinkDown? linkDown})?
+    settled() {
+      final now = store.message(m.key);
+      final friend = store.friend(f.identity);
+      final accepted = friend?.isFriend ?? false;
+      if (now != null && now.waiting && friend != null && !accepted) {
+        return null;
+      }
+      return (
+        delivered: accepted || (now?.delivered ?? false),
+        finalRefusal: null,
+        linkDown: null,
+      );
+    }
+
     try {
       final reply = await send(
         f,
@@ -836,10 +883,29 @@ class FriendService {
         race: true,
       );
       if (reply.type == FriendType.ok) {
+        final latest = store.friend(f.identity);
+        if (latest == null) {
+          // Cancelled while it was on its way: they are told so too.
+          parting++;
+          unawaited(
+            send(
+              f,
+              FriendMessage(FriendType.addCancel, id: store.newId()),
+              prefer: prefer,
+              race: true,
+            ).then((_) {}, onError: (_) {}).whenComplete(() => parting--),
+          );
+          return (delivered: false, finalRefusal: null, linkDown: null);
+        }
         store.markDelivered(m);
-        final latest = store.friend(f.identity) ?? f;
-        var updated =
-            await _takeRoster(latest, reply.body['roster'], '') ?? latest;
+        final taken = await _takeRoster(latest, reply.body['roster'], '');
+        var updated = store.friend(f.identity);
+        if (taken != null) updated = updated?.copyWith(roster: taken.roster);
+        if (updated == null || updated.isFriend) {
+          if (updated != null) store.putFriend(updated);
+          return (delivered: true, finalRefusal: null, linkDown: null);
+        }
+        final ask = askOf(updated);
         final exp = (reply.body['exp'] as num?)?.toInt();
         if (reply.body['mutual'] == true) {
           updated = updated.copyWith(state: FriendState.friend, clearAsk: true);
@@ -857,11 +923,13 @@ class FriendService {
         store.putFriend(updated);
         return (delivered: true, finalRefusal: null, linkDown: null);
       }
+      if (settled() case final done?) return done;
+      final latest = store.friend(f.identity)!;
+      final ask = askOf(latest);
       final reason = '${reply.body['reason'] ?? 'refused'}';
       if (_finalAddRequestRefusals.contains(reason)) {
         if (!interactive) {
           store.markRefused(m, reason);
-          final latest = store.friend(f.identity) ?? f;
           store.putFriend(
             latest.copyWith(
               ask: ask.copyWith(
@@ -878,7 +946,6 @@ class FriendService {
       }
       // Retryable protocol refusal (`unknown_token`, `busy`, `rate_limited`).
       store.markTried(m);
-      final latest = store.friend(f.identity) ?? f;
       store.putFriend(
         latest.copyWith(
           ask: ask.copyWith(
@@ -892,13 +959,19 @@ class FriendService {
       _log('', 'retryable: $reason', friend: f.identity);
       return (delivered: false, finalRefusal: null, linkDown: null);
     } on FriendUnreachable catch (e) {
-      for (Object? c = e; c != null; c = c is FriendUnreachable ? c.cause : null) {
+      if (settled() case final done?) return done;
+      for (
+        Object? c = e;
+        c != null;
+        c = c is FriendUnreachable ? c.cause : null
+      ) {
         if (c is FriendLinkDown) {
           return (delivered: false, finalRefusal: null, linkDown: c);
         }
       }
       store.markTried(m);
-      final latest = store.friend(f.identity) ?? f;
+      final latest = store.friend(f.identity)!;
+      final ask = askOf(latest);
       store.putFriend(
         latest.copyWith(
           ask: ask.copyWith(
@@ -948,11 +1021,18 @@ class FriendService {
           if (store.roster case final r?) 'roster': r.toJson(),
         },
       ),
+      race: true,
     );
     if (reply.type != FriendType.ok) {
       throw FriendProtocolError('${reply.body['reason'] ?? 'refused'}');
     }
-    var updated = await _takeRoster(f, reply.body['roster'], '') ?? f;
+    // As they are now: renamed or removed while this was on its way.
+    final now = store.friend(f.identity);
+    if (now == null) throw FriendUnreachable(f.identity, 'removed');
+    final taken = await _takeRoster(now, reply.body['roster'], '');
+    var updated = store.friend(f.identity);
+    if (updated == null) throw FriendUnreachable(f.identity, 'removed');
+    if (taken != null) updated = updated.copyWith(roster: taken.roster);
     updated = updated.copyWith(
       caps: [
         if (reply.body['caps'] case final List l)
@@ -987,15 +1067,15 @@ class FriendService {
     for (final m in waiting) {
       (byFriend[m.friend] ??= []).add(m);
     }
-    for (final e in byFriend.entries) {
-      var f = store.friend(e.key);
+    for (final entry in byFriend.entries) {
+      var f = store.friend(entry.key);
       if (f == null) continue;
       final handshakes = [
-        for (final m in e.value)
+        for (final m in entry.value)
           if (FriendType.handshake.contains(m.type)) m,
       ];
       final features = [
-        for (final m in e.value)
+        for (final m in entry.value)
           if (!FriendType.handshake.contains(m.type)) m,
       ];
       // Deliver handshake messages first (allowed for non-friends, race-dialed,
@@ -1009,7 +1089,7 @@ class FriendService {
           final r = await _deliverOneAddRequest(f, m);
           if (r.delivered) {
             n++;
-            f = store.friend(e.key) ?? f;
+            f = store.friend(entry.key) ?? f;
           }
           continue;
         }
@@ -1041,6 +1121,15 @@ class FriendService {
         }
       }
       if (features.isEmpty || f == null || !f.isFriend) continue;
+      // Marks as tried what is still waiting, and says so once.
+      void tried(Iterable<FriendMessageRecord> all) {
+        var any = false;
+        for (final m in all) {
+          if (store.markTried(m)) any = true;
+        }
+        if (any) onChange?.call();
+      }
+
       try {
         // Ask again what they can do when a message needs more than they
         // said (they may have updated).
@@ -1052,33 +1141,53 @@ class FriendService {
         for (final m in features) {
           final cap = FriendType.capFor(m.type);
           if (cap != null && !f.caps.contains(cap)) continue; // they can't
+          // Deleted, or delivered by another device, while earlier ones went.
+          if (store.message(m.key)?.waiting != true) continue;
           final reply = await send(
             f,
             FriendMessage(m.type, id: m.id, body: m.body),
+            // Their second device is tried while the first stays quiet. Only
+            // what is kept by its id: a playlist change taken by two of
+            // their devices would be made twice.
+            race: _kept.contains(m.type),
           );
+          // Each outcome is told as it happens: a page shows it at once.
           if (reply.type == FriendType.ok) {
-            store.markDelivered(m);
+            if (store.markDelivered(m)) onChange?.call();
             n++;
           } else if (_final.contains(reply.body['reason'])) {
-            store.markRefused(m, '${reply.body['reason']}');
+            if (store.markRefused(m, '${reply.body['reason']}')) {
+              onChange?.call();
+            }
             _log('', 'refused: ${reply.body['reason']}', friend: f.identity);
           } else {
-            store.markTried(m);
+            tried([m]);
             _log('', 'refused: ${reply.body['reason']}', friend: f.identity);
             if (reply.body['reason'] == 'unknown_peer' ||
                 reply.body['reason'] == 'not_friends') {
+              tried(features);
               break;
             }
           }
         }
       } on FriendUnreachable {
-        for (final m in features) {
-          store.markTried(m);
-        }
+        tried(features);
+      } on FriendProtocolError catch (e) {
+        // They answered the hello with a refusal (too many requests, a
+        // roster still on its way): these wait, and other friends' go on.
+        tried(features);
+        _log('', 'refused: ${e.reason}', friend: entry.key);
       }
     }
     return n;
   }
+
+  /// What a household stores once per id, however many devices take it.
+  static const _kept = {
+    FriendType.message,
+    FriendType.songCard,
+    FriendType.preset,
+  };
 
   /// Refusals that won't change on a retry.
   static const _final = {
@@ -1095,8 +1204,13 @@ class FriendService {
 
   /// Tells every friend about a new roster (best effort; a later hello
   /// carries it too).
-  Future<void> pushRoster(Roster r, {bool acceptedOnly = false}) async {
+  Future<void> pushRoster(
+    Roster r, {
+    bool acceptedOnly = false,
+    String? only,
+  }) async {
     for (final f in store.friends) {
+      if (only != null && f.identity != only) continue;
       if (acceptedOnly && !f.isFriend) continue;
       try {
         await send(

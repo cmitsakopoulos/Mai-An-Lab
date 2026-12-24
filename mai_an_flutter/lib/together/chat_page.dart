@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -64,28 +65,50 @@ class _EarlierLine extends _Line {
 }
 
 class _ItemLine extends _Line {
-  const _ItemLine(this.item, {required this.first, required this.last});
+  const _ItemLine(
+    this.item, {
+    required this.first,
+    required this.last,
+    this.status = false,
+  });
   final Map<String, Object?> item;
+
+  /// Your newest message with nothing after it: how it went is said under
+  /// it in words.
+  final bool status;
 
   /// First and last of a run from the same side: the last gets the tail
   /// and the larger gap after it.
   final bool first, last;
 }
 
-class _ChatPageState extends State<ChatPage> {
+class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   PhoneFriends get f => widget.friends;
   final _text = TextEditingController();
   final _scroll = ScrollController();
   List<Map<String, Object?>> _thread = const [];
 
-  /// Sent here, not yet back from the runtime: shown at once (C6).
+  /// Sent here, not yet back from the runtime: shown at once (C6). Each
+  /// already has the key it will be stored under, so it turns into the real
+  /// message where it stands.
   final List<Map<String, Object?>> _pending = [];
-  int _pendingSeq = 0;
   List<Map<String, Object?>> _shared = const [];
   bool _loaded = false;
   bool _more = false;
   int _limit = 200;
-  String? _seen;
+
+  /// The thread's stamp in the friends state when it was last read. The
+  /// state's moves on whenever anything in the thread does.
+  Object? _stamp;
+  bool _loading = false;
+  bool _loadAgain = false;
+
+  /// The thread could not be read: said instead of an empty chat.
+  bool _failed = false;
+
+  /// The app is in front. Behind another app, what arrives here has not
+  /// been seen: it stays unread and is announced.
+  bool _inSight = true;
 
   /// Keys seen on screen; new ones slide in once.
   final Set<String> _known = {};
@@ -105,10 +128,20 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final now = WidgetsBinding.instance.lifecycleState;
+    _inSight = now == null || now == AppLifecycleState.resumed;
     f.addListener(_changed);
-    f.chatOnScreen = widget.identity;
+    if (_inSight) f.chatOnScreen = widget.identity;
     _scroll.addListener(_onScroll);
+    _text.text = f.drafts[widget.identity] ?? '';
+    _hasText = _text.text.trim().isNotEmpty;
     _text.addListener(() {
+      if (_text.text.trim().isEmpty) {
+        f.drafts.remove(widget.identity);
+      } else {
+        f.drafts[widget.identity] = _text.text;
+      }
       final has = _text.text.trim().isNotEmpty;
       if (has != _hasText) setState(() => _hasText = has);
     });
@@ -117,6 +150,7 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     f.removeListener(_changed);
     if (f.chatOnScreen == widget.identity) f.chatOnScreen = null;
     _text.dispose();
@@ -124,7 +158,28 @@ class _ChatPageState extends State<ChatPage> {
     super.dispose();
   }
 
-  void _changed() => unawaited(_load());
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final now = state == AppLifecycleState.resumed;
+    if (now == _inSight) return;
+    _inSight = now;
+    if (now) {
+      f.chatOnScreen = widget.identity;
+      unawaited(_load());
+    } else if (f.chatOnScreen == widget.identity) {
+      f.chatOnScreen = null;
+    }
+  }
+
+  /// The friends state moved: the header and the strips follow it, and the
+  /// thread is read again when it is the thread that moved.
+  void _changed() {
+    if (!mounted) return;
+    setState(() {});
+    final now = _friend?['chat'];
+    if (now == null || now != _stamp) unawaited(_load());
+    unawaited(_loadShared());
+  }
 
   void _onScroll() {
     if (!_scroll.hasClients) return;
@@ -179,13 +234,7 @@ class _ChatPageState extends State<ChatPage> {
     for (final x in t) {
       final k = '${x['key']}';
       if (_known.add(k) && !first) {
-        // A bubble that was pending here is already on screen.
-        final wasPending =
-            x['out'] == true &&
-            _pending.any(
-              (p) => p['text'] == x['text'] && x['type'] == 'message',
-            );
-        if (!wasPending) _fresh.add(k);
+        _fresh.add(k);
         if (x['out'] != true) arrived++;
       }
     }
@@ -199,59 +248,97 @@ class _ChatPageState extends State<ChatPage> {
         _unreadCount = unread.length;
       }
     }
-    // Drop pending bubbles the runtime now holds.
-    for (final x in t) {
-      if (x['out'] != true || x['type'] != 'message') continue;
-      final i = _pending.indexWhere((p) => p['text'] == x['text']);
-      if (i >= 0) _pending.removeAt(i);
+    // Bubbles the runtime now holds are its own.
+    if (_pending.isNotEmpty) {
+      final held = {for (final x in t) x['key']};
+      _pending.removeWhere((p) => held.contains(p['key']));
     }
     _thread = t;
     _more = more;
     if (_away && arrived > 0) _newBelow += arrived;
   }
 
+  /// Reads the thread. Asked while it is reading, it reads once more only if
+  /// the thread moved on meanwhile.
   Future<void> _load() async {
+    if (_loading) {
+      _loadAgain = true;
+      return;
+    }
+    _loading = true;
     try {
-      final r = await f.act('chat', {
-        'identity': widget.identity,
-        'limit': _limit,
-      });
-      final t = [
-        for (final x in (r['thread'] as List?) ?? const [])
-          if (x is Map) x.cast<String, Object?>(),
-      ];
-      if (!mounted) return;
-      final sig = t
-          .map((x) => '${x['key']}${x['state']}${x['read']}${x['tries']}')
-          .join();
-      if (sig != _seen) {
+      do {
+        _loadAgain = false;
+        final r = await f.act('chat', {
+          'identity': widget.identity,
+          'limit': _limit,
+        });
+        if (!mounted) return;
+        final t = _threadOf(r);
+        if (t == null) {
+          // The library isn't open yet: the state that says it is brings
+          // us back here.
+          setState(() => _failed = _thread.isEmpty);
+          return;
+        }
         setState(() {
           _take(t, r['more'] == true);
-          _seen = sig;
+          _stamp = _friend?['chat'];
+          _failed = false;
         });
+        if (_inSight && t.any((x) => x['out'] != true && x['read'] == false)) {
+          await f.act('chat/read', {'identity': widget.identity});
+          if (!mounted) return;
+        }
+      } while (_loadAgain &&
+          (_friend?['chat'] == null || _friend?['chat'] != _stamp));
+    } on FriendActionRefused catch (e) {
+      if (e.status == 404 && mounted) {
+        unawaited(Navigator.of(context).maybePop());
       }
-      if (t.any((x) => x['out'] != true && x['read'] == false)) {
-        await f.act('chat/read', {'identity': widget.identity});
+    } catch (_) {
+      if (mounted) setState(() => _failed = _thread.isEmpty);
+    } finally {
+      _loading = false;
+      if (mounted && !_loaded) {
+        setState(() => _loaded = true);
+        unawaited(_loadShared());
       }
+    }
+  }
+
+  /// The thread in [r], or null when the friends runtime didn't answer (the
+  /// library is opening): nothing was read, and nothing was sent.
+  static List<Map<String, Object?>>? _threadOf(Map<String, Object?> r) =>
+      switch (r['thread']) {
+        final List<Object?> l => [
+          for (final x in l)
+            if (x is Map) x.cast<String, Object?>(),
+        ],
+        _ => null,
+      };
+
+  bool _loadingShared = false;
+
+  Future<void> _loadShared() async {
+    if (_loadingShared || !_loaded) return;
+    _loadingShared = true;
+    try {
       final sh = await f.act('shared');
       final mine = [
         for (final x in (sh['incoming'] as List?) ?? const [])
           if (x is Map && x['friend'] == widget.identity)
             x.cast<String, Object?>(),
       ];
-      final shSig = mine.map((x) => '${x['key']}${x['new']}${x['count']}');
-      if (mounted &&
-          shSig.join() !=
-              _shared
-                  .map((x) => '${x['key']}${x['new']}${x['count']}')
-                  .join()) {
+      String sig(List<Map<String, Object?>> l) =>
+          l.map((x) => '${x['key']}${x['new']}${x['count']}').join();
+      if (mounted && sig(mine) != sig(_shared)) {
         setState(() => _shared = mine);
       }
-    } on FriendActionRefused catch (e) {
-      if (e.status == 404 && mounted) Navigator.of(context).maybePop();
     } catch (_) {
+      // The strip stays as it was.
     } finally {
-      if (mounted && !_loaded) setState(() => _loaded = true);
+      _loadingShared = false;
     }
   }
 
@@ -264,14 +351,23 @@ class _ChatPageState extends State<ChatPage> {
     await _load();
   }
 
-  /// Sends what is typed: the bubble shows at once with a clock, and its
-  /// ticks follow as it goes (C4/C6). Nothing waits for the network.
+  static final _random = Random.secure();
+
+  /// A message id (24 hex digits), as the runtime makes them.
+  static String _newId() => [
+    for (var i = 0; i < 12; i++)
+      _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ].join();
+
+  /// Sends what is typed: the bubble shows at once with a clock, and how it
+  /// goes follows as it happens (C4/C6). Nothing waits for the network.
   Future<void> _send() async {
     final text = _text.text.trim();
     if (text.isEmpty) return;
     unawaited(Haptics.current?.trigger('select'));
+    final id = _newId();
     final local = <String, Object?>{
-      'key': 'local:${_pendingSeq++}',
+      'key': 'out:$id',
       'type': 'message',
       'out': true,
       'at': DateTime.now().millisecondsSinceEpoch,
@@ -280,39 +376,47 @@ class _ChatPageState extends State<ChatPage> {
     };
     setState(() {
       _pending.add(local);
-      _fresh.add('${local['key']}');
+      _known.add('out:$id');
+      _fresh.add('out:$id');
       _unreadFrom = null;
       _text.clear();
     });
     _toLatest();
+    String? why;
     try {
       final r = await f.act('chat/send', {
         'identity': widget.identity,
         'text': text,
         'wait': false,
+        'id': id,
         'limit': _limit,
       });
-      final t = [
-        for (final x in (r['thread'] as List?) ?? const [])
-          if (x is Map) x.cast<String, Object?>(),
-      ];
-      if (mounted && t.isNotEmpty) setState(() => _take(t, r['more'] == true));
+      final t = _threadOf(r);
+      if (t != null) {
+        if (mounted) {
+          setState(() {
+            _take(t, r['more'] == true);
+            _stamp = _friend?['chat'];
+          });
+        }
+        return;
+      }
+      why = 'Mai An is still opening your library. Try again in a moment.';
     } on FriendActionRefused catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _pending.remove(local);
-        // Give the words back, so nothing typed is lost.
-        if (_text.text.isEmpty) _text.text = text;
-      });
-      notify('Friends', e.message, kind: NoticeKind.problem);
+      why = e.message;
     } catch (e) {
-      if (!mounted) return;
+      why = friendErrorText(e);
+    }
+    // Not kept: give the words back, so nothing typed is lost.
+    if (mounted) {
       setState(() {
         _pending.remove(local);
         if (_text.text.isEmpty) _text.text = text;
       });
-      notify('Friends', friendErrorText(e), kind: NoticeKind.problem);
+    } else {
+      f.drafts.putIfAbsent(widget.identity, () => text);
     }
+    notify('Friends', why, kind: NoticeKind.problem);
   }
 
   /// Sends a song card: what plays now (from where it is) or a song
@@ -326,6 +430,7 @@ class _ChatPageState extends State<ChatPage> {
         ...body,
         'to': [widget.identity],
         if (note.isNotEmpty) 'note': note,
+        'wait': false,
       });
       if (note.isNotEmpty) _text.clear();
       _unreadFrom = null;
@@ -346,7 +451,7 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  bool _isLocal(Map<String, Object?> x) => '${x['key']}'.startsWith('local:');
+  bool _isLocal(Map<String, Object?> x) => _pending.contains(x);
 
   /// Copy, delivery details and Delete (long press).
   Future<void> _itemMenu(Map<String, Object?> x) async {
@@ -441,14 +546,13 @@ class _ChatPageState extends State<ChatPage> {
           : 'From $name';
     }
     final sent = 'Sent ${_fullTime((x['at'] as num?)?.toInt() ?? 0)}';
-    final tries = (x['tries'] as num?)?.toInt() ?? 0;
     return switch (x['state']) {
       'delivered' =>
         '$sent · reached $name ${_fullTime((x['delivered_at'] as num?)?.toInt() ?? 0)}',
       'sending' => '$sent · going now',
       'waiting' =>
-        "$sent · $name wasn't reachable${tries > 1 ? ' ($tries tries)' : ''}. "
-            'Your devices keep trying while any of them is on.',
+        "$sent · $name wasn't reachable. It goes as soon as Mai An is on "
+            'at both ends: yours on any of your devices.',
       'needs_update' =>
         "$sent · $name's Mai An can't take messages yet. It goes on its own "
             'once they update.',
@@ -485,7 +589,14 @@ class _ChatPageState extends State<ChatPage> {
           b['key'] != _unreadFrom;
       final prev = i > 0 ? items[i - 1] : null;
       final next = i + 1 < items.length ? items[i + 1] : null;
-      out.add(_ItemLine(x, first: !joins(prev, x), last: !joins(x, next)));
+      out.add(
+        _ItemLine(
+          x,
+          first: !joins(prev, x),
+          last: !joins(x, next),
+          status: next == null && x['out'] == true,
+        ),
+      );
     }
     return out;
   }
@@ -583,9 +694,12 @@ class _ChatPageState extends State<ChatPage> {
                           child: Padding(
                             padding: const EdgeInsets.all(32),
                             child: Text(
-                              'Say hello, or send ${widget.name} a song.\n'
-                              'Only words and song names travel: never music '
-                              'or files.',
+                              _failed
+                                  ? "This chat couldn't be opened yet. It "
+                                        'shows here once your library is open.'
+                                  : 'Say hello, or send ${widget.name} a '
+                                        'song.\nOnly words and song names '
+                                        'travel: never music or files.',
                               textAlign: TextAlign.center,
                               style: TextStyle(color: context.tones.dim),
                             ),
@@ -934,7 +1048,7 @@ class _ChatPageState extends State<ChatPage> {
           child: GestureDetector(
             onTap: () => _tapItem(x),
             onLongPress: () => _itemMenu(x),
-            child: child,
+            child: l.status ? _withStatus(child, x) : child,
           ),
         ),
       ),
@@ -963,6 +1077,48 @@ class _ChatPageState extends State<ChatPage> {
     return KeyedSubtree(key: ValueKey(key), child: row);
   }
 
+  /// How your newest message went, in words under it.
+  Widget _withStatus(Widget bubble, Map<String, Object?> x) {
+    final name = widget.name;
+    final words = switch (x['state']) {
+      'sending' => 'Sending…',
+      'waiting' => 'Pending · goes when $name is online',
+      'delivered' => 'Delivered',
+      'needs_update' => 'Pending · $name needs to update Mai An',
+      'refused' => 'Not delivered · tap to see why',
+      _ => '',
+    };
+    final problem = x['state'] == 'refused' || x['state'] == 'needs_update';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        bubble,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 3, 4, 2),
+          child: Semantics(
+            liveRegion: true,
+            child: AnimatedSwitcher(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : Tokens.motionBase,
+              child: Text(
+                words,
+                key: ValueKey(words),
+                style: TextStyle(
+                  color: problem
+                      ? context.tones.ink(Tokens.amber)
+                      : context.tones.dim,
+                  fontSize: 11.5,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Color _fill(bool out, Color accent) => out
       ? Color.alphaBlend(accent.withValues(alpha: 0.26), context.tones.surface)
       : context.tones.surface;
@@ -981,15 +1137,14 @@ class _ChatPageState extends State<ChatPage> {
   IconData? _stateIcon(Map<String, Object?> x) {
     if (x['out'] != true) return null;
     return switch (x['state']) {
-      'sending' => Icons.schedule_rounded,
-      'waiting' => Icons.check_rounded,
+      'sending' || 'waiting' => Icons.schedule_rounded,
       'delivered' => Icons.done_all_rounded,
       _ => Icons.error_outline_rounded,
     };
   }
 
-  /// Time and, for yours, the delivery mark: 🕓 sending, ✓ not reached yet,
-  /// ✓✓ delivered, ⚠ won't go as it is.
+  /// Time and, for yours, the delivery mark: 🕓 not there yet, ✓✓ delivered,
+  /// ⚠ won't go as it is.
   Widget _meta(Map<String, Object?> x) {
     final icon = _stateIcon(x);
     final problem = x['state'] == 'refused' || x['state'] == 'needs_update';

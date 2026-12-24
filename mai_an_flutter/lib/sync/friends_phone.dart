@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/catalogue.dart' show DeviceRole;
@@ -74,8 +75,12 @@ class PhoneFriends extends ChangeNotifier {
   /// app shell posts it. Kinds off and muted friends are already left out.
   void Function(FriendNotice n)? onNotice;
 
-  /// Whose chat is open on screen: their messages aren't announced.
+  /// Whose chat is open and in sight: their messages aren't announced. Null
+  /// while the app is in the background, whatever page it was left on.
   String? chatOnScreen;
+
+  /// What was typed to a friend and not sent, while the app runs.
+  final drafts = <String, String>{};
 
   /// Plays songs [uids] (a friend's shared playlist) from [index]; set by
   /// the app shell.
@@ -192,11 +197,22 @@ class PhoneFriends extends ChangeNotifier {
     if (r['refused'] case final String why) {
       throw FriendActionRefused(why, (r['status'] as num?)?.toInt() ?? 409);
     }
-    // A message goes in the background (C4): one more round, queued behind
-    // that delivery, brings its tick to the page at once instead of at the
-    // next 15-second upkeep (C12).
-    if (action == 'chat/send' || action == 'chat/retry') unawaited(tick());
     return r;
+  }
+
+  /// Where the database isolate says that something changed: a message came,
+  /// went or was turned down. The pages have it at once; the 15-second
+  /// upkeep is only upkeep.
+  ReceivePort? _news;
+  bool _over = false;
+
+  SendPort? _newsPort() {
+    if (_over) return null;
+    final port = _news ??= ReceivePort('friends')
+      ..listen((m) {
+        if (m is Map<String, Object?> && !_over) _show(m);
+      });
+    return port.sendPort;
   }
 
   /// The household key moved to an older one: the identity follows.
@@ -257,6 +273,7 @@ class PhoneFriends extends ChangeNotifier {
         lib!.path,
         action,
         jsonEncode({...body, 'stand_in': ?standIn?.call()}),
+        _newsPort(),
       ),
     );
     final shown = Map<String, Object?>.of(r)
@@ -522,6 +539,7 @@ class PhoneFriends extends ChangeNotifier {
             'pos': now.posMs,
             'playing': now.playing,
           }),
+          _newsPort(),
         ),
       );
       every = (r['every_ms'] as num?)?.toInt();
@@ -558,6 +576,8 @@ class PhoneFriends extends ChangeNotifier {
     _timer = null;
     _reportSoon?.cancel();
     _reportNext?.cancel();
+    _news?.close();
+    _news = null;
     final repo = repository();
     if (repo == null || !repo.writable) return;
     try {
@@ -567,6 +587,8 @@ class PhoneFriends extends ChangeNotifier {
 
   @override
   void dispose() {
+    _over = true;
+    _news?.close();
     _timer?.cancel();
     _reportSoon?.cancel();
     _reportNext?.cancel();
@@ -586,12 +608,14 @@ Future<Map<String, Object?>> Function(Database) _job(
   String libPath,
   String? action,
   String body,
+  SendPort? news,
 ) =>
-    (db) => _run(db, id, secret, key, relay, libPath, action, body);
+    (db) => _run(db, id, secret, key, relay, libPath, action, body, news);
 
 Future<Map<String, Object?>> Function(Database) _stopJob() => (db) async {
   final w = _held[db];
   _held[db] = null;
+  w?.news = null;
   await w?.rt.close();
   return const {};
 };
@@ -606,6 +630,32 @@ class _WorkerFriends {
   HouseholdKey? key;
   String? relay;
   String? secret;
+
+  /// The page's side of [PhoneFriends._news].
+  SendPort? news;
+  Timer? _soon;
+  String? _told;
+
+  /// What the pages show. A phone makes the household key when it names the
+  /// household, so it can always sign.
+  Map<String, Object?> shown() => {...rt.toJson(), 'can_sign': true};
+
+  /// Something changed: a burst of changes is told once.
+  void changed() => _soon ??= Timer(const Duration(milliseconds: 30), () {
+    _soon = null;
+    final to = news;
+    if (to == null) return;
+    try {
+      final s = shown();
+      final text = jsonEncode(s);
+      if (text == _told) return;
+      _told = text;
+      to.send(s);
+    } catch (e) {
+      // The library closed between the change and now.
+      debugPrint('friends: ${e.runtimeType}');
+    }
+  });
 }
 
 Future<Map<String, Object?>> _run(
@@ -617,6 +667,7 @@ Future<Map<String, Object?>> _run(
   String libPath,
   String? action,
   String body,
+  SendPort? news,
 ) async {
   var w = _held[db];
   if (w != null && w.id != id) {
@@ -664,35 +715,38 @@ Future<Map<String, Object?>> _run(
                   ),
                 ),
     );
+    made.rt.changes.listen((_) => made.changed());
     _held[db] = made;
   }
   w
     ..key = HouseholdKey.decode(key)
     ..relay = relay
-    ..secret = secret;
+    ..secret = secret
+    ..news = news;
   final rt = w.rt;
-  // A phone makes the household key when it names the household.
-  Map<String, Object?> shown() => {...rt.toJson(), 'can_sign': true};
+  final shown = w.shown;
   final args = (jsonDecode(body) as Map).cast<String, Object?>();
   rt.standIn = args.remove('stand_in') as String?;
   switch (action) {
+    // None of these waits for a friend to answer: what comes of it is told
+    // as it happens ([_WorkerFriends.changed]).
     case null:
-      await rt.tick();
+      await rt.tick(wait: false);
       return shown();
     case 'resumed':
-      await rt.tick(deliverNow: true);
+      await rt.arrived(wait: false);
       return shown();
     case 'sync':
-      await rt.syncArrived();
+      await rt.syncArrived(wait: false);
       return shown();
     case 'network':
-      await rt.networkChanged(online: args['online'] != false);
+      await rt.networkChanged(online: args['online'] != false, wait: false);
       return shown();
     case 'reseal':
       final from = HouseholdKey.decode(args['from'] as String?);
       final to = HouseholdKey.decode(args['to'] as String?);
       if (from != null && to != null) await rt.store.reseal(from, to);
-      await rt.tick();
+      await rt.tick(wait: false);
       return shown();
   }
   // The player's report (F4): light, several times a minute at most.
@@ -743,7 +797,7 @@ Future<Map<String, Object?>> _run(
   }
   try {
     final extra = await friendAction(rt, action, args, qrSvg: w.lib.qrSvg);
-    await rt.tick();
+    if (!kFriendLocalActions.contains(action)) await rt.tick(wait: false);
     return {...shown(), ...extra};
   } on FriendActionRefused catch (e) {
     return {...shown(), 'refused': e.message, 'status': e.status};

@@ -1705,6 +1705,8 @@ body.hub-chats[data-page="hub"] .tg-pane{min-height:0;max-height:none;height:100
 .tg-banner{margin-top:10px;padding:8px 12px;border-radius:10px;font-size:13px;background:color-mix(in srgb,var(--warn,#FF9F0A) 14%,var(--card));color:var(--ink)}
 .tg-wrap{position:relative;flex:1;min-height:0;display:flex}
 .tg-thread{flex:1;overflow:auto;display:flex;flex-direction:column;gap:2px;padding:10px 6px}
+.tg-status{align-self:flex-end;text-align:right;font-size:11.5px;color:var(--mute);padding:3px 4px 0}
+.tg-status.bad{color:var(--bad)}
 .tg-day,.tg-unread{display:flex;justify-content:center;padding:10px 0 6px;position:sticky;top:0;z-index:1}
 .tg-unread{position:static}
 .tg-day span{font-size:11.5px;font-weight:600;color:var(--mute);background:var(--card2);padding:3px 10px;border-radius:8px;box-shadow:0 1px 2px rgba(0,0,0,.18)}

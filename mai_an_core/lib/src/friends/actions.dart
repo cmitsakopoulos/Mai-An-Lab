@@ -26,6 +26,28 @@ class FriendActionRefused implements Exception {
 /// [makeKey] runs before naming: the identity is sealed under the
 /// household key, so a device that never had one makes it then. [qrSvg]
 /// draws the invite's QR code.
+/// Actions that only read or write what is held here. A page's answer to
+/// one never waits for the roster, the endpoint or a friend.
+const kFriendLocalActions = {
+  'chats',
+  'chat',
+  'chat/send',
+  'chat/retry',
+  'chat/read',
+  'chat/delete',
+  'inbox',
+  'inbox/read',
+  'inbox/not_this',
+  'inbox/delete',
+  'shared',
+  'shared/open',
+  'presets',
+  'presets/read',
+  'presets/delete',
+  'notify/kind',
+  'notify/mute',
+};
+
 /// The kinds of friend notice that can be turned off one by one.
 const kFriendNoticeKinds = {'message', 'song', 'listen', 'playlist', 'request'};
 
@@ -165,7 +187,9 @@ Future<Map<String, Object?>> friendAction(
       case 'notify/mute':
         // One friend's notices muted or not (the chat's ⋯ menu).
         final id = body['identity'];
-        if (id is! String || id.isEmpty) throw const FriendActionRefused('Which friend?', 400);
+        if (id is! String || id.isEmpty) {
+          throw const FriendActionRefused('Which friend?', 400);
+        }
         final muted = {...rt.store.notices.muted};
         body['on'] == false ? muted.remove(id) : muted.add(id);
         rt.store.setNotices(muted: muted);
@@ -193,6 +217,7 @@ Future<Map<String, Object?>> friendAction(
           uid,
           note: note is String ? note : null,
           startMs: start is num ? start.toInt() : null,
+          wait: body['wait'] != false,
         );
         return {'sent': now, 'held': who.toSet().length - now};
       case 'inbox':
@@ -283,7 +308,12 @@ Future<Map<String, Object?>> friendAction(
         }
         // Pages pass wait: false: the bubble shows at once and its ticks
         // follow (C4).
-        final sent = await rt.sendText(id, text, wait: body['wait'] != false);
+        final sent = await rt.sendText(
+          id,
+          text,
+          wait: body['wait'] != false,
+          id: body['id'] as String?,
+        );
         final page = rt.chats.page(id, limit: _limit(body['limit']));
         return {'sent': sent, 'thread': page.items, 'more': page.more};
       case 'chat/retry':

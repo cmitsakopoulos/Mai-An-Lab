@@ -1,5 +1,6 @@
 // PLAN_FRIENDS F1: the phone's friends run on the library's database
 // isolate; this side keeps the friend key and the household key.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -32,6 +33,28 @@ void main() {
     );
     // A plain job still runs after them.
     expect(await w.run((db) => 7), 7);
+  });
+
+  test('a write made between jobs is told at once', () async {
+    final dir = Directory.systemTemp.createTempSync('db_tell');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final w = await DbWorker.open(
+      '${dir.path}/x.db',
+      readOnly: false,
+      watch: 'cat_',
+    );
+    addTearDown(w.close);
+    await w.run((db) => db.execute('CREATE TABLE cat_x (v INTEGER)'));
+    final told = w.changed.first;
+    // Answered at once; the write comes later, as a friend's message does.
+    await w.run((db) {
+      Timer(
+        const Duration(milliseconds: 50),
+        () => db.execute('INSERT INTO cat_x VALUES (1)'),
+      );
+      return 0;
+    });
+    await told.timeout(const Duration(seconds: 2));
   });
 
   group('PhoneFriends', () {

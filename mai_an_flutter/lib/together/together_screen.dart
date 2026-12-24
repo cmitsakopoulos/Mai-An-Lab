@@ -929,7 +929,7 @@ class TogetherScreenState extends State<TogetherScreen>
           ? null
           : switch (c['last_state']) {
               'sending' => Icons.schedule_rounded,
-              'waiting' => Icons.check_rounded,
+              'waiting' => Icons.schedule_rounded,
               'delivered' => Icons.done_all_rounded,
               'refused' || 'needs_update' => Icons.error_outline_rounded,
               _ => null,

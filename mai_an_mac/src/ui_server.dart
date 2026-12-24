@@ -20,7 +20,7 @@ import 'package:mai_an_core/catalogue.dart'
 import 'package:mai_an_core/party.dart';
 import 'net.dart' show lanIp;
 import 'package:mai_an_core/friends.dart'
-    show PlayerNow, FriendActionRefused, friendAction;
+    show PlayerNow, FriendActionRefused, friendAction, kFriendLocalActions;
 import 'package:mai_an_core/song_graph.dart';
 import 'package:mai_an_core/song_road.dart';
 import 'package:mai_an_core/provider_credentials.dart';
@@ -839,7 +839,10 @@ class UiServer {
   Future<void> _friends(HttpRequest req, String action) async {
     final host = server.friends;
     if (action == 'player') return _friendPlayer(req);
-    await host.tick();
+    // Never waits for a friend to answer: what comes of it moves `rev`.
+    if (host.runtime == null || !kFriendLocalActions.contains(action)) {
+      await host.tick(wait: false);
+    }
     final rt = host.runtime;
     if (rt == null) {
       return _bad(

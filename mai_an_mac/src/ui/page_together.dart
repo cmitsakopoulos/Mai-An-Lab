@@ -336,14 +336,14 @@ function drawTiles(s, view) {
 // PLAN_5.3_FIXES C8: the pane is built once per open chat and its parts
 // are updated in place, so a new state never jumps the scroll or takes
 // the cursor out of the box. Bubbles carry their time and ticks inside,
-// in the way people know from phone messengers: a clock while it goes,
-// one tick when it waits for them, two when it reached them, and a
-// warning when it can't (click it for why, and to try again).
+// in the way people know from phone messengers: a clock until it reached
+// them, two ticks once it did, and a warning when it can't (click it for
+// why, and to try again). Under your newest one, the same in words.
 
 let pane = null;          // {id, top, banner, list, jump, composer, sendBtn, songBtn}
 let limit = 300, more = false, earlier = false;
 let pending = [];         // optimistic bubbles: {key, text, at, failed}
-let localN = 0;
+const newId = () => [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
 let known = null;         // keys already shown, for the slide-in of new ones
 let unreadFrom = 0;       // how many unread when the chat was opened
 let threadSig = '';
@@ -428,6 +428,10 @@ function toBottom(smooth) {
 /// The items, in order: day chips, the unread line, then each item with
 /// whether it starts or ends a run from the same side.
 function drawThread() {
+  // A pending bubble has the key it will be stored under: once the thread
+  // holds it, it is the real one.
+  const held = new Set(thread.map(m => m.key));
+  pending = pending.filter(p => !held.has(p.key));
   const items = [...thread, ...pending.map(p => ({key: p.key, type: 'message', out: true, at: p.at, text: p.text, state: p.failed ? 'failed' : 'sending', local: true}))];
   const sig = JSON.stringify(items) + more;
   if (sig === threadSig) { earlier = false; return; }
@@ -448,9 +452,10 @@ function drawThread() {
     if (!p || !sameDay(shown(p), shown(m))) kids.push(el('div', {class: 'tg-day'}, el('span', {}, chatDay(shown(m)))));
     if (i === unreadAt && !m.out) kids.push(el('div', {class: 'tg-unread'}, el('span', {}, unreadFrom === 1 ? '1 unread message' : unreadFrom + ' unread messages')));
     const run = (a, b) => a && b && a.out === b.out && sameDay(shown(a), shown(b)) && Math.abs(shown(b) - shown(a)) < GAP;
-    const isNew = !first && !prev.has(m.key) && !m.key.startsWith('local:');
+    const isNew = !first && !prev.has(m.key);
     if (isNew && !m.out) fresh++;
-    kids.push(bubble(m, !run(p, m), !run(m, n), isNew || (m.local && !prev.has(m.key))));
+    kids.push(bubble(m, !run(p, m), !run(m, n), isNew));
+    if (m.out && i === items.length - 1) kids.push(status(m));
   });
   l.replaceChildren(...kids);
   if (earlier) { earlier = false; l.scrollTop = l.scrollHeight - fromBottom; }
@@ -462,7 +467,15 @@ function drawThread() {
   }
 }
 
-const TICK = {sending: ['clock', 'Sending…'], waiting: ['check', 'Waiting for them to come online'], delivered: ['checks', 'Delivered'],
+/// How your newest message went, in words under it.
+function status(m) {
+  const n = (friendOf(open) || {name: 'they'}).name;
+  const t = {sending: 'Sending…', waiting: 'Pending · goes when ' + n + ' is online', delivered: 'Delivered',
+    needs_update: 'Pending · ' + n + ' needs to update Mai An', refused: 'Not delivered · click it to see why'}[m.state] || '';
+  return el('div', {class: 'tg-status' + (problem(m.state) ? ' bad' : '')}, t);
+}
+
+const TICK = {sending: ['clock', 'Sending…'], waiting: ['clock', 'Pending: they aren\'t online'], delivered: ['checks', 'Delivered'],
   refused: ['alert', 'Not delivered'], needs_update: ['alert', 'Their Mai An needs an update'], failed: ['alert', 'Couldn\'t send']};
 const problem = s => s === 'refused' || s === 'needs_update' || s === 'failed';
 
@@ -520,7 +533,7 @@ function details(m) {
   if (m.out) {
     const say = {
       sending: 'Sending now.',
-      waiting: f.name + ' hasn\'t been reachable yet. Any device in your household keeps trying, and it goes as soon as they\'re online.' + (m.tries ? ' Tried ' + m.tries + (m.tries === 1 ? ' time.' : ' times.') : ''),
+      waiting: f.name + ' hasn\'t been reachable yet. Any device in your household keeps trying, and it goes as soon as they\'re online.',
       delivered: 'Delivered' + (m.delivered_at ? ' ' + full(m.delivered_at) : '') + '.',
       refused: (m.reason || 'They turned it down.') + ' It won\'t be tried again.',
       needs_update: f.name + '\'s Mai An is older and can\'t take this yet. It goes once they update.',
@@ -558,7 +571,8 @@ async function send() {
   const text = pane.composer.value.trim();
   if (!text || pane.composer.disabled) return;
   const id = open;
-  const p = {key: 'local:' + (++localN), text, at: Date.now()};
+  const mid = newId();
+  const p = {key: 'out:' + mid, text, at: Date.now()};
   unreadFrom = 0;
   pending.push(p);
   pane.composer.value = '';
@@ -567,9 +581,9 @@ async function send() {
   drawThread();
   pane.composer.focus();
   try {
-    const r = await post('/api/friends/chat/send', {identity: id, text, wait: false, limit});
-    pending = pending.filter(x => x !== p);
+    const r = await post('/api/friends/chat/send', {identity: id, text, wait: false, limit, id: mid});
     if (!r._ok) throw new Error();
+    pending = pending.filter(x => x !== p);
     if (open === id) { thread = r.thread || thread; more = !!r.more; }
     info = r;
     draw();

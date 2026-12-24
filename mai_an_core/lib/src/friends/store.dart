@@ -10,6 +10,7 @@ import '../catalogue.dart';
 import '../roles.dart';
 import 'cells.dart';
 import 'identity.dart';
+import 'protocol.dart' show FriendType;
 import 'roster.dart';
 
 /// The cells friend data lives in (Friends plan, section 6). All are
@@ -369,7 +370,8 @@ class FriendAskState {
   final bool delivered;
 
   bool isExpired(int nowMs) {
-    final limit = expiresAt ?? (firstAt + kPendingAddDefaultExpiry.inMilliseconds);
+    final limit =
+        expiresAt ?? (firstAt + kPendingAddDefaultExpiry.inMilliseconds);
     return limit > 0 && nowMs >= limit;
   }
 
@@ -964,18 +966,33 @@ class FriendStore {
     return out;
   }
 
-  /// Queues a message for [friend]. Throws [StateError] past the cap.
+  /// The message in cell [key] as it is now, or null when it was deleted.
+  FriendMessageRecord? message(String key) =>
+      switch (cells.read(FriendEntity.message, key)) {
+        final v? => FriendMessageRecord.fromJson(key, v),
+        null => null,
+      };
+
+  /// Queues a message for [friend]. Throws [StateError] past the cap. A
+  /// page may name it itself with [id] (24 hex digits), so its bubble and
+  /// the stored message are one from the start; the same id twice queues
+  /// it once.
   FriendMessageRecord queue(
     String friend,
     String type,
-    Map<String, Object?> body,
-  ) {
+    Map<String, Object?> body, {
+    String? id,
+  }) {
+    if (id != null) {
+      if (!_messageId.hasMatch(id)) throw ArgumentError.value(id, 'id');
+      if (message('out:$id') case final held?) return held;
+    }
     final thread = messages(friend: friend);
     final pending = thread.where((m) => m.outgoing && m.waiting).length;
     if (pending >= kFriendOutboxCap) {
       throw StateError('Too many messages waiting for this friend');
     }
-    final id = newId();
+    id ??= newId();
     final rec = FriendMessageRecord(
       key: 'out:$id',
       friend: friend,
@@ -989,24 +1006,36 @@ class FriendStore {
     return rec;
   }
 
-  void markDelivered(FriendMessageRecord m) => cells.write(
-    FriendEntity.message,
-    m.key,
-    {...m.toJson(), 'delivered_at': nowMs},
-  );
+  static final _messageId = RegExp(r'^[0-9a-f]{24}$');
+
+  /// Changes message [m] as it is now, not as it was when a send started:
+  /// one deleted meanwhile stays deleted, and one that arrived stays
+  /// arrived. Returns whether anything changed.
+  bool _mark(FriendMessageRecord m, Map<String, Object?> change) {
+    final now = message(m.key);
+    if (now == null || !now.waiting) return false;
+    return cells.write(FriendEntity.message, m.key, {
+      ...now.toJson(),
+      ...change,
+    });
+  }
+
+  bool markDelivered(FriendMessageRecord m) =>
+      _mark(m, {'delivered_at': nowMs});
 
   /// The friend said no for good ([reason]): it stops being tried.
-  void markRefused(FriendMessageRecord m, String reason) => cells.write(
-    FriendEntity.message,
-    m.key,
-    {...m.toJson(), 'refused': reason},
-  );
+  bool markRefused(FriendMessageRecord m, String reason) =>
+      _mark(m, {'refused': reason});
 
-  void markTried(FriendMessageRecord m) => cells.write(
-    FriendEntity.message,
-    m.key,
-    {...m.toJson(), 'tries': m.tries + 1},
-  );
+  /// It was tried and nobody took it. Handshakes count their tries (their
+  /// backoff goes by it). Anything else is only marked the first time: each
+  /// mark syncs to the household, whose devices then try too, so counting
+  /// kept them all busy for as long as a friend was away.
+  bool markTried(FriendMessageRecord m) {
+    final tries = message(m.key)?.tries ?? 0;
+    if (tries > 0 && !FriendType.handshake.contains(m.type)) return false;
+    return _mark(m, {'tries': tries + 1});
+  }
 
   /// Keeps a message from [friend]. Returns false for a repeat (same id).
   /// At the inbox cap the oldest read items from them make room; throws

@@ -13,6 +13,7 @@ void main() {
   late Directory dir;
   late String path;
   late File first, second;
+  LibraryRepository? repo;
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('mai_an_free_up');
@@ -35,11 +36,15 @@ void main() {
     db.close();
   });
 
-  tearDown(() => dir.deleteSync(recursive: true));
+  tearDown(() async {
+    // Closed first: its files go while the folder is being removed.
+    await repo?.close();
+    dir.deleteSync(recursive: true);
+  });
 
   test('frees what is safe elsewhere, keeps the rest', () async {
     final lib = LibraryController(
-      () => LibraryRepository.open(path, writable: true),
+      () async => repo = await LibraryRepository.open(path, writable: true),
     );
     await lib.load();
 

@@ -1,5 +1,6 @@
 // FriendsRuntime: the per-device glue the phone and the Companion share,
 // over a loopback endpoint that enforces the gate like the Rust one.
+import 'dart:async';
 import 'dart:math';
 
 import 'package:mai_an_core/catalogue.dart';
@@ -56,6 +57,7 @@ class LoopEndpoint implements FriendEndpointPort {
   Future<List<int>> request(String key, List<int> body, {String? relay}) async {
     if (gone) throw const FriendEndpointGone();
     net.dials[key] = (net.dials[key] ?? 0) + 1;
+    if (net.stuck[key] case final c?) await c.future;
     final to = net.up[key];
     if (to == null || to.handler == null) throw StateError('unreachable');
     if (!to.allow.contains(id) && !to.open) throw StateError('refused');
@@ -92,6 +94,10 @@ class LoopNet2 {
 
   /// Dials per device key, answered or not.
   final dials = <String, int>{};
+
+  /// Devices a dial hangs on until its completer completes, as one does
+  /// for a phone that sleeps.
+  final stuck = <String, Completer<void>>{};
 
   /// When set, starting an endpoint fails with it.
   Object? failStart;

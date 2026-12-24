@@ -87,9 +87,7 @@ class FriendsRuntime {
   }) {
     service = FriendService(store, transport: _Forward(this), caps: caps);
     service.onChange = _changed;
-    service.onPeerHeard = (_) {
-      if (!_closed) unawaited(tick(deliverNow: true));
-    };
+    service.onPeerHeard = _heard;
     cards = FriendCards(store);
     service.on(FriendType.songCard, _takeCard);
     chats = FriendChats(store);
@@ -173,6 +171,7 @@ class FriendsRuntime {
   String? _gateSent;
   String? _error;
   bool _rosterToPush = false;
+  int? _rosterSeen;
   int _lastDeliver = 0;
   int _lastHandshakeDeliver = 0;
   Future<void> _queue = Future.value();
@@ -230,8 +229,41 @@ class FriendsRuntime {
   /// roster signed and pushed when it changed, the endpoint started,
   /// stopped or re-gated, expired pending adds cleaned up, and the outbox
   /// tried when due (or [deliverNow], or on endpoint start).
-  Future<void> tick({bool deliverNow = false}) => _serial(() async {
-    if (_closed) return;
+  ///
+  /// Two parts. What this device does on its own runs one at a time and is
+  /// quick. Reaching friends can take half a minute each when they are
+  /// away, so it runs beside everything else, one lane per friend: nobody
+  /// waits for someone else's sleeping phone. With [wait] false this
+  /// returns before that second part is done (pages do: what changes is
+  /// told by [changes]).
+  Future<void> tick({bool deliverNow = false, bool wait = true}) =>
+      _tick(deliverNow: deliverNow, wait: wait);
+
+  Future<void> _tick({
+    bool deliverNow = false,
+    bool wait = true,
+    bool untriedOnly = false,
+    bool arrived = false,
+    Set<String>? only,
+  }) async {
+    Future<void> Function()? reach;
+    await _serial(() async {
+      reach = await _upkeep(deliverNow, untriedOnly, arrived, only);
+    });
+    final going = reach?.call();
+    if (going == null) return;
+    wait ? await going : unawaited(going);
+  }
+
+  /// The local half of a tick. Returns the half that reaches friends, or
+  /// null when there is nobody to reach.
+  Future<Future<void> Function()?> _upkeep(
+    bool deliverNow,
+    bool untriedOnly,
+    bool arrived,
+    Set<String>? only,
+  ) async {
+    if (_closed) return null;
     try {
       if (service.expirePendingAdds()) _changed();
       store.registerDevice(
@@ -243,10 +275,17 @@ class FriendsRuntime {
         onlineAt: running ? store.nowMs : null,
       );
       await _sign();
+      // A roster another of our devices signed: a device friends don't know
+      // yet can't tell them about itself, so the ones they know do.
+      final version = store.roster?.version;
+      if (_rosterSeen != null && version != null && version != _rosterSeen) {
+        _rosterToPush = true;
+      }
+      _rosterSeen = version ?? _rosterSeen;
       final wasRunning = running;
       if (standIn != null && _toSend(deliverNow)) _need();
       await _applyEndpoint();
-      if (_endpoint == null) return;
+      if (_endpoint == null) return null;
       final justStarted = !wasRunning && running;
       // Record online_at once the endpoint has started on this tick too.
       store.registerDevice(
@@ -258,47 +297,217 @@ class FriendsRuntime {
         onlineAt: store.nowMs,
       );
       listen.heartbeat();
+      Roster? roster;
       if (_rosterToPush && store.roster != null) {
         _rosterToPush = false;
-        await service.pushRoster(store.roster!, acceptedOnly: invitationsOnly);
+        roster = store.roster;
       }
       final immediate = deliverNow || justStarted;
       final due = store.nowMs - _lastDeliver >= deliverEvery.inMilliseconds;
-      final handshakeDue = _handshakeDue();
-      if (invitationsOnly) {
-        // P2 §7.4: iPhone invitationsOnly delivers handshake types ONLY
-        // (add_request, add_accept, add_cancel) — never feature traffic.
-        if (immediate || handshakeDue) {
-          _lastHandshakeDeliver = store.nowMs;
-          if (await service.deliver(onlyTypes: FriendType.handshake) > 0) {
-            _changed();
+      final everything = !invitationsOnly && (immediate || due);
+      final handshakes =
+          immediate || due && !invitationsOnly || _handshakeDue();
+      final all = !untriedOnly && only == null;
+      if (everything && all) _lastDeliver = store.nowMs;
+      if (handshakes && all) _lastHandshakeDeliver = store.nowMs;
+      // Say we are here, so what friends hold for us comes now and not at
+      // their next round. Not when a computer of ours answers for us, nor
+      // more than once in [_helloEveryMs].
+      final hail =
+          (justStarted || arrived) &&
+          !invitationsOnly &&
+          standIn == null &&
+          store.nowMs - _lastHail >= _helloEveryMs;
+      if (hail) _lastHail = store.nowMs;
+      if (roster == null && !handshakes && !hail) return null;
+      return () => _reach(
+        roster: roster,
+        // P2 §7.4: an iPhone (invitationsOnly) delivers handshakes ONLY
+        // (add_request, add_accept, add_cancel), never feature traffic.
+        types: everything ? null : FriendType.handshake,
+        deliver: handshakes,
+        untriedOnly: untriedOnly && !justStarted,
+        only: justStarted ? null : only,
+        hail: hail,
+      );
+    } catch (e) {
+      log?.call('friends: $e');
+      return null;
+    }
+  }
+
+  static const _helloEveryMs = 5 * 60 * 1000;
+  int _lastHail = 0;
+
+  /// The half of a tick that goes to friends, everyone at once.
+  Future<void> _reach({
+    required Roster? roster,
+    required Set<String>? types,
+    required bool deliver,
+    required bool untriedOnly,
+    required Set<String>? only,
+    required bool hail,
+  }) async {
+    try {
+      final waiting = <String>{};
+      if (deliver) {
+        for (final m in store.messages(outgoing: true)) {
+          if (!m.waiting || types != null && !types.contains(m.type)) continue;
+          if (only != null && !only.contains(m.friend)) continue;
+          if (untriedOnly &&
+              _tried.contains(m.key) &&
+              !FriendType.handshake.contains(m.type)) {
+            continue;
           }
+          waiting.add(m.friend);
         }
-      } else if (immediate || due) {
-        _lastDeliver = store.nowMs;
-        _lastHandshakeDeliver = store.nowMs;
-        if (await service.deliver() > 0) _changed();
-        await _pushShares();
-      } else if (handshakeDue) {
-        _lastHandshakeDeliver = store.nowMs;
-        if (await service.deliver(onlyTypes: FriendType.handshake) > 0) {
-          _changed();
-        }
+      }
+      await Future.wait([
+        for (final f in store.friends)
+          if (waiting.contains(f.identity) ||
+              hail && f.isFriend ||
+              roster != null && (f.isFriend || !invitationsOnly))
+            _lane(
+              f.identity,
+              roster: roster,
+              deliver: waiting.contains(f.identity),
+              types: types,
+              hello: hail && f.isFriend,
+            ),
+      ]);
+      if (deliver && types == null && only == null) {
+        await _pushShares(untriedOnly: untriedOnly);
       }
     } catch (e) {
       log?.call('friends: $e');
     }
-  });
+  }
+
+  /// Messages this device has had a go at since it started.
+  final _tried = <String>{};
+  final _lanes = <String, _Lane>{};
+
+  /// Everything on its way to one friend, one thing after another. Asked
+  /// again while busy, it goes round once more for what came meanwhile.
+  Future<void> _lane(
+    String friend, {
+    Roster? roster,
+    bool deliver = true,
+    Set<String>? types,
+    bool hello = false,
+  }) {
+    final l = _lanes[friend] ??= _Lane();
+    l.again = true;
+    l.roster = roster ?? l.roster;
+    l.hello |= hello;
+    if (deliver) {
+      l.handshakes = true;
+      if (types == null) {
+        l.features = true;
+        l.slow ??= Timer(patience, () => _stillTrying(friend, l));
+      }
+    }
+    return l.running ??= _runLane(friend, l);
+  }
+
+  /// How long a message says "sending" before it says it waits for them. A
+  /// dial to a phone that sleeps takes up to 16 s to give up; it goes on.
+  Duration patience = const Duration(seconds: 4);
+
+  void _stillTrying(String friend, _Lane l) {
+    l.slow = null;
+    if (_closed) return;
+    var any = false;
+    for (final m in store.messages(friend: friend, outgoing: true)) {
+      if (!m.waiting || FriendType.handshake.contains(m.type)) continue;
+      if (store.markTried(m)) any = true;
+    }
+    if (any) _changed();
+  }
+
+  Future<void> _runLane(String friend, _Lane l) async {
+    // Let the caller hold the future before the first step.
+    await null;
+    try {
+      while (l.again && !_closed) {
+        final roster = l.roster;
+        final hello = l.hello, all = l.features, any = l.handshakes;
+        l
+          ..again = false
+          ..roster = null
+          ..hello = false
+          ..features = false
+          ..handshakes = false;
+        if (roster != null) await service.pushRoster(roster, only: friend);
+        if (any) {
+          for (final m in store.messages(friend: friend, outgoing: true)) {
+            if (m.waiting) _tried.add(m.key);
+          }
+          if (await service.deliver(
+                only: friend,
+                onlyTypes: all ? null : FriendType.handshake,
+              ) >
+              0) {
+            _changed();
+          }
+        }
+        final f = store.friend(friend);
+        if (hello && roster == null && f != null && f.isFriend) {
+          try {
+            await service.hello(f);
+            _changed();
+          } catch (_) {
+            // Nobody there: they hear of us when they come.
+          }
+        }
+      }
+    } catch (e) {
+      log?.call('friends: $e');
+    } finally {
+      l.slow?.cancel();
+      _lanes.remove(friend);
+    }
+  }
+
+  /// A friend's device just spoke, so it is awake: what waits for them goes
+  /// now. Only theirs: other friends are no nearer than they were.
+  void _heard(String friend) {
+    if (_closed) return;
+    unawaited(tick());
+    final waits = store
+        .messages(friend: friend, outgoing: true)
+        .any(
+          (m) =>
+              m.waiting &&
+              (!invitationsOnly || FriendType.handshake.contains(m.type)),
+        );
+    if (waits) {
+      unawaited(
+        _lane(friend, types: invitationsOnly ? FriendType.handshake : null),
+      );
+    }
+  }
 
   /// Household catalogue sync arrived from another device (P2 §7.3): pick up
-  /// new invites/pending requests and deliver waiting items at once.
-  Future<void> syncArrived() => tick(deliverNow: true);
+  /// new invites and requests, and deliver what this device hasn't tried
+  /// yet. What it has tried waits for its turn, or every sync of the
+  /// household would dial friends who are away. Messages written, read or
+  /// delivered by the other device are on the pages at once.
+  Future<void> syncArrived({bool wait = true}) {
+    _changed();
+    return _tick(deliverNow: true, wait: wait, untriedOnly: true);
+  }
+
+  /// Someone opened the app here: the outbox goes now, and friends hear we
+  /// are here (what they hold for us comes back at once).
+  Future<void> arrived({bool wait = true}) =>
+      _tick(deliverNow: true, wait: wait, arrived: true);
 
   /// The OS says the network changed: the friend endpoint re-checks its
   /// paths now, a dead one is replaced, and while [online] the outbox is
   /// tried at once (a request or an acceptance waiting for this moment
   /// goes now, not at the next [deliverEvery]).
-  Future<void> networkChanged({bool online = true}) async {
+  Future<void> networkChanged({bool online = true, bool wait = true}) async {
     if (_closed) return;
     final ep = _endpoint;
     if (ep != null && !ep.stopped) {
@@ -308,7 +517,7 @@ class FriendsRuntime {
         log?.call('friends: network change: $e');
       }
     }
-    await tick(deliverNow: online);
+    await tick(deliverNow: online, wait: wait);
   }
 
   Future<void> _sign() async {
@@ -334,7 +543,10 @@ class FriendsRuntime {
 
   bool get _wanted =>
       start != null &&
-      (store.friends.isNotEmpty || service.addWindowOpen) &&
+      !_closed &&
+      (store.friends.isNotEmpty ||
+          service.addWindowOpen ||
+          service.parting > 0) &&
       !_resting;
 
   /// A phone out of sight and linked to one of its computers: that
@@ -518,20 +730,40 @@ class FriendsRuntime {
 
   /// Sends [text] to [friend]. Returns whether it went now (otherwise it
   /// waits in the outbox like a card). With [wait] false it only queues
-  /// it and returns false at once; delivery runs behind (C4).
-  Future<bool> sendText(String friend, String text, {bool wait = true}) async {
-    final m = chats.queue(friend, text);
+  /// it and returns false at once; delivery runs behind (C4). [id] as in
+  /// [FriendStore.queue].
+  Future<bool> sendText(
+    String friend,
+    String text, {
+    bool wait = true,
+    String? id,
+  }) async {
+    final m = chats.queue(friend, text, id: id);
     _changed();
-    if (!wait) {
-      unawaited(tick(deliverNow: true));
-      return false;
-    }
-    await tick(deliverNow: true);
-    _changed();
-    return store
-        .messages(outgoing: true)
-        .any((r) => r.key == m.key && r.delivered);
+    return await _sendNow([m], wait) > 0;
   }
+
+  /// Sends what was just queued and returns how much of it went. Without
+  /// [wait] nothing is waited for; with it, no longer than [sendWait]: the
+  /// answer is then "goes when they're online", and it keeps trying.
+  Future<int> _sendNow(List<FriendMessageRecord> queued, bool wait) async {
+    // Only to those it is for; the tick opens the endpoint when it rests.
+    _need();
+    final going = _tick(
+      deliverNow: true,
+      only: {for (final m in queued) m.friend},
+    );
+    if (!wait) {
+      unawaited(going);
+      return 0;
+    }
+    await going.timeout(sendWait, onTimeout: () {});
+    _changed();
+    return queued.where((m) => store.message(m.key)?.delivered ?? false).length;
+  }
+
+  /// The longest a page waits to say whether a song went or is held.
+  static const sendWait = Duration(seconds: 6);
 
   // ── Presets (F7) ──
 
@@ -558,31 +790,54 @@ class FriendsRuntime {
   /// many went now.
   Future<int> sendPreset(
     List<String> friends,
-    Map<String, Object?> preset,
-  ) async {
+    Map<String, Object?> preset, {
+    bool wait = true,
+  }) {
     final queued = presets.queue(friends, preset);
-    await tick(deliverNow: true);
     _changed();
-    final keys = {for (final m in queued) m.key};
-    return store
-        .messages(outgoing: true)
-        .where((m) => keys.contains(m.key) && m.delivered)
-        .length;
+    return _sendNow(queued, wait);
   }
 
   // ── Shared playlists (F3) ──
 
   /// Sends each friend the latest of what is shared with them, and revokes
   /// shares of playlists deleted here.
-  Future<void> _pushShares() async {
+  /// With [untriedOnly], not what this device has already tried to send:
+  /// that waits for the next round.
+  Future<void> _pushShares({bool untriedOnly = false}) async {
+    if (_sharing) {
+      _shareAgain = true;
+      return;
+    }
+    _sharing = true;
+    try {
+      do {
+        _shareAgain = false;
+        await _pushSharesNow(untriedOnly);
+      } while (_shareAgain && !_closed);
+    } finally {
+      _sharing = false;
+    }
+  }
+
+  bool _sharing = false, _shareAgain = false;
+  final _triedShares = <String>{};
+
+  Future<void> _pushSharesNow(bool untriedOnly) async {
     final due = shares.due();
     for (final s in due.gone) {
       shares.revoke(s);
     }
-    if (due.gone.isNotEmpty) await service.deliver();
+    await Future.wait([
+      for (final friend in {for (final s in due.gone) s.friend}) _lane(friend),
+    ]);
     final down = <String>{};
     for (final (share, snap, digest) in due.send) {
       if (down.contains(share.friend)) continue;
+      final first = _triedShares.add(
+        '${share.friend}|${share.playlist}|$digest',
+      );
+      if (untriedOnly && !first) continue;
       var f = store.friend(share.friend);
       if (f == null || !f.isFriend) continue;
       try {
@@ -679,15 +934,11 @@ class FriendsRuntime {
     String songUid, {
     String? note,
     int? startMs,
-  }) async {
+    bool wait = true,
+  }) {
     final queued = cards.queue(friends, songUid, note: note, startMs: startMs);
-    await tick(deliverNow: true);
     _changed();
-    final keys = {for (final m in queued) m.key};
-    return store
-        .messages(outgoing: true)
-        .where((m) => keys.contains(m.key) && m.delivered)
-        .length;
+    return _sendNow(queued, wait);
   }
 
   // ── Actions for the Friends pages ──
@@ -761,9 +1012,11 @@ class FriendsRuntime {
     });
   }
 
-  String _inviteUri(Roster r, String token) =>
-      FriendInvite(roster: r, token: token, device: _bestInviteDevice(r))
-          .toUri();
+  String _inviteUri(Roster r, String token) => FriendInvite(
+    roster: r,
+    token: token,
+    device: _bestInviteDevice(r),
+  ).toUri();
 
   /// Creates a persistent, household-synced, revocable invite (default 7 days,
   /// cap 3 requests, one accepted person per link) and returns its record and
@@ -805,8 +1058,7 @@ class FriendsRuntime {
     Duration? ttl = kFriendInviteDefaultTtl,
     String? label,
     int cap = kFriendInviteCap,
-  }) async =>
-      (await createInvite(ttl: ttl, label: label, cap: cap)).link;
+  }) async => (await createInvite(ttl: ttl, label: label, cap: cap)).link;
 
   /// Revokes a single persistent invite household-wide.
   Future<void> revokeInvite(String id) async {
@@ -824,7 +1076,12 @@ class FriendsRuntime {
     if (old == null) throw StateError('No such invitation');
     final Duration? ttl = old.neverExpires
         ? null
-        : Duration(milliseconds: (old.expiresAt - old.createdAt).clamp(60000, 365 * 86400000));
+        : Duration(
+            milliseconds: (old.expiresAt - old.createdAt).clamp(
+              60000,
+              365 * 86400000,
+            ),
+          );
     store.revokeInvite(id);
     return createInvite(ttl: ttl, label: old.label, cap: old.cap);
   }
@@ -955,9 +1212,45 @@ class FriendsRuntime {
     _changed();
   }
 
+  /// When [f] was last in touch: with this device, or with another of the
+  /// household as they wrote it down.
+  int? lastSeen(FriendRecord f) {
+    final here = service.seen[f.identity];
+    final held = f.lastSeen;
+    return here == null || held != null && held > here ? held : here;
+  }
+
+  /// Per friend, what waits to go and a stamp that differs whenever
+  /// anything in the thread did: a message more or less, delivered, read,
+  /// refused. The state carries it, so an open chat knows when to look.
+  Map<String, ({int waiting, String stamp})> _threads(FriendStore store) {
+    final waiting = <String, int>{}, stamp = <String, int>{};
+    for (final m in store.messages()) {
+      if (m.outgoing && m.waiting) {
+        waiting[m.friend] = (waiting[m.friend] ?? 0) + 1;
+      }
+      if (!kChatTypes.contains(m.type)) continue;
+      var h = stamp[m.friend] ?? 17;
+      final parts =
+          '${m.key} ${m.deliveredAt} ${m.read} ${m.refused} ${m.tries > 0} '
+          '${m.body['not_uid']}';
+      for (final c in parts.codeUnits) {
+        h = (h * 31 + c) & 0x3fffffffffff;
+      }
+      stamp[m.friend] = h;
+    }
+    return {
+      for (final f in {...waiting.keys, ...stamp.keys})
+        f: (waiting: waiting[f] ?? 0, stamp: (stamp[f] ?? 0).toRadixString(36)),
+    };
+  }
+
   /// Triggers an immediate retry of waiting handshake/outbox items.
   Future<void> retryPending([String? identity]) async {
-    await tick(deliverNow: true);
+    await _tick(
+      deliverNow: true,
+      only: identity == null || identity.isEmpty ? null : {identity},
+    );
     _changed();
   }
 
@@ -1017,12 +1310,15 @@ class FriendsRuntime {
   Map<String, Object?> toJson() {
     final r = store.roster;
     final shared = shares.incoming();
-    final epStatus = running ? (_endpoint?.status() ?? const {}) : const <String, Object?>{};
+    final epStatus = running
+        ? (_endpoint?.status() ?? const {})
+        : const <String, Object?>{};
     final epDials = epStatus['dials'] is Map
         ? (epStatus['dials'] as Map).cast<String, Object?>()
         : const <String, Object?>{};
     final ownId = store.identityPublic;
     final invites = invitesView();
+    final threads = _threads(store);
     return {
       'available': available,
       'running': running,
@@ -1083,7 +1379,7 @@ class FriendsRuntime {
                   },
               ],
               'added_at': f.addedAt,
-              'last_seen': f.lastSeen,
+              'last_seen': lastSeen(f),
               'safety_code': friendSafetyCodeOrNull(ownId, f.identity),
               if (f.via != null) 'via': f.via,
               if (viaInv != null && viaInv.label.isNotEmpty)
@@ -1114,10 +1410,8 @@ class FriendsRuntime {
                   : f.caps.isEmpty
                   ? null
                   : f.caps.contains(FriendCap.message),
-              'waiting': store
-                  .messages(outgoing: true)
-                  .where((m) => m.friend == f.identity && m.waiting)
-                  .length,
+              'waiting': threads[f.identity]?.waiting ?? 0,
+              'chat': threads[f.identity]?.stamp ?? '',
             };
           }(),
       ],
@@ -1130,12 +1424,28 @@ class FriendsRuntime {
   Future<void> close() async {
     _closed = true;
     _ticker?.cancel();
+    for (final l in _lanes.values) {
+      l.slow?.cancel();
+    }
     await _queue;
     final ep = _endpoint;
     _endpoint = null;
     await ep?.stop();
+    // What was on its way ends with the endpoint; don't wait for long.
+    await Future.wait([
+      for (final l in [..._lanes.values]) ?l.running,
+    ]).timeout(const Duration(seconds: 2), onTimeout: () => const []);
     await _changes.close();
   }
+}
+
+/// What one friend still has to be told ([FriendsRuntime._lane]).
+class _Lane {
+  Future<void>? running;
+  Timer? slow;
+  bool again = false;
+  bool handshakes = false, features = false, hello = false;
+  Roster? roster;
 }
 
 /// Sends through the endpoint, starting it first when the household has

@@ -18,6 +18,8 @@
 //   3. Offline-then-online `add_accept` (queued in outbox while requester is
 //      offline, delivered over real iroh when requester returns -> both `friend`)
 //   4. Persistent invite auto-done on accept + revoke of a second invite
+//   5. Chat both ways with nobody ticking, how long each step takes, and a
+//      message to a friend who is away and comes back
 //
 // With `--serve`, keeps both Companions alive with their UI URLs printed until
 // Ctrl-C so you can inspect the Friends pages in a browser.
@@ -48,9 +50,7 @@ class _Companion {
     try {
       final path = '/api/friends${action.isEmpty ? '' : '/$action'}';
       final uri = Uri.parse('$uiUrl$path');
-      final req = body == null
-          ? await c.getUrl(uri)
-          : await c.postUrl(uri);
+      final req = body == null ? await c.getUrl(uri) : await c.postUrl(uri);
       req.headers.set('x-maian', '1');
       if (body != null) {
         req.headers.contentType = ContentType.json;
@@ -236,25 +236,32 @@ Future<void> main(List<String> args) async {
 
     // 3. Offline-then-online add_request: take Alice offline first.
     await alice.srv.friends.stop();
-    stdout.writeln('Step 3a: Alice friend endpoint stopped (offline); Bob adding link…');
+    stdout.writeln(
+      'Step 3a: Alice friend endpoint stopped (offline); Bob adding link…',
+    );
     final addRes = await bob.api('add', {'link': link});
     _expect(addRes['added'] == 'Alice House', 'Bob saved Alice House');
-    _expect(
-      addRes['delivered'] == false,
-      'add_request should be queued while Alice is offline',
-    );
     _expect(addRes['mutual'] == false, 'not mutual yet');
 
     final bobWaiting = (await bob.api(''))['friends']! as List;
     _expect(bobWaiting.length == 1, 'Bob kept pendingOut record');
     final bobRow = (bobWaiting.single as Map).cast<String, Object?>();
     _expect(bobRow['state'] == 'pendingOut', 'Bob state is pendingOut');
+    // Alice's own server brings her link back by itself after a few seconds,
+    // so another try may already have reached her.
     _expect(
-      bobRow['pending_status'] == 'waiting_peer',
-      'Bob pending_status is waiting_peer',
+      const {
+        'waiting_peer',
+        'waiting_accept',
+      }.contains(bobRow['pending_status']),
+      'Bob is waiting (status=${bobRow['pending_status']})',
+    );
+    _expect(
+      addRes['delivered'] == (bobRow['pending_status'] == 'waiting_accept'),
+      'what the page was told is how it stands',
     );
     stdout.writeln(
-      'Step 3b OK: Bob queued pendingOut (waiting_peer, '
+      'Step 3b OK: Bob queued pendingOut (${bobRow['pending_status']}, '
       'last_error=${(bobRow['ask'] as Map?)?['last_error']})',
     );
 
@@ -270,10 +277,11 @@ Future<void> main(List<String> args) async {
     await bob.waitOnline();
     await bob.api('retry', {'identity': aliceId});
 
-    final bobAfterRetry = ((await bob.api(''))['friends']! as List).single as Map;
+    final bobAfterRetry =
+        ((await bob.api(''))['friends']! as List).single as Map;
     _expect(
       bobAfterRetry['pending_status'] == 'waiting_accept',
-      'Bob delivered add_request over real iroh (status=${bobAfterRetry['pending_status']})',
+      'Bob delivered add_request over real iroh (${jsonEncode(bobAfterRetry)})',
     );
     _expect(
       (bobAfterRetry['ask'] as Map?)?['delivered'] == true,
@@ -281,7 +289,10 @@ Future<void> main(List<String> args) async {
     );
 
     final aliceFriends = (await alice.api(''))['friends']! as List;
-    _expect(aliceFriends.length == 1, 'Alice received pendingIn over real iroh');
+    _expect(
+      aliceFriends.length == 1,
+      'Alice received pendingIn over real iroh',
+    );
     final aliceRow = (aliceFriends.single as Map).cast<String, Object?>();
     _expect(aliceRow['state'] == 'pendingIn', 'Alice state is pendingIn');
     _expect(aliceRow['via_label'] == 'For Bob', 'Alice sees invite label');
@@ -297,13 +308,11 @@ Future<void> main(List<String> args) async {
 
     // 4. Offline-then-online add_accept: take Bob offline before Alice accepts.
     await bob.srv.friends.stop();
-    stdout.writeln('Step 4a: Bob friend endpoint stopped (offline); Alice accepting…');
+    stdout.writeln(
+      'Step 4a: Bob friend endpoint stopped (offline); Alice accepting…',
+    );
     final accRes = await alice.api('accept', {'identity': bobId});
     _expect(accRes['accepted'] == true, 'Alice accepted Bob');
-    _expect(
-      accRes['delivered'] == false,
-      'add_accept queued while Bob is offline',
-    );
     final aliceStateAfterAcc = await alice.api('');
     final aliceBob = (aliceStateAfterAcc['friends']! as List).single as Map;
     _expect(aliceBob['state'] == 'friend', 'Alice marked Bob as friend');
@@ -343,6 +352,79 @@ Future<void> main(List<String> args) async {
       'revoked second invite is no longer active',
     );
     stdout.writeln('Step 5 OK: invite revoke verified cleanly');
+
+    // 6. The chat. Nothing here ticks: what the pages see has to come from
+    // the message itself.
+    Future<Map<String, Object?>> chat(_Companion c, String who) =>
+        c.api('chat', {'identity': who});
+    Map<String, Object?>? find(Map<String, Object?> r, String text) {
+      for (final x in (r['thread'] as List?) ?? const []) {
+        if (x is Map && x['text'] == text) return x.cast<String, Object?>();
+      }
+      return null;
+    }
+
+    Future<int> until(
+      String what,
+      Future<bool> Function() ok, {
+      int seconds = 20,
+    }) async {
+      final w = Stopwatch()..start();
+      while (!await ok()) {
+        _expect(w.elapsed.inSeconds < seconds, what);
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      return w.elapsedMilliseconds;
+    }
+
+    for (final (n, from, to, me, them) in [
+      (1, alice, bob, aliceId, bobId),
+      (2, bob, alice, bobId, aliceId),
+      (3, alice, bob, aliceId, bobId),
+    ]) {
+      final text = 'message $n';
+      final w = Stopwatch()..start();
+      final r = await from.api('chat/send', {
+        'identity': them,
+        'text': text,
+        'wait': false,
+      });
+      final answered = w.elapsedMilliseconds;
+      _expect(find(r, text) != null, 'the answer holds the message');
+      final came = await until('$text arrives', () async {
+        return find(await chat(to, me), text) != null;
+      });
+      final said = await until('$text says delivered', () async {
+        return find(await chat(from, them), text)?['state'] == 'delivered';
+      });
+      stdout.writeln(
+        'Step 6.$n OK: page answered in $answered ms, there after '
+        '${answered + came} ms, "delivered" after ${answered + came + said} ms',
+      );
+    }
+
+    await bob.srv.friends.stop();
+    final w = Stopwatch()..start();
+    await alice.api('chat/send', {
+      'identity': bobId,
+      'text': 'while away',
+      'wait': false,
+    });
+    final answered = w.elapsedMilliseconds;
+    final pending = await until('says pending', () async {
+      return find(await chat(alice!, bobId), 'while away')?['state'] ==
+          'waiting';
+    });
+    stdout.writeln(
+      'Step 7a OK: friend away: page answered in $answered ms, '
+      '"pending" after ${answered + pending} ms',
+    );
+    await bob.waitOnline();
+    final there = await until('goes once they are back', () async {
+      return find(await chat(alice!, bobId), 'while away')?['state'] ==
+          'delivered';
+    }, seconds: 40);
+    stdout.writeln('Step 7b OK: delivered $there ms after they were back');
 
     if (serve) {
       stdout.writeln('');

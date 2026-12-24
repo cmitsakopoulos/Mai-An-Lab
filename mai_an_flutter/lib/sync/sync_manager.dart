@@ -2955,10 +2955,14 @@ class CompanionSyncManager extends ChangeNotifier {
               stop: () => !identical(client, c),
               keepFormat: keepHere.format,
             )
+            // Messages the computer took or delivered show now, not after
+            // the songs to keep have been fetched.
+            .then((_) => unawaited(friends?.syncArrived()))
             .then((_) => refreshHousehold())
             .then((_) => fillKeep())
             .then((_) => _meetLogins(c))
-            .then((_) => friends?.syncArrived()),
+            // The household key may just have come.
+            .then((_) => friends?.tick()),
       );
     }
     final lib = companionLibrary;

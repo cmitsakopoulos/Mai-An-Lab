@@ -37,7 +37,8 @@ class DbWorker {
   final _changed = StreamController<void>.broadcast(sync: false);
 
   /// A job wrote to a table whose name starts with [open]'s `watch` (one
-  /// prefix, or several split by commas; once per job).
+  /// prefix, or several split by commas; once per job, and once for what a
+  /// job that waits, or something it started, writes later).
   Stream<void> get changed => _changed.stream;
   int _nextId = 0;
   bool _closed = false;
@@ -132,10 +133,21 @@ class DbWorker {
     }
     final commands = ReceivePort();
     var dirty = false;
+    void tell() {
+      if (!dirty) return;
+      dirty = false;
+      out.send(_changedMessage);
+    }
+
     if (watch != null) {
       final prefixes = watch.split(',');
       db.updatesSync.listen((u) {
-        if (prefixes.any(u.tableName.startsWith)) dirty = true;
+        if (dirty || !prefixes.any(u.tableName.startsWith)) return;
+        dirty = true;
+        // A plain job says so itself below, after its answer. A write made
+        // while no job is being answered (a friend's message came in) would
+        // otherwise be told only with the next job.
+        Timer.run(tell);
       });
     }
     init.send(commands.sendPort);
@@ -171,10 +183,7 @@ class DbWorker {
         final text = e is SqliteException ? e.message : '$e';
         out.send((id, false, (text, '$st')));
       }
-      if (dirty) {
-        dirty = false;
-        out.send(_changedMessage);
-      }
+      tell();
     });
   }
 }

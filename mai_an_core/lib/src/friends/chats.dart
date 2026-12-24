@@ -55,8 +55,10 @@ String chatRefusalText(String? reason) => switch (reason) {
   'not_allowed' => "They aren't taking messages and songs from you.",
   'too_many' => 'Their inbox is full.',
   'not_friends' || 'unknown_peer' => "You aren't friends any more.",
-  'bad_card' || 'bad_preset' || 'bad_message' || 'malformed' =>
-    "Their Mai An couldn't read it.",
+  'bad_card' ||
+  'bad_preset' ||
+  'bad_message' ||
+  'malformed' => "Their Mai An couldn't read it.",
   'too_large' => 'It was too long.',
   null => '',
   _ => 'They turned it down ($reason).',
@@ -80,7 +82,7 @@ class FriendChats {
 
   /// Queues [text] for [friend]. Throws [StateError] when it is empty or
   /// they aren't a friend.
-  FriendMessageRecord queue(String friend, String text) {
+  FriendMessageRecord queue(String friend, String text, {String? id}) {
     final t = FriendText.fromJson({'text': text});
     if (t == null) throw StateError('Type a message');
     final f = store.friend(friend);
@@ -89,6 +91,7 @@ class FriendChats {
       f.identity,
       FriendType.message,
       FriendText(t.text, sentAt: store.nowMs).toJson(),
+      id: id,
     );
   }
 
@@ -111,7 +114,6 @@ class FriendChats {
       if (!m.outgoing) 'read': m.read,
       'state': ?state,
       if (m.deliveredAt != null) 'delivered_at': m.deliveredAt,
-      if (m.tries > 0) 'tries': m.tries,
       if (m.refused != null) 'reason': chatRefusalText(m.refused),
     };
     switch (m.type) {
@@ -200,9 +202,7 @@ class FriendChats {
         'last_type': last?.type,
         // A song card they sent that is surely in the library: the
         // notification can offer Play (T5).
-        'last_play': last != null && !last.outgoing
-            ? _sureSong(last)
-            : null,
+        'last_play': last != null && !last.outgoing ? _sureSong(last) : null,
         'unread': unread,
       });
     }

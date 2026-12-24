@@ -200,7 +200,7 @@ class FriendsHost {
 
   /// Makes (or remakes, after a role change) the runtime once the
   /// catalogue is open, then brings it up to date.
-  Future<void> tick() async {
+  Future<void> tick({bool wait = true}) async {
     final cat = catalogue();
     if (cat == null) return;
     final r = role();
@@ -228,7 +228,7 @@ class FriendsHost {
         onChange?.call();
       });
     }
-    await rt.tick();
+    await rt.tick(wait: wait);
   }
 
   FriendsRuntime? _make(Catalogue cat, DeviceRole r) {
@@ -350,11 +350,7 @@ class _Port implements FriendEndpointPort {
       _ep.serve(handler);
 
   @override
-  Future<List<int>> request(
-    String key,
-    List<int> body, {
-    String? relay,
-  }) async {
+  Future<List<int>> request(String key, List<int> body, {String? relay}) async {
     try {
       return await _ep.request(
         key,

@@ -1991,6 +1991,9 @@ class CompanionServer {
     log: log,
     onChange: () {
       _changed();
+      // A message that came or went is on the phone now, not at the next
+      // five-second look.
+      _pokeOwnChanges();
       unawaited(remote.refreshDeny());
     },
     // Friend notices (Together T5/T6): the phone tells first; this
