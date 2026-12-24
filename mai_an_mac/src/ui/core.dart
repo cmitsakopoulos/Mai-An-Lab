@@ -74,6 +74,7 @@ export function sv(tag, attrs) {
 }
 
 export const ICON = {
+  left: 'M15 5l-7 7 7 7',
   // The quality button and where it plays (5.0 D2.7).
   hq: 'M3 6h18v12H3z|M7 9v6|M10 9v6|M7 12h3|M16 9a2 2.5 0 1 0 .01 0|M16.5 13.5 18 15.5',
   speaker: 'M6 3h12v18H6z|M12 11a3 3 0 1 0 .01 0|M12 7h.01',

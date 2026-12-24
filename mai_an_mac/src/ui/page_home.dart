@@ -16,7 +16,7 @@ import {coverArt, coverUrl, mosaic} from '/js/covers.js';
 import {renderListening} from '/js/pages/listening.js';
 import {morphKids, morphFill} from '/js/morph.js';
 import {addLocation} from '/js/library_files.js';
-import {loadFacts, foundText, openFacts} from '/js/pages/metadata.js';
+import {loadFacts, foundText, openFacts, lookupTime, factsNow, factsMark, factsBar} from '/js/pages/metadata.js';
 
 const HM = {
   landing: null, landingAt: 0, landingBusy: false,
@@ -97,15 +97,8 @@ function foldersCard(s) {
       btn('Not now', () => { localStorage.setItem(FOLDERS_LATER, '1'); foldersCard(app.S || s); }, 'ghost'))));
 }
 
-/// "about 2 hours" for looking up [n] songs, some six seconds each.
-function lookupTime(n) {
-  const min = n / 10;
-  return min < 50 ? 'about ' + Math.max(5, Math.ceil(min / 5) * 5) + ' minutes'
-    : min < 90 ? 'about an hour' : 'about ' + Math.round(min / 60) + ' hours';
-}
-
-/// Filling in what songs lack (5.3): asked here once, and again when the
-/// first songs show what it brings.
+/// Filling in what songs lack (5.3): asked here once, shown while the first
+/// songs are looked up, and asked again when they show what it brings.
 function factsCard(s) {
   const card = $('factsCard'), f = s.facts;
   if (!changed('facts', JSON.stringify(f || null))) return;
@@ -115,6 +108,7 @@ function factsCard(s) {
     const r = await loadFacts(body);
     if (r && r._ok) { if (msg) notify(msg); } else notify('That couldn’t be saved');
   };
+  if (f.ask === 'first') { morphKids(card, factsFirst(f)); return; }
   const ask = f.ask === 'on', found = ask ? '' : foundText(f);
   card.replaceChildren(el('div', {class: 'row', style: 'gap:14px;align-items:center;flex-wrap:wrap;padding:4px 2px'},
     el('div', {class: 'thumb'}, icon('disc')),
@@ -125,7 +119,7 @@ function factsCard(s) {
     ] : [
       el('h2', {}, found ? 'Does this look right?' : 'Nothing found yet'),
       el('div', {class: 'lede'}, found ? 'Filled in so far: ' + found + '. It goes on with the rest when you say so.' : 'The first songs brought nothing that was missing. It goes on with the rest when you say so.'),
-      f.art.length ? el('div', {class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-top:10px'}, ...f.art.map(a => el('img', {src: coverUrl(a.hash), alt: '', width: 48, height: 48, style: 'object-fit:cover;border-radius:' + (a.artist ? '50%' : '6px')}))) : null,
+      factsArt(f.art),
     ])),
     el('div', {class: 'btns'}, ...(ask ? [
       btn('Turn on', () => say({on: true}, 'Looking up what is missing'), 'primary'),
@@ -135,6 +129,26 @@ function factsCard(s) {
       found ? btn('See what was found', async () => { if (await loadFacts()) openFacts(); }, 'ghost') : null,
       btn('Stop', () => say({on: false}, 'Stopped. What was found stays until you undo it'), 'ghost'),
     ]))));
+}
+
+const factsArt = art => art.length ? el('div', {class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-top:10px'},
+  ...art.map(a => el('img', {'data-key': a.hash, src: coverUrl(a.hash), alt: '', width: 48, height: 48, style: 'object-fit:cover;border-radius:' + (a.artist ? '50%' : '6px')}))) : null;
+
+/// The first songs being looked up: how far, and what they brought so far.
+function factsFirst(f) {
+  const [mark, words] = factsNow({...f, on: true, waiting: 1}), found = foundText(f);
+  return el('div', {class: 'facts'},
+    el('div', {class: 'facts-top'},
+      factsMark(mark),
+      el('div', {class: 'facts-t'},
+        el('h2', {}, 'Looking up your first ' + f.of + ' songs'),
+        el('div', {class: 'small mute ell', title: words}, words)),
+      btn('Open', () => go('tools/metadata'), 'ghost')),
+    factsBar(f.looked, f.of, 'Songs looked up'),
+    el('div', {class: 'facts-sum small'},
+      el('span', {}, f.looked + ' of ' + f.of + ' looked up'),
+      el('span', {class: 'mute'}, found ? 'Found: ' + found : f.looked ? 'Nothing found yet' : 'Then it stops and shows you what it found')),
+    factsArt(f.art));
 }
 
 /// Notifications turned off for the Companion (PLAN_NOTIFICATIONS.md, M6):

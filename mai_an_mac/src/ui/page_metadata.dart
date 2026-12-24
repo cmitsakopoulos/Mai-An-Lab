@@ -91,6 +91,131 @@ async function prepareCover(blob) {
   return {blob: out, w: cw, h: ch};
 }
 
+/// The cover part of the tag editor: what the tracks have now, and the
+/// change (a new image, or none) the user has lined up.
+function coverSection(tracks, {single, names, alwaysAllowCover = false, onPasteCheck = null}) {
+  const canCover = alwaysAllowCover || rpcCan(app.S, 'meta.cover_options');
+  const st = {mode: 'keep', blob: null, w: 0, h: 0, from: '', url: null};
+  const first = tracks[0];
+  const seed = (first.album || '') + ' ' + (first.artist || '');
+  const art = el('div', {class: 'tc-art'});
+  const line = el('div', {class: 'x'});
+  const note = el('div', {class: 'tiny mute tc-note', hidden: true});
+  const input = el('input', {type: 'file', accept: 'image/*', hidden: true});
+  const finder = el('div', {class: 'tc-find', hidden: true});
+  const keepBtn = btn('Keep current', () => set('keep'), 'ghost', 'undo');
+  const removeBtn = btn('Remove', () => set('remove'), 'ghost', 'trash');
+  if (!canCover) Object.assign(removeBtn, {disabled: true, title: 'Update Mai An on the phone to remove covers'});
+  const findBtn = btn('Find online…', () => {
+    finder.hidden = !finder.hidden;
+    if (!finder.hidden) findCovers(finder, names(), useUrl);
+  }, 'ghost', 'search');
+  if (!canCover) Object.assign(findBtn, {disabled: true, title: 'Update Mai An on the phone to find covers'});
+
+  const folderNote = tracks.some(t => t.folderCover)
+    ? (single ? 'This folder' : 'A folder') + ' also has a cover image file, which the phone shows when a track has no cover of its own.'
+    : '';
+
+  function draw() {
+    if (st.url) { URL.revokeObjectURL(st.url); st.url = null; }
+    let tile;
+    if (st.mode === 'new') {
+      st.url = URL.createObjectURL(st.blob);
+      tile = el('div', {class: 'cover'}, el('img', {src: st.url, alt: ''}));
+      line.replaceChildren(el('b', {}, 'New: '), st.w + '×' + st.h + (st.from ? ' · ' + st.from : ''),
+        Math.max(st.w, st.h) < 500 ? el('span', {class: 'tc-warn'}, ' · small, may look soft') : '');
+    } else if (st.mode === 'remove') {
+      tile = el('div', {class: 'cover'}, placeholder(seed, {glyph: 'x'}));
+      line.textContent = single ? 'The embedded cover will be removed.' : 'Embedded covers will be removed from ' + nTracks(tracks.length) + '.';
+    } else {
+      tile = coverArt(first.coverRef || first.path || '', {seed, lazy: false});
+      line.textContent = single ? 'Drop, paste, choose, or search online to replace.'
+        : 'First track’s cover. Drop or paste to apply to all ' + nTracks(tracks.length) + '.';
+    }
+    art.replaceChildren(tile);
+    keepBtn.hidden = st.mode === 'keep';
+    removeBtn.hidden = st.mode === 'remove';
+    note.textContent = st.mode === 'remove' && folderNote ? folderNote : '';
+    note.hidden = !note.textContent;
+  }
+  function set(mode) { st.mode = mode; if (mode !== 'new') st.blob = null; draw(); }
+
+  async function useBlob(blob, from) {
+    try {
+      const c = await prepareCover(blob);
+      Object.assign(st, {mode: 'new', blob: c.blob, w: c.w, h: c.h, from});
+      draw();
+    } catch (e) {
+      notify(e.message || 'Couldn’t use that image', {kind: 'problem'});
+    }
+  }
+  async function useUrl(urls, from) {
+    for (const u of urls) {
+      try {
+        const r = await fetch(extCover(u));
+        if (!r.ok) continue;
+        const b = await r.blob();
+        if (!/^image\//.test(b.type)) continue;
+        await useBlob(b, from);
+        return true;
+      } catch (_) {}
+    }
+    notify('Couldn’t fetch that cover through the phone', {kind: 'problem'});
+    return false;
+  }
+
+  input.addEventListener('change', () => {
+    const f = input.files && input.files[0];
+    input.value = '';
+    if (f) useBlob(f, f.name);
+  });
+
+  const node = el('div', {class: 'tc'},
+    el('div', {class: 'tc-row'},
+      art,
+      el('div', {class: 'grow stack-s'},
+        el('div', {class: 't'}, 'Cover art'),
+        line,
+        note,
+        el('div', {class: 'btns'}, input, btn('Choose…', () => input.click(), 'ghost', 'folder'), findBtn, removeBtn, keepBtn),
+      ),
+    ),
+    finder,
+  );
+  node.addEventListener('dragover', e => {
+    if (![...(e.dataTransfer && e.dataTransfer.types || [])].includes('Files')) return;
+    e.preventDefault(); e.stopPropagation();
+    node.classList.add('drop');
+  });
+  node.addEventListener('dragleave', e => { if (!node.contains(e.relatedTarget)) node.classList.remove('drop'); });
+  node.addEventListener('drop', e => {
+    e.preventDefault(); e.stopPropagation();
+    node.classList.remove('drop');
+    const f = [...(e.dataTransfer.files || [])].find(f => /^image\//.test(f.type));
+    if (f) useBlob(f, f.name); else notify('Drop an image file', {kind: 'problem'});
+  });
+  const onPaste = e => {
+    if (onPasteCheck && !onPasteCheck()) return;
+    const items = [...((e.clipboardData && e.clipboardData.items) || [])];
+    const it = items.find(i => i.kind === 'file' && /^image\//.test(i.type));
+    if (!it) return;
+    // Text fields keep their own paste unless an image is on the clipboard.
+    e.preventDefault();
+    const f = it.getAsFile();
+    if (f) useBlob(f, 'pasted image');
+  };
+  document.addEventListener('paste', onPaste);
+  draw();
+  return {
+    node,
+    st,
+    dispose() {
+      document.removeEventListener('paste', onPaste);
+      if (st.url) URL.revokeObjectURL(st.url);
+    },
+  };
+}
+
 /// Cover choices for [album] by [artist] from MusicBrainz / Cover Art
 /// Archive (Qobuz and Deezer were removed in 5.3).
 async function findCovers(box, {album, artist}, use) {
@@ -462,18 +587,40 @@ export async function loadFacts(body) {
   if (r && r._ok) MF.data = r;
   drawFacts();
   clearTimeout(MF.timer);
-  if (onMeta() && MB.view === 'tracks' && !document.hidden) MF.timer = setTimeout(() => loadFacts(), MF.data && MF.data.state === 'working' ? 6000 : 30000);
+  if (onMeta() && MB.view === 'tracks' && !document.hidden) MF.timer = setTimeout(() => loadFacts(), MF.data && factsBusy(MF.data) ? 4000 : 30000);
   return r;
 }
 
-function factsText(d) {
-  if (!d.on) return 'Off. Nothing is looked up, and nothing changes.';
-  if (d.by) return d.by + ' does this for all your devices.';
-  const looked = compact(Math.max(0, d.songs - d.waiting)) + ' of ' + compact(d.songs) + ' songs checked';
-  if (d.state === 'review') return 'Waiting for you to look at what the first ' + compact(d.looked) + ' songs brought.';
-  if (d.state === 'waiting') return looked + '. The services are busy or out of reach; it goes on by itself.';
-  if (d.waiting) return looked + (d.now ? ' · ' + d.now : '');
-  return 'All songs checked. New ones are looked up as they arrive.';
+/// On its way, or about to be: worth looking at often.
+const factsBusy = d => d.on && !d.by && (d.state === 'covers' || d.state === 'working' || (d.state === 'idle' && d.waiting > 0));
+
+/// "about 40 minutes" for [n] songs to look up.
+export function lookupTime(n) {
+  const min = n / 10;
+  return min < 50 ? 'about ' + Math.max(5, Math.ceil(min / 5) * 5) + ' minutes'
+    : min < 90 ? 'about an hour' : 'about ' + Math.round(min / 60) + ' hours';
+}
+
+/// What it is doing right now: [mark (a CSS class), words].
+export function factsNow(d) {
+  if (d.by) return ['on', d.by + ' does this for all your devices'];
+  if (!d.on) return ['', 'Off. Nothing is looked up, and nothing changes'];
+  if (d.state === 'covers') return ['spin', 'First reading the covers in your files' + (d.read > 1 ? ': ' + compact(d.read) + ' so far' : '')];
+  if (d.state === 'review') return ['busy', 'The first ' + compact(d.looked) + ' songs are done. Paused until you say to go on'];
+  if (d.state === 'waiting') return ['wait', 'The services are busy or out of reach. It tries again by itself'];
+  if (d.state === 'working') return ['spin', d.now ? 'Just checked ' + d.now : 'Looking songs up'];
+  if (d.waiting > 0) return ['spin', 'Starts in a moment'];
+  return ['on', 'All songs checked. New ones are looked up as they arrive'];
+}
+
+/// A mark that turns while it works, else a dot in the state's colour.
+export const factsMark = cls => cls === 'spin' ? el('span', {class: 'facts-spin'}) : el('span', {class: 'dot' + (cls ? ' ' + cls : '')});
+
+/// How far it is: [n] of [of].
+export function factsBar(n, of, label) {
+  const i = el('i', {});
+  i.style.width = (of ? Math.min(100, Math.max(n ? 1 : 0, n / of * 100)) : 0) + '%';
+  return el('div', {class: 'bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': of, 'aria-valuenow': n, 'aria-label': label}, i);
 }
 
 function drawFacts() {
@@ -481,16 +628,22 @@ function drawFacts() {
   if (!slot) return;
   const d = MF.data;
   if (MB.view !== 'tracks' || !d) { slot.replaceChildren(); return; }
-  const found = foundText(d);
+  const found = foundText(d), [mark, words] = factsNow(d), here = d.on && !d.by;
+  const checked = Math.max(0, d.songs - d.waiting);
   const sw = el('input', {type: 'checkbox', checked: d.on, 'aria-label': 'Fill in missing details', onchange: e => loadFacts({on: e.target.checked})});
-  morphKids(slot, el('div', {class: 'card facts', style: 'margin-bottom:12px'},
-    el('div', {class: 'row', style: 'gap:12px;align-items:center;flex-wrap:wrap'},
-      el('div', {class: 'grow', style: 'min-width:220px'},
+  morphKids(slot, el('div', {class: 'card facts'},
+    el('div', {class: 'facts-top'},
+      factsMark(mark),
+      el('div', {class: 'facts-t'},
         el('b', {}, 'Fill in missing details'),
-        el('div', {class: 'small mute ell'}, factsText(d))),
-      d.state === 'review' ? btn('Keep going', () => loadFacts({go: true}), 'primary') : null,
-      found ? btn(found + ' found', openFacts, 'ghost') : null,
-      el('label', {class: 'switch', title: 'Looks songs up on MusicBrainz, Deezer and iTunes by name, and fills in what is missing when they agree. Covers and artist pictures come from Deezer and the Cover Art Archive. Music files are not changed.'}, sw, el('span', {})))));
+        el('div', {class: 'small mute ell', title: words}, words)),
+      found ? btn('See what was found', openFacts, 'ghost') : null,
+      here && d.state === 'review' ? btn('Keep going', () => loadFacts({go: true}), 'primary') : null,
+      el('label', {class: 'switch', title: 'Looks songs up on MusicBrainz, Deezer and iTunes by name, and fills in what is missing when they agree. Covers and artist pictures come from Deezer and the Cover Art Archive. Music files are not changed.'}, sw, el('span', {}))),
+    here && d.songs ? factsBar(checked, d.songs, 'Songs checked') : null,
+    here && d.songs ? el('div', {class: 'facts-sum small'},
+      el('span', {}, compact(checked) + ' of ' + compact(d.songs) + ' songs checked' + (d.waiting && d.state !== 'waiting' ? ' · ' + lookupTime(d.waiting) + (d.state === 'review' ? ' for the rest' : ' left') : '')),
+      el('span', {class: 'mute'}, found ? 'Found: ' + found : checked && d.looked ? 'Nothing found yet' : '')) : null));
 }
 
 const plural = (n, one) => compact(n) + ' ' + one + (n === 1 ? '' : 's');

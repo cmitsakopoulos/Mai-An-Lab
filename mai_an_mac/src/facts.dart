@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:mai_an_core/catalogue.dart';
 import 'package:mai_an_core/song_match.dart';
@@ -40,7 +41,7 @@ class FactsService {
       onKept: (_) => onChange?.call(),
     );
     filler = FactFiller(
-      before: covers.run,
+      before: _readCovers,
       art: art ?? () => ArtWeb(userAgent: agent),
       next: (n) async => songsToFill(_cat.db, limit: n),
       apply: (p) async => applyFill(_cat, p),
@@ -86,11 +87,27 @@ class FactsService {
   DeviceRecord? get instead =>
       fillsInstead(_cat.db, self: _home.sync.deviceUid, willing: on);
 
+  /// Files whose cover was looked at in this pass, null when none is.
+  int? _coversRead;
+
+  Future<void> _readCovers() async {
+    try {
+      await covers.run();
+    } finally {
+      if (_coversRead != null) {
+        _coversRead = null;
+        onChange?.call();
+      }
+    }
+  }
+
   /// The small copy of the cover the song file [path] shows: its own, else
   /// its folder's.
   Future<ArtPicture?> fileCover(String path) async {
     final ff = ffmpeg?.call();
     if (ff == null) return null;
+    final read = _coversRead = (_coversRead ?? 0) + 1;
+    if (read % 25 == 1) onChange?.call();
     final folder = File(path).parent.path;
     final out = File('${_home.tmp.path}/thumb_$pid.jpg');
     for (final src in [
@@ -146,18 +163,29 @@ class FactsService {
     onChange?.call();
   }
 
-  /// What Home asks now, or null: `{ask: 'on', songs}` until it was answered
-  /// once, `{ask: 'look', filled, covers, pictures, art}` after the first
-  /// songs. Not when another computer does it, or was told not to.
+  /// What Home shows now, or null: `{ask: 'on', songs}` until it was answered
+  /// once, `{ask: 'first', of, …}` with the [status] while the first songs are
+  /// looked up, `{ask: 'look', filled, covers, pictures, art}` after them. Not
+  /// when another computer does it, or was told not to.
   Map<String, Object?>? card() {
     final answered = _settings.get('auto_facts') != null;
-    if (answered && !reviewing || instead != null) return null;
+    if (answered && (!on || _settings.get('auto_facts_seen') == true) ||
+        instead != null) {
+      return null;
+    }
     final songs =
         _cat.db.select('SELECT COUNT(*) FROM songs').first.columnAt(0) as int;
     if (!answered) return songs == 0 ? null : {'ask': 'on', 'songs': songs};
-    final n = fillCounts(_cat.db);
+    final look = reviewing;
+    final n = look ? fillCounts(_cat.db) : status();
+    final looked = n['looked'] as int, waiting = n['waiting'] as int;
+    if (!look && waiting == 0) return null; // nothing (more) to look up
     return {
-      'ask': 'look',
+      'ask': look ? 'look' : 'first',
+      if (!look) ...{
+        for (final k in const ['state', 'read', 'now', 'looked']) k: ?n[k],
+        'of': min(firstLook, looked + waiting),
+      },
       for (final k in const ['filled', 'covers', 'pictures']) k: n[k],
       'art': [
         for (final a in foundArt(_cat.db, limit: 8))
@@ -174,8 +202,10 @@ class FactsService {
       'state': switch (filler.state) {
         _ when other == null && reviewing => 'review',
         'review' => 'idle', // answered: it goes on in a moment
+        'idle' when _coversRead != null => 'covers',
         final s => s,
       },
+      'read': ?_coversRead,
       'by': ?other?.name,
       'now': ?(filler.state == 'working' ? filler.now : null),
       ...fillCounts(_cat.db),

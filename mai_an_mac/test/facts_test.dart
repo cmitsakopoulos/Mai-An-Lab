@@ -78,6 +78,7 @@ void main() {
     String? cover,
     String? picture,
     Ffmpeg? ffmpeg,
+    void Function()? onChange,
   }) {
     final f = FactsService(
       home,
@@ -85,6 +86,7 @@ void main() {
       version: 'test',
       onSwitch: onSwitch,
       ffmpeg: () => ffmpeg,
+      onChange: onChange,
       matcher: () => SongMatcher(
         first: [
           _Knows(Witness.label, cover: cover, picture: picture),
@@ -184,8 +186,16 @@ void main() {
           facts: FileFacts(codec: 'flac', duration: 100.0 + i),
         );
       }
-      final f = service(cover: _cover, ffmpeg: ff)..setOn(true);
+      final states = <Object?>{};
+      late final FactsService f;
+      f = service(
+        cover: _cover,
+        ffmpeg: ff,
+        onChange: () => states.add(f.status()['state']),
+      );
+      f.setOn(true);
       await f.filler.run();
+      expect(states, containsAll(['covers', 'working', 'idle']));
       final rows = {
         for (final r in cat.db.select(
           'SELECT al.title, aw.origin, aw.width, aw.size FROM albums al '
@@ -228,7 +238,12 @@ void main() {
     f.setOn(false);
     expect(f.card(), isNull, reason: 'answered');
     f.setOn(true);
-    expect(f.card(), isNull);
+    final first = f.card()!; // on its way: Home shows how far
+    expect(
+      (first['ask'], first['looked'], first['of'], first['state']),
+      ('first', 0, 3, 'idle'),
+    );
+    expect(first['art'], isEmpty);
     final loc = cat.ensureLocation(uid: 'l', kind: 'folder', name: 'Music');
     for (var i = 4; i <= 40; i++) {
       cat.addFile(
@@ -265,6 +280,13 @@ void main() {
     expect(f.card(), isNull);
     f.setOn(true);
     expect((f.reviewing, f.card()), (false, null));
+  });
+
+  test('a library smaller than the first look ends without a card', () async {
+    final f = service()..setOn(true);
+    expect(f.card()!['of'], 3);
+    await f.filler.run();
+    expect((f.card(), f.status()['waiting']), (null, 0));
   });
 
   test('switched off it does nothing, and says so to the household', () async {

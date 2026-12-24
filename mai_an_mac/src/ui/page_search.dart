@@ -8,7 +8,7 @@ import {app} from '/js/state.js';
 import {
   $, get, el, icon, size, mmss, nTracks, fill, badge, btn, empty, notice,
   item, notify, go, showPop, closeMenu, getMenuOpen,
-  phoneAway,
+  phoneAway, more,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {closeOmni} from '/js/omni.js';

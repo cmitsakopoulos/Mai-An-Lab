@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/song_match.dart';
@@ -52,8 +53,18 @@ class FactsView {
 
   final bool on;
 
-  /// `idle`, `working`, `waiting` (the services can't answer), `wifi` (left
-  /// for Wi-Fi) or `review` (waits for someone to look at the first results).
+  /// Songs of the first look ([firstLook]), fewer in a small library.
+  int get firstOf => min(firstLook, looked + waiting);
+
+  /// Turning its wheels, or about to: not paused, waiting or done.
+  bool get busy =>
+      on &&
+      (state == 'working' ||
+          state == 'covers' ||
+          (state == 'idle' && waiting > 0));
+
+  /// `idle`, `working`, `covers` (a computer reads the files' covers first),
+  /// `waiting` (the services can't answer), `wifi` (left for Wi-Fi) or `review` (waits for someone to look at the first results).
   final String state;
 
   /// The computer that does it instead of this phone.
@@ -75,9 +86,9 @@ class FactsView {
   final List<Map<String, Object?>> art;
 }
 
-/// What Home asks: whether to switch it on, or whether the first results are
-/// fine.
-enum FactsAsk { turnOn, look }
+/// What Home shows: whether to switch it on, how the first songs are coming
+/// along, or whether what they brought is fine.
+enum FactsAsk { turnOn, first, look }
 
 /// The small copy of the cover the song file [path] shows: its own, else its
 /// folder's.
@@ -200,14 +211,22 @@ class SongFacts extends ChangeNotifier {
         final a = await repo.factsAsk();
         songs = a.songs;
         if (enabled()) {
-          if (a.looked >= firstLook) now = FactsAsk.look;
+          if (a.looked >= firstLook) {
+            now = FactsAsk.look;
+          } else if ((await repo.factsStatus())['waiting'] case final int n
+              when n > 0) {
+            now = FactsAsk.first;
+          }
         } else if (a.songs > 0 && !a.computer) {
           now = FactsAsk.turnOn;
         }
       }
       if (_disposed || now == ask) return;
       // Its counts and pictures.
-      if (now == FactsAsk.look && view?.state != 'review') await refresh();
+      if (now == FactsAsk.first ||
+          now == FactsAsk.look && view?.state != 'review') {
+        await refresh();
+      }
       ask = now;
       if (!_disposed) notifyListeners();
     } catch (e) {
@@ -269,7 +288,10 @@ class SongFacts extends ChangeNotifier {
       _shownAt = filler.filled;
       _picturesMoved(); // a long pass shows its covers as it goes
     }
-    if (filler.state == 'review') unawaited(refreshAsk());
+    if (filler.state == 'review' ||
+        ask == FactsAsk.first && filler.state != 'working') {
+      unawaited(refreshAsk());
+    }
     if (hasListeners) unawaited(refresh());
   }
 
@@ -289,6 +311,7 @@ class SongFacts extends ChangeNotifier {
     if (body['on'] case final bool on) {
       if (!await setEnabled(on)) throw StateError('That couldn’t be saved');
       tell(_answered);
+      if (ask == FactsAsk.turnOn) ask = null; // answered: gone at once
       // Switched on again after the first look: that was the answer to it.
       if (on && await _reviewing()) tell(_seen);
       if (on) filler.schedule();

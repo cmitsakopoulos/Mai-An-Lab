@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:mai_an_core/song_match.dart' show firstLook;
 
 import '../core/notify.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
@@ -47,6 +48,7 @@ String factsLine(FactsView v) {
   return switch (v.state) {
     'review' =>
       'Waiting for you to look at what the first ${v.looked} songs brought.',
+    'covers' => 'First reading the covers in your files$on',
     'wifi' when v.waiting > 0 => '$done. Goes on when you are on Wi-Fi.',
     'waiting' =>
       '$done$on. The services are busy or out of reach; it goes on by itself.',
@@ -54,6 +56,17 @@ String factsLine(FactsView v) {
     _ => 'All songs checked$on',
   };
 }
+
+/// How far it is, and that it moves: [n] of [of].
+Widget _progress(BuildContext context, int n, int of) => ClipRRect(
+  borderRadius: BorderRadius.circular(3),
+  child: LinearProgressIndicator(
+    value: of <= 0 ? 0 : (n / of).clamp(0, 1).toDouble(),
+    minHeight: 5,
+    backgroundColor: context.tones.edge,
+    semanticsLabel: 'Songs checked',
+  ),
+);
 
 Future<void> _do(SongFacts facts, Map<String, Object?> body) async {
   try {
@@ -80,7 +93,7 @@ class _FactsCardState extends State<FactsCard> {
   // A computer's progress isn't told to the phone: it is asked for while the
   // page is open.
   late final Timer _poll = Timer.periodic(
-    const Duration(seconds: 15),
+    const Duration(seconds: 5),
     (_) => widget.facts.refresh().ignore(),
   );
 
@@ -144,6 +157,30 @@ class _FactsCardState extends State<FactsCard> {
                           fontSize: 11.5,
                         ),
                       ),
+                      if (v.on && v.reached && v.songs > 0) ...[
+                        const SizedBox(height: 7),
+                        _progress(context, v.songs - v.waiting, v.songs),
+                        if (v.busy && v.now != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Just checked ${v.now}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: context.tones.dim,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ],
+                      ],
+                      if (review)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: FilledButton(
+                            onPressed: () => _do(widget.facts, {'go': true}),
+                            child: const Text('Keep going'),
+                          ),
+                        ),
                       if (more.isNotEmpty) ...[
                         const SizedBox(height: 4),
                         Row(
@@ -425,8 +462,8 @@ class _FactsSheet extends StatelessWidget {
 }
 
 /// Home's card (5.3), where no computer asks instead: whether to look up what
-/// songs lack, once; and after the first songs, whether what they brought is
-/// fine. Nothing otherwise.
+/// songs lack, once; then how the first songs are coming along; and after
+/// them, whether what they brought is fine. Nothing otherwise.
 class FactsHomeCard extends StatefulWidget {
   const FactsHomeCard({super.key, required this.facts});
   final SongFacts facts;
@@ -466,6 +503,23 @@ class _FactsHomeCardState extends State<FactsHomeCard> {
             _button('Turn on', () => _do(facts, {'on': true})),
             _quiet('Not now', () => _do(facts, {'on': false})),
           ],
+        ),
+        FactsAsk.first => (
+          'Looking up your first ${v?.firstOf ?? firstLook} songs',
+          [
+            switch (v?.state) {
+              'wifi' => 'Goes on when you are on Wi-Fi.',
+              'waiting' =>
+                'The services are busy or out of reach; it goes on by itself.',
+              'working' when v!.now != null => 'Just checked ${v.now}',
+              'working' => 'Looking songs up',
+              _ => 'Starts in a moment, while the app is open',
+            },
+            if (v != null)
+              '${v.looked} of ${v.firstOf} looked up'
+                  '${foundLine(v).isEmpty ? '' : ' · Found: ${foundLine(v)}'}',
+          ],
+          const <Widget>[],
         ),
         FactsAsk.look => (
           v == null || foundLine(v).isEmpty
@@ -517,7 +571,12 @@ class _FactsHomeCardState extends State<FactsHomeCard> {
                 ),
               ),
             ],
-            if (facts.ask == FactsAsk.look && v != null && v.art.isNotEmpty)
+            if (facts.ask == FactsAsk.first && v != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: _progress(context, v.looked, v.firstOf),
+              ),
+            if (facts.ask != FactsAsk.turnOn && v != null && v.art.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
                 child: Wrap(
@@ -533,7 +592,7 @@ class _FactsHomeCardState extends State<FactsHomeCard> {
                   ],
                 ),
               ),
-            const SizedBox(height: 6),
+            SizedBox(height: buttons.isEmpty ? 8 : 6),
             Wrap(spacing: 4, children: buttons),
           ],
         ),

@@ -25,6 +25,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   all; what you undo stays empty. One computer does it for all your devices,
   or the phone itself without one (while the app is open, not on mobile data).
   Song and artist names go to those services.
+  While it works you can see it: Home shows how the first 20 are coming along,
+  and Tools → Metadata and Settings → Metadata show a progress bar, the song
+  just checked and what was found.
   *(Untested on devices.)*
 - **Covers and artist pictures in the library** (phone and Companion). With the
   same switch on, small copies of the covers in your files are kept in the
@@ -502,6 +505,10 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **The Companion's Metadata page works again**: its right side stayed empty,
+  and Edit tags and Change album artwork stayed on "Loading". The Back button
+  on To review shows its arrow, Playlists no longer says "synced 20812 d ago"
+  when no phone has synced, and the song table scrolls in a narrow window.
 - **Soulseek no longer says "You left Mai-An" while you are in it** (Android).
   When Android had closed the app's screen but kept the app alive, as with
   *Stay reachable*, opening it again didn't tell Soulseek, so every search

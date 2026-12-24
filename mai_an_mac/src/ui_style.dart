@@ -1466,15 +1466,26 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
 .meta-kpi.btn.on b{color:inherit}
 .meta-split{display:grid;grid-template-columns:minmax(0,1fr) clamp(360px,35vw,470px);gap:16px;align-items:start}
 @media (max-width:1040px){.meta-split{grid-template-columns:1fr}}
-.meta-list-card{padding:8px 10px;min-width:0}
+.meta-list-card{padding:8px 10px;min-width:0;overflow-x:auto}
 .meta-list-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 4px 10px;border-bottom:1px solid var(--line);margin-bottom:6px}
 .meta-insp{position:sticky;top:calc(var(--top) + 60px);max-height:calc(100vh - var(--top) - 142px);overflow:auto;display:flex;flex-direction:column;gap:12px;padding:16px}
 @media (max-width:1040px){.meta-insp{position:static;max-height:none}}
+/* Missing details filling themselves in (5.3): on Home and on Metadata */
+.card.facts{margin-bottom:12px;padding:12px 16px}
+.facts .bar{margin:10px 0 6px}
+.facts-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.facts-t{flex:1 1 260px;min-width:0}
+.facts-t .ell{margin-top:1px}
+.facts-sum{display:flex;justify-content:space-between;gap:4px 16px;flex-wrap:wrap}
+.facts .dot{width:10px;height:10px;margin:0 3px;box-shadow:none;animation:none}
+.facts .dot.wait{background:var(--warn)}
+.facts-spin{width:16px;height:16px;flex:none;border-radius:50%;border:2px solid var(--line);border-top-color:var(--accent);animation:ly-spin .8s linear infinite}
+@media (prefers-reduced-motion:reduce){.facts-spin{animation-duration:4s}}
 /* Metadata fits the window (5.3 fixes T1): the list and inspector scroll in place */
 @media (min-width:1041px) and (min-height:620px){
   html:has(body.tools-fit[data-page="tools"]),body.tools-fit[data-page="tools"]{overflow:hidden}
   body.tools-fit[data-page="tools"] #libMeta{display:flex;flex-direction:column;min-height:0}
-  body.tools-fit[data-page="tools"] #libMeta>.lib-bar{flex:none}
+  body.tools-fit[data-page="tools"] #libMeta>.lib-bar,body.tools-fit[data-page="tools"] #metaFacts{flex:none}
   body.tools-fit[data-page="tools"] #metaBody{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px}
   body.tools-fit[data-page="tools"] #metaBody>:not(.meta-split){flex:none;max-height:32%;overflow:auto}
   body.tools-fit[data-page="tools"] #metaBody>.card:only-child{flex:1;overflow:auto}

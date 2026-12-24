@@ -183,6 +183,15 @@ void main() {
       expect(asked, isEmpty);
     });
 
+    test('while the first songs are looked up, Home shows how far', () async {
+      await f.refreshAsk();
+      expect(f.ask, FactsAsk.first);
+      expect((f.view!.looked, f.view!.firstOf, f.view!.busy), (0, 2, true));
+      await f.filler.run();
+      await f.refreshAsk();
+      expect(f.ask, isNull, reason: 'a small library: nothing left');
+    });
+
     test('after the first songs it waits to be told to go on', () async {
       await f.refresh(); // makes its table
       await repo.debugExecute([
@@ -347,21 +356,23 @@ void main() {
       });
     }
 
-    await tester.pumpWidget(
-      RepaintBoundary(
-        key: shot,
-        child: MaterialApp(
-          debugShowCheckedModeBanner: false,
-          theme: Tokens.theme(),
-          home: Scaffold(
-            body: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [FactsHomeCard(facts: f)],
-            ),
+    Widget home([Key? key]) => RepaintBoundary(
+      key: shot,
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: Tokens.theme(),
+        home: Scaffold(
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              FactsHomeCard(key: key, facts: f),
+              if (key != null) FactsCard(facts: f),
+            ],
           ),
         ),
       ),
     );
+    await tester.pumpWidget(home());
     await settle();
     expect(find.text('Fill in missing details?'), findsOneWidget);
     await save('ask');
@@ -369,6 +380,22 @@ void main() {
     await settle();
     expect(on, isTrue);
     expect(find.text('Fill in missing details?'), findsNothing);
+    f.view = FactsView.of({
+      'on': true,
+      'state': 'working',
+      'now': 'Ana – A song with a rather long name that has to be cut',
+      'songs': 900,
+      'waiting': 893,
+      'looked': 7,
+      'filled': 4,
+    });
+    f.ask = FactsAsk.first;
+    await tester.pumpWidget(home(const ValueKey('again')));
+    await tester.pump();
+    expect(find.text('Looking up your first 20 songs'), findsOneWidget);
+    expect(find.text('7 of 20 looked up · Found: 4 songs'), findsOneWidget);
+    await save('first');
+    await tester.pumpWidget(home());
     // Nothing begun on the test's clock is awaited off it: that never ends.
     for (var i = 0; i < 10 && f.filler.done < 2; i++) {
       await settle();

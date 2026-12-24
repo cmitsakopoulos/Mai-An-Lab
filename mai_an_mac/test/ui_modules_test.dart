@@ -63,6 +63,43 @@ void main() {
     }
   });
 
+  test('no module calls a function it does not have', () {
+    // A shared function deleted, or its import forgotten: the page dies when
+    // it gets there, which a syntax check does not see.
+    expect(_unknownCalls('const a = () => b(1); c.d(); `\${e(2)} f(`'), {
+      'b',
+      'e',
+    });
+    expect(
+      _unknownCalls('import {a} from "x"; a(); const o = {m(x) { x(); }};'),
+      isEmpty,
+    );
+    expect({
+      for (final e in uiModules.entries)
+        if (_unknownCalls(e.value) case final names when names.isNotEmpty)
+          e.key: names,
+    }, isEmpty);
+  });
+
+  test('every icon asked for by name is there', () {
+    final core = uiModules['/js/core.js']!;
+    final from = core.indexOf('ICON = {');
+    final have = {
+      for (final m in RegExp(
+        r"([\w-]+)'?:\s*'",
+      ).allMatches(core.substring(from, core.indexOf('\n};', from))))
+        m.group(1),
+    };
+    expect(have, contains('search'));
+    for (final entry in uiModules.entries) {
+      for (final m in RegExp(
+        r"\b(?:icon\(|icon: |empty\()'([\w-]+)'",
+      ).allMatches(entry.value)) {
+        expect(have, contains(m.group(1)), reason: entry.key);
+      }
+    }
+  });
+
   test('no page module calls raw browser confirm()', () {
     final rawConfirm = RegExp(r'(^|[^.\w])confirm\s*\(');
     for (final entry in uiModules.entries) {
@@ -408,6 +445,153 @@ void main() {
     },
   );
 }
+
+/// The code of [js] without its comments, strings and patterns; what a
+/// template string computes stays.
+String _bare(String js) {
+  final out = StringBuffer();
+  final open = <int>[]; // braces open inside each `${`
+  var i = 0;
+  var last = ''; // the last character that means something
+  void template() {
+    while (i < js.length) {
+      if (js[i] == r'\') {
+        i += 2;
+      } else if (js[i] == '`') {
+        i++;
+        return;
+      } else if (js.startsWith(r'${', i)) {
+        i += 2;
+        open.add(0);
+        out.write(' ');
+        last = '(';
+        return;
+      } else {
+        i++;
+      }
+    }
+  }
+
+  while (i < js.length) {
+    final c = js[i];
+    if (js.startsWith('//', i)) {
+      final end = js.indexOf('\n', i);
+      i = end < 0 ? js.length : end;
+    } else if (js.startsWith('/*', i)) {
+      i = js.indexOf('*/', i) + 2;
+    } else if (c == "'" || c == '"') {
+      for (i++; js[i] != c; i++) {
+        if (js[i] == r'\') i++;
+      }
+      i++;
+      out.write('0');
+      last = '0';
+    } else if (c == '`') {
+      i++;
+      out.write('0');
+      last = '0';
+      template();
+    } else if (c == '/' &&
+        ('(,=:[!&|?{};>+'.contains(last) ||
+            RegExp(
+              r'\breturn\s*$',
+            ).hasMatch(js.substring(i < 12 ? 0 : i - 12, i)))) {
+      var set = false;
+      for (i++; set || js[i] != '/'; i++) {
+        if (js[i] == r'\') {
+          i++;
+        } else if (js[i] == '[') {
+          set = true;
+        } else if (js[i] == ']') {
+          set = false;
+        }
+      }
+      i++;
+      out.write('0');
+      last = '0';
+    } else if (c == '}' && open.isNotEmpty && open.last == 0) {
+      open.removeLast();
+      i++;
+      out.write(' 0');
+      last = '0';
+      template();
+    } else {
+      if (open.isNotEmpty && c == '{') open.last++;
+      if (open.isNotEmpty && c == '}') open.last--;
+      out.write(c);
+      if (c.trim().isNotEmpty) last = c;
+      i++;
+    }
+  }
+  return '$out';
+}
+
+/// The names [js] only ever calls: nothing declares, imports or takes them.
+Set<String> _unknownCalls(String js) {
+  final code = _bare(js);
+  final called = <String>{}, known = <String>{..._browser};
+  for (final m in RegExp(
+    r'(?<![\w$])(?<!(?<!\.\.)\.)([A-Za-z_$][\w$]*)(\s*\()?',
+  ).allMatches(code)) {
+    final name = m.group(1)!;
+    if (m.group(2) == null) {
+      known.add(name);
+      continue;
+    }
+    if (RegExp(
+      r'\bfunction\s*\*?\s*$',
+    ).hasMatch(code.substring(m.start < 20 ? 0 : m.start - 20, m.start))) {
+      known.add(name);
+      continue;
+    }
+    // `name(…) {` is a method, not a call.
+    var depth = 1, i = m.end;
+    for (; i < code.length && depth > 0; i++) {
+      if (code[i] == '(') depth++;
+      if (code[i] == ')') depth--;
+    }
+    if (!code.substring(i).trimLeft().startsWith('{')) called.add(name);
+  }
+  return called.difference(known);
+}
+
+/// What the browser and the language bring.
+const _browser = {
+  'AbortController', 'AbortSignal', 'Array', 'Audio', 'AudioContext', //
+  'AudioWorkletNode', 'BigInt', 'Blob', 'Boolean', 'CustomEvent', 'Date',
+  'Error', 'Event', 'EventSource', 'FileReader', 'FormData', 'Image',
+  'IntersectionObserver', 'Map', 'MutationObserver', 'Number', 'Object',
+  'Path2D', 'Promise', 'RegExp', 'ResizeObserver', 'Set', 'String', 'Symbol',
+  'URL', 'URLSearchParams', 'WeakMap', 'WeakSet', 'WebSocket',
+  'addEventListener',
+  'alert',
+  'atob',
+  'btoa',
+  'cancelAnimationFrame',
+  'clearInterval',
+  'clearTimeout',
+  'decodeURIComponent',
+  'encodeURIComponent',
+  'fetch',
+  'Float32Array',
+  'Float64Array',
+  'Uint8Array',
+  'createImageBitmap',
+  'getComputedStyle',
+  'getSelection',
+  'isFinite',
+  'isNaN',
+  'matchMedia',
+  'parseFloat',
+  'parseInt', 'queueMicrotask', 'registerProcessor', 'requestAnimationFrame',
+  'requestIdleCallback',
+  'scrollTo',
+  'setInterval',
+  'setTimeout',
+  'structuredClone',
+  'catch', 'for', 'if', 'import', 'new', 'return', 'super', 'switch',
+  'typeof', 'while', 'await', 'async', 'in', 'of', 'case', 'throw', 'void',
+};
 
 const _graphPhoneChecks = r'''
 const N=(uid,name,state,seen)=>({uid,name,role:'phone',state,seen});
