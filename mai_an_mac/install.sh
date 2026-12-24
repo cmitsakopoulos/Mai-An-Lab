@@ -195,7 +195,9 @@ linux_main() {
     if command -v apt-get >/dev/null; then need+=(iproute2); else need+=(iproute); fi
     names+=("ip (VPN route verification for downloads)")
   fi
-  if ! { ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null; } | grep -q 'libusb-1\.0\.so\.0'; then
+  # Not grep -q: it stops reading at the match, ldconfig then dies of a
+  # closed pipe, and pipefail calls the library missing.
+  if ! { ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null; } | grep 'libusb-1\.0\.so\.0' >/dev/null; then
     if command -v apt-get >/dev/null; then need+=(libusb-1.0-0); else need+=(libusb1); fi
     names+=("libusb (the phone on a USB cable)")
   fi

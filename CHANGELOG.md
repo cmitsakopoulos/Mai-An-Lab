@@ -481,6 +481,8 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **The Linux installer no longer says libusb is missing when it is there.**
+  It then offered to install what the computer already had.
 - **The phone finds your computers faster**, at home and away. It tried the
   cable, each home address and the way in from outside one after another; now
   it tries them together and takes the best that answers. Away from home it
