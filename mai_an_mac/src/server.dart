@@ -1,5 +1,5 @@
 import 'package:mai_an_core/soulseek.dart'
-    show OfflineReason, SoulseekBlock, SoulseekBlockedException;
+    show SoulseekBlock, SoulseekBlockedException;
 import 'package:mai_an_core/search_result.dart' show SearchResult;
 import 'package:mai_an_core/link_journal.dart';
 import 'package:crypto/crypto.dart' show sha256;
@@ -29,7 +29,6 @@ import 'package:mai_an_core/catalogue.dart'
         KeptArea,
         maxRangeBytes,
         StreamDevice,
-        StreamFailed,
         ownFile,
         EngineStore,
         Catalogue,
@@ -89,6 +88,7 @@ import 'page_access.dart';
 import 'peer_fetch.dart';
 import 'peers.dart';
 import 'self_update.dart';
+import 'songs_first.dart';
 import 'library_link.dart';
 import 'link_watch.dart';
 import 'live_link.dart';
@@ -750,7 +750,6 @@ class CompanionServer {
     device: () => home.sync.deviceUid,
     fetches: fetches,
     kept: _keptArea,
-    waits: () => lowPower,
     onChange: _changed,
     onFormatChange: (_) => unawaited(sayRecord(force: true)),
   );
@@ -887,7 +886,7 @@ class CompanionServer {
   /// 5.0 D.1: hashes this computer's own files in the background.
   late final FileHasher hasher = FileHasher(
     home.catalogue,
-    paused: () => lowPower || locations.busy,
+    paused: () => songs.busy || locations.busy,
   );
 
   /// A song's page (2.10b).
@@ -1052,8 +1051,6 @@ class CompanionServer {
                     );
                   } on PeerError catch (e) {
                     if (e.status == 409) _noConvert.add(p.uid);
-                    // In low power: this time only, and no use asking again.
-                    if (e.status == 503) throw StreamFailed(e.message);
                     rethrow;
                   }
                   return (
@@ -1123,10 +1120,12 @@ class CompanionServer {
   final Settings settings;
   final Ffmpeg? ffmpeg;
 
+  /// Songs being sent go before this computer's own work (5.3).
+  final songs = SongsFirst();
+
   /// AAC 256 copies made for thin links (5.3 R7).
   late final LiteCopies _lite = LiteCopies(
     Directory('${home.root.path}/cache/lite'),
-    limit: _converting.run,
   );
   final String deviceName;
   final bool trustLoopback;
@@ -1145,17 +1144,21 @@ class CompanionServer {
   final bool headless;
 
   /// Locked to the server role whatever the setting says (5.2 D17: Linux
-  /// without a screen).
+  /// without a desktop).
   final bool serverOnly;
 
   /// Whether this platform can check its VPN before a provider login (5.2
-  /// D18: macOS today, through `maian-vpn`).
+  /// D18: through `maian-vpn`, on macOS and, since 5.3, Linux).
   final bool vpnCheck;
 
+  /// Told when the role is picked here: `maian serve` makes the computer
+  /// itself a server, or undoes it (`ServerMode`). Null in tests.
+  void Function(DeviceRole role)? onRole;
+
   static const serverLocked =
-      'This computer has no screen, so it can only be the server.';
-  static const serverNoDownload =
-      "Servers don't download: choose the phone or a Companion.";
+      'This computer has no desktop, so it can only be the server.';
+  static const noVpnCheck =
+      'This computer has no VPN check, so it never logs in to Soulseek.';
 
   /// Companion or the server (5.0 D2.1): Settings → Sync this computer.
   /// A headless install starts as the server. Nothing plays on a server.
@@ -1169,8 +1172,6 @@ class CompanionServer {
         : DeviceRole.companion;
   }
 
-  /// 5.2 D18, the one gate: Soulseek logins and downloads
-  /// run only on a Companion whose platform has a VPN check.
   /// Stream from first (5.3 R10): `server` (default), `best` or a
   /// device's uid.
   String get streamFirst {
@@ -1352,30 +1353,33 @@ class CompanionServer {
     final u => u,
   };
 
-  bool get providersAllowed => role == DeviceRole.companion && vpnCheck;
+  /// 5.2 D18, the one gate: Soulseek logins and downloads run only where
+  /// the VPN can be checked. The role no longer matters (5.3): a server
+  /// downloads for the household too.
+  bool get providersAllowed => vpnCheck;
 
   /// Throws [StateError] with [serverLocked] when this computer can't leave
   /// the server role.
   set role(DeviceRole r) {
-    if (r == DeviceRole.phone || r == role) return;
+    if (r == DeviceRole.phone) return;
+    if (r == role) {
+      if (r == DeviceRole.server) onRole?.call(r);
+      return;
+    }
     if (serverOnly) throw StateError(serverLocked);
     settings.set('role', r.name);
+    if (r == DeviceRole.server) {
+      settings.set('svc_awake', true);
+      _pagesEnd?.cancel();
+      _endWithPages = null;
+    }
+    unawaited(keepStandby());
+    onRole?.call(r);
     _note(
       r == DeviceRole.server
           ? 'This computer is now the server: nothing plays here'
           : 'This computer is now a Companion: songs can play here',
     );
-    if (r == DeviceRole.server) {
-      // 5.2 D19: a server holds no provider logins and runs no downloads.
-      _downloadRunner?.stopActive(
-        const DownloadFailure('serverRole', serverNoDownload),
-        sources: _providerSources,
-      );
-      downloadCredentials.forgetAll();
-      if (_soulseekMade) {
-        unawaited(_soulseek.session.goOffline(OfflineReason.user));
-      }
-    }
     // The others learn it from the record and the ping; a round now.
     unawaited(sayRecord(force: true));
     peers.changed();
@@ -1388,9 +1392,9 @@ class CompanionServer {
   late final _conversions = LibraryConversion(
     home.catalogue,
     locations,
-    ffmpeg!,
+    ffmpeg!.background,
     deviceName,
-    hold: () => lowPower ? (_lowPowerEnd ??= Completer<void>()).future : null,
+    turn: songs.turn,
   );
 
   Map<String, Object?> convertLibrary(
@@ -1409,7 +1413,7 @@ class CompanionServer {
     );
     if (!result.containsKey('jobId')) return result;
     _tickDownloads();
-    return {...result, if (lowPower) 'waits': true};
+    return result;
   }
 
   Future<void> _convertRequest(HttpRequest req) async {
@@ -1450,10 +1454,8 @@ class CompanionServer {
 
   /// Why Soulseek isn't offered here, in plain words, or null when it is
   /// (5.2 F2: say why rather than drop it from the list).
-  String? get soulseekUnavailable => role == DeviceRole.server
-      ? serverNoDownload
-      : !vpnCheck
-      ? 'This computer has no VPN check, so it never logs in to Soulseek.'
+  String? get soulseekUnavailable => !vpnCheck
+      ? noVpnCheck
       : ffmpeg?.probe == null
       ? 'Downloads here need ffmpeg.'
       : !_engineFound
@@ -1503,7 +1505,10 @@ class CompanionServer {
       // First: the network may be gone a moment later.
       if (sleeping) _sayGoodnight();
       if (_soulseekMade) {
-        unawaited(_soulseek.computerAway(sleeping: sleeping));
+        // Nobody sits at a server: its screen locks and downloads go on.
+        if (sleeping || role != DeviceRole.server) {
+          unawaited(_soulseek.computerAway(sleeping: sleeping));
+        }
       }
     });
   }
@@ -1588,8 +1593,7 @@ class CompanionServer {
     _soulseekRpcMade = true;
     final rpc = MacSoulseekRpc(
       soulseek: _soulseekLive,
-      blocked: () =>
-          soulseekUnavailable ?? (providersAllowed ? null : serverNoDownload),
+      blocked: () => soulseekUnavailable,
       login: () => downloadCredentials.read('soulseek'),
       noLogin: _noSoulseekLogin,
       addressSelf: _addressSelf,
@@ -1660,15 +1664,13 @@ class CompanionServer {
 
   /// This Mac's Soulseek for the page: its state, or why it can't be used.
   Map<String, Object?> get soulseekHere =>
-      role == DeviceRole.companion && ffmpeg?.probe != null
+      vpnCheck && ffmpeg?.probe != null
       ? _soulseekRpc.state()
       : {'available': false, 'unavailable': soulseekUnavailable};
   MacSoulseek get _soulseekLive {
     _soulseekMade = true;
     return _soulseek;
   }
-
-  static const _providerSources = {'soulseek'};
 
   /// Jobs holding the Mac awake right now (tests).
   int get awakeHolders => _sleepHolders;
@@ -1681,7 +1683,7 @@ class CompanionServer {
   /// download; a lid closed on battery still sleeps, and F10 pauses the job.
   AddressedDownloadWork _gated(AddressedDownloadWork work) => (job) {
     if (!providersAllowed) {
-      throw const DownloadFailure('serverRole', serverNoDownload);
+      throw const DownloadFailure('noVpnCheck', noVpnCheck);
     }
     return awake(() => work(job));
   };
@@ -1714,7 +1716,6 @@ class CompanionServer {
       jobs: DownloadJobs(home.catalogue),
       device: home.sync.deviceUid,
       workers: {'soulseek': _gated(peer.run), 'library': _conversions.run},
-      held: (source) => lowPower && source == 'library',
       onChange: (finished) {
         if (finished?.source == 'library') _conversions.clear(finished!.uid);
         if (finished != null &&
@@ -1982,7 +1983,7 @@ class CompanionServer {
     settings: settings,
     catalogue: _catalogueIfOpen,
     role: () => role,
-    // The server never holds the household key (5.2 D13).
+    // A server signs nothing for friends, though it holds the key (5.3).
     householdKey: () =>
         role == DeviceRole.server ? null : downloadCredentials.key,
     libraryCandidates: () => p2pLibraries ?? P2pHost.defaultCandidates(),
@@ -2121,13 +2122,7 @@ class CompanionServer {
 
   /// Why the phone isn't here (A7): what it said when it let go.
   late final PhoneAway away;
-  late final _prepPool = Pool(lowPower ? 1 : _prepAtOnce);
-  static const _prepAtOnce = 3;
-
-  /// Conversions made for a device asking for a song: one at a time in low
-  /// power, no limit otherwise.
-  late final _converting = Pool(lowPower ? 1 : _convertAtOnce);
-  static const _convertAtOnce = 1000;
+  late final _prepPool = Pool(3);
 
   /// The last lines logged, for the control page's Activity list.
   final logLines = <Map<String, Object?>>[];
@@ -2423,6 +2418,7 @@ class CompanionServer {
       unawaited(backups.tick());
       unawaited(hasher.tick().catchError((_) => false));
       layout.tick();
+      unawaited(keepStandby());
       unawaited(sayRecord());
       if (++_friendTicks % 3 == 0) unawaited(friends.tick());
       if (party?.expired() == true) {
@@ -2455,6 +2451,7 @@ class CompanionServer {
     linkWatch.start();
     _watchNet();
     _watchPower();
+    unawaited(keepStandby());
     return port;
   }
 
@@ -2557,6 +2554,9 @@ class CompanionServer {
     _sleepHolders = 0;
     _caffeinate?.kill();
     _caffeinate = null;
+    standby = false;
+    _standby?.kill();
+    _standby = null;
     await cache.close();
     await changes.close();
   }
@@ -2581,19 +2581,6 @@ class CompanionServer {
   /// Keeping the Mac awake while a job runs.
   bool get awakeOn => settings.get('svc_awake') != false;
 
-  /// Low power (5.3): this computer syncs the library and sends and
-  /// receives songs; analysis, Convert copies, hashing files and Mirror at
-  /// lower res wait until it is off. A song asked for in another quality is
-  /// still converted, one at a time. The phone, another computer and the
-  /// page can all switch it, so the phone connection never waits.
-  bool get lowPower => settings.get('low_power') == true;
-
-  static const _lowPowerSays =
-      'Low power is on for this computer: analysis waits until it is off';
-
-  /// Completed when low power goes off: conversions waiting carry on.
-  Completer<void>? _lowPowerEnd;
-
   int get _workers => dspJobs ?? max(1, Platform.numberOfProcessors - 1);
 
   static const services = [
@@ -2601,7 +2588,6 @@ class CompanionServer {
     'beacon',
     'usb',
     'offload',
-    'low_power',
     'awake',
     'watch',
     'stop_gradle',
@@ -2641,34 +2627,16 @@ class CompanionServer {
       case 'offload':
         settings.set('svc_offload', on);
         what = on ? 'Analysis for the phone on' : 'Analysis for the phone off';
-      case 'low_power':
-        settings.set('low_power', on);
-        _prepPool.size = on ? 1 : _prepAtOnce;
-        _converting.size = on ? 1 : _convertAtOnce;
-        if (on) {
-          // Copies at lower res still to come wait; the next round after it
-          // is off asks for them again.
-          if (layout.choice == 'lower') fetches.cancel();
-        } else {
-          _lowPowerEnd?.complete();
-          _lowPowerEnd = null;
-          if (home.catalogueOpen) unawaited(layout.fill());
-        }
-        _tickDownloads();
-        // The phone's switch follows (it asks the ping again).
-        live.poke('status');
-        what = on
-            ? 'Low power on: syncing and sending songs, the rest waits'
-            : 'Low power off: what waited carries on';
       case 'awake':
         settings.set('svc_awake', on);
         if (!on) {
           _caffeinate?.kill();
           _caffeinate = null;
         }
+        unawaited(keepStandby());
         what = on
-            ? 'The computer stays awake during jobs'
-            : 'The computer may sleep during jobs';
+            ? 'This computer is kept awake'
+            : 'This computer may sleep, even during jobs';
       case 'watch':
         updates.setAuto(on);
         what = on ? 'Watching for new builds' : 'Not watching for new builds';
@@ -2826,18 +2794,6 @@ class CompanionServer {
                 'sample_rate': c.sampleRate,
                 'bit_depth': c.bitDepth,
               }, conv));
-    // In low power, a computer filling itself at lower res gets the original
-    // and converts it itself; a song being heard is still converted here.
-    if (worth &&
-        lowPower &&
-        q['bg'] == '1' &&
-        _keyOf(req)?['kind'] == 'computer') {
-      return _json(req, {
-        'error': 'Low power is on for $deviceName',
-        'convert': false,
-        'reason': 'low_power',
-      }, 409);
-    }
     final songRow = home.catalogueOpen ? home.catalogue.song(c!.songId) : null;
     final rawTitle = (songRow?['title'] as String?)?.trim();
     final title = (rawTitle != null && rawTitle.isNotEmpty)
@@ -2870,7 +2826,20 @@ class CompanionServer {
       if (worth) {
         try {
           final sw = Stopwatch()..start();
-          served = await _lite.get(streamKey(c), path!, ff, format: conv);
+          // A device filling itself can wait; a listener can't.
+          final fill = q['bg'] == '1';
+          Future<File> copy() => _lite.get(
+            streamKey(c),
+            path!,
+            fill ? ff.background : ff,
+            format: conv,
+          );
+          if (fill) {
+            await songs.turn(atMost: const Duration(seconds: 10));
+            served = await copy();
+          } else {
+            served = await songs.during(copy);
+          }
           label = conv.transferLabel;
           if (sw.elapsedMilliseconds > 1000) {
             log?.call(
@@ -2906,7 +2875,7 @@ class CompanionServer {
     final id = StreamActivity.idFor(streamKey(c), _pairedId(key) ?? to);
     final sw = Stopwatch()..start();
     var sent = 0;
-    await MacPlayback.serve(
+    Future<void> send() => MacPlayback.serve(
       req,
       served,
       onChunk: (bytes, durMs) {
@@ -2925,6 +2894,7 @@ class CompanionServer {
         _streamChanged();
       },
     );
+    q['bg'] == '1' ? await send() : await songs.during(send);
     if (sent > 0) streamWatch.part(wKey, sent, sw.elapsedMilliseconds);
     final r = _rangeEnd(req);
     if (r != null && r + 1 >= size) streamWatch.end(wKey);
@@ -3514,15 +3484,6 @@ class CompanionServer {
     await _json(req, {'role': role.name});
   }
 
-  /// Low power from the phone or another computer (5.3): `{on: bool}`.
-  Future<void> _setLowPower(HttpRequest req) async {
-    if (!await _requireAuth(req)) return;
-    final on = (await _readJson(req))?['on'];
-    if (on is! bool) return _json(req, {'error': 'Say on or off'}, 400);
-    if (on != lowPower) await setService('low_power', on);
-    await _json(req, {'status': 'ok', 'low_power': lowPower});
-  }
-
   /// The phone plays on this computer, or controls what plays here (5.0
   /// D2.9): its command goes to the page's player in the tab opened last.
   Future<void> _playerCmd(HttpRequest req) async {
@@ -3610,6 +3571,49 @@ class CompanionServer {
         _caffeinate = null;
       }
     }
+  }
+
+  /// Whether this may hold the computer awake as a server (the real `serve`
+  /// does; tests only when they say so).
+  bool standby = false;
+  Process? _standby;
+  bool _standbyBusy = false;
+  DateTime _standbyNext = DateTime(0);
+
+  /// A server answers at any hour (5.3): the computer stays awake for as
+  /// long as it is one and on mains power. Asked every few seconds; a
+  /// refusal is asked again after five minutes.
+  Future<void> keepStandby() async {
+    if (_standbyBusy) return;
+    final want =
+        standby &&
+        role == DeviceRole.server &&
+        awakeOn &&
+        HostOs.current.onMains;
+    if (!want) {
+      _standby?.kill();
+      _standby = null;
+      return;
+    }
+    if (_standby != null || DateTime.now().isBefore(_standbyNext)) return;
+    _standbyBusy = true;
+    try {
+      final p = _standby = await HostOs.current.standAwake();
+      if (p == null) {
+        _standbyNext = DateTime.now().add(const Duration(minutes: 5));
+      } else {
+        unawaited(
+          p.exitCode.then((_) {
+            if (!identical(_standby, p)) return;
+            _standby = null;
+            _standbyNext = DateTime.now().add(const Duration(minutes: 5));
+          }),
+        );
+      }
+    } finally {
+      _standbyBusy = false;
+    }
+    _changed();
   }
 
   // ── request plumbing ─────────────────────────────────────────────────────
@@ -3734,8 +3738,6 @@ class CompanionServer {
           return await _peerAdd(req);
         case 'POST /api/v1/role':
           return await _setRoleFromPeer(req);
-        case 'POST /api/v1/low-power':
-          return await _setLowPower(req);
         case 'GET /api/v1/player':
           if (!await _requireAuth(req)) return;
           return await _json(req, {
@@ -4218,9 +4220,6 @@ class CompanionServer {
       // What it keeps (5.3 H4): mirror, lower or independent. A phone
       // offers Keep on (this computer) only when it is independent.
       if (ok) 'keeps': layout.choice,
-      // Whether low power is on (5.3); a phone switches it with
-      // POST /api/v1/low-power.
-      if (ok) 'low_power': lowPower,
       'lan': ?lan,
       // Companion v3: the phone may open the live link (GET /api/v1/live).
       if (ok) 'live': LiveLink.version,
@@ -4261,7 +4260,7 @@ class CompanionServer {
   /// Two devices meet their household keys (5.2 F11, D26): the caller
   /// sends its key, if it has one, wrapped under the token it paired with;
   /// both keep the older; the answer is the kept key, wrapped the same way.
-  /// A server holds no key (D13, D19): it relays only sealed logins.
+  /// A computer with no VPN check holds no key: it relays sealed logins.
   Future<void> _householdKey(HttpRequest req) async {
     if (req.contentLength > 16 * 1024) {
       req.response.persistentConnection = false;
@@ -4281,7 +4280,7 @@ class CompanionServer {
     }
     if (!providersAllowed) {
       await req.drain<void>().timeout(const Duration(seconds: 5));
-      return _json(req, {'error': serverNoDownload}, 403);
+      return _json(req, {'error': noVpnCheck}, 403);
     }
     final auth = presented;
     final body = await _readJson(req).timeout(const Duration(seconds: 5));
@@ -4331,7 +4330,7 @@ class CompanionServer {
 
   /// After a round with another computer, meet its household key too.
   Future<void> _meetPeerKey(Peer p) async {
-    if (!providersAllowed || p.role == DeviceRole.server) return;
+    if (!providersAllowed) return;
     final mine = downloadCredentials.key;
     final reply = await peers.post(p, '/api/v1/household-key', {
       if (mine != null) 'key': mine.wrapFor(p.key),
@@ -4513,21 +4512,18 @@ class CompanionServer {
     await _json(req, {'error': 'Invalid PIN'}, 403);
   }
 
-  /// [read]: the request's body was read already.
-  Future<void> _offloadOff(HttpRequest req, {bool read = false}) async {
+  Future<void> _offloadOff(HttpRequest req) async {
     // Unread upload bodies would keep the phone sending: drop them.
-    if (!read) await req.drain<void>().catchError((_) {});
+    await req.drain<void>().catchError((_) {});
     return _json(req, {
-      'error': lowPower
-          ? _lowPowerSays
-          : 'Analysis is turned off in Mai An Companion on the computer',
-      'reason': lowPower ? 'low_power' : 'offload_off',
+      'error': 'Analysis is turned off in Mai An Companion on the computer',
+      'reason': 'offload_off',
     }, 503);
   }
 
   Future<void> _dspMatch(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
-    if (!offloadOn || lowPower) return _offloadOff(req);
+    if (!offloadOn) return _offloadOff(req);
     final body = await _readJson(req);
     if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
     final cached = <Map<String, Object?>>[];
@@ -4562,7 +4558,7 @@ class CompanionServer {
 
   Future<void> _dspExtract(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
-    if (!offloadOn || lowPower) return _offloadOff(req);
+    if (!offloadOn) return _offloadOff(req);
     final ff = ffmpeg;
     if (ff == null) {
       return _json(req, {
@@ -4606,12 +4602,7 @@ class CompanionServer {
         offload.current = _baseName(trackPath);
         offload.started ??= DateTime.now();
         _changed();
-        // Low power may have come on while this one waited its turn.
-        final feats = await pool.run(
-          () async =>
-              lowPower ? null : await analyseFile(ff, tmp!.path, home.tmp),
-        );
-        if (feats == null) return await _offloadOff(req, read: true);
+        final feats = await pool.run(() => _analyse(ff, tmp!.path));
         cache.put(trackPath, feats);
         _offloadStep(extracted: true);
         await _json(req, {'status': 'ok', 'path': trackPath, ...feats});
@@ -4778,9 +4769,8 @@ class CompanionServer {
     return first;
   }
 
-  Future<String> _transcode(String path, Quality q) => _converting.run(
-    () => ffmpeg!.transcode(path, q, home.cache, pathDigest(path)),
-  );
+  Future<String> _transcode(String path, Quality q) =>
+      ffmpeg!.transcode(path, q, home.cache, pathDigest(path));
 
   Future<PreparedCopy> _sendFormat(
     String path,
@@ -5027,12 +5017,10 @@ class CompanionServer {
         target: layout.format,
         ffmpeg: ffmpeg,
         sending: false,
-        encode: (profile) => _converting.run(
-          () => ffmpeg!.convert(
-            raw.path,
-            profile,
-            '${raw.path}.${profile.extension}',
-          ),
+        encode: (profile) => ffmpeg!.convert(
+          raw.path,
+          profile,
+          '${raw.path}.${profile.extension}',
         ),
       );
       conversionNote = prepared.note;
@@ -5775,17 +5763,22 @@ class CompanionServer {
 
   // ── sending to the phone ─────────────────────────────────────────────────
 
+  /// Analyses [path] in the background, letting songs go first: at most
+  /// 10 s, as the phone that asked is waiting.
+  Future<Map<String, Object?>> _analyse(Ffmpeg ff, String path) async {
+    await songs.turn(atMost: const Duration(seconds: 10));
+    return analyseFile(ff.background, path, home.tmp);
+  }
+
   /// features for [path]: the cache, else computed here (needs ffmpeg).
   Future<Map<String, Object?>?> featuresFor(String path) async {
     if (!File(path).existsSync()) return null;
     final hit = cache.get(path);
     if (hit != null) return hit;
     final ff = ffmpeg;
-    if (ff == null || lowPower) return null;
+    if (ff == null) return null;
     try {
-      final f = await awake(
-        () => pool.run(() => analyseFile(ff, path, home.tmp)),
-      );
+      final f = await awake(() => pool.run(() => _analyse(ff, path)));
       cache.put(path, f);
       return f;
     } catch (e) {
@@ -6077,10 +6070,6 @@ class CompanionServer {
                 job,
                 names[job.targetDevice] ?? 'a household device',
                 resumed: jobs.any((j) => j.uid == resumedUid(job.uid)),
-                waits:
-                    lowPower &&
-                    job.source == 'library' &&
-                    job.targetDevice == home.sync.deviceUid,
               ),
       ],
       'download_history': [
@@ -6101,9 +6090,9 @@ class CompanionServer {
         'usb': usbOn,
         'usb_link': _usb?.toJson() ?? {'state': usb ? 'off' : 'unavailable'},
         'offload': offloadOn,
-        'low_power': lowPower,
         'awake': awakeOn,
-        'awake_now': _caffeinate != null,
+        'awake_now': _caffeinate != null || _standby != null,
+        'standby': _standby != null,
         'watch': updates.auto,
         'stop_gradle': builder.stopGradle,
       },

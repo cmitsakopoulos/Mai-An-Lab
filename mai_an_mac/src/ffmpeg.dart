@@ -107,15 +107,33 @@ class AudioProbe {
 
 /// The one external program the Mac side needs. Everything else is Dart.
 class Ffmpeg {
-  Ffmpeg._(this.path, this.probe, this.hasAacAt);
+  Ffmpeg._(this.path, this.probe, this.hasAacAt, {this.nice});
 
   /// Construct an [Ffmpeg] bound to explicit executable paths and capabilities
   /// (useful for tests exercising both `aac_at` and fallback `aac`).
-  Ffmpeg.forExecutable(this.path, {this.probe, this.hasAacAt = false});
+  Ffmpeg.forExecutable(this.path, {this.probe, this.hasAacAt = false})
+    : nice = null;
 
   final String path;
   final String? probe;
   final bool hasAacAt;
+
+  /// The `nice` this runs under (see [background]), or null.
+  final String? nice;
+
+  /// The same ffmpeg at low priority, for work nobody waits for: the
+  /// computer gives it only what songs and the page leave over.
+  late final Ffmpeg background = nice != null
+      ? this
+      : switch (which('nice')) {
+          final n? => Ffmpeg._(path, probe, hasAacAt, nice: n),
+          null => this,
+        };
+
+  Future<ProcessResult> _run(List<String> args) => switch (nice) {
+    final n? => Process.run(n, ['-n', '10', path, ...args]),
+    null => Process.run(path, args),
+  };
 
   static int _tempSeq = 0;
 
@@ -150,7 +168,7 @@ class Ffmpeg {
   /// reading [kDspMaxSeconds], the same window as the phone and the Flet
   /// server. A very short track is read from the start instead.
   Future<void> decodePcm(String src, String outPcm) async {
-    Future<ProcessResult> run(bool seek) => Process.run(path, [
+    Future<ProcessResult> run(bool seek) => _run([
       '-hide_banner',
       '-loglevel',
       'error',
@@ -263,7 +281,7 @@ class Ffmpeg {
   /// enlarged), written to [out]. False when ffmpeg can't read it.
   Future<bool> coverJpeg(String src, String out, {int max = 320}) async {
     try {
-      final r = await Process.run(path, coverJpegArgs(src, out, max: max));
+      final r = await _run(coverJpegArgs(src, out, max: max));
       final f = File(out);
       if (r.exitCode == 0 && f.existsSync() && f.lengthSync() > 0) return true;
     } catch (_) {}
@@ -298,8 +316,7 @@ class Ffmpeg {
     // failed run must never leave a half-written output file at [outPath].
     final tmp = '$outPath.$pid.${_tempSeq++}.part.$ext';
 
-    Future<ProcessResult> run(bool includeArt) => Process.run(
-      path,
+    Future<ProcessResult> run(bool includeArt) => _run(
       profile.ffmpegArgs(
         src,
         tmp,
@@ -335,7 +352,7 @@ class Ffmpeg {
           outProbe: outProbe,
           durationTolerance: durationTolerance,
         );
-        final decoded = await Process.run(path, [
+        final decoded = await _run([
           '-v',
           'error',
           '-xerror',

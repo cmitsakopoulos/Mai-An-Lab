@@ -91,8 +91,10 @@ class MacOs extends HostOs {
   /// Through the app bundle when there is one, so macOS attributes network
   /// access to it.
   @override
-  Future<void> setLoginItem(bool on) async {
+  Future<void> setLoginItem(bool on, {bool server = false}) async {
     final f = _agentFile();
+    // Ends the watch below; it never holds this process in the app.
+    if (inApp) await _run('/bin/launchctl', ['bootout', 'gui/$_uid/$_label']);
     if (!on) {
       try {
         f.deleteSync();
@@ -100,11 +102,44 @@ class MacOs extends HostOs {
       return;
     }
     final app = appBundlePath();
-    final args = app != null
-        ? ['/usr/bin/open', '-g', '-a', app, '--args', '--no-open']
-        : [Platform.resolvedExecutable, 'serve', '--no-open'];
+    final args = app == null
+        ? [Platform.resolvedExecutable, 'serve', '--no-open']
+        : server
+        ? ['/bin/sh', '-c', serverWatch, 'maian-watch', app, _stopped.path]
+        : ['/usr/bin/open', '-g', '-a', app, '--args', '--no-open'];
     f.parent.createSync(recursive: true);
-    f.writeAsStringSync(launchAgentPlist(_label, args));
+    f.writeAsStringSync(launchAgentPlist(_label, args, again: server));
+    // Watching starts now, not at the next login.
+    if (server && app != null) {
+      await _run('/bin/launchctl', ['bootstrap', 'gui/$_uid', f.path]);
+    }
+  }
+
+  /// Opens the app $1 at login and, checked each minute, whenever it is
+  /// gone without the user having ended it ($2). `open` returns at once, so
+  /// launchd itself would not see a crash.
+  static const serverWatch =
+      r'rm -f "$2"; while :; do '
+      r'pgrep -xq -U "$(id -u)" maian || [ -e "$2" ] || '
+      r'/usr/bin/open -g -a "$1" --args --no-open; '
+      r'sleep 60; done';
+
+  static String get _uid {
+    try {
+      return '${Process.runSync('/usr/bin/id', ['-u']).stdout}'.trim();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  File get _stopped =>
+      File('${defaultDataFolder(Platform.environment)}/stopped');
+
+  @override
+  void noteStopped(bool stopped) {
+    try {
+      stopped ? _stopped.writeAsStringSync('') : _stopped.deleteSync();
+    } on FileSystemException catch (_) {}
   }
 
   // ── stay awake ──
@@ -114,6 +149,16 @@ class MacOs extends HostOs {
   Future<Process?> stayAwake() async {
     try {
       return await Process.start('/usr/bin/caffeinate', ['-i', '-w', '$pid']);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// `-s`: the whole computer stays awake, on mains power only.
+  @override
+  Future<Process?> standAwake() async {
+    try {
+      return await Process.start('/usr/bin/caffeinate', ['-s', '-w', '$pid']);
     } catch (_) {
       return null;
     }
@@ -217,8 +262,9 @@ Future<void> _run(String exe, List<String> args) async {
   } catch (_) {}
 }
 
-/// The LaunchAgent that starts [args] at login.
-String launchAgentPlist(String label, List<String> args) {
+/// The LaunchAgent that starts [args] at login and, with [again], whenever
+/// they end badly.
+String launchAgentPlist(String label, List<String> args, {bool again = false}) {
   String esc(String s) => s
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
@@ -232,7 +278,7 @@ String launchAgentPlist(String label, List<String> args) {
   <array>
 ${args.map((a) => '    <string>${esc(a)}</string>').join('\n')}
   </array>
-  <key>RunAtLoad</key><true/>
+  <key>RunAtLoad</key><true/>${again ? '\n  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>' : ''}
   <key>LimitLoadToSessionType</key><string>Aqua</string>
 </dict>
 </plist>

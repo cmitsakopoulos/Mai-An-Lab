@@ -67,8 +67,23 @@ abstract class HostOs {
 
   bool loginItemEnabled() => false;
 
-  /// Start `maian` at login, quietly (no browser tab).
-  Future<void> setLoginItem(bool on) async {}
+  /// Start `maian` at login, quietly (no browser tab). For a [server] also
+  /// without anyone logging in, where the OS can, and again after a crash.
+  Future<void> setLoginItem(bool on, {bool server = false}) async {}
+
+  /// Whether this process is the one [setLoginItem] starts.
+  bool get isService => false;
+
+  /// Whether [startService] would work: the service can take over from a
+  /// `maian` started another way.
+  Future<bool> canStartService() async => false;
+
+  /// Starts what [setLoginItem] set up, now. It waits for this process.
+  Future<bool> startService() async => false;
+
+  /// [stopped]: the user ended `maian`, so nothing starts it again before
+  /// the next login. False once it runs.
+  void noteStopped(bool stopped) {}
 
   /// Whether this binary runs from inside an installed app (the Mac's
   /// `.app`), as opposed to a bare build.
@@ -80,6 +95,13 @@ abstract class HostOs {
   /// lives; kill the returned process to let it sleep. Null when the OS has
   /// no way (or the tool is missing).
   Future<Process?> stayAwake() async => null;
+
+  /// The same for a server on standby: all day, but only [onMains].
+  Future<Process?> standAwake() => stayAwake();
+
+  /// Whether this computer runs on mains power. True without a battery, and
+  /// where [standAwake] itself only holds on mains.
+  bool get onMains => true;
 
   // ── network ──
 
@@ -140,6 +162,10 @@ abstract class HostOs {
   /// Whether this computer has a desktop session: a screen to open the page
   /// on, notifications someone sees, a file manager. False on a server.
   bool get hasDesktop => false;
+
+  /// Whether one can log in to a desktop here, even if this process started
+  /// before anyone did (a service).
+  bool get desktopInstalled => hasDesktop;
 
   /// The file manager's name, for "Show in Finder"; null for "Show in
   /// folder".

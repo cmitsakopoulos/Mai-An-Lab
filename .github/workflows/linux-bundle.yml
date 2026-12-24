@@ -39,6 +39,11 @@ jobs:
           # Dart); "stable" moved on and broke the build without a change.
           sdk: 3.12.2
 
+      # The Soulseek engine (soulseek_engine/build-host.sh).
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
       # The runners have rustup; the stable toolchain builds maian_p2p.
       - name: Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
@@ -59,7 +64,7 @@ jobs:
       - name: Smoke test
         working-directory: mai_an_mac/build/linux/mai-an-companion
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends libusb-1.0-0
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libusb-1.0-0 ffmpeg
           export MAIAN_HOME="$RUNNER_TEMP/maian-home"
           bin/maian serve --headless --no-usb --port 0 --ui-port 18946 --udp-port 0 --no-announce > "$RUNNER_TEMP/serve.log" 2>&1 &
           for _ in $(seq 1 60); do
@@ -68,10 +73,11 @@ jobs:
           done
           cat "$RUNNER_TEMP/serve.log"
           grep -q '"headless":true' "$RUNNER_TEMP/state.json"
-          # 5.2 D17/D18: Linux is the server, and never downloads.
+          # 5.2 D17: without a desktop it is the server. 5.3: it downloads
+          # too, with its own VPN check and an engine that verifies.
           grep -q '"server_only":true' "$RUNNER_TEMP/state.json"
-          grep -q '"providers":false' "$RUNNER_TEMP/state.json"
-          test ! -e bin/soulseek && test ! -e bin/maian-vpn
+          grep -q '"providers":true' "$RUNNER_TEMP/state.json"
+          grep -q '"soulseek_unavailable":null' "$RUNNER_TEMP/state.json"
           bin/maian quit --ui-port 18946 || kill %1
 
       # The Docker image builds from the bundle and starts (5.0 B.7); not

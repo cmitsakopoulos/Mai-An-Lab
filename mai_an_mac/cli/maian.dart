@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:mai_an_core/catalogue.dart' show DeviceRole;
+import 'package:mai_an_core/host_vpn.dart' show HostVpnGuard;
+
 import '../src/backup.dart' show applyPendingRestore;
 import '../src/beacon.dart' show udpPort;
 import '../src/builder.dart' show guessFlutterProject;
@@ -14,6 +17,7 @@ import '../src/notices.dart';
 import '../src/os/os.dart';
 import '../src/self_update.dart';
 import '../src/server.dart';
+import '../src/server_mode.dart';
 import '../src/stop_guard.dart';
 import '../src/ui_server.dart';
 import '../src/updates.dart' show guessEngineDir;
@@ -36,6 +40,10 @@ maian: Mai An Companion
                            --bump / --no-bump: raise +N or not (default:
                            the page's switch). --no-wait: stop once offered.
   maian quit               Stop a running serve.
+  maian server on|off      Make this computer the server, or a Companion
+                           again: nothing plays here, it starts with the
+                           computer, stays awake on mains power and comes
+                           back after a crash.
   maian service on|off     Start serve with the computer (a systemd user
                            service on Linux, a login item on a Mac), or not.
   maian page-link          A sign-in link for opening the control page in a
@@ -57,10 +65,6 @@ serve options
                     otherwise its control page asks
   --sync-quality Q  The quality for lower: flac_16 | aac_320k | aac_256k
                     (default) | aac_192k
-  --low-power on|off
-                    Only sync the library and send and receive songs:
-                    analysis, conversions and file checks wait. The page
-                    and the phone switch it too
   --quit-with-page  Stop once the last open page is closed (on a Linux desktop
                     also without it, unless started from a terminal, with
                     --headless or as the service)
@@ -134,6 +138,8 @@ Future<void> main(List<String> args) async {
       );
     case 'service':
       exit(await _service(rest));
+    case 'server':
+      exit(await _serverMode(rest));
     case 'page-link':
       exit(await _pageLink(_Args(rest)));
     case 'help':
@@ -284,14 +290,6 @@ Choose 1, 2 or 3 (Enter for Mirror): ''');
   }
   LibraryLayout.store(settings, pick);
   _log('Sync this computer: $pick');
-  if (settings.get('low_power') == null) {
-    stdout.write('''
-Low power: only sync the library and send and receive songs; analysis,
-conversions and file checks wait. The page and the phone can switch it later.
-Turn it on? (y/N): ''');
-    final on = stdin.readLineSync()?.trim().toLowerCase().startsWith('y');
-    settings.set('low_power', on ?? false);
-  }
   return true;
 }
 
@@ -381,26 +379,19 @@ Future<int> _serve(_Args a) async {
   // On a Linux desktop nothing runs out of sight: without a terminal to end
   // it from, and not the service the user switched on, it goes with its page
   // however it was started (an icon from an older version).
-  final withPage =
-      a.flags.contains('quit-with-page') ||
-      (Platform.isLinux &&
-          !headless &&
-          !_inTerminal() &&
-          !HostOs.current.loginItemEnabled());
+  // A server never does.
   // As CompanionServer.role decides it, before the server exists.
   final role = settings.get('role');
+  final withPage =
+      role != 'server' &&
+      (a.flags.contains('quit-with-page') ||
+          (Platform.isLinux &&
+              !headless &&
+              !_inTerminal() &&
+              !HostOs.current.loginItemEnabled()));
   final asServer =
       role == 'server' ||
       (headless && (Platform.isLinux || role != 'companion'));
-  switch (a.opts['low-power']) {
-    case null:
-      break;
-    case 'on' || 'off':
-      settings.set('low_power', a.opts['low-power'] == 'on');
-    case final given:
-      stderr.writeln('Unknown --low-power "$given": on or off.');
-      return 64;
-  }
   if (!_syncChoice(a, settings, server: asServer)) return 64;
   final server = CompanionServer(
     headless: headless,
@@ -418,14 +409,39 @@ Future<int> _serve(_Args a) async {
     p2p: !a.flags.contains('no-remote'),
     beaconUdpPort: a.intOpt('udp-port') ?? udpPort,
     beaconTargets: a.flags.contains('no-announce') ? const [] : null,
-    // Linux without a screen is the server, always (5.2 D17); on a desktop
-    // it is a Companion like a Mac (5.3 fixes N3). Only macOS checks its VPN
-    // (D18), so Linux still never logs in to Soulseek.
-    serverOnly: Platform.isLinux && headless,
-    vpnCheck: Platform.isMacOS,
+    // Linux without a desktop is the server, always (5.2 D17); with one it
+    // is a Companion like a Mac (5.3 fixes N3), also when the service
+    // started before anyone logged in.
+    serverOnly:
+        Platform.isLinux &&
+        headless &&
+        (a.flags.contains('headless') || !HostOs.current.desktopInstalled),
+    vpnCheck:
+        Platform.isMacOS ||
+        (Platform.isLinux && File(HostVpnGuard.helper).existsSync()),
     log: _log,
   );
   if (a.flags.contains('no-notify')) server.notifier = (_, _) {};
+  HostOs.current.noteStopped(false);
+  void stop() {
+    if (!quit.isCompleted) quit.complete();
+  }
+
+  final mode = ServerMode(
+    settings: settings,
+    // The page that asked gets its answer first.
+    quit: () => Timer(const Duration(seconds: 1), stop),
+    installed: ServerMode.runsAsInstalled(
+      ownOptions: a.opts.keys.any(
+        (k) => !k.startsWith('default-') && !k.startsWith('sync'),
+      ),
+    ),
+    log: _log,
+  );
+  server
+    ..standby = true
+    ..onRole = (role) =>
+        unawaited(role == DeviceRole.server ? mode.on() : mode.off());
   final int port;
   try {
     port = await server.start();
@@ -459,12 +475,17 @@ Future<int> _serve(_Args a) async {
       server.builder.setProject(d);
     }
   }
+  // A server from before 5.3: set up once, and it carries on as it runs.
+  if (role == 'server' && !server.serverOnly && !mode.done) {
+    unawaited(mode.on(takeOver: false));
+  }
   final ui = UiServer(
     server,
     port: a.intOpt('ui-port') ?? defaultUiPort,
     log: _log,
     onQuit: () {
-      if (!quit.isCompleted) quit.complete();
+      HostOs.current.noteStopped(true);
+      stop();
     },
   );
   await ui.start();
@@ -484,7 +505,8 @@ Future<int> _serve(_Args a) async {
       Notice('Mai An Companion', '$v is out: update from Settings'),
     ),
     quit: () {
-      if (!quit.isCompleted) quit.complete();
+      HostOs.current.noteStopped(true);
+      stop();
     },
   )..start();
 
@@ -552,6 +574,10 @@ Future<int> _serve(_Args a) async {
 
   unawaited(quit.future.then((_) => shutdown()));
   await done.future;
+  if (mode.handOver && !await HostOs.current.startService()) {
+    stderr.writeln('The service did not start: maian service status');
+    return 1;
+  }
   return 0;
 }
 
@@ -828,9 +854,6 @@ Future<int> _status(_Args a) async {
           : 'Offload: ${o['done']}/${o['total']}'
                 '${o['active'] == true ? ' (running)' : ''}, ${o['failed']} failed',
     );
-    if ((s['services'] as Map?)?['low_power'] == true) {
-      stdout.writeln('Low power: on (analysis and conversions wait)');
-    }
     stdout.writeln(
       'Waiting for the phone: ${(s['pending'] as List).length} tracks',
     );
@@ -886,6 +909,56 @@ Future<int> _pageLink(_Args a) async {
 /// `maian service on|off|status`: what the page's "Open at login" (on a
 /// server, "Start with the computer") switch does, for install.sh and for a
 /// computer with no browser at hand.
+/// Server mode from the command line: the page's switch when Mai An runs
+/// here, else set for the start that follows.
+Future<int> _serverMode(List<String> rest) async {
+  final on = switch (rest.firstOrNull) {
+    'on' => true,
+    'off' => false,
+    _ => null,
+  };
+  if (on == null) {
+    stderr.writeln('maian server on | off');
+    return 64;
+  }
+  final role = on ? DeviceRole.server : DeviceRole.companion;
+  final home = MaiAnHome.resolve(null);
+  if (home.claim()) {
+    final settings = Settings.load(home)..set('role', role.name);
+    final mode = ServerMode(
+      settings: settings,
+      quit: () {},
+      installed: ServerMode.runsAsInstalled(ownOptions: false),
+      log: _log,
+    );
+    if (on) {
+      settings.set('svc_awake', true);
+      await mode.on();
+      if (mode.handOver) await HostOs.current.startService();
+    } else {
+      await mode.off();
+    }
+  } else {
+    try {
+      await _call(
+        _Args(const []),
+        'POST',
+        '/api/role',
+        body: {'role': role.name},
+      );
+    } on StateError catch (e) {
+      stderr.writeln(e.message);
+      return 1;
+    }
+  }
+  stdout.writeln(
+    on
+        ? 'This computer is the server: it starts on its own and stays awake.'
+        : 'This computer is a Companion.',
+  );
+  return 0;
+}
+
 Future<int> _service(List<String> rest) async {
   final os = HostOs.current;
   switch (rest.firstOrNull) {

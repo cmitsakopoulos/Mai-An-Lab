@@ -353,7 +353,7 @@ function renderSide(s) {
   set('cLibrary', plBadge, plBad ? 'bad' : 'acc');
   set('tabPlaylists', plBadge, plBad ? 'bad' : 'acc');
   if (document.body.dataset.page !== 'tools' && document.body.dataset.page !== 'settings') renderLibraryFiles(s);
-  // The same services the Mac card counts: preferences (low-power, keep
+  // The same services the Mac card counts: preferences (keep
   // awake) and builder chores being off is no problem worth a badge; surface
   // Companion update availability here when no services are off.
   const cu = s.companion_update, updOut = !!(cu && cu.available && !cu.why_not);

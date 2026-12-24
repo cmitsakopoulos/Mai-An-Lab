@@ -346,7 +346,6 @@ function openSrcMenu(anchor) {
 
 function setSource(src) {
   if (src === SR.source) return;
-  if (app.S && app.S.role === 'server' && external(src)) return;
   stopActiveSearch();
   SR.source = src;
   SR.localSubmitted = false;
@@ -370,9 +369,6 @@ function setSource(src) {
 export function renderSearch(s) {
   SR.slskHereLatest = null;
   refreshPalette(s);
-  const server = s.role === 'server';
-  if (server && external(SR.source)) SR.source = 'local';
-  if ($('searchSrc')) $('searchSrc').hidden = server;
   const canOnline = rpcCan(s, 'search.rows');
   if (canOnline && !SR.lastLive) {
     SR.slskPhone = null;
@@ -384,7 +380,7 @@ export function renderSearch(s) {
   if (external(SR.source) && Date.now() - SR.vpnAt > 8000) checkVpn(false).then(() => document.body.dataset.page === 'home' && drawSearch(app.S));
 
   const slskLive = !!(slskSt()?.connected || slskSt()?.phase === 'connecting' || slskSt()?.phase === 'draining');
-  const needSub = !server && (external(SR.source) || slskLive) && rpcCan(s, 'downloads.subscribe');
+  const needSub = (external(SR.source) || slskLive) && rpcCan(s, 'downloads.subscribe');
   if (needSub && !SR.slskSubId) {
     startSoulseekSub();
   } else if (!needSub && SR.slskSubId) {
@@ -397,7 +393,6 @@ export function renderSearch(s) {
 }
 
 export function searchOnline(query, source = 'soulseek') {
-  if (app.S && app.S.role === 'server' && external(source)) source = 'local';
   stopActiveSearch();
   closeOmni();
   clearSugDrop();
@@ -1300,7 +1295,6 @@ function drawSearchBarStatus(s) {
   const slskBtn = $('slskStatusBtn');
   const dlBtn = $('homeDownloadsBtn');
   if (!slskBtn || !dlBtn) return;
-  const server = !!(s && s.role === 'server');
   const src = SR.source;
   const slsk = slskSt();
   const slskUp = !!(slsk && (slsk.connected || slsk.phase === 'connecting' || slsk.phase === 'draining'));
@@ -1341,7 +1335,7 @@ function drawSearchBarStatus(s) {
   const rightMode = active > 0 ? 'active' : unseenFailed > 0 ? 'failed' : SR.capJustDone ? 'done' : 'hidden';
 
   // Soulseek status pill: shown when Soulseek is selected or currently up.
-  slskBtn.hidden = server || !(src === 'soulseek' || slskUp);
+  slskBtn.hidden = !(src === 'soulseek' || slskUp);
   if (!slskBtn.hidden) {
     const dot = $('slskStatusDot');
     const txt = $('slskStatusText');
@@ -1358,7 +1352,7 @@ function drawSearchBarStatus(s) {
 
   // Downloads button: shown when an external source is active, Soulseek is on,
   // or any download is active, recently finished, or failed.
-  dlBtn.hidden = server || !(external(src) || slskUp || rightMode !== 'hidden');
+  dlBtn.hidden = !(external(src) || slskUp || rightMode !== 'hidden');
   if (!dlBtn.hidden) {
     const pct = rightMode === 'active' ? capsuleProgress(activeJobs) : null;
     const badgeText = rightMode === 'active'

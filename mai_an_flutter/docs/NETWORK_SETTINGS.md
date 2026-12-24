@@ -16,8 +16,8 @@ while nothing happens. No phone build is made for this alone.
    everything in sync?
 3. **Adding a computer is in three places**: Find computer, More → QR, More →
    Manual IP. None of them says "add a computer", and "More" says nothing.
-4. **The computer's own settings sit among the phone's.** Low power and the
-   computer's page belong to that computer.
+4. **The computer's own settings sit among the phone's.** The computer's page
+   belongs to that computer.
 5. **Eight sections, two of them about the same thing.** "Stream songs" is
    under Sync this phone, the rest of streaming under Streaming.
 6. **Rows that do nothing take room.** Transfers says "No transfers waiting"
@@ -59,7 +59,7 @@ while nothing happens. No phone build is made for this alone.
 |---|---|
 | More → Unpair device | the computer's menu under Devices |
 | Computers: pin and bin buttons | the computer's menu under Devices |
-| Test Connection, the computer's page, Low power | the menu of the computer in use |
+| Test Connection, the computer's page | the menu of the computer in use |
 | Find computer, More → QR, More → Manual IP | Devices → Add a computer |
 | Transfers from the computer | a row under the status, while songs wait; **Sync now** asks again |
 | Stream songs, under Sync this phone | Streaming, first |

@@ -238,7 +238,7 @@ linux_main() {
   if ((desktop && !service)); then
     say "Mai An Companion is in your apps."
     echo "It runs while its page is open and stops when you close it."
-    echo "To have it always on, as a server: $dest/bin/maian service on"
+    echo "To have it always on, as a server: $dest/bin/maian server on"
     echo "On the phone: Hub → Devices & Sync."
     return 0
   fi

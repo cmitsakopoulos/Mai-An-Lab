@@ -146,17 +146,4 @@ void main() {
     expect(fresh.meet(older)!.id, older.id);
     expect(fresh.read('soulseek'), isNotNull);
   });
-
-  test('forgetAll deletes the key and old logins (5.2 D19)', () {
-    final cat = syncedCatalogue('mac-1');
-    final vault = MemoryVault();
-    final creds = DownloadCredentials(vault, catalogue: () => cat);
-    creds.save('soulseek', soulseek);
-    vault.stored['soulseek'] = 'legacy';
-    creds.forgetAll();
-    expect(vault.stored, isEmpty);
-    expect(creds.key, isNull);
-    expect(creds.read('soulseek'), isNull);
-    creds.forgetAll();
-  });
 }

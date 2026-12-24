@@ -965,13 +965,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       info:
           'The devices that share your library; tap one for what you can do '
           'with it. The phone goes to the server when it reaches it, else to '
-          'the computer it used last, unless you set one to always be used.\n\n'
-          'In low power, a computer only syncs the library and sends and '
-          'receives songs. Analysis, converting copies, file checks and Mirror '
-          'at lower res wait until you turn it off. A song you stream is still '
-          'converted when it needs to be, one at a time. Free up space may not '
-          'count songs newly added there, because the computer has not checked '
-          'those files yet.',
+          'the computer it used last, unless you set one to always be used.',
       children: [
         for (final (k, d) in rows)
           Builder(
@@ -1099,7 +1093,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   ) async {
     final pinned = k != null && k.token == m.pinnedToken;
     final live = inUse && m.isConnected;
-    final low = live ? m.computerLowPower : null;
     final uid = d?.uid;
     final pick = await showAnchoredMenu<String>(
       row,
@@ -1123,14 +1116,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             label: 'Test the connection',
             leading: Icon(Icons.network_check_rounded, size: 20),
           ),
-          if (low != null)
-            AnchoredMenuItem(
-              value: 'low',
-              label: 'Low power',
-              subtitle: 'It only syncs and sends songs; the rest waits',
-              checked: low,
-              leading: const Icon(Icons.battery_saver_rounded, size: 20),
-            ),
         ],
         if (k != null && !live)
           const AnchoredMenuItem(
@@ -1174,8 +1159,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         await _openPage();
       case 'test':
         await _find();
-      case 'low' when !_settingLowPower:
-        await _setLowPower(!low!);
       case 'use':
         unawaited(m.useComputer(k!));
       case 'pin':
@@ -1202,7 +1185,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   String _computerLine(KnownComputer k, bool inUse) {
     final where = [
       if (k.isServer) ' · the server',
-      if (inUse && m.computerLowPower == true) ' · low power',
       if (k.host.isNotEmpty && !(inUse && m.isConnected)) ' · ${k.host}',
     ].join();
     if (!(inUse && m.isConnected) &&
@@ -1216,17 +1198,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     if (k.last == 0) return 'Paired$where';
     return 'Last used '
         '${_daysAgo(DateTime.fromMillisecondsSinceEpoch(k.last))}$where';
-  }
-
-  /// Low power on the connected computer (5.3), from its menu.
-  bool _settingLowPower = false;
-
-  Future<void> _setLowPower(bool on) async {
-    setState(() => _settingLowPower = true);
-    final wrong = await m.setComputerLowPower(on);
-    if (!mounted) return;
-    setState(() => _settingLowPower = false);
-    if (wrong != null) m.host.snack(wrong, icon: SyncIcon.error);
   }
 
   /// While the Mac can't be reached (A7): why, when it last was, and what

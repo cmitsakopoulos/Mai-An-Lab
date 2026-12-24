@@ -475,15 +475,6 @@ while true; do sleep 1; done''');
       expect(r.json['reason'], 'offload_off');
     });
 
-    test('low power is remembered; the old name is gone', () async {
-      await srv.setService('low_power', true);
-      expect(srv.lowPower, isTrue);
-      expect(Settings.load(srv.home).get('low_power'), true);
-      await srv.setService('low_power', false);
-      expect(srv.lowPower, isFalse);
-      await expectLater(srv.setService('gentle', true), throwsFormatException);
-    });
-
     test('switches are remembered across restarts', () async {
       await srv.setService('awake', false);
       await srv.setService('beacon', false);

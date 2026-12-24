@@ -25,10 +25,9 @@ docker compose -f docker/compose.yaml logs -f       # the pairing PIN is here
   the terminal, so the page asks, or answer it up front by adding
   `"--sync", "mirror"` (or `"lower"`, with `"--sync-quality", "aac_256k"`,
   or `"independent"`) to `CMD`. Settings can change it later.
-- **Low power:** for a small machine, add `"--low-power", "on"` to `CMD`:
-  the server only syncs the library and sends and receives songs. With the
-  flag there, it is set again at every start; without it, the page and the
-  phone decide.
+- **Soulseek** needs a VPN on the host (with host networking the container
+  uses the host's connections). Without one the server refuses to log in and
+  says so.
 - **USB:** uncomment `devices` to pass the USB bus in. Wi-Fi and the remote
   link need nothing extra.
 - **Updates:** the page's Update doesn't replace a container. Unpack the

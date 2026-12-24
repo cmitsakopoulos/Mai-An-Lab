@@ -215,7 +215,7 @@ function renderLayout(s) {
   const lower = L.lower || 'aac_256k';
   const formats = Array.isArray(L.lower_formats) && L.lower_formats.length ? L.lower_formats : LOWER_FORMATS;
   const sp = s.stream_prefs;
-  const key = [s.stream_cache?.used, s.stream_cache?.limit, JSON.stringify(sp || null), s.role, choice, lower, L.low_power, L.kept, L.missing, (s.fetch || {}).left].join('|');
+  const key = [s.stream_cache?.used, s.stream_cache?.limit, JSON.stringify(sp || null), s.role, choice, lower, L.kept, L.missing, (s.fetch || {}).left].join('|');
   if (key === layoutKey) return;
   layoutKey = key;
   const cur = CHOICES.find(c => c[0] === choice) || CHOICES[2];
@@ -226,11 +226,11 @@ function renderLayout(s) {
   const mirrors = choice !== 'independent';
   fill('layRight', badge(L.missing ? L.missing + ' to come' : 'All here', L.missing ? '' : 'ok'));
   const server = s.role === 'server';
-  // 5.2 D17: Linux without a screen is always the server; the switch is
+  // 5.2 D17: Linux without a desktop is always the server; the switch is
   // shown, not offered.
   const roleSeg = s.server_only ? badge('The server') : el('div', {class: 'seg', role: 'group', 'aria-label': 'This computer is'},
     ...ROLES.map(([k, label]) => el('button', {class: s.role === k ? 'on' : '', 'aria-pressed': String(s.role === k), onclick: () => setRole(k, choice)}, label)));
-  const roleText = (ROLES.find(r => r[0] === s.role) || ROLES[0])[2] + (s.server_only ? ' It has no screen, so it is always the server.' : '');
+  const roleText = (ROLES.find(r => r[0] === s.role) || ROLES[0])[2] + (s.server_only ? ' It has no desktop, so it is always the server.' : '');
   fill('layBody',
     el('div', {class: 'opt', style: 'border-top:0'},
       el('div', {}, el('div', {class: 't'}, 'This computer is'), el('div', {class: 'x'}, roleText)),
@@ -246,7 +246,7 @@ function renderLayout(s) {
     choice === 'independent' ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
       (L.kept ? L.kept + ' song' + (L.kept === 1 ? '' : 's') + ' marked' : 'No song is marked yet') + '. Mark songs in the Library: their ⋯ menu, Keep on this computer.') : null,
     L.missing ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
-      L.low_power ? 'They wait: low power is on for this computer.' : left ? 'Getting them now.' : 'They come when a device that has them is reachable.') : null,
+      left ? 'Getting them now.' : 'They come when a device that has them is reachable.') : null,
     el('div', {class: 'opt'},
       el('div', {}, el('div', {class: 't'}, 'Free up space'), el('div', {class: 'x'}, mirrors
         ? 'Not while this computer mirrors the library: what went would come back.'
@@ -259,7 +259,7 @@ function renderLayout(s) {
 
 const ROLES = [
   ['companion', 'A Companion', 'A full player, like a bigger phone: songs play and download here, and it sends and streams songs.'],
-  ['server', 'The server', 'Keeps music, sends it to the other devices and streams it. Nothing plays or downloads here.'],
+  ['server', 'The server', 'Always on for the other devices: it keeps music, streams it, downloads and converts when asked. It starts with the computer and stays awake on mains power. Nothing plays here.'],
 ];
 
 // Turning on server mode asks how it syncs (5.3 H2): Mirror first, since
@@ -292,7 +292,7 @@ function serverPrompt(now) {
       subtitle: 'How should it sync?',
       width: '560px',
       body: [
-        el('div', {class: 'small'}, "As the server, this computer won't play or download. Downloads will run on your phone or another Companion. A download running here stops, and the Soulseek login kept here are deleted. Your phone and any Companion can still stream songs from it."),
+        el('div', {class: 'small'}, "Mai An will start with this computer, keep running without its page, come back after a crash and keep the computer awake on mains power. It streams, downloads and converts songs for your other devices. Nothing plays here."),
         holder,
         text,
       ],

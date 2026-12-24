@@ -206,15 +206,6 @@ void main() {
     expect(lib.missing, isEmpty);
   });
 
-  test('low power on the computer: nothing is sent until it is off', () async {
-    host.prefs[DspOffload.autoPref] = true;
-    m.discoveredServer = {...?m.discoveredServer, 'low_power': true};
-    expect(await o.maybeAuto(force: true), isFalse);
-    m.discoveredServer = {...?m.discoveredServer, 'low_power': false};
-    expect(await o.maybeAuto(force: true), isTrue);
-    expect(lib.missing, isEmpty);
-  });
-
   test('a card listening gets the outcome instead of a snackbar', () async {
     host.prefs[DspOffload.autoPref] = true;
     final ends = <OffloadEnd>[];

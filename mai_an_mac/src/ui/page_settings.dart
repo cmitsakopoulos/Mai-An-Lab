@@ -102,8 +102,8 @@ function renderLogins(s) {
   loginsSig = sig;
   if (!s.providers || !L) {
     fill('loginsRight', null);
-    fill(box, el('div', {class: 'small mute'}, s.role === 'server'
-      ? 'The server keeps no logins and downloads nothing: set them on a phone or a Companion.'
+    fill(box, el('div', {class: 'small mute'}, !s.providers
+      ? 'This computer has no VPN check, so it keeps no logins.'
       : 'Logins show once the library is open.'));
     return;
   }
@@ -471,7 +471,7 @@ function renderMacBlocks(s) {
     if (document.activeElement !== input) input.checked = v;
     const [cls, text] = status(s);
     const st = tile.querySelector('.s'); st.className = 's ' + cls; st.lastChild.textContent = text;
-    tile.classList.toggle('dis', ((id === 'beacon' || id === 'usb') && !s.services.phone) || (id === 'offload' && s.services.low_power));
+    tile.classList.toggle('dis', ((id === 'beacon' || id === 'usb') && !s.services.phone));
   });
   fill('svcRight', badge(on + ' of ' + SVCS.length + ' on'));
   // A server: nobody sees notifications there, and "login" means the
@@ -479,8 +479,8 @@ function renderMacBlocks(s) {
   $('notifyRow').hidden = !!s.headless;
   // A container starts with its host's Docker, not on its own.
   $('loginRow').hidden = !!s.container;
-  $('loginT').textContent = s.headless ? 'Start with the computer' : 'Open at login';
-  $('loginX').textContent = s.headless ? 'Runs as a service, so the phone finds it after a restart without anyone logging in.' : 'Start in the background when you log in to this computer.';
+  $('loginT').textContent = s.headless || s.role === 'server' ? 'Start with the computer' : 'Open at login';
+  $('loginX').textContent = s.headless || s.role === 'server' ? 'Runs as a service, so the phone finds it after a restart.' : 'Start in the background when you log in to this computer.';
   sw('notify', s.notify); sw('login', s.login_item); sw('artistPics', !!s.artist_pictures);
   renderCompanionUpdate(s);
   const addr = s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network';

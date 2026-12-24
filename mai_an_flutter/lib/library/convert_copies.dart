@@ -194,9 +194,7 @@ class ConvertCopies {
           allowLast: last.toList(),
         );
         say(
-          result['waits'] == true
-              ? 'Conversion queued: it starts when low power is off for $device.'
-              : result['jobId'] != null
+          result['jobId'] != null
               ? 'Conversion queued on $device.'
               : 'The library changed. Review the copies again.',
         );

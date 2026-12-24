@@ -57,7 +57,7 @@ void main() {
         role: DeviceRole.companion,
         can: {'download:soulseek'},
       ),
-      // A server never downloads (D13): it says so by having no download:.
+      // A server without a Soulseek engine: it has no download:.
       DeviceRecord(
         uid: 'nas',
         name: 'Attic NAS',
@@ -98,7 +98,22 @@ void main() {
     expect(h.name(h.targetFor('soulseek')), 'This phone');
   });
 
-  test('a default naming the server falls back to this phone', () {
+  test('a server that can download is offered like any computer', () {
+    sync.household = const [
+      DeviceRecord(
+        uid: 'nas',
+        name: 'Attic NAS',
+        kind: 'computer',
+        role: DeviceRole.server,
+        can: {'download:soulseek'},
+      ),
+    ];
+    h.defaults = {'soulseek': 'nas'};
+    expect([for (final d in h.devices) d.name], ['This phone', 'Attic NAS']);
+    expect(h.targetFor('soulseek'), 'nas');
+  });
+
+  test('a default naming a computer that cannot falls back to this phone', () {
     h.defaults = {'soulseek': 'nas'};
     expect(h.targetFor('soulseek'), '');
     expect(h.name(h.targetFor('soulseek')), 'This phone');

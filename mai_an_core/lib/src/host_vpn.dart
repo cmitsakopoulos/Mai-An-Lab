@@ -21,7 +21,8 @@ class VpnVerdict {
 final class HostVpnGuard {
   HostVpnGuard() : this._(inspectHostVpn);
 
-  static String get _bundledHelper =>
+  /// The helper beside `maian`; without it there is no VPN check.
+  static String get helper =>
       '${File(Platform.resolvedExecutable).parent.path}/maian-vpn';
 
   HostVpnGuard._(
@@ -31,7 +32,7 @@ final class HostVpnGuard {
     int dnsPort = 53,
     Duration interval = const Duration(seconds: 3),
   }) : _startFixtureMonitor = startFixtureMonitor,
-       _helper = helper ?? _bundledHelper,
+       _helper = helper ?? HostVpnGuard.helper,
        _dnsPort = dnsPort,
        _interval = interval;
 

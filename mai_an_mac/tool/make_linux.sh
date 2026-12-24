@@ -2,12 +2,15 @@
 # Builds the Companion for Linux (5.0 B.3), on a Linux machine of the
 # processor it is for (CI's runners build both; see .github/workflows):
 #
-#   tool/make_linux.sh   build/Mai-An-Companion-<version>-linux-<arch>.tar.gz
+#   tool/make_linux.sh [--release]
+#                        build/Mai-An-Companion-<version>-linux-<arch>.tar.gz
 #                        and its .sha256, arch x64 or arm64
 #
 # The archive holds one folder, mai-an-companion/:
 #
 #   bin/maian                    the Companion (`maian serve`)
+#   bin/maian-vpn                checks the VPN before any Soulseek login
+#   bin/soulseek/                the Soulseek engine, with its signed manifest
 #   lib/                         its libraries: SQLite (the sqlite3
 #                                package's own build) and libmaian_p2p.so,
 #                                the remote link. libusb is the system's.
@@ -18,8 +21,11 @@
 # install.sh unpacks it into ~/.local/share/mai-an-companion and links
 # ~/.local/bin/maian to it; the page's Update swaps the folder (B.5).
 #
-# No Soulseek engine and no VPN helper (5.2 D16): Linux is always the
-# server, and a server never logs in to Soulseek.
+# The engine needs the .NET SDK; without it the bundle ships none and says
+# so on its page. It is signed with this machine's dev key, made on first
+# use, and the bundle trusts only that key: on a CI runner both the key and
+# the runner are gone once the bundle is built. --release signs with the
+# release key instead (tool/host_engine.sh).
 #
 # No paths from this checkout are left in it: the code is compiled from a
 # copy in a neutral folder, as tool/make_app.sh --release does.
@@ -36,6 +42,14 @@ VERSION=$(sed -n 's/^version: *//p' pubspec.yaml)
 VERSION=${VERSION%%+*}
 NAME="Mai-An-Companion-$VERSION-linux-$ARCH"
 OUT=build/linux/mai-an-companion
+MODE=dev
+[[ ${1:-} == --release ]] && MODE=release
+
+# The Soulseek engine and the key the binary below trusts.
+HOST_ENV=$(bash tool/host_engine.sh "$MODE" "linux-$ARCH")
+while IFS= read -r line; do
+  [[ -z $line ]] || export "${line?}"
+done <<<"$HOST_ENV"
 
 # The remote link: built here, required.
 ../maian_p2p/build.sh --linux >/dev/null
@@ -67,13 +81,12 @@ cp "$P2P" "$OUT/lib/libmaian_p2p.so"
 strip --strip-unneeded "$OUT/lib/libmaian_p2p.so" 2>/dev/null || true
 cp tool/linux/70-maian-phone.rules "$OUT/share/"
 cp ../LICENSE "$OUT/LICENSE.txt"
+sh tool/vpn/build.sh "$OUT/bin/maian-vpn"
+strip "$OUT/bin/maian-vpn" 2>/dev/null || true
+sh tool/stage_engine.sh bundle "$OUT/bin/soulseek" "linux-$ARCH"
 [[ -f ../maian_p2p/THIRD_PARTY_LICENSES.txt ]] &&
   cp ../maian_p2p/THIRD_PARTY_LICENSES.txt "$OUT/maian_p2p-LICENSES.txt"
 echo "$VERSION" >"$OUT/VERSION"
-
-for f in "$OUT/bin/soulseek" "$OUT/bin/maian-vpn"; do
-  [[ ! -e $f ]] || { echo "The Linux bundle must not ship $f (5.2 D16)" >&2; exit 1; }
-done
 
 # The bundle must not name this machine's home or checkout.
 if grep -rlF "$HOME" "$OUT" >/dev/null 2>&1; then

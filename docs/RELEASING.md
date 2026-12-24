@@ -113,7 +113,9 @@ two places that mirror each other:
      without dotnet it builds with no engine, and Soulseek says so;
    - Linux (since 5.0): built by CI, not here. Each push runs the
      `linux-bundle` workflow, which runs `tool/make_linux.sh` on an x64
-     and an arm64 runner, starts the bundle headless as a smoke test, and
+     and an arm64 runner, starts the bundle headless as a smoke test
+     (Soulseek's signed engine included: each build makes its own key,
+     builds it into `maian`, and throws the private half away), and
      keeps the archives as artifacts for 14 days. Take them from the run
      on the commit being released (Actions → linux-bundle → the run →
      Artifacts, or `gh run download <run> -n Mai-An-Companion-linux-x64

@@ -93,17 +93,25 @@ remembered:
 - discovery;
 - the USB cable;
 - analysis for the phone (the phone stops its run when it's off);
-- low power: the computer only syncs the library and sends and receives
-  songs. Analysis, converting copies, file checks and Mirror at lower res
-  wait until it is off; a song being streamed is still converted when it
-  needs to be, one at a time. The phone (Devices & Sync), another Companion
-  (the Hub's menu for that computer) and `maian serve --low-power on|off`
-  switch it too;
-- keeping the Mac awake during jobs;
+- keeping the computer awake during jobs (a server: all the time on mains
+  power);
 - the build-folder watcher;
 - stopping Gradle after builds, which frees 1–2 GB.
 
 The page's refresh timer only runs while the page is open.
+
+## A computer as the server
+
+**Settings → This computer is**, or `maian server on|off`, makes a Mac or a Linux
+computer the household's server. Nothing plays there; it does everything else
+the other devices ask for: it keeps and streams the music, converts, analyses
+and downloads. While it is the server, Mai An starts with the computer, comes
+back after a crash, and keeps the computer awake on mains power. A song
+someone is playing goes before analysis, conversions and file checks.
+
+Soulseek works there as on any computer: the VPN has to be on, and Mai An
+checks it before every login. A Linux computer without a desktop is always
+the server.
 
 ## Phone app updates
 
@@ -131,6 +139,7 @@ maian [serve]              # what the app runs: pair, analyse, move files; opens
 maian send A.flac B.flac   # queue files for the phone (--quality original|aac_256k|aac_vbr_max)
 maian publish app.apk      # offer a phone app or Soulseek engine build
 maian status
+maian server on|off        # make this computer the always-on server, or a Companion
 maian quit                 # stop it, also one that hangs (maian stop is the same)
 maian mcp                  # MCP over stdio for Claude or another client (Settings → Other apps)
 maian --help               # every option (ports, --no-usb, --pin, --home, …)

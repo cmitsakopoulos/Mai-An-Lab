@@ -5,9 +5,9 @@
 /// `household_login`, key = the source), so it travels with every sync
 /// round, through any device, and the newest change wins like any other
 /// catalogue change. The cell holds the login sealed with AES-256-GCM under
-/// the **household key**, which only phones and Companions hold: the server
-/// relays the cells but can't read them (D13), and backups, exports and
-/// state bundles carry only the sealed text.
+/// the **household key**, which phones and the computers that can check
+/// their VPN hold (a server too since 5.3); any other only relays the
+/// cells. Backups, exports and state bundles carry only the sealed text.
 ///
 /// The key passes between two devices when they connect
 /// (`POST /api/v1/household-key`), wrapped under the token they paired

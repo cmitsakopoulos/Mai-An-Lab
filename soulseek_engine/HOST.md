@@ -1,6 +1,6 @@
 # Soulseek engine on a computer (host build, API version 2)
 
-> **Note (2026-12-14, `docs/archive/PLAN_5.2_SEARCH.md` D13):** only a Companion starts this engine, never a computer in the server role. A Linux machine running as the server never starts the Linux builds; they wait for a Linux Companion (docs/CROSS_PLATFORM_PLAN.md).
+> **Note (2026-12-24):** any computer starts this engine, a server too, on macOS and Linux, once its VPN check passes. This replaces D13, D16, D18 and D19 of `docs/archive/PLAN_5.2_SEARCH.md`, which kept it off servers and Linux.
 
 Plan 5.2, stage O9 (`docs/archive/PLAN_5.2_SEARCH.md`). The protocol half of the
 engine (`src/Core`) is shared by the Android app and a host build for

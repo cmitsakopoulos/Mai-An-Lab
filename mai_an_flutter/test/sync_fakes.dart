@@ -77,9 +77,6 @@ class FakeMac {
   final unpaired = <bool>[];
   final syncOps = <String>[];
 
-  /// Low power there (5.3); null: a computer from before the switch.
-  bool? lowPower;
-
   bool reachable(String h, int p) =>
       up && ((h == host && p == port) || also.contains((h, p)));
 }
@@ -132,7 +129,6 @@ class FakeCompanionClient extends CompanionClient {
       'uid': ?mac.uid,
       'p2p': ?mac.p2p,
       'keeps': ?mac.keeps,
-      'low_power': ?mac.lowPower,
     };
   }
 
@@ -165,12 +161,6 @@ class FakeCompanionClient extends CompanionClient {
   Future<void> unpair({required bool leave, String? device}) async {
     _reach();
     mac.unpaired.add(leave);
-  }
-
-  @override
-  Future<bool> setLowPower(bool on) async {
-    _reach();
-    return mac.lowPower = on;
   }
 
   @override

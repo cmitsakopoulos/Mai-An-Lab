@@ -1,16 +1,19 @@
 #!/bin/bash
-# The Mac's Soulseek engine for tool/make_app.sh (5.2 F2): builds the
-# osx-arm64 host engine when its sources changed, signs its manifest, and
-# prints two lines for make_app.sh to export:
+# The Soulseek engine for tool/make_app.sh (5.2 F2) and, since 5.3,
+# tool/make_linux.sh: builds the host engine for one platform (osx-arm64
+# unless named) when its sources changed, signs its manifest, and prints two
+# lines for them to export:
 #
 #   MAIAN_HOST_PACKAGE=<dist/host/<version>>
 #   MAIAN_HOST_PUBLIC_KEY=<raw Ed25519 public key, base64>
 #
-#   tool/host_engine.sh dev       a developer build: signed with a dev key
+#   tool/host_engine.sh dev [linux-x64|linux-arm64]
+#                                 a developer build: signed with a dev key
 #                                 made on first use (~/.config/mai-an), which
 #                                 only dev builds trust. No .NET SDK: prints
 #                                 nothing, and the build ships no engine.
-#   tool/host_engine.sh release   signed with the release key, kept beside
+#   tool/host_engine.sh release [linux-x64|linux-arm64]
+#                                 signed with the release key, kept beside
 #                                 the APK's (MAIAN_HOST_SIGNING_KEY, default
 #                                 ~/Documents/MaiAn-Signing/maian-host-engine.pem).
 #                                 Anything missing fails the release.
@@ -20,7 +23,8 @@
 set -euo pipefail
 
 mode=${1:-}
-[[ $mode == dev || $mode == release ]] || { echo "usage: $0 dev|release" >&2; exit 2; }
+[[ $mode == dev || $mode == release ]] || { echo "usage: $0 dev|release [platform]" >&2; exit 2; }
+rid=${2:-osx-arm64}
 cd "$(dirname "$0")/../../soulseek_engine"
 
 fail() {
@@ -53,7 +57,7 @@ public=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | openssl bas
 latest=$(ls -1d dist/host/*/ 2>/dev/null | sort -t/ -k3 -n | tail -1 || true)
 latest=${latest%/}
 fresh=0
-if [[ -n $latest && -f $latest/manifest.json.sig && -f $latest/osx-arm64/maian-soulseek-engine ]]; then
+if [[ -n $latest && -f $latest/manifest.json.sig && -f $latest/$rid/maian-soulseek-engine ]]; then
   sig=$(mktemp)
   trap 'rm -f "$sig"' EXIT
   openssl base64 -d -A -in "$latest/manifest.json.sig" -out "$sig"
@@ -64,8 +68,8 @@ if [[ -n $latest && -f $latest/manifest.json.sig && -f $latest/osx-arm64/maian-s
   fi
 fi
 if ((!fresh)); then
-  echo "Building the Soulseek engine for this Mac…" >&2
-  MAIAN_HOST_SIGNING_KEY=$key ./build-host.sh --release osx-arm64 >&2
+  echo "Building the Soulseek engine for $rid…" >&2
+  MAIAN_HOST_SIGNING_KEY=$key ./build-host.sh --release "$rid" >&2
   latest=$(ls -1d dist/host/*/ | sort -t/ -k3 -n | tail -1)
   latest=${latest%/}
 fi

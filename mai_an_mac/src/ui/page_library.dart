@@ -916,7 +916,7 @@ function convertCopies(button, paths) {
       });
       if (!ok) return;
       const result = await post('/api/library/convert',{paths,format,confirm:true,allowLast:check.lastSongs});
-      if (result._ok) notify(result.waits ? 'Conversion queued: it starts when low power is off.' : result.jobId ? 'Conversion queued in Downloads.' : 'The library changed. Review the copies again.');
+      if (result._ok) notify(result.jobId ? 'Conversion queued in Downloads.' : 'The library changed. Review the copies again.');
     }
   }))});
 }

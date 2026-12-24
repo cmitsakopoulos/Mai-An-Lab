@@ -801,7 +801,8 @@ void main() {
       },
     );
 
-    test('the role decides; Linux is locked to the server (5.2 F1)', () async {
+    test('the VPN check decides, not the role (5.3); a computer with no '
+        'desktop is locked to the server (5.2 F1)', () async {
       final home = MaiAnHome('${tmp.path}/home-f1');
       final vault = _MemoryVault();
       final locked = CompanionServer(
@@ -814,7 +815,7 @@ void main() {
         downloadCredentialVault: vault,
       );
       expect(locked.role, DeviceRole.server);
-      expect(locked.providersAllowed, isFalse);
+      expect(locked.providersAllowed, isTrue);
       expect(
         () => locked.role = DeviceRole.companion,
         throwsA(isA<StateError>()),
@@ -823,8 +824,7 @@ void main() {
       expect(locked.role, DeviceRole.server);
       final st = await locked.snapshot();
       expect(st['server_only'], true);
-      expect(st['providers'], false);
-      expect(locked.soulseekUnavailable, CompanionServer.serverNoDownload);
+      expect(st['providers'], true);
 
       final home2 = MaiAnHome('${tmp.path}/home-f1b');
       final noVpn = CompanionServer(
@@ -838,7 +838,7 @@ void main() {
       );
       expect(noVpn.role, DeviceRole.companion);
       expect(noVpn.providersAllowed, isFalse);
-      expect(noVpn.soulseekUnavailable, contains('no VPN check'));
+      expect(noVpn.soulseekUnavailable, CompanionServer.noVpnCheck);
 
       final home3 = MaiAnHome('${tmp.path}/home-f1c');
       final mac = CompanionServer(
@@ -855,11 +855,12 @@ void main() {
       expect(mac.soulseekUnavailable, isNotNull);
       mac.downloadCredentials.meet(HouseholdKey.generate());
       expect(vault.stored, contains(householdKeyName));
+      // As a server it keeps the logins and still downloads.
       mac.role = DeviceRole.server;
-      expect(mac.providersAllowed, isFalse);
-      expect(vault.stored, isEmpty);
-      mac.role = DeviceRole.companion;
       expect(mac.providersAllowed, isTrue);
+      expect(vault.stored, contains(householdKeyName));
+      home3.catalogue; // opens it: the logins live there
+      expect(mac.loginStatus(), isNotNull);
     });
 
     test('unpair revokes the old token', () async {

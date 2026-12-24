@@ -6,8 +6,8 @@
 #   ./build-host.sh --release [rid ...]   the real network (server.slsknet.org:2271)
 #   ./build-host.sh host:port [rid ...]   a test server, e.g. 127.0.0.1:22420
 #
-# rids: osx-arm64 linux-x64 linux-arm64 (default: osx-arm64 only; Linux
-# ships no engine since 5.2 D16, but the code still builds there).
+# rids: osx-arm64 linux-x64 linux-arm64 (default: osx-arm64 only). Any of
+# them builds on a Mac or on Linux.
 # Output: dist/host/<engineVersion>/<rid>/maian-soulseek-engine (+ LICENSE),
 # dist/host/<engineVersion>/manifest.json, and manifest.json.sig when
 # MAIAN_HOST_SIGNING_KEY names an Ed25519 private key (PEM). The key's

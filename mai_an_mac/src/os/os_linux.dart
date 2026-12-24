@@ -64,7 +64,7 @@ class LinuxOs extends HostOs {
       File('${_unitDir()}/default.target.wants/$unitName').existsSync();
 
   @override
-  Future<void> setLoginItem(bool on) async {
+  Future<void> setLoginItem(bool on, {bool server = false}) async {
     final unit = File('${_unitDir()}/$unitName');
     if (!on) {
       await _systemctl(['disable', unitName]);
@@ -80,25 +80,66 @@ class LinuxOs extends HostOs {
     );
     await _systemctl(['daemon-reload']);
     await _systemctl(['enable', unitName]);
+    // Runs without anyone logged in. Allowed for one's own account when
+    // logged in here; over SSH it may need sudo (install.sh asks).
+    if (server) {
+      try {
+        await Process.run('loginctl', ['--no-ask-password', 'enable-linger']);
+      } catch (_) {}
+    }
   }
 
-  static Future<void> _systemctl(List<String> args) async {
+  static Future<bool> _systemctl(List<String> args) async {
     try {
-      await Process.run('systemctl', ['--user', ...args]);
-    } catch (_) {}
+      final r = await Process.run('systemctl', ['--user', ...args]);
+      return r.exitCode == 0;
+    } catch (_) {
+      return false;
+    }
   }
+
+  @override
+  bool get isService {
+    try {
+      return File(
+        '/proc/self/cgroup',
+      ).readAsStringSync().contains('/$unitName');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> canStartService() => _systemctl(['is-enabled', unitName]);
+
+  @override
+  Future<bool> startService() =>
+      _systemctl(['restart', '--no-block', unitName]);
 
   // ── stay awake ──
 
   /// `systemd-inhibit` holding a sleep lock for as long as a `tail` that
   /// ends with this process.
   @override
-  Future<Process?> stayAwake() async {
+  Future<Process?> stayAwake() =>
+      _inhibit('sleep:idle', 'Working on your music');
+
+  /// A service that started before anyone logged in may not block sleep
+  /// itself, only sleep for being idle.
+  @override
+  Future<Process?> standAwake() async =>
+      await _inhibit('sleep:idle', 'Serving your music') ??
+      await _inhibit('idle', 'Serving your music');
+
+  @override
+  bool get onMains => mainsPower('/sys/class/power_supply');
+
+  static Future<Process?> _inhibit(String what, String why) async {
     try {
       final p = await Process.start('systemd-inhibit', [
-        '--what=sleep:idle',
+        '--what=$what',
         '--who=Mai An',
-        '--why=Working on your music',
+        '--why=$why',
         '--mode=block',
         'tail',
         '--pid=$pid',
@@ -248,6 +289,19 @@ class LinuxOs extends HostOs {
   @override
   bool get hasDesktop => _hasDesktop;
 
+  @override
+  bool get desktopInstalled =>
+      _hasDesktop ||
+      ['/usr/share/wayland-sessions', '/usr/share/xsessions'].any((d) {
+        try {
+          return Directory(
+            d,
+          ).listSync().any((e) => e.path.endsWith('.desktop'));
+        } on FileSystemException {
+          return false;
+        }
+      });
+
   /// Debian and Ubuntu's package names (the commonest server systems).
   @override
   String installHint(String tool) =>
@@ -301,6 +355,30 @@ RestartSec=5
 [Install]
 WantedBy=default.target
 ''';
+}
+
+/// Whether the supplies under [root] (`/sys/class/power_supply`) say mains:
+/// one is plugged in, or there is no battery but a mouse's or the like.
+bool mainsPower(String root) {
+  String read(String dir, String name) {
+    try {
+      return File('$dir/$name').readAsStringSync().trim();
+    } on FileSystemException {
+      return '';
+    }
+  }
+
+  var battery = false;
+  try {
+    for (final e in Directory(root).listSync()) {
+      final battered = read(e.path, 'type') == 'Battery';
+      if (!battered && read(e.path, 'online') == '1') return true;
+      if (battered && read(e.path, 'scope') != 'Device') battery = true;
+    }
+  } on FileSystemException {
+    return true;
+  }
+  return !battery;
 }
 
 /// os-release → "NAME VERSION_ID" (PRETTY_NAME when those are missing).

@@ -200,17 +200,6 @@ class DownloadCredentials {
     }
     return kept;
   }
-
-  /// Deletes the household key and any old login here (5.2 D19: this
-  /// computer became the server). The catalogue keeps only sealed text.
-  void forgetAll() {
-    for (final source in providerCredentialKeys.keys) {
-      _vault.delete(source);
-    }
-    _vault.delete(householdKeyName);
-    _key = null;
-    _keyRead = true;
-  }
 }
 
 /// Linux host storage encrypted under a key readable by the service user.

@@ -441,7 +441,7 @@ const uiHtml = r'''<!doctype html>
         <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Open this page to other devices</div><div class="x">Each browser signs in once with a code from here, from the phone, or from <span class="mono">maian page-link</span>.</div></div><span class="switch"><input type="checkbox" id="pageOn"><span></span></span></label>
         <div id="pageBody"></div>
       </div>
-      <div class="card" data-block="services" data-group="mac" data-device="mac" data-keywords="services background discovery usb cable analysis offload ffmpeg awake sleep low power cores">
+      <div class="card" data-block="services" data-group="mac" data-device="mac" data-keywords="services background discovery usb cable analysis offload ffmpeg awake sleep cores">
         <div class="head"><div><h2>Background services</h2><div class="sub">Turn off what you don't need. Switches are remembered.</div></div><div class="right" id="svcRight"></div></div><div class="svcs" id="svcs"></div>
       </div>
       <div class="card" data-block="care" data-group="advanced" data-device="phone" data-keywords="database wipe clear index dsp features pca recompute cache artwork preview backup restore maintenance">

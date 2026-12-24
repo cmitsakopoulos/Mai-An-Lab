@@ -1965,8 +1965,6 @@ class CompanionSyncManager extends ChangeNotifier {
       // What it keeps (5.3 H4): mirror, lower or independent. Not "sync":
       // the ping's sync is the library sync's protocol.
       'keeps': ?info['keeps'],
-      // Low power there (5.3); older computers have no such switch.
-      'low_power': ?info['low_power'],
     };
     // A USB session's 127.0.0.1 is useless for reconnecting over Wi-Fi
     // later; keep the last LAN address.
@@ -2686,7 +2684,6 @@ class CompanionSyncManager extends ChangeNotifier {
       return;
     }
     _offer(c, info);
-    _noteLowPower(info);
     _macLive = (info['live'] as num? ?? 0) >= 1;
     final blocked = c.linkBlocked != null;
     if (blocked != _linkWasBlocked) {
@@ -3072,13 +3069,7 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// Pokes in a burst (several edits in a row) run once, together.
   void _poke(String what) {
-    if (!const {
-      'transfers',
-      'library',
-      'update',
-      'health',
-      'status',
-    }.contains(what)) {
+    if (!const {'transfers', 'library', 'update', 'health'}.contains(what)) {
       return;
     }
     _pokes.add(what);
@@ -3106,11 +3097,9 @@ class CompanionSyncManager extends ChangeNotifier {
       if (what.contains('health')) _healthAt = null;
       if (what.contains('library') ||
           what.contains('update') ||
-          what.contains('status') ||
           what.contains('health')) {
         final info = await c.ping(timeout: const Duration(seconds: 3));
         if (info['authorized'] != true || !identical(client, c)) return;
-        _noteLowPower(info);
         // In the background only while reachable: the offer then comes
         // as a notification (AppSyncHost.showAppUpdatePrompt).
         if (what.contains('update') && (!host.inBackground || _reachable)) {
@@ -3351,43 +3340,6 @@ class CompanionSyncManager extends ChangeNotifier {
     'mirror' || 'lower' => true,
     _ => false,
   };
-
-  /// Whether low power is on for the connected computer (5.3): it only
-  /// syncs the library and sends and receives songs. Null when not
-  /// connected, or the computer has no such switch yet.
-  bool? get computerLowPower =>
-      isConnected ? (discoveredServer?['low_power'] as bool?) : null;
-
-  /// Low power switched on the computer's page or from another device.
-  void _noteLowPower(Map<String, Object?> info) {
-    if (info['low_power'] case final bool low when low != computerLowPower) {
-      discoveredServer = {...?discoveredServer, 'low_power': low};
-      notifyListeners();
-    }
-  }
-
-  /// Turns the connected computer's low power on or off; null when it
-  /// worked, else what went wrong.
-  Future<String?> setComputerLowPower(bool on) async {
-    final mac = _macName();
-    final c = client;
-    if (c == null || !isConnected) return '$mac isn\'t connected';
-    try {
-      final now = await c.setLowPower(on);
-      if (!identical(client, c)) return null;
-      discoveredServer = {...?discoveredServer, 'low_power': now};
-      notifyListeners();
-      if (!now) unawaited(offload?.maybeAuto());
-      return null;
-    } on CompanionAuthError {
-      await _dropCurrent();
-      _setDisconnected('Pairing was revoked on the computer');
-      return 'Pairing was revoked on the computer';
-    } catch (e) {
-      debugPrint('Low power failed: $e');
-      return 'Could not reach $mac';
-    }
-  }
 
   /// Keep on (computer) (5.3 H4), what Send to the computer became: marks
   /// the songs of this phone's files [paths] on the connected computer,

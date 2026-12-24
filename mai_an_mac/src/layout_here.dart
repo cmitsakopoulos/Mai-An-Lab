@@ -17,7 +17,6 @@ class LibraryLayout {
     required this.device,
     required this.fetches,
     this.kept,
-    this.waits,
     this.onChange,
     this.onFormatChange,
   });
@@ -31,10 +30,6 @@ class LibraryLayout {
   /// that is a folder of its own: the kept copies there below [format]
   /// are got again at a better quality (5.3 H3). Null: none are.
   final KeptArea? Function()? kept;
-
-  /// While true (low power, 5.3), Mirror at lower res waits: its copies
-  /// have to be converted. Original files still come.
-  final bool Function()? waits;
   final void Function()? onChange;
   final void Function(FormatProfile format)? onFormatChange;
 
@@ -174,9 +169,6 @@ class LibraryLayout {
   bool _filling = false;
   DateTime _last = DateTime(0);
 
-  /// Whether the songs to come wait for low power to go off.
-  bool get waiting => choice == 'lower' && (waits?.call() ?? false);
-
   /// Called every few seconds: a round each minute.
   void tick() {
     if (mode == KeepMode.own) return;
@@ -211,7 +203,7 @@ class LibraryLayout {
           ? 0
           : keptAbove(cat, device: dev, kept: area, target: format);
       if ((missing, better, above) != was) onChange?.call();
-      if (want.isEmpty || waiting) return 0;
+      if (want.isEmpty) return 0;
       return fetches.add(
         [for (final w in want) w.uid],
         replaces: {
@@ -239,7 +231,6 @@ class LibraryLayout {
     'better': better,
     'above': above,
     'waiting': ?fetches.waitingNow,
-    'low_power': waiting,
     'rev': _rev,
   };
 }
