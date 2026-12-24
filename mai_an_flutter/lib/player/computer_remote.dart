@@ -89,6 +89,10 @@ class ComputerRemote extends ChangeNotifier {
   /// How long the Mac must report its page closed before handover ends.
   final Duration grace;
 
+  /// How long it may say so of a handover from before a restart, which it
+  /// hasn't confirmed yet.
+  static const _unconfirmedGrace = Duration(seconds: 3);
+
   /// Where the handover is kept across restarts ([key]).
   final Prefs? prefs;
   final Future<bool> Function(String uid, String title)? allowReturnStream;
@@ -204,6 +208,34 @@ class ComputerRemote extends ChangeNotifier {
     _told = (_state, _song);
     super.notifyListeners();
     _time.tell();
+    _findCovers();
+  }
+
+  /// The song whose cover was last looked up, and the one after it.
+  String? _coversOf;
+
+  /// This phone finds covers as it plays songs. The computer's it has to be
+  /// asked for, with the next one so that it is there in time.
+  void _findCovers() {
+    final at = !active
+        ? null
+        : now == null
+        ? player.queue.currentIndex
+        : currentQueueIndex;
+    if (at == null || at < 0) return;
+    final rows = player.queue.entries.skip(at).take(2).toList();
+    final of = rows.map((row) => row.src).join('\n');
+    if (rows.isEmpty || of == _coversOf) return;
+    _coversOf = of;
+    for (final row in rows) {
+      if (player.backend.artFor(row.src) != null) continue;
+      unawaited(
+        player.backend.findArt(row).then((_) {
+          if (_coversOf != of || !active) return;
+          if (player.backend.artFor(row.src) != null) notifyListeners();
+        }),
+      );
+    }
   }
 
   void _invalidateReads() {
@@ -436,7 +468,8 @@ class ComputerRemote extends ChangeNotifier {
     if (closed) {
       final t = _clock();
       final since = _lostSince ??= t;
-      if (t.difference(since) >= grace) {
+      if (t.difference(since) >=
+          (_verifyingHandover ? _unconfirmedGrace : grace)) {
         _forget();
         return;
       }
@@ -520,9 +553,14 @@ class ComputerRemote extends ChangeNotifier {
     // must never hold up a command or repaint an older track afterwards.
     final sent = _sent = _sent.then((_) async {
       if (session != _session) return;
-      if (_verifyingHandover && link() != null) {
-        await _tick(force: true);
-        if (session != _session || _verifyingHandover) return;
+      if (_verifyingHandover) {
+        if (op == 'toggle') {
+          if (!await _confirmed()) return player.toggle();
+          if (session != _session) return;
+        } else if (link() != null) {
+          await _tick(force: true);
+          if (session != _session || _verifyingHandover) return;
+        }
       }
       final l = link();
       if (l == null || l.uid != target) {
@@ -631,16 +669,38 @@ class ComputerRemote extends ChangeNotifier {
     return true;
   }
 
+  /// For a press that must play something: whether the computer still has
+  /// the handover from before a restart. When it says no, or can't be asked,
+  /// the handover is over and the press is this phone's.
+  Future<bool> _confirmed() async {
+    final session = _session, name = on;
+    if (link() != null) {
+      await _tick(force: true).timeout(_unconfirmedGrace, onTimeout: () {});
+    }
+    if (session != _session) return active;
+    if (!_verifyingHandover) return true;
+    final asked = _lostSince != null; // it said that nothing plays there
+    _forget();
+    if (!asked) player.say('$name didn’t answer: playing here');
+    return false;
+  }
+
   /// Play a new selection on the same Companion. Save the matching phone
   /// queue only once the command has been accepted by that Companion.
-  Future<void> select(List<QueueEntry> rows, int start) async {
-    if (!active || !_foreground || start < 0 || start >= rows.length) return;
+  /// False when nothing plays there after all: then it is for this phone.
+  Future<bool> select(List<QueueEntry> rows, int start) async {
+    if (!active) return false;
+    if (!_foreground || start < 0 || start >= rows.length) return true;
     final session = _session, target = _uid;
+    var here = false;
     final sent = _sent = _sent.then((_) async {
-      if (session != _session) return;
-      if (_verifyingHandover && link() != null) {
-        await _tick(force: true);
-        if (session != _session || _verifyingHandover) return;
+      if (session != _session) {
+        here = !active;
+        return;
+      }
+      if (_verifyingHandover) {
+        here = !await _confirmed();
+        if (here || session != _session) return;
       }
       final l = link();
       if (l == null || l.uid != target) {
@@ -692,6 +752,7 @@ class ComputerRemote extends ChangeNotifier {
     });
     await sent;
     if (session == _session && identical(sent, _sent)) await _tick(force: true);
+    return !here;
   }
 
   // Follow command identity and selection, not ticking position updates.
@@ -801,6 +862,7 @@ class ComputerRemote extends ChangeNotifier {
   @override
   void dispose() {
     _foreground = false;
+    _coversOf = null;
     _newSession();
     super.dispose();
   }

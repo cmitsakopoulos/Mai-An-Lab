@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Swiping a cover or a title to another song: it moves with the finger, and
+/// Swiping the player's cover to another song: it moves with the finger, and
 /// past a point (or flicked) leaves that way while the next one comes in from
 /// the other side. A short pull springs back.
 class SwipeSong extends StatefulWidget {
@@ -9,12 +9,10 @@ class SwipeSong extends StatefulWidget {
     required this.onNext,
     required this.onPrevious,
     required this.child,
-    this.enabled = true,
   });
 
   final VoidCallback onNext, onPrevious;
   final Widget child;
-  final bool enabled;
 
   @override
   State<SwipeSong> createState() => _SwipeSongState();
@@ -69,20 +67,14 @@ class _SwipeSongState extends State<SwipeSong>
   @override
   Widget build(BuildContext context) => GestureDetector(
     behavior: HitTestBehavior.opaque,
-    onHorizontalDragStart: widget.enabled
-        ? (_) {
-            _swipe++;
-            _at.stop();
-            _width = context.size?.width ?? 1;
-          }
-        : null,
-    onHorizontalDragUpdate: widget.enabled
-        ? (d) => _at.value += (d.primaryDelta ?? 0) / _width
-        : null,
-    onHorizontalDragEnd: widget.enabled
-        ? (d) => _end(d.primaryVelocity ?? 0)
-        : null,
-    onHorizontalDragCancel: widget.enabled ? _settle : null,
+    onHorizontalDragStart: (_) {
+      _swipe++;
+      _at.stop();
+      _width = context.size?.width ?? 1;
+    },
+    onHorizontalDragUpdate: (d) => _at.value += (d.primaryDelta ?? 0) / _width,
+    onHorizontalDragEnd: (d) => _end(d.primaryVelocity ?? 0),
+    onHorizontalDragCancel: _settle,
     child: AnimatedBuilder(
       animation: _at,
       child: KeyedSubtree(key: ValueKey(_song), child: widget.child),

@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/player/autoplay.dart';
+import 'package:mai_an_lab/player/computer_remote.dart';
 import 'package:mai_an_lab/player/playback_backend.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
@@ -446,6 +447,67 @@ void main() {
     expect(ahead(), ['/r/1', '/r/2', '/r/3', '/r/4']);
     expect(held(), ['/lib/c']);
     expect(said, hasLength(1));
+  });
+
+  test('Auto-Play turned on while Shuffle still reads the library: Auto-Play '
+      'stays, Shuffle does not come on under it', () async {
+    final shuffling = c.shuffleLibrary();
+    ap.setMode(true);
+    await shuffling;
+    await drain();
+    expect(ap.enabled, isTrue);
+    expect(c.shuffle, isFalse);
+    expect(c.prefs['is_shuffle'], isNot(true));
+  });
+
+  test('Jarvis shuffling the queue turns Auto-Play off', () async {
+    await enable();
+    c.setShuffleOrder(true);
+    await drain();
+    expect(c.shuffle, isTrue);
+    expect(ap.enabled, isFalse);
+  });
+
+  test('both saved as on: a restart keeps Auto-Play only', () async {
+    await enable();
+    await c.flush();
+    await c.prefs.set('is_shuffle', true);
+    final again = await make();
+    addTearDown(again.dispose);
+    await drain();
+    await again.settled;
+    expect(again.autoplay!.enabled, isTrue);
+    expect(again.shuffle, isFalse);
+    expect(again.prefs['is_shuffle'], isFalse);
+    await again.flush();
+  });
+
+  test('back from the computer after a restart: Auto-Play knows its song '
+      'again', () async {
+    await enable();
+    await c.flush();
+    await c.prefs.set(ComputerRemote.key, {'uid': 'mac'});
+    final again = await make();
+    addTearDown(again.dispose);
+    expect(again.autoplay!.anchor, isEmpty);
+    final remote = ComputerRemote(again, link: () => null);
+    addTearDown(remote.dispose);
+    final before = [for (final r in again.queue.entries) r.path];
+    expect(
+      await again.takeFromComputer(
+        List.of(again.queue.entries),
+        Duration.zero,
+        start: again.queue.currentIndex,
+        paused: true,
+        returningFrom: remote,
+        cancelled: () => false,
+      ),
+      isTrue,
+    );
+    await drain();
+    expect(again.autoplay!.anchor, again.currentPath);
+    expect([for (final r in again.queue.entries) r.path], before);
+    await again.flush();
   });
 
   test('shuffle and auto-play exclude each other', () async {

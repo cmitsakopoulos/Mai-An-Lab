@@ -7,6 +7,7 @@ import '../player/ui/artwork.dart';
 import '../ui/choice_menu.dart';
 import '../ui/expandable_tile.dart' show ExpandChevron;
 import '../ui/format_badge.dart';
+import '../ui/reveal.dart';
 import '../ui/tokens.dart';
 import 'track_row.dart';
 import '../ui/frost.dart';
@@ -254,16 +255,13 @@ class _TrackMenuBodyState extends State<_TrackMenuBody> {
           trailing: ExpandChevron(expanded: open, accent: accent),
           onTap: () => setState(() => _open = open ? null : g.title),
         ),
-        AnimatedSize(
-          duration: Tokens.motionBase,
-          curve: Curves.decelerate,
-          alignment: Alignment.topCenter,
+        Reveal(
           child: open
               ? Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [for (final e in g.entries) _row(e, indent: 16)],
                 )
-              : const SizedBox(width: double.infinity),
+              : null,
         ),
       ],
     );

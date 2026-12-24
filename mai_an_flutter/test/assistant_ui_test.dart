@@ -564,7 +564,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: Tokens.theme(),
-            home: SettingsScreen(deps: deps, initial: SettingsPage.assistant),
+            home: SettingsSubpage(deps: deps, page: SettingsPage.assistant),
           ),
         );
         await tester.pumpAndSettle();

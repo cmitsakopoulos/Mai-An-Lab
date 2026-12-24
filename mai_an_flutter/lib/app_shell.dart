@@ -131,6 +131,10 @@ class AppShellState extends State<AppShell> {
   /// The bottom dock's real height, measured each layout ([ShellInsets]).
   final _dockHeight = ValueNotifier<double?>(null);
 
+  /// The saved queue is read after the first frame, so its mini player comes
+  /// to a dock already on screen.
+  late final bool _playerAtStart;
+
   bool get _hasJarvis => widget.showJarvis && widget.assistant != null;
 
   AppTab _effectiveTab(AppTab requested) => requested;
@@ -141,6 +145,7 @@ class AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
+    _playerAtStart = widget.player.value != null;
     _tabShown(tab);
     // main.py "library": library.py's "n tracks not analysed yet" card opens
     // the Library; its Analyse button ("library:analyse") also starts the
@@ -844,7 +849,7 @@ class AppShellState extends State<AppShell> {
                   assistant: _hasJarvis ? widget.assistant : null,
                   onOpenSettings: _openSettings,
                   onOpenPage: switch (widget.settings) {
-                    final deps? => (p) => openHubPage(context, deps, p),
+                    final deps? => (p) => openSettingsPage(context, deps, p),
                     null => null,
                   },
                 ),
@@ -891,98 +896,97 @@ class AppShellState extends State<AppShell> {
             ],
           ),
         ),
-        bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
-            ? const SizedBox.shrink()
-            : SizeReporter(
-                onSize: (s) => _dockHeight.value = s.height,
-                child: BackdropGroup(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (widget.downloads != null ||
-                          widget.searchController != null)
-                        tabTheme(
-                          dockTheme,
-                          SourceCapsule(
-                            search: widget.searchController,
-                            soulseek: widget.searchController?.soulseek,
-                            downloads: widget.downloads,
-                            onSearchTab: tab == AppTab.search,
-                            onOpenDownloads: () {
-                              if (widget.downloads case final q?) {
-                                _openDownloadsNow(q, '');
-                              }
-                            },
-                            onOpenSoulseek:
-                                widget.searchController?.soulseek == null
-                                ? null
-                                : () {
-                                    final s =
-                                        widget.searchController!.soulseek!;
-                                    final q = widget.downloads;
-                                    unawaited(
-                                      showSoulseekSheet(
-                                        context,
-                                        s,
-                                        onOpenDownloads: q == null
-                                            ? null
-                                            : () => _openDownloadsNow(q, ''),
-                                        activeDownloads:
-                                            q?.visibleActiveCount ?? 0,
-                                      ),
-                                    );
-                                  },
+        bottomNavigationBar: _UnderKeyboard(
+          child: SizeReporter(
+            onSize: (s) => _dockHeight.value = s.height,
+            child: BackdropGroup(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.downloads != null ||
+                      widget.searchController != null)
+                    tabTheme(
+                      dockTheme,
+                      SourceCapsule(
+                        search: widget.searchController,
+                        soulseek: widget.searchController?.soulseek,
+                        downloads: widget.downloads,
+                        onSearchTab: tab == AppTab.search,
+                        onOpenDownloads: () {
+                          if (widget.downloads case final q?) {
+                            _openDownloadsNow(q, '');
+                          }
+                        },
+                        onOpenSoulseek:
+                            widget.searchController?.soulseek == null
+                            ? null
+                            : () {
+                                final s = widget.searchController!.soulseek!;
+                                final q = widget.downloads;
+                                unawaited(
+                                  showSoulseekSheet(
+                                    context,
+                                    s,
+                                    onOpenDownloads: q == null
+                                        ? null
+                                        : () => _openDownloadsNow(q, ''),
+                                    activeDownloads: q?.visibleActiveCount ?? 0,
+                                  ),
+                                );
+                              },
+                      ),
+                    ),
+                  tabTheme(
+                    dockTheme,
+                    ActivityPill(
+                      analysis: widget.library.analysis,
+                      onOpenAudioSettings: widget.settings == null
+                          ? null
+                          : () => _openSettings?.call(SettingsPage.audio),
+                      onOpenDevices: switch (widget.settings) {
+                        final deps? when deps.sync != null =>
+                          () => openSettingsPage(
+                            context,
+                            deps,
+                            SettingsPage.companion,
                           ),
-                        ),
-                      tabTheme(
-                        dockTheme,
-                        ActivityPill(
-                          analysis: widget.library.analysis,
-                          onOpenAudioSettings: widget.settings == null
-                              ? null
-                              : () => _openSettings?.call(SettingsPage.audio),
-                          onOpenDevices: switch (widget.settings) {
-                            final deps? when deps.sync != null =>
-                              () => openHubPage(
-                                context,
-                                deps,
-                                SettingsPage.companion,
-                              ),
-                            _ => null,
-                          },
-                          grouped: true,
-                        ),
-                      ),
-                      ValueListenableBuilder(
-                        valueListenable: widget.player,
-                        builder: (context, player, _) => player == null
-                            ? const SizedBox.shrink()
-                            : GlassScope(
-                                opacity: light && widget.searchTheme != null
-                                    ? 1
-                                    : GlassScope.opacityOf(context),
-                                child: MiniPlayer(
-                                  player: player,
-                                  grouped: true,
-                                ),
-                              ),
-                      ),
-                      tabTheme(
-                        dockTheme,
-                        ListenableBuilder(
-                          listenable:
-                              widget.settings?.sync?.friends ?? const _Never(),
-                          builder: (context, _) => _TabBar(
-                            tab: tab,
-                            onSelect: switchTab,
-                            badge: widget.settings?.sync?.friends?.badge ?? 0,
-                          ),
-                        ),
-                      ),
-                    ],
+                        _ => null,
+                      },
+                      grouped: true,
+                    ),
                   ),
-                ),
+                  ValueListenableBuilder(
+                    valueListenable: widget.player,
+                    builder: (context, player, _) => player == null
+                        ? const SizedBox.shrink()
+                        : GlassScope(
+                            opacity: light && widget.searchTheme != null
+                                ? 1
+                                : GlassScope.opacityOf(context),
+                            child: MiniPlayer(
+                              player: player,
+                              grouped: true,
+                              arrives: !_playerAtStart,
+                            ),
+                          ),
+                  ),
+                  tabTheme(
+                    dockTheme,
+                    ListenableBuilder(
+                      listenable:
+                          widget.settings?.sync?.friends ?? const _Never(),
+                      builder: (context, _) => _TabBar(
+                        tab: tab,
+                        onSelect: switchTab,
+                        badge: widget.settings?.sync?.friends?.badge ?? 0,
+                      ),
+                    ),
+                  ),
+                ],
               ),
+            ),
+          ),
+        ),
       ),
     );
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -992,6 +996,41 @@ class AppShellState extends State<AppShell> {
             systemNavigationBarColor: dockTheme.scaffoldBackgroundColor,
           ),
       child: shell,
+    );
+  }
+}
+
+/// The dock as the keyboard comes and goes: it stays where it is, lets the
+/// keyboard take its place, and is back when the keyboard has gone. Behind an
+/// open keyboard it takes no room, isn't drawn and nothing in it moves.
+class _UnderKeyboard extends StatelessWidget {
+  const _UnderKeyboard({required this.child});
+
+  final Widget child;
+
+  /// The height of keyboard over which the dock goes.
+  static const _over = 56.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final keys = MediaQuery.viewInsetsOf(context).bottom;
+    final gone = keys >= _over;
+    return Align(
+      alignment: Alignment.bottomCenter,
+      heightFactor: keys > 0 ? 0 : 1,
+      child: IgnorePointer(
+        ignoring: keys > 0,
+        child: Offstage(
+          offstage: gone,
+          child: TickerMode(
+            enabled: !gone,
+            child: Opacity(
+              opacity: (1 - keys / _over).clamp(0.0, 1.0),
+              child: child,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1086,6 +1125,8 @@ class _TabBar extends StatelessWidget {
     const tabs = AppTab.values;
     return SafeArea(
       top: false,
+      // Steady while the keyboard takes the gesture bar's room.
+      maintainBottomViewPadding: true,
       child: Padding(
         padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 10),
         child: SlidingSegmented<AppTab>(

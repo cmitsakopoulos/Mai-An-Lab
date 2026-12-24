@@ -274,7 +274,7 @@ class AutoPlay extends ChangeNotifier {
     final b = back;
     if (b == null) return;
     back = null;
-    if (!b.wasOn) {
+    if (!b.wasOn || b.shuffled) {
       unawaited(player.prefs.set('play_similar_mode', false));
       _enabled = false;
       player.continuesAtEnd = false;

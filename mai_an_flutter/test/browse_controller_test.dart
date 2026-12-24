@@ -12,6 +12,15 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'fixtures.dart';
 
+/// Until the rows are read, however long the database takes.
+Future<void> settled(BrowseController b) async {
+  await pumpEventQueue();
+  for (var i = 0; b.loading && i < 500; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  await pumpEventQueue();
+}
+
 void main() {
   late Directory dir;
   late String path;
@@ -44,7 +53,7 @@ void main() {
     final b = BrowseController(lib, views: LibraryView.values);
     await lib.load();
     b.setView(v);
-    await pumpEventQueue();
+    await settled(b);
     return (lib, b);
   }
 
@@ -94,7 +103,7 @@ void main() {
       final (lib, b) = await loaded(LibraryView.albums);
       expect(labels(b), ['al:OK Computer', 'al:Post', 'al:Kid A']);
       lib.setSort(LibrarySort.album);
-      await pumpEventQueue();
+      await settled(b);
       expect(labels(b), ['al:Kid A', 'al:OK Computer', 'al:Post']);
       expect((b.shown, b.total), (3, 3));
       b.dispose();
@@ -145,7 +154,7 @@ void main() {
       '  al:OK Computer', '    t:Airbag', '    t:Let Down',
     ]);
     lib.setQuery('radio');
-    await pumpEventQueue();
+    await settled(b);
     expect(labels(b), ['a:Radiohead']);
     b.dispose();
     lib.dispose();
@@ -154,17 +163,17 @@ void main() {
   test('artist and album search match through their tracks', () async {
     final (lib, b) = await loaded(LibraryView.artists);
     lib.setQuery('idiot');
-    await pumpEventQueue();
+    await settled(b);
     expect(labels(b), ['a:Radiohead']);
     expect(b.closestMatch, isFalse);
     b.setView(LibraryView.albums);
-    await pumpEventQueue();
+    await settled(b);
     expect(labels(b), ['al:Kid A']);
     lib.setQuery('bjork');
-    await pumpEventQueue();
+    await settled(b);
     expect(labels(b), ['al:Post']);
     lib.setQuery('Komputer');
-    await pumpEventQueue();
+    await settled(b);
     expect(b.closestMatch, isTrue);
     expect(labels(b).first, 'al:OK Computer');
     b.dispose();
@@ -174,7 +183,7 @@ void main() {
   test('genre sort by tracks, ties by name; genre play queue', () async {
     final (lib, b) = await loaded(LibraryView.genres);
     b.setGenreSort(GenreSort.tracks);
-    await pumpEventQueue();
+    await settled(b);
     expect(labels(b), ['g:Alt', 'g:Electronic', 'g:Rock', 'g:Pop']);
     final tracks = await b.genreTracks('Electronic');
     expect(tracks.map((t) => t.title), ['Army of Me', 'Idioteque']);
@@ -191,7 +200,7 @@ void main() {
       final b = BrowseController(lib, views: LibraryView.values);
       await lib.load();
       b.setView(LibraryView.playlists);
-      await pumpEventQueue();
+      await settled(b);
       expect(labels(b), isEmpty);
       expect(b.total, 0);
 
@@ -275,11 +284,11 @@ void main() {
       expect((b.rows.first as PlaylistNode).playlist.color, '#FF5555');
 
       lib.setQuery('rod');
-      await pumpEventQueue();
+      await settled(b);
       expect(labels(b), ['p:Road']); // closest match
       expect(b.closestMatch, isTrue);
       lib.setQuery('');
-      await pumpEventQueue();
+      await settled(b);
 
       expect(await b.deletePlaylist(id), isNull);
       expect(labels(b), isEmpty);
@@ -295,7 +304,7 @@ void main() {
     final b = BrowseController(lib, views: LibraryView.values);
     await lib.load();
     b.setView(LibraryView.playlists);
-    await pumpEventQueue();
+    await settled(b);
 
     const rule = SmartRule(kind: SmartKind.recentlyAdded, size: 2);
     final (id, err) = await b.createSmart('New', rule);

@@ -353,8 +353,8 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: Tokens.theme(),
-          home: SettingsScreen(
-            initial: SettingsPage.advanced,
+          home: SettingsSubpage(
+            page: SettingsPage.advanced,
             deps: SettingsDeps(
               dataDir: dataDir,
               config: config,

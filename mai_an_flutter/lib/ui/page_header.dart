@@ -162,13 +162,23 @@ class _PageHeaderState extends State<PageHeader>
   );
   bool? _tickerOn;
 
+  /// It went off screen under another page, not with a change of tab.
+  bool _covered = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final on = TickerMode.valuesOf(context).enabled;
     final was = _tickerOn;
     _tickerOn = on;
-    if (was == false && on && !MediaQuery.disableAnimationsOf(context)) {
+    final route = ModalRoute.of(context);
+    if (!on && was == true) _covered = !(route?.isCurrent ?? true);
+    // A page the full player shrinks away from never moved.
+    final stood = _covered && (route?.secondaryAnimation?.value ?? 0) == 0;
+    if (was == false &&
+        on &&
+        !stood &&
+        !MediaQuery.disableAnimationsOf(context)) {
       unawaited(_entrance.forward(from: 0));
     }
   }

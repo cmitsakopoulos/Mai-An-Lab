@@ -14,8 +14,12 @@ class ArtHero extends StatelessWidget {
     super.key,
     required this.path,
     required this.child,
+    required this.tag,
     this.radius = fullRadius,
   });
+
+  /// The mini player and the page it opened share one; null stays put.
+  final Object? tag;
 
   /// The cover in flight.
   final String? path;
@@ -37,8 +41,13 @@ class ArtHero extends StatelessWidget {
   static const fullRadius = 22.0;
 
   @override
-  Widget build(BuildContext context) => Hero(
-    tag: 'now_playing_artwork',
+  Widget build(BuildContext context) => switch (tag) {
+    final tag? => _hero(tag),
+    null => child,
+  };
+
+  Widget _hero(Object tag) => Hero(
+    tag: tag,
     // Under a finger the cover goes down with the page.
     transitionOnUserGestures: true,
     // [PlayerRoute] eases its own animation; the cover keeps to it.
@@ -57,23 +66,7 @@ class ArtHero extends StatelessWidget {
 
   Widget _flight(Animation<double> animation, double radius) => AnimatedBuilder(
     animation: animation,
-    // The mini player's small copy is already decoded, so the flight never
-    // starts blank while the large one loads over it.
-    child: Stack(
-      fit: StackFit.expand,
-      children: [
-        for (final width in [smallDecode, 1024])
-          if (width == smallDecode || (path ?? '').isNotEmpty)
-            Artwork(
-              path: path,
-              size: null,
-              radius: 0,
-              placeholder: width == smallDecode ? Icons.album_rounded : null,
-              placeholderSize: 42,
-              cacheWidth: width,
-            ),
-      ],
-    ),
+    child: CoverInFlight(path: path),
     builder: (_, child) => ClipRRect(
       // 0 is the mini player on the way in and on the way back alike.
       borderRadius: BorderRadius.lerp(
@@ -83,5 +76,33 @@ class ArtHero extends StatelessWidget {
       )!,
       child: child,
     ),
+  );
+}
+
+/// A cover on its way between its small and its large place. The small copy is
+/// already decoded, so it never starts blank while the large one loads over
+/// it.
+class CoverInFlight extends StatelessWidget {
+  const CoverInFlight({super.key, required this.path});
+
+  final String? path;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      for (final width in [ArtHero.smallDecode, 1024])
+        if (width == ArtHero.smallDecode || (path ?? '').isNotEmpty)
+          Artwork(
+            path: path,
+            size: null,
+            radius: 0,
+            placeholder: width == ArtHero.smallDecode
+                ? Icons.album_rounded
+                : null,
+            placeholderSize: 42,
+            cacheWidth: width,
+          ),
+    ],
   );
 }

@@ -66,6 +66,10 @@ abstract interface class PlaybackBackend {
   /// Resolved now-playing art for [src] (a local file path), if known.
   String? artFor(String src);
 
+  /// Looks up the cover of [row] for [artFor]. The backend does so by itself
+  /// for the songs it holds; this is for one that plays on the computer.
+  Future<void> findArt(QueueEntry row);
+
   Future<void> setPlaylist(
     List<QueueEntry> items,
     int start, {

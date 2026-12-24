@@ -175,20 +175,20 @@ void main() {
         );
         await library.load();
       });
+      final deps = SettingsDeps(
+        dataDir: dir.path,
+        iphoneSoulseek: iphoneSoulseek,
+        config: config,
+        library: library,
+        player: ValueNotifier<PlayerController?>(null),
+        haptics: Haptics(const HapticsConfig(enabled: false)),
+      );
       await tester.pumpWidget(
         MaterialApp(
           theme: Tokens.theme(),
-          home: SettingsScreen(
-            initial: initial,
-            deps: SettingsDeps(
-              dataDir: dir.path,
-              iphoneSoulseek: iphoneSoulseek,
-              config: config,
-              library: library,
-              player: ValueNotifier<PlayerController?>(null),
-              haptics: Haptics(const HapticsConfig(enabled: false)),
-            ),
-          ),
+          home: initial == null
+              ? SettingsScreen(deps: deps)
+              : SettingsSubpage(deps: deps, page: initial),
         ),
       );
       await tester.pump();
@@ -326,6 +326,16 @@ void main() {
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       expect(find.text('Settings'), findsOneWidget);
+      // Back from a result keeps the search it was found with.
+      await tester.enterText(find.byType(TextField), 'wipe');
+      await tester.pump();
+      await tester.tap(find.text('[APP] Backups, caches, config and resets'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsSubpage), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsSubpage), findsNothing);
+      expect(find.text('SEARCH RESULTS (2)'), findsOneWidget);
     });
 
     testWidgets(

@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 
@@ -27,8 +29,8 @@ import 'queue_times.dart';
 enum _View { list, roadmap }
 
 /// What plays next: the playing song, pinned, and every song after it in the
-/// order they will play. Drag to reorder, swipe to remove, hold for more. Or
-/// the same as a road, on the other side of the switch.
+/// order they will play. Hold and drag to reorder, hold and let go for more,
+/// swipe to remove. Or the same as a road, on the other side of the switch.
 class QueueSheet extends StatefulWidget {
   const QueueSheet({super.key, required this.player});
 
@@ -91,6 +93,12 @@ class _QueueSheetState extends State<QueueSheet>
 
   /// When the song playing ends, for the times in the list.
   late final _times = QueueTimes(player);
+
+  /// The held song and how far the finger has gone since it came down: let go
+  /// where it was picked up, a song shows its menu.
+  QueueEntry? _picked;
+  Offset _down = Offset.zero;
+  double _strayed = 0;
 
   /// Made when the road is first looked at.
   SongRoutes? _routes;
@@ -448,8 +456,13 @@ class _QueueSheetState extends State<QueueSheet>
         builder: (context, _) => AnimatedSwitcher(
           duration: Tokens.motionBase,
           child: _ways.picked == null
-              ? TransportRow(transport: transport, compact: true)
+              ? TransportRow(
+                  key: const ValueKey('transport'),
+                  transport: transport,
+                  compact: true,
+                )
               : RouteButtons(
+                  key: const ValueKey('route'),
                   accent: accent,
                   onCancel: _ways.cancel,
                   onTake: () {
@@ -542,12 +555,22 @@ class _QueueSheetState extends State<QueueSheet>
       );
       return header == null ? empty : ListView(children: [header, empty]);
     }
-    return ReorderableListView.builder(
+    final list = ReorderableListView.builder(
       header: header,
       buildDefaultDragHandles: false,
       padding: const EdgeInsets.only(bottom: 12),
       itemCount: items.length,
       onReorderItem: (from, to) => _reorder(items, after, split, from, to),
+      onReorderStart: (i) {
+        Haptics.current?.trigger('select');
+        if (items[i] case final QueueEntry row) _picked = row;
+      },
+      onReorderEnd: (_) {
+        final row = _picked;
+        _picked = null;
+        if (row == null || _strayed > kTouchSlop) return;
+        _menu(row, first: after.first.$2 == row);
+      },
       proxyDecorator: (child, _, _) => _Lifted(
         child: Material(
           color: context.tones.surfaceElevated,
@@ -620,6 +643,17 @@ class _QueueSheetState extends State<QueueSheet>
           ),
         ),
       },
+    );
+    // Around the list: a row that is picked up leaves its place.
+    return Listener(
+      onPointerDown: (e) {
+        if (_picked != null) return; // a second finger
+        _down = e.position;
+        _strayed = 0;
+      },
+      onPointerMove: (e) =>
+          _strayed = math.max(_strayed, (e.position - _down).distance),
+      child: list,
     );
   }
 
@@ -1055,6 +1089,7 @@ class _Row extends StatelessWidget {
       customSemanticsActions: {
         const CustomSemanticsAction(label: 'Remove from queue'): onRemove,
       },
+      onLongPress: onMenu,
       child: CustomPaint(
         painter: _Lifted.of(context) ? null : thread,
         child: Dismissible(
@@ -1073,49 +1108,39 @@ class _Row extends StatelessWidget {
               ),
             ),
           ),
-          child: InkWell(
-            onTap: onTap,
-            onLongPress: onMenu,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 7, 6, 7),
-              child: Row(
-                children: [
-                  FlyingCover(
-                    row: row,
-                    order: index,
-                    flight: flight,
-                    child: SongCover.of(row, size: 44),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: CoverFlight.rest(
-                      flight,
-                      _Names(
-                        title: row.title,
-                        artist: row.artist,
-                        titleColor: faded ? context.tones.dim : null,
-                        time: time == null
-                            ? null
-                            : StartTime(times: times, after: time!),
-                      ),
+          // Held, a song can be moved; let go in place, it shows its menu.
+          child: ReorderableDelayedDragStartListener(
+            index: index,
+            enabled: canMove,
+            child: InkWell(
+              onTap: onTap,
+              onLongPress: canMove ? null : onMenu,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 7, 20, 7),
+                child: Row(
+                  children: [
+                    FlyingCover(
+                      row: row,
+                      order: index,
+                      flight: flight,
+                      child: SongCover.of(row, size: 44),
                     ),
-                  ),
-                  if (canMove)
-                    ReorderableDragStartListener(
-                      index: index,
-                      child: Padding(
-                        padding: const EdgeInsets.all(13),
-                        child: Icon(
-                          Icons.drag_handle_rounded,
-                          color: context.tones.dim,
-                          size: 22,
-                          semanticLabel: 'Move',
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: CoverFlight.rest(
+                        flight,
+                        _Names(
+                          title: row.title,
+                          artist: row.artist,
+                          titleColor: faded ? context.tones.dim : null,
+                          time: time == null
+                              ? null
+                              : StartTime(times: times, after: time!),
                         ),
                       ),
-                    )
-                  else
-                    const SizedBox(width: 14),
-                ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

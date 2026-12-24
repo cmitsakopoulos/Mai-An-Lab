@@ -11,6 +11,7 @@ import '../settings/friend_playlists_ui.dart' show canShare;
 import '../sync/friends_phone.dart';
 import '../ui/frost.dart';
 import '../ui/page_header.dart';
+import '../ui/reveal.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart' show playlistAccent;
@@ -297,37 +298,53 @@ class _PlaylistPageState extends State<PlaylistPage> {
               ? const SizedBox.expand()
               : Builder(builder: (context) => _body(context, p, accent)),
         ),
-        bottomNavigationBar: _selecting
-            ? _SelectionBar(
-                count: _selected.length,
-                onTop: () => _moveSelected(toTop: true),
-                onBottom: () => _moveSelected(toTop: false),
-                onAdd: () => actions.addPaths(
-                  context,
-                  [
-                    for (final t in _tracks)
-                      if (_selected.contains(t.path)) t.path,
-                  ],
-                  onDone: () => setState(() {
-                    _selecting = false;
-                    _selected.clear();
-                  }),
-                ),
-                onRemove: () {
-                  final n = _selected.length;
-                  _remove([
-                    for (final t in _tracks)
-                      if (_selected.contains(t.path)) t.path,
-                  ], what: 'Removed $n ${n == 1 ? 'song' : 'songs'}.');
-                  setState(() => _selecting = false);
-                },
-              )
-            : ValueListenableBuilder<PlayerController?>(
-                valueListenable: actions.player,
-                builder: (context, player, _) => player == null
-                    ? const SizedBox.shrink()
-                    : SafeArea(top: false, child: MiniPlayer(player: player)),
+        // One goes back behind the other as that rises.
+        bottomNavigationBar: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Reveal(
+                child: _selecting
+                    ? null
+                    : ValueListenableBuilder<PlayerController?>(
+                        valueListenable: actions.player,
+                        builder: (context, player, _) => player == null
+                            ? const SizedBox.shrink()
+                            : MiniPlayer(player: player),
+                      ),
               ),
+              Reveal(
+                child: !_selecting
+                    ? null
+                    : _SelectionBar(
+                        count: _selected.length,
+                        onTop: () => _moveSelected(toTop: true),
+                        onBottom: () => _moveSelected(toTop: false),
+                        onAdd: () => actions.addPaths(
+                          context,
+                          [
+                            for (final t in _tracks)
+                              if (_selected.contains(t.path)) t.path,
+                          ],
+                          onDone: () => setState(() {
+                            _selecting = false;
+                            _selected.clear();
+                          }),
+                        ),
+                        onRemove: () {
+                          final n = _selected.length;
+                          _remove([
+                            for (final t in _tracks)
+                              if (_selected.contains(t.path)) t.path,
+                          ], what: 'Removed $n ${n == 1 ? 'song' : 'songs'}.');
+                          setState(() => _selecting = false);
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -381,8 +398,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
                       kept: actions.sync?.keepHere.isKept(t.songUid) ?? false,
                       keep: switch (actions.sync) {
                         null => null,
-                        final s when s.keepHere.isKept(t.songUid) => () =>
-                            s.keepHere.mark([t.songUid!], on: false),
+                        final s when s.keepHere.isKept(t.songUid) =>
+                          () => s.keepHere.mark([t.songUid!], on: false),
                         _ => () => _keepGrey([t]),
                       },
                       keepWhen: actions.sync == null
@@ -1439,30 +1456,27 @@ class _SelectionBar extends StatelessWidget {
             ),
           ),
         );
-    return SafeArea(
-      top: false,
-      child: GlassSurface(
-        radius: Tokens.radiusPill,
-        margin: EdgeInsets.fromLTRB(
-          Tokens.dockPad(context),
-          4,
-          Tokens.dockPad(context),
-          8,
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-        child: Row(
-          children: [
-            b(Icons.vertical_align_top_rounded, 'To top', onTop),
-            b(Icons.vertical_align_bottom_rounded, 'To bottom', onBottom),
-            b(Icons.playlist_add_rounded, 'Add to…', onAdd),
-            b(
-              Icons.remove_circle_outline_rounded,
-              'Remove',
-              onRemove,
-              color: danger,
-            ),
-          ],
-        ),
+    return GlassSurface(
+      radius: Tokens.radiusPill,
+      margin: EdgeInsets.fromLTRB(
+        Tokens.dockPad(context),
+        4,
+        Tokens.dockPad(context),
+        8,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      child: Row(
+        children: [
+          b(Icons.vertical_align_top_rounded, 'To top', onTop),
+          b(Icons.vertical_align_bottom_rounded, 'To bottom', onBottom),
+          b(Icons.playlist_add_rounded, 'Add to…', onAdd),
+          b(
+            Icons.remove_circle_outline_rounded,
+            'Remove',
+            onRemove,
+            color: danger,
+          ),
+        ],
       ),
     );
   }

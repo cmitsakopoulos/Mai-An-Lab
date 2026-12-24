@@ -238,7 +238,10 @@ void main() {
       // Features that came with a transfer (server.py persist_features), in
       // the wire form stored_features reads back.
       final repo = c.repository!;
-      final path = c.allTracks.first.path;
+      // Not one.flac: three.flac below is a copy of it and takes its features.
+      final path = c.allTracks
+          .firstWhere((t) => t.path.endsWith('two.mp3'))
+          .path;
       final wire = <String, Object?>{
         'bpm': 120.5,
         'energy': 0.25,

@@ -157,6 +157,14 @@ final class PlaylistNode extends BrowseNode {
   final PlaylistRow playlist;
 }
 
+/// A row that was opened onto [rows], or closed over them.
+class Fold {
+  const Fold(this.key, this.rows, {required this.open});
+  final String key;
+  final List<BrowseNode> rows;
+  final bool open;
+}
+
 /// State for the Albums, Artists and Genres views. The Tracks view stays in
 /// [LibraryController], which also owns the shared search box: this listens
 /// to it.
@@ -229,27 +237,39 @@ class BrowseController extends ChangeNotifier {
 
   bool isExpanded(BrowseNode n) => _expanded.contains(n.key);
 
+  /// The row last opened or closed, for the list to show it happening. Null
+  /// once the rows changed for any other reason.
+  Fold? lastFold;
+
+  /// Moves when the rows are a new list to be read from its top (another
+  /// search or order). Until then each view keeps its place.
+  int listing = 0;
+
+  /// Each view keeps its open rows and its place.
   void setView(LibraryView v) {
     if (v == view) return;
     view = v;
-    _reset();
+    _reset(keepOpen: true);
   }
 
   void setArtistSort(ArtistSort s) {
     if (s == artistSort) return;
     artistSort = s;
+    listing++;
     _reset();
   }
 
   void setGenreSort(GenreSort s) {
     if (s == genreSort) return;
     genreSort = s;
+    listing++;
     _reset();
   }
 
   void setPlaylistSort(PlaylistSort s) {
     if (s == playlistSort) return;
     playlistSort = s;
+    listing++;
     _reset();
   }
 
@@ -259,7 +279,9 @@ class BrowseController extends ChangeNotifier {
     if (n is TrackNode || n is PlaylistNode) return;
     if (_expanded.remove(n.key)) {
       _expanded.removeWhere((k) => k.startsWith('${n.key}/'));
+      final under = _under(n);
       _flatten();
+      lastFold = Fold(n.key, under, open: false);
       notifyListeners();
       return;
     }
@@ -270,6 +292,7 @@ class BrowseController extends ChangeNotifier {
       if (gen != _generation) return;
       _expanded.add(n.key);
       _flatten();
+      lastFold = Fold(n.key, _under(n), open: true);
       notifyListeners();
     } catch (e) {
       debugPrint('library: could not open ${n.key}: $e');
@@ -289,15 +312,28 @@ class BrowseController extends ChangeNotifier {
 
   // ── internals ───────────────────────────────────────────────────────────
 
+  /// The rows showing under [n].
+  List<BrowseNode> _under(BrowseNode n) {
+    final start = rows.indexWhere((r) => r.key == n.key) + 1;
+    if (start == 0) return const [];
+    var end = start;
+    while (end < rows.length && rows[end].key.startsWith('${n.key}/')) {
+      end++;
+    }
+    return rows.sublist(start, end);
+  }
+
   void _onLibrary() {
     var changed = false;
     if (library.query != _query) {
       _query = library.query;
+      listing++;
       changed = true; // Flet collapses everything on every keystroke.
     }
     // Albums share the Tracks view's sort, as in Flet.
     if (library.sort != _trackSort) {
       _trackSort = library.sort;
+      listing++;
       if (view == LibraryView.albums) changed = true;
     }
     if (library.repository != null && !_opened) {
@@ -327,9 +363,10 @@ class BrowseController extends ChangeNotifier {
 
   int _playlistGeneration = 0;
 
-  void _reset() {
+  void _reset({bool keepOpen = false}) {
     _generation++;
-    _expanded.clear();
+    lastFold = null;
+    if (!keepOpen) _expanded.clear();
     if (view == LibraryView.tracks) {
       rows = const [];
       notifyListeners();
@@ -416,6 +453,7 @@ class BrowseController extends ChangeNotifier {
     } finally {
       if (gen == _generation) loading = false;
     }
+    lastFold = null;
     _flatten();
     notifyListeners();
   }

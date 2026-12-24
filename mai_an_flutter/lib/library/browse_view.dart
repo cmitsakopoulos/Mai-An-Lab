@@ -154,13 +154,19 @@ class BrowseList extends StatelessWidget {
                   ],
                 );
               }
-              return ListView.builder(
+              return _FoldingRows(
+                // Each view keeps its place; a new search or order starts at
+                // the top.
+                key: PageStorageKey(
+                  'library-${controller.view.name}-${controller.listing}',
+                ),
+                fold: controller.lastFold,
+                rows: rows,
                 padding: EdgeInsets.only(
                   top: topPadding,
                   bottom: bottomPadding,
                 ),
-                itemCount: rows.length,
-                itemBuilder: (context, i) => _row(context, rows[i], playing),
+                row: (n) => _row(context, n, playing),
               );
             },
           ),
@@ -240,6 +246,109 @@ class BrowseList extends StatelessWidget {
           onShuffle: () => playlists.play(context, playlist, shuffle: true),
         ),
       };
+}
+
+/// The rows, unfolding from under the one that was opened and folding back
+/// under it. Only as many as fit the screen move, as one block: the rest wait
+/// below it until it is done, so a genre of a thousand artists opens as easily
+/// as one of three.
+class _FoldingRows extends StatefulWidget {
+  const _FoldingRows({
+    required PageStorageKey<String> super.key,
+    required this.fold,
+    required this.rows,
+    required this.padding,
+    required this.row,
+  });
+
+  final Fold? fold;
+  final List<BrowseNode> rows;
+  final EdgeInsets padding;
+  final Widget Function(BrowseNode) row;
+
+  @override
+  State<_FoldingRows> createState() => _FoldingRowsState();
+}
+
+class _FoldingRowsState extends State<_FoldingRows>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _size;
+  late final _eased = _size.drive(CurveTween(curve: Tokens.curveIn));
+
+  /// The fold under way. One from before this list was shown is over.
+  Fold? _fold;
+
+  /// No row is lower than this.
+  static const _least = 48.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _size = AnimationController(vsync: this, duration: Tokens.motionBase)
+      ..addStatusListener(_done);
+  }
+
+  void _done(AnimationStatus status) {
+    if (status.isCompleted && mounted) setState(() => _fold = null);
+  }
+
+  @override
+  void didUpdateWidget(_FoldingRows old) {
+    super.didUpdateWidget(old);
+    final fold = widget.fold;
+    if (identical(fold, old.fold)) return;
+    if (fold == null ||
+        fold.rows.isEmpty ||
+        MediaQuery.disableAnimationsOf(context)) {
+      _fold = null;
+      return;
+    }
+    _fold = fold;
+    _size.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _size.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = widget.rows, fold = _fold;
+    final at = fold == null ? -1 : rows.indexWhere((r) => r.key == fold.key);
+    // Unchanged below the opened row, so its place in the list holds.
+    if (fold == null || at < 0) {
+      return ListView.builder(
+        padding: widget.padding,
+        itemCount: rows.length,
+        itemBuilder: (context, i) => widget.row(rows[i]),
+      );
+    }
+    final fits = (MediaQuery.sizeOf(context).height / _least).ceil();
+    // Those being opened are in the rows already; those being closed aren't.
+    final skip = fold.open ? fold.rows.length : 0;
+    return ListView.builder(
+      padding: widget.padding,
+      itemCount: rows.length - skip + 1,
+      itemBuilder: (context, i) => i <= at
+          ? widget.row(rows[i])
+          : i == at + 1
+          ? IgnorePointer(
+              ignoring: !fold.open,
+              child: SizeTransition(
+                sizeFactor: fold.open ? _eased : ReverseAnimation(_eased),
+                alignment: Alignment.topCenter,
+                child: Column(
+                  children: [
+                    for (final r in fold.rows.take(fits)) widget.row(r),
+                  ],
+                ),
+              ),
+            )
+          : widget.row(rows[i - 1 + skip]),
+    );
+  }
 }
 
 /// "… · 5 not on this phone", or "… · not on this phone" when none of it is.

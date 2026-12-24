@@ -88,20 +88,26 @@ class MediaRow extends StatelessWidget {
           padding: EdgeInsets.only(left: leftPad, right: rightPad),
           child: Row(
             children: [
-              if (selected case final ticked?)
-                SizedBox(
-                  width: 42,
-                  child: Checkbox(
-                    value: ticked,
-                    onChanged: onTap == null ? null : (_) => onTap!(),
+              AnimatedSwitcher(
+                duration: Tokens.motionFast,
+                child: switch (selected) {
+                  final ticked? => SizedBox(
+                    // The switcher drops the old child at once without keys.
+                    key: const ValueKey('tick'),
+                    width: 42,
+                    child: Checkbox(
+                      value: ticked,
+                      onChanged: onTap == null ? null : (_) => onTap!(),
+                    ),
                   ),
-                )
-              else
-                FormatBadge(
-                  label: badge,
-                  tone: badgeTone,
-                  highlighted: badgeHighlighted ?? playing,
-                ),
+                  null => FormatBadge(
+                    key: const ValueKey('badge'),
+                    label: badge,
+                    tone: badgeTone,
+                    highlighted: badgeHighlighted ?? playing,
+                  ),
+                },
+              ),
               SizedBox(width: isSearch ? 12 : 16),
               Expanded(
                 child: Column(

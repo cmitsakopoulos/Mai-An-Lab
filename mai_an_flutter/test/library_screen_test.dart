@@ -119,6 +119,60 @@ void main() {
     );
   });
 
+  testWidgets('each view comes back where it was left', (tester) async {
+    tester.view.physicalSize = const Size(360, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final db = sqlite3.open(path);
+    for (var i = 2; i < 60; i++) {
+      final n = '$i'.padLeft(2, '0');
+      db.execute(
+        "INSERT INTO artists (id, name, album_count, track_count) "
+        "VALUES ($i, 'Artist $n', 1, 1)",
+      );
+      db.execute(
+        "INSERT INTO albums (id, artist_id, title, track_count) "
+        "VALUES ($i, $i, 'Album $n', 1)",
+      );
+      db.execute(
+        "INSERT INTO tracks (album_id, title, path) "
+        "VALUES ($i, 'Song $n', '/m/x$n.mp3')",
+      );
+    }
+    db.close();
+    final lib = LibraryController(() => LibraryRepository.open(path));
+    await tester.runAsync(lib.load);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: LibraryScreen(
+          controller: lib,
+          browse: BrowseController(lib, views: LibraryView.values),
+          player: ValueNotifier<PlayerController?>(null),
+          haptics: Haptics(const HapticsConfig(enabled: false)),
+        ),
+      ),
+    );
+    Future<void> view(String name) async {
+      await tester.tap(find.byTooltip(name));
+      for (var i = 0; i < 3; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pumpAndSettle();
+      }
+    }
+
+    await view('Artists');
+    await tester.drag(find.text('Artist 08'), const Offset(0, -500));
+    await tester.pumpAndSettle();
+    final y = tester.getTopLeft(find.text('Artist 14')).dy;
+    await view('Albums');
+    expect(find.text('Album 02'), findsOneWidget);
+    await view('Artists');
+    expect(tester.getTopLeft(find.text('Artist 14')).dy, y);
+  });
+
   testWidgets('track menu, selection, playlists and delete', (tester) async {
     tester.view.physicalSize = const Size(360 * 3, 760 * 3);
     tester.view.devicePixelRatio = 3;

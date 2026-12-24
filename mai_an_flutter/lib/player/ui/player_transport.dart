@@ -34,6 +34,8 @@ class PlayerTransport {
   QueueEntry? get _row {
     final computer = remote;
     if (computer == null) return player.nowPlaying;
+    // Until the computer is heard from, the song this phone kept.
+    if (computer.now == null) return player.nowPlaying;
     final index = computer.currentQueueIndex;
     return index == null ? null : player.queue.entries[index];
   }

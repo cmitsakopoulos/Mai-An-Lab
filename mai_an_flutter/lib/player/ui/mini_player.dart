@@ -3,6 +3,7 @@ import 'package:flutter/semantics.dart';
 
 import '../../ui/dock_material.dart';
 import '../../ui/frost.dart';
+import '../../ui/reveal.dart';
 import '../../ui/tokens.dart';
 import '../player_controller.dart';
 import 'art_hero.dart';
@@ -11,20 +12,28 @@ import 'now_playing.dart';
 import 'outline_progress.dart';
 import 'player_transport.dart';
 import 'queue_lever.dart';
-import 'swipe_song.dart';
 
 /// The floating pill above the tab bar: the cover filling its left end, what
 /// plays, and play/pause. Its outline is the progress of the song. A tap or a
-/// pull up opens the player; a swipe changes the song, going back too. Holding
-/// play/pause goes through the queue ([QueueLever]).
+/// pull up opens the player; holding play/pause goes through the queue
+/// ([QueueLever]).
 /// Hidden until something has played; dimmed when playback stopped.
 class MiniPlayer extends StatefulWidget {
-  const MiniPlayer({super.key, required this.player, this.grouped = false});
+  const MiniPlayer({
+    super.key,
+    required this.player,
+    this.grouped = false,
+    this.arrives = false,
+  });
 
   final PlayerController player;
 
   /// True when inside [AppShell]'s bottom [BackdropGroup].
   final bool grouped;
+
+  /// True when it comes to a page already on screen: it then rises from the
+  /// tab bar with the song it has, as it does for the first song ever.
+  final bool arrives;
 
   @override
   State<MiniPlayer> createState() => _MiniPlayerState();
@@ -38,8 +47,13 @@ class _MiniPlayerState extends State<MiniPlayer> {
   /// so the page itself can't be pulled up from here.
   final _pull = ValueNotifier(0.0);
   static const _opensAt = 32.0;
+  static const _rises = Duration(milliseconds: 280);
 
   late final _lever = QueueLever(player);
+
+  /// The pill without its margins, for the player to grow out of.
+  final _glass = GlobalKey();
+  final _coverTag = Object();
 
   @override
   void dispose() {
@@ -50,7 +64,12 @@ class _MiniPlayerState extends State<MiniPlayer> {
 
   void _open() {
     _pull.value = 0;
-    NowPlaying.open(context, player);
+    NowPlaying.open(
+      context,
+      player,
+      pill: () => _glass.currentContext?.findRenderObject() as RenderBox?,
+      coverTag: _coverTag,
+    );
   }
 
   void _pullBy(double dy) {
@@ -76,11 +95,14 @@ class _MiniPlayerState extends State<MiniPlayer> {
       ]),
       builder: (context, _) {
         final transport = PlayerTransport(player);
-        if (transport.remote == null &&
-            (!player.hasEverPlayed || player.nowPlaying == null)) {
-          return const SizedBox.shrink();
-        }
-        return _pill(context, transport);
+        final empty =
+            transport.remote?.now == null &&
+            (!player.hasEverPlayed || player.nowPlaying == null);
+        return Reveal(
+          arrives: widget.arrives,
+          duration: _rises,
+          child: empty ? null : _pill(context, transport),
+        );
       },
     );
     return ValueListenableBuilder(
@@ -121,6 +143,7 @@ class _MiniPlayerState extends State<MiniPlayer> {
         ),
         margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
         child: Stack(
+          key: _glass,
           children: [
             GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -146,18 +169,12 @@ class _MiniPlayerState extends State<MiniPlayer> {
                         const CustomSemanticsAction(label: 'Previous song'):
                             transport.previous,
                       },
-                      // The song slides under the pill's edge and buttons.
+                      // Names coming in slide under the pill's edge and button.
                       child: ClipRect(
-                        child: SwipeSong(
-                          onNext: transport.next,
-                          onPrevious: transport.previous,
-                          // The names decide the height, which grows with
-                          // large text; the cover fills what there is.
-                          child: ListenableBuilder(
-                            listenable: _lever,
-                            builder: (context, _) =>
-                                _song(context, transport, accent),
-                          ),
+                        child: ListenableBuilder(
+                          listenable: _lever,
+                          builder: (context, _) =>
+                              _song(context, transport, accent),
                         ),
                       ),
                     ),
@@ -260,6 +277,7 @@ class _MiniPlayerState extends State<MiniPlayer> {
   /// The pill itself cuts its corners.
   Widget _art(String? path) => ArtHero(
     path: path,
+    tag: _coverTag,
     radius: 0,
     child: Artwork(
       path: path,

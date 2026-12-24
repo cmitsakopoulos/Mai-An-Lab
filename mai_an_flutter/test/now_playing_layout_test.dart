@@ -132,18 +132,16 @@ final queue = find.text('Queue');
 final art = find.byType(ArtHero);
 final playing = find.byWidgetPredicate((w) => w is PlayPauseIcon && w.playing);
 
-/// Where the player's page stands: 0 filling the screen, 1 gone.
-double pageGone(WidgetTester tester) => tester
-    .widget<FractionalTranslation>(
-      find
-          .ancestor(
-            of: find.byType(NowPlaying),
-            matching: find.byType(FractionalTranslation),
-          )
-          .first,
-    )
-    .translation
-    .dy;
+/// The top of the player's page, which the mini player grows into.
+double pageTop(WidgetTester tester) {
+  final page = find.byType(NowPlaying);
+  final clip = tester.widget<ClipRRect>(
+    find.ancestor(of: page, matching: find.byType(ClipRRect)).first,
+  );
+  return clip.clipBehavior == Clip.none
+      ? 0
+      : clip.clipper!.getClip(tester.getSize(page)).top;
+}
 
 void main() {
   for (final (size, scale) in [
@@ -274,6 +272,48 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getRect(button), last);
       expect(p.queue.currentIndex, 0);
+    });
+  }
+
+  for (final size in const [Size(393, 852), Size(852, 393)]) {
+    testWidgets('$size: one cover goes between its two places', (tester) async {
+      await openPlayer(tester, size, 1, Brightness.dark);
+      final going = find.byType(CoverInFlight);
+      Rect cover() => tester.getRect(find.byType(ArtHero));
+      final large = cover();
+      expect(going, findsNothing);
+      await reveal(tester, find.text('Lyrics').last);
+      await tester.tap(find.text('Lyrics').last);
+      await tester.pump();
+      expect(tester.getRect(going), rectMoreOrLessEquals(large, epsilon: 1));
+      await tester.pump(const Duration(milliseconds: 80));
+      final part = tester.getRect(going);
+      expect(part.width, inExclusiveRange(48, large.width));
+      expect(part.width, moreOrLessEquals(part.height, epsilon: .1));
+      // Back before it got there: it turns round where it is.
+      await tester.tap(find.text('Lyrics').last);
+      await tester.pump();
+      expect(tester.getRect(going), rectMoreOrLessEquals(part, epsilon: 8));
+      await tester.pumpAndSettle();
+      expect(going, findsNothing);
+      expect(find.byType(LyricsPanel), findsNothing);
+      expect(cover(), large);
+      await tester.tap(find.text('Lyrics').last);
+      await tester.pumpAndSettle();
+      expect(going, findsNothing);
+      expect(cover().size, const Size(48, 48));
+      // At once with Reduce Motion.
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lyrics').last);
+      await tester.pump();
+      expect(going, findsNothing);
+      expect(find.byType(LyricsPanel), findsNothing);
+      expect(cover(), large);
     });
   }
 
@@ -481,6 +521,50 @@ void main() {
     expect(find.byType(NowPlaying), findsNothing);
   }, variant: phones);
 
+  for (final (name, turned) in [('Back', false), ('a turned phone', true)]) {
+    testWidgets('$name while a finger pulls the player down: the app still '
+        'takes taps', (tester) async {
+      final p = await openPlayer(
+        tester,
+        const Size(400, 800),
+        1,
+        Brightness.dark,
+      );
+      final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
+      final g = await tester.startGesture(const Offset(200, 200));
+      for (var i = 0; i < 4; i++) {
+        await g.moveBy(const Offset(0, 30));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(nav.userGestureInProgress, isTrue);
+      if (turned) {
+        await tester.binding.setSurfaceSize(const Size(800, 400));
+      } else {
+        nav.pop();
+      }
+      await tester.pump(const Duration(milliseconds: 40));
+      // The finger goes on for a while.
+      for (var i = 0; i < 4; i++) {
+        await g.moveBy(const Offset(0, 5));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(nav.userGestureInProgress, isFalse);
+      if (turned) await tester.binding.setSurfaceSize(const Size(400, 800));
+      await tester.pumpAndSettle();
+      if (!turned) {
+        expect(find.byType(NowPlaying), findsNothing);
+        await tester.tap(find.text(p.nowPlaying!.title));
+        await tester.pumpAndSettle();
+      }
+      expect(find.byType(NowPlaying), findsOneWidget);
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(find.byType(NowPlaying), findsNothing);
+    }, variant: phones);
+  }
+
   testWidgets('the artwork stays square while the player opens', (
     tester,
   ) async {
@@ -581,16 +665,16 @@ void main() {
     final g = await tester.startGesture(tester.getCenter(art));
     await g.moveBy(const Offset(0, 40));
     await tester.pump();
-    final from = pageGone(tester);
+    final from = pageTop(tester);
     await g.moveBy(const Offset(0, 80));
     await tester.pump();
-    expect(pageGone(tester) - from, closeTo(.1, .001));
+    expect(pageTop(tester) - from, closeTo(80, .1));
     // Not far enough, and let go slowly: it goes back up.
     await tester.pump(const Duration(milliseconds: 300));
     await g.up();
     await tester.pumpAndSettle();
     expect(find.byType(NowPlaying), findsOneWidget);
-    expect(pageGone(tester), 0);
+    expect(pageTop(tester), 0);
 
     // The handle takes it down too, and a tap on it closes.
     await tester.drag(close, const Offset(0, 420));
@@ -630,8 +714,8 @@ void main() {
     await tester.pumpAndSettle();
   }, variant: phones);
 
-  testWidgets('the mini player: a swipe moves with the finger, and screen '
-      'readers get the rest', (tester) async {
+  testWidgets('the mini player: a swipe does nothing, and screen readers '
+      'can still change the song', (tester) async {
     final p = await openPlayer(
       tester,
       const Size(400, 800),
@@ -644,13 +728,13 @@ void main() {
     final x = tester.getTopLeft(mini).dx;
     final g = await tester.startGesture(tester.getCenter(mini));
     await g.moveBy(const Offset(-20, 0));
-    await g.moveBy(const Offset(-24, 0));
+    await g.moveBy(const Offset(-150, 0));
     await tester.pump();
-    expect(tester.getTopLeft(mini).dx, lessThan(x - 15));
-    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.getTopLeft(mini).dx, x);
     await g.up();
     await tester.pumpAndSettle();
-    expect(tester.getTopLeft(mini).dx, x, reason: 'a short pull springs back');
+    expect(p.queue.currentIndex, 0);
+    expect(find.byType(NowPlaying), findsNothing);
 
     // The cover fills the left end, and the progress is the pill's outline.
     final pill = tester.getRect(
@@ -676,7 +760,6 @@ void main() {
       for (final id in node.getSemanticsData().customSemanticsActionIds!)
         CustomSemanticsAction.getAction(id)?.label,
     ], contains('Previous song'));
-    expect(p.currentPath, isNotEmpty);
   }, variant: phones);
 
   testWidgets('swiping the cover changes the song; a short pull does not', (

@@ -285,6 +285,8 @@ class AudioPlayerHandler extends BaseAudioHandler
   int get length => _playlist.children.length;
   @override
   String? artFor(String src) => _artById[src]?.toFilePath();
+  @override
+  Future<void> findArt(QueueEntry row) => _ensureArt(mediaItemFor(row));
 
   @override
   void setPaths({required String ledgerPath, required String resumePath}) {
@@ -577,7 +579,7 @@ class AudioPlayerHandler extends BaseAudioHandler
   // a downscaled JPEG in the app cache. Done here so it keeps working through
   // background auto-advance. Keyed by item id; null = no art found.
   final Map<String, Uri?> _artById = {};
-  final Set<String> _artPending = {};
+  final Map<String, Future<void>> _artPending = {};
   final Map<String, String?> _sidecarByFolder = {};
 
   /// The artwork of [paths] changed on disk (the Mac's tag editor, 4.2.0):
@@ -629,9 +631,10 @@ class AudioPlayerHandler extends BaseAudioHandler
     mediaItem.add(cur.copyWith(duration: d));
   }
 
-  void _ensureArt(MediaItem item) {
+  Future<void> _ensureArt(MediaItem item) async {
     final src = item.id;
-    if (_artById.containsKey(src) || _artPending.contains(src)) return;
+    if (_artById.containsKey(src)) return;
+    if (_artPending[src] case final pending?) return pending;
     final String path;
     if (src.startsWith('file://')) {
       path = srcToPath(src);
@@ -647,8 +650,7 @@ class AudioPlayerHandler extends BaseAudioHandler
         (album.isEmpty || album == 'Unknown Album' || album == 'Flet Music')
         ? path
         : '${item.artist ?? ''}\u0000$album';
-    _artPending.add(src);
-    () async {
+    return _artPending[src] = () async {
       final sidecar = await _sidecarFor(path);
       final resolved = await MaianNative.resolveArtwork(
         path: path,

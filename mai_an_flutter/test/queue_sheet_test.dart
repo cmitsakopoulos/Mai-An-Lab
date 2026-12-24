@@ -157,18 +157,20 @@ void main() {
     () => tester.fling(find.text(title), const Offset(-260, 0), 1500),
   );
 
-  /// Drags [title]'s handle [rows] rows down.
-  Future<void> move(WidgetTester tester, String title, double rows) =>
-      act(tester, () async {
-        final y = tester.getCenter(find.text(title)).dy;
-        final g = await tester.startGesture(Offset(370, y + 6));
-        for (var i = 0; i < 10; i++) {
-          await g.moveBy(Offset(0, rows * 58 / 10));
-          await tester.pump(const Duration(milliseconds: 30));
-        }
-        await tester.pump(const Duration(milliseconds: 300));
-        await g.up();
-      });
+  /// Holds [title] and drags it [rows] rows down.
+  Future<void> move(WidgetTester tester, String title, double rows) async {
+    // Outside [act]: the hold is timed by the test's clock.
+    final g = await tester.startGesture(
+      tester.getCenter(find.text(title)) + const Offset(0, 6),
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    for (var i = 0; i < 10; i++) {
+      await g.moveBy(Offset(0, rows * 58 / 10));
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    await tester.pump(const Duration(milliseconds: 300));
+    await act(tester, g.up);
+  }
 
   Future<void> close(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
@@ -443,6 +445,51 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('a held song that was moved shows no menu, even back where it '
+      'was; let go in place, it does', (tester) async {
+    await open(tester, picks: 4);
+    final before = titles();
+    await move(tester, 'Song 1', 2);
+    await tester.pumpAndSettle();
+    expect(titles(), isNot(before));
+    expect(find.text('Remove from queue'), findsNothing);
+
+    final now = titles();
+    final g = await tester.startGesture(tester.getCenter(find.text('Song 3')));
+    await tester.pump(const Duration(milliseconds: 600));
+    await g.moveBy(const Offset(0, 60));
+    await tester.pump(const Duration(milliseconds: 300));
+    await g.moveBy(const Offset(0, -60));
+    await tester.pump(const Duration(milliseconds: 300));
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(titles(), now);
+    expect(find.text('Remove from queue'), findsNothing);
+
+    final still = await tester.startGesture(
+      tester.getCenter(find.text('Song 3')),
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    await still.moveBy(const Offset(2, 5));
+    await still.up();
+    await tester.pumpAndSettle();
+    expect(titles(), now);
+    expect(find.text('Remove from queue'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('shuffled, a held song still shows its menu', (tester) async {
+    await open(tester, picks: 4);
+    await act(tester, () async => p.setShuffleOrder(true));
+    await tester.longPress(
+      find.textContaining(RegExp(r'^Song \d+$')).hitTestable().last,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Remove from queue'), findsOneWidget);
+    expect(find.text('Play next'), findsNothing);
+    await close(tester);
+  });
+
   testWidgets('screen readers can remove a song', (tester) async {
     final handle = tester.ensureSemantics();
     await open(tester);
@@ -477,7 +524,7 @@ void main() {
 
   testWidgets('10,000 songs: only the rows on screen exist', (tester) async {
     await open(tester, picks: 0, context: 10000);
-    int rows() => find.byIcon(Icons.drag_handle_rounded).evaluate().length;
+    int rows() => find.byType(Dismissible).evaluate().length;
     expect(rows(), lessThan(25));
     expect(find.textContaining('10000 songs'), findsOneWidget);
     final clock = Stopwatch()..start();

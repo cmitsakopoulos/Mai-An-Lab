@@ -142,50 +142,33 @@ Future<void> _playSoulseekTrack(SettingsDeps d, String path) async {
   await player.playTrack(track, context: [track]);
 }
 
-/// main.py's Settings tab as a pushed page (it sits outside the tab bar in
-/// Flet too): settings.py's hub with its search, and the sub-pages the port
-/// has. [initial] opens one directly (`switch_to_settings(subpage)`).
-/// [highlight] opens the hub and smoothly scrolls to + pulses that entry.
+/// Settings: its hub with the search, or [initial] on its own, from where back
+/// goes to whatever opened it. [highlight] opens the hub and smoothly scrolls
+/// to + pulses that entry.
 Future<void> openSettings(
   BuildContext context,
   SettingsDeps deps, {
   SettingsPage? initial,
   SettingsPage? highlight,
-}) => initial != null && initial.inHub
-    ? openHubPage(context, deps, initial)
+}) => initial != null
+    ? openSettingsPage(context, deps, initial)
     : Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => SettingsScreen(
-            deps: deps,
-            initial: initial,
-            highlight: highlight,
-          ),
+          builder: (_) => SettingsScreen(deps: deps, highlight: highlight),
         ),
       );
 
-/// Friends, Party and the link to the Companion live in the Hub (5.3), not
-/// Settings: each is its own page, pushed over whatever opened it. [target]
-/// scrolls to and pulses a row (a Settings search result).
-Future<void> openHubPage(
+/// One page of Settings, or of the Hub (5.3: Friends, Party and the link to
+/// the Companion), pushed over whatever opened it. [target] scrolls to and
+/// pulses a row (a Settings search result).
+Future<void> openSettingsPage(
   BuildContext context,
   SettingsDeps deps,
   SettingsPage page, {
   String? target,
 }) => Navigator.of(context).push(
   MaterialPageRoute<void>(
-    builder: (ctx) => Scaffold(
-      body: SafeArea(
-        top: false,
-        child: SettingsTarget(
-          id: target,
-          child: SubpageFrame(
-            title: page.title,
-            onBack: () => Navigator.of(ctx).maybePop(),
-            child: hubPageBody(deps, page),
-          ),
-        ),
-      ),
-    ),
+    builder: (_) => SettingsSubpage(deps: deps, page: page, target: target),
   ),
 );
 
@@ -219,25 +202,16 @@ Widget hubPageBody(SettingsDeps d, SettingsPage p) => switch (p) {
 };
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({
-    super.key,
-    required this.deps,
-    this.initial,
-    this.highlight,
-  });
+  const SettingsScreen({super.key, required this.deps, this.highlight});
 
   final SettingsDeps deps;
-  final SettingsPage? initial;
   final SettingsPage? highlight;
 
   @override
-  State<SettingsScreen> createState() => SettingsScreenState();
+  State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-@visibleForTesting
-class SettingsScreenState extends State<SettingsScreen> {
-  /// `_current_subpage_name`: null on the hub.
-  late SettingsPage? page = widget.initial;
+class _SettingsScreenState extends State<SettingsScreen> {
   final _search = TextEditingController();
 
   @override
@@ -246,82 +220,83 @@ class SettingsScreenState extends State<SettingsScreen> {
     super.dispose();
   }
 
-  /// The anchor the open page brings into view and pulses (a row-level
-  /// search result); null otherwise.
-  String? _target;
-
-  void open(SettingsPage p) {
-    if (p.inHub) {
-      openHubPage(context, widget.deps, p);
-      return;
-    }
-    setState(() {
-      page = p;
-      _target = null;
-    });
+  void _open(SettingsPage page, {String? target}) {
+    // The keyboard goes with the search it was for, and stays away on the way
+    // back.
+    FocusScope.of(context).unfocus();
+    unawaited(openSettingsPage(context, widget.deps, page, target: target));
   }
-
-  /// A row-level search result: its page, scrolled to the row.
-  void openRow(SettingRow r) {
-    if (r.page.inHub) {
-      openHubPage(context, widget.deps, r.page, target: r.id);
-      return;
-    }
-    setState(() {
-      page = r.page;
-      _target = r.id;
-    });
-  }
-
-  /// `_show_hub`, keeping the search.
-  void showHub() => setState(() {
-    page = null;
-    _target = null;
-  });
 
   @override
-  Widget build(BuildContext context) {
-    // main.py `navigate_back`: a sub-page goes back to the hub, the hub
-    // leaves Settings.
-    return PopScope(
-      canPop: page == null,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        widget.deps.haptics.trigger('swipe_back');
-        showHub();
-      },
-      child: Scaffold(
-        body: SafeArea(
-          top: false,
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 180),
-            child: page == null
-                ? _Hub(
-                    key: const ValueKey('hub'),
-                    search: _search,
-                    onOpen: open,
-                    onOpenRow: openRow,
-                    hasSync: widget.deps.sync != null,
-                    hasFriends: widget.deps.sync?.friends != null,
-                    hasParty: widget.deps.sync?.party != null,
-                    hasIPhoneSoulseek: widget.deps.iphoneSoulseek != null,
-                    hasSharing:
-                        widget.deps.iphoneSharing != null &&
-                        widget.deps.soulseekShares != null,
-                    hasWorkbench: widget.deps.workbench != null,
-                    updater: widget.deps.sync?.updateChecker?.app,
-                    highlight: widget.highlight,
-                  )
-                : KeyedSubtree(key: ValueKey(page), child: _subpage(page!)),
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      top: false,
+      child: _Hub(
+        search: _search,
+        onOpen: _open,
+        onOpenRow: (r) => _open(r.page, target: r.id),
+        hasSync: widget.deps.sync != null,
+        hasFriends: widget.deps.sync?.friends != null,
+        hasParty: widget.deps.sync?.party != null,
+        hasIPhoneSoulseek: widget.deps.iphoneSoulseek != null,
+        hasSharing:
+            widget.deps.iphoneSharing != null &&
+            widget.deps.soulseekShares != null,
+        hasWorkbench: widget.deps.workbench != null,
+        updater: widget.deps.sync?.updateChecker?.app,
+        highlight: widget.highlight,
+      ),
+    ),
+  );
+}
+
+/// A page of Settings or of the Hub.
+class SettingsSubpage extends StatefulWidget {
+  const SettingsSubpage({
+    super.key,
+    required this.deps,
+    required this.page,
+    this.target,
+  });
+
+  final SettingsDeps deps;
+  final SettingsPage page;
+  final String? target;
+
+  @override
+  State<SettingsSubpage> createState() => _SettingsSubpageState();
+}
+
+class _SettingsSubpageState extends State<SettingsSubpage> {
+  /// Left with the button, which has no swipe to feel.
+  bool _tapped = false;
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    onPopInvokedWithResult: (didPop, _) {
+      if (didPop && !_tapped) widget.deps.haptics.trigger('swipe_back');
+    },
+    child: Scaffold(
+      body: SafeArea(
+        top: false,
+        child: SettingsTarget(
+          id: widget.target,
+          child: SubpageFrame(
+            title: widget.page.title,
+            onBack: () {
+              _tapped = true;
+              Navigator.of(context).maybePop();
+            },
+            child: _body(widget.page),
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
 
-  Widget _subpage(SettingsPage p) {
+  Widget _body(SettingsPage p) {
     final d = widget.deps;
-    final body = switch (p) {
+    return switch (p) {
       SettingsPage.companion ||
       SettingsPage.friends ||
       SettingsPage.party => hubPageBody(d, p),
@@ -345,14 +320,10 @@ class SettingsScreenState extends State<SettingsScreen> {
       },
       SettingsPage.about => const AboutGroup(),
     };
-    return SettingsTarget(
-      id: _target,
-      child: SubpageFrame(title: p.title, onBack: showHub, child: body),
-    );
   }
 }
 
-/// `_show_sub_page`: the back chevron and title over the group, in the
+/// The back chevron and title over the group, in the
 /// shared [PageHeader]. Scrolling groups pad by [HeaderInsets.topOf].
 class SubpageFrame extends StatelessWidget {
   const SubpageFrame({
@@ -495,7 +466,6 @@ void notifySettings(
 /// the matching pages and then the matching rows inside them.
 class _Hub extends StatelessWidget {
   const _Hub({
-    super.key,
     required this.search,
     required this.onOpen,
     required this.onOpenRow,

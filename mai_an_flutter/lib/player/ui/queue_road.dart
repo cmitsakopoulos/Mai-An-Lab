@@ -1053,8 +1053,9 @@ class _Recentre extends StatelessWidget {
       return AnimatedSwitcher(
         duration: Tokens.motionBase,
         child: !away
-            ? const SizedBox.shrink()
+            ? const SizedBox.shrink(key: ValueKey('here'))
             : FilledButton.icon(
+                key: const ValueKey('away'),
                 onPressed: () => scroll.animateTo(
                   0,
                   duration: Tokens.motionSlow,

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/app_switch.dart';
 import '../ui/frost.dart';
+import '../ui/reveal.dart';
 import '../ui/tokens.dart';
 
 export '../ui/app_switch.dart';
@@ -902,12 +903,9 @@ class _SettingsDisclosureState extends State<SettingsDisclosure> {
             onTap: () => setState(() => _open = !_open),
           ),
         ),
-        AnimatedSize(
-          duration: Tokens.motionBase,
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topCenter,
+        Reveal(
           child: !_open
-              ? const SizedBox(width: double.infinity)
+              ? null
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [

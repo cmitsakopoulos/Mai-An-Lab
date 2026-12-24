@@ -8,6 +8,7 @@ import '../library/browse_controller.dart' show LibraryView;
 import '../soulseek/soulseek_ui.dart'
     show SoulseekDownloadRow, ResumeDirectDownloads;
 import '../ui/page_header.dart';
+import '../ui/reveal.dart';
 import '../ui/tokens.dart';
 import 'download_dock.dart' show DownloadJobRow, RemoteDownloadJobRow;
 import 'download_queue.dart';
@@ -54,6 +55,10 @@ class DownloadsPage extends StatefulWidget {
 
 class _DownloadsPageState extends State<DownloadsPage> {
   final Set<String> _removingIds = {};
+  final _now = RevealRows();
+
+  /// The history already shown; what comes to it later unfolds.
+  Set<String>? _known;
 
   Future<void> _confirmClear(BuildContext context) async {
     final ok = await showDialog<bool>(
@@ -166,7 +171,6 @@ class _DownloadsPageState extends State<DownloadsPage> {
   @override
   Widget build(BuildContext context) {
     final hPad = Tokens.pagePad(context);
-    final noMotion = MediaQuery.disableAnimationsOf(context);
     return Scaffold(
       backgroundColor: context.tones.bg,
       body: ListenableBuilder(
@@ -182,6 +186,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
               jobs.isNotEmpty || transfers.isNotEmpty || addressed.isNotEmpty;
           final now = DateTime.now();
 
+          final known = _known ??= {for (final rec in history) rec.id};
           final historyWidgets = <Widget>[];
           String? lastDay;
           for (final rec in history) {
@@ -207,51 +212,43 @@ class _DownloadsPageState extends State<DownloadsPage> {
             }
             final removing = _removingIds.contains(rec.id);
             historyWidgets.add(
-              AnimatedSize(
+              Reveal(
                 key: ValueKey('hist-${rec.id}'),
-                duration: noMotion ? Duration.zero : Tokens.motionFast,
-                curve: Curves.easeOutCubic,
-                alignment: Alignment.topCenter,
-                child: AnimatedOpacity(
-                  opacity: removing ? 0.0 : 1.0,
-                  duration: noMotion ? Duration.zero : Tokens.motionFast,
-                  child: removing
-                      ? const SizedBox.shrink()
-                      : Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: _HistoryRow(
-                            record: rec,
-                            onOpen:
-                                rec.outcome == DownloadOutcome.done &&
-                                    widget.onOpenInLibrary != null
-                                ? () {
-                                    Navigator.of(context).pop();
-                                    widget.onOpenInLibrary!(
-                                      rec.kind == 'track'
-                                          ? LibraryView.tracks
-                                          : LibraryView.albums,
-                                      rec.title,
-                                    );
-                                  }
-                                : null,
-                            onRetry: rec.outcome == DownloadOutcome.failed
-                                ? () => _retry(context, rec)
-                                : null,
-                            onSearchAgain: widget.onSearchAgain == null
-                                ? null
-                                : () {
-                                    Navigator.of(context).pop();
-                                    widget.onSearchAgain!(
-                                      rec.title,
-                                      rec.source,
-                                    );
-                                  },
-                            onRemove: widget.queue.household == null
-                                ? null
-                                : () => unawaited(_confirmRemove(context, rec)),
-                          ),
+                arrives: known.add(rec.id),
+                duration: Tokens.motionFast,
+                child: removing
+                    ? null
+                    : Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: _HistoryRow(
+                          record: rec,
+                          onOpen:
+                              rec.outcome == DownloadOutcome.done &&
+                                  widget.onOpenInLibrary != null
+                              ? () {
+                                  Navigator.of(context).pop();
+                                  widget.onOpenInLibrary!(
+                                    rec.kind == 'track'
+                                        ? LibraryView.tracks
+                                        : LibraryView.albums,
+                                    rec.title,
+                                  );
+                                }
+                              : null,
+                          onRetry: rec.outcome == DownloadOutcome.failed
+                              ? () => _retry(context, rec)
+                              : null,
+                          onSearchAgain: widget.onSearchAgain == null
+                              ? null
+                              : () {
+                                  Navigator.of(context).pop();
+                                  widget.onSearchAgain!(rec.title, rec.source);
+                                },
+                          onRemove: widget.queue.household == null
+                              ? null
+                              : () => unawaited(_confirmRemove(context, rec)),
                         ),
-                ),
+                      ),
               ),
             );
           }
@@ -279,18 +276,19 @@ class _DownloadsPageState extends State<DownloadsPage> {
                     const _SectionTitle('Now'),
                     if (widget.queue.soulseek case final s? when s.isIPhone)
                       ResumeDirectDownloads(session: s),
-                    if (!hasNow)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: Text(
-                          'Nothing downloading',
-                          style: TextStyle(
-                            color: context.tones.dim,
-                            fontSize: 13,
+                    ..._now.of(changed: () => setState(() {}), [
+                      if (!hasNow)
+                        Padding(
+                          key: const ValueKey('nothing'),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child: Text(
+                            'Nothing downloading',
+                            style: TextStyle(
+                              color: context.tones.dim,
+                              fontSize: 13,
+                            ),
                           ),
                         ),
-                      )
-                    else ...[
                       for (final job in addressed)
                         Padding(
                           key: ValueKey('remote-${job.uid}'),
@@ -316,7 +314,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                             onSnack: widget.onSnack,
                           ),
                         ),
-                    ],
+                    ]),
                     const SizedBox(height: 12),
                     const _SectionTitle('History'),
                     if (history.isEmpty)

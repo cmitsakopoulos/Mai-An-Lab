@@ -13,6 +13,7 @@ import '../player/ui/mini_player.dart';
 import '../settings/settings_search.dart';
 import '../sync/send.dart';
 import '../sync/sync_manager.dart';
+import '../ui/reveal.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart';
@@ -332,27 +333,30 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     : () => widget.onOpenSettings!(SettingsPage.storage),
               ),
             )
-          else if (browse.view == LibraryView.tracks)
-            _tracksList(
-              topPadding: topChromeHeight,
-              bottomPadding: listBottomPad,
-            )
           else
-            BrowseList(
-              controller: browse,
-              player: widget.player,
-              onPlayTrack: _playInContext,
-              onTrackMenu: _trackMenu,
-              onAlbumMenu: _albumMenu,
-              onArtistMenu: _artistMenu,
-              onGreyTrack: _greySheet,
-              onPlayGenre: _playGenre,
-              selection: selection,
-              playlists: playlists,
-              onEditArtist: widget.onEditArtist,
-              onCurateGenre: widget.onCurateGenre,
-              topPadding: topChromeHeight,
-              bottomPadding: listBottomPad,
+            FadeOnChange(
+              of: browse.view,
+              child: browse.view == LibraryView.tracks
+                  ? _tracksList(
+                      topPadding: topChromeHeight,
+                      bottomPadding: listBottomPad,
+                    )
+                  : BrowseList(
+                      controller: browse,
+                      player: widget.player,
+                      onPlayTrack: _playInContext,
+                      onTrackMenu: _trackMenu,
+                      onAlbumMenu: _albumMenu,
+                      onArtistMenu: _artistMenu,
+                      onGreyTrack: _greySheet,
+                      onPlayGenre: _playGenre,
+                      selection: selection,
+                      playlists: playlists,
+                      onEditArtist: widget.onEditArtist,
+                      onCurateGenre: widget.onCurateGenre,
+                      topPadding: topChromeHeight,
+                      bottomPadding: listBottomPad,
+                    ),
             ),
         ],
       ),
@@ -362,31 +366,41 @@ class _LibraryScreenState extends State<LibraryScreen> {
       fit: StackFit.expand,
       children: [
         content,
-        if (selection.active)
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: shellBottom + 8,
-            child: _SelectionBar(
-              selection: selection,
-              onPlay: () => _selectionPlay(replace: true),
-              onQueue: () => _selectionPlay(replace: false),
-              onAddToPlaylist: () =>
-                  _addToPlaylist(selection.tracks, fromSelection: true),
-              canWritePlaylists: controller.canWrite,
-              sendTarget: _keepTarget,
-              onSend: () => _send(selection.tracks),
-              onConvert: _canConvert
-                  ? () => _convert([...selection.tracks, ...selection.grey])
-                  : null,
-              greyCount: selection.grey.length,
-              onKeep: () {
-                final songs = selection.grey;
-                selection.exit();
-                unawaited(_keepGrey(songs));
-              },
-            ),
+        // It rises from behind the bars at the bottom, and goes back there.
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: shellBottom,
+          child: Reveal(
+            child: !selection.active
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: _SelectionBar(
+                      selection: selection,
+                      onPlay: () => _selectionPlay(replace: true),
+                      onQueue: () => _selectionPlay(replace: false),
+                      onAddToPlaylist: () =>
+                          _addToPlaylist(selection.tracks, fromSelection: true),
+                      canWritePlaylists: controller.canWrite,
+                      sendTarget: _keepTarget,
+                      onSend: () => _send(selection.tracks),
+                      onConvert: _canConvert
+                          ? () => _convert([
+                              ...selection.tracks,
+                              ...selection.grey,
+                            ])
+                          : null,
+                      greyCount: selection.grey.length,
+                      onKeep: () {
+                        final songs = selection.grey;
+                        selection.exit();
+                        unawaited(_keepGrey(songs));
+                      },
+                    ),
+                  ),
           ),
+        ),
         if (_standalone)
           Positioned(
             left: 0,
@@ -418,6 +432,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             : null;
         final picking = selection.active;
         return ListView.builder(
+          key: PageStorageKey('library-tracks-${browse.listing}'),
           padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
           // A fixed extent lets Flutter lay out only the visible rows and
           // jump-scroll without measuring the rest.

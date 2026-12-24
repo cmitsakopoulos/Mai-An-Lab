@@ -121,8 +121,8 @@ Future<void> streamGrey(
     if (next) {
       remote.queueNextOnPhone(row);
       say('Plays next when playback returns to this phone');
-    } else {
-      await remote.select([row], 0);
+    } else if (!await remote.select([row], 0)) {
+      return streamGrey(sync, player, t, say: say);
     }
     return;
   }
@@ -281,10 +281,7 @@ Future<void> showGreySheet(
                 subtitle: Text(
                   kept
                       ? 'Waiting for it · ${keepWhen ?? 'it comes on its own'}'
-                      : [
-                          if (facts.isNotEmpty) facts,
-                          ?keepWhen,
-                        ].join(' · '),
+                      : [if (facts.isNotEmpty) facts, ?keepWhen].join(' · '),
                   style: TextStyle(color: sheet.tones.dim, fontSize: 12),
                 ),
                 enabled: kept || why == null,

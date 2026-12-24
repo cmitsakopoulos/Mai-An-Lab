@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -24,16 +25,27 @@ class NowPlaying extends StatefulWidget {
 
   final PlayerController player;
 
-  static Future<void> open(BuildContext context, PlayerController player) =>
-      Navigator.of(
-        context,
-      ).push<void>(PlayerRoute(builder: (_) => NowPlaying(player: player)));
+  /// Grows out of the mini player at [pill], whose cover flies under
+  /// [coverTag].
+  static Future<void> open(
+    BuildContext context,
+    PlayerController player, {
+    RenderBox? Function()? pill,
+    Object? coverTag,
+  }) => Navigator.of(context).push<void>(
+    PlayerRoute(
+      pill: pill,
+      coverTag: coverTag,
+      builder: (_) => NowPlaying(player: player),
+    ),
+  );
 
   @override
   State<NowPlaying> createState() => _NowPlayingState();
 }
 
-class _NowPlayingState extends State<NowPlaying> {
+class _NowPlayingState extends State<NowPlaying>
+    with SingleTickerProviderStateMixin {
   PlayerController get p => widget.player;
 
   /// The lyrics shown in place of the artwork (5.1).
@@ -46,8 +58,46 @@ class _NowPlayingState extends State<NowPlaying> {
   /// The time under the finger on the seek bar.
   final _held = ValueNotifier<Duration?>(null);
 
+  // ── the cover between its two places ─────────────────────────────────────
+  // The lyrics take the large cover's place, and it shrinks into the small one
+  // beside the names; back again when they close. On the way both places are
+  // laid out, empty, and one cover goes between them.
+
+  /// 0 with the cover, 1 with the lyrics.
+  late final _swap = AnimationController(
+    vsync: this,
+    duration: Tokens.motionSlow,
+  );
+  late final _swapped = CurvedAnimation(
+    parent: _swap,
+    curve: Tokens.curveIn,
+    reverseCurve: Tokens.curveIn.flipped,
+  );
+  final _screen = GlobalKey(), _large = GlobalKey(), _small = GlobalKey();
+
+  Rect? _placeOf(GlobalKey key) {
+    final place = key.currentContext?.findRenderObject();
+    final screen = _screen.currentContext?.findRenderObject();
+    if (place is! RenderBox || !place.hasSize || screen == null) return null;
+    return MatrixUtils.transformRect(
+      place.getTransformTo(screen),
+      Offset.zero & place.size,
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    // What the swap put away is let go at its end.
+    _swap.addStatusListener((status) {
+      if (!status.isAnimating && mounted) setState(() {});
+    });
+  }
+
   @override
   void dispose() {
+    _swapped.dispose();
+    _swap.dispose();
     _held.dispose();
     _scroll.dispose();
     super.dispose();
@@ -55,6 +105,11 @@ class _NowPlayingState extends State<NowPlaying> {
 
   void _toggleLyrics() {
     setState(() => _lyrics = !_lyrics);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _swap.value = _lyrics ? 1 : 0;
+    } else {
+      _lyrics ? _swap.forward() : _swap.reverse();
+    }
     // Bring the new panel into view when the toggle was below the fold.
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
@@ -73,6 +128,7 @@ class _NowPlayingState extends State<NowPlaying> {
   }
 
   void _dragEnd(double velocity) {
+    if (!mounted) return;
     PlayerRoute.of(context)?.dragEnd(velocity);
     if (_up > 40 && velocity < -500) QueueSheet.open(context, p);
   }
@@ -80,6 +136,8 @@ class _NowPlayingState extends State<NowPlaying> {
   @override
   Widget build(BuildContext context) {
     final accent = controlAccent(context);
+    final controls =
+        PlayerRoute.of(context)?.controls ?? kAlwaysCompleteAnimation;
     // The middle of the screen, from where the page under the handle begins.
     final middle =
         MediaQuery.sizeOf(context).height / 2 -
@@ -98,6 +156,7 @@ class _NowPlayingState extends State<NowPlaying> {
           builder: (context, _) {
             final transport = PlayerTransport(p);
             return Stack(
+              key: _screen,
               fit: StackFit.expand,
               children: [
                 ArtBackdrop(
@@ -105,19 +164,24 @@ class _NowPlayingState extends State<NowPlaying> {
                   next: transport.nextArt,
                   tint: accent,
                 ),
-                SafeArea(
-                  child: Column(
-                    children: [
-                      const _Handle(key: ValueKey('close player')),
-                      Expanded(
-                        child: LayoutBuilder(
-                          builder: (context, box) =>
-                              _page(context, box, middle, transport, accent),
+                FadeTransition(
+                  opacity: controls,
+                  child: SafeArea(
+                    child: Column(
+                      children: [
+                        const _Handle(key: ValueKey('close player')),
+                        Expanded(
+                          child: LayoutBuilder(
+                            builder: (context, box) =>
+                                _page(context, box, middle, transport, accent),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
+                if (_swap.isAnimating)
+                  IgnorePointer(child: _coverBetween(transport.art)),
               ],
             );
           },
@@ -125,6 +189,58 @@ class _NowPlayingState extends State<NowPlaying> {
       ),
     );
   }
+
+  Widget _coverBetween(String? path) => AnimatedBuilder(
+    animation: _swapped,
+    child: CoverInFlight(path: path),
+    builder: (context, child) {
+      final large = _placeOf(_large), small = _placeOf(_small);
+      // The place it goes to is there from the second frame on.
+      final from = large ?? small, to = small ?? large;
+      if (from == null || to == null) return const SizedBox.shrink();
+      final t = _swapped.value;
+      var rect = Rect.lerp(from, to, t)!;
+      if (to.top > from.bottom) {
+        // Down to the names only once it is small, so that it doesn't cover
+        // them on the way.
+        final down = const Interval(.7, 1).transform(t);
+        rect = rect.shift(
+          Offset(0, lerpDouble(from.bottom, to.bottom, down)! - rect.bottom),
+        );
+      }
+      return Stack(
+        children: [
+          Positioned.fromRect(
+            rect: rect,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(_Cover.radius),
+                boxShadow: BoxShadow.lerpList(_Cover.shadow, null, t),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(
+                  lerpDouble(_Cover.radius, Tokens.radiusThumb, t)!,
+                ),
+                child: child,
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+
+  /// One of the cover's two places. It shows nothing while the cover is
+  /// between them, and only the place it is in or goes to is met by the mini
+  /// player's.
+  Widget _place(GlobalKey key, {required bool here, required Widget child}) =>
+      HeroMode(
+        enabled: here,
+        child: Opacity(
+          opacity: _swap.isAnimating ? 0 : 1,
+          child: KeyedSubtree(key: key, child: child),
+        ),
+      );
 
   /// The cover on a large tablet.
   static const _widest = 640.0;
@@ -149,14 +265,12 @@ class _NowPlayingState extends State<NowPlaying> {
     // a tablet.
     final wide = box.maxWidth > box.maxHeight && box.maxWidth >= 480;
     final pad = Tokens.pagePad(context) + 10;
-    final media = _media(context, transport, accent, pad, large, wide);
+    final media = _media(transport, accent, pad, wide ? middle : null);
     final controls = _controls(context, transport, accent, pad, large, wide);
     if (wide) {
       return Row(
         children: [
-          Expanded(
-            child: _lyrics ? media : _Centred(middle: middle, child: media),
-          ),
+          Expanded(child: media),
           Expanded(
             child: _scroller(
               ConstrainedBox(
@@ -211,56 +325,62 @@ class _NowPlayingState extends State<NowPlaying> {
     ),
   );
 
+  /// The cover or the lyrics; both while one takes the other's place. Beside
+  /// the controls the cover is centred on [middle], else it is right above the
+  /// names.
   Widget _media(
-    BuildContext context,
     PlayerTransport transport,
     Color accent,
     double pad,
-    bool large,
-    bool wide,
-  ) => AnimatedSwitcher(
-    duration: Tokens.motionBase,
-    child: _lyrics
-        ? Padding(
-            key: const ValueKey('lyrics'),
-            padding: EdgeInsets.fromLTRB(pad, 0, pad, 0),
-            child: Column(
-              children: [
-                Expanded(
-                  child: LyricsPanel(
-                    key: _lyricsKey,
-                    player: p,
-                    accent: accent,
-                    seeking: _held,
-                  ),
-                ),
-              ],
+    double? middle,
+  ) {
+    final wide = middle != null;
+    final cover = Padding(
+      padding: EdgeInsets.fromLTRB(pad, wide ? 8 : 0, pad, 0),
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        heightFactor: wide ? 1 : null,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: _widest),
+          child: AspectRatio(
+            aspectRatio: 1,
+            child: _Cover(
+              transport: transport,
+              place: (child) => _place(_large, here: !_lyrics, child: child),
             ),
-          )
-        : Padding(
+          ),
+        ),
+      ),
+    );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (!_lyrics || _swap.isAnimating)
+          IgnorePointer(
             key: const ValueKey('cover'),
-            padding: EdgeInsets.fromLTRB(pad, wide ? 8 : 0, pad, 0),
-            child: Align(
-              // Right above the names.
-              alignment: Alignment.bottomCenter,
-              heightFactor: wide ? 1 : null,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: _widest),
-                      child: AspectRatio(
-                        aspectRatio: 1,
-                        child: _Cover(transport: transport),
-                      ),
-                    ),
-                  ),
-                ],
+            ignoring: _lyrics,
+            child: wide ? _Centred(middle: middle, child: cover) : cover,
+          ),
+        if (_lyrics || _swap.isAnimating)
+          IgnorePointer(
+            key: const ValueKey('lyrics'),
+            ignoring: !_lyrics,
+            child: FadeTransition(
+              opacity: _swapped,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: pad),
+                child: LyricsPanel(
+                  key: _lyricsKey,
+                  player: p,
+                  accent: accent,
+                  seeking: _held,
+                ),
               ),
             ),
           ),
-  );
+      ],
+    );
+  }
 
   Widget _controls(
     BuildContext context,
@@ -319,24 +439,29 @@ class _NowPlayingState extends State<NowPlaying> {
                   children: [
                     // With the lyrics open the cover waits here, and is the way
                     // back to it.
-                    if (_lyrics)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 12),
+                    if (_lyrics || _swap.isAnimating)
+                      _MakesRoom(
+                        room: _swapped,
                         child: Semantics(
                           button: true,
                           label: 'Show the cover',
                           child: GestureDetector(
                             onTap: _toggleLyrics,
-                            child: ArtHero(
-                              path: transport.art,
-                              radius: Tokens.radiusThumb,
-                              child: Artwork(
+                            child: _place(
+                              _small,
+                              here: _lyrics,
+                              child: ArtHero(
                                 path: transport.art,
-                                size: 48,
+                                tag: PlayerRoute.of(context)?.coverTag,
                                 radius: Tokens.radiusThumb,
-                                placeholder: Icons.album_rounded,
-                                placeholderSize: 24,
-                                cacheWidth: ArtHero.smallDecode,
+                                child: Artwork(
+                                  path: transport.art,
+                                  size: 48,
+                                  radius: Tokens.radiusThumb,
+                                  placeholder: Icons.album_rounded,
+                                  placeholderSize: 24,
+                                  cacheWidth: ArtHero.smallDecode,
+                                ),
                               ),
                             ),
                           ),
@@ -503,16 +628,27 @@ class _Handle extends StatelessWidget {
 /// The cover. Swipe it to another song; tap twice on a side for ten seconds
 /// back or forward. It steps back a little while paused.
 class _Cover extends StatefulWidget {
-  const _Cover({required this.transport});
+  const _Cover({required this.transport, required this.place});
   final PlayerTransport transport;
+
+  /// Goes around the cover itself, as large as it is while paused too.
+  final Widget Function(Widget cover) place;
+
+  static const radius = ArtHero.fullRadius;
+  static const shadow = [
+    BoxShadow(
+      blurRadius: 28,
+      spreadRadius: -6,
+      offset: Offset(0, 12),
+      color: Color(0x70000000),
+    ),
+  ];
 
   @override
   State<_Cover> createState() => _CoverState();
 }
 
 class _CoverState extends State<_Cover> {
-  static const _radius = ArtHero.fullRadius;
-
   bool _right = false;
 
   /// Which side shows "10 s": 0 for none.
@@ -569,43 +705,39 @@ class _CoverState extends State<_Cover> {
             scale: t.playing ? 1 : .92,
             duration: Tokens.motionSlow,
             curve: Tokens.curveIn,
-            child: ArtHero(
-              path: t.art,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(_radius),
-                  boxShadow: const [
-                    BoxShadow(
-                      blurRadius: 28,
-                      spreadRadius: -6,
-                      offset: Offset(0, 12),
-                      color: Color(0x70000000),
-                    ),
-                  ],
-                ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Artwork(
-                      path: t.art,
-                      size: null,
-                      radius: _radius,
-                      placeholder: Icons.album_rounded,
-                      placeholderSize: 96,
-                      cacheWidth: 1024,
-                    ),
-                    if (_shown != 0)
-                      Align(
-                        alignment: Alignment(_shown * .7, 0),
-                        child: _TenSeconds(
-                          key: UniqueKey(),
-                          forward: _shown > 0,
-                          onDone: () {
-                            if (mounted) setState(() => _shown = 0);
-                          },
-                        ),
+            child: widget.place(
+              ArtHero(
+                path: t.art,
+                tag: PlayerRoute.of(context)?.coverTag,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(_Cover.radius),
+                    boxShadow: _Cover.shadow,
+                  ),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Artwork(
+                        path: t.art,
+                        size: null,
+                        radius: _Cover.radius,
+                        placeholder: Icons.album_rounded,
+                        placeholderSize: 96,
+                        cacheWidth: 1024,
                       ),
-                  ],
+                      if (_shown != 0)
+                        Align(
+                          alignment: Alignment(_shown * .7, 0),
+                          child: _TenSeconds(
+                            key: UniqueKey(),
+                            forward: _shown > 0,
+                            onDone: () {
+                              if (mounted) setState(() => _shown = 0);
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -614,6 +746,26 @@ class _CoverState extends State<_Cover> {
       ),
     );
   }
+}
+
+/// The small cover's room beside the names, which opens as they move over.
+class _MakesRoom extends StatelessWidget {
+  const _MakesRoom({required this.room, required this.child});
+  final Animation<double> room;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: room,
+    child: child,
+    builder: (_, child) => ClipRect(
+      child: Align(
+        alignment: Alignment.centerLeft,
+        widthFactor: room.value,
+        child: Padding(padding: const EdgeInsets.only(right: 12), child: child),
+      ),
+    ),
+  );
 }
 
 /// Says that a double tap went ten seconds, then goes.
@@ -702,6 +854,15 @@ class _ClosesFromTopState extends State<_ClosesFromTop> {
   void _end(double velocity) {
     _pulling = _fromTop = false;
     widget.onEnd(velocity);
+  }
+
+  @override
+  void dispose() {
+    // The page took another shape under the finger, such as in a turned phone.
+    if (_pulling) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => widget.onEnd(0));
+    }
+    super.dispose();
   }
 
   @override

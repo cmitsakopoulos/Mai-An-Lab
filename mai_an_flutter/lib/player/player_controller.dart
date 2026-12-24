@@ -265,6 +265,8 @@ class PlayerController extends ChangeNotifier {
     final ap = autoplay;
     if (ap != null) {
       ap.enabled = prefs.getBool('play_similar_mode');
+      // Saved both on by an older build: Auto-Play is the one shown as on.
+      if (ap.enabled && queue.shuffle) disableShuffleOrder();
       unawaited(ap.loadHistory());
     }
     _repeat = Repeat.parse(prefs['repeat_mode']);
@@ -365,8 +367,13 @@ class PlayerController extends ChangeNotifier {
     }
     if (remote != null && remote.active) {
       final (rows, start) = PlayQueue.playable(items, idx);
-      if (rows.isNotEmpty) await remote.select(rows, start);
-      return;
+      if (rows.isEmpty || await remote.select(rows, start)) return;
+      return playTrack(
+        target,
+        context: context,
+        generalView: generalView,
+        source: source,
+      );
     }
     _setQueue(items, idx);
     _userChose(target.path);
@@ -380,11 +387,12 @@ class PlayerController extends ChangeNotifier {
   Future<void> selectQueueRow(int index) async {
     if (index < 0 || index >= queue.length) return;
     final remote = computer;
-    if (remote != null && remote.active) {
-      await remote.select(List.of(queue.entries), index);
-    } else {
-      playTrackAt(index);
+    if (remote != null &&
+        remote.active &&
+        await remote.select(List.of(queue.entries), index)) {
+      return;
     }
+    playTrackAt(index);
   }
 
   /// Keep the queue the Companion accepted for its next handback. Loading
@@ -638,6 +646,10 @@ class PlayerController extends ChangeNotifier {
           accepted = true;
           output?.acceptedPhoneOutput();
           _queueMutated();
+          // After a restart on the computer, restore() left this for now.
+          if (returningFrom != null && (autoplay?.anchor.isEmpty ?? false)) {
+            autoplay?.resume(currentPath);
+          }
         } catch (_) {
           // The caller reports refusal and keeps its output.
         } finally {
@@ -804,7 +816,9 @@ class PlayerController extends ChangeNotifier {
 
   /// `audio_engine.is_shuffle = value`: switch play order in place without
   /// swapping the library queue for the set-aside one (unlike [toggleShuffle]).
+  /// Turning it on turns Auto-Play off: only one of them orders the queue.
   void setShuffleOrder(bool value) {
+    if (value && (autoplay?.enabled ?? false)) autoplay!.setMode(false);
     if (queue.shuffle == value) return;
     queue.shuffle = value;
     unawaited(prefs.set('is_shuffle', value));
@@ -892,11 +906,13 @@ class PlayerController extends ChangeNotifier {
   /// The whole library, shuffled, from the current track on. The queue it
   /// replaces is [toggleShuffle]'s to keep.
   Future<void> shuffleLibrary() async {
-    unawaited(prefs.set('is_shuffle', true));
-    final cur = queue.current;
     final lib = [
       for (final t in await libraryTracks()) QueueEntry.fromTrack(t),
     ];
+    // Auto-Play was turned on while the library was read: it was asked last.
+    if (_disposed || (autoplay?.enabled ?? false)) return;
+    final cur = queue.current;
+    unawaited(prefs.set('is_shuffle', true));
     queue.shuffle = true;
     if (lib.isEmpty) {
       _op(() => backend.setShuffle(true));

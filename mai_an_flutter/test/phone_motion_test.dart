@@ -13,6 +13,9 @@ import 'package:mai_an_lab/library/library_screen.dart';
 import 'package:mai_an_lab/main.dart' show MaiAnApp;
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
+import 'package:mai_an_lab/player/ui/art_hero.dart';
+import 'package:mai_an_lab/player/ui/artwork.dart';
+import 'package:mai_an_lab/player/ui/mini_player.dart';
 import 'package:mai_an_lab/player/ui/now_playing.dart';
 import 'package:mai_an_lab/search/landing_controller.dart';
 import 'package:mai_an_lab/search/search_screen.dart';
@@ -120,6 +123,28 @@ void main() {
     },
     variant: _phones,
   );
+
+  testWidgets('The dock gives the keyboard its place and comes back', (
+    t,
+  ) async {
+    await _app(t);
+    final bar = find.byType(SlidingSegmented<AppTab>);
+    final at = t.getRect(bar);
+    double page() => t.getSize(find.byType(LibraryScreen)).height;
+    final height = page();
+    // As it begins to rise the bar fades where it is.
+    t.view.viewInsets = const FakeViewPadding(bottom: 28);
+    await t.pump();
+    expect(t.getRect(bar), at);
+    t.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await t.pump();
+    expect(bar, findsNothing);
+    expect(page(), lessThan(height));
+    t.view.viewInsets = FakeViewPadding.zero;
+    await t.pump();
+    expect(t.getRect(bar), at);
+    expect(page(), height);
+  });
 
   testWidgets(
     'Pushed lists clamp like Pixel while the iPhone keeps edge back',
@@ -234,7 +259,34 @@ void main() {
     addTearDown(player.dispose);
     await _app(t, playback: player);
     final full = find.byType(NowPlaying);
-    double gone() => t.getTopLeft(full).dy / 844;
+    // The page stays put; the pill grows over it, and its top says how far.
+    final pill = t.getRect(
+      find
+          .descendant(
+            of: find.byType(MiniPlayer),
+            matching: find.byType(ClipRRect),
+          )
+          .first,
+    );
+    Rect pane() {
+      final clip = find.ancestor(of: full, matching: find.byType(ClipRRect));
+      final w = t.widget<ClipRRect>(clip.first);
+      return w.clipBehavior == Clip.none
+          ? t.getRect(full)
+          : w.clipper!.getClip(t.getSize(full)).outerRect;
+    }
+
+    double gone() => pane().top / pill.top;
+    // The cover in flight never leaves the page.
+    void coverInside() {
+      final cover = find.byWidgetPredicate(
+        (w) => w is Artwork && w.cacheWidth == ArtHero.smallDecode,
+      );
+      for (final e in cover.evaluate()) {
+        final r = t.getRect(find.byWidget(e.widget));
+        expect(pane().inflate(1).expandToInclude(r), pane().inflate(1));
+      }
+    }
 
     for (final fling in [false, true]) {
       if (fling) {
@@ -247,6 +299,7 @@ void main() {
       // Pulled up, it opened before the finger left the glass.
       final half = 1 - Curves.easeOutCubic.transform(.5);
       expect(gone(), fling ? inExclusiveRange(0, half) : closeTo(half, .01));
+      coverInside();
       await t.pump(const Duration(milliseconds: 181));
       await t.pump();
       expect(gone(), 0);
@@ -260,6 +313,9 @@ void main() {
         await t.pump();
         await t.pump(const Duration(milliseconds: 140));
         expect(gone(), closeTo(1 - Curves.easeInCubic.transform(.5), .01));
+        coverInside();
+        // It goes back to the pill, not past it.
+        expect(pane().bottom, greaterThan(pill.bottom));
       }
       await t.pump(const Duration(milliseconds: 321));
       await t.pump();

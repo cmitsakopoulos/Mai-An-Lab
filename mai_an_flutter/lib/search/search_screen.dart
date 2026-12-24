@@ -19,6 +19,7 @@ import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
 import '../ui/choice_menu.dart';
 import '../ui/progress_banner.dart';
+import '../ui/reveal.dart';
 import '../ui/size_reporter.dart';
 import '../ui/tokens.dart';
 import 'landing_controller.dart';
@@ -549,29 +550,22 @@ class _SearchScreenState extends State<SearchScreen> {
                       children: [
                         Positioned.fill(
                           child: ctrl.hasActiveQuery
-                              ? AnimatedSwitcher(
-                                  duration: noMotion
-                                      ? Duration.zero
-                                      : const Duration(milliseconds: 150),
-                                  child: ValueListenableBuilder<double>(
-                                    key: const ValueKey('search-results-pad'),
-                                    valueListenable: _overlayHeight,
-                                    builder: (context, reserve, _) =>
-                                        TweenAnimationBuilder<double>(
-                                          tween: Tween(end: reserve),
-                                          duration: noMotion
-                                              ? Duration.zero
-                                              : Tokens.motionFast,
-                                          curve: Curves.easeOutCubic,
-                                          builder: (context, pad, _) =>
-                                              _buildSearchResults(
-                                                context,
-                                                ctrl,
-                                                topPadding:
-                                                    topChromeHeight + pad,
-                                              ),
-                                        ),
-                                  ),
+                              ? ValueListenableBuilder<double>(
+                                  valueListenable: _overlayHeight,
+                                  builder: (context, reserve, _) =>
+                                      TweenAnimationBuilder<double>(
+                                        tween: Tween(end: reserve),
+                                        duration: noMotion
+                                            ? Duration.zero
+                                            : Tokens.motionFast,
+                                        curve: Curves.easeOutCubic,
+                                        builder: (context, pad, _) =>
+                                            _buildSearchResults(
+                                              context,
+                                              ctrl,
+                                              topPadding: topChromeHeight + pad,
+                                            ),
+                                      ),
                                 )
                               : ListenableBuilder(
                                   listenable: widget.landing,
@@ -672,18 +666,24 @@ class _SearchScreenState extends State<SearchScreen> {
                               ),
                             ),
                           ),
-                        if (ctrl.selectionMode)
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: ShellInsets.bottomOf(context) + 6,
-                            child: SearchSelectionBar(
-                              count: ctrl.selectedCount,
-                              onExit: ctrl.exitSelection,
-                              onSelectAll: ctrl.selectAllShown,
-                              onDownload: _downloadSelection,
-                            ),
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: ShellInsets.bottomOf(context),
+                          child: Reveal(
+                            child: !ctrl.selectionMode
+                                ? null
+                                : Padding(
+                                    padding: const EdgeInsets.only(bottom: 6),
+                                    child: SearchSelectionBar(
+                                      count: ctrl.selectedCount,
+                                      onExit: ctrl.exitSelection,
+                                      onSelectAll: ctrl.selectAllShown,
+                                      onDownload: _downloadSelection,
+                                    ),
+                                  ),
                           ),
+                        ),
                       ],
                     );
                   },
@@ -974,31 +974,20 @@ class _SearchScreenState extends State<SearchScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       rootWidget,
-                      AnimatedSize(
-                        duration: noMotion
-                            ? Duration.zero
-                            : const Duration(milliseconds: 220),
-                        curve: Curves.easeOutCubic,
-                        alignment: Alignment.topCenter,
-                        child: AnimatedOpacity(
-                          duration: noMotion
-                              ? Duration.zero
-                              : const Duration(milliseconds: 180),
-                          opacity: open ? 1 : 0,
-                          child: open
-                              ? Padding(
-                                  padding: const EdgeInsets.only(
-                                    left: 8,
-                                    right: 8,
-                                    bottom: 6,
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: childWidgets,
-                                  ),
-                                )
-                              : const SizedBox.shrink(),
-                        ),
+                      Reveal(
+                        child: open
+                            ? Padding(
+                                padding: const EdgeInsets.only(
+                                  left: 8,
+                                  right: 8,
+                                  bottom: 6,
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: childWidgets,
+                                ),
+                              )
+                            : null,
                       ),
                     ],
                   ),

@@ -1128,6 +1128,135 @@ void main() {
       },
     );
 
+    group('after a restart, before the computer has answered', () {
+      late List<String> said;
+      Future<void> restarted() async {
+        expect(await remote.handOver(), isNull);
+        await p.settled;
+        await prefs.flush();
+        remote.dispose();
+        remote = newRemote();
+        p.computer = remote;
+        said = [];
+        p.messages.listen(said.add);
+      }
+
+      test('the phone shows the song it kept', () async {
+        await restarted();
+        linkUp = false;
+        await remote.resume();
+        expect(remote.active, true);
+        expect(PlayerTransport(p).title, 'Song 1');
+        expect(PlayerTransport(p).artist, 'Björk');
+      });
+
+      test('the covers of what the computer plays are found', () async {
+        final backend = p.backend as FakeBackend;
+        final rows = p.queue.entries;
+        String cover(int i) => '/covers/$i.jpg';
+        for (var i = 0; i < 3; i++) {
+          backend.hidden[rows[i].src] = cover(i);
+        }
+        await restarted();
+        linkUp = false;
+        await remote.resume();
+        await pumpEventQueue();
+        final at = p.queue.currentIndex;
+        expect(PlayerTransport(p).art, cover(at), reason: 'before it answers');
+        linkUp = true;
+        mac.now = {
+          'i': 1,
+          'path': rows[at + 1].path,
+          'title': rows[at + 1].title,
+          'playing': true,
+        };
+        var told = 0;
+        await remote.refresh();
+        remote.addListener(() => told++);
+        await pumpEventQueue();
+        expect(PlayerTransport(p).title, rows[at + 1].title);
+        expect(PlayerTransport(p).art, cover(at + 1));
+        expect(told, lessThan(3));
+      });
+
+      for (final open in [true, false]) {
+        test('nothing plays there (page open: $open): let go in seconds, not '
+            'after the grace of a link in use', () async {
+          await restarted();
+          mac
+            ..open = open
+            ..now = null;
+          await remote.resume();
+          expect(remote.active, true);
+          clock = clock.add(const Duration(seconds: 3));
+          await remote.refresh();
+          expect(remote.active, false);
+          expect(prefs[ComputerRemote.key], isNull);
+        });
+
+        test('nothing plays there (page open: $open): play and a tapped song '
+            'play here at once', () async {
+          await restarted();
+          mac
+            ..open = open
+            ..now = null;
+          await remote.resume();
+          PlayerTransport(p).toggle();
+          await pumpEventQueue();
+          await p.settled;
+          expect(remote.active, false);
+          expect(p.playing, true);
+          expect(p.nowPlaying?.title, 'Song 1');
+          expect(mac.sent.map((c) => c['op']), ['play_paths']);
+          expect(said, isEmpty);
+        });
+      }
+
+      test('no computer in reach: a tapped song plays here', () async {
+        await restarted();
+        linkUp = false;
+        await remote.resume();
+        await p.playTrack(track(2), context: [track(2), track(0)]);
+        await p.settled;
+        expect(remote.active, false);
+        expect(p.playing, true);
+        expect(p.nowPlaying?.title, 'Song 2');
+        expect(p.queue.length, 2);
+        expect(said.single, contains('playing here'));
+      });
+
+      test('no computer in reach: a row of the queue plays here', () async {
+        await restarted();
+        linkUp = false;
+        await remote.resume();
+        await p.selectQueueRow(2);
+        await p.settled;
+        expect(p.playing, true);
+        expect(p.nowPlaying?.title, 'Song 2');
+      });
+
+      test('the computer answers with an error: play plays here', () async {
+        await restarted();
+        mac.read = () async => throw const SocketException('no reply');
+        await remote.resume();
+        await remote.cmd('toggle');
+        await p.settled;
+        expect(remote.active, false);
+        expect(p.playing, true);
+      });
+
+      test('it still plays there: a tapped song goes there', () async {
+        await restarted();
+        mac.now = {'title': 'Song 1', 'playing': true, 'i': 0};
+        await remote.resume();
+        await p.playTrack(track(2), context: [track(2)]);
+        await p.settled;
+        expect(remote.active, true);
+        expect(p.playing, false);
+        expect(mac.sent.last['paths'], ['/m/2.mp3']);
+      });
+    });
+
     test('5.1: one the computer no longer plays is forgotten', () async {
       expect(await remote.handOver(), isNull);
       remote.dispose();
@@ -1254,15 +1383,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Song 1'), findsOneWidget);
     expect(find.byTooltip('Pause'), findsOneWidget);
-    // No Previous or Next here: a swipe or a held Pause changes the song.
+    // No Previous or Next here, and no swipe: a held Pause changes the song.
     expect(find.byTooltip('Previous'), findsNothing);
     expect(find.byTooltip('Next'), findsNothing);
-    await tester.fling(find.text('Song 1'), const Offset(100, 0), 850);
-    await settleCommand();
-    expect(mac.sent.last, {'op': 'previous'});
+    final before = mac.sent.length;
     await tester.fling(find.text('Song 1'), const Offset(-100, 0), 850);
     await settleCommand();
-    expect(mac.sent.last, {'op': 'next'});
+    expect(mac.sent, hasLength(before));
     await tester.tap(find.byTooltip('Pause'));
     await settleCommand();
     expect(mac.sent.last, {'op': 'toggle'});

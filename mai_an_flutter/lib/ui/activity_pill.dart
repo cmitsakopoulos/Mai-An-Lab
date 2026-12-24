@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../analysis/library_analysis.dart';
 import '../core/progress_notify.dart';
 import 'frost.dart';
+import 'reveal.dart';
 import 'tokens.dart';
 
 /// Floating frosted glass pill above the mini player for on-phone DSP Acoustic
@@ -430,7 +431,13 @@ class _EqualizerPulseState extends State<_EqualizerPulse>
   late final AnimationController _ctrl = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 900),
-  )..repeat();
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    repeatUnlessStill(context, _ctrl);
+  }
 
   @override
   void dispose() {

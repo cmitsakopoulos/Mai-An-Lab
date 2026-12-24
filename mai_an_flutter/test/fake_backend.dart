@@ -51,7 +51,15 @@ class FakeBackend implements PlaybackBackend {
   String? idAt(int? i) =>
       (i == null || i < 0 || i >= rows.length) ? null : rows[i].src;
   @override
-  String? artFor(String src) => null;
+  String? artFor(String src) => covers[src];
+
+  /// The covers found so far, and those [findArt] will find.
+  final covers = <String, String>{};
+  final hidden = <String, String>{};
+  @override
+  Future<void> findArt(QueueEntry row) async {
+    if (hidden.remove(row.src) case final cover?) covers[row.src] = cover;
+  }
 
   Future<void> _lag() =>
       latency == Duration.zero ? Future.value() : Future.delayed(latency);

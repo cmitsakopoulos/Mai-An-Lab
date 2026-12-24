@@ -219,9 +219,9 @@ void main() {
     line(3, (h) => h / 2);
     // One in the hand is off the line.
     final hand = await tester.startGesture(
-      tester.getCenter(find.byIcon(Icons.drag_handle_rounded).at(1)),
+      tester.getCenter(find.text('Song 2')),
     );
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 600));
     await hand.moveBy(const Offset(0, 20));
     await tester.pump(const Duration(milliseconds: 300));
     expect(row(2), findsNothing);

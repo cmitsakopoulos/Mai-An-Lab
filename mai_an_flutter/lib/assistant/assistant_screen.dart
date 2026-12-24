@@ -11,6 +11,7 @@ import '../core/notify.dart';
 import '../settings/settings_page.dart';
 import '../ui/frost.dart';
 import '../ui/page_header.dart';
+import '../ui/reveal.dart';
 import '../ui/size_reporter.dart';
 import '../ui/tokens.dart';
 import 'agent_progress.dart';
@@ -705,7 +706,13 @@ class _PulseDotsState extends State<_PulseDots>
   late final _ctrl = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1100),
-  )..repeat();
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    repeatUnlessStill(context, _ctrl);
+  }
 
   @override
   void dispose() {
