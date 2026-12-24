@@ -16,6 +16,8 @@ import '../library/browse_controller.dart';
 import '../library/browse_view.dart';
 import '../library/library_dialogs.dart';
 import '../library/track_query.dart';
+import '../library/playlist_cover.dart' show forgetCoverArt;
+import '../player/audio_handler.dart' show AudioPlayerHandler;
 import '../player/queue_store.dart' show Prefs;
 import '../scan/library_folder.dart';
 import '../scan/ios_folders.dart';
@@ -1418,7 +1420,13 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
       ],
     );
     if (pick == null) return;
-    if (pick != 'preview') await _snackOf(_jobs.clearAlbumCache);
+    if (pick != 'preview') {
+      await _snackOf(_jobs.clearAlbumCache);
+      // The files are gone: whoever kept their paths asks again.
+      forgetCoverArt();
+      final b = d.player.value?.backend;
+      if (b is AudioPlayerHandler) b.forgetArt();
+    }
     if (pick != 'art') await _snackOf(_jobs.clearPreviewCache);
   }
 

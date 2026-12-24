@@ -584,11 +584,13 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   /// The artwork of [paths] changed on disk (the Mac's tag editor, 4.2.0):
   /// forget what was cached for them and resolve the playing item's again.
-  /// The native cache notices the newer file by itself.
-  void forgetArt(Iterable<String> paths) {
-    final gone = paths.toSet();
+  /// The native cache notices the newer file by itself. All of them without
+  /// [paths], for when that cache was cleared.
+  void forgetArt([Iterable<String>? paths]) {
+    final gone = paths?.toSet();
     _artById.removeWhere(
       (src, _) =>
+          gone == null ||
           gone.contains(src.startsWith('file://') ? srcToPath(src) : src),
     );
     final cur = mediaItem.value;

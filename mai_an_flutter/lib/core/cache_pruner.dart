@@ -10,7 +10,10 @@ class CachePruner {
     Future<String?> Function()? nativeArtworkCacheDir,
     DateTime Function()? clock,
   }) : _nativeArtworkCacheDir = nativeArtworkCacheDir,
-       _clock = clock ?? DateTime.now;
+       _clock = clock ?? DateTime.now {
+    // File dates come in whole seconds.
+    _started = _clock().subtract(const Duration(seconds: 2));
+  }
 
   final String dataDir;
   final Future<String?> Function()? _nativeArtworkCacheDir;
@@ -21,6 +24,11 @@ class CachePruner {
 
   /// `main.py`: keep the 100 most recently modified artwork files.
   static const maxArtworkFiles = 100;
+
+  /// When the app started. The screens keep the path of every cover they have
+  /// shown since, so those files stay until the next start
+  /// ([MaianNative.resolveArtwork] dates them).
+  late final DateTime _started;
 
   /// `main.py`: 86400 s (24 hours) for preview files and folders.
   static const previewMaxAge = Duration(hours: 24);
@@ -75,7 +83,10 @@ class CachePruner {
     final toDelete = files.length - maxArtworkFiles;
     for (var i = 0; i < toDelete; i++) {
       try {
-        await files[i].$1.delete();
+        // Dated again now: it may have been asked for since it was listed.
+        final (file, _) = files[i];
+        if (!(await file.lastModified()).isBefore(_started)) continue;
+        await file.delete();
       } on FileSystemException {
         // Ignore racing deletions.
       }

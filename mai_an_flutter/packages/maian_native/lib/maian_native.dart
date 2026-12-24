@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show File, FileSystemException, Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -262,11 +262,26 @@ abstract final class MaianNative {
     required String path,
     String? sidecar,
     required String key,
-  }) => _invokeMobile('resolveArtwork', {
-    'path': path,
-    'sidecar': sidecar,
-    'key': key,
-  });
+  }) async {
+    final cover = await _invokeMobile<String>('resolveArtwork', {
+      'path': path,
+      'sidecar': sidecar,
+      'key': key,
+    });
+    if (cover != null) await artworkUsed(cover);
+    return cover;
+  }
+
+  /// Dates a cover in the app's cache to now, so that clearing old ones out
+  /// leaves it: the screens keep its path for as long as the app runs.
+  @visibleForTesting
+  static Future<void> artworkUsed(String cover) async {
+    try {
+      await File(cover).setLastModified(DateTime.now());
+    } on FileSystemException {
+      // Gone, or not ours to date.
+    }
+  }
 
   /// Drops audio_service's foreground state and wakelock, which its own
   /// stop() can't do (see releasePlaybackService in the Kotlin).

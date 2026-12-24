@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/cache_pruner.dart';
+import 'package:maian_native/maian_native.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/data/release_queries.dart';
 import 'package:mai_an_lab/library/browse_controller.dart';
@@ -127,6 +128,48 @@ void main() {
         expect(oldPreview.existsSync(), isFalse);
         expect(oldDir.existsSync(), isFalse);
         expect(newPreview.existsSync(), isTrue);
+      },
+    );
+
+    test('a cover shown since the app started stays, however old its file, '
+        'also when it is asked for while the pruning runs', () async {
+      final art = Directory('${dir.path}/np_art')..createSync();
+      final old = DateTime.now().subtract(const Duration(days: 30));
+      File file(int i) => File('${art.path}/$i.jpg');
+      for (var i = 0; i < 130; i++) {
+        file(i)
+          ..writeAsStringSync('x')
+          ..setLastModifiedSync(old.add(Duration(minutes: i)));
+      }
+      final pruner = CachePruner(
+        dir.path,
+        nativeArtworkCacheDir: () async => art.path,
+      );
+      await MaianNative.artworkUsed(file(0).path); // plays now
+      final pruning = pruner.pruneIfDue();
+      await MaianNative.artworkUsed(file(1).path);
+      await pruning;
+      expect(file(0).existsSync(), isTrue);
+      expect(file(1).existsSync(), isTrue);
+      expect(file(2).existsSync(), isFalse);
+      expect(file(129).existsSync(), isTrue);
+      expect(art.listSync().length, inInclusiveRange(100, 101));
+    });
+
+    test(
+      'covers all shown since the app started: more than 100 may stay',
+      () async {
+        final art = Directory('${dir.path}/np_art')..createSync();
+        final pruner = CachePruner(
+          dir.path,
+          nativeArtworkCacheDir: () async => art.path,
+        );
+        for (var i = 0; i < 120; i++) {
+          final f = File('${art.path}/$i.jpg')..writeAsStringSync('x');
+          await MaianNative.artworkUsed(f.path);
+        }
+        await pruner.pruneIfDue();
+        expect(art.listSync(), hasLength(120));
       },
     );
   });
