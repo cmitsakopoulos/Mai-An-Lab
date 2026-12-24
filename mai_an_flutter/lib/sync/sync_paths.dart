@@ -82,6 +82,27 @@ extension SyncPaths on CompanionSyncManager {
         (t == 'vpn' && n['under'] == 'wifi');
   }
 
+  /// On mobile data alone (or nothing, or a VPN over mobile data): no home
+  /// network here, unless this phone's own hotspot makes one.
+  bool get _noLan {
+    final t = _net.net?['transport'];
+    return t == 'cell' ||
+        t == 'none' ||
+        (t == 'vpn' && _net.net?['under'] == 'cell');
+  }
+
+  Future<String?> _hotspot() => _hotspotIp(_net.net?['iface'] as String?);
+
+  /// Whether a computer's home address may answer from here. Through a VPN
+  /// it may.
+  Future<bool> _lanInReach() async =>
+      _net.net?['transport'] != 'cell' || await _hotspot() != null;
+
+  /// The address discovery asks from: this phone's on the LAN, or on its
+  /// own hotspot; '' when there is no one to ask.
+  Future<String> _askFrom() async =>
+      _noLan ? await _hotspot() ?? '' : await _localIp();
+
   Future<void> _reactToNetwork() async {
     final t = _net.net?['transport'];
     _lookAfresh();
@@ -157,7 +178,7 @@ extension SyncPaths on CompanionSyncManager {
         // A direct path to a private address: the computer is on this
         // LAN, where plain HTTP is ~3× faster (N0's bench).
         _homeCheckedAt = null;
-        unawaited(_tryHomePath(_net.lastPing ?? const {}));
+        unawaited(_tryHomePath(_net.lastPing ?? const {}, near: true));
     }
   }
 
@@ -167,7 +188,7 @@ extension SyncPaths on CompanionSyncManager {
     final r = remote!;
     final name = _firstNonEmpty([
       for (final k in known.all)
-        if (k.p2pMac == r.macId) k.name,
+        if (k.p2pMac == r.turnedAwayBy) k.name,
     ], 'The computer');
     if (viaRemote()) {
       _setDisconnected('The computer no longer knows this phone');
@@ -317,6 +338,7 @@ extension SyncPaths on CompanionSyncManager {
 
   /// Something changed: look again now, and quickly for a while.
   void _lookAfresh() {
+    listener?.afresh();
     final had = _net.lookingSince != null;
     _net.lookingSince = null;
     final w = _net.wake;

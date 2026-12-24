@@ -40,7 +40,10 @@
 //! `config` for the phone: `{"secret": hex, "dial": "<mac id>", "listen":
 //! "127.0.0.1:0", "addrs": ["ip:port", …]}`: `addrs` are the Mac's own
 //! addresses as it last reported them over the link (5.3 direct first);
-//! every dial carries them, so the connection can start direct. For the Mac: `{"secret": hex, "serve": "127.0.0.1:<port>"}`
+//! every dial carries them, so the connection can start direct. `"also":
+//! [{"id": …, "addrs": […]}, …]` names the household's other computers, best
+//! first: all are dialled at once and the first that answers is kept
+//! ([tunnel::Role::Dial]). For the Mac: `{"secret": hex, "serve": "127.0.0.1:<port>"}`
 //! plus a gate: `"allow": ["<phone id>"]` (empty admits no one) and, while
 //! pairing is open, `"pairing": "127.0.0.1:<port>"`. `maian_p2p_set` takes
 //! a gate alone. Either side may add `"relay": "https://…"`, a self-hosted
@@ -202,7 +205,11 @@ pub fn parse_config(v: &Value) -> Result<(SecretKey, Role, Option<RelayUrl>), St
         s.parse().map_err(|e| format!("bad {k} address {s:?}: {e}"))
     };
     let role = if let Some(peer) = v["dial"].as_str() {
-        Role::Dial { peer: parse_id(peer)?, listen: addr("listen", "127.0.0.1:0")? }
+        let also = v["also"].as_array().into_iter().flatten();
+        let also = also
+            .map(|o| Ok((parse_id(o["id"].as_str().ok_or("missing id in also")?)?, parse_addrs(&o["addrs"]))))
+            .collect::<Result<_, String>>()?;
+        Role::Dial { peer: parse_id(peer)?, also, listen: addr("listen", "127.0.0.1:0")? }
     } else if v["serve"].is_string() {
         Role::Serve { gate: parse_gate(v)?, target: addr("serve", "")? }
     } else {

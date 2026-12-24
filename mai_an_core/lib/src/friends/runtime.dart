@@ -244,6 +244,7 @@ class FriendsRuntime {
       );
       await _sign();
       final wasRunning = running;
+      if (standIn != null && _toSend(deliverNow)) _need();
       await _applyEndpoint();
       if (_endpoint == null) return;
       final justStarted = !wasRunning && running;
@@ -332,7 +333,51 @@ class FriendsRuntime {
   }
 
   bool get _wanted =>
-      start != null && (store.friends.isNotEmpty || service.addWindowOpen);
+      start != null &&
+      (store.friends.isNotEmpty || service.addWindowOpen) &&
+      !_resting;
+
+  /// A phone out of sight and linked to one of its computers: that
+  /// computer's device id, else null. The computer answers friends for the
+  /// household and what they send reaches the phone by library sync, so the
+  /// phone's own endpoint, a second radio user, rests until it has something
+  /// to send.
+  String? standIn;
+
+  /// How long an endpoint opened for a send stays up after the last one.
+  static const restAfterMs = 30 * 1000;
+  int _neededAt = 0;
+
+  /// Something is about to be sent: the endpoint may not rest yet.
+  void _need() => _neededAt = store.nowMs;
+
+  bool get _resting =>
+      standIn != null &&
+      !service.addWindowOpen &&
+      !listen.live &&
+      store.nowMs - _neededAt >= restAfterMs &&
+      _standsIn(standIn!);
+
+  /// Whether household device [uid] is a computer that runs friends: it is
+  /// on the roster and its endpoint was up within the last day. (That it is
+  /// up now is known from the link to it.)
+  bool _standsIn(String uid) => store.deviceEntries.any(
+    (d) =>
+        d.uid == uid &&
+        d.device.role != DeviceRole.phone &&
+        d.onlineAt != null &&
+        store.nowMs - d.onlineAt! < 24 * 60 * 60 * 1000,
+  );
+
+  /// Whether this tick has something for a friend, worth opening a resting
+  /// endpoint for: a new roster, or messages waiting and their turn come.
+  bool _toSend(bool deliverNow) {
+    if (_rosterToPush) return true;
+    if (!store.messages(outgoing: true).any((m) => m.waiting)) return false;
+    return deliverNow ||
+        store.nowMs - _lastDeliver >= deliverEvery.inMilliseconds ||
+        _handshakeDue();
+  }
 
   Future<void>? _applying;
 
@@ -1101,6 +1146,7 @@ class _Forward implements FriendTransport {
 
   @override
   Future<List<int>> request(String key, List<int> body, {String? relay}) async {
+    _rt._need();
     for (var attempt = 0; ; attempt++) {
       final before = _rt._endpoint;
       if (before == null || before.stopped) await _rt._applyEndpoint();

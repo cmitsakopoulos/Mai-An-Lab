@@ -160,36 +160,6 @@ class _NotACompanion implements Exception {
   String toString() => 'not a companion server';
 }
 
-/// Python 3.12 `ipaddress.IPv4Address.is_private`.
-bool isPrivateIpv4(String ip) {
-  final p = ip.split('.');
-  if (p.length != 4) return false;
-  final o = [for (final x in p) int.tryParse(x) ?? -1];
-  if (o.any((x) => x < 0 || x > 255)) return false;
-  final v = (o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3];
-  bool inNet(String net, int bits) {
-    final n = net.split('.').map(int.parse).toList();
-    final base = (n[0] << 24) | (n[1] << 16) | (n[2] << 8) | n[3];
-    final mask = bits == 0 ? 0 : (0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF;
-    return (v & mask) == (base & mask);
-  }
-
-  return inNet('0.0.0.0', 8) ||
-      inNet('10.0.0.0', 8) ||
-      inNet('127.0.0.0', 8) ||
-      inNet('169.254.0.0', 16) ||
-      inNet('172.16.0.0', 12) ||
-      inNet('192.0.0.0', 29) ||
-      inNet('192.0.0.170', 31) ||
-      inNet('192.0.2.0', 24) ||
-      inNet('192.168.0.0', 16) ||
-      inNet('198.18.0.0', 15) ||
-      inNet('198.51.100.0', 24) ||
-      inNet('203.0.113.0', 24) ||
-      inNet('240.0.0.0', 4) ||
-      ip == '255.255.255.255';
-}
-
 String? _deviceName;
 
 /// `device_name`: this phone's model ("Pixel 9 Pro"), which the Mac shows
@@ -351,6 +321,10 @@ typedef ClientFactory =
       String deviceName,
     );
 
+/// A computer's reply to a ping, and the client (address and key) it was
+/// given to.
+typedef ComputerAnswer = ({CompanionClient client, Map<String, Object?> info});
+
 /// A Python asyncio.Lock: [locked] lets a background attempt step aside.
 class _Mutex {
   Completer<void>? _held;
@@ -376,6 +350,7 @@ class CompanionSyncManager extends ChangeNotifier {
     BackgroundUploads? uploads,
     BeaconListener Function(DeviceFound onFound)? listenerFactory,
     Future<String> Function()? localIp,
+    Future<String?> Function(String? defaultIface)? hotspotIp,
     Future<List<String>> Function(String ip, int port)? sweep,
     Future<String> Function()? deviceName,
     Stopwatch? clock,
@@ -389,9 +364,9 @@ class CompanionSyncManager extends ChangeNotifier {
            clientFactory ??
            ((h, p, t, n) =>
                CompanionClient(h, port: p, authToken: t, deviceName: n)),
-       _newListener =
-           listenerFactory ?? ((f) => BeaconListener(onDeviceFound: f)),
+       _listenerFactory = listenerFactory,
        _localIp = localIp ?? resolveLocalIp,
+       _hotspotIp = hotspotIp ?? resolveHotspotIp,
        _sweep = sweep ?? sweepSubnet,
        _deviceNameOf = deviceName ?? _defaultDeviceName,
        _clock = clock ?? (Stopwatch()..start()) {
@@ -405,8 +380,9 @@ class CompanionSyncManager extends ChangeNotifier {
 
   final SyncHost host;
   final ClientFactory _newClient;
-  final BeaconListener Function(DeviceFound) _newListener;
+  final BeaconListener Function(DeviceFound)? _listenerFactory;
   final Future<String> Function() _localIp;
+  final Future<String?> Function(String?) _hotspotIp;
   final Future<List<String>> Function(String, int) _sweep;
   final Future<String> Function() _deviceNameOf;
   final Stopwatch _clock;
@@ -944,7 +920,8 @@ class CompanionSyncManager extends ChangeNotifier {
     await _savePref('companion_paired_name', k.name);
     final r = remote;
     if (r != null && r.macId != (k.p2pMac.isEmpty ? null : k.p2pMac)) {
-      await r.stop();
+      // The tunnel calls several computers and may be on this very one.
+      if (k.p2pMac.isEmpty || r.peer != k.p2pMac) await r.stop();
       await _savePref('companion_p2p_mac', k.p2pMac);
       await _savePref('companion_p2p_relay', k.p2pRelay);
     }
@@ -969,6 +946,8 @@ class CompanionSyncManager extends ChangeNotifier {
     }
     touch();
     if (isConnected) _setDisconnected('Moving to ${k.name}');
+    _picked = k.token;
+    _remoteMisses = 0;
     await _adopt(k);
     notifyListeners();
     if (!_enabled || isAsleep) await start();
@@ -983,8 +962,12 @@ class CompanionSyncManager extends ChangeNotifier {
         // Not at that address: the probe and the remote link go on.
       }
     }
-    if (!isConnected) unawaited(_warmRemote());
+    if (!isConnected) unawaited(_warmRemote(await _lanInReach()));
   }
+
+  /// The key of the computer the user just moved to by hand: preferred
+  /// until something connects.
+  String? _picked;
 
   static const _pinPref = 'companion_pinned';
 
@@ -1519,6 +1502,15 @@ class CompanionSyncManager extends ChangeNotifier {
   /// This phone's friends (PLAN_FRIENDS F1); null when not set up.
   PhoneFriends? friends;
 
+  /// The computer that answers friends for this phone while the app is out
+  /// of sight: the one it is linked to. Null on screen, or with no link.
+  String? get friendsStandIn {
+    if (!host.inBackground || !isConnected) return null;
+    if (client?.linkBlocked != null) return null;
+    final uid = currentComputer?.uid ?? '';
+    return uid.isEmpty ? null : uid;
+  }
+
   /// This phone's party queue (PLAN_FRIENDS F5); null when not set up.
   PhoneParty? party;
 
@@ -1876,7 +1868,9 @@ class CompanionSyncManager extends ChangeNotifier {
 
   void _startListener() {
     if (listener != null || host.inBackground) return;
-    final l = listener = _newListener(_onBeaconReceived);
+    final l = listener =
+        _listenerFactory?.call(_onBeaconReceived) ??
+        BeaconListener(onDeviceFound: _onBeaconReceived, localIp: _askFrom);
     unawaited(l.start());
   }
 
@@ -1941,6 +1935,7 @@ class CompanionSyncManager extends ChangeNotifier {
     if (!isConnected) connectedSince = DateTime.now();
     _remoteMisses = 0;
     _serverTried = false;
+    _picked = null;
     if (viaRemote(c)) remote?.accepted();
     client = c;
     isConnected = true;
@@ -2087,16 +2082,28 @@ class CompanionSyncManager extends ChangeNotifier {
 
   void _onBeaconReceived(Map<String, Object?> server) {
     if (!_enabled || isAsleep || isConnected || _fallingAsleep) return;
-    unawaited(handleDiscoveredServer(server));
+    // It just spoke, so it is there: it waits for an attempt under way
+    // rather than being dropped by it (it isn't reported again for 10 s).
+    unawaited(handleDiscoveredServer(server, wait: true, onlyIfDown: true));
   }
 
   /// 127.0.0.1 first: with `adb reverse tcp:8945 tcp:8945` the USB cable is
   /// the most reliable path and needs no pairing.
-  List<(String, int)> _candidates() {
+  ///
+  /// Each with the key of the computer expected there. [lan] false (mobile
+  /// data): the home network's addresses are left out, nothing can answer.
+  List<(String, int, String)> _candidates({bool lan = true}) {
     final out = [
-      if (_cablePort?.value case final p?) ('127.0.0.1', p),
-      if (usbPort case final port?) ('127.0.0.1', port),
+      if (_cablePort?.value case final p?) ('127.0.0.1', p, _token),
+      if (usbPort case final port?) ('127.0.0.1', port, _token),
     ];
+    void add(String h, int p, String token) {
+      if (h.isEmpty || out.any((c) => c.$1 == h && c.$2 == p)) return;
+      if (usbPort == null && _loopback.contains(h)) return;
+      if (!lan && !_loopback.contains(h) && isPrivateIpv4(h)) return;
+      out.add((h, p, token));
+    }
+
     // Every computer it is paired with (5.0 C.4), the pinned one first,
     // then servers, then the one in use, then last used (D2.2); each at
     // its last address and the ones its record says.
@@ -2108,17 +2115,11 @@ class CompanionSyncManager extends ChangeNotifier {
     if (!ranked.any((k) => k.token == _token)) {
       // A phone paired before 5.0 (or not yet: an address with no key):
       // the one in use is in its prefs only.
-      final h = _pref('companion_paired_host', '')! as String;
-      if (h.isNotEmpty &&
-          (usbPort != null || !_loopback.contains(h)) &&
-          !out.contains((h, _prefPort()))) {
-        out.add((h, _prefPort()));
-      }
+      add(_pref('companion_paired_host', '')! as String, _prefPort(), _token);
     }
     for (final k in ranked) {
-      for (final a in _addrsOf(k)) {
-        if (usbPort == null && _loopback.contains(a.$1)) continue;
-        if (!out.contains(a)) out.add(a);
+      for (final (h, p) in _addrsOf(k)) {
+        add(h, p, k.token);
       }
     }
     return out;
@@ -2156,72 +2157,166 @@ class CompanionSyncManager extends ChangeNotifier {
     );
   }
 
-  Future<void> probeOnce() async {
-    if (isConnected || pinPromptOpen || !_attending || _fallingAsleep) return;
-    // Away from the saved network, start the tunnel alongside: it takes
+  /// Looks for a computer once, on every path at the same time: the cable,
+  /// each address on the home network and, away from it, the remote link.
+  /// One round at a time; a caller during one gets that one, unless the
+  /// network changed since it began.
+  Future<void> probeOnce() {
+    if (isConnected || pinPromptOpen || !_attending || _fallingAsleep) {
+      return Future.value();
+    }
+    if (_round case final r? when identical(_roundNet, _net.net)) return r;
+    _roundNet = _net.net;
+    late final Future<void> f;
+    f = _lookOnce().whenComplete(() {
+      if (identical(_round, f)) _round = null;
+    });
+    return _round = f;
+  }
+
+  Future<void>? _round;
+  Map<String, Object?>? _roundNet;
+
+  Future<void> _lookOnce() async {
+    final lan = await _lanInReach();
+    // Away from the saved network the tunnel runs alongside: it takes
     // seconds, and the LAN can't answer anyway.
-    await _warmRemote();
-    final missed = <String>[];
-    for (final (h, p) in _candidates()) {
-      final cable = _loopback.contains(h);
-      // 127.0.0.1 with no cable plugged in is `adb reverse`: a refused
-      // connect, instant, and nothing to report.
-      final quietly = cable && _cablePort?.value != p;
-      if (!quietly) _setTrying(cable ? 'the cable' : h);
-      await handleDiscoveredServer({'ip': h, 'port': p});
-      if (isConnected || pinPromptOpen || !_attending) {
-        _roundOver();
-        return;
-      }
-      if (!quietly) {
-        missed.add(
-          cable
+    final away = await _warmRemote(lan);
+    if (isConnected) return;
+    final at = _candidates(lan: lan);
+    final missed = List<String?>.filled(at.length + 1, null);
+    final homes = [
+      for (final (h, _, _) in at)
+        if (!_loopback.contains(h)) h,
+    ];
+    final home = homes.length == 1 ? homes.single : 'your home network';
+    if (_cablePort?.value != null) {
+      _setTrying('the cable');
+    } else if (homes.isNotEmpty) {
+      _setTrying(away ? '$home and the remote link' : home);
+    }
+
+    Future<ComputerAnswer?> ask(int i) async {
+      final (h, p, token) = at[i];
+      try {
+        return await _ask(h, p, token);
+      } catch (_) {
+        final cable = _loopback.contains(h);
+        // 127.0.0.1 with no cable plugged in is `adb reverse`: a refused
+        // connect, instant, and nothing to report.
+        if (!cable || _cablePort?.value == p) {
+          missed[i] = cable
               ? "The cable is in, but the computer didn't answer"
-              : 'No answer at $h',
-        );
+              : 'No answer at $h';
+        }
+        return null;
       }
     }
-    // Neither the cable nor the LAN: the remote link, if enrolled.
+
+    Future<ComputerAnswer?> viaTunnel() =>
+        _askRemote((why) => missed[at.length] = why);
+
+    var found = await _firstOf([
+      for (var i = 0; i < at.length; i++) ask(i),
+      if (away) viaTunnel(),
+    ]);
+    if (found != null) await _take(found);
+    if (!isConnected && !pinPromptOpen && _attending && !away) {
+      // Neither the cable nor the LAN: the remote link, if enrolled.
+      found = await viaTunnel();
+      if (found != null) await _take(found);
+    }
+    if (isConnected || pinPromptOpen || !_attending) return _roundOver();
+    _roundOver([...missed.nonNulls]);
+    // Not left dialling a computer that said it sleeps.
+    if (_allSleep) unawaited(remote?.stop());
+  }
+
+  /// A better path that still hasn't answered gets this long once another
+  /// one did.
+  static const _betterWait = Duration(milliseconds: 200);
+
+  /// The first of [asks] (best first) that knows this phone, or a better
+  /// one that answers within [_betterWait] of it. With none, the best that
+  /// answered at all once every one is done, or null.
+  static Future<ComputerAnswer?> _firstOf(List<Future<ComputerAnswer?>> asks) {
+    final done = Completer<ComputerAnswer?>();
+    final open = {for (var i = 0; i < asks.length; i++) i};
+    final got = List<ComputerAnswer?>.filled(asks.length, null);
+    Timer? grace;
+    void look({bool late = false}) {
+      if (done.isCompleted) return;
+      final i = got.indexWhere((a) => a?.info['authorized'] == true);
+      if (i < 0) {
+        if (open.isEmpty) done.complete(got.nonNulls.firstOrNull);
+      } else if (late || !open.any((o) => o < i)) {
+        grace?.cancel();
+        done.complete(got[i]);
+      } else {
+        grace ??= Timer(_betterWait, () => look(late: true));
+      }
+    }
+
+    for (final (i, ask) in asks.indexed) {
+      unawaited(
+        ask.then((a) => got[i] = a, onError: (_) => null).whenComplete(() {
+          open.remove(i);
+          look();
+        }),
+      );
+    }
+    look();
+    return done.future;
+  }
+
+  /// Uses [a], what a round of looking found, unless something else
+  /// connected meanwhile.
+  Future<void> _take(ComputerAnswer a) => handleDiscoveredServer(
+    {'ip': a.client.host, 'port': a.client.port},
+    wait: true,
+    onlyIfDown: true,
+    answer: a,
+  );
+
+  /// Asks through the remote link, started if need be; null, and [missed]
+  /// told why, when it doesn't reach a computer.
+  Future<ComputerAnswer?> _askRemote(void Function(String why) missed) async {
     await _pickRemote();
     final r = remote;
-    if (r == null || !r.enrolled) {
-      _roundOver(missed);
-      return;
-    }
+    if (r == null || !r.enrolled || isConnected) return null;
     if (r.refused) {
-      missed.add(r.trouble!);
-      _roundOver(missed);
-      return;
+      missed(r.trouble!);
+      return null;
     }
-    _setTrying('the remote link');
+    if (trying == null || _cablePort?.value == null) {
+      _setTrying(
+        trying?.contains('remote link') ?? false ? trying : 'the remote link',
+      );
+    }
     final rp = await r.ensureRunning();
     if (rp != null && !_attending) {
       unawaited(r.stop());
-      _roundOver();
-      return;
+      return null;
+    }
+    if (isConnected) {
+      // Home answered while it started.
+      if (client case final c?) _dropUnusedRemote(c);
+      return null;
     }
     if (rp == null) {
-      missed.add('Remote link: ${r.lastError ?? "it didn't start"}');
-      _roundOver(missed);
-      return;
+      missed('Remote link: ${r.lastError ?? "it didn't start"}');
+      return null;
     }
-    if (!isConnected) {
-      await handleDiscoveredServer({
-        'ip': '127.0.0.1',
-        'port': rp,
-      }, timeout: _tunnelPingTimeout);
+    try {
+      return await _ask('127.0.0.1', rp, _token, timeout: _tunnelPingTimeout);
+    } catch (_) {
+      if (isConnected || !_attending) return null;
+      // Still nothing: is it the relay? (A7, shown in Companion & Sync.)
+      _remoteMisses++;
+      unawaited(r.maybeCheckRelay());
+      missed('Remote link: ${r.trouble ?? r.pathLabel ?? 'connecting'}');
+      return null;
     }
-    if (isConnected || !_attending) {
-      _roundOver();
-      return;
-    }
-    // Still nothing: is it the relay? (A7, shown in Companion & Sync.)
-    _remoteMisses++;
-    unawaited(r.maybeCheckRelay());
-    missed.add('Remote link: ${r.trouble ?? r.pathLabel ?? 'connecting'}');
-    _roundOver(missed);
-    // Not left dialling a computer that said it sleeps.
-    if (_allSleep) unawaited(r.stop());
   }
 
   /// Away rounds in a row the remote link didn't reach the computer in
@@ -2229,10 +2324,6 @@ class CompanionSyncManager extends ChangeNotifier {
   int _remoteMisses = 0;
   bool _serverTried = false;
 
-  /// Away from home, which computer the remote link dials (5.3 R6): the
-  /// server first (the stable one, holding every song), then, after two
-  /// missed rounds each, the others, last used first. Any household
-  /// computer is better than none.
   /// The household's server among the paired computers (5.3 R10).
   String? get serverUid {
     for (final k in known.all) {
@@ -2241,35 +2332,65 @@ class CompanionSyncManager extends ChangeNotifier {
     return null;
   }
 
-  Future<void> _pickRemote() async {
+  /// The computers the remote link may dial, best first (5.3 R6): the one
+  /// just picked by hand, the pinned one (Computers → Pin, 5.3 C6), the
+  /// server (the stable one, holding every song), then the others, last
+  /// used first. Any household computer is better than none.
+  List<KnownComputer> _remoteOrder() {
     final r = remote;
-    if (r == null) return;
     final list = [
       for (final k in known.all)
-        if (k.p2pMac.isNotEmpty && k.token.isNotEmpty && !r.refusedBy(k.p2pMac))
+        if (k.p2pMac.isNotEmpty &&
+            k.token.isNotEmpty &&
+            !(r?.refusedBy(k.p2pMac) ?? false))
           k,
     ];
     // One that said it went to sleep, only when every one did.
     if (!_allSleep) list.removeWhere((k) => _net.slept.containsKey(k.token));
-    if (list.isEmpty) return;
-    // The pinned computer first (Computers → Pin, 5.3 C6: it used to be
-    // Stream from first), then the server, then the rest.
-    final pin = pinnedToken;
-    final named = [
-      for (final k in list)
-        if (pin.isNotEmpty && k.token == pin) k,
+    int rank(KnownComputer k) => k.token == _picked
+        ? 0
+        : k.token == pinnedToken
+        ? 1
+        : k.role == DeviceRole.server.name
+        ? 2
+        : 3;
+    return [
+      for (var i = 0; i < 4; i++)
+        for (final k in list)
+          if (rank(k) == i) k,
     ];
+  }
+
+  /// The computers dialled along with the one in use, best first: those on
+  /// the same relay (a tunnel has one).
+  List<String> _alsoDial() => [
+    for (final k in _remoteOrder())
+      if (k.p2pMac != remote?.macId && k.p2pRelay == (remote?.relay ?? ''))
+        k.p2pMac,
+  ];
+
+  /// Whether the tunnel's library dials several computers at once, known
+  /// once it has run.
+  bool _dialsAll = false;
+
+  /// Away from home, which computer the remote link dials first. It dials
+  /// the others too ([_alsoDial]); a library that can't is moved on by hand,
+  /// after two missed rounds each.
+  Future<void> _pickRemote() async {
+    final r = remote;
+    if (r == null) return;
+    r.alsoDial = _alsoDial;
+    final order = _remoteOrder();
+    if (order.isEmpty) return;
     final server = [
-      ...named,
-      for (final k in list)
-        if (k.role == DeviceRole.server.name && !named.contains(k)) k,
+      for (final k in order)
+        if (k.token == _picked ||
+            k.token == pinnedToken ||
+            k.role == DeviceRole.server.name)
+          k,
     ];
-    final order = [
-      ...server,
-      for (final k in list)
-        if (!server.contains(k)) k,
-    ];
-    final cur = r.macId;
+    final cur = r.macId, atOnce = r.dialsAtOnce;
+    if (atOnce != null) _dialsAll = true;
     KnownComputer? want;
     if (r.refused || !order.any((k) => k.p2pMac == cur)) {
       want = order.first;
@@ -2278,6 +2399,12 @@ class CompanionSyncManager extends ChangeNotifier {
       if (server.isNotEmpty && server.first.p2pMac != cur) {
         want = server.first;
       }
+    } else if (_dialsAll) {
+      // It stays with the computer it reached. That one gone: all again.
+      if (_remoteMisses < 1 || atOnce != 1 || order.length < 2) return;
+      _remoteMisses = 0;
+      if (order.first.p2pMac == cur) return r.stop();
+      want = order.first;
     } else if (_remoteMisses >= 2 && order.length > 1) {
       final i = order.indexWhere((k) => k.p2pMac == cur);
       want = order[(i + 1) % order.length];
@@ -2285,7 +2412,10 @@ class CompanionSyncManager extends ChangeNotifier {
     if (want == null || want.p2pMac == cur) return;
     _remoteMisses = 0;
     debugPrint('Away: the remote link tries ${want.name}');
-    await _adopt(want);
+    // Not while an answer is being taken: that one is in use.
+    await _connectLock.run<void>(() async {
+      if (!isConnected) await _adopt(want!);
+    });
   }
 
   /// Shown only until the first round has a result: after that the
@@ -2311,22 +2441,25 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Starts the remote tunnel without waiting for it when the LAN can't be
   /// the way: no saved address, or one outside this phone's /24 (another
   /// network, or mobile data). At home it isn't started: the LAN answers.
-  Future<void> _warmRemote() async {
+  /// Returns whether it runs, to be asked along with the rest.
+  Future<bool> _warmRemote(bool lan) async {
     final r = remote;
-    if (r == null || !r.enrolled || r.active || _cablePort?.value != null) {
-      return;
-    }
+    if (r == null || !r.enrolled || _cablePort?.value != null) return false;
+    if (r.active) return true;
     final h = _pref('companion_paired_host', '')! as String;
-    if (h.isNotEmpty) {
+    if (lan && h.isNotEmpty) {
       String me;
       try {
         me = await _localIp();
       } catch (_) {
-        return;
+        return false;
       }
-      if (_sameSlash24(me, h)) return;
+      if (_sameSlash24(me, h)) return false;
     }
+    await _pickRemote();
+    if (isConnected || r.refused) return false;
     unawaited(r.ensureRunning());
+    return true;
   }
 
   /// Probes the USB tunnel and the saved address every few seconds.
@@ -2344,17 +2477,57 @@ class CompanionSyncManager extends ChangeNotifier {
     if (_probeGen == gen) _probeGen = null;
   }
 
+  /// Pings [h]:[p] with [token], then, when it isn't accepted, with the keys
+  /// of the other computers this phone is paired with: one of them may be
+  /// the computer there. Changes nothing here. Throws when nothing answers.
+  Future<ComputerAnswer> _ask(
+    String h,
+    int p,
+    String token, {
+    Duration timeout = const Duration(milliseconds: 1500),
+  }) async {
+    final c = _newClient(
+      h,
+      p,
+      token.isEmpty ? null : token,
+      await _deviceNameOf(),
+    );
+    final info = await c.ping(timeout: timeout);
+    if (info['status'] != 'ok') throw const _NotACompanion();
+    if (info['authorized'] == true) return (client: c, info: info);
+    // The tunnel knows whom it reached: that key first.
+    final r = remote;
+    final peer = r != null && r.carries(h, p) ? r.peer : null;
+    final others = known.others(token);
+    for (final k in [
+      ...others.where((k) => peer != null && k.p2pMac == peer),
+      ...others.where((k) => peer == null || k.p2pMac != peer),
+    ]) {
+      final c2 = _newClient(h, p, k.token, c.deviceName);
+      try {
+        final i2 = await c2.ping(timeout: const Duration(seconds: 2));
+        if (i2['authorized'] == true) return (client: c2, info: i2);
+      } catch (_) {
+        continue;
+      }
+    }
+    return (client: c, info: info);
+  }
+
   /// Connect to a Mac found by beacon, probe or manual entry. Pings with the
   /// saved token; the server says whether it accepts it, and an
   /// unauthorized reply leads to the PIN prompt. [interactive] (a user tap)
   /// waits its turn instead of yielding to a background attempt, allows a
   /// slower answer, rethrows network errors and ignores [_pinDeclined].
+  /// [onlyIfDown]: a link that came up meanwhile stays. [answer]: it was
+  /// asked already ([probeOnce]).
   Future<void> handleDiscoveredServer(
     Map<String, Object?> server, {
     bool interactive = false,
     bool wait = false,
     bool prompt = true,
-    Duration? timeout,
+    bool onlyIfDown = false,
+    ComputerAnswer? answer,
   }) async {
     final h = server['ip'] as String?;
     final p = _toPort(server['port']);
@@ -2364,52 +2537,34 @@ class CompanionSyncManager extends ChangeNotifier {
     if (_connectLock.locked && !interactive && !wait) return;
     final info = await _connectLock.run<Map<String, Object?>?>(() async {
       final c0 = client;
-      if (isConnected && c0 != null && c0.host == h && c0.port == p) {
+      if (isConnected &&
+          (onlyIfDown || (c0 != null && c0.host == h && c0.port == p))) {
         return null;
       }
-      final token = _pref('companion_paired_token', '') as String?;
-      final c = _newClient(
-        h,
-        p,
-        (token == null || token.isEmpty) ? null : token,
-        await _deviceNameOf(),
-      );
-      final Map<String, Object?> info;
+      final ComputerAnswer a;
       try {
-        info = await c.ping(
-          timeout:
-              timeout ??
-              (interactive
-                  ? const Duration(seconds: 4)
-                  : const Duration(milliseconds: 1500)),
-        );
+        a =
+            answer ??
+            await _ask(
+              h,
+              p,
+              _token,
+              timeout: Duration(milliseconds: interactive ? 4000 : 1500),
+            );
       } catch (e) {
         if (interactive) rethrow;
         return null;
       }
-      if (info['status'] != 'ok') {
-        if (interactive) throw const _NotACompanion();
-        return null;
-      }
-      if (info['authorized'] == true) {
-        _setConnected(c, info);
-        return null;
-      }
-      // Another computer this phone is paired with (5.0 C.4)? Its key
-      // says, and it becomes the one in use.
-      for (final k in known.others(token)) {
-        final c2 = _newClient(h, p, k.token, c.deviceName);
-        try {
-          final i2 = await c2.ping(timeout: const Duration(seconds: 2));
-          if (i2['authorized'] != true) continue;
-          await _adopt(k);
-          _setConnected(c2, i2);
-          return null;
-        } catch (_) {
-          continue;
+      if (a.info['authorized'] != true) return a.info;
+      // Another computer this phone is paired with (5.0 C.4): it becomes
+      // the one in use.
+      if (a.client.authToken != _token) {
+        for (final k in known.all) {
+          if (k.token == a.client.authToken) await _adopt(k);
         }
       }
-      return info;
+      _setConnected(a.client, a.info);
+      return null;
     });
     if (info == null || !prompt) return;
 
@@ -2746,8 +2901,12 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Tries the saved address and the Mac's own addresses (its ping's
   /// `lan`) that share this phone's /24, at most every [_homeCheckEvery].
   /// Never prompts: an address that answers unpaired isn't this Mac.
-  Future<void> _tryHomePath(Map<String, Object?> info) async {
-    if (!viaRemote()) return;
+  /// [near]: the tunnel itself runs over a home address.
+  Future<void> _tryHomePath(
+    Map<String, Object?> info, {
+    bool near = false,
+  }) async {
+    if (!viaRemote() || !(near || await _lanInReach())) return;
     final now = _clock.elapsed;
     final last = _homeCheckedAt;
     if (last != null && now - last < _homeCheckEvery) return;
@@ -2768,10 +2927,15 @@ class CompanionSyncManager extends ChangeNotifier {
           if (h is String && _sameSlash24(me, h)) h,
       if (saved.isNotEmpty && !_loopback.contains(saved)) saved,
     }.take(3);
-    for (final h in hosts) {
-      await handleDiscoveredServer({'ip': h, 'port': port}, prompt: false);
-      if (!viaRemote()) return;
-    }
+    final found = await _firstOf([
+      for (final h in hosts) _ask(h, port, _token),
+    ]);
+    if (found == null || !viaRemote()) return;
+    await handleDiscoveredServer(
+      {'ip': found.client.host, 'port': port},
+      prompt: false,
+      answer: found,
+    );
   }
 
   /// What the Mac gets from the phone: the library sync round (4.5), the

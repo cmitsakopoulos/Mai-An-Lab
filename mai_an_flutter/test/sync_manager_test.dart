@@ -26,6 +26,7 @@ import 'package:mai_an_lab/network/wake_channel.dart';
 import 'package:mai_an_lab/network/wake_session.dart';
 import 'package:mai_an_lab/stream/streamer.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
+import 'package:mai_an_lab/sync/discovery.dart';
 import 'package:mai_an_lab/sync/friends_phone.dart';
 import 'package:mai_an_lab/sync/household_login_bridge.dart';
 import 'package:mai_an_lab/sync/link_cost.dart';
@@ -208,6 +209,47 @@ class _Tunnel extends RemoteLink {
   Future<void> stop() async {}
 }
 
+/// A remote link that dials several computers at once and reaches [reaches].
+class _Racer extends RemoteLink {
+  _Racer(_Host host, this.reaches)
+    : super(lib: null, pref: host.pref, savePref: host.savePref);
+  String? reaches;
+  int starts = 0, stops = 0, atOnce = 0;
+  List<String> dialled = const [];
+  bool running = false;
+
+  @override
+  bool get available => true;
+  @override
+  int? get port => running ? 45555 : null;
+  @override
+  bool get active => running;
+  @override
+  bool carries(String host, int port) =>
+      running && host == '127.0.0.1' && port == 45555;
+  @override
+  Map<String, Object?> status() => running
+      ? {'connected': reaches != null, 'peer': reaches, 'dials': atOnce}
+      : const {};
+  @override
+  Future<int?> ensureRunning() async {
+    if (refused) return null;
+    if (!running) {
+      running = true;
+      starts++;
+      dialled = [macId!, ...?alsoDial?.call()];
+      atOnce = dialled.length;
+    }
+    return 45555;
+  }
+
+  @override
+  Future<void> stop() async {
+    if (running) stops++;
+    running = false;
+  }
+}
+
 void main() {
   late FakeMac mac;
   late _Host host;
@@ -230,6 +272,7 @@ void main() {
     ValueListenable<int?>? cable,
     FakeMac? other,
     int? usbPort = defaultCompanionPort,
+    String? hotspot,
   }) {
     final m = CompanionSyncManager(
       host,
@@ -241,6 +284,7 @@ void main() {
       ),
       listenerFactory: (f) => FakeListener(f, listenerLog),
       localIp: () async => '192.168.1.20',
+      hotspotIp: (_) async => hotspot,
       sweep: (ip, port) async {
         sweeps.add('$ip:$port');
         return sweepFinds ?? const [];
@@ -1612,6 +1656,225 @@ void main() {
         m.unpairFrom(m.known.byToken('tok')!);
         async.flushMicrotasks();
         expect(m.pinnedToken, '');
+        m.stop();
+        async.flushTimers();
+      });
+    });
+  });
+
+  group('looking everywhere at once', () {
+    void know(List<Map<String, Object?>> computers) {
+      host.prefs['companion_paired_token'] = 'tok';
+      host.prefs['companion_known'] = jsonEncode(computers);
+    }
+
+    const away = {'transport': 'cell', 'iface': 'rmnet0'};
+
+    test('computers that are off cost no time', () {
+      fakeAsync((async) {
+        know([
+          {'token': 'tok', 'name': 'A', 'host': '192.168.1.30', 'last': 4},
+          {'token': 't2', 'name': 'B', 'host': '192.168.1.31', 'last': 3},
+          {'token': 't3', 'name': 'C', 'host': '192.168.1.32', 'last': 2},
+          {'token': 't4', 'name': 'D', 'host': '192.168.1.7', 'last': 1},
+        ]);
+        mac
+          ..token = 't4'
+          ..silent.addAll(['192.168.1.30', '192.168.1.31', '192.168.1.32']);
+        final m = make(async)..start();
+        async.elapse(const Duration(milliseconds: 250));
+        expect(m.isConnected, isTrue);
+        expect(m.client!.host, '192.168.1.7');
+        expect(host.prefs['companion_paired_token'], 't4');
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('the preferred one, when it answers a moment later', () {
+      fakeAsync((async) {
+        know([
+          {'token': 'tok', 'name': 'Desk', 'host': '192.168.1.7', 'last': 9},
+          {
+            'token': 'box',
+            'name': 'Box',
+            'host': '192.168.1.40',
+            'last': 1,
+            'role': 'server',
+          },
+        ]);
+        final box = FakeMac()
+          ..name = 'Box'
+          ..token = 'box'
+          ..host = '192.168.1.40'
+          ..slow['192.168.1.40'] = const Duration(milliseconds: 120);
+        final m = make(async, other: box)..start();
+        async.elapse(const Duration(milliseconds: 150));
+        expect(m.client?.host, '192.168.1.40');
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('a computer heard during a round is used at once', () {
+      fakeAsync((async) {
+        know([
+          {'token': 'tok', 'name': 'A', 'host': '192.168.1.30', 'last': 4},
+        ]);
+        mac.silent.add('192.168.1.30');
+        final m = make(async, usbPort: null)..start();
+        async.elapse(const Duration(milliseconds: 100));
+        expect(m.isConnected, isFalse);
+        // It has a new address, which its beacon says.
+        m.listener!.onDeviceFound!({'ip': '192.168.1.7', 'port': 8945});
+        async.elapse(const Duration(milliseconds: 10));
+        expect(m.client?.host, '192.168.1.7');
+        // The round ending changes nothing, nor does a second beacon.
+        async.elapse(const Duration(seconds: 3));
+        expect(m.client?.host, '192.168.1.7');
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('two heard at once: the second waits its turn', () {
+      fakeAsync((async) {
+        know([
+          {'token': 'tok', 'name': 'A', 'last': 4},
+        ]);
+        mac.silent.add('192.168.1.30');
+        final m = make(async, usbPort: null)..start();
+        async.elapse(const Duration(milliseconds: 100));
+        final heard = m.listener!.onDeviceFound!;
+        heard({'ip': '192.168.1.30', 'port': 8945});
+        heard({'ip': '192.168.1.7', 'port': 8945});
+        async.elapse(const Duration(milliseconds: 1600));
+        expect(m.client?.host, '192.168.1.7');
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('mobile data: home addresses are left alone, but for a hotspot', () {
+      for (final hotspot in [null, '192.168.43.1']) {
+        fakeAsync((async) {
+          mac.pinged.clear();
+          know([
+            {'token': 'tok', 'name': 'A', 'host': '192.168.1.7', 'last': 4},
+          ]);
+          final m = make(async, usbPort: null, hotspot: hotspot);
+          m.networkChanged(away);
+          m.start();
+          async.elapse(const Duration(seconds: 1));
+          expect(m.isConnected, hotspot != null);
+          expect(mac.pinged.isEmpty, hotspot == null);
+          m.stop();
+          async.flushTimers();
+        });
+      }
+    });
+
+    test('away: every computer is dialled, the one that answers is used and '
+        'its tunnel kept', () {
+      fakeAsync((async) {
+        know([
+          {'token': 'tok', 'name': 'Desk', 'p2p_mac': 'a' * 64, 'last': 9},
+          {'token': 't2', 'name': 'Old', 'p2p_mac': 'c' * 64, 'last': 2},
+          {
+            'token': 'box',
+            'name': 'Box',
+            'p2p_mac': 'b' * 64,
+            'last': 1,
+            'role': 'server',
+          },
+          // On a relay of its own: another tunnel's business.
+          {
+            'token': 't4',
+            'name': 'Far',
+            'p2p_mac': 'd' * 64,
+            'p2p_relay': 'https://relay.example',
+            'last': 1,
+          },
+        ]);
+        host.prefs['companion_p2p_mac'] = 'a' * 64;
+        mac.up = false;
+        final old = FakeMac()
+          ..name = 'Old'
+          ..token = 't2'
+          ..host = '127.0.0.1'
+          ..port = 45555;
+        final m = make(async, other: old, usbPort: null);
+        final r = _Racer(host, 'c' * 64);
+        m
+          ..remote = r
+          ..networkChanged(away)
+          ..start();
+        async.elapse(const Duration(seconds: 1));
+        expect(r.dialled, ['b' * 64, 'a' * 64, 'c' * 64]);
+        expect(m.viaRemote(), isTrue);
+        expect(host.prefs['companion_paired_token'], 't2');
+        expect(r.macId, 'c' * 64);
+        expect((r.starts, r.stops), (1, 0));
+
+        // That one goes: the tunnel only dials it, so all are again.
+        old.up = false;
+        r
+          ..atOnce = 1
+          ..reaches = null;
+        async.elapse(const Duration(minutes: 1));
+        expect(m.isConnected, isFalse);
+        expect(r.starts, 2);
+        expect(r.dialled, hasLength(3));
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('away: the computer picked by hand comes first', () {
+      fakeAsync((async) {
+        know([
+          {'token': 'tok', 'name': 'Desk', 'p2p_mac': 'a' * 64, 'last': 9},
+          {
+            'token': 'box',
+            'name': 'Box',
+            'p2p_mac': 'b' * 64,
+            'last': 1,
+            'role': 'server',
+          },
+        ]);
+        host.prefs['companion_p2p_mac'] = 'b' * 64;
+        mac.up = false;
+        final m = make(async, usbPort: null);
+        final r = _Racer(host, null);
+        m
+          ..remote = r
+          ..networkChanged(away)
+          ..start();
+        async.elapse(const Duration(seconds: 1));
+        expect(r.dialled.first, 'b' * 64);
+        m.useComputer(m.known.all.firstWhere((k) => k.token == 'tok'));
+        async.elapse(const Duration(seconds: 1));
+        expect(r.dialled, ['a' * 64, 'b' * 64]);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('the computer stands in for friends only out of sight', () {
+      fakeAsync((async) {
+        pair();
+        mac.uid = 'mac-uid';
+        final m = make(async)..start();
+        async.elapse(const Duration(seconds: 1));
+        expect(m.isConnected, isTrue);
+        expect(m.friendsStandIn, isNull);
+        host.background = true;
+        expect(m.friendsStandIn, 'mac-uid');
+        mac.up = false;
+        host.background = false;
+        async.elapse(const Duration(minutes: 1));
+        host.background = true;
+        expect(m.friendsStandIn, isNull);
         m.stop();
         async.flushTimers();
       });

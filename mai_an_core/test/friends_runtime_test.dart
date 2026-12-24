@@ -272,6 +272,138 @@ void main() {
     );
   });
 
+  group('a phone out of sight, linked to its computer', () {
+    const linger = FriendsRuntime.restAfterMs;
+    void later(int ms) {
+      a.now += ms;
+      b.now += ms;
+    }
+
+    /// Ana's phone and Companion, friends with Ben.
+    Future<(RtDev, RtDev, RtDev)> friends() async {
+      final ap = a.add(
+        'a',
+        caps: const [FriendCap.songCard, FriendCap.message],
+      );
+      final ac = a.add(
+        'c',
+        role: DeviceRole.companion,
+        caps: const [FriendCap.songCard, FriendCap.message],
+      );
+      final bp = b.add(
+        'b',
+        caps: const [FriendCap.songCard, FriendCap.message],
+      );
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      await a.settleAll();
+      await a.settleAll();
+      expect(ap.rt.running, isTrue);
+      expect(ac.rt.running, isTrue);
+      return (ap, ac, bp);
+    }
+
+    test('its endpoint rests; the computer takes what friends send', () async {
+      final (ap, ac, bp) = await friends();
+      later(linger);
+      ap.rt.standIn = ac.store.deviceUid;
+      await ap.rt.tick();
+      expect(ap.rt.running, isFalse);
+      expect(ap.rt.error, isNull);
+
+      final to = bp.store.friends.single.identity;
+      expect(await bp.rt.sendText(to, 'Hello'), isTrue);
+      a.sync();
+      expect(
+        ap.store.messages(outgoing: false).map((m) => m.type),
+        contains(FriendType.message),
+      );
+
+      // Many rounds with nothing to send don't bring it up.
+      final starts = net.starts;
+      for (var i = 0; i < 30; i++) {
+        later(60 * 1000);
+        await ap.rt.tick();
+        await ap.rt.networkChanged();
+      }
+      expect(net.starts, starts);
+
+      // On screen again: up at once.
+      ap.rt.standIn = null;
+      await ap.rt.tick(deliverNow: true);
+      expect(ap.rt.running, isTrue);
+    });
+
+    test('a message to send opens it, then it rests again', () async {
+      final (ap, ac, bp) = await friends();
+      later(linger);
+      ap.rt.standIn = ac.store.deviceUid;
+      await ap.rt.tick();
+      expect(ap.rt.running, isFalse);
+
+      final to = ap.store.friends.single.identity;
+      expect(await ap.rt.sendText(to, 'Hi'), isTrue);
+      expect(ap.rt.running, isTrue);
+      later(linger ~/ 2);
+      await ap.rt.tick();
+      expect(ap.rt.running, isTrue);
+      later(linger);
+      await ap.rt.tick();
+      expect(ap.rt.running, isFalse);
+
+      // One that can't go is tried at its turn, not kept waiting for.
+      net.up.clear();
+      expect(await ap.rt.sendText(to, 'Later'), isFalse);
+      later(linger);
+      await ap.rt.tick();
+      expect(ap.rt.running, isFalse);
+      final starts = net.starts;
+      later(5 * 60 * 1000);
+      await ap.rt.tick();
+      expect(net.starts, starts + 1);
+    });
+
+    test('it stays up when nothing else could answer, or friends see what '
+        'it plays', () async {
+      final (ap, ac, bp) = await friends();
+      later(linger);
+      // Not a computer that runs friends.
+      ap.rt.standIn = 'unknown';
+      await ap.rt.tick();
+      expect(ap.rt.running, isTrue);
+
+      final to = ap.store.friends.single.identity;
+      ap.rt.setGrants(to, const FriendGrants(nowPlaying: true));
+      final song = ap.dev.addSong('/a/1.flac', {'title': 'T', 'artist': 'X'});
+      final uid =
+          ap.dev.cat.db.select('SELECT uid FROM songs WHERE id = ?', [
+                song,
+              ]).single['uid']
+              as String;
+      ap.rt.listen.report(
+        PlayerNow(songUid: uid, posMs: 0, playing: true),
+      );
+      later(linger);
+      ap.rt.standIn = ac.store.deviceUid;
+      await ap.rt.tick();
+      expect(ap.rt.running, isTrue);
+
+      ap.rt.setGrants(to, const FriendGrants());
+      later(linger);
+      await ap.rt.tick();
+      expect(ap.rt.running, isFalse);
+      expect(bp.rt.running, isTrue);
+
+      // The computer's friend link was last seen up long ago.
+      later(25 * 60 * 60 * 1000);
+      await ap.rt.tick();
+      expect(ap.rt.running, isTrue);
+    });
+  });
+
   test('switching relay only restarts the endpoint', () async {
     final ap = a.add('a'), bp = b.add('b');
     await a.settleAll();

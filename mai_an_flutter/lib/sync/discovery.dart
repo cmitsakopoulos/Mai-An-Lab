@@ -22,6 +22,12 @@ const _reportInterval = Duration(seconds: 10);
 /// one, which Flet couldn't: pyjnius isn't in its build).
 const _queryInterval = Duration(seconds: 2);
 
+/// After [_queryEager] of asking, less often: whoever is there has answered
+/// by then, a computer that comes up says so itself (its beacon, or
+/// Bonjour), and each broadcast wakes the radio.
+const _queryEager = Duration(seconds: 30);
+const _queryRest = Duration(seconds: 15);
+
 /// Interface names of tunnels: never used to reach a Mac on the LAN.
 const _vpnPrefixes = ['utun', 'ipsec', 'ppp', 'tun', 'tap', 'wg', 'gpd'];
 
@@ -55,6 +61,68 @@ Future<String> resolveLocalIp() async {
     if (any != null) return any;
   } catch (_) {}
   return '127.0.0.1';
+}
+
+/// Python 3.12 `ipaddress.IPv4Address.is_private`.
+bool isPrivateIpv4(String ip) {
+  final p = ip.split('.');
+  if (p.length != 4) return false;
+  final o = [for (final x in p) int.tryParse(x) ?? -1];
+  if (o.any((x) => x < 0 || x > 255)) return false;
+  final v = (o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3];
+  bool inNet(String net, int bits) {
+    final n = net.split('.').map(int.parse).toList();
+    final base = (n[0] << 24) | (n[1] << 16) | (n[2] << 8) | n[3];
+    final mask = bits == 0 ? 0 : (0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF;
+    return (v & mask) == (base & mask);
+  }
+
+  return inNet('0.0.0.0', 8) ||
+      inNet('10.0.0.0', 8) ||
+      inNet('127.0.0.0', 8) ||
+      inNet('169.254.0.0', 16) ||
+      inNet('172.16.0.0', 12) ||
+      inNet('192.0.0.0', 29) ||
+      inNet('192.0.0.170', 31) ||
+      inNet('192.0.2.0', 24) ||
+      inNet('192.168.0.0', 16) ||
+      inNet('198.18.0.0', 15) ||
+      inNet('198.51.100.0', 24) ||
+      inNet('203.0.113.0', 24) ||
+      inNet('240.0.0.0', 4) ||
+      ip == '255.255.255.255';
+}
+
+/// Interface names of the mobile network, and of nothing at all.
+const _cellPrefixes = ['rmnet', 'ccmni', 'pdp_ip', 'wwan', 'v4-', 'dummy'];
+
+/// This phone's address on a network of its own beside the default one
+/// ([defaultIface], mobile data): its hotspot, or a USB one. Null for none.
+Future<String?> resolveHotspotIp(String? defaultIface) async {
+  try {
+    final ifaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
+    return hotspotIpOf([
+      for (final i in ifaces)
+        (i.name, [for (final a in i.addresses) a.address]),
+    ], defaultIface);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// [resolveHotspotIp] over interfaces given as (name, addresses).
+String? hotspotIpOf(List<(String, List<String>)> ifaces, String? defaultIface) {
+  for (final (name, addrs) in ifaces) {
+    if (name == defaultIface ||
+        _vpnPrefixes.any(name.startsWith) ||
+        _cellPrefixes.any(name.contains)) {
+      continue;
+    }
+    for (final a in addrs) {
+      if (isPrivateIpv4(a) && !a.startsWith('127.')) return a;
+    }
+  }
+  return null;
 }
 
 /// `_slash24_broadcast`.
@@ -128,7 +196,8 @@ typedef DeviceFound = void Function(Map<String, Object?> server);
 
 /// `BeaconListener`: finds Mac Companion Servers on the LAN. One socket on
 /// [port] hears both the Mac's beacons and the unicast replies to the query
-/// it broadcasts every two seconds. Run on demand; stop it once connected.
+/// it broadcasts every two seconds, then less often ([afresh]). Run on
+/// demand; stop it once connected.
 class BeaconListener {
   BeaconListener({
     this.onDeviceFound,
@@ -137,6 +206,9 @@ class BeaconListener {
     this.targets,
     this.localIp = resolveLocalIp,
     this.holdMulticastLock = true,
+    this.askEvery = _queryInterval,
+    this.eagerFor = _queryEager,
+    this.restEvery = _queryRest,
     Stream<Map<String, Object?>> Function()? bonjour,
   }) : bonjour =
            bonjour ??
@@ -158,10 +230,16 @@ class BeaconListener {
   final int port, queryPort;
 
   /// Where queries go; by default [broadcastTargets] of the local address
-  /// (tests point it at loopback).
+  /// (tests point it at loopback). None while that address is empty: on
+  /// mobile data there is nobody to ask, only beacons to hear (a computer
+  /// on this phone's hotspot).
   final List<String>? targets;
   final Future<String> Function() localIp;
   final bool holdMulticastLock;
+
+  /// Asked every [askEvery] for the first [eagerFor], then every
+  /// [restEvery] (tests shorten them).
+  final Duration askEvery, eagerFor, restEvery;
 
   final Map<String, Map<String, Object?>> discovered = {};
   final Map<String, Stopwatch> _lastReported = {};
@@ -217,8 +295,29 @@ class BeaconListener {
       // on the socket stream rather than synchronously from send().
       onError: (Object e) => debugPrint('Discovery socket error: $e'),
     );
+    _ask();
+  }
+
+  final _asking = Stopwatch();
+
+  void _ask() {
+    if (!_running || _sock == null) return;
+    if (!_asking.isRunning) _asking.start();
     unawaited(_query());
-    _queryTimer = Timer.periodic(_queryInterval, (_) => _query());
+    _queryTimer?.cancel();
+    _queryTimer = Timer(
+      _asking.elapsed < eagerFor ? askEvery : restEvery,
+      _ask,
+    );
+  }
+
+  /// Something changed (the network, the app opened): ask now, often again
+  /// for a while, and report whoever answers at once.
+  void afresh() {
+    if (!_running) return;
+    _asking.reset();
+    _lastReported.clear();
+    _ask();
   }
 
   void stop() {
@@ -227,6 +326,9 @@ class BeaconListener {
     _bonjourSub = null;
     _queryTimer?.cancel();
     _queryTimer = null;
+    _asking
+      ..stop()
+      ..reset();
     _sock?.close();
     _sock = null;
     if (_locked) {
@@ -263,7 +365,13 @@ class BeaconListener {
     }
     final sock = _sock;
     if (!_running || sock == null) return;
-    final to = targets ?? broadcastTargets(await localIp());
+    var to = targets;
+    if (to == null) {
+      final me = await localIp();
+      if (me.isEmpty) return;
+      to = broadcastTargets(me);
+    }
+    if (!identical(_sock, sock)) return; // stopped meanwhile
     for (final t in to) {
       try {
         sock.send(_queryBytes, InternetAddress(t), queryPort);

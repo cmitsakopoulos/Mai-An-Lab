@@ -38,8 +38,8 @@ use crate::paths::{self, Log};
 use tokio::{
     io::AsyncWriteExt,
     net::{TcpListener, TcpStream},
-    sync::Notify,
-    task::JoinHandle,
+    sync::{Notify, watch},
+    task::{JoinHandle, JoinSet},
 };
 
 /// The protocol name exchanged in the QUIC handshake. Bump the trailing
@@ -56,6 +56,14 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long after a connect or a network change a direct path is waited
 /// for before the wait is logged as "still relayed".
 const DIRECT_WAIT: Duration = Duration::from_secs(60);
+
+/// With several computers dialled at once: how long one the app prefers may
+/// still answer after another did. A connection made over a relay takes a
+/// second or so, and the choice then stands for as long as the tunnel does.
+const PREFER_WAIT: Duration = Duration::from_secs(2);
+
+/// A connection closed with "not paired" this soon was refused outright.
+const REFUSED_WITHIN: Duration = Duration::from_secs(5);
 
 /// The most known addresses a dial carries (5.3 direct first).
 pub const MAX_KNOWN: usize = 16;
@@ -92,7 +100,12 @@ impl Gate {
 #[derive(Clone, Debug)]
 pub enum Role {
     /// Phone side: carry TCP connections made to `listen` to `peer`.
-    Dial { peer: EndpointId, listen: SocketAddr },
+    /// `also`: the household's other computers, best first after `peer`,
+    /// each with its known addresses. All are dialled at once, and the
+    /// first that answers (a better one gets [PREFER_WAIT]) is the peer
+    /// from then on: the app talks to one computer with that computer's
+    /// token, so the tunnel never changes computers under it.
+    Dial { peer: EndpointId, also: Vec<(EndpointId, Vec<SocketAddr>)>, listen: SocketAddr },
     /// Mac side: let in whom `gate` admits and pipe their streams to
     /// `target`.
     Serve { gate: Gate, target: SocketAddr },
@@ -127,7 +140,9 @@ struct Shared {
     direct: Mutex<Option<Value>>,
     /// Bumped on every connect and network change: a measurement only
     /// reports for the round it started in.
-    round: AtomicU64,
+    round: watch::Sender<u64>,
+    /// Dial side: how many computers the next dial calls at once.
+    dials: AtomicU64,
     /// Path events (plan 5.1 N1), read through `maian_p2p_events`.
     log: Arc<Log>,
 }
@@ -224,13 +239,20 @@ impl Tunnel {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let mut nearest = None;
         match &role {
-            Role::Dial { peer, listen } => {
+            Role::Dial { peer, also, listen } => {
                 let l = TcpListener::bind(listen)
                     .await
                     .map_err(|e| format!("listen on {listen}: {e}"))?;
                 local = l.local_addr().ok();
-                let peer = Peer { id: *peer, relay: relay.clone() };
-                tasks.push(tokio::spawn(hold(endpoint.clone(), peer, shared.clone())));
+                let first = Peer { id: *peer, relay: relay.clone(), known: vec![] };
+                let mut peers = vec![first];
+                for (id, known) in also {
+                    if !peers.iter().any(|p| p.id == *id) {
+                        peers.push(Peer { id: *id, relay: relay.clone(), known: clean_known(known.clone()) });
+                    }
+                }
+                shared.dials.store(peers.len() as u64, Ordering::Relaxed);
+                tasks.push(tokio::spawn(hold(endpoint.clone(), peers, shared.clone())));
                 tasks.push(tokio::spawn(dial_accept(l, shared.clone())));
             }
             Role::Serve { gate, target } => {
@@ -356,6 +378,9 @@ impl Tunnel {
             "share_addrs": shareable(addr.ip_addrs().copied()).iter().map(|a| a.to_string()).collect::<Vec<_>>(),
             "known_addrs": s.known.lock().unwrap().iter().map(|a| a.to_string()).collect::<Vec<_>>(),
             "direct": s.direct.lock().unwrap().clone(),
+            // How many computers are dialled at once; a library from before
+            // that could be done says nothing.
+            "dials": s.dials.load(Ordering::Relaxed),
             "connected": conn.is_some(),
             "peer": conn.as_ref().map(|c| c.remote_id().to_string()),
             "connected_secs": s.connected_since.lock().unwrap().map(|t| t.elapsed().as_secs()),
@@ -463,40 +488,100 @@ fn path_summary(conn: &Connection) -> Value {
     json!({ "selected": selected, "all": all })
 }
 
-/// Who the dial side calls: the key, and the self-hosted relay if any.
+/// Who the dial side calls: the key, the self-hosted relay if any, and the
+/// addresses the app knows.
 struct Peer {
     id: EndpointId,
     relay: Option<RelayUrl>,
+    known: Vec<SocketAddr>,
 }
 
 impl Peer {
     /// The key, the relay when self-hosted, and every address the app knows
     /// (5.3 direct first). iroh still looks the key up on n0's DNS for the
     /// home relay alongside: a stale address costs nothing.
-    fn addr(&self, known: &[SocketAddr]) -> EndpointAddr {
+    fn addr(&self) -> EndpointAddr {
         let mut to = EndpointAddr::new(self.id);
         if let Some(u) = &self.relay {
             to = to.with_relay_url(u.clone());
         }
-        for a in known {
+        for a in &self.known {
             to = to.with_ip_addr(*a);
         }
         to
     }
 }
 
-/// Dial side: keep one connection to the peer, reconnecting with backoff.
+/// Dials all of `peers` at once, best first, but for the `refused` ones:
+/// the first to answer, or a better one that does within [PREFER_WAIT] of
+/// it. The other calls are dropped. The error is the best peer's.
+async fn first_of(
+    endpoint: &Endpoint,
+    peers: &[Peer],
+    refused: &HashSet<EndpointId>,
+) -> Result<(usize, Connection), String> {
+    let mut calls = JoinSet::new();
+    let mut waiting = Vec::new();
+    for (i, p) in peers.iter().enumerate().filter(|(_, p)| !refused.contains(&p.id)) {
+        let (ep, to) = (endpoint.clone(), p.addr());
+        waiting.push(i);
+        calls.spawn(async move { (i, tokio::time::timeout(CONNECT_TIMEOUT, ep.connect(to, ALPN)).await) });
+    }
+    let mut best: Option<(usize, Connection)> = None;
+    let mut until = None;
+    let mut error: Option<(usize, String)> = None;
+    while best.as_ref().is_none_or(|(b, _)| waiting.iter().any(|i| i < b)) {
+        let next = match until {
+            None => calls.join_next().await,
+            Some(t) => match tokio::time::timeout_at(t, calls.join_next()).await {
+                Ok(n) => n,
+                Err(_) => break,
+            },
+        };
+        let Some(done) = next else { break };
+        let Ok((i, r)) = done else { continue };
+        waiting.retain(|w| *w != i);
+        let why = match r {
+            Ok(Ok(conn)) => {
+                until.get_or_insert_with(|| tokio::time::Instant::now() + PREFER_WAIT);
+                let spare = match &best {
+                    Some((b, _)) if *b < i => Some(conn),
+                    _ => best.replace((i, conn)).map(|(_, c)| c),
+                };
+                if let Some(c) = spare {
+                    c.close(0u32.into(), b"another computer answered");
+                }
+                continue;
+            }
+            Ok(Err(e)) => format!("connect: {e}"),
+            Err(_) => "connect: timed out".into(),
+        };
+        if error.as_ref().is_none_or(|(j, _)| i < *j) {
+            error = Some((i, why));
+        }
+    }
+    best.ok_or_else(|| error.map(|(_, e)| e).unwrap_or_else(|| "connect: failed".into()))
+}
+
+/// Dial side: keep one connection to a peer, reconnecting with backoff.
 /// Holding it is what makes the phone reachable ("Live"); stopping the
 /// tunnel is how the phone stops being reachable. A network change ends a
 /// backoff wait at once.
-async fn hold(endpoint: Endpoint, peer: Peer, s: Arc<Shared>) {
+///
+/// With several `peers` the first round is a race ([first_of]); once one
+/// has let the phone in, only that one is dialled again.
+async fn hold(endpoint: Endpoint, mut peers: Vec<Peer>, s: Arc<Shared>) {
     let mut backoff = Duration::from_secs(1);
+    let mut refused = HashSet::new();
     loop {
-        let to = peer.addr(&s.known.lock().unwrap());
-        let known = to.ip_addrs().count();
+        // What the app says later ([Tunnel::set_known]) is about the first,
+        // or the one that answered.
+        peers[0].known = s.known.lock().unwrap().clone();
         let dialled = Instant::now();
-        match tokio::time::timeout(CONNECT_TIMEOUT, endpoint.connect(to, ALPN)).await {
-            Ok(Ok(conn)) => {
+        match first_of(&endpoint, &peers, &refused).await {
+            Ok((i, conn)) => {
+                let known = peers[i].known.len();
+                *s.known.lock().unwrap() = peers[i].known.clone();
                 let since = Instant::now();
                 s.connects.fetch_add(1, Ordering::Relaxed);
                 *s.connected_since.lock().unwrap() = Some(Instant::now());
@@ -513,14 +598,27 @@ async fn hold(endpoint: Endpoint, peer: Peer, s: Arc<Shared>) {
                 *s.connected_since.lock().unwrap() = None;
                 s.error(format!("connection closed: {why}"));
                 s.log.push("conn.down", json!({ "peer": conn.remote_id().to_string(), "why": why.to_string() }));
+                if peers.len() > 1 {
+                    if since.elapsed() < REFUSED_WITHIN && why.to_string().contains("not paired") {
+                        // Not this one: the others, at once.
+                        refused.insert(peers[i].id);
+                        *s.known.lock().unwrap() = peers[0].known.clone();
+                        if refused.len() < peers.len() {
+                            continue;
+                        }
+                        refused.clear();
+                    } else {
+                        peers = vec![peers.swap_remove(i)];
+                        s.dials.store(1, Ordering::Relaxed);
+                    }
+                }
                 // A connection that lasted resets the backoff; one closed at
                 // once (refused: not paired) keeps backing off.
                 if since.elapsed() > Duration::from_secs(30) {
                     backoff = Duration::from_secs(1);
                 }
             }
-            Ok(Err(e)) => s.error(format!("connect: {e}")),
-            Err(_) => s.error("connect: timed out"),
+            Err(e) => s.error(e),
         }
         tokio::select! {
             _ = tokio::time::sleep(backoff) => {
@@ -533,43 +631,46 @@ async fn hold(endpoint: Endpoint, peer: Peer, s: Arc<Shared>) {
     }
 }
 
-/// Whether the connection's selected path is direct now, and to where.
-fn selected_direct(conn: &Connection) -> Option<String> {
-    conn.paths().iter().find(|p| p.is_selected() && p.is_ip()).map(|p| paths::addr(p.remote_addr()).1)
-}
-
 /// Time to direct (5.3 direct first): from `t0` (the dial, or a network
 /// change) until the selected path is direct, logged as `path.direct`.
 /// After [DIRECT_WAIT] still relayed, `path.relayed` is logged and the
-/// watch goes on, slower: iroh keeps trying to punch through every few
-/// seconds while a connection is relayed, and a late success is logged
-/// too (with `late: true`). A later round (another connect or network
-/// change) supersedes this one.
+/// watch goes on: iroh keeps trying to punch through every few seconds
+/// while a connection is relayed, and a late success is logged too (with
+/// `late: true`). A later round (another connect or network change)
+/// supersedes this one.
+///
+/// It sleeps until iroh reports a change of path: a phone that stays on
+/// the relay for hours isn't woken by it.
 async fn measure_direct(conn: Connection, t0: Instant, from: &'static str, s: Arc<Shared>) {
-    let round = s.round.fetch_add(1, Ordering::Relaxed) + 1;
-    let current = |s: &Shared| s.round.load(Ordering::Relaxed) == round;
+    let mut round = 0;
+    s.round.send_modify(|r| {
+        *r += 1;
+        round = *r;
+    });
+    let mut rounds = s.round.subscribe();
+    let mut list = conn.paths_stream();
     let mut relayed_logged = false;
     loop {
-        if !current(&s) || conn.close_reason().is_some() {
-            return;
-        }
-        if let Some(a) = selected_direct(&conn) {
-            let mut v = json!({ "after_ms": t0.elapsed().as_millis() as u64, "from": from, "addr": a });
-            if relayed_logged {
-                v["late"] = json!(true);
+        tokio::select! {
+            _ = rounds.wait_for(|r| *r != round) => return,
+            p = list.wait_any(|p| p.is_selected() && p.is_ip()) => {
+                let Some(p) = p else { return }; // the connection closed
+                let to = paths::addr(p.remote_addr()).1;
+                let mut v = json!({ "after_ms": t0.elapsed().as_millis() as u64, "from": from, "addr": to });
+                if relayed_logged {
+                    v["late"] = json!(true);
+                }
+                s.log.push("path.direct", v.clone());
+                *s.direct.lock().unwrap() = Some(v);
+                return;
             }
-            s.log.push("path.direct", v.clone());
-            *s.direct.lock().unwrap() = Some(v);
-            return;
+            _ = tokio::time::sleep(DIRECT_WAIT.saturating_sub(t0.elapsed())), if !relayed_logged => {
+                let v = json!({ "relayed": true, "from": from, "waited_ms": t0.elapsed().as_millis() as u64 });
+                s.log.push("path.relayed", v.clone());
+                *s.direct.lock().unwrap() = Some(v);
+                relayed_logged = true;
+            }
         }
-        if !relayed_logged && t0.elapsed() >= DIRECT_WAIT {
-            let v = json!({ "relayed": true, "from": from, "waited_ms": t0.elapsed().as_millis() as u64 });
-            s.log.push("path.relayed", v.clone());
-            *s.direct.lock().unwrap() = Some(v);
-            relayed_logged = true;
-        }
-        let step = if relayed_logged { 1000 } else { 50 };
-        tokio::time::sleep(Duration::from_millis(step)).await;
     }
 }
 
@@ -911,8 +1012,21 @@ mod tests {
 
     async fn phone(secret: SecretKey, mac: EndpointId, known: Vec<SocketAddr>) -> Tunnel {
         let relay: RelayUrl = DEAD_RELAY.parse().unwrap();
-        let role = Role::Dial { peer: mac, listen: "127.0.0.1:0".parse().unwrap() };
+        let role = Role::Dial { peer: mac, also: vec![], listen: "127.0.0.1:0".parse().unwrap() };
         Tunnel::start(secret, role, Some(relay), None, known).await.unwrap()
+    }
+
+    /// As [phone], calling several computers at once, best first.
+    async fn phone_of(secret: SecretKey, macs: &[(EndpointId, SocketAddr)]) -> Tunnel {
+        let relay: RelayUrl = DEAD_RELAY.parse().unwrap();
+        let also = macs[1..].iter().map(|(id, at)| (*id, vec![*at])).collect();
+        let role = Role::Dial { peer: macs[0].0, also, listen: "127.0.0.1:0".parse().unwrap() };
+        Tunnel::start(secret, role, Some(relay), None, vec![macs[0].1]).await.unwrap()
+    }
+
+    /// Where nothing answers.
+    fn nowhere() -> (EndpointId, SocketAddr) {
+        (SecretKey::generate().public(), "127.0.0.1:9".parse().unwrap())
     }
 
     async fn wait_connected(t: &Tunnel, within: Duration) -> bool {
@@ -958,6 +1072,59 @@ mod tests {
         assert!(kinds.contains(&json!("path.direct")), "{kinds:?}");
         p.stop().await;
         m.stop().await;
+    }
+
+    /// The best computer is off: the next one answers in seconds, not
+    /// after rounds of waiting, and stays the one the tunnel holds.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn several_computers_are_dialled_at_once() {
+        let key = SecretKey::generate();
+        let (m, at) = mac(key.public()).await;
+        let p = phone_of(key, &[nowhere(), (m.id(), at)]).await;
+        assert_eq!(p.status()["dials"], 2);
+        assert!(wait_connected(&p, Duration::from_secs(6)).await, "{}", p.status());
+        assert_eq!(p.status()["peer"], m.id().to_string());
+        m.stop().await;
+        let t0 = Instant::now();
+        while p.status()["dials"] != 1 && t0.elapsed() < Duration::from_secs(10) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(p.status()["dials"], 1, "only the one it was on is dialled again");
+        assert_eq!(p.status()["known_addrs"], json!([at.to_string()]));
+        p.stop().await;
+    }
+
+    /// Both answer: the preferred one it is.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_preferred_computer_wins_when_both_answer() {
+        let key = SecretKey::generate();
+        let (a, at_a) = mac(key.public()).await;
+        let (b, at_b) = mac(key.public()).await;
+        let p = phone_of(key, &[(a.id(), at_a), (b.id(), at_b)]).await;
+        assert!(wait_connected(&p, Duration::from_secs(10)).await, "{}", p.status());
+        assert_eq!(p.status()["peer"], a.id().to_string());
+        p.stop().await;
+        a.stop().await;
+        b.stop().await;
+    }
+
+    /// A computer that no longer knows the phone answers first, and only
+    /// to refuse: the other one is used.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refusal_leaves_the_others() {
+        let key = SecretKey::generate();
+        let (a, at_a) = mac(SecretKey::generate().public()).await;
+        let (b, at_b) = mac(key.public()).await;
+        let p = phone_of(key, &[(a.id(), at_a), (b.id(), at_b)]).await;
+        let t0 = Instant::now();
+        while p.status()["peer"] != b.id().to_string() && t0.elapsed() < Duration::from_secs(10) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(p.status()["peer"], b.id().to_string(), "{}", p.status());
+        p.stop().await;
+        a.stop().await;
+        b.stop().await;
     }
 
     /// Without an address (and no relay that answers) there is nothing to

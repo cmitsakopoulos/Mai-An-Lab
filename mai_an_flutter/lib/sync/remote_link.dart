@@ -282,6 +282,22 @@ class RemoteLink extends ChangeNotifier {
   /// The tunnel's state (see maian_p2p `Tunnel::status`), or empty.
   Map<String, Object?> status() => _tunnel?.status() ?? const {};
 
+  /// The computer the tunnel is connected to (its key), or null.
+  String? get peer {
+    final p = status()['peer'];
+    return p is String && p.isNotEmpty ? p : null;
+  }
+
+  /// The other computers to dial along with [macId], best first: the first
+  /// to answer is the one the tunnel stays with ([peer]). Set by the sync
+  /// manager.
+  List<String> Function()? alsoDial;
+  static const maxAlso = 3;
+
+  /// How many computers the running tunnel dials at once; null when it
+  /// isn't running, or its library dials only one.
+  int? get dialsAtOnce => (status()['dials'] as num?)?.toInt();
+
   /// "direct · 4 ms", "relayed · 80 ms", "connecting", or null when the
   /// tunnel isn't running.
   String? get pathLabel {
@@ -367,7 +383,7 @@ class RemoteLink extends ChangeNotifier {
   /// again until [askAgain], pairing, or the app's next start: iroh would
   /// knock every 30 s for as long as the phone is on.
   final _refused = <String>{};
-  int _refusals = 0;
+  final _refusals = <String, int>{};
   static const refusals = 3;
 
   bool refusedBy(String mac) => _refused.contains(mac);
@@ -378,23 +394,28 @@ class RemoteLink extends ChangeNotifier {
   /// One of the tunnel's events: true when the computer just turned the
   /// phone away for good. A single refusal can be the computer starting.
   bool refusal(Map<String, Object?> e) {
-    final mac = macId;
+    final mac = e['peer'] is String ? e['peer']! as String : macId;
     if (e['kind'] != 'conn.down' || mac == null || _pairing) return false;
     if (!'${e['why'] ?? ''}'.contains('not paired')) return false;
-    if (++_refusals < refusals) return false;
-    _refusals = 0;
+    final n = _refusals[mac] = (_refusals[mac] ?? 0) + 1;
+    if (n < refusals) return false;
+    _refusals.remove(mac);
+    turnedAwayBy = mac;
     return _refused.add(mac);
   }
 
+  /// The last computer [refusal] gave up on.
+  String? turnedAwayBy;
+
   /// The computer answered over the tunnel: it knows this phone.
   void accepted() {
-    _refusals = 0;
+    _refusals.clear();
     _refused.remove(macId);
   }
 
   /// The user is looking, or a computer asked for this phone: try them all.
   void askAgain() {
-    _refusals = 0;
+    _refusals.clear();
     _refused.clear();
   }
 
@@ -510,6 +531,13 @@ class RemoteLink extends ChangeNotifier {
         'relay': ?relay,
         // 5.3 direct first: dial the computer where it last said it is.
         'addrs': knownAddrs(),
+        // A code scanned to pair is one computer's. An older library
+        // ignores this and dials the first alone.
+        if (!_pairing)
+          'also': [
+            for (final id in (alsoDial?.call() ?? const []).take(maxAlso))
+              {'id': id, 'addrs': knownAddrs(id)},
+          ],
       });
       if (gen != _gen) {
         // stop() was called while starting: tear it down rather than leak it.
@@ -517,7 +545,7 @@ class RemoteLink extends ChangeNotifier {
         return null;
       }
       _tunnel = t;
-      _refusals = 0;
+      _refusals.clear();
       _events = t.events().listen((e) {
         if (!identical(_tunnel, t)) return;
         onEvent?.call(e);

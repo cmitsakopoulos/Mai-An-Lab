@@ -59,6 +59,10 @@ class PhoneFriends extends ChangeNotifier {
   /// rather than replace it under the user's finger.
   bool previewing = false;
 
+  /// The computer that answers friends while this phone's own friend
+  /// endpoint rests ([FriendsRuntime.standIn]): set by the app shell.
+  String? Function()? standIn;
+
   /// Plays song [uid] (a friend's song card), from [startMs] when given;
   /// set by the app shell, which has the player.
   Future<void> Function(String uid, int? startMs)? playSong;
@@ -252,7 +256,7 @@ class PhoneFriends extends ChangeNotifier {
         relay?.call(),
         lib!.path,
         action,
-        jsonEncode(body),
+        jsonEncode({...body, 'stand_in': ?standIn?.call()}),
       ),
     );
     final shown = Map<String, Object?>.of(r)
@@ -670,6 +674,7 @@ Future<Map<String, Object?>> _run(
   // A phone makes the household key when it names the household.
   Map<String, Object?> shown() => {...rt.toJson(), 'can_sign': true};
   final args = (jsonDecode(body) as Map).cast<String, Object?>();
+  rt.standIn = args.remove('stand_in') as String?;
   switch (action) {
     case null:
       await rt.tick();

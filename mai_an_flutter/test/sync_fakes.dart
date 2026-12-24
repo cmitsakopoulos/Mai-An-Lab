@@ -1,10 +1,10 @@
 // Fakes shared by the Companion tests: the Mac as the fake clients see
 // it, a beacon listener that only logs, the download queue's transfer side
 // and a notification bridge that records.
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter_test/flutter_test.dart';
 import 'package:maian_native/maian_native.dart';
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
@@ -32,6 +32,12 @@ class FakeMac {
   final duplicates = <String>{};
   Map<String, Object?>? networkInfo;
   int pings = 0;
+
+  /// The addresses pinged, in order; how long each takes to answer; and
+  /// the ones where nothing ever does (a computer that is off).
+  final pinged = <String>[];
+  final slow = <String, Duration>{};
+  final silent = <String>{};
 
   /// Wake tickets given (5.1 N3): (ticket, gateway).
   final wakeTickets = <(String?, String?)>[];
@@ -117,6 +123,12 @@ class FakeCompanionClient extends CompanionClient {
   @override
   Future<Map<String, Object?>> ping({Duration? timeout}) async {
     mac.pings++;
+    mac.pinged.add(host);
+    if (mac.silent.contains(host)) {
+      await Future<void>.delayed(timeout ?? const Duration(milliseconds: 1500));
+      throw TimeoutException('no answer');
+    }
+    if (mac.slow[host] case final d?) await Future<void>.delayed(d);
     _reach();
     return {
       'status': 'ok',

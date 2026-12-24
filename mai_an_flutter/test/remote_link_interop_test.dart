@@ -14,8 +14,8 @@ import 'package:mai_an_lab/sync/remote_link.dart';
 
 import 'support/p2p_test_library.dart';
 
-RemoteLink _phone() {
-  final prefs = <String, Object?>{};
+RemoteLink _phone([Map<String, Object?>? saved]) {
+  final prefs = saved ?? <String, Object?>{};
   return RemoteLink(
     lib: P2pLib.open([p2pTestLibrary]),
     pref: (k) => prefs[k],
@@ -88,7 +88,8 @@ void main() {
     () async {
       final tmp = Directory.systemTemp.createTempSync('maian_remote_phone_');
       final (proc, port, out) = await _serve('${tmp.path}/home');
-      final remote = _phone();
+      final prefs = <String, Object?>{};
+      final remote = _phone(prefs);
       try {
         // "At home": pair with the PIN, as the phone does on the LAN.
         final lan = CompanionClient(
@@ -125,6 +126,25 @@ void main() {
         // No token through the tunnel: loopback, but never trusted.
         final stranger = CompanionClient('127.0.0.1', port: tport);
         expect((await stranger.ping())['authorized'], isFalse);
+
+        // Its first computer is off (a key nobody answers to): this one is
+        // dialled at the same time, and reached without waiting for it.
+        final real = remote.macId!;
+        await remote.stop();
+        prefs['companion_p2p_mac'] = remote.lib!.keygen()['id'];
+        remote.alsoDial = () => [real];
+        final t = Stopwatch()..start();
+        final port2 = await remote.ensureRunning();
+        expect(remote.dialsAtOnce, 2);
+        final info2 = await CompanionClient(
+          '127.0.0.1',
+          port: port2!,
+          authToken: token,
+        ).ping(timeout: const Duration(seconds: 15));
+        // ignore: avoid_print
+        print('Second computer reached in ${t.elapsedMilliseconds} ms');
+        expect(info2['authorized'], isTrue);
+        expect(remote.peer, real);
       } catch (e) {
         // ignore: avoid_print
         print(out);

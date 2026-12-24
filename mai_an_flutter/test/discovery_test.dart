@@ -89,6 +89,64 @@ void main() {
     },
   );
 
+  test('asks often at first, then rarely, and often again when something '
+      'changed', () async {
+    final mac = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+    var asked = 0;
+    mac.listen((_) {
+      while (mac.receive() != null) {
+        asked++;
+      }
+    });
+    final l = BeaconListener(
+      port: 0,
+      queryPort: mac.port,
+      targets: const ['127.0.0.1'],
+      holdMulticastLock: false,
+      askEvery: const Duration(milliseconds: 20),
+      eagerFor: const Duration(milliseconds: 200),
+      restEvery: const Duration(seconds: 30),
+    );
+    await l.start();
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    final eager = asked;
+    expect(eager, greaterThan(2));
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(asked, eager);
+    l.afresh();
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(asked, greaterThan(eager + 1));
+    l.stop();
+    l.afresh(); // stopped: nothing
+    mac.close();
+  });
+
+  test('mobile data: only a hotspot is a network to ask on', () {
+    const cell = ('rmnet_data1', ['10.20.30.40']);
+    expect(hotspotIpOf([cell], 'rmnet_data1'), isNull);
+    expect(
+      hotspotIpOf([
+        cell,
+        ('tun0', const ['10.8.0.2']),
+      ], 'x'),
+      isNull,
+    );
+    expect(
+      hotspotIpOf([
+        cell,
+        ('ap0', const ['192.168.43.1']),
+      ], 'rmnet_data1'),
+      '192.168.43.1',
+    );
+    expect(
+      hotspotIpOf([
+        ('en0', const ['192.168.1.9']),
+      ], 'en0'),
+      isNull,
+      reason: 'the default network is not a second one',
+    );
+  });
+
   group('iPhone: Macs found by Bonjour', () {
     test('are reported like beacons, then again while still seen, and '
         'forgotten once lost', () async {

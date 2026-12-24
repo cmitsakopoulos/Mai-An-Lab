@@ -204,6 +204,16 @@ class FriendListen {
   bool get following => _following != null;
   bool get leading => _followers.isNotEmpty;
 
+  /// Whether friends may need this device itself, now: a listen-along runs,
+  /// or it plays and a friend sees that (they may join in).
+  bool get live =>
+      following ||
+      leading ||
+      (_now.playing &&
+          store.friends.any(
+            (f) => f.isFriend && (f.grants.nowPlaying || f.grants.listenAlong),
+          ));
+
   ForeignSong? _songFor(String? uid) {
     if (uid != _songOf) {
       _songOf = uid;

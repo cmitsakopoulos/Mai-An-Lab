@@ -481,6 +481,18 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **The phone finds your computers faster**, at home and away. It tried the
+  cable, each home address and the way in from outside one after another; now
+  it tries them together and takes the best that answers. Away from home it
+  also tries up to four of your computers at once, so one that is switched off no
+  longer holds up the others. *(Untested on devices.)*
+- **Less battery spent looking** (phone). It searches the Wi-Fi often for half
+  a minute, then every 15 seconds, and not at all on mobile data unless its
+  hotspot is on. *(Untested on devices.)*
+- **The phone's connection to friends rests in the background** while a
+  computer of yours is linked and answers friends for you. It stays open while
+  you listen along or a friend can see what you play, and opens when you have
+  something to send. *(Untested on devices.)*
 - **Songs over a weak connection arrive in smaller pieces** (phone and
   Companion). Pieces were always 512 KB, and one that took over 30 s was
   thrown away whole, so on a bad line a song never started. The size now

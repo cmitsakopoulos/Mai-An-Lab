@@ -8,6 +8,23 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Finding each other faster, on less battery (2026-12-24)
+
+**UNTESTED on devices.** The phone tried one route at a time and one computer
+at a time, so each one that was off cost its whole wait. Measured on one
+computer with the real tunnel, over the internet: with the first computer off,
+the second was reached in 2.6 s (about 20 s before, going by the code's waits).
+Battery use is not measured.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| FC1 | **Every route at once.** The cable, all home addresses and the tunnel are asked together; the best answer wins, and a better one gets 200 ms more to arrive. Private addresses are skipped on mobile data. | `mai_an_flutter/lib/sync/sync_manager.dart`, `sync_paths.dart` | phones | shared Dart |
+| FC2 | **An answer is never dropped.** A computer heard while another look was running was ignored; it now waits its turn. | `sync_manager.dart` | phones | shared Dart |
+| FC3 | **Up to four computers dialled together** through the tunnel (`also` in the start config, status `dials`). The preferred one gets 2 s more. The tunnel then stays with the computer that let the phone in, so a token never reaches another. One that refuses is skipped at once. A library without `dials` keeps the old turn-taking. | `maian_p2p/src/tunnel.rs`, `src/lib.rs`, `remote_link.dart`, `sync_manager.dart` | phones | new `MaianP2P.xcframework` |
+| FC4 | **Quieter search on the Wi-Fi**: every 2 s for 30 s, then every 15 s, and often again when the network changes. On mobile data nothing is sent unless the hotspot is on; the phone still listens. | `discovery.dart`, `sync_paths.dart` | phones | shared Dart |
+| FC5 | **The friends connection rests** when the app is out of sight and linked to a computer on the household's list (seen within a day) that answers friends. Not while listening along, or playing with a friend who may see it. It opens for something to send and rests again after 30 s. | `mai_an_core/lib/src/friends/runtime.dart`, `listen.dart`, `friends_phone.dart`, `lib/main.dart` | phones | shared Dart |
+| FC6 | **No more constant check for a direct path.** The tunnel waits to be told that its paths changed. | `maian_p2p/src/tunnel.rs` | all | new `MaianP2P.xcframework` |
+
 ## Songs over a weak link (2026-12-24)
 
 **UNTESTED on devices.** A phone on mobile data was linked directly, yet no
