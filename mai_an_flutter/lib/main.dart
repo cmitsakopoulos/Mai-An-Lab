@@ -17,6 +17,7 @@ import 'assistant/chat_memory.dart';
 import 'assistant/metadata_tools.dart';
 import 'assistant/voice_service.dart';
 import 'core/app_config.dart';
+import 'core/app_visibility.dart';
 import 'core/cache_pruner.dart';
 import 'core/config_file.dart';
 import 'core/provider_config_vault.dart';
@@ -1536,7 +1537,7 @@ class _MaiAnAppState extends State<MaiAnApp> with WidgetsBindingObserver {
     if (widget.config.config.themeBrightness == null) setState(() {});
   }
 
-  late final AppLifecycleListener _lifecycle;
+  late final AppVisibility _visibility;
   StreamSubscription<NotificationAction>? _notifications;
   final _router = NotificationRouter();
   final _keyboardGuard = KeyboardGuard();
@@ -1563,10 +1564,11 @@ class _MaiAnAppState extends State<MaiAnApp> with WidgetsBindingObserver {
         return status;
       };
     }
-    _lifecycle = AppLifecycleListener(
-      onHide: () {
+    _visibility = AppVisibility(
+      visible: ProgressNotifier.appInForeground,
+      onHidden: () {
         ProgressNotifier.appInForeground = false;
-        // D5: no linger. Disconnects now, or once moving files finish.
+        // D5: no linger. The session decides when this counts as leaving.
         widget.searchController?.soulseek?.appHidden();
         widget.player.value?.setForeground(false);
         widget.assistant?.handleAppBackground();
@@ -1575,21 +1577,12 @@ class _MaiAnAppState extends State<MaiAnApp> with WidgetsBindingObserver {
           h.manager.handleAppBackground();
         }
       },
-      // Started with no screen (Stay reachable, from the tile), the first
-      // screen arrives as resumed alone, with no show before it.
       onResume: () {
         // A switch in the background may have missed the brightness event.
         if (_iphone) didChangePlatformBrightness();
         if (Platform.isIOS) unawaited(AppNotifications.instance.check());
-        ProgressNotifier.appInForeground = true;
-        if (widget.syncHost case final h? when h.inBackground) {
-          widget.player.value?.setForeground(true);
-          h.inBackground = false;
-          h.manager.handleAppResume();
-          unawaited(h.manager.friends?.resumed());
-        }
       },
-      onShow: () {
+      onShown: () {
         ProgressNotifier.appInForeground = true;
         unawaited(AppNotifications.instance.check());
         unawaited(widget.searchController?.soulseek?.appShown());
@@ -1633,7 +1626,7 @@ class _MaiAnAppState extends State<MaiAnApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     if (_iphone) WidgetsBinding.instance.removeObserver(this);
-    _lifecycle.dispose();
+    _visibility.dispose();
     _notifications?.cancel();
     widget.ledger?.dispose();
     super.dispose();

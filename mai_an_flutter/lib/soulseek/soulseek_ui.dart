@@ -459,8 +459,9 @@ class _SoulseekSheet extends StatelessWidget {
                     s.stayOnline
                         ? 'On until ${_clock(s.stayOnlineUntil!)}. '
                               'You get a reminder every 15 minutes.'
-                        : 'Off: leaving Mai-An disconnects as soon as the '
-                              'files that are moving finish.',
+                        : 'Off: half a minute after you leave Mai-An it '
+                              'disconnects, or once the files that are '
+                              'moving finish.',
                     style: TextStyle(color: context.tones.dim, fontSize: 12),
                   ),
                 ),

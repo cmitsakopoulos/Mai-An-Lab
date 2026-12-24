@@ -8,6 +8,20 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Soulseek: one rule for leaving the app (2026-12-24)
+
+**UNTESTED on devices.** A search on Android checked the VPN, logged in and
+ended with "You left Mai-An, so it disconnected" while the app was open. The
+app reopened after Android had closed its screen but kept the process: Flutter
+then goes from detached straight to resumed, without `onShow`, and Soulseek
+only listened to that. The less eager rules (Continue over VPN, Keep Mac
+session) were iPhone only, so Android had none.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| SL1 | **One answer to "is the app on the screen"** (`AppVisibility`), taken from the states themselves and used by Soulseek, the player, sync, friends and Jarvis alike. It replaces two lists of calls, one in `onShow` and a shorter one in `onResume`. | `mai_an_flutter/lib/core/app_visibility.dart`, `lib/main.dart` | phones | shared Dart, same behaviour |
+| SL2 | **One place decides what leaving does** (`_leave`). What the user chose to keep running (Stay online, Keep Mac session, Continue over VPN) is one check. On Android the session ends after 30 s out of sight (`leaveGrace`), or once moving files finish; a login under way goes on. The VPN going ends it at once, as before. | `mai_an_core/lib/soulseek/session.dart`, `soulseek_ui.dart`, `mai_an_mac/src/ui/page_search.dart` | Android | same rule, no 30 s: iOS suspends the app before that |
+
 ## Finding each other faster, on less battery (2026-12-24)
 
 **UNTESTED on devices.** The phone tried one route at a time and one computer

@@ -481,6 +481,14 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Soulseek no longer says "You left Mai-An" while you are in it** (Android).
+  When Android had closed the app's screen but kept the app alive, as with
+  *Stay reachable*, opening it again didn't tell Soulseek, so every search
+  logged in and disconnected at once. *(Untested on devices.)*
+- **A short look at another app keeps you on Soulseek** (Android), such as
+  one at your VPN. It disconnects after half a minute away, or once the
+  files that are moving finish. Losing the VPN still ends it at once.
+  *(Untested on devices.)*
 - **The Linux installer no longer says libusb is missing when it is there.**
   It then offered to install what the computer already had.
 - **The phone finds your computers faster**, at home and away. It tried the

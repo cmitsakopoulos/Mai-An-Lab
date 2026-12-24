@@ -266,9 +266,10 @@ class SoulseekBlockedException implements Exception {
 ///   as a new network, ends the session; nothing reconnects by itself.
 /// - D4 visibility: no session unless notifications can be seen; an
 ///   ongoing card the whole time, an alert on every state change.
-/// - D5 no linger: leaving the app ends the session at once, or as soon as
-///   the downloads that are actually moving finish. Waiting downloads are
-///   paused and asked for again next session.
+/// - D5 no linger: once the app has been out of sight for [leaveGrace] the
+///   session ends, or as soon as the downloads that are actually moving
+///   finish. Waiting downloads are paused and asked for again next session.
+///   Coming back sooner changes nothing. [_leave] alone decides this.
 /// - D8 consent: only [goOnline] (a Soulseek search, a download, the Go
 ///   online button) starts a session. No timers start one.
 class SoulseekSession extends Notifier {
@@ -296,6 +297,7 @@ class SoulseekSession extends Notifier {
     this.reconnectFloor = const Duration(seconds: 30),
     this.stayOnlineMax = const Duration(hours: 2),
     this.stayOnlineReminder = const Duration(minutes: 15),
+    this.leaveGrace = const Duration(seconds: 30),
   }) : _storePath = store?.path,
        _askBeforeDownloading = initialAskBeforeDownloading,
        _keepMacSession = keepMacSession,
@@ -661,6 +663,12 @@ class SoulseekSession extends Notifier {
   final Duration reconnectFloor;
   final Duration stayOnlineMax;
   final Duration stayOnlineReminder;
+
+  /// How long the app may be out of sight (a look at the VPN app, a
+  /// message) before that counts as leaving. Not on iPhone: iOS suspends
+  /// the app within seconds, so the session has to end while it still can.
+  final Duration leaveGrace;
+  Timer? _leaveTimer;
 
   SoulseekPhase _phase = SoulseekPhase.offline;
   SoulseekPhase get phase => _phase;
@@ -1181,7 +1189,7 @@ class SoulseekSession extends Notifier {
     );
     if (_iphoneMode != IPhoneSoulseekMode.direct) _resumePaused();
     // The app may have been hidden while we logged in.
-    if (!_appVisible) _windDown();
+    _leave();
   }
 
   /// Still connecting, still on the VPN network the gate passed? If not,
@@ -1313,6 +1321,7 @@ class SoulseekSession extends Notifier {
     // offline and does nothing.
     _setPhase(SoulseekPhase.offline);
     _onlineSince = null;
+    _cancelLeave();
     _clearStayOnline();
     _progressTimer?.cancel();
     _progressTimer = null;
@@ -1523,29 +1532,46 @@ class SoulseekSession extends Notifier {
       if (isIPhone) notifyListeners();
       return;
     }
-    if (_phase != SoulseekPhase.offline) _record('slsk.app', {});
-    if (isIPhone) {
-      if (retainsMacConnection) {
-        notifyListeners();
-        return;
-      }
-      if (_iphoneMode == IPhoneSoulseekMode.direct &&
+    _record('slsk.app', {});
+    _leave();
+    if (isIPhone) notifyListeners();
+  }
+
+  /// What the user chose to keep running out of sight.
+  bool get _staysWhenHidden =>
+      stayOnline ||
+      retainsMacConnection ||
+      // The engine re-verifies the route and pauses at once if it cannot.
+      (_iphoneMode == IPhoneSoulseekMode.direct &&
           _sessionPolicy == DirectLeavePolicy.continueOverVpn &&
-          _directQueue?.running == true) {
-        // The engine re-verifies the route and pauses at once if it cannot.
-        notifyListeners();
-        return;
-      }
+          _directQueue?.running == true);
+
+  /// The one place that decides what being out of sight does to a session.
+  /// The VPN is not its business: [_onNetwork] and the engine end the
+  /// session the moment that goes, in sight or not.
+  void _leave() {
+    if (_appVisible || _phase == SoulseekPhase.offline || _staysWhenHidden) {
+      return;
+    }
+    if (isIPhone) {
       unawaited(goOffline(OfflineReason.appClosed));
       return;
     }
-    if (stayOnline) return;
-    _windDown();
+    _leaveTimer ??= Timer(leaveGrace, () {
+      _leaveTimer = null;
+      _windDown();
+    });
+  }
+
+  void _cancelLeave() {
+    _leaveTimer?.cancel();
+    _leaveTimer = null;
   }
 
   Future<void> appShown() async {
     final was = _appVisible;
     _appVisible = true;
+    _cancelLeave();
     if (!was && _phase != SoulseekPhase.offline) _record('slsk.app', {});
     if (isIPhone) {
       _scheduleMacReconnect();
@@ -1612,6 +1638,7 @@ class SoulseekSession extends Notifier {
       return;
     }
     if (!isConnected) return;
+    _cancelLeave();
     _stayOnlineUntil = _now().add(stayOnlineMax);
     _stayTimer = Timer(stayOnlineMax, () {
       unawaited(

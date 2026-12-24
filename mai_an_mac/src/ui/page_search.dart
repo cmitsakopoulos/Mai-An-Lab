@@ -1499,7 +1499,7 @@ function sessionControls(s) {
       el('div', {}, el('b', {class: 'small'}, 'Stay online when I leave'),
         el('div', {class: 'tiny mute'}, st.stayOnline && st.stayOnlineUntilMs
           ? 'On until ' + new Date(st.stayOnlineUntilMs).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) + '. The phone reminds you every 15 minutes.'
-          : 'Off: leaving Mai-An on the phone disconnects as soon as the files that are moving finish.')),
+          : 'Off: half a minute after you leave Mai-An on the phone it disconnects, or once the files that are moving finish.')),
       el('span', {class: 'switch'}, el('input', {type: 'checkbox', checked: !!st.stayOnline, onchange: e => setStayOnline(e.target.checked)}), el('span', {})))) : null];
 }
 

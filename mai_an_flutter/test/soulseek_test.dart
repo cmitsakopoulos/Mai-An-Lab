@@ -316,6 +316,7 @@ void main() {
       config: () => cfg,
       engineFor: (_) => engine,
       now: () => now,
+      leaveGrace: Duration.zero,
     );
   });
 
@@ -1940,7 +1941,7 @@ void main() {
   });
 
   group('no linger', () {
-    test('leaving with nothing moving: offline immediately', () async {
+    test('gone past the grace with nothing moving: offline', () async {
       await session.goOnline();
       session.appHidden();
       await pump();
@@ -1986,7 +1987,77 @@ void main() {
       );
       await pump();
       session.appHidden();
+      await pump();
+      expect(session.phase, SoulseekPhase.draining);
       await session.appShown();
+      expect(session.phase, SoulseekPhase.online);
+    });
+
+    group('a short look elsewhere', () {
+      // Long enough that only coming back can explain what these see.
+      late SoulseekSession patient;
+      setUp(() {
+        patient = SoulseekSession(
+          platform: platform,
+          config: () => cfg,
+          engineFor: (_) => engine,
+          now: () => now,
+          leaveGrace: const Duration(hours: 1),
+        );
+        addTearDown(patient.dispose);
+      });
+
+      test('while online: nothing changes', () async {
+        await patient.goOnline();
+        await patient.download('slow', file('02 - Two.flac'));
+        engine.downloads.values.first.add(
+          const TransferUpdate(TransferState.queuedRemotely, queuePosition: 9),
+        );
+        await pump();
+        patient.appHidden();
+        await pump();
+        expect(patient.phase, SoulseekPhase.online);
+        expect(patient.transfers.single.state, TransferState.queuedRemotely);
+        await patient.appShown();
+        await pump();
+        expect(patient.phase, SoulseekPhase.online);
+        expect(engine.connects, 1);
+        expect(engine.drainCalls, isEmpty);
+      });
+
+      test('while logging in: the login goes through', () async {
+        final gate = engine.hold = Completer<void>();
+        final login = patient.goOnline();
+        await pump();
+        expect(patient.phase, SoulseekPhase.connecting);
+        patient.appHidden();
+        await pump();
+        gate.complete();
+        await login;
+        expect(patient.phase, SoulseekPhase.online);
+        await patient.appShown();
+        expect(patient.phase, SoulseekPhase.online);
+      });
+
+      test('the VPN going still ends it at once', () async {
+        await patient.goOnline();
+        patient.appHidden();
+        platform.changeNetwork(
+          const NetworkStatus(known: true, internet: true),
+        );
+        await pump();
+        await pump();
+        expect(patient.phase, SoulseekPhase.offline);
+        expect(patient.lastOffline, OfflineReason.vpnLost);
+      });
+    });
+
+    test('coming back stops the clock', () async {
+      await session.goOnline();
+      session.appHidden();
+      await session.appShown();
+      await pump();
+      await pump();
       expect(session.phase, SoulseekPhase.online);
     });
 
