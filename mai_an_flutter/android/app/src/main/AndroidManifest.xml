@@ -70,7 +70,18 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- Plugged into the Mac Companion (accessory_filter.xml). -->
+        </activity>
+        <!-- Plugged into the Companion (accessory_filter.xml). No UI: Android
+             opens this at every reconnect, and a cable with a bad contact
+             would put Mai An over whatever is on screen, such as Android's
+             own question about installing an update. -->
+        <activity
+            android:name=".UsbAttachActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"/>
             </intent-filter>

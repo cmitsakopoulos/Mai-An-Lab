@@ -1,5 +1,6 @@
 package com.mitsakopoulos.maianlab.mai_an_lab
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -8,6 +9,7 @@ import android.content.IntentFilter
 import android.hardware.usb.UsbAccessory
 import android.hardware.usb.UsbManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -130,12 +132,12 @@ object UsbLink {
             { safely { session?.tick() } }, 500, 500, TimeUnit.MILLISECONDS)
     }
 
-    /** The activity was opened for an attached accessory: open it now. */
-    fun onIntent(intent: Intent?) {
-        if (!started) return
-        if (intent?.action == UsbManager.ACTION_USB_ACCESSORY_ATTACHED) {
-            io.execute { safely { check() } }
-        }
+    /** An accessory was attached: opens it now, or says that Mai An isn't
+     *  running to do so. */
+    fun attached(): Boolean {
+        synchronized(this) { if (!started) return false }
+        io.execute { safely { check() } }
+        return true
     }
 
     fun status(): Map<String, Any?> = status
@@ -552,5 +554,19 @@ object UsbLink {
             for (s in streams.values.toList()) reset(s, false)
             streams.clear()
         }
+    }
+}
+
+/** Android opens this when the cable to the Companion connects. It opens
+ *  Mai An only when Mai An isn't running yet. */
+class UsbAttachActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (!UsbLink.attached()) {
+            // As the launcher does, so that its icon comes back to this one.
+            packageManager.getLaunchIntentForPackage(packageName)
+                ?.let { startActivity(it) }
+        }
+        finish()
     }
 }

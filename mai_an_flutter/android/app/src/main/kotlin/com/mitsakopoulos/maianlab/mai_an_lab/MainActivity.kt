@@ -22,7 +22,6 @@ class MainActivity : AudioServiceActivity() {
         // a screen is up.
         AppChannels.activity = WeakReference(this)
         super.onCreate(savedInstanceState)
-        UsbLink.onIntent(intent)
         val replay = savedInstanceState != null ||
             ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
         if (!replay) FriendLinks.receive(intent)
@@ -33,10 +32,9 @@ class MainActivity : AudioServiceActivity() {
         super.onDestroy()
     }
 
-    // singleTop: plugging in or a deep link while the app is open lands here.
+    // singleTop: a deep link while the app is open lands here.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        UsbLink.onIntent(intent)
         FriendLinks.receive(intent)
     }
 
