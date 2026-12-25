@@ -658,6 +658,9 @@ function thumb(key, round) {
   return el('img', {src: coverUrl(key), alt: '', loading: 'lazy', width: 48, height: 48, style: 'object-fit:cover;flex:none;border-radius:' + (round ? '50%' : '6px')});
 }
 
+/// "A, B and 12 more": the first of [names].
+const someOf = names => names.slice(0, 2).join(', ') + (names.length > 2 ? ' and ' + compact(names.length - 2) + ' more' : '');
+
 export function openFacts() {
   const line = f => Object.entries(f.fields || {}).map(([k, v]) => (FACT[k] || k) + (k === 'mb_recording' ? '' : ' ' + v)).join(' · ');
   const undone = async (body, msg) => {
@@ -673,44 +676,81 @@ export function openFacts() {
     subtitle: 'Only what was missing was filled in. Details and genres need two sources that agree; a cover or picture needs one exact match. All of it is kept in the library, not in your music files. What you undo stays empty.',
     onClose: () => loadMetaSongs({silent: true}),
   });
+  // The parts that are open: they start closed, and stay as they are when
+  // something is undone.
+  const open = new Set();
+  const part = (name, title, sub, rows) => {
+    const body = el('div', {class: 'found-rows'});
+    const fillIn = () => { if (!body.childNodes.length) body.append(...rows().filter(Boolean)); };
+    if (open.has(name)) fillIn();
+    return el('details', {class: 'found', open: open.has(name), ontoggle: e => {
+      if (e.target !== e.currentTarget) return;
+      if (e.target.open) { open.add(name); fillIn(); } else open.delete(name);
+    }}, el('summary', {}, el('span', {class: 't'}, el('b', {}, title), el('small', {class: 'mute ell'}, sub))), body);
+  };
+  const undoBtn = (uid, of) => el('div', {class: 'end'}, btn('Undo', () => undone({undo: uid, of}, 'Undone'), 'ghost small', 'undo'));
+  // Asks first, then undoes everything, all of one kind, or these songs.
+  const undoMany = async (body, what) => {
+    const ok = await confirmPrompt({
+      title: body.undoAll === true ? 'Undo everything filled in?' : 'Undo all of these?',
+      message: 'What was found goes (' + what + ') and isn’t looked up again. Anything you picked or typed yourself stays.',
+      confirm: 'Undo all', danger: true,
+    });
+    if (ok) await undone(body, body.undoAll === true ? 'Everything filled in was taken back' : 'Undone: ' + what);
+  };
+  const undoGroup = (n, text, body, what) => n > 1
+    ? el('div', {class: 'btns', style: 'justify-content:flex-end'}, btn('Undo ' + text, () => undoMany(body, what), 'ghost small danger', 'undo')) : null;
   const draw = () => {
-    const d = MF.data || {}, all = d.recent || [], art = d.art || [];
+    const d = MF.data || {}, all = d.recent || [], art = d.art || [], artists = d.artistFacts || [];
     const seen = f => ['year', 'track_no', 'genre'].some(k => k in (f.fields || {}));
     const rows = all.filter(seen), ids = all.filter(f => !seen(f));
-    // One row an artist: the picture with what else was found.
-    const facts = new Map((d.artistFacts || []).map(a => [a.uid, [...(a.genres || []), a.country].filter(Boolean).join(', ')]));
-    const pictured = new Set(art.map(a => a.uid));
-    const artists = (d.artistFacts || []).filter(a => !pictured.has(a.uid));
     const any = all.length || art.length || artists.length;
-    const song = f => el('div', {class: 'item'},
-      el('div', {class: 't'}, el('b', {}, [f.artist, f.title].filter(Boolean).join(' – ')),
-        el('small', {}, line(f)), el('small', {class: 'mute'}, agoMs(f.at * 1000))),
-      el('div', {class: 'end'}, btn('Undo', () => undone({undo: f.uid}, 'Undone'), 'ghost small', 'undo')));
-    const head = (text, on) => on ? el('h3', {style: 'margin:14px 0 4px'}, text) : null;
+    const song = named => f => el('div', {class: 'item'},
+      el('div', {class: 't'}, el('b', {}, (named ? [f.artist, f.title] : [f.title]).filter(Boolean).join(' – ')),
+        el('small', {}, line(f) + (f.picked ? ' · picked by you' : '')), el('small', {class: 'mute'}, agoMs(f.at * 1000))),
+      undoBtn(f.uid, 'songs'));
+    const by = new Map();
+    for (const f of rows) by.set(f.artist, [...(by.get(f.artist) || []), f]);
+    const pictures = [d.covers ? plural(d.covers, 'cover') : '', d.pictures ? plural(d.pictures, 'artist picture') : ''].filter(Boolean).join(' and ');
+    const people = 'genre or country of ' + plural(Math.max(d.artists || 0, artists.length), 'artist');
+    const songs = 'details of ' + plural(Math.max(d.filled || 0, rows.length), 'song');
+    const big = t => t[0].toUpperCase() + t.slice(1);
+    const newest = (shown, of) => of > shown ? el('div', {class: 'tiny mute'}, 'The newest ' + compact(shown) + ' of ' + compact(of) + ' are listed.') : null;
+    const top = sheet.bodyEl.scrollTop;
     sheet.setBody(any ? [
-      head('Covers and artist pictures', art.length),
-      ...art.map(a => el('div', {class: 'item'}, thumb(a.hash, !a.title),
-        el('div', {class: 't'}, el('b', {}, a.title || a.artist), el('small', {}, a.title ? a.artist : facts.get(a.uid) || 'Artist')),
-        el('div', {class: 'end'}, btn('Undo', () => undone({undo: a.uid}, 'Undone'), 'ghost small', 'undo')))),
-      head('Artists', artists.length),
-      ...artists.map(a => el('div', {class: 'item'},
-        el('div', {class: 't'}, el('b', {}, a.artist), el('small', {}, facts.get(a.uid))),
-        el('div', {class: 'end'}, btn('Undo', () => undone({undo: a.uid}, 'Undone'), 'ghost small', 'undo')))),
-      head('Songs', rows.length),
-      ...rows.map(song),
-      d.filled > rows.length ? el('div', {class: 'tiny mute'}, 'The newest ' + rows.length + ' songs are listed.') : null,
-      d.ids ? el('details', {style: 'margin-top:14px'},
-        el('summary', {class: 'small mute', style: 'cursor:pointer'}, plural(d.ids, 'more song') + ' got only an ID, which tells the exact recording'),
-        ...ids.map(song)) : null,
-    ] : empty('check', 'Nothing filled in', 'What is found shows here, with an Undo beside it.'));
-    sheet.setActions([any ? btn('Undo all', async () => {
-      const ok = await confirmPrompt({
-        title: 'Undo everything filled in?',
-        message: 'What was found goes (' + foundText(d) + ') and isn’t looked up again. Anything you typed yourself stays.',
-        confirm: 'Undo all', danger: true,
-      });
-      if (ok) await undone({undoAll: true}, 'Everything filled in was taken back');
-    }, 'ghost danger', 'undo') : null, btn('Close', () => sheet.close(), 'ghost')]);
+      art.length ? part('pictures', pictures, someOf(art.map(a => a.title || a.artist)), () => [
+        ...art.map(a => el('div', {class: 'item'}, thumb(a.hash, !a.title),
+          el('div', {class: 't'}, el('b', {}, a.title || a.artist), el('small', {}, a.title ? a.artist : 'Artist')),
+          undoBtn(a.uid, 'pictures'))),
+        newest(art.length, (d.covers || 0) + (d.pictures || 0)),
+        undoGroup(art.length, 'all pictures', {undoAll: 'pictures'}, pictures),
+      ]) : null,
+      artists.length ? part('artists', big(people), someOf(artists.map(a => a.artist)), () => [
+        ...artists.map(a => el('div', {class: 'item'},
+          el('div', {class: 't'}, el('b', {}, a.artist), el('small', {}, [...(a.genres || []), a.country].filter(Boolean).join(', '))),
+          undoBtn(a.uid, 'artists'))),
+        newest(artists.length, d.artists || 0),
+        undoGroup(artists.length, 'all artists', {undoAll: 'artists'}, people),
+      ]) : null,
+      rows.length ? part('songs', big(songs), someOf([...by.keys()]), () => [
+        // Those of one artist together; what a person picked stays, unless
+        // they undo that one itself.
+        ...[...by].map(([artist, of]) => {
+          if (of.length === 1) return song(true)(of[0]);
+          const own = of.filter(f => !f.picked).map(f => f.uid);
+          return part('songs of ' + artist, artist, plural(of.length, 'song') + ' · ' + someOf(of.map(f => f.title)), () => [
+            ...of.map(song(false)),
+            undoGroup(own.length, 'these ' + own.length, {undo: own, of: 'songs'}, 'details of ' + plural(own.length, 'song') + ' by ' + artist),
+          ]);
+        }),
+        newest(rows.length, d.filled || 0),
+        undoGroup(rows.length, 'all songs', {undoAll: 'songs'}, songs),
+      ]) : null,
+      d.ids ? part('ids', plural(d.ids, 'more song') + ' got only an ID', 'It tells the exact recording and shows nowhere', () => ids.map(song(true))) : null,
+    ].filter(Boolean) : empty('check', 'Nothing filled in', 'What is found shows here, with an Undo beside it.'));
+    sheet.bodyEl.scrollTop = top;
+    sheet.setActions([any ? btn('Undo all', () => undoMany({undoAll: true}, foundText(d)), 'ghost danger', 'undo') : null,
+      btn('Close', () => sheet.close(), 'ghost')]);
   };
   draw();
 }

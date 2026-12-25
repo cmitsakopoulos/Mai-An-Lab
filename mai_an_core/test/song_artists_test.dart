@@ -184,6 +184,38 @@ void main() {
     expect(setArtist(a.db, 'Nobody', genres: ['Pop']), isFalse);
   });
 
+  test('taken back by kind, or only one kind of an artist', () {
+    final id = add('X');
+    fillArtist(a.db, uid(), facts);
+    final p = Uint8List.fromList([
+      0xFF, 0xD8, 0xFF, 0xC0, 0, 11, 8, 0, 250, 0, 250, 1, 1, 0x11, 0, //
+      1, 0xFF, 0xD9,
+    ]);
+    applyArt(a.db, ArtWants(open: {uid()}), [ArtAnswer(uid(), ArtPicture(p))]);
+    a.cat.editSong(id, {'year': '1991'}, author: kFillAuthor);
+    (bool, bool, bool) has() => (
+      ann(a)['picture'] != null,
+      ann(a)['genres'] != null,
+      a.cat.song(id)!['year'] != null,
+    );
+    expect(has(), (true, true, true));
+    // Nothing asked, or a kind this version doesn't know: nothing goes.
+    expect(undoAsked(a.cat, {'undoAll': false}), isNull);
+    expect(undoAsked(a.cat, {'undoAll': 'lyrics'}), 0);
+    expect(undoAsked(a.cat, {'undo': uid(), 'of': 'artists'}), 1);
+    expect(has(), (true, false, true));
+    expect(undoAsked(a.cat, {'undoAll': 'pictures'}), 1);
+    expect(has(), (false, false, true));
+    expect(
+      undoAsked(a.cat, {
+        'undo': [a.uidOf(id), 'gone'],
+        'of': 'songs',
+      }),
+      1,
+    );
+    expect(has(), (false, false, false));
+  });
+
   test('undone, or emptied by hand, it stays empty everywhere', () {
     add('X');
     fillArtist(a.db, uid(), facts);

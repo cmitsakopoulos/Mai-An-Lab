@@ -429,9 +429,9 @@ DbJob<int> applyFillJob(FillPlan plan) =>
 /// Joint names take what the library has of their lead.
 int lendToJointJob(Database db) => lendToJoint(catalogueOf(db));
 
-/// Takes back what was filled in here: of song [uid], or everything.
-DbJob<int> undoFillsJob(String? uid) =>
-    (db) => undoFills(catalogueOf(db), uid: uid);
+/// Takes back of what was filled in what [body] asks (core `undoAsked`).
+DbJob<int?> undoAskedJob(Map<String, Object?> body) =>
+    (db) => undoAsked(catalogueOf(db), body);
 
 /// How far it is ([fillCounts]), the newest ones filled in (`recent`), the
 /// what waits for a person (`offers`), covers and pictures found (`art`) and what was found of artists

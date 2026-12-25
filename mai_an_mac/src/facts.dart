@@ -242,16 +242,8 @@ class FactsService {
   List<Map<String, Object?>> recent({int limit = 200}) =>
       recentFills(_cat.db, limit: limit);
 
-  /// Takes back what was filled in of song [uid], or all of it.
-  int undo({String? uid}) {
-    final n = undoFills(_cat, uid: uid);
-    if (n > 0) onChange?.call();
-    return n;
-  }
-
   /// What the page or a phone asks for: `{on}`, `{go: true}` (the first
-  /// results are fine), `{undo: uid}` (a song, album or artist), `{undoAll:
-  /// true}`, `{use: uid, field, value}` (one of the [factOffers]) or `{leave:
+  /// results are fine), `{undo: …}` or `{undoAll: …}` ([undoAsked]), `{use: uid, field, value}` (one of the [factOffers]) or `{leave:
   /// uid, field}` (it stays blank); with nothing, only how it stands. Answers
   /// [status] with the `recent` songs, the `art` and the `artistFacts` found,
   /// and the `offers`. `{live: true}` is asked often: only the songs being
@@ -275,12 +267,8 @@ class FactsService {
     }
     if (b['go'] == true) goOn();
     if (b['on'] case final bool v) setOn(v);
-    int? undone;
-    if (b['undo'] case final String uid when uid.isNotEmpty) {
-      undone = undo(uid: uid);
-    } else if (b['undoAll'] == true) {
-      undone = undo();
-    }
+    final undone = undoAsked(_cat, b);
+    if ((undone ?? 0) > 0) onChange?.call();
     return {
       ...status(),
       'undone': ?undone,

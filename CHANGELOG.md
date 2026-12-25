@@ -38,6 +38,10 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   by hand, one or several at once. Songs looked up before this are looked up
   once more if something is still missing.
   *(Untested on devices.)*
+- **What was found is folded away** (phone and Companion): pictures, artists and
+  songs are each one closed line with a count. Open one to see what is in it and
+  undo a single thing, an artist's songs, or all of that kind at once.
+  *(Untested on devices.)*
 - **Edit a song's year, genre and track number on the phone**: hold a song,
   then Edit details. It also says what was found online.
   *(Untested on devices.)*

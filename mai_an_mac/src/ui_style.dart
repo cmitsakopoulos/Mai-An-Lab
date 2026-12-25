@@ -564,6 +564,19 @@ button.more[aria-expanded=true]{color:var(--ink);background:var(--card2);opacity
 .qrow.over-down{box-shadow:inset 0 -2px 0 var(--accent)}
 .qd-rows .qd-label:first-child{padding-top:10px}
 
+/* what was found online: parts that open */
+details.found{border-top:1px solid var(--line)}
+details.found:first-child{border-top:0}
+details.found>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:12px;padding:10px 8px 10px 4px}
+details.found>summary::-webkit-details-marker{display:none}
+details.found>summary:hover{background:var(--card)}
+details.found>summary .t{flex:1;min-width:0}
+details.found>summary b{display:block;font-weight:600;font-size:13px}
+details.found>summary small{display:block;font-size:11.5px}
+details.found>summary::after{content:'';flex:none;width:7px;height:7px;border-right:2px solid var(--mute);border-bottom:2px solid var(--mute);transform:rotate(45deg);transition:transform .15s;margin:0 4px 3px}
+details.found[open]>summary::after{transform:rotate(-135deg);margin-bottom:-3px}
+details.found>.found-rows{padding:0 0 8px 14px}
+
 /* step 5: Advanced disclosure, danger zone */
 details.adv{margin-top:16px}
 details.adv>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;padding:12px 14px;border-radius:12px;

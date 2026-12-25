@@ -442,11 +442,6 @@ class SongFacts extends ChangeNotifier {
       tell(_seen);
       filler.schedule();
     }
-    if (body['undo'] case final String uid) {
-      await repo.undoFills(uid: uid);
-    } else if (body['undoAll'] == true) {
-      await repo.undoFills();
-    }
     if (body['use'] case final String uid) {
       await repo.takeOffer(uid, '${body['field']}', body['value']);
       unawaited(reloadLibrary());
@@ -455,6 +450,7 @@ class SongFacts extends ChangeNotifier {
       await repo.leaveOffer(uid, '${body['field']}');
     }
     if (body.containsKey('undo') || body.containsKey('undoAll')) {
+      await repo.undoAsked(body);
       _picturesMoved();
       unawaited(reloadLibrary());
     }

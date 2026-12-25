@@ -52,6 +52,9 @@ class _MetadataPageState extends State<MetadataPage> {
   /// Groups shown whole, by name, and each group's rows: they unfold and
   /// fold as they come and go.
   final _whole = <String>{};
+
+  /// The parts of "Found" that are open: they start closed.
+  final _open = <String>{};
   final _rows = <String, RevealRows>{};
 
   /// Offers just tapped, "uid field" → the value: shown in its place for a
@@ -271,8 +274,10 @@ class _MetadataPageState extends State<MetadataPage> {
   );
 
   /// The rows of group [name]: the first few, or all of them when asked, each
-  /// with its own key. [of] is how many there are in all.
-  List<Widget> _group(String name, List<Widget> rows, {int? of}) {
+  /// with its own key. [of] is how many there are in all, of which [listed] are
+  /// in the rows.
+  List<Widget> _group(String name, List<Widget> rows, {int? of, int? listed}) {
+    listed ??= rows.length;
     final whole = _whole.contains(name) || rows.length <= _few + 1;
     final shown = whole ? rows : rows.take(_few).toList();
     return [
@@ -284,11 +289,11 @@ class _MetadataPageState extends State<MetadataPage> {
         _more('Show all ${rows.length}', name)
       else if (_whole.contains(name) && rows.length > _few + 1)
         _more('Show fewer', name),
-      if (whole && of != null && of > rows.length)
+      if (whole && of != null && of > listed)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Text(
-            'The newest ${rows.length} of $of are listed.',
+            'The newest $listed of $of are listed.',
             style: TextStyle(color: context.tones.dim, fontSize: 12.5),
           ),
         ),
@@ -320,14 +325,46 @@ class _MetadataPageState extends State<MetadataPage> {
         if ((f['fields'] as Map? ?? const {}).keys.any(kShownFields.contains))
           f,
     ];
-    final pictured = {for (final a in v.art) a['uid']};
-    final artists = [
-      for (final a in v.artistFacts)
-        if (!pictured.contains(a['uid'])) a,
-    ];
+    final artists = v.artistFacts;
     if (v.art.isEmpty && songs.isEmpty && artists.isEmpty && v.ids == 0) {
       return const [];
     }
+    final pad = Tokens.pagePad(context);
+    // Each on its own, so opening one leaves the others where they are.
+    Widget part(
+      String name,
+      String title,
+      List<String> newest,
+      Widget Function() rows,
+    ) {
+      final open = _open.contains(name);
+      return SliverToBoxAdapter(
+        key: ValueKey('part $name'),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: pad),
+              child: _dropdown(name, title, newest),
+            ),
+            Reveal(child: open ? rows() : null),
+          ],
+        ),
+      );
+    }
+
+    Widget padded(List<Widget> rows) => Padding(
+      padding: EdgeInsets.symmetric(horizontal: pad),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: rows,
+      ),
+    );
+    final pictures = [
+      if (v.covers > 0) countOf(v.covers, 'cover'),
+      if (v.pictures > 0) countOf(v.pictures, 'artist picture'),
+    ].join(' and ');
+    final knownArtists = max(v.artists, artists.length);
     return [
       box(
         _head(
@@ -336,41 +373,71 @@ class _MetadataPageState extends State<MetadataPage> {
               '${v.state == 'review' ? 'All of this was blank before. ' : ''}'
               'It is kept in your library, not in your music files. What you '
               'undo stays empty.',
-          action: ('Undo all', () => _undoAll(v)),
+          action: ('Undo all', () => _undoMany(v, foundLine(v), true)),
         ),
       ),
-      if (v.art.isNotEmpty) SliverToBoxAdapter(child: _strip(v)),
-      if (songs.isNotEmpty) ...[
-        box(_part(countOf(max(v.filled, songs.length), 'song'))),
-        list(
-          _group('songs', of: v.filled, [
-            for (final f in songs)
-              _Row(
-                key: ValueKey(f['uid']),
-                title: '${f['title']}',
-                sub: '${f['artist']}',
-                extra:
-                    '${_capital(fieldsLine(f['fields'] as Map))}'
-                    '${f['picked'] == true ? ' · picked by you' : ''}',
-                end: _undo(f['uid']),
-              ),
+      if (v.art.isNotEmpty)
+        part(
+          'pictures',
+          pictures,
+          [for (final a in v.art) '${a['title'] ?? a['artist']}'],
+          () => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _strip(v),
+              padded([
+                if (v.art.length > 1)
+                  _undoGroup('all pictures', () {
+                    _undoMany(v, pictures, 'pictures').ignore();
+                  }),
+              ]),
+            ],
+          ),
+        ),
+      if (artists.isNotEmpty)
+        part(
+          'artists',
+          'Genre or country of ${countOf(knownArtists, 'artist')}',
+          [for (final a in artists) '${a['artist']}'],
+          () => padded([
+            ..._group('artists', of: v.artists, [
+              for (final a in artists)
+                _Row(
+                  key: ValueKey(a['uid']),
+                  title: '${a['artist']}',
+                  extra: _about(a),
+                  end: _undo(a['uid'], 'artists'),
+                ),
+            ]),
+            if (artists.length > 1)
+              _undoGroup('all artists', () {
+                _undoMany(
+                  v,
+                  'genre or country of ${countOf(knownArtists, 'artist')}',
+                  'artists',
+                ).ignore();
+              }),
           ]),
         ),
-      ],
-      if (artists.isNotEmpty) ...[
-        box(_part(countOf(artists.length, 'artist'))),
-        list(
-          _group('artists', [
-            for (final a in artists)
-              _Row(
-                key: ValueKey(a['uid']),
-                title: '${a['artist']}',
-                extra: _about(a),
-                end: _undo(a['uid']),
-              ),
+      if (songs.isNotEmpty)
+        part(
+          'songs',
+          'Details of ${countOf(max(v.filled, songs.length), 'song')}',
+          [
+            for (final name in {for (final f in songs) '${f['artist']}'}) name,
+          ],
+          () => padded([
+            ..._songs(v, songs),
+            if (songs.length > 1)
+              _undoGroup('all songs', () {
+                _undoMany(
+                  v,
+                  'details of ${countOf(max(v.filled, songs.length), 'song')}',
+                  'songs',
+                ).ignore();
+              }),
           ]),
         ),
-      ],
       if (v.ids > 0)
         box(
           Padding(
@@ -388,21 +455,169 @@ class _MetadataPageState extends State<MetadataPage> {
   static String _capital(String s) =>
       s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';
 
-  Widget _undo(Object? uid) => TextButton(
-    onPressed: () => _act({'undo': uid}),
+  /// The songs, newest first, those of one artist in a dropdown of their own.
+  List<Widget> _songs(FactsView v, List<Map<String, Object?>> songs) {
+    final by = <String, List<Map<String, Object?>>>{};
+    for (final f in songs) {
+      (by['${f['artist']}'] ??= []).add(f);
+    }
+    Widget row(Map<String, Object?> f, {Key? key, bool artist = true}) => _Row(
+      key: key ?? ValueKey(f['uid']),
+      title: '${f['title']}',
+      sub: artist ? '${f['artist']}' : '',
+      extra:
+          '${_capital(fieldsLine(f['fields'] as Map))}'
+          '${f['picked'] == true ? ' · picked by you' : ''}',
+      end: _undo(f['uid'], 'songs'),
+    );
+    Widget group(String artist, List<Map<String, Object?>> of) {
+      final name = 'songs of $artist';
+      // What a person picked stays, unless they undo that one itself.
+      final own = [
+        for (final f in of)
+          if (f['picked'] != true) '${f['uid']}',
+      ];
+      return Column(
+        key: ValueKey(name),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _dropdown(name, artist, [
+            for (final f in of) '${f['title']}',
+          ], count: countOf(of.length, 'song')),
+          Reveal(
+            child: !_open.contains(name)
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.only(left: 14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        ..._group(name, [
+                          for (final f in of) row(f, artist: false),
+                        ]),
+                        if (own.length > 1)
+                          _undoGroup('these ${own.length}', () {
+                            _undoMany(
+                              v,
+                              'details of ${countOf(own.length, 'song')} by '
+                              '$artist',
+                              own,
+                            ).ignore();
+                          }),
+                      ],
+                    ),
+                  ),
+          ),
+        ],
+      );
+    }
+
+    return _group('songs', listed: songs.length, of: v.filled, [
+      for (final MapEntry(key: artist, value: of) in by.entries)
+        of.length == 1
+            ? row(of.single, key: ValueKey('songs of $artist'))
+            : group(artist, of),
+    ]);
+  }
+
+  /// The heading of a part that opens and closes: what is in it, and below
+  /// that the [newest] of it while it is closed.
+  Widget _dropdown(
+    String name,
+    String title,
+    List<String> newest, {
+    String? count,
+  }) {
+    final open = _open.contains(name);
+    final rest = newest.length - 2;
+    final some = [
+      ...newest.take(2),
+      if (rest > 0) 'and $rest more',
+    ].join(', ').replaceFirst(', and ', ' and ');
+    return Semantics(
+      button: true,
+      expanded: open,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(Tokens.radiusControl),
+        onTap: () => setState(() {
+          // Opened again, its rows are simply there.
+          _rows.remove(name);
+          open ? _open.remove(name) : _open.add(name);
+        }),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: context.tones.text,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      count == null ? some : '$count · $some',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: context.tones.dim,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              AnimatedRotation(
+                turns: open ? 0.5 : 0,
+                duration: _still ? Duration.zero : Tokens.motionBase,
+                curve: Tokens.curveIn,
+                child: Icon(
+                  Icons.expand_more_rounded,
+                  color: context.tones.dim,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _undo(Object? uid, String of) => TextButton(
+    onPressed: () => _act({'undo': uid, 'of': of}),
     child: const Text('Undo'),
   );
 
-  Future<void> _undoAll(FactsView v) async {
+  Widget _undoGroup(String what, VoidCallback tap) => Align(
+    alignment: Alignment.centerRight,
+    child: TextButton(onPressed: tap, child: Text('Undo $what')),
+  );
+
+  /// Asks first, then undoes [which]: everything (true), all of one kind, or
+  /// these songs.
+  Future<void> _undoMany(FactsView v, String what, Object which) async {
     final ok = await confirmDelete(
       context,
-      title: 'Undo everything that was filled in by itself?',
+      title: which == true
+          ? 'Undo everything that was filled in by itself?'
+          : 'Undo all of these?',
       message:
-          'What was found goes (${foundLine(v)}) and isn’t looked up again. '
+          'What was found goes ($what) and isn’t looked up again. '
           'What you picked or typed yourself stays.',
       confirmLabel: 'Undo all',
     );
-    if (ok) await _act({'undoAll': true});
+    if (!ok) return;
+    await _act(
+      which is List ? {'undo': which, 'of': 'songs'} : {'undoAll': which},
+    );
   }
 
   /// "rock, pop · Greece": what was found of an artist.
@@ -420,16 +635,6 @@ class _MetadataPageState extends State<MetadataPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: pad),
-          child: _part(
-            [
-              if (v.covers > 0) countOf(v.covers, 'cover'),
-              if (v.pictures > 0) countOf(v.pictures, 'artist picture'),
-            ].join(' and '),
-          ),
-        ),
-        const SizedBox(height: 4),
         SizedBox(
           height: 88,
           child: ListView(
@@ -492,7 +697,10 @@ class _MetadataPageState extends State<MetadataPage> {
                               style: TextButton.styleFrom(
                                 padding: EdgeInsets.zero,
                               ),
-                              onPressed: () => _act({'undo': grown['uid']}),
+                              onPressed: () => _act({
+                                'undo': grown['uid'],
+                                'of': 'pictures',
+                              }),
                               child: const Text('Undo'),
                             ),
                           ],

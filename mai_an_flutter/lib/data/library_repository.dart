@@ -312,7 +312,8 @@ class LibraryRepository {
       _writeR(applyFillJob(plan), quiet: true);
   Future<int> lendToJoint() => _writeR(lendToJointJob, quiet: true);
   void tellChanges() => _db.tell();
-  Future<int> undoFills({String? uid}) => _writeR(undoFillsJob(uid));
+  Future<int?> undoAsked(Map<String, Object?> body) =>
+      _writeR(undoAskedJob(body));
   Future<bool> takeOffer(String uid, String field, Object? value) =>
       _writeR(takeOfferJob(uid, field, value));
   Future<bool> leaveOffer(String uid, String field) =>

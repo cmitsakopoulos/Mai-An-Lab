@@ -876,7 +876,7 @@ class CompanionClient {
   }
 
   /// How filling in missing details goes on the computer (5.3), after doing
-  /// what [body] says: `{on}`, `{undo: uid}` or `{undoAll: true}`. Null when
+  /// what [body] says: `{on}`, or what to undo (core `undoAsked`). Null when
   /// it is older than that.
   Future<Map<String, Object?>?> facts([
     Map<String, Object?> body = const {},

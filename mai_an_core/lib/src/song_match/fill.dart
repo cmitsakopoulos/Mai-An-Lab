@@ -408,11 +408,17 @@ const _stands =
 
 /// Takes back what was filled in: of the song, album or artist [uid], or
 /// everything but what a person picked, pictures too. It stays empty from then on (it counts as
-/// emptied on purpose). Returns how many changed.
-int undoFills(Catalogue cat, {String? uid}) {
-  final art = uid == null || uid.startsWith('a:') || uid.startsWith('b:')
-      ? undoArt(cat, uid: uid) + undoArtists(cat.db, uid: uid)
-      : 0;
+/// emptied on purpose). [of] keeps it to `pictures` (covers and artists'
+/// pictures), `artists` (their genres and countries) or `songs`. Returns how
+/// many changed.
+int undoFills(Catalogue cat, {String? uid, String? of}) {
+  final other = uid == null || uid.startsWith('a:') || uid.startsWith('b:');
+  final art =
+      (other && (of ?? 'pictures') == 'pictures' ? undoArt(cat, uid: uid) : 0) +
+      (other && (of ?? 'artists') == 'artists'
+          ? undoArtists(cat.db, uid: uid)
+          : 0);
+  if ((of ?? 'songs') != 'songs') return art;
   final songs = <int>{};
   cat.db.execute('SAVEPOINT unfill');
   try {
@@ -434,6 +440,27 @@ int undoFills(Catalogue cat, {String? uid}) {
     rethrow;
   }
   return songs.length + art;
+}
+
+/// What a page asks to take back ([undoFills]): `{undo: uid}` or `{undo:
+/// [uid, …]}`, with `of` for only that of it, or `{undoAll: true}` or
+/// `{undoAll: 'songs'}` for all of one kind. Null when it asks for nothing.
+int? undoAsked(Catalogue cat, Map<String, Object?> b) {
+  final of = b['of'] as String?;
+  return switch ((b['undo'], b['undoAll'])) {
+    (final String uid, _) when uid.isNotEmpty => undoFills(
+      cat,
+      uid: uid,
+      of: of,
+    ),
+    (final List<Object?> uids, _) => [
+      for (final uid in uids)
+        if (uid is String && uid.isNotEmpty) undoFills(cat, uid: uid, of: of),
+    ].fold<int>(0, (n, x) => n + x),
+    (_, true) => undoFills(cat),
+    (_, final String kind) => undoFills(cat, of: kind),
+    _ => null,
+  };
 }
 
 /// After so many songs it stops once and shows what they brought, so people

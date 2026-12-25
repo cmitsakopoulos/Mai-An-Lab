@@ -141,8 +141,11 @@ void main() {
     expect(server.showsArtists, isTrue);
     expect(server.picturesFor(['ann', 'Bo']).keys, ['ann']);
 
-    expect(f.act({'undo': album['uid']})['covers'], 0);
-    expect(f.act({'undoAll': true})['pictures'], 0);
+    // By kind, as the page's dropdowns ask.
+    final none = f.act({'undoAll': 'songs'});
+    expect((none['covers'], none['pictures'], none['ids']), (1, 1, 0));
+    expect(f.act({'undo': album['uid'], 'of': 'pictures'})['covers'], 0);
+    expect(f.act({'undoAll': 'pictures'})['pictures'], 0);
     await f.filler.run();
     expect(f.status()['covers'], 0, reason: 'what was undone stays away');
   });

@@ -314,14 +314,17 @@ void main() {
       ),
     );
     await settle();
-    expect(find.text('1 cover and 2 artist pictures'), findsOneWidget);
+    Iterable<RawImage> pictures() => tester
+        .widgetList<RawImage>(find.byType(RawImage))
+        .where((i) => i.image != null);
+    // Folded away until it is opened.
+    final found = find.text('1 cover and 2 artist pictures');
+    expect(pictures(), isEmpty);
+    await tester.ensureVisible(found);
+    await tester.tap(found);
+    await settle();
     // One cover found, two artists.
-    expect(
-      tester
-          .widgetList<RawImage>(find.byType(RawImage))
-          .where((i) => i.image != null),
-      hasLength(3),
-    );
+    expect(pictures(), hasLength(3));
     if (Platform.environment['SHOT'] case final out?) {
       await tester.runAsync(() async {
         final o = shot.currentContext!.findRenderObject()!;

@@ -391,13 +391,40 @@ void main() {
     expect(find.text('Found year 1994 · cover'), findsOneWidget);
     await save(tester, 'now_done');
 
+    // What was found is shut: only what there is, and nothing to undo.
+    final pictures = find.text('3 covers and 2 artist pictures');
+    await scrollTo(tester, pictures);
+    await tester.ensureVisible(pictures);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 200));
+    await settle(tester);
+    await save(tester, 'found_shut');
+    expect(find.text('Undo'), findsNothing);
+    expect(find.text('Album 0, Artist 1 and 3 more'), findsOneWidget);
+    await tester.tap(pictures);
+    await settle(tester);
     await tester.tap(find.bySemanticsLabel('Cover of Album 0, Artist 0'));
     await settle(tester);
     expect(find.text('Album 0'), findsOneWidget);
-    await scrollTo(tester, find.text('Show all 12'));
+    await save(tester, 'found_pictures');
+    await tester.ensureVisible(pictures);
+    await tester.tap(pictures);
+    await settle(tester);
+    expect(find.text('Album 0'), findsNothing);
+
+    // An artist's songs are in a dropdown of their own.
+    await scrollTo(tester, find.text('Details of 12 songs'));
+    await tester.tap(find.text('Details of 12 songs'));
+    await settle(tester);
+    expect(find.text('Teardrop'), findsOneWidget);
+    expect(find.text('Another song 12'), findsNothing);
+    await tester.tap(find.text('Someone'));
+    await settle(tester);
+    await tester.ensureVisible(find.text('Details of 12 songs'));
     await settle(tester);
     await save(tester, 'found');
-    await tester.tap(find.text('Show all 12'));
+    await scrollTo(tester, find.text('Show all 9'));
+    await settle(tester);
+    await tester.tap(find.text('Show all 9'));
     await settle(tester);
     await scrollTo(tester, find.text('Another song 12'));
     await scrollTo(tester, find.text('Needs a look'));
@@ -407,6 +434,55 @@ void main() {
     await scrollTo(tester, find.text('Moose'));
     await settle(tester);
     await save(tester, 'hand');
+    await close(tester);
+  });
+
+  testWidgets('undone one by one, an artist at a time, or a kind', (
+    tester,
+  ) async {
+    facts.show(_state({'offers': const []}));
+    await open(tester, still: true);
+    await settle(tester);
+    Future<void> tap(String text) async {
+      await scrollTo(tester, find.text(text));
+      await tester.ensureVisible(find.text(text));
+      await settle(tester);
+      await tester.tap(find.text(text));
+      await settle(tester);
+    }
+
+    await tap('Genre or country of 1 artist');
+    await tap('Undo');
+    expect(facts.did.removeLast(), {'undo': 'a:9', 'of': 'artists'});
+    await tap('Genre or country of 1 artist');
+    await tap('Details of 12 songs');
+    await tap('Someone');
+    await tap('Undo these 9');
+    expect(facts.did, isEmpty, reason: 'it asks first');
+    await tester.tap(find.text('Cancel'));
+    await settle(tester);
+    expect(facts.did, isEmpty);
+    await tap('Undo these 9');
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Undo all'),
+      ),
+    );
+    await settle(tester);
+    expect(facts.did.removeLast(), {
+      'undo': [for (var i = 4; i < 13; i++) 'u$i'],
+      'of': 'songs',
+    });
+    await tap('Undo all songs');
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Undo all'),
+      ),
+    );
+    await settle(tester);
+    expect(facts.did.single, {'undoAll': 'songs'});
     await close(tester);
   });
 
