@@ -30,7 +30,7 @@ class FactsService {
     covers = CoverKeeper(
       next: (skip) async => coversToCheck(_cat.db, skip: skip),
       cover: fileCover,
-      keep: (c, p) async => keepFileCover(_cat, c, p),
+      keep: (c, p) async => _own(() => keepFileCover(_cat, c, p)),
       finished: () async {
         if (coversChecked(_cat.db)) return;
         allCoversChecked(_cat.db);
@@ -44,10 +44,12 @@ class FactsService {
       before: _readCovers,
       art: art ?? () => ArtWeb(userAgent: agent),
       next: (n) async => songsToFill(_cat.db, limit: n),
-      apply: (p) async => applyFill(_cat, p),
+      apply: (p) async => _own(() => applyFill(_cat, p)),
+      lend: () async => _own(() => lendToJoint(_cat)),
       review: () async => reviewing,
       matcher: matcher ?? () => SongMatcher.standard(userAgent: agent),
       allowed: () async => on && instead == null,
+      onEnd: () => _wrote = 0,
       onChange: () => onChange?.call(),
     );
   }
@@ -58,6 +60,20 @@ class FactsService {
   late final FactFiller filler;
   late final CoverKeeper covers;
   bool _closed = false;
+
+  /// How many changes the pass under way made to the library. The household
+  /// hears of them once it ends, not song by song; anything else is told at
+  /// once.
+  int get untold => filler.busy ? _wrote : 0;
+  int _wrote = 0;
+
+  T _own<T>(T Function() write) {
+    int at() => _home.sync.vector()[_home.sync.deviceUid] ?? 0;
+    final before = at();
+    final r = write();
+    _wrote += at() - before;
+    return r;
+  }
 
   /// Reads the files' covers; without it they stay in the files only.
   final Ffmpeg? Function()? ffmpeg;

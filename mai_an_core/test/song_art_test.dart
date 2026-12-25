@@ -322,12 +322,12 @@ void main() {
       },
     );
 
-    test('nothing for songs without an album, or by several artists', () async {
-      add(a, 'X', album: '', artist: 'Ann feat. Bo');
+    test('no cover for songs without an album', () async {
+      add(a, 'X', album: '', artist: 'Ann');
       for (final c in coversToCheck(a.db)) {
         keepFileCover(a.cat, c, null);
       }
-      expect(artWants(a.db), isEmpty);
+      expect(artWants(a.db).values.single.cover, isNull);
     });
 
     test('a device whose files may have it goes first, for two days', () {

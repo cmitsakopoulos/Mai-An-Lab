@@ -47,6 +47,23 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   you set yourself always stays. What the phone knew of artists moves into the
   library on first start; matches that were never confirmed are left behind.
   *(Untested on devices.)*
+- **Songs by several artists are looked up properly** (phone and Companion).
+  "Migos & Pop Smoke" now takes the picture, genres and country your library
+  has of Migos, without asking the internet. If it has none, the song is used
+  to find them. A band that is really called "Emerson, Lake & Palmer" keeps
+  its own. What you set or undo for the first artist goes for the joint name
+  too, unless you set that one yourself.
+  *(Untested on devices.)*
+- **More songs are recognised** (phone and Companion): the same song on the
+  same album when its length is a few seconds off, songs with an ISRC but no
+  length, titles with starred-out letters, and "[Extended]" next to "(Extended
+  Version)". Songs that were missed before are looked up once more.
+  *(Untested on devices.)*
+- **Looking things up uses less battery** (phone and Companion). Your devices
+  sync once, when the lookup is done, and not after every song; your own edits
+  still sync at once. A phone that does the lookup skips songs that only lack
+  an ID you never see, and waits while battery saver is on.
+  *(Untested on devices.)*
 - **Covers and artist pictures in the library** (phone and Companion). With the
   same switch on, small copies of the covers in your files are kept in the
   library and synced, so every device shows them, for streamed songs and

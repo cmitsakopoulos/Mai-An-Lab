@@ -30,6 +30,10 @@ const kFactFields = {'mb_recording', 'isrc', 'track_no', 'year', 'genre'};
 /// Those people see; the others are ids that make the next lookup surer.
 const kShownFields = {'track_no', 'year', 'genre'};
 
+/// Raised when the matcher learns to tell songs it couldn't before: those it
+/// left open with a gap people see are asked about once more.
+const kMatchRules = 1;
+
 /// How long a song is left alone after it was looked up with this result.
 Duration restAfter(Verdict v) => switch (v) {
   Verdict.later => const Duration(hours: 6),
@@ -94,8 +98,9 @@ String lookupKey(SongQuery q) => [
 ].join('\u0000');
 
 /// Which songs were looked up here, by uid, with what sources offered
-/// (`offers`, null before they were kept) and the fields someone said to
-/// leave blank (`passed`). Each device keeps its own.
+/// (`offers`, null before they were kept), the fields someone said to leave
+/// blank (`passed`) and the [kMatchRules] it was asked by. Each device keeps
+/// its own.
 void _ensureLookups(Database db) {
   db.execute('''
   CREATE TABLE IF NOT EXISTS song_lookups (
@@ -104,7 +109,8 @@ void _ensureLookups(Database db) {
     verdict TEXT NOT NULL,
     at      REAL NOT NULL,
     offers  TEXT,
-    passed  TEXT
+    passed  TEXT,
+    rules   INTEGER
   ) WITHOUT ROWID''');
   final has = {
     for (final r in db.select(
@@ -112,9 +118,13 @@ void _ensureLookups(Database db) {
     ))
       r['name'],
   };
-  for (final c in const ['offers', 'passed']) {
+  for (final (c, type) in const [
+    ('offers', 'TEXT'),
+    ('passed', 'TEXT'),
+    ('rules', 'INTEGER'),
+  ]) {
     if (!has.contains(c)) {
-      db.execute('ALTER TABLE song_lookups ADD COLUMN $c TEXT');
+      db.execute('ALTER TABLE song_lookups ADD COLUMN $c $type');
     }
   }
 }
@@ -141,19 +151,21 @@ Set<String> _lacks(SongQuery q) => {
 /// The songs to look up now: those that lack something and weren't looked up
 /// lately, and one for each album without a cover and artist without a
 /// picture or genres and a country (unless [art] is false). First those with
-/// a gap people see, then those that only lack an id; newest first.
+/// a gap people see, then those that only lack an id (none of these without
+/// [ids]); newest first.
 List<SongQuery> songsToFill(
   Database db, {
   int? limit,
   DateTime? now,
   bool art = true,
+  bool ids = true,
 }) {
   _ensureLookups(db);
   final t = _secs(now ?? DateTime.now());
   final looked = {
     for (final r in db.select(
       'SELECT s.id, l.key, l.verdict, l.at, l.passed, '
-      'l.offers IS NULL AS old FROM song_lookups l '
+      'l.offers IS NULL AS old, COALESCE(l.rules, 0) AS rules FROM song_lookups l '
       'JOIN songs s ON s.uid = l.uid',
     ))
       r['id'] as int: r,
@@ -162,9 +174,11 @@ List<SongQuery> songsToFill(
     final l = looked[q.id];
     if (l == null || l['key'] != lookupKey(q)) return true;
     final v = Verdict.values.asNameMap()[l['verdict']] ?? Verdict.later;
-    // From before what isn't sure was kept: once more, for that.
-    if (l['old'] == 1 &&
-        (v == Verdict.sure || v == Verdict.oneWitness || v == Verdict.unsure) &&
+    // From before what isn't sure was kept, or before the matcher knew
+    // better: once more, for that.
+    if ((v == Verdict.sure
+            ? l['old'] == 1
+            : v != Verdict.later && (l['rules'] as int) < kMatchRules) &&
         _lacks(q).any(kShownFields.contains)) {
       return true;
     }
@@ -184,7 +198,7 @@ List<SongQuery> songsToFill(
     return i == (tries[uid] ?? 0);
   }
 
-  final out = <SongQuery>[], ids = <SongQuery>[];
+  final out = <SongQuery>[], unseen = <SongQuery>[];
   for (final q in songsToMatch(db, all: true).reversed) {
     final w = wants[q.id];
     final cover = turn(w?.cover), picture = turn(w?.picture);
@@ -194,14 +208,21 @@ List<SongQuery> songsToFill(
       continue;
     }
     final seen = cover || picture || facts || lacks.any(kShownFields.contains);
-    (seen ? out : ids).add(
+    if (!seen && !ids) continue;
+    (seen ? out : unseen).add(
       w == null
           ? q
-          : q.wanting(cover: w.cover, picture: w.picture, facts: w.facts),
+          : q.wanting(
+              cover: w.cover,
+              picture: w.picture,
+              facts: w.facts,
+              pictureAs: w.pictureAs,
+              factsAs: w.factsAs,
+            ),
     );
     if (out.length == limit) return out;
   }
-  out.addAll(ids);
+  out.addAll(unseen);
   return limit == null || out.length <= limit ? out : out.sublist(0, limit);
 }
 
@@ -245,16 +266,17 @@ int applyFill(Catalogue cat, FillPlan p, {DateTime? now}) {
       if (artist != null && applyArtist(db, wants, artist, now: now)) got++;
     }
     db.execute(
-      'INSERT INTO song_lookups (uid, key, verdict, at, offers) '
-      'VALUES (?, ?, ?, ?, ?) ON CONFLICT (uid) DO UPDATE SET '
+      'INSERT INTO song_lookups (uid, key, verdict, at, offers, rules) '
+      'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (uid) DO UPDATE SET '
       'key = excluded.key, verdict = excluded.verdict, at = excluded.at, '
-      'offers = excluded.offers',
+      'offers = excluded.offers, rules = excluded.rules',
       [
         s['uid'],
         p.key,
         p.verdict.name,
         _secs(now ?? DateTime.now()),
         encodeOffers(p.offers),
+        kMatchRules,
       ],
     );
     db.execute('RELEASE fill');
@@ -435,8 +457,9 @@ int songsLooked(Database db) {
 /// people see ([kShownFields]; `ids` got only the rest), the `covers`,
 /// artists' `pictures` and `artists` found online, and the covers `left` to
 /// other devices for now, `leftTo` those ([coversLeft]), and the songs with
-/// something `unsure` for a person to look at ([factOffers]).
-Map<String, Object> fillCounts(Database db, {DateTime? now}) {
+/// something `unsure` for a person to look at ([factOffers]). [ids] as for
+/// [songsToFill].
+Map<String, Object> fillCounts(Database db, {DateTime? now, bool ids = true}) {
   final art = artCounts(db), left = coversLeft(db, now: now);
   int n(String sql, [List<Object?> args = const []]) =>
       db.select(sql, args).first.columnAt(0) as int;
@@ -452,7 +475,7 @@ Map<String, Object> fillCounts(Database db, {DateTime? now}) {
       "SELECT COUNT(*) FROM songs WHERE COALESCE(TRIM(title), '') != '' "
       "AND COALESCE(TRIM(artist), '') != ''",
     ),
-    'waiting': songsToFill(db, now: now).length,
+    'waiting': songsToFill(db, now: now, ids: ids).length,
     'looked': songsLooked(db),
     'filled': shown,
     'ids': all - shown,

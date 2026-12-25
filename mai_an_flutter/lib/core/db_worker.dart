@@ -64,12 +64,14 @@ class DbWorker {
     throw DbWorkerException('Could not open $path: $first');
   }
 
-  Future<T> run<T>(DbJob<T> job) {
+  /// With [quiet], [changed] doesn't say what this job wrote until [tell], or
+  /// until another job writes.
+  Future<T> run<T>(DbJob<T> job, {bool quiet = false}) {
     if (_closed) return Future.error(DbWorkerException('worker is closed'));
     final id = _nextId++;
     final done = Completer<Object?>();
     _pending[id] = done;
-    _commands.send((id, job));
+    _commands.send((id, job, quiet));
     return done.future.then((value) => value as T);
   }
 
@@ -78,6 +80,11 @@ class DbWorker {
   /// run while it waits, so each of its database steps must stand alone.
   Future<T> runAsync<T>(Future<T> Function(Database db) job) =>
       run<Object?>(job).then((value) => value as T);
+
+  /// Has [changed] say what quiet jobs wrote, if any did.
+  void tell() {
+    if (!_closed) _commands.send(true);
+  }
 
   /// Stops accepting jobs, lets the ones already queued finish (a write
   /// submitted before close() still commits and still reports its result),
@@ -132,10 +139,10 @@ class DbWorker {
       return;
     }
     final commands = ReceivePort();
-    var dirty = false;
+    var dirty = false, owed = false;
     void tell() {
       if (!dirty) return;
-      dirty = false;
+      dirty = owed = false;
       out.send(_changedMessage);
     }
 
@@ -157,7 +164,14 @@ class DbWorker {
         commands.close();
         return;
       }
-      final (id, job) = message as (int, Object? Function(Database));
+      if (message == true) {
+        dirty = dirty || owed;
+        tell();
+        return;
+      }
+      final (id, job, quiet) =
+          message as (int, Object? Function(Database), bool);
+      final before = dirty;
       void fail(Object e, StackTrace st) {
         final text = e is SqliteException ? e.message : '$e';
         out.send((id, false, (text, '$st')));
@@ -182,6 +196,10 @@ class DbWorker {
         // str() of Python's sqlite3 errors gives it: the screens show it.
         final text = e is SqliteException ? e.message : '$e';
         out.send((id, false, (text, '$st')));
+      }
+      if (quiet && dirty && !before) {
+        dirty = false;
+        owed = true;
       }
       tell();
     });

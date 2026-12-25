@@ -28,9 +28,10 @@ final _noise = RegExp(
   r'|(?:feat|ft)\b.*|featuring\b.*|prod\b.*'
   r'|with (?!(?:you|me|us|my|the|a|or|your|love)\b).+'
   r'|(?:.*\b)?re-?master(?:ed)?\b.*'
-  r'|(?:.*\b)?(?:bonus|hidden) track\b.*'
+  r'|(?:.*\b)?(?:bonus|hidden) track\b.*|bonus'
   r'|(?:.*\b)?(?:deluxe|anniversary|expanded)\b.*'
-  r'|(?:album|single|original|main|lp|mono|stereo) (?:version|mix)'
+  r'|(?:original )?(?:album|single|main|lp|mono|stereo) (?:version|mix)'
+  r'|original (?:version|mix)'
   r'|mono|stereo'
   r')\s*$',
   caseSensitive: false,
@@ -105,9 +106,84 @@ List<String> creditedArtists(String artist) {
 
 String leadArtist(String artist) => creditedArtists(artist).first;
 
+/// What a credit by several says before each place it comes apart, the longest
+/// first: "Ann & The Bobs, Cy" is "Ann & The Bobs", or "Ann". Empty for a
+/// credit in one piece.
+List<String> namesBefore(String artist) {
+  final cuts = <int>[];
+  void slashes(int from, int to) {
+    final p = artist.substring(from, to);
+    // As in [creditedArtists]: "AC/DC" is one.
+    if (!p.contains('/') || !p.split('/').any((h) => h.trim().length > 3)) {
+      return;
+    }
+    for (final m in '/'.allMatches(p)) {
+      cuts.add(from + m.start);
+    }
+  }
+
+  var from = 0;
+  for (final m in _joins.allMatches(artist)) {
+    slashes(from, m.start);
+    cuts.add(m.start);
+    from = m.end;
+  }
+  slashes(from, artist.length);
+  return {
+    for (final c in cuts.reversed)
+      if (artist.substring(0, c).trim() case final n when n.isNotEmpty) n,
+  }.toList();
+}
+
+final _notWord = RegExp(r'[^\p{L}\p{N}*]+', unicode: true);
+
+/// The words of a title with letters starred out ("N***a").
+List<String> _starred(String title) => [
+  for (final w in title.split(_notWord))
+    if (w.isNotEmpty) w,
+];
+
+/// Whether [a] and [b] are the same title, one with letters starred out.
+bool _sameButStars(String a, String b) {
+  final (x, y) = a.contains('*') ? (a, b) : (b, a);
+  final p = _starred(x), q = _starred(y);
+  if (p.length != q.length) return false;
+  for (var i = 0; i < p.length; i++) {
+    if (!p[i].contains('*')) {
+      if (Catalogue.fold(p[i]) != Catalogue.fold(q[i])) return false;
+      continue;
+    }
+    final like = p[i].split(RegExp(r'\*+')).map(Catalogue.fold);
+    // Nothing but stars could be any word.
+    if (like.every((s) => s.isEmpty)) return false;
+    if (!RegExp(
+      '^${like.join(r'\p{L}{1,9}')}\$',
+      unicode: true,
+    ).hasMatch(Catalogue.fold(q[i].replaceAll('*', 'x')))) {
+      return false;
+    }
+  }
+  return p.isNotEmpty;
+}
+
+/// The words of [title] to look for when some of its letters are starred out;
+/// empty when none are.
+List<String> wordsBesideStars(String title) => !title.contains('*')
+    ? const []
+    : [
+        for (final w in _starred(title))
+          if (!w.contains('*')) w.toLowerCase(),
+      ];
+
 /// How well two titles agree: 2 the same, 1 a slip of spelling apart, 0 not.
 int titleAgreement(String a, String b) {
-  final x = Catalogue.fold(cleanTitle(a)), y = Catalogue.fold(cleanTitle(b));
+  final p = cleanTitle(a), q = cleanTitle(b);
+  if ((p.contains('*') || q.contains('*')) && _sameButStars(p, q)) return 2;
+  // "(Extended Version)" is "[Extended]".
+  String key(String s) => Catalogue.fold(
+    s,
+  ).replaceFirst(RegExp(r'\bextended (?:version|mix)$'), 'extended');
+  final x = key(p), y = key(q);
   if (x.isEmpty || y.isEmpty) return 0;
   if (x == y || x.replaceAll(' ', '') == y.replaceAll(' ', '')) return 2;
   // Numbers tell songs apart ("Part 1", "Part 2"): they must be the same.

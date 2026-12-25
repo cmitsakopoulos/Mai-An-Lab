@@ -305,7 +305,13 @@ class LibraryRepository {
       _db.run(factsElsewhereJob);
   Future<List<SongQuery>> songsToFill(int limit) =>
       _writeR(songsToFillJob(limit));
-  Future<int> applyFill(FillPlan plan) => _writeR(applyFillJob(plan));
+
+  /// This, [lendToJoint] and [keepFileCover] are told to [companionChanges]
+  /// by [tellChanges] only: a pass makes hundreds of them.
+  Future<int> applyFill(FillPlan plan) =>
+      _writeR(applyFillJob(plan), quiet: true);
+  Future<int> lendToJoint() => _writeR(lendToJointJob, quiet: true);
+  void tellChanges() => _db.tell();
   Future<int> undoFills({String? uid}) => _writeR(undoFillsJob(uid));
   Future<bool> takeOffer(String uid, String field, Object? value) =>
       _writeR(takeOfferJob(uid, field, value));
@@ -326,7 +332,7 @@ class LibraryRepository {
   Future<List<CoverCheck>> coversToCheck(Set<String> skip) =>
       _writeR(coversToCheckJob(skip));
   Future<bool> keepFileCover(CoverCheck c, ArtPicture? p) =>
-      _writeR(keepFileCoverJob(c, p));
+      _writeR(keepFileCoverJob(c, p), quiet: true);
   Future<void> allCoversChecked() => _writeR(allCoversCheckedJob);
   Future<void> fileCoversChanged(List<String> paths) =>
       _writeR(fileCoversChangedJob(paths));
@@ -524,9 +530,9 @@ class LibraryRepository {
     return _db.run(job);
   }
 
-  Future<T> _writeR<T>(DbJob<T> job) {
+  Future<T> _writeR<T>(DbJob<T> job, {bool quiet = false}) {
     if (!writable) throw StateError('library opened read-only');
-    return _db.run(job);
+    return _db.run(job, quiet: quiet);
   }
 
   Future<List<Track>> allTracks() => _db.run(_selectAllTracks);

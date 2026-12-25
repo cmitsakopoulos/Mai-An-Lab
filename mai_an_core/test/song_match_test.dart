@@ -61,6 +61,9 @@ void main() {
         'Song (feat. Bob) [2011 Remaster]': 'Song',
         'Song - Remastered 2009': 'Song',
         'Song ft. Bob': 'Song',
+        'Song (Original Album Version)': 'Song',
+        'Song (Bonus)': 'Song',
+        'Song (Extended Version)': 'Song (Extended Version)',
         'Stay (with Someone)': 'Stay',
         'Song (Live)': 'Song (Live)',
         'Song (Live, 2011 Remaster)': 'Song (Live, 2011 Remaster)',
@@ -95,11 +98,24 @@ void main() {
       expect(artistAgrees('Ann', ''), isFalse);
     });
 
+    test('where a credit by several comes apart', () {
+      expect(namesBefore('Ann & The Bobs, Cy'), ['Ann & The Bobs', 'Ann']);
+      expect(namesBefore('Migos/Lil Uzi Vert'), ['Migos']);
+      expect(namesBefore('Ann feat. Bo'), ['Ann']);
+      expect(namesBefore('AC/DC'), isEmpty);
+      expect(namesBefore('Ann'), isEmpty);
+    });
+
     test('titles and albums', () {
       expect(titleAgreement('XO TOUR Llif3', 'XO Tour Llif3'), 2);
       expect(titleAgreement('Somebody to Love', 'Somebody to Lov'), 1);
       expect(titleAgreement('Interlude Part 1', 'Interlude Part 2'), 0);
       expect(titleAgreement('Home', 'Hope'), 0);
+      expect(titleAgreement('Song [Extended]', 'Song (Extended Version)'), 2);
+      expect(titleAgreement('Song', 'Song (Extended Version)'), 0);
+      expect(titleAgreement('Rich N***a Song', 'Rich Nobba Song'), 2);
+      expect(titleAgreement('Rich N***a Song', 'Rich Man Song'), 0);
+      expect(titleAgreement('*** Song', 'Any Song'), 0);
       expect(albumAgrees('In Utero', 'In Utero (Deluxe Edition)'), isTrue);
       expect(albumAgrees('Days', 'Days (Part Two)'), isFalse);
       expect(albumAgrees('Oplo', 'Oplo 2'), isFalse);
@@ -120,11 +136,48 @@ void main() {
       expect(grade(_q, _c(artist: 'Bob')).fit, Fit.none);
       expect(grade(_q, _c(seconds: 240)).fit, Fit.none);
     });
-    test('exact needs the length and the album or the ISRC', () {
+    test('exact needs the album or the ISRC', () {
       expect(grade(_q, _c()).fit, Fit.exact);
       expect(grade(_q, _c(album: 'Best of')).fit, Fit.good);
-      expect(grade(_q, _c(seconds: 206)).fit, Fit.maybe);
-      expect(grade(_q, _c(seconds: null)).fit, Fit.maybe);
+      // Elsewhere the length has to say it.
+      expect(grade(_q, _c(album: 'Best of', seconds: 206)).fit, Fit.maybe);
+      expect(grade(_q, _c(album: 'Best of', seconds: null)).fit, Fit.maybe);
+      // A slip in the title is never more than good.
+      expect(grade(_q, _c(title: 'X Sonf')).fit, Fit.good);
+      expect(grade(_q, _c(title: 'X Sonf', album: 'Best of')).fit, Fit.maybe);
+    });
+
+    test('on the same album a few seconds off is the song, not surely the '
+        'recording', () {
+      for (final s in <double?>[206, null]) {
+        final g = grade(_q, _c(seconds: s));
+        expect((g.fit, g.proven), (Fit.exact, false));
+      }
+      final f = _judge(_q, [
+        _c(seconds: 205, trackNo: 3, isrcs: {'USABC1200001'}),
+        _c(witness: Witness.community, seconds: 205, albumDate: '2012'),
+      ]);
+      expect(f.verdict, Verdict.sure);
+      expect(_field(f, 'track_no')!.action, FieldAction.fill);
+      expect(_field(f, 'year')!.action, FieldAction.fill);
+      expect(_field(f, 'mb_recording')!.action, FieldAction.hold);
+      expect(_field(f, 'isrc')!.action, FieldAction.hold);
+    });
+
+    test('the file’s ISRC settles it when the length isn’t known', () {
+      const q = SongQuery(
+        id: 1,
+        title: 'X Song',
+        artist: 'Ann',
+        album: 'Days',
+        isrc: 'USABC1200001',
+      );
+      final f = _judge(q, [
+        _c(album: 'Best of', isrcs: {'USABC1200001'}),
+        _c(witness: Witness.community, isrcs: {'USABC1200001'}),
+      ]);
+      expect(f.verdict, Verdict.sure);
+      expect(_field(f, 'mb_recording')!.action, FieldAction.fill);
     });
   });
 
@@ -309,7 +362,7 @@ void main() {
       );
     });
 
-    test('MusicBrainz is asked by ISRC and both artist names', () {
+    test('MusicBrainz is asked by ISRC and every artist name', () {
       expect(
         MusicBrainzSource.queryFor(
           const SongQuery(
@@ -320,7 +373,13 @@ void main() {
           ),
         ),
         r'isrc:USABC1200001 OR (recording:"S \"Q\"" AND '
-        r'(artist:"Ann, Bob" OR artist:"Ann"))',
+        r'(artist:"Ann, Bob" OR artist:"Ann" OR artist:"Bob"))',
+      );
+      expect(
+        MusicBrainzSource.queryFor(
+          const SongQuery(id: 1, title: 'Rich N***a Song', artist: 'Ann'),
+        ),
+        'recording:(rich AND song) AND (artist:"Ann")',
       );
     });
   });

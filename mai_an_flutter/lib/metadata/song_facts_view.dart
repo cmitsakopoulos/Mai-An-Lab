@@ -50,6 +50,7 @@ String factsLine(FactsView v) {
       'Waiting for you to look at what the first ${v.looked} songs brought.',
     'covers' => 'First reading the covers in your files$on',
     'wifi' when v.waiting > 0 => '$done. Goes on when you are on Wi-Fi.',
+    'saver' when v.waiting > 0 => '$done. Goes on when battery saver is off.',
     'waiting' =>
       '$done$on. The services are busy or out of reach; it goes on by itself.',
     _ when v.waiting > 0 => '$done$on',
@@ -201,6 +202,7 @@ class _FactsHomeCardState extends State<FactsHomeCard> {
           [
             switch (v?.state) {
               'wifi' => 'Goes on when you are on Wi-Fi.',
+              'saver' => 'Goes on when battery saver is off.',
               'waiting' =>
                 'The services are busy or out of reach; it goes on by itself.',
               'working' when v!.now != null => 'Just checked ${v.now}',

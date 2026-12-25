@@ -10,10 +10,12 @@ enum Fit {
   /// Could be: something important is missing or a little off.
   maybe,
 
-  /// Same title, artist and length.
+  /// Same title, artist and length; or a slip in the title, but the same
+  /// album too.
   good,
 
-  /// [good], and the same album or the same ISRC as the file.
+  /// Its ISRC is the file's; or the same title on the same album, with a
+  /// length that is the same, not known, or a little off (another edition).
   exact,
 }
 
@@ -23,11 +25,16 @@ class Graded {
     this.fit, {
     this.sameAlbum = false,
     this.sameIsrc = false,
+    this.proven = false,
     this.title = 0,
     this.gap,
   });
   final Candidate candidate;
   final Fit fit;
+
+  /// Whether it is this very recording, by its length or ISRC, and not only
+  /// the song: its ids are the file's then.
+  final bool proven;
   final bool sameAlbum, sameIsrc;
 
   /// [titleAgreement] with the song's title.
@@ -55,6 +62,7 @@ Graded grade(SongQuery q, Candidate c) {
     f,
     sameAlbum: sameAlbum,
     sameIsrc: sameIsrc,
+    proven: sameIsrc || (title == 2 && gap != null && gap <= kSameLength),
     title: title,
     gap: gap,
   );
@@ -66,9 +74,10 @@ Graded grade(SongQuery q, Candidate c) {
   }
   if (gap != null && gap > kOtherLength) return as(Fit.none);
   final sameLength = gap != null && gap <= kSameLength;
+  if (title == 2 && (sameAlbum || sameIsrc)) return as(Fit.exact);
   if (!sameLength) return as(Fit.maybe);
-  if (sameIsrc || (title == 2 && sameAlbum)) return as(Fit.exact);
-  return as(title == 2 ? Fit.good : Fit.maybe);
+  if (sameIsrc) return as(Fit.exact);
+  return as(title == 2 || sameAlbum ? Fit.good : Fit.maybe);
 }
 
 /// The best of what one source offers.
@@ -149,6 +158,7 @@ class SongFinding {
     this.covers = const [],
     this.artistPicture,
     this.artistId,
+    this.artistOwn = true,
   });
   final SongQuery query;
   final Verdict verdict;
@@ -167,6 +177,10 @@ class SongFinding {
   /// MusicBrainz's id of the song's artist, once the song is proven: a song
   /// tells namesakes apart, a name doesn't.
   final String? artistId;
+
+  /// False when [artistId] is only the lead of a joint name
+  /// ([ArtistNames.lead]).
+  final bool artistOwn;
 
   Map<String, Object?> toJson() => {
     'song': query.id,
@@ -259,7 +273,7 @@ SongFinding judge(
     'MusicBrainz recording',
     // The same name and length on another release is the same song, but may
     // be another recording of it.
-    proven: people?.fit == Fit.exact,
+    proven: people?.fit == Fit.exact && people!.proven,
   );
 
   // An ISRC belongs to a recording, but re-releases get their own: the one
@@ -283,8 +297,8 @@ SongFinding judge(
     // MusicBrainz alone, matched on another release, may mean another
     // recording.
     proven:
-        people?.fit == Fit.exact ||
-        label.any((g) => g.candidate.isrcs.contains(isrc)),
+        (people?.fit == Fit.exact && people!.proven) ||
+        label.any((g) => g.proven && g.candidate.isrcs.contains(isrc)),
   );
 
   offer(
@@ -374,6 +388,33 @@ SongFinding judge(
     }
   }
 
+  /// What [at] gives for the first of these names it knows.
+  (T, bool)? named<T extends Object>(
+    ArtistNames? as,
+    T? Function(String name) at,
+  ) {
+    for (final n in as?.own ?? [q.artist]) {
+      if (at(Catalogue.fold(n)) case final v?) return (v, true);
+    }
+    final lead = as?.lead;
+    final v = lead == null ? null : at(Catalogue.fold(lead));
+    return v == null ? null : (v, false);
+  }
+
+  // A song tells namesakes apart, so its first artist is who is meant.
+  final by = people?.candidate.credits.firstOrNull;
+  final id = !sure || by == null || by.id.isEmpty
+      ? null
+      : named(
+          q.factsAs,
+          (n) =>
+              n == Catalogue.fold(by.name) ||
+                  (people!.candidate.credits.length == 1 &&
+                      n == Catalogue.fold(people.candidate.artist))
+              ? by.id
+              : null,
+        );
+
   final trusted = sure || verdict == Verdict.oneWitness;
   return SongFinding(
     query: q,
@@ -389,21 +430,16 @@ SongFinding judge(
     ],
     // The picture is the song's artist's only when the names are the same.
     artistPicture: trusted
-        ? good
-              .where(
-                (g) =>
-                    Catalogue.fold(g.candidate.artist) ==
-                    Catalogue.fold(q.artist),
-              )
-              .map((g) => g.candidate.artistPicture)
-              .nonNulls
-              .firstOrNull
+        ? named(
+            q.pictureAs,
+            (n) => good
+                .where((g) => Catalogue.fold(g.candidate.artist) == n)
+                .map((g) => g.candidate.artistPicture)
+                .nonNulls
+                .firstOrNull,
+          )?.$1
         : null,
-    artistId:
-        sure &&
-            people != null &&
-            Catalogue.fold(people.candidate.artist) == Catalogue.fold(q.artist)
-        ? people.candidate.artistId
-        : null,
+    artistId: id?.$1,
+    artistOwn: id?.$2 ?? true,
   );
 }

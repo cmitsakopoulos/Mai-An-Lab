@@ -1127,6 +1127,8 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
           told: syncPrefs.getBool,
           tell: (k) => unawaited(syncPrefs.set(k, true)),
           metered: sync.meteredProbe,
+          saving: () async =>
+              (await MaianNative.deviceHealth())?['power_save'] == true,
           userAgent: factsAgent,
           fileCover: MaianNative.makesSmallCovers ? fileCoverOf : null,
         )

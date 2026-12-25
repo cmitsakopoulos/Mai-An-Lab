@@ -416,13 +416,18 @@ DbJob<int> catalogueSettleJob(List<int> ids, bool accept) => (db) {
   return d == null ? null : (name: d.name, on: d.can.contains(DeviceCan.facts));
 }
 
-/// The next songs to look up, at most [limit].
+/// The next songs to look up, at most [limit]. Not those that only lack an id
+/// nobody sees: that isn't worth a phone's battery, and comes by itself with
+/// anything else a song is looked up for.
 DbJob<List<SongQuery>> songsToFillJob(int limit) =>
-    (db) => songsToFill(db, limit: limit);
+    (db) => songsToFill(db, limit: limit, ids: false);
 
 /// Does what a lookup came to.
 DbJob<int> applyFillJob(FillPlan plan) =>
     (db) => applyFill(catalogueOf(db), plan);
+
+/// Joint names take what the library has of their lead.
+int lendToJointJob(Database db) => lendToJoint(catalogueOf(db));
 
 /// Takes back what was filled in here: of song [uid], or everything.
 DbJob<int> undoFillsJob(String? uid) =>
@@ -434,7 +439,7 @@ DbJob<int> undoFillsJob(String? uid) =>
 Map<String, Object?> factsStatusJob(Database db) {
   catalogueOf(db);
   return {
-    ...fillCounts(db),
+    ...fillCounts(db, ids: false),
     'recent': recentFills(db, limit: 200),
     'art': foundArt(db, limit: 200),
     'artistFacts': foundArtists(db, limit: 200),

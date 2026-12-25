@@ -130,7 +130,7 @@ class FactsView {
           (state == 'idle' && waiting > 0));
 
   /// `idle`, `working`, `covers` (a computer reads the files' covers first),
-  /// `waiting` (the services can't answer), `wifi` (left for Wi-Fi) or `review` (waits for someone to look at the first results).
+  /// `waiting` (the services can't answer), `wifi` (left for Wi-Fi), `saver` (until battery saver is off) or `review` (waits for someone to look at the first results).
   final String state;
 
   /// The computer that does it instead of this phone.
@@ -209,10 +209,12 @@ class SongFacts extends ChangeNotifier {
     required String userAgent,
     this.refreshStations,
     Future<bool> Function()? metered,
+    Future<bool> Function()? saving,
     SongMatcher Function()? matcher,
     ArtWeb Function()? art,
     Future<ArtPicture?> Function(String path)? fileCover,
   }) : _metered = metered,
+       _saving = saving,
        _was = enabled() {
     final keeper = fileCover == null
         ? null
@@ -230,6 +232,9 @@ class SongFacts extends ChangeNotifier {
       art: art ?? () => ArtWeb(userAgent: userAgent),
       next: (n) async => await repository()?.songsToFill(n) ?? const [],
       apply: (p) => repository()!.applyFill(p),
+      lend: () async => await repository()?.lendToJoint() ?? 0,
+      // One sync round for all of it.
+      onEnd: () => repository()?.tellChanges(),
       matcher: matcher ?? () => SongMatcher.standard(userAgent: userAgent),
       allowed: _allowed,
       review: _reviewing,
@@ -264,6 +269,9 @@ class SongFacts extends ChangeNotifier {
 
   final Future<bool> Function()? _metered;
 
+  /// The phone's battery saver is on: nothing is looked up until it is off.
+  final Future<bool> Function()? _saving;
+
   late final FactFiller filler;
   FactsView? view;
   final live = ValueNotifier(const FactsLive());
@@ -271,7 +279,7 @@ class SongFacts extends ChangeNotifier {
   /// What Home's card asks now ([refreshAsk]); null for no card.
   FactsAsk? ask;
   int songs = 0;
-  bool _onMobile = false, _disposed = false;
+  bool _onMobile = false, _onSaver = false, _disposed = false;
   int _reloadedAt = 0, _shownAt = 0;
 
   void schedule([Duration delay = const Duration(seconds: 10)]) {
@@ -374,7 +382,7 @@ class SongFacts extends ChangeNotifier {
   }
 
   Future<bool> _allowed() async {
-    _onMobile = false;
+    _onMobile = _onSaver = false;
     final repo = repository();
     if (repo == null || !repo.writable || !enabled() || !inSight()) {
       return false;
@@ -382,6 +390,10 @@ class SongFacts extends ChangeNotifier {
     if (await repo.factsElsewhere() != null) return false;
     if (await _metered?.call() ?? false) {
       _onMobile = true;
+      return false;
+    }
+    if (await _saving?.call() ?? false) {
+      _onSaver = true;
       return false;
     }
     return true;
@@ -521,6 +533,8 @@ class SongFacts extends ChangeNotifier {
             ? 'review'
             : _onMobile
             ? 'wifi'
+            : _onSaver
+            ? 'saver'
             : filler.state == 'review'
             ? 'idle' // answered: it goes on in a moment
             : filler.state,

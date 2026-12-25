@@ -60,13 +60,19 @@ void main() {
   late Directory dir;
   late LibraryRepository repo;
   final asked = <String>[], told = <String>{};
-  var on = true, sight = true, mobile = false, reloads = 0, stations = 0;
+  var on = true,
+      sight = true,
+      mobile = false,
+      saver = false,
+      reloads = 0,
+      stations = 0;
   CompanionClient? client;
 
   Future<void> open() async {
     asked.clear();
     told.clear();
     (on, sight, mobile, reloads) = (true, true, false, 0);
+    saver = false;
     stations = 0;
     asking = null;
     client = null;
@@ -107,6 +113,7 @@ void main() {
     refreshStations: () async => stations++,
     inSight: () => sight,
     metered: () async => mobile,
+    saving: () async => saver,
     reloadLibrary: () async => reloads++,
     told: told.contains,
     tell: told.add,
@@ -155,19 +162,69 @@ void main() {
       expect(f.filler.filled, 2);
     });
 
-    test('not when off, out of sight, on mobile data or with nobody', () async {
-      on = false;
+    test(
+      'not when off, out of sight, on mobile data, saving or alone',
+      () async {
+        on = false;
+        await f.filler.run();
+        (on, sight) = (true, false);
+        await f.filler.run();
+        (sight, mobile) = (true, true);
+        await f.filler.run();
+        expect(asked, isEmpty);
+        await f.refresh();
+        expect(factsLine(f.view!), contains('Wi-Fi'));
+        (mobile, saver) = (false, true);
+        await f.filler.run();
+        expect(asked, isEmpty);
+        await f.refresh();
+        expect(factsLine(f.view!), contains('battery saver'));
+        saver = false;
+        await f.filler.run();
+        expect(asked, isNotEmpty);
+      },
+    );
+
+    test('the household is told once a pass ends; an edit at once', () async {
+      var told = 0;
+      final during = <int>[];
+      final sub = repo.companionChanges.listen((_) => told++);
+      addTearDown(sub.cancel);
+      asking = () => during.add(told);
       await f.filler.run();
-      (on, sight) = (true, false);
+      await repo.factsAsk(); // what was sent has arrived
+      expect(during.toSet(), {0});
+      expect(told, 1);
+      // Nothing new, nothing told.
       await f.filler.run();
-      (sight, mobile) = (true, true);
+      await repo.factsAsk();
+      expect(told, 1);
+      final uid = (await repo.factsStatus())['recent'] as List;
+      await repo.editSongDetails('${(uid.first as Map)['uid']}', {
+        'genre': 'Laiko',
+      });
+      await repo.factsAsk();
+      expect(told, 2);
+    });
+
+    test('songs that only lack an ID are left alone', () async {
+      await repo.debugExecute([
+        (
+          "INSERT INTO artwork (hash, type, size) VALUES ('p', '', 1), ('c', '', 1)",
+          const [],
+        ),
+        ("UPDATE songs SET year = '1997', genre = 'Pop'", const []),
+        (
+          "UPDATE artists SET country = 'GR', picture = 'p', "
+              "genres = '[{\"name\": \"pop\"}]'",
+          const [],
+        ),
+        ("UPDATE albums SET artwork = 'c'", const []),
+      ]);
+      await f.refresh();
+      expect(f.view!.waiting, 0);
       await f.filler.run();
       expect(asked, isEmpty);
-      await f.refresh();
-      expect(factsLine(f.view!), contains('Wi-Fi'));
-      mobile = false;
-      await f.filler.run();
-      expect(asked, isNotEmpty);
     });
 
     test(

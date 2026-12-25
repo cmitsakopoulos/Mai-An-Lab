@@ -5578,10 +5578,12 @@ class CompanionServer {
     unawaited(layout.fill());
   }
 
-  /// How far this Mac's own catalogue changes have got, as last looked at.
+  /// How far this Mac's own catalogue changes have got, as last looked at:
+  /// without those of a pass that still fills in what songs lack.
   int? _syncSeq;
 
-  int _ownSeq() => home.sync.vector()[home.sync.deviceUid] ?? 0;
+  int _ownSeq() =>
+      (home.sync.vector()[home.sync.deviceUid] ?? 0) - facts.untold;
 
   /// What the catalogue had seen at the last look, for the other computers.
   String? _peersSeen;
@@ -5636,7 +5638,7 @@ class CompanionServer {
     if (peers.all.isEmpty) return;
     peers.tick();
     if (!home.catalogueOpen) return;
-    final v = home.sync.vector();
+    final v = {...home.sync.vector(), home.sync.deviceUid: _ownSeq()};
     final now = (v.keys.toList()..sort()).map((k) => '$k=${v[k]}').join(',');
     final before = _peersSeen;
     _peersSeen = now;

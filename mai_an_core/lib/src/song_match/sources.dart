@@ -4,6 +4,15 @@ import 'dart:io';
 
 import 'names.dart';
 
+/// Under which names a source's artist is the one of the library that is
+/// looked for: its [own], or else that of the [lead], who then stands in for
+/// a joint name ("Ann & Bo") without being it.
+class ArtistNames {
+  const ArtistNames(this.own, {this.lead});
+  final List<String> own;
+  final String? lead;
+}
+
 /// What the library knows of a song before anyone is asked.
 class SongQuery {
   const SongQuery({
@@ -21,6 +30,8 @@ class SongQuery {
     this.coverFor,
     this.pictureFor,
     this.factsFor,
+    this.pictureAs,
+    this.factsAs,
   });
 
   final int id;
@@ -39,23 +50,33 @@ class SongQuery {
   /// The artist whose genres and country aren't known, by uid (artists.dart).
   final String? factsFor;
 
-  SongQuery wanting({String? cover, String? picture, String? facts}) =>
-      SongQuery(
-        id: id,
-        title: title,
-        artist: artist,
-        album: album,
-        seconds: seconds,
-        isrc: isrc,
-        year: year,
-        trackNo: trackNo,
-        genre: genre,
-        mbRecording: mbRecording,
-        locked: locked,
-        coverFor: cover,
-        pictureFor: picture,
-        factsFor: facts,
-      );
+  /// What [pictureFor] and [factsFor] are called; null for the song's [artist].
+  final ArtistNames? pictureAs, factsAs;
+
+  SongQuery wanting({
+    String? cover,
+    String? picture,
+    String? facts,
+    ArtistNames? pictureAs,
+    ArtistNames? factsAs,
+  }) => SongQuery(
+    id: id,
+    title: title,
+    artist: artist,
+    album: album,
+    seconds: seconds,
+    isrc: isrc,
+    year: year,
+    trackNo: trackNo,
+    genre: genre,
+    mbRecording: mbRecording,
+    locked: locked,
+    coverFor: cover,
+    pictureFor: picture,
+    factsFor: facts,
+    pictureAs: pictureAs,
+    factsAs: factsAs,
+  );
 }
 
 /// Who stands behind what a source says. Shops all repeat what the label sent
@@ -78,7 +99,7 @@ class Candidate {
     this.firstDate,
     this.trackNo,
     this.genres = const [],
-    this.artistId,
+    this.credits = const [],
     this.albumGroup,
     this.cover,
     this.artistPicture,
@@ -92,9 +113,10 @@ class Candidate {
   /// The likeliest first.
   final List<String> genres;
 
-  /// The artist, where the song is by one only; and what all editions of the
-  /// album have in common. By MusicBrainz's ids.
-  final String? artistId, albumGroup;
+  /// Whom the song is by, the lead first; and what all editions of the album
+  /// have in common. By MusicBrainz's ids.
+  final List<({String id, String name})> credits;
+  final String? albumGroup;
   final double? seconds;
   final Set<String> isrcs;
   final int? trackNo;
@@ -365,11 +387,23 @@ class DeezerSource implements SongSource {
         }
       }
     }
-    final r = await _get('search', {
-      'q': '${leadArtist(q.artist)} ${cleanTitle(q.title)}',
-      'limit': '25',
-    });
-    return out..addAll(_l(r['data']).map(_of));
+    // Under the second name only when the first led nowhere: "Ann & Bo" may
+    // be sold as Bo's.
+    for (final artist in creditedArtists(q.artist).take(2)) {
+      final r = await _get('search', {
+        'q': '$artist ${cleanTitle(q.title)}',
+        'limit': '25',
+      });
+      out.addAll(_l(r['data']).map(_of));
+      if (out.any(
+        (c) =>
+            titleAgreement(q.title, c.title) > 0 &&
+            artistAgrees(q.artist, c.artist),
+      )) {
+        break;
+      }
+    }
+    return out;
   }
 
   @override
@@ -430,11 +464,14 @@ class MusicBrainzSource implements SongSource, ArtistSource {
   static String _phrase(String s) =>
       '"${s.replaceAll(r'\', r'\\').replaceAll('"', r'\"')}"';
 
-  /// Ask by ISRC and by name at once: one request a song.
+  /// Ask by ISRC and by name at once, under every name it may be by: one
+  /// request a song.
   static String queryFor(SongQuery q) {
-    final names = {q.artist.trim(), leadArtist(q.artist)};
+    final names = {q.artist.trim(), ...creditedArtists(q.artist).take(3)};
+    final title = cleanTitle(q.title), words = wordsBesideStars(title);
     final byName =
-        'recording:${_phrase(cleanTitle(q.title))} AND '
+        'recording:'
+        '${words.isEmpty ? _phrase(title) : '(${words.join(' AND ')})'} AND '
         '(${names.map((n) => 'artist:${_phrase(n)}').join(' OR ')})';
     final isrc = q.isrc;
     return isrc == null ? byName : 'isrc:$isrc OR ($byName)';
@@ -495,12 +532,10 @@ class MusicBrainzSource implements SongSource, ArtistSource {
           ? null
           : 'https://coverartarchive.org/release-group/$group/front-1200',
       albumGroup: group.isEmpty ? null : group,
-      artistId: switch (credits) {
-        [final one] when _s(_m(one['artist'])['id']).isNotEmpty => _s(
-          _m(one['artist'])['id'],
-        ),
-        _ => null,
-      },
+      credits: [
+        for (final c in credits)
+          (id: _s(_m(c['artist'])['id']), name: _s(c['name'])),
+      ],
       genres: _names(r['tags']),
       note: _s(r['disambiguation']),
     );
@@ -535,7 +570,7 @@ class MusicBrainzSource implements SongSource, ArtistSource {
       firstDate: c.firstDate,
       trackNo: c.trackNo,
       genres: [...more, ...c.genres],
-      artistId: c.artistId,
+      credits: c.credits,
       albumGroup: group,
       cover: c.cover,
       note: c.note,

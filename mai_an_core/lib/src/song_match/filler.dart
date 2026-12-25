@@ -48,9 +48,11 @@ class FactFiller {
     required this.matcher,
     required this.allowed,
     this.review,
+    this.onEnd,
     this.onChange,
     this.onLive,
     this.before,
+    this.lend,
     this.art,
     this.pause = const Duration(minutes: 2),
     this.look = const Duration(minutes: 15),
@@ -67,6 +69,10 @@ class FactFiller {
   /// files' own covers ([CoverKeeper.run]).
   final Future<void> Function()? before;
 
+  /// Has joint names take what their lead has ([lendToJoint]): before anything
+  /// is looked up, and after a pass that brought something.
+  final Future<int> Function()? lend;
+
   /// Fetches the pictures the matcher finds; without it none are.
   final ArtWeb Function()? art;
 
@@ -77,6 +83,9 @@ class FactFiller {
   /// Whether to stop here until someone has looked at what the first songs
   /// brought ([firstLook]). Asked before every song.
   final Future<bool> Function()? review;
+
+  /// A pass ended, however it did: what it changed can be told now.
+  final void Function()? onEnd;
 
   /// The state below changed.
   final void Function()? onChange;
@@ -155,7 +164,7 @@ class FactFiller {
   /// `review` (waits for someone to look at the first results).
   String state = 'idle';
 
-  /// This session: songs looked up, songs filled in.
+  /// This session: songs looked up; songs filled in and joint names lent to.
   int done = 0, filled = 0;
   String? now;
 
@@ -166,6 +175,10 @@ class FactFiller {
   /// So many songs in a row that a source couldn't answer for: stop asking
   /// for a while.
   static const tooMany = 4;
+
+  /// A pass is under way: what it changes is told to other devices once it
+  /// ends ([onEnd]), not song by song.
+  bool get busy => _running;
 
   /// Works through what is due, after [delay], then looks again every [look].
   void schedule([Duration delay = Duration.zero]) {
@@ -208,7 +221,9 @@ class FactFiller {
     _again = _stopped = false;
     var wait = look;
     try {
+      final before = filled;
       final end = await _pass();
+      if (filled > before && !_off && await allowed()) await _lend();
       if (end == 'waiting') {
         wait = pause * (1 << _pauses.clamp(0, 4));
         if (wait > const Duration(minutes: 30)) {
@@ -223,8 +238,16 @@ class FactFiller {
       _say('idle'); // the library closed; looked at again later
     } finally {
       _running = false;
+      if (!_closed) onEnd?.call();
       schedule(_again ? Duration.zero : wait);
     }
+  }
+
+  Future<void> _lend() async {
+    final n = await lend?.call() ?? 0;
+    if (n == 0) return;
+    filled += n;
+    if (!_closed) onChange?.call();
   }
 
   bool get _off => _closed || _stopped;
@@ -234,6 +257,7 @@ class FactFiller {
     await before?.call();
     if (_off || !await allowed()) return 'idle';
     if (await review?.call() ?? false) return 'review';
+    await _lend();
     final tried = <int>{};
     // Albums and artists settled in this pass: their other songs in the same
     // batch still ask.
@@ -309,7 +333,12 @@ class FactFiller {
     }
     settled.add(artistFactsKey(uid));
     try {
-      return ArtistAnswer(uid, await m.artist(id), known: true);
+      return ArtistAnswer(
+        uid,
+        await m.artist(id),
+        known: true,
+        own: f.artistOwn,
+      );
     } on SourceUnavailable {
       return ArtistAnswer(uid, null, later: true);
     }

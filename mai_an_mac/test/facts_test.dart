@@ -290,6 +290,33 @@ void main() {
     expect((f.card(), f.status()['waiting']), (null, 0));
   });
 
+  test('what a pass fills in is told once it ends, an edit at once', () async {
+    final cat = home.catalogue;
+    int own() => home.sync.vector()[home.sync.deviceUid] ?? 0;
+    // What the server compares, and what is really there, at every step.
+    final told = <int>[], really = <int>[];
+    late final FactsService f;
+    f = service(
+      cover: _cover,
+      picture: _picture,
+      onChange: () {
+        if (!f.filler.busy) return;
+        told.add(own() - f.untold);
+        really.add(own());
+        if (really.length == 2) cat.editSong(3, {'year': '1999'}, author: 'me');
+      },
+    );
+    f.setOn(true);
+    final before = own();
+    await f.filler.run();
+    expect(really.last, greaterThan(really.first));
+    expect(told.first, before);
+    expect(told.last, greaterThan(before), reason: 'the edit');
+    expect(told.toSet(), hasLength(2), reason: 'and nothing else');
+    expect(f.untold, 0);
+    expect(own(), greaterThan(told.last));
+  });
+
   test('artists: found, listed, taken back', () async {
     final f = service()..setOn(true);
     final db = home.catalogue.db;
