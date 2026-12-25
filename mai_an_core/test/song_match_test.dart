@@ -310,6 +310,41 @@ void main() {
       expect(db.select('SELECT total_changes() AS n').first['n'], before);
     });
 
+    test("the shop's grey figure is no picture", () async {
+      const none = 'd41d8cd98f00b204e9800998ecf8427e';
+      Future<SongFinding> found(String cover, String artist) =>
+          SongMatcher.standard(
+            userAgent: 'test',
+            fetch: (u, _) async {
+              final a = (fixture['answers'] as Map)['${u.host}${u.path}'];
+              return (
+                status: a == null ? 404 : 200,
+                body: jsonEncode(a)
+                    .replaceAll('/cover/cd/', '/cover/$cover/')
+                    .replaceAll('/artist/ab/', '/artist/$artist/'),
+              );
+            },
+          ).matchAll([
+            const SongQuery(
+              id: 1,
+              title: 'Better Things',
+              artist: 'Ann',
+              album: 'Days',
+              seconds: 200,
+            ),
+          ]).single;
+
+      final real = await found('cd', 'ab');
+      expect(real.covers, isNotEmpty);
+      expect(real.artistPicture, isNotNull);
+      for (final hash in ['', none]) {
+        final f = await found(hash, hash);
+        expect(f.verdict, real.verdict);
+        expect(f.covers, isEmpty, reason: hash);
+        expect(f.artistPicture, isNull, reason: hash);
+      }
+    });
+
     test('busy is retried, then told apart from "not found"', () async {
       var asked = 0;
       WebFetch say(int status, [String body = '{}']) => (u, _) async {

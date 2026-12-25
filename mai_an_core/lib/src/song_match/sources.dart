@@ -338,6 +338,10 @@ class DeezerSource implements SongSource {
   @override
   Witness get witness => Witness.label;
 
+  static final _noPicture = RegExp(
+    '/(cover|artist)/(d41d8cd98f00b204e9800998ecf8427e)?/',
+  );
+
   /// Errors come with a 200: 4 is its quota, 700 "busy"; 800 is "no data".
   Future<Map> _get(String path, [Map<String, String>? q]) async {
     final j = await _web.get(
@@ -349,10 +353,11 @@ class DeezerSource implements SongSource {
 
   Candidate _of(Map t) {
     final album = _m(t['album']), artist = _m(t['artist']);
-    // An empty picture has an empty hash: ".../cover//1000x1000...".
+    // Without a picture it sends a grey figure, whose address has no hash
+    // (".../cover//1000x1000...") or the hash of nothing.
     String? image(Object? v) {
       final s = _s(v);
-      return s.isEmpty || RegExp(r'/(cover|artist)//').hasMatch(s) ? null : s;
+      return s.isEmpty || _noPicture.hasMatch(s) ? null : s;
     }
 
     final isrc = _s(t['isrc']).toUpperCase();
