@@ -147,7 +147,7 @@ function history(d, ref) {
   const say = v => v == null || v === '' ? '(empty)' : String(v);
   return section('History', null, d.history.map(h => el('div', {class: 'song-rev'},
     el('div', {class: 'row', style: 'gap:8px'},
-      el('b', {class: 'small'}, h.author === 'mac' ? 'Edited here' : h.author === 'undo' ? 'Undone' : h.author === 'auto' ? 'Found online' : 'By ' + h.author),
+      el('b', {class: 'small'}, h.author === 'mac' ? 'Edited here' : h.author === 'undo' ? 'Undone' : h.author === 'auto' ? 'Found online' : h.author === 'picked' ? 'Found online, picked by you' : 'By ' + h.author),
       el('span', {class: 'tiny mute'}, agoMs(h.at * 1000)),
       el('span', {class: 'grow'}),
       btn('Undo', async () => {

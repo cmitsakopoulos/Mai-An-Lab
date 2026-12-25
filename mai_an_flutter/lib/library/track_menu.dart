@@ -41,6 +41,7 @@ Future<void> showTrackMenu(
   VoidCallback? convert,
   VoidCallback? sendToFriend,
   VoidCallback? addToShared,
+  VoidCallback? editDetails,
 }) async {
   final picked = await showFrostedSheet<VoidCallback>(
     context: context,
@@ -144,6 +145,15 @@ Future<void> showTrackMenu(
                 here,
                 summary: kept ? 'Kept here' : null,
               ),
+              if (editDetails != null)
+                _MenuGroup(Icons.edit_rounded, 'Edit details…', [
+                  _MenuEntry(
+                    Icons.edit_rounded,
+                    'Edit details…',
+                    editDetails,
+                    subtitle: 'Year, genre and track number',
+                  ),
+                ]),
             ],
             close: close,
             last: MenuRow(

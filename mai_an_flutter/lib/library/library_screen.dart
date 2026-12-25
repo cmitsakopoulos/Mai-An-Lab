@@ -25,6 +25,7 @@ import 'scan_banner.dart';
 import 'library_dialogs.dart';
 import 'playlist_actions.dart';
 import 'selection.dart';
+import 'song_details.dart';
 import 'track_menu.dart';
 import '../settings/friend_cards_ui.dart' show cardFriends, sendToFriend;
 import '../settings/friend_playlists_ui.dart' show addToShared, canAddShared;
@@ -720,6 +721,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
     };
   }
 
+  /// The song's year, genre and track number, by hand.
+  Future<void> _editDetails(Track t) async {
+    final repo = controller.repository;
+    if (repo == null) return;
+    try {
+      final uid = t.songUid ?? await repo.songUidAt(t.path);
+      if (uid == null || !mounted) return;
+      if (!await showSongDetails(context, repo, uid)) return;
+      _snack('Saved ${t.title}');
+      await controller.reload();
+    } catch (e) {
+      _snack('Couldn’t save: $e');
+    }
+  }
+
   /// Delete from library for a song this phone has no file of.
   Future<void> _deleteGrey(Track t) async {
     final nowhere = (t.place ?? 'Nowhere') == 'Nowhere';
@@ -783,6 +799,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       kept: widget.sync?.keepHere.isKept(t.songUid) ?? false,
       keep: _keepAction(t),
       convert: _canConvert ? () => _convert([t]) : null,
+      editDetails: writable ? () => _editDetails(t) : null,
       sendToFriend: switch (widget.sync?.friends) {
         final f? when cardFriends(f).isNotEmpty => () => sendToFriend(
           context,

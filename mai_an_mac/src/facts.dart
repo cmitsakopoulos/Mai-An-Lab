@@ -212,6 +212,7 @@ class FactsService {
       'read': ?_coversRead,
       'by': ?other?.name,
       'now': ?(filler.state == 'working' ? filler.now : null),
+      ...filler.live(),
       ...fillCounts(_cat.db),
     };
   }
@@ -233,10 +234,29 @@ class FactsService {
   }
 
   /// What the page or a phone asks for: `{on}`, `{go: true}` (the first
-  /// results are fine), `{undo: uid}` (a song, album or artist) or `{undoAll:
-  /// true}`; with nothing, only how it stands. Answers [status] with the
-  /// `recent` songs, the `art` and the `artistFacts` found.
+  /// results are fine), `{undo: uid}` (a song, album or artist), `{undoAll:
+  /// true}`, `{use: uid, field, value}` (one of the [factOffers]) or `{leave:
+  /// uid, field}` (it stays blank); with nothing, only how it stands. Answers
+  /// [status] with the `recent` songs, the `art` and the `artistFacts` found,
+  /// and the `offers`. `{live: true}` is asked often: only the songs being
+  /// looked up now ([FactFiller.live]), without reading the library.
   Map<String, Object?> act(Map<String, Object?> b) {
+    if (b['live'] == true) {
+      return {
+        'live': true,
+        'on': on,
+        'working': filler.state == 'working',
+        ...filler.live(),
+      };
+    }
+    if (b['use'] case final String uid) {
+      takeOffer(_cat, uid, '${b['field']}', b['value']);
+      onChange?.call();
+    }
+    if (b['leave'] case final String uid) {
+      leaveOffer(_cat.db, uid, '${b['field']}');
+      onChange?.call();
+    }
     if (b['go'] == true) goOn();
     if (b['on'] case final bool v) setOn(v);
     int? undone;
@@ -251,6 +271,7 @@ class FactsService {
       'recent': recent(),
       'art': foundArt(_cat.db, limit: 200),
       'artistFacts': foundArtists(_cat.db, limit: 200),
+      'offers': factOffers(_cat.db, limit: 200),
     };
   }
 

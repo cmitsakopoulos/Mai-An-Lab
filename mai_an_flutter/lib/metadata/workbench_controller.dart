@@ -296,15 +296,6 @@ class WorkbenchController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// `_review_suggestions`: every row with a suggestion waiting, selected.
-  void reviewSuggestions() {
-    selected
-      ..clear()
-      ..addAll([for (final g in suggestionRows()) g['artist_name']! as String]);
-    search = '';
-    notifyListeners();
-  }
-
   // ── writes ────────────────────────────────────────────────────────────────
 
   /// `_schedule_walk_refresh`: one rebuild per burst; "Auto-Play updated."

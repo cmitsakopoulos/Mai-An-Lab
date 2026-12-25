@@ -9,6 +9,7 @@ import 'art.dart';
 import 'artists.dart';
 import 'engine.dart';
 import 'judge.dart';
+import 'offers.dart';
 import 'sources.dart';
 
 /// Filling in what the matcher proved (5.3), the same on the phone and the
@@ -16,6 +17,12 @@ import 'sources.dart';
 /// syncs and can be undone. It stays in the library ([Catalogue.fillSong]):
 /// no music file is written. What a song already says is never questioned.
 const kFillAuthor = 'auto';
+
+/// The author of what a person picked from what wasn't proven ([takeOffer]).
+/// It stays in the library too, and one Undo takes it back; "Undo all"
+/// doesn't, as it was a person's choice.
+const kPickAuthor = 'picked';
+const _found = "('$kFillAuthor', '$kPickAuthor')";
 
 /// The fields the matcher may fill.
 const kFactFields = {'mb_recording', 'isrc', 'track_no', 'year', 'genre'};
@@ -38,6 +45,7 @@ class FillPlan {
     required this.key,
     required this.verdict,
     this.fills = const {},
+    this.offers = const {},
     this.art = const [],
     this.artist,
   });
@@ -56,6 +64,7 @@ class FillPlan {
       for (final x in f.fields)
         if (x.action == FieldAction.fill) x.field: x.value,
     },
+    offers: offersOf(f, fields: kShownFields),
   );
 
   final int id;
@@ -64,6 +73,9 @@ class FillPlan {
   final String key;
   final Verdict verdict;
   final Map<String, Object> fills;
+
+  /// What sources say of the blanks people see, proven or not ([offersOf]).
+  final Map<String, List<FactOffer>> offers;
 
   /// Pictures looked for on the way.
   final List<ArtAnswer> art;
@@ -81,14 +93,40 @@ String lookupKey(SongQuery q) => [
   q.seconds?.round() ?? '',
 ].join('\u0000');
 
-/// Which songs were looked up here, by uid. Each device keeps its own.
-void _ensureLookups(Database db) => db.execute('''
+/// Which songs were looked up here, by uid, with what sources offered
+/// (`offers`, null before they were kept) and the fields someone said to
+/// leave blank (`passed`). Each device keeps its own.
+void _ensureLookups(Database db) {
+  db.execute('''
   CREATE TABLE IF NOT EXISTS song_lookups (
     uid     TEXT PRIMARY KEY,
     key     TEXT NOT NULL,
     verdict TEXT NOT NULL,
-    at      REAL NOT NULL
+    at      REAL NOT NULL,
+    offers  TEXT,
+    passed  TEXT
   ) WITHOUT ROWID''');
+  final has = {
+    for (final r in db.select(
+      "SELECT name FROM pragma_table_info('song_lookups')",
+    ))
+      r['name'],
+  };
+  for (final c in const ['offers', 'passed']) {
+    if (!has.contains(c)) {
+      db.execute('ALTER TABLE song_lookups ADD COLUMN $c TEXT');
+    }
+  }
+}
+
+Set<String> _passed(Object? json) {
+  if (json is! String) return const {};
+  try {
+    return {for (final f in jsonDecode(json) as List) '$f'};
+  } catch (_) {
+    return const {};
+  }
+}
 
 double _secs(DateTime t) => t.millisecondsSinceEpoch / 1000;
 
@@ -112,17 +150,24 @@ List<SongQuery> songsToFill(
 }) {
   _ensureLookups(db);
   final t = _secs(now ?? DateTime.now());
-  final seen = {
+  final looked = {
     for (final r in db.select(
-      'SELECT s.id, l.key, l.verdict, l.at FROM song_lookups l '
+      'SELECT s.id, l.key, l.verdict, l.at, l.passed, '
+      'l.offers IS NULL AS old FROM song_lookups l '
       'JOIN songs s ON s.uid = l.uid',
     ))
       r['id'] as int: r,
   };
   bool due(SongQuery q) {
-    final l = seen[q.id];
+    final l = looked[q.id];
     if (l == null || l['key'] != lookupKey(q)) return true;
     final v = Verdict.values.asNameMap()[l['verdict']] ?? Verdict.later;
+    // From before what isn't sure was kept: once more, for that.
+    if (l['old'] == 1 &&
+        (v == Verdict.sure || v == Verdict.oneWitness || v == Verdict.unsure) &&
+        _lacks(q).any(kShownFields.contains)) {
+      return true;
+    }
     final age = t - (l['at'] as num);
     // A clock set back must not put a lookup off for years.
     return age < 0 || age >= restAfter(v).inSeconds;
@@ -144,7 +189,7 @@ List<SongQuery> songsToFill(
     final w = wants[q.id];
     final cover = turn(w?.cover), picture = turn(w?.picture);
     final facts = turn(w?.facts == null ? null : artistFactsKey(w!.facts!));
-    final lacks = _lacks(q);
+    final lacks = _lacks(q).difference(_passed(looked[q.id]?['passed']));
     if (!cover && !picture && !facts && !(lacks.isNotEmpty && due(q))) {
       continue;
     }
@@ -176,11 +221,17 @@ int applyFill(Catalogue cat, FillPlan p, {DateTime? now}) {
       return 0;
     }
     bool blank(String f) => '${s[f] ?? ''}'.trim().isEmpty;
+    final passed = _passed(
+      db.select('SELECT passed FROM song_lookups WHERE uid = ?', [
+        s['uid'],
+      ]).firstOrNull?['passed'],
+    );
     final fills = <String, Object?>{
       for (final e in p.fills.entries)
         if (kFactFields.contains(e.key) &&
             blank(e.key) &&
             !q.locked.contains(e.key) &&
+            !passed.contains(e.key) &&
             !(e.key == 'year' && !_yearFits(db, s, '${e.value}')))
           e.key: e.value,
     };
@@ -194,9 +245,17 @@ int applyFill(Catalogue cat, FillPlan p, {DateTime? now}) {
       if (artist != null && applyArtist(db, wants, artist, now: now)) got++;
     }
     db.execute(
-      'INSERT OR REPLACE INTO song_lookups (uid, key, verdict, at) '
-      'VALUES (?, ?, ?, ?)',
-      [s['uid'], p.key, p.verdict.name, _secs(now ?? DateTime.now())],
+      'INSERT INTO song_lookups (uid, key, verdict, at, offers) '
+      'VALUES (?, ?, ?, ?, ?) ON CONFLICT (uid) DO UPDATE SET '
+      'key = excluded.key, verdict = excluded.verdict, at = excluded.at, '
+      'offers = excluded.offers',
+      [
+        s['uid'],
+        p.key,
+        p.verdict.name,
+        _secs(now ?? DateTime.now()),
+        encodeOffers(p.offers),
+      ],
     );
     db.execute('RELEASE fill');
     return fills.length + got;
@@ -223,20 +282,89 @@ bool _yearFits(Database db, Map<String, Object?> song, String year) {
   return others.isEmpty || others.any((y) => y.startsWith(year));
 }
 
+/// The songs with a blank that sources offered something for and that wasn't
+/// proven, newest first: nothing is done with it until someone says so
+/// ([takeOffer], [leaveOffer]). `{song, uid, title, artist, album, verdict,
+/// fields: {field: [{value, from}]}}`.
+List<Map<String, Object?>> factOffers(Database db, {int? limit}) {
+  _ensureLookups(db);
+  final rows = db.select(
+    'SELECT s.id, l.* FROM song_lookups l JOIN songs s ON s.uid = l.uid '
+    "WHERE COALESCE(l.offers, '{}') != '{}' ORDER BY l.at DESC, s.id DESC",
+  );
+  if (rows.isEmpty) return [];
+  final songs = {for (final q in songsToMatch(db)) q.id: q};
+  final out = <Map<String, Object?>>[];
+  for (final r in rows) {
+    final q = songs[r['id']];
+    // Changed since: it is looked up again.
+    if (q == null || r['key'] != lookupKey(q)) continue;
+    final open = _lacks(q).difference(_passed(r['passed']));
+    final fields = {
+      for (final e in decodeOffers(r['offers']).entries)
+        if (open.contains(e.key) && e.value.isNotEmpty)
+          e.key: [for (final o in e.value) o.toJson()],
+    };
+    if (fields.isEmpty) continue;
+    out.add({
+      'song': q.id,
+      'uid': r['uid'],
+      'title': q.title,
+      'artist': q.artist,
+      'album': q.album,
+      'verdict': r['verdict'],
+      'fields': fields,
+    });
+    if (out.length == limit) break;
+  }
+  return out;
+}
+
+/// Fills [field] of song [uid] with [value], which must be one that was
+/// offered ([factOffers]). False when it isn't, or the field was filled since.
+bool takeOffer(Catalogue cat, String uid, String field, Object? value) {
+  for (final o in factOffers(cat.db)) {
+    if (o['uid'] != uid) continue;
+    final offers = (o['fields'] as Map)[field] as List? ?? const [];
+    for (final x in offers.cast<Map<String, Object?>>()) {
+      if ('${x['value']}' != '$value') continue;
+      cat.fillSong(o['song'] as int, {field: x['value']}, author: kPickAuthor);
+      return true;
+    }
+  }
+  return false;
+}
+
+/// [field] of song [uid] stays blank: it is neither offered nor filled in
+/// again here.
+bool leaveOffer(Database db, String uid, String field) {
+  _ensureLookups(db);
+  final r = db.select('SELECT passed FROM song_lookups WHERE uid = ?', [uid]);
+  if (r.isEmpty || !kShownFields.contains(field)) return false;
+  db.execute('UPDATE song_lookups SET passed = ? WHERE uid = ?', [
+    jsonEncode([
+      ...{..._passed(r.first['passed']), field},
+    ]),
+    uid,
+  ]);
+  return true;
+}
+
 /// What was filled in on this device and still stands: songs that got
 /// something people see ([kShownFields]) before those with only an ID, newest
 /// first:
-/// `{song, uid, title, artist, album, rev, at, fields: {field: value}}`.
+/// `{song, uid, title, artist, album, rev, at, fields: {field: value}}`, with
+/// `picked` when a person chose some of it ([takeOffer]).
 List<Map<String, Object?>> recentFills(Database db, {int limit = 100}) => [
   for (final r in db.select(
-    'SELECT r.song_id, r.rev, MAX(r.at) AS at, s.uid, s.title, s.artist, '
-    's.album, json_group_object(r.field, r.after) AS fields '
+    'SELECT r.song_id, MAX(r.rev) AS rev, MAX(r.at) AS at, s.uid, s.title, '
+    's.artist, s.album, MAX(r.author = ?) AS picked, json_group_object(r.field, r.after) AS fields '
     'FROM song_revisions r JOIN songs s ON s.id = r.song_id '
-    'WHERE r.author = ? AND $_stands '
-    'GROUP BY r.song_id, r.rev ORDER BY '
+    'WHERE r.author IN $_found AND $_stands '
+    'GROUP BY r.song_id ORDER BY '
     "MAX(r.field IN (${kShownFields.map((f) => "'$f'").join(', ')})) DESC, "
     'MAX(r.id) DESC LIMIT ?',
-    [kFillAuthor, limit],
+    [kPickAuthor, limit],
   ))
     {
       'song': r['song_id'],
@@ -246,6 +374,7 @@ List<Map<String, Object?>> recentFills(Database db, {int limit = 100}) => [
       'album': r['album'],
       'rev': r['rev'],
       'at': r['at'],
+      if (r['picked'] == 1) 'picked': true,
       'fields': jsonDecode(r['fields'] as String),
     },
 ];
@@ -256,7 +385,7 @@ const _stands =
     'AND n.field = r.field AND n.id > r.id)';
 
 /// Takes back what was filled in: of the song, album or artist [uid], or
-/// everything, pictures too. It stays empty from then on (it counts as
+/// everything but what a person picked, pictures too. It stays empty from then on (it counts as
 /// emptied on purpose). Returns how many changed.
 int undoFills(Catalogue cat, {String? uid}) {
   final art = uid == null || uid.startsWith('a:') || uid.startsWith('b:')
@@ -268,9 +397,10 @@ int undoFills(Catalogue cat, {String? uid}) {
     for (final r in cat.db.select(
       'SELECT DISTINCT r.song_id, r.rev FROM song_revisions r '
       'JOIN songs s ON s.id = r.song_id '
-      'WHERE r.author = ? AND $_stands ${uid == null ? '' : 'AND s.uid = ?'} '
+      'WHERE r.author ${uid == null ? "= '$kFillAuthor'" : 'IN $_found'} '
+      'AND $_stands ${uid == null ? '' : 'AND s.uid = ?'} '
       'ORDER BY r.rev DESC',
-      [kFillAuthor, ?uid],
+      [?uid],
     )) {
       cat.revert(r['song_id'] as int, r['rev'] as int);
       songs.add(r['song_id'] as int);
@@ -304,16 +434,17 @@ int songsLooked(Database db) {
 /// many were `looked` up here ([songsLooked]) and `filled` here with something
 /// people see ([kShownFields]; `ids` got only the rest), the `covers`,
 /// artists' `pictures` and `artists` found online, and the covers `left` to
-/// other devices for now, `leftTo` those ([coversLeft]).
+/// other devices for now, `leftTo` those ([coversLeft]), and the songs with
+/// something `unsure` for a person to look at ([factOffers]).
 Map<String, Object> fillCounts(Database db, {DateTime? now}) {
   final art = artCounts(db), left = coversLeft(db, now: now);
   int n(String sql, [List<Object?> args = const []]) =>
       db.select(sql, args).first.columnAt(0) as int;
   int songsWith(Set<String> fields) => n(
     'SELECT COUNT(DISTINCT r.song_id) FROM song_revisions r '
-    'JOIN songs s ON s.id = r.song_id WHERE r.author = ? AND $_stands '
+    'JOIN songs s ON s.id = r.song_id WHERE r.author IN $_found '
+    'AND $_stands '
     "AND r.field IN (${fields.map((f) => "'$f'").join(', ')})",
-    [kFillAuthor],
   );
   final all = songsWith(kFactFields), shown = songsWith(kShownFields);
   return {
@@ -330,6 +461,7 @@ Map<String, Object> fillCounts(Database db, {DateTime? now}) {
     'artists': foundArtistCount(db),
     'left': left.covers,
     'leftTo': left.devices,
+    'unsure': factOffers(db).length,
   };
 }
 

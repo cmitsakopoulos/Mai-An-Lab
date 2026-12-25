@@ -307,6 +307,17 @@ class LibraryRepository {
       _writeR(songsToFillJob(limit));
   Future<int> applyFill(FillPlan plan) => _writeR(applyFillJob(plan));
   Future<int> undoFills({String? uid}) => _writeR(undoFillsJob(uid));
+  Future<bool> takeOffer(String uid, String field, Object? value) =>
+      _writeR(takeOfferJob(uid, field, value));
+  Future<bool> leaveOffer(String uid, String field) =>
+      _writeR(leaveOfferJob(uid, field));
+
+  /// Song [uid]'s details as its editor shows them; null when it is gone.
+  Future<SongDetails?> songDetails(String uid) => _writeR(songDetailsJob(uid));
+
+  /// The user's own words on song [uid].
+  Future<bool> editSongDetails(String uid, Map<String, Object?> changes) =>
+      _writeR(editSongDetailsJob(uid, changes));
   Future<Map<String, Object?>> factsStatus() => _writeR(factsStatusJob);
   Future<({int looked, int songs, bool computer})> factsAsk() =>
       _writeR(factsAskJob);

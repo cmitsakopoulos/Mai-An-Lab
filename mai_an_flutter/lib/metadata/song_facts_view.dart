@@ -1,56 +1,40 @@
-import 'dart:async';
-import 'dart:math' show max;
-
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/song_match.dart' show firstLook, kShownFields;
 
 import '../core/notify.dart';
-import '../library/library_dialogs.dart' show confirmDelete;
 import '../library/library_pictures.dart';
-import '../ui/app_switch.dart';
-import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'song_facts.dart';
 
-/// "Fill in missing details" on Settings → Metadata (5.3): the switch, how
-/// far it is, and behind it what was filled in, with Undo; and the card on
-/// Home that asks for it.
+/// Filling in missing details (5.3) in words, for Settings → Metadata
+/// (metadata_page.dart), and the card on Home that asks for it.
 
-const _fieldNames = {
-  'isrc': 'ISRC',
-  'mb_recording': 'MusicBrainz ID',
-  'year': 'year',
-  'track_no': 'track number',
-  'genre': 'genre',
-};
+const factNames = {'year': 'year', 'track_no': 'track', 'genre': 'genre'};
 
-String _count(int n, String one) => '$n $one${n == 1 ? '' : 's'}';
+String countOf(int n, String one) => '$n $one${n == 1 ? '' : 's'}';
 
 /// "12 songs, 3 covers, 1 artist picture, genre or country of 4 artists", or
 /// '' for nothing. Songs that got only an ID, which nobody sees, count when
 /// there is nothing else.
-@visibleForTesting
 String foundLine(FactsView v) {
   final seen = [
-    if (v.filled > 0) _count(v.filled, 'song'),
-    if (v.covers > 0) _count(v.covers, 'cover'),
-    if (v.pictures > 0) _count(v.pictures, 'artist picture'),
-    if (v.artists > 0) 'genre or country of ${_count(v.artists, 'artist')}',
+    if (v.filled > 0) countOf(v.filled, 'song'),
+    if (v.covers > 0) countOf(v.covers, 'cover'),
+    if (v.pictures > 0) countOf(v.pictures, 'artist picture'),
+    if (v.artists > 0) 'genre or country of ${countOf(v.artists, 'artist')}',
   ].join(', ');
   return seen.isEmpty && v.ids > 0
-      ? 'only IDs, for ${_count(v.ids, 'song')}'
+      ? 'only IDs, for ${countOf(v.ids, 'song')}'
       : seen;
 }
 
 /// Covers that wait for a device whose own files may have them.
-@visibleForTesting
 String coversLine(FactsView v) =>
-    '${_count(v.left, 'cover')} ${v.left == 1 ? 'waits' : 'wait'} for '
+    '${countOf(v.left, 'cover')} ${v.left == 1 ? 'waits' : 'wait'} for '
     '${v.leftTo.join(' and ')}: its files may already have them. '
     'Open Mai An there once.';
 
 /// The line under the switch's name.
-@visibleForTesting
 String factsLine(FactsView v) {
   final by = v.by;
   if (by != null && !v.reached) {
@@ -73,20 +57,30 @@ String factsLine(FactsView v) {
   };
 }
 
-/// How far it is, and that it moves: [n] of [of].
-Widget _progress(BuildContext context, int n, int of) => ClipRRect(
+/// How far it is: [n] of [of]. The bar glides to where it gets.
+Widget factsProgress(BuildContext context, int n, int of) => ClipRRect(
   borderRadius: BorderRadius.circular(3),
-  child: LinearProgressIndicator(
-    value: of <= 0 ? 0 : (n / of).clamp(0, 1).toDouble(),
-    minHeight: 5,
-    backgroundColor: context.tones.edge,
-    semanticsLabel: 'Songs checked',
+  child: TweenAnimationBuilder<double>(
+    tween: Tween(end: of <= 0 ? 0 : (n / of).clamp(0, 1).toDouble()),
+    duration: MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : Tokens.motionSlow,
+    curve: Tokens.curveIn,
+    builder: (context, at, _) => LinearProgressIndicator(
+      value: at,
+      minHeight: 5,
+      backgroundColor: context.tones.edge,
+      semanticsLabel: 'Songs checked',
+    ),
   ),
 );
 
-Future<void> _do(SongFacts facts, Map<String, Object?> body) async {
+/// Has [facts] do what [body] says; what goes wrong is said. True when it
+/// worked.
+Future<bool> factsAct(SongFacts facts, Map<String, Object?> body) async {
   try {
     await facts.act(body);
+    return true;
   } catch (e) {
     notify(
       'Missing details',
@@ -94,436 +88,77 @@ Future<void> _do(SongFacts facts, Map<String, Object?> body) async {
       kind: NoticeKind.problem,
     );
     await facts.refresh();
+    return false;
   }
 }
 
-class FactsCard extends StatefulWidget {
-  const FactsCard({super.key, required this.facts});
-  final SongFacts facts;
+const _sourceNames = {
+  'deezer': 'Deezer',
+  'musicbrainz': 'MusicBrainz',
+  'itunes': 'iTunes',
+};
+String sourceName(String s) => _sourceNames[s] ?? s;
 
-  @override
-  State<FactsCard> createState() => _FactsCardState();
+/// "Deezer", "Deezer and iTunes", "Deezer, MusicBrainz and iTunes".
+String sourcesLine(Iterable<String> sources) {
+  final all = [for (final s in sources) sourceName(s)];
+  if (all.length < 2) return all.join();
+  return '${all.take(all.length - 1).join(', ')} and ${all.last}';
 }
 
-class _FactsCardState extends State<FactsCard> {
-  // A computer's progress isn't told to the phone: it is asked for while the
-  // page is open.
-  late final Timer _poll = Timer.periodic(
-    const Duration(seconds: 5),
-    (_) => widget.facts.refresh().ignore(),
-  );
+/// "year 1991 · genre Rock".
+String fieldsLine(Map<Object?, Object?> fields) => [
+  for (final e in fields.entries)
+    if (kShownFields.contains(e.key)) '${factNames[e.key]} ${e.value}',
+].join(' · ');
 
-  @override
-  void initState() {
-    super.initState();
-    _poll;
-    widget.facts.refresh().ignore();
-  }
-
-  @override
-  void dispose() {
-    _poll.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.facts,
-    builder: (context, _) {
-      final v = widget.facts.view;
-      if (v == null) return const SizedBox.shrink();
-      final found = foundLine(v), review = v.state == 'review';
-      final more = found.isNotEmpty
-          ? '$found found'
-          : review
-          ? 'Nothing found yet'
-          : '';
-      return Material(
-        color: context.tones.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Tokens.radiusCard),
-          side: BorderSide(color: context.tones.edge),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: more.isEmpty ? null : () => showFacts(context, widget.facts),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Fill in missing details',
-                        style: TextStyle(
-                          color: context.tones.text,
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        factsLine(v),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: context.tones.dim,
-                          fontSize: 11.5,
-                        ),
-                      ),
-                      if (v.on && v.reached && v.songs > 0) ...[
-                        const SizedBox(height: 7),
-                        _progress(context, v.songs - v.waiting, v.songs),
-                        if (v.busy && v.now != null) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            'Just checked ${v.now}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: context.tones.dim,
-                              fontSize: 11.5,
-                            ),
-                          ),
-                        ],
-                      ],
-                      if (v.on && v.left > 0 && v.leftTo.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          coversLine(v),
-                          style: TextStyle(
-                            color: context.tones.dim,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                      if (review)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: FilledButton(
-                            onPressed: () => _do(widget.facts, {'go': true}),
-                            child: const Text('Keep going'),
-                          ),
-                        ),
-                      if (more.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                more,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: Theme.of(context).colorScheme.primary,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              size: 17,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Semantics(
-                  label: 'Fill in missing details',
-                  child: AppSwitch(
-                    value: v.on,
-                    onChanged: v.reached
-                        ? (on) => _do(widget.facts, {'on': on})
-                        : null,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    },
-  );
+/// What came of looking a song up.
+String lookResult(LookLine l) {
+  final unsure = l.unsure.map((f) => factNames[f] ?? f).join(' and ');
+  final got = [
+    fieldsLine(l.got),
+    if (l.got['cover'] == true) 'cover',
+    if (l.got['picture'] == true) 'artist picture',
+    if (l.got['artist'] == true) 'the artist’s genres or country',
+  ].where((s) => s.isNotEmpty).join(' · ');
+  return switch (l.result) {
+    'found' =>
+      '${got.isEmpty ? 'Something was filled in' : 'Found $got'}'
+          '${unsure.isEmpty ? '' : '. Not sure of the $unsure'}',
+    'unknown' => 'No service knows this song',
+    'later' => 'A service didn’t answer. Tried again later',
+    _ when unsure.isNotEmpty => 'Not sure of the $unsure',
+    _ => 'Nothing new found',
+  };
 }
 
-/// What was filled in, newest first.
-Future<void> showFacts(BuildContext context, SongFacts facts) =>
-    showFrostedSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (_) => _FactsSheet(facts),
-    );
-
-class _FactsSheet extends StatelessWidget {
-  const _FactsSheet(this.facts);
-  final SongFacts facts;
-
-  @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: BoxConstraints(
-      maxHeight: MediaQuery.sizeOf(context).height * 0.8,
-    ),
-    child: ListenableBuilder(
-      listenable: facts,
-      builder: (context, _) {
-        final v = facts.view ?? const FactsView(on: false);
-        final any =
-            v.recent.isNotEmpty || v.art.isNotEmpty || v.artistFacts.isNotEmpty;
-        final about = {for (final a in v.artistFacts) a['uid']: _about(a)};
-        final pictured = {for (final a in v.art) a['uid']};
-        final artists = [
-          for (final a in v.artistFacts)
-            if (!pictured.contains(a['uid'])) a,
-        ];
-        final seen = <Map<String, Object?>>[],
-            idOnly = <Map<String, Object?>>[];
-        for (final f in v.recent) {
-          final keys = (f['fields'] as Map? ?? const {}).keys;
-          (keys.any(kShownFields.contains) ? seen : idOnly).add(f);
-        }
-        final rows = <Widget>[
-          if (v.state == 'review') _look(context),
-          if (any) ...[
-            _head(
-              context,
-              'Found${v.by == null ? '' : ' by ${v.by}'}',
-              action: ('Undo all', () => _undoAll(context, v)),
-            ),
-            _note(
-              context,
-              'Only what was missing was filled in, and only where sources '
-              'agree; a cover or picture needs one exact match. '
-              'All of it is kept in the library, not in your music files. What '
-              'you undo stays empty.',
-            ),
-          ],
-          if (v.art.isNotEmpty) ...[
-            _part(context, 'Covers and artist pictures'),
-            for (final a in v.art) _picture(context, a, about[a['uid']]),
-            if (v.covers + v.pictures > v.art.length)
-              _note(context, 'The newest ${v.art.length} are listed.'),
-          ],
-          if (artists.isNotEmpty) ...[
-            _part(context, 'Artists'),
-            for (final a in artists)
-              _row(context, '${a['artist']}', _about(a), [_undo(a['uid'])]),
-          ],
-          if (seen.isNotEmpty) ...[
-            _part(context, 'Songs'),
-            for (final f in seen) _filled(context, f),
-            if (v.filled > seen.length)
-              _note(context, 'The newest ${seen.length} are listed.'),
-          ],
-          if (idOnly.isNotEmpty)
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              shape: const Border(),
-              title: Text(
-                'Only an ID, for ${_count(max(v.ids, idOnly.length), 'song')}',
-                style: TextStyle(color: context.tones.dim, fontSize: 13),
-              ),
-              children: [for (final f in idOnly) _filled(context, f)],
-            ),
-          if (!any)
-            Padding(
-              padding: const EdgeInsets.all(28),
-              child: Text(
-                'Nothing filled in. What is found shows here.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: context.tones.dim),
-              ),
-            ),
-        ];
-        return ListView.builder(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
-          itemCount: rows.length,
-          itemBuilder: (_, i) => rows[i],
-        );
-      },
-    ),
-  );
-
-  Future<void> _undoAll(BuildContext context, FactsView v) async {
-    final ok = await confirmDelete(
-      context,
-      title: 'Undo everything filled in?',
-      message:
-          'What was found goes (${foundLine(v)}) and isn’t looked up again. '
-          'Anything you typed yourself stays.',
-      confirmLabel: 'Undo all',
-    );
-    if (ok) await _do(facts, {'undoAll': true});
-  }
-
-  Widget _head(
-    BuildContext context,
-    String text, {
-    (String, VoidCallback)? action,
-  }) => Padding(
-    padding: const EdgeInsets.only(top: 12, bottom: 2),
-    child: Row(
-      children: [
-        Expanded(
-          child: Text(
-            text,
-            style: TextStyle(
-              color: context.tones.text,
-              fontSize: 17,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
-        if (action case (final label, final tap))
-          TextButton(onPressed: tap, child: Text(label)),
-      ],
-    ),
-  );
-
-  Widget _part(BuildContext context, String text) => Padding(
-    padding: const EdgeInsets.only(top: 8, bottom: 2),
-    child: Text(
-      text,
-      style: TextStyle(
-        color: context.tones.dim,
-        fontSize: 13,
-        fontWeight: FontWeight.w600,
-      ),
-    ),
-  );
-
-  Widget _note(BuildContext context, String text) => Padding(
-    padding: const EdgeInsets.only(bottom: 6),
-    child: Text(
-      text,
-      style: TextStyle(color: context.tones.dim, fontSize: 11.5),
-    ),
-  );
-
-  Widget _row(
-    BuildContext context,
-    String title,
-    String sub,
-    List<Widget> end, {
-    List<Widget> start = const [],
-  }) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 5),
-    child: Row(
-      children: [
-        ...start,
-        if (start.isNotEmpty) const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: context.tones.text,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              Text(
-                sub,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: context.tones.dim, fontSize: 12),
-              ),
-            ],
-          ),
-        ),
-        ...end,
-      ],
-    ),
-  );
-
-  static String _name(Map<Object?, Object?> s) => [
-    for (final k in ['artist', 'title'])
-      if ('${s[k] ?? ''}'.isNotEmpty) '${s[k]}',
-  ].join(' – ');
-
-  Widget _filled(BuildContext context, Map<String, Object?> f) => _row(
-    context,
-    _name(f),
-    [
-      for (final e in (f['fields'] as Map? ?? const {}).entries)
-        '${_fieldNames[e.key] ?? e.key}'
-            '${e.key == 'mb_recording' ? '' : ' ${e.value}'}',
-    ].join(' · '),
-    [_undo(f['uid'])],
-  );
-
-  Widget _undo(Object? uid) => TextButton(
-    onPressed: () => _do(facts, {'undo': uid}),
-    child: const Text('Undo'),
-  );
-
-  /// "rock, pop, GR": what was found of an artist.
-  static String _about(Map<String, Object?> a) =>
-      [...?a['genres'] as List?, ?a['country']].join(', ');
-
-  Widget _picture(
-    BuildContext context,
-    Map<String, Object?> a, [
-    String? about,
-  ]) {
-    final title = a['title'] as String?;
-    return _row(
-      context,
-      title ?? '${a['artist']}',
-      title == null ? about ?? 'Artist' : '${a['artist']}',
-      [_undo(a['uid'])],
-      start: [LibraryPicture('${a['hash']}', size: 44, artist: title == null)],
-    );
-  }
-
-  /// Goes on with the rest, or stops, once the first results were seen.
-  Widget _look(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      _head(context, 'Does this look right?'),
-      _note(context, 'It goes on with the other songs when you say so.'),
-      Row(
-        children: [
-          FilledButton(
-            onPressed: () {
-              Navigator.pop(context);
-              _do(facts, {'go': true});
-            },
-            child: const Text('Keep going'),
-          ),
-          const SizedBox(width: 8),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              _do(facts, {'on': false});
-            },
-            child: const Text('Stop'),
-          ),
-        ],
-      ),
-    ],
-  );
+/// Why what was offered for the song [o] (core `factOffers`) needs a person.
+String offerWhy(Map<String, Object?> o) {
+  final fields = (o['fields'] as Map? ?? const {}).values.cast<List<Object?>>();
+  final sources = {
+    for (final offers in fields)
+      for (final x in offers)
+        for (final s in (x! as Map)['from'] as List? ?? const []) '$s',
+  };
+  return switch (o['verdict']) {
+    'unsure' => 'It may be another version of the song',
+    'oneWitness' when sources.length == 1 =>
+      'Only ${sourceName(sources.first)} knows it',
+    'oneWitness' => 'Only shops know it',
+    _ when fields.any((f) => f.length > 1) => 'The services disagree',
+    _ => 'Only ${sourcesLine(sources)} says so',
+  };
 }
 
 /// Home's card (5.3), where no computer asks instead: whether to look up what
 /// songs lack, once; then how the first songs are coming along; and after
 /// them, whether what they brought is fine. Nothing otherwise.
 class FactsHomeCard extends StatefulWidget {
-  const FactsHomeCard({super.key, required this.facts});
+  const FactsHomeCard({super.key, required this.facts, this.onOpen});
   final SongFacts facts;
+
+  /// Opens Settings → Metadata, where all that was found is.
+  final VoidCallback? onOpen;
 
   @override
   State<FactsHomeCard> createState() => _FactsHomeCardState();
@@ -557,8 +192,8 @@ class _FactsHomeCardState extends State<FactsHomeCard> {
                 'and shows you what it found.',
           ],
           <Widget>[
-            _button('Turn on', () => _do(facts, {'on': true})),
-            _quiet('Not now', () => _do(facts, {'on': false})),
+            _button('Turn on', () => factsAct(facts, {'on': true})),
+            _quiet('Not now', () => factsAct(facts, {'on': false})),
           ],
         ),
         FactsAsk.first => (
@@ -590,10 +225,10 @@ class _FactsHomeCardState extends State<FactsHomeCard> {
                       'the rest when you say so.',
           ],
           <Widget>[
-            _button('Keep going', () => _do(facts, {'go': true})),
+            _button('Keep going', () => factsAct(facts, {'go': true})),
             if (v != null && foundLine(v).isNotEmpty)
-              _quiet('See them', () => showFacts(context, facts)),
-            _quiet('Stop', () => _do(facts, {'on': false})),
+              if (widget.onOpen case final open?) _quiet('See them', open),
+            _quiet('Stop', () => factsAct(facts, {'on': false})),
           ],
         ),
       };
@@ -623,7 +258,7 @@ class _FactsHomeCardState extends State<FactsHomeCard> {
                 l,
                 style: TextStyle(
                   color: i == 0 ? context.tones.text : context.tones.dim,
-                  fontSize: i == 0 ? 13 : 11.5,
+                  fontSize: i == 0 ? 13.5 : 12.5,
                   height: 1.35,
                 ),
               ),
@@ -631,7 +266,7 @@ class _FactsHomeCardState extends State<FactsHomeCard> {
             if (facts.ask == FactsAsk.first && v != null)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
-                child: _progress(context, v.looked, v.firstOf),
+                child: factsProgress(context, v.looked, v.firstOf),
               ),
             if (facts.ask != FactsAsk.turnOn && v != null && v.art.isNotEmpty)
               Padding(

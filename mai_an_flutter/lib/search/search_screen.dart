@@ -1335,7 +1335,14 @@ class _SearchScreenState extends State<SearchScreen> {
     final newReleasesCard = _buildNewReleasesCard(context);
     return [
       const NotificationsOffBanner(),
-      if (widget.facts case final f?) FactsHomeCard(facts: f),
+      if (widget.facts case final f?)
+        FactsHomeCard(
+          facts: f,
+          onOpen: switch (widget.onOpenSettings) {
+            final open? => () => open(SettingsPage.metadata),
+            null => null,
+          },
+        ),
       if (ctrl.remoteEnabled &&
           !ctrl.hasAnyCredentials &&
           widget.onOpenSettings != null)

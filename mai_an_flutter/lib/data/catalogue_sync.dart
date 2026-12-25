@@ -429,7 +429,7 @@ DbJob<int> undoFillsJob(String? uid) =>
     (db) => undoFills(catalogueOf(db), uid: uid);
 
 /// How far it is ([fillCounts]), the newest ones filled in (`recent`), the
-/// covers and pictures found (`art`) and what was found of artists
+/// what waits for a person (`offers`), covers and pictures found (`art`) and what was found of artists
 /// (`artistFacts`).
 Map<String, Object?> factsStatusJob(Database db) {
   catalogueOf(db);
@@ -438,8 +438,63 @@ Map<String, Object?> factsStatusJob(Database db) {
     'recent': recentFills(db, limit: 200),
     'art': foundArt(db, limit: 200),
     'artistFacts': foundArtists(db, limit: 200),
+    'offers': factOffers(db, limit: 200),
   };
 }
+
+/// Fills in what a person picked of what sources offered.
+DbJob<bool> takeOfferJob(String uid, String field, Object? value) =>
+    (db) => takeOffer(catalogueOf(db), uid, field, value);
+
+/// [field] of song [uid] stays blank.
+DbJob<bool> leaveOfferJob(String uid, String field) =>
+    (db) => leaveOffer(db, uid, field);
+
+/// What the song editor shows: the facts, and which of them were found
+/// online.
+typedef SongDetails = ({
+  String uid,
+  String title,
+  String artist,
+  String album,
+  Map<String, String> fields,
+  Set<String> found,
+});
+
+/// The facts of a song that can be edited on the phone.
+const kEditableFacts = ['year', 'genre', 'track_no'];
+
+DbJob<SongDetails?> songDetailsJob(String uid) => (db) {
+  final cat = catalogueOf(db);
+  final id = cat.songIdByUid(uid);
+  final s = id == null ? null : cat.song(id);
+  if (s == null) return null;
+  return (
+    uid: uid,
+    title: '${s['title'] ?? ''}',
+    artist: '${s['artist'] ?? ''}',
+    album: '${s['album'] ?? ''}',
+    fields: {for (final f in kEditableFacts) f: '${s[f] ?? ''}'},
+    found: {
+      for (final f in kEditableFacts)
+        if ('${s[f] ?? ''}'.isNotEmpty && Catalogue.leavesTag(s, f)) f,
+    },
+  );
+};
+
+/// Changes the facts [changes] names; '' empties one. False when the song is
+/// gone.
+DbJob<bool> editSongDetailsJob(String uid, Map<String, Object?> changes) =>
+    (db) {
+      final cat = catalogueOf(db);
+      final id = cat.songIdByUid(uid);
+      if (id == null) return false;
+      cat.editSong(id, {
+        for (final e in changes.entries)
+          if (kEditableFacts.contains(e.key)) e.key: e.value,
+      }, author: 'phone');
+      return true;
+    };
 
 /// How many songs were looked up here, how many there are, and whether the
 /// household has a computer, which then does the asking.

@@ -61,7 +61,8 @@ Google Gemini key, or a local model through Ollama or LM Studio.
 **Missing details fill themselves in.** Off until you switch it on. Years,
 genres, track numbers, covers and artist pictures come from MusicBrainz,
 Deezer and iTunes, only where something is missing and the match is sure, with
-Undo. Or edit everything by hand in the metadata workbench.
+Undo. What isn't sure is listed for you to decide. Or edit everything by hand,
+in Settings → Metadata and from a song's menu.
 
 **Audio.**
 - **The 10-band equaliser** needs Android 9 or later; older phones get the

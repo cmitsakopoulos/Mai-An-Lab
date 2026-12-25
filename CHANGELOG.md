@@ -30,6 +30,17 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   and Tools → Metadata and Settings → Metadata show a progress bar, the song
   just checked and what was found.
   *(Untested on devices.)*
+- **Settings → Metadata is one page now** (phone). On top you see each song as
+  it is looked up, and which services know it. Below is what was found, with
+  Undo. Then comes "Needs a look": songs that only one service knows, or that
+  the services disagree on, each with what they say. Tap a value to use it, or
+  leave it blank; nothing there is used by itself. At the end you edit artists
+  by hand, one or several at once. Songs looked up before this are looked up
+  once more if something is still missing.
+  *(Untested on devices.)*
+- **Edit a song's year, genre and track number on the phone**: hold a song,
+  then Edit details. It also says what was found online.
+  *(Untested on devices.)*
 - **Artists' genres and countries come with it** (phone and Companion). They
   are found through a matched song, not the name alone, kept once in the
   library for all your devices, listed with Undo, and used by Auto-Play. What

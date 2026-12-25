@@ -3,6 +3,10 @@ import 'package:sqlite3/sqlite3.dart';
 import 'judge.dart';
 import 'sources.dart';
 
+/// Where a source is with a song: `asking`, `found` (it knows it), `none` (it
+/// doesn't, or not surely) or `away` (it can't be asked).
+typedef OnStep = void Function(SongQuery q, String source, String step);
+
 /// Asks the sources about songs and says what it would do (5.3). It writes
 /// nothing itself: fill.dart does that.
 class SongMatcher {
@@ -23,17 +27,24 @@ class SongMatcher {
 
   final List<SongSource> first, tieBreakers;
 
-  Future<SongFinding> match(SongQuery q) async {
+  Future<SongFinding> match(SongQuery q, {OnStep? onStep}) async {
     final best = <String, Graded>{};
     final unavailable = <String, String>{};
     Future<void> ask(SongSource s) async {
+      onStep?.call(q, s.name, 'asking');
       try {
         final b = bestOf(q, await s.find(q));
-        if (b == null) return;
-        best[s.name] = grade(q, await s.complete(b.candidate, q));
+        if (b == null) return onStep?.call(q, s.name, 'none');
+        final g = best[s.name] = grade(q, await s.complete(b.candidate, q));
+        onStep?.call(
+          q,
+          s.name,
+          g.fit.index >= Fit.good.index ? 'found' : 'none',
+        );
       } on SourceUnavailable catch (e) {
         best.remove(s.name);
         unavailable[s.name] = e.message;
+        onStep?.call(q, s.name, 'away');
       }
     }
 
@@ -60,10 +71,11 @@ class SongMatcher {
   Stream<SongFinding> matchAll(
     Iterable<SongQuery> songs, {
     int ahead = 4,
+    OnStep? onStep,
   }) async* {
     final going = <Future<SongFinding>>[];
     for (final q in songs) {
-      going.add(match(q));
+      going.add(match(q, onStep: onStep));
       if (going.length >= ahead) yield await going.removeAt(0);
     }
     for (final f in going) {

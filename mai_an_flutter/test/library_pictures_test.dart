@@ -16,8 +16,12 @@ import 'package:mai_an_lab/core/app_config.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/library_pictures.dart';
 import 'package:mai_an_lab/library/song_cover.dart';
+import 'package:mai_an_lab/metadata/metadata_page.dart';
+import 'package:mai_an_lab/metadata/metadata_service.dart';
 import 'package:mai_an_lab/metadata/song_facts.dart';
-import 'package:mai_an_lab/metadata/song_facts_view.dart';
+import 'package:mai_an_lab/metadata/song_facts_view.dart' show foundLine;
+import 'package:mai_an_lab/metadata/workbench_controller.dart';
+import 'package:mai_an_lab/player/queue_store.dart' show Prefs;
 import 'package:mai_an_lab/ui/tokens.dart';
 
 // 64x64 of one colour each.
@@ -288,6 +292,15 @@ void main() {
       });
     }
     final shot = GlobalKey();
+    final svc = MetadataService(
+      repository: () => repo,
+      reloadLibrary: () async {},
+    );
+    final wb = WorkbenchController(
+      repository: () => repo,
+      service: svc,
+      prefs: Prefs(dir.path),
+    );
     await tester.pumpWidget(
       RepaintBoundary(
         key: shot,
@@ -295,15 +308,13 @@ void main() {
           debugShowCheckedModeBanner: false,
           theme: Tokens.theme(),
           home: Scaffold(
-            body: Center(child: FactsCard(facts: facts)),
+            body: MetadataPage(controller: wb, facts: facts),
           ),
         ),
       ),
     );
     await settle();
-    await tester.tap(find.textContaining('1 cover'));
-    await settle();
-    expect(find.text('Covers and artist pictures'), findsOneWidget);
+    expect(find.text('1 cover and 2 artist pictures'), findsOneWidget);
     // One cover found, two artists.
     expect(
       tester
@@ -321,6 +332,8 @@ void main() {
     }
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
+    wb.dispose();
+    svc.dispose();
     await tester.runAsync(shut);
   });
 }

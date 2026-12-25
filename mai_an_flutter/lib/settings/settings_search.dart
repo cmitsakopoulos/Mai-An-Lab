@@ -169,13 +169,15 @@ const kSettingEntries = [
   SettingEntry(
     page: SettingsPage.metadata,
     title: 'Metadata',
-    subtitle: 'Fix artist tags that power Auto-Play recommendations',
+    subtitle: 'Fill in missing details, and edit artists by hand',
     category: 'LIBRARY',
     icon: Icons.label_important_rounded,
     keywords: [
       'metadata', 'artist', 'tags', 'workbench', 'wizard', 'enrichment', //
       'genre', 'cleaning', 'auto-play', 'recommendations', 'tagger', 'id3',
       'album artist', 'mbid', 'musicbrainz', 'canonical', 'cleaner',
+      'missing details', 'covers', 'artist pictures', 'year', 'deezer', //
+      'itunes', 'undo',
     ],
   ),
   SettingEntry(

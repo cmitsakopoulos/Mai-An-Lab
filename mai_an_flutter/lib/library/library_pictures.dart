@@ -145,12 +145,16 @@ class LibraryPicture extends StatefulWidget {
     super.key,
     required this.size,
     this.artist = false,
+    this.fades = false,
   });
 
   /// Null for none.
   final String? hash;
   final double size;
   final bool artist;
+
+  /// Fades in over the icon once it is read.
+  final bool fades;
 
   @override
   State<LibraryPicture> createState() => _LibraryPictureState();
@@ -207,6 +211,25 @@ class _LibraryPictureState extends State<LibraryPicture> {
                 gaplessPlayback: true,
                 excludeFromSemantics: true,
                 errorBuilder: (_, _, _) => empty,
+                frameBuilder: !widget.fades
+                    ? null
+                    : (context, child, frame, atOnce) => atOnce
+                          ? child
+                          : Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                empty,
+                                AnimatedOpacity(
+                                  opacity: frame == null ? 0 : 1,
+                                  duration:
+                                      MediaQuery.disableAnimationsOf(context)
+                                      ? Duration.zero
+                                      : Tokens.motionSlow,
+                                  curve: Tokens.curveIn,
+                                  child: child,
+                                ),
+                              ],
+                            ),
               ),
       ),
     );

@@ -271,7 +271,8 @@ void main() {
     final f = service()..setOn(true);
     for (var i = 0; i < firstLook; i++) {
       home.catalogue.db.execute(
-        "INSERT OR REPLACE INTO song_lookups VALUES (?, '', 'sure', 0)",
+        'INSERT OR REPLACE INTO song_lookups (uid, key, verdict, at) '
+        "VALUES (?, '', 'sure', 0)",
         ['u$i'],
       );
     }
@@ -339,6 +340,38 @@ void main() {
     await f.filler.run();
     expect((f.status()['on'], f.status()['filled']), (false, 0));
     expect(Settings.load(home).get('auto_facts'), false);
+  });
+
+  test('a phone follows it live, and says what of the unsure to use', () async {
+    final f = service()..setOn(true);
+    await f.filler.run();
+    final live = f.act({'live': true});
+    expect(live.keys, {'live', 'on', 'working', 'done', 'looking', 'last'});
+    expect(live['done'], 3);
+    expect(live['looking'], isEmpty);
+    expect((f.status()['looked'], (f.status()['last'] as List).length), (3, 3));
+    final db = home.catalogue.db;
+    db.execute('UPDATE song_lookups SET offers = ?', [
+      encodeOffers({
+        'genre': [
+          FactOffer('Pop', ['deezer']),
+        ],
+      }),
+    ]);
+    final s = f.act(const {});
+    expect((s['unsure'], (s['offers'] as List).length), (3, 3));
+    final uids = [
+      for (final o in (s['offers'] as List).cast<Map<String, Object?>>())
+        '${o['uid']}',
+    ];
+    f.act({'use': uids[0], 'field': 'genre', 'value': 'Pop'});
+    f.act({'use': uids[1], 'field': 'genre', 'value': 'Not offered'});
+    final after = f.act({'leave': uids[2], 'field': 'genre'});
+    expect(after['unsure'], 1);
+    expect(
+      db.select("SELECT uid FROM songs WHERE genre = 'Pop'").single[0],
+      uids[0],
+    );
   });
 
   test('a phone asks for it, with its key only', () async {

@@ -9,4 +9,5 @@ export 'src/song_match/fill.dart';
 export 'src/song_match/filler.dart';
 export 'src/song_match/judge.dart';
 export 'src/song_match/names.dart';
+export 'src/song_match/offers.dart';
 export 'src/song_match/sources.dart';

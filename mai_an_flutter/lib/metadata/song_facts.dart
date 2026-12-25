@@ -10,6 +10,58 @@ import '../library/library_pictures.dart';
 import '../library/track_menu.dart' show sidecarCover;
 import '../sync/companion_client.dart';
 
+/// A song being looked up, or just done (core `SongLook`).
+class LookLine {
+  LookLine.of(Map<Object?, Object?> j)
+    : id = (j['song'] as num?)?.toInt() ?? 0,
+      title = '${j['title'] ?? ''}',
+      artist = '${j['artist'] ?? ''}',
+      steps = {
+        for (final e in (j['steps'] as Map? ?? const {}).entries)
+          '${e.key}': '${e.value}',
+      },
+      result = '${j['result'] ?? ''}',
+      got = {
+        for (final e in (j['got'] as Map? ?? const {}).entries)
+          '${e.key}': e.value,
+      },
+      unsure = [for (final f in j['unsure'] as List? ?? const []) '$f'];
+
+  final int id;
+  final String title, artist, result;
+
+  /// Each source by name: `asking`, `found`, `none` or `away`.
+  final Map<String, String> steps;
+  final Map<String, Object?> got;
+  final List<String> unsure;
+}
+
+/// What is being looked up this moment. It changes several times a song, so
+/// it is told apart from [FactsView], which is read from the library.
+class FactsLive {
+  const FactsLive({
+    this.done = 0,
+    this.looking = const [],
+    this.last = const [],
+  });
+
+  factory FactsLive.of(Map<String, Object?> j) {
+    List<LookLine> list(String k) => [
+      for (final l in j[k] as List? ?? const [])
+        if (l is Map) LookLine.of(l),
+    ];
+    return FactsLive(
+      done: (j['done'] as num?)?.toInt() ?? 0,
+      looking: list('looking'),
+      last: list('last'),
+    );
+  }
+
+  /// Songs looked up since that app started.
+  final int done;
+  final List<LookLine> looking, last;
+}
+
 /// How filling in stands, as Settings → Metadata shows it: this phone's own,
 /// or the computer's when that does it for the household.
 class FactsView {
@@ -31,6 +83,8 @@ class FactsView {
     this.recent = const [],
     this.art = const [],
     this.artistFacts = const [],
+    this.offers = const [],
+    this.unsure = 0,
     this.looked = 0,
   });
 
@@ -58,6 +112,8 @@ class FactsView {
       recent: list('recent'),
       art: list('art'),
       artistFacts: list('artistFacts'),
+      offers: list('offers'),
+      unsure: n('unsure'),
     );
   }
 
@@ -106,6 +162,11 @@ class FactsView {
 
   /// The artists with found genres or country (core `foundArtists`).
   final List<Map<String, Object?>> artistFacts;
+
+  /// The newest of the [unsure] songs: sources said something, but not surely
+  /// enough to use it unasked (core `factOffers`).
+  final List<Map<String, Object?>> offers;
+  final int unsure;
 }
 
 /// What Home shows: whether to switch it on, how the first songs are coming
@@ -173,6 +234,9 @@ class SongFacts extends ChangeNotifier {
       allowed: _allowed,
       review: _reviewing,
       onChange: _moved,
+      onLive: () {
+        if (!_disposed) live.value = FactsLive.of(filler.live());
+      },
     );
   }
 
@@ -202,6 +266,7 @@ class SongFacts extends ChangeNotifier {
 
   late final FactFiller filler;
   FactsView? view;
+  final live = ValueNotifier(const FactsLive());
 
   /// What Home's card asks now ([refreshAsk]); null for no card.
   FactsAsk? ask;
@@ -370,12 +435,50 @@ class SongFacts extends ChangeNotifier {
     } else if (body['undoAll'] == true) {
       await repo.undoFills();
     }
+    if (body['use'] case final String uid) {
+      await repo.takeOffer(uid, '${body['field']}', body['value']);
+      unawaited(reloadLibrary());
+    }
+    if (body['leave'] case final String uid) {
+      await repo.leaveOffer(uid, '${body['field']}');
+    }
     if (body.containsKey('undo') || body.containsKey('undoAll')) {
       _picturesMoved();
       unawaited(reloadLibrary());
     }
     await _show(repo, null, null);
     await refreshAsk();
+  }
+
+  /// How often the open page calls [peek].
+  static const peekEvery = Duration(seconds: 2);
+  int _peeks = 0;
+  bool _peeking = false;
+
+  /// Keeps [view] and [live] fresh while the page is open. This phone's own
+  /// work tells by itself; a computer's is asked for: often what it looks up
+  /// now, which costs it nothing, seldom all of it. Never throws.
+  Future<void> peek() async {
+    if (_disposed || _peeking || !inSight()) return;
+    final v = view;
+    if (v != null && _peeks++ % 3 != 2) {
+      if (v.by == null || !v.reached || !v.busy) return;
+      _peeking = true;
+      try {
+        final r = await companion()?.facts(const {'live': true});
+        if (_disposed || r == null || r['live'] != true) return;
+        final before = live.value.done, now = FactsLive.of(r);
+        live.value = now;
+        if (now.done == before || now.last.isEmpty) return;
+        final last = now.last.first;
+        if (last.result != 'found' && last.unsure.isEmpty) return;
+      } catch (_) {
+        return; // the next whole reading says it can't be reached
+      } finally {
+        _peeking = false;
+      }
+    }
+    await refresh();
   }
 
   Future<void>? _reading;
@@ -429,6 +532,10 @@ class SongFacts extends ChangeNotifier {
       v = FactsView.of(theirs, by: other.name);
     }
     if (_disposed) return;
+    // An older computer doesn't say what it is looking up.
+    live.value = other == null
+        ? FactsLive.of(filler.live())
+        : FactsLive.of(theirs ?? const {});
     view = v;
     notifyListeners();
   }
@@ -437,6 +544,7 @@ class SongFacts extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     filler.close();
+    live.dispose();
     super.dispose();
   }
 }

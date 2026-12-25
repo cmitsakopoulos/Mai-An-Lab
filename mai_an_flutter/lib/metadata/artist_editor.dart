@@ -1,648 +1,15 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
-import '../core/notify.dart';
 import '../core/py_text.dart';
 import '../ui/tokens.dart';
-import 'song_facts.dart';
-import 'song_facts_view.dart';
 import 'workbench_controller.dart';
 import '../ui/frost.dart';
-import '../ui/glass_search_bar.dart';
 
-/// `metadata_workbench.py`'s pane: the hero (status), the
-/// search and confidence sort, every artist as one table, and the tray
-/// that appears once rows are ticked. Tapping a row opens its editor.
+/// Editing artists by hand: the editor of one and the genre picker for many,
+/// in sheets opened from Settings → Metadata (metadata_page.dart).
 
 const kCountryColor = Color(0xFFBF5AF2);
-const _checkW = 34.0;
-const _tracksW = 26.0;
-
-/// `_SOURCE_STYLE`.
-const _sourceStyle = <String, (String, Color?)>{
-  'auto': ('ONLINE', null),
-  'files': ('FILES', Tokens.accentGreen),
-  'manual': ('YOURS', Color(0xFFFFD60A)),
-};
-
 Color _accent(BuildContext c) => Theme.of(c).colorScheme.primary;
-
-String _thousands(Object? n) {
-  final s = '${n ?? 0}';
-  final b = StringBuffer();
-  for (var i = 0; i < s.length; i++) {
-    if (i > 0 && (s.length - i) % 3 == 0) b.write(',');
-    b.write(s[i]);
-  }
-  return b.toString();
-}
-
-/// The Settings → Metadata page.
-class WorkbenchPage extends StatefulWidget {
-  const WorkbenchPage({super.key, required this.controller, this.facts});
-
-  final WorkbenchController controller;
-
-  /// Filling in what songs lack (5.3); null leaves its card out.
-  final SongFacts? facts;
-
-  @override
-  State<WorkbenchPage> createState() => _WorkbenchPageState();
-}
-
-class _WorkbenchPageState extends State<WorkbenchPage> {
-  WorkbenchController get c => widget.controller;
-  late final _search = TextEditingController(text: c.search);
-  final _subs = <StreamSubscription<Object?>>[];
-
-  @override
-  void initState() {
-    super.initState();
-    c.addListener(_changed);
-    _subs.add(c.snacks.listen(_showSnack));
-    _subs.add(
-      c.openEditor.listen((row) {
-        if (mounted) showArtistEditor(context, c, row);
-      }),
-    );
-    c.reload().ignore();
-    if (c.takeWaitingEditor() case final row?) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) showArtistEditor(context, c, row);
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    c.removeListener(_changed);
-    for (final s in _subs) {
-      s.cancel();
-    }
-    _search.dispose();
-    super.dispose();
-  }
-
-  void _changed() {
-    if (_search.text != c.search) _search.text = c.search;
-    if (mounted) setState(() {});
-  }
-
-  void _showSnack((String, WbTone) s) {
-    final (text, tone) = s;
-    notify(
-      'Metadata',
-      text,
-      kind: tone == WbTone.error || tone == WbTone.warn
-          ? NoticeKind.problem
-          : NoticeKind.confirm,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!c.loaded) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    final rows = c.visible();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (widget.facts case final f?)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: FactsCard(facts: f),
-          ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _hero(context),
-        ),
-        const SizedBox(height: 10),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _filter(context),
-        ),
-        const SizedBox(height: 10),
-        Expanded(child: _list(context, rows)),
-        if (c.selected.isNotEmpty && c.everyone.isNotEmpty) _tray(context),
-      ],
-    );
-  }
-
-  // ── hero ──────────────────────────────────────────────────────────────────
-
-  Widget _hero(BuildContext context) {
-    final cov = c.coverage;
-    final artists = (cov['artists'] as int?) ?? 0;
-    final placeable = (cov['placeable'] as int?) ?? 0;
-    final blocking = (cov['blocking'] as int?) ?? 0;
-    final nSugg = c.suggestionRows().length;
-    String headline, sub;
-    Color tone;
-    if (artists == 0) {
-      headline = 'No artists yet';
-      sub = 'Index your library to begin.';
-      tone = context.tones.dim;
-    } else if (blocking == 0) {
-      headline = 'Every artist is placeable.';
-      sub = 'All ${_thousands(artists)} have a genre or a country.';
-      tone = context.success;
-    } else {
-      headline =
-          '${_thousands(placeable)} of ${_thousands(artists)} artists '
-          'placeable';
-      sub = '$blocking still need a genre or a country.';
-      tone = context.warning;
-    }
-    if (nSugg > 0) {
-      sub += ' $nSugg suggestion${nSugg != 1 ? 's' : ''} ready to review.';
-    }
-    final nDoubt = c.reviewRows.length;
-    if (nDoubt > 0) {
-      sub += ' $nDoubt look${nDoubt == 1 ? 's' : ''} doubtful (listed first).';
-    }
-    final body = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Container(
-              width: 3,
-              height: 34,
-              decoration: BoxDecoration(
-                color: tone,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    headline,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: context.tones.text,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    sub,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: context.tones.dim, fontSize: 11.5),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        if (nSugg > 0) ...[
-          const SizedBox(height: 10),
-          Align(
-            alignment: Alignment.centerRight,
-            child: WbFilledButton(
-              'Review',
-              icon: Icons.checklist_rounded,
-              onTap: c.reviewSuggestions,
-            ),
-          ),
-        ],
-      ],
-    );
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: context.tones.surface,
-        borderRadius: BorderRadius.circular(Tokens.radiusCard),
-        border: Border.all(color: context.tones.edge),
-      ),
-      child: body,
-    );
-  }
-
-  // ── search + sort ─────────────────────────────────────────────────────────
-
-  Widget _filter(BuildContext context) {
-    final field = GlassSearchBar(
-      controller: _search,
-      hintText: 'Find an artist…',
-      elevated: false,
-      height: 42,
-      onChanged: c.setSearch,
-    );
-    final seg = SegmentedButton<String>(
-      showSelectedIcon: false,
-      segments: const [
-        ButtonSegment(
-          value: 'least',
-          icon: Icon(Icons.arrow_upward_rounded, size: 15),
-          label: Text('Least sure first', style: TextStyle(fontSize: 11.5)),
-        ),
-        ButtonSegment(
-          value: 'most',
-          icon: Icon(Icons.arrow_downward_rounded, size: 15),
-          label: Text('Most sure first', style: TextStyle(fontSize: 11.5)),
-        ),
-      ],
-      selected: {c.sort},
-      onSelectionChanged: (s) => c.setSort(s.first),
-    );
-    return LayoutBuilder(
-      builder: (context, box) => box.maxWidth >= 560
-          ? Row(
-              children: [
-                Expanded(flex: 7, child: field),
-                const SizedBox(width: 8),
-                Expanded(flex: 5, child: seg),
-              ],
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [field, const SizedBox(height: 8), seg],
-            ),
-    );
-  }
-
-  // ── list ──────────────────────────────────────────────────────────────────
-
-  Widget _list(BuildContext context, List<Map<String, Object?>> rows) {
-    if (rows.isEmpty) return _emptyState();
-    final q = pyStrip(c.search);
-    final n = rows.length;
-    final plural = n != 1 ? 's' : '';
-    final caption = q.isNotEmpty
-        ? '$n artist$plural matching “$q”'
-        : '$n artist$plural — tap one to edit, tick several to edit together';
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      itemCount: n + 2,
-      itemBuilder: (context, i) {
-        if (i == 0) {
-          return Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 6),
-            child: Text(
-              caption,
-              maxLines: 2,
-              style: TextStyle(
-                color: context.tones.textTertiary,
-                fontSize: 10.5,
-              ),
-            ),
-          );
-        }
-        final first = i == 1;
-        final last = i == n + 1;
-        final child = first ? _header() : _row(context, rows[i - 2], last);
-        return Container(
-          decoration: BoxDecoration(
-            color: context.tones.surface,
-            border: Border(
-              left: BorderSide(color: context.tones.edge),
-              right: BorderSide(color: context.tones.edge),
-              top: first
-                  ? BorderSide(color: context.tones.edge)
-                  : BorderSide.none,
-              bottom: last
-                  ? BorderSide(color: context.tones.edge)
-                  : BorderSide.none,
-            ),
-            borderRadius: BorderRadius.vertical(
-              top: first
-                  ? const Radius.circular(Tokens.radiusCard)
-                  : Radius.zero,
-              bottom: last
-                  ? const Radius.circular(Tokens.radiusCard)
-                  : Radius.zero,
-            ),
-          ),
-          clipBehavior: Clip.hardEdge,
-          child: child,
-        );
-      },
-    );
-  }
-
-  Widget _header() {
-    Text h(String t, {TextAlign? align}) => Text(
-      t,
-      textAlign: align,
-      style: TextStyle(
-        color: context.tones.textTertiary,
-        fontSize: 9,
-        fontWeight: FontWeight.w800,
-      ),
-    );
-    return Padding(
-      padding: const EdgeInsets.only(left: 8, right: 10, top: 9, bottom: 5),
-      child: Row(
-        children: [
-          const SizedBox(width: _checkW),
-          const SizedBox(width: 6),
-          Expanded(flex: 5, child: h('ARTIST')),
-          const SizedBox(width: 6),
-          Expanded(flex: 4, child: h('GENRE')),
-          const SizedBox(width: 6),
-          SizedBox(
-            width: _tracksW,
-            child: h('♪', align: TextAlign.right),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _row(BuildContext context, Map<String, Object?> g, bool last) {
-    final accent = _accent(context);
-    final name = g['artist_name']! as String;
-    final sev = (g['gap_severity'] as int?) ?? 2;
-    final genres = genreNames(g['genres']);
-    final files = (g['source_genres'] as List?) ?? const [];
-    final country = ((g['country'] as String?) ?? '').toUpperCase();
-    final prov = g['provenance'] is Map
-        ? g['provenance']! as Map
-        : const <Object?, Object?>{};
-    final selected = c.selected.contains(name);
-
-    String gtext;
-    Color gcolor;
-    String? srcKey;
-    if (genres.isNotEmpty) {
-      gtext = genres.take(3).join(', ');
-      gcolor = context.tones.text;
-      srcKey = prov['genres'] as String?;
-    } else if (files.isNotEmpty) {
-      gtext = '${files.first}';
-      gcolor = context.success;
-      srcKey = 'files';
-    } else {
-      gtext = '—';
-      gcolor = context.tones.textTertiary;
-    }
-    var (badge, badgeColor) =
-        _sourceStyle[srcKey ?? ''] ?? ('', context.tones.dim);
-    badgeColor = badgeColor == null ? accent : context.decor(badgeColor);
-    final reasons = c.reviewByName[name] ?? const [];
-    var edge = sev == 0
-        ? context.danger
-        : (sev == 1 ? context.success : Colors.transparent);
-    if (reasons.isNotEmpty) edge = context.warning;
-
-    Widget nameCell = Row(
-      children: [
-        if (country.isNotEmpty) ...[
-          _CountryTag(country),
-          const SizedBox(width: 6),
-        ],
-        Expanded(
-          child: Text(
-            name,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: context.tones.text,
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-      ],
-    );
-    if (reasons.isNotEmpty) {
-      final more = reasons.length - 1;
-      nameCell = Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          nameCell,
-          const SizedBox(height: 2),
-          Text(
-            '${reasons.first['text']}${more > 0 ? '  +$more' : ''}',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: context.warning, fontSize: 10.5),
-          ),
-        ],
-      );
-    }
-    return Material(
-      color: selected ? accent.withValues(alpha: 0.10) : Colors.transparent,
-      child: InkWell(
-        onTap: () => showArtistEditor(context, c, g),
-        child: Container(
-          padding: const EdgeInsets.only(left: 8, right: 10, top: 8, bottom: 8),
-          decoration: BoxDecoration(
-            border: Border(
-              left: BorderSide(color: edge, width: 3),
-              bottom: last
-                  ? BorderSide.none
-                  : BorderSide(color: context.tones.borderSubtle),
-            ),
-          ),
-          child: Row(
-            children: [
-              SizedBox(
-                width: _checkW,
-                child: Checkbox(
-                  value: selected,
-                  activeColor: accent,
-                  checkColor: context.tones.bg,
-                  side: BorderSide(color: context.tones.dim, width: 1.5),
-                  onChanged: (v) => c.toggleSelect(name, v ?? false),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(flex: 5, child: nameCell),
-              const SizedBox(width: 6),
-              Expanded(
-                flex: 4,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      gtext,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: gcolor, fontSize: 11.5),
-                    ),
-                    if (badge.isNotEmpty)
-                      Text(
-                        badge,
-                        style: TextStyle(
-                          color: badgeColor,
-                          fontSize: 8,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              SizedBox(
-                width: _tracksW,
-                child: Text(
-                  '${g['track_count'] ?? 0}',
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    color: context.tones.dim,
-                    fontSize: 11,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _emptyState() {
-    final (icon, title, sub) = ((c.coverage['artists'] as int?) ?? 0) == 0
-        ? (
-            Icons.library_music_rounded,
-            'Your library is empty.',
-            'Index your music to start curating metadata.',
-          )
-        : pyStrip(c.search).isNotEmpty
-        ? (
-            Icons.search_off_rounded,
-            'No artist by that name.',
-            'Try a different spelling, or clear the search.',
-          )
-        : (
-            Icons.check_circle_rounded,
-            'Nothing to fix here.',
-            'This view is clear.',
-          );
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 48),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 38,
-              color: icon == Icons.check_circle_rounded
-                  ? context.success
-                  : context.tones.dim,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              title,
-              style: TextStyle(
-                color: context.tones.text,
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              sub,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: context.tones.dim, fontSize: 11.5),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ── selection tray ────────────────────────────────────────────────────────
-
-  Widget _tray(BuildContext context) {
-    final accent = _accent(context);
-    final names = c.selected.toList()..sort(pyStrCompare);
-    final flagged = [
-      for (final x in names)
-        if ((c.reviewByName[x] ?? const []).isNotEmpty) x,
-    ];
-    final fixable = [
-      for (final x in flagged)
-        if (c.fixOf(x) != null) x,
-    ];
-    final waiting = {for (final g in c.suggestionRows()) g['artist_name']};
-    final acceptable = [
-      for (final x in names)
-        if (waiting.contains(x)) x,
-    ];
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 6, 14, 10),
-      decoration: BoxDecoration(
-        color: context.tones.bg,
-        border: Border(top: BorderSide(color: context.tones.borderSubtle)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${names.length} selected',
-                    style: TextStyle(
-                      color: accent,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                TextButton(
-                  onPressed: c.clearSelection,
-                  child: Text(
-                    'Clear',
-                    style: TextStyle(color: context.tones.dim),
-                  ),
-                ),
-              ],
-            ),
-            Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                if (acceptable.isNotEmpty)
-                  WbGhostButton(
-                    'Use the files’ genres · ${acceptable.length}',
-                    icon: Icons.done_all_rounded,
-                    color: context.success,
-                    onTap: () => c.accept(acceptable).ignore(),
-                  ),
-                if (fixable.isNotEmpty)
-                  WbGhostButton(
-                    'Apply fix · ${fixable.length}',
-                    icon: Icons.auto_fix_high_rounded,
-                    color: context.warning,
-                    onTap: () => c.applyFixes(fixable).ignore(),
-                  ),
-                if (flagged.isNotEmpty)
-                  WbGhostButton(
-                    'Looks right · ${flagged.length}',
-                    icon: Icons.check_rounded,
-                    color: accent,
-                    onTap: () => c.looksRight(flagged).ignore(),
-                  ),
-                WbFilledButton(
-                  'Edit genres…',
-                  icon: Icons.edit_rounded,
-                  onTap: () => showGenrePicker(context, c, names),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
 
 // ── shared bits ─────────────────────────────────────────────────────────────
 
@@ -668,28 +35,6 @@ InputDecoration _inputDecoration(BuildContext context, String hint) =>
         borderSide: BorderSide(color: _accent(context)),
       ),
     );
-
-class _CountryTag extends StatelessWidget {
-  const _CountryTag(this.code);
-  final String code;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-    decoration: BoxDecoration(
-      color: context.decor(kCountryColor).withValues(alpha: 0.14),
-      borderRadius: BorderRadius.circular(4),
-    ),
-    child: Text(
-      code,
-      style: TextStyle(
-        color: context.decor(kCountryColor),
-        fontSize: 9.5,
-        fontWeight: FontWeight.w700,
-      ),
-    ),
-  );
-}
 
 /// `_filled_btn`.
 class WbFilledButton extends StatelessWidget {
@@ -850,7 +195,7 @@ Widget _section(String label, IconData icon, Color accent, Widget content) =>
               label,
               style: TextStyle(
                 color: accent,
-                fontSize: 10,
+                fontSize: 12,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -1042,7 +387,7 @@ class _GenrePickerState extends State<_GenrePicker> {
                 '$n',
                 style: TextStyle(
                   color: context.tones.textTertiary,
-                  fontSize: 11,
+                  fontSize: 12,
                   fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),
@@ -1058,7 +403,7 @@ class _GenrePickerState extends State<_GenrePicker> {
       label,
       style: TextStyle(
         color: context.tones.textTertiary,
-        fontSize: 10,
+        fontSize: 12,
         fontWeight: FontWeight.w800,
       ),
     ),
@@ -1077,10 +422,10 @@ class _GenrePickerState extends State<_GenrePicker> {
     } else {
       final recent = c.recentGenres();
       if (recent.isNotEmpty) {
-        items.add(_sectionLabel('RECENT'));
+        items.add(_sectionLabel('Used lately'));
         items.addAll([for (final t in recent) _genreRow(t)]);
       }
-      items.add(_sectionLabel('ALL GENRES IN YOUR LIBRARY'));
+      items.add(_sectionLabel('All genres in your library'));
       items.addAll([
         for (final v in c.vocab) _genreRow(pyLower('${v['name']}')),
       ]);
@@ -1175,10 +520,10 @@ class _GenrePickerState extends State<_GenrePicker> {
                             Text(
                               mode == 'add'
                                   ? 'Nothing picked yet.'
-                                  : 'No genres — pick below or type one.',
+                                  : 'No genres. Pick below or type one.',
                               style: TextStyle(
                                 color: context.tones.textTertiary,
-                                fontSize: 11.5,
+                                fontSize: 12,
                               ),
                             ),
                           ]
@@ -1196,7 +541,7 @@ class _GenrePickerState extends State<_GenrePicker> {
                     const SizedBox(height: 8),
                     Text(
                       hint,
-                      style: TextStyle(color: context.warning, fontSize: 11),
+                      style: TextStyle(color: context.warning, fontSize: 12),
                     ),
                   ],
                 ],
@@ -1215,10 +560,10 @@ class _GenrePickerState extends State<_GenrePicker> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'COUNTRY (optional — kept if none tapped)',
+                    'Country (stays as it is if you tap none)',
                     style: TextStyle(
                       color: context.tones.textTertiary,
-                      fontSize: 10,
+                      fontSize: 12,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
@@ -1405,7 +750,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
     final sorted = genres.toList()..sort(pyStrCompare);
     final hint = c.genreHint(sorted);
     return _section(
-      'GENRES',
+      'Genres',
       Icons.label_rounded,
       accent,
       Column(
@@ -1446,7 +791,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
           ),
           if (hint.isNotEmpty) ...[
             const SizedBox(height: 8),
-            Text(hint, style: TextStyle(color: context.warning, fontSize: 11)),
+            Text(hint, style: TextStyle(color: context.warning, fontSize: 12)),
           ],
           const SizedBox(height: 8),
           Align(
@@ -1473,7 +818,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
       codes.insert(0, country);
     }
     return _section(
-      'COUNTRY',
+      'Country',
       Icons.public_rounded,
       context.decor(kCountryColor),
       Wrap(
@@ -1521,7 +866,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
       ' · $count track${count != 1 ? 's' : ''}',
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(color: context.tones.dim, fontSize: 11),
+      style: TextStyle(color: context.tones.dim, fontSize: 12),
     );
   }
 
@@ -1593,7 +938,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
               'Keep the name',
               style: TextStyle(
                 color: context.tones.textTertiary,
-                fontSize: 10,
+                fontSize: 12,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -1626,7 +971,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
       }
     }
     return _section(
-      'REVIEW',
+      'Does this look right?',
       Icons.flag_rounded,
       context.warning,
       Column(
@@ -1642,7 +987,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
   }
 
   Widget _aliases(BuildContext context) => _section(
-    'ALSO KNOWN AS',
+    'Also known as',
     Icons.call_merge_rounded,
     _accent(context),
     Column(
@@ -1671,7 +1016,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
           ),
         Text(
           'Merged in this library only; your files keep their tags.',
-          style: TextStyle(color: context.tones.textTertiary, fontSize: 10.5),
+          style: TextStyle(color: context.tones.textTertiary, fontSize: 12),
         ),
       ],
     ),

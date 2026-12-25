@@ -9,7 +9,7 @@ import 'package:mai_an_lab/assistant/runner.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/metadata/metadata_service.dart';
 import 'package:mai_an_lab/metadata/workbench_controller.dart';
-import 'package:mai_an_lab/metadata/workbench_view.dart';
+import 'package:mai_an_lab/metadata/metadata_page.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
 
@@ -167,9 +167,6 @@ void main() {
       final names = {for (final g in wb.suggestionRows()) g['artist_name']};
       expect(names, containsAll(['Kanye West', 'Sigur Rós']));
       expect(names, isNot(contains('Kasabian')));
-      wb.reviewSuggestions();
-      expect(wb.selected, names);
-      expect(wb.search, '');
     });
 
     test('search matches names and genres', () async {
@@ -237,7 +234,7 @@ void main() {
     });
   });
 
-  testWidgets('WorkbenchPage lays out on a phone, focused editor opens', (
+  testWidgets('The Metadata page lays out on a phone, focused editor opens', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(360 * 3, 760 * 3);
@@ -259,7 +256,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: Tokens.theme(),
-        home: Scaffold(body: WorkbenchPage(controller: wb)),
+        home: Scaffold(body: MetadataPage(controller: wb)),
       ),
     );
     for (var i = 0; i < 6; i++) {

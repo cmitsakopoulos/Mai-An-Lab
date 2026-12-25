@@ -9,7 +9,7 @@ import '../core/haptics.dart';
 import '../library/library_controller.dart';
 import '../metadata/song_facts.dart';
 import '../metadata/workbench_controller.dart';
-import '../metadata/workbench_view.dart';
+import '../metadata/metadata_page.dart';
 import '../player/player_controller.dart';
 import '../sync/state_bundles.dart';
 import '../sync/sync_manager.dart';
@@ -312,9 +312,7 @@ class _SettingsSubpageState extends State<SettingsSubpage> {
       SettingsPage.audio => AudioDspGroup(deps: d),
       SettingsPage.haptics => HapticsGroup(deps: d),
       SettingsPage.metadata => switch (d.workbench) {
-        final w? => _BelowHeader(
-          child: WorkbenchPage(controller: w, facts: d.songFacts),
-        ),
+        final w? => MetadataPage(controller: w, facts: d.songFacts),
         null => const Center(child: Dim('The library is read-only.')),
       },
       SettingsPage.permissions => const PermissionsGroup(),
@@ -348,18 +346,6 @@ class SubpageFrame extends StatelessWidget {
   Widget build(BuildContext context) => PageHeader(
     title: title,
     leading: HeaderBackButton(onPressed: onBack),
-    child: child,
-  );
-}
-
-/// Pads a non-scrolling sub-page body below the floating header.
-class _BelowHeader extends StatelessWidget {
-  const _BelowHeader({required this.child});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.only(top: HeaderInsets.topOf(context)),
     child: child,
   );
 }

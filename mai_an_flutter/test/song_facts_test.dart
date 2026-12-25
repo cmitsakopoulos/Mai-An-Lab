@@ -17,7 +17,6 @@ import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/metadata/song_facts.dart';
 import 'package:mai_an_lab/metadata/song_facts_view.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
-import 'package:mai_an_lab/ui/app_switch.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
 /// Called while a source is asked.
@@ -240,6 +239,92 @@ void main() {
       );
     });
 
+    test('what nobody was sure of is used only when told', () async {
+      await f.filler.run();
+      await repo.debugExecute([
+        (
+          "UPDATE song_lookups SET offers = ? WHERE uid = "
+              '(SELECT uid FROM songs WHERE id = 1)',
+          [
+            jsonEncode({
+              'genre': [
+                {
+                  'value': 'Pop',
+                  'from': ['deezer'],
+                },
+              ],
+            }),
+          ],
+        ),
+      ]);
+      await f.refresh();
+      expect(f.view!.unsure, 1);
+      final o = f.view!.offers.single;
+      expect(offerWhy(o), 'Only Deezer says so');
+      final uid = '${o['uid']}';
+      expect((await repo.songDetails(uid))!.fields['genre'], '');
+      await f.act({'use': uid, 'field': 'genre', 'value': 'Pop'});
+      expect(f.view!.offers, isEmpty);
+      final d = (await repo.songDetails(uid))!;
+      expect((d.fields['genre'], d.fields['year']), ('Pop', '1997'));
+      expect(d.found, {'genre', 'year'});
+      // Typed over, it is the user's own; emptied, it stays empty.
+      await repo.editSongDetails(uid, {'genre': 'Soul', 'year': ''});
+      final e = (await repo.songDetails(uid))!;
+      expect((e.fields['genre'], e.fields['year']), ('Soul', ''));
+      expect(e.found, isEmpty);
+      await f.filler.run();
+      expect((await repo.songDetails(uid))!.fields['year'], '');
+    });
+
+    test('in words: what came of a song, and why it needs a look', () {
+      LookLine l(Map<String, Object?> j) => LookLine.of(j);
+      expect(
+        lookResult(
+          l({
+            'result': 'found',
+            'got': {'year': '1991', 'cover': true},
+            'unsure': ['genre'],
+          }),
+        ),
+        'Found year 1991 · cover. Not sure of the genre',
+      );
+      expect(lookResult(l({'result': 'known'})), 'Nothing new found');
+      expect(
+        lookResult(l({'result': 'unknown'})),
+        'No service knows this song',
+      );
+      Map<String, Object?> o(String verdict, List<List<String>> from) => {
+        'verdict': verdict,
+        'fields': {
+          'genre': [
+            for (final f in from) {'value': 'x', 'from': f},
+          ],
+        },
+      };
+      expect(
+        offerWhy(
+          o('sure', [
+            ['deezer'],
+            ['musicbrainz'],
+          ]),
+        ),
+        'The services disagree',
+      );
+      expect(
+        offerWhy(
+          o('oneWitness', [
+            ['deezer'],
+          ]),
+        ),
+        'Only Deezer knows it',
+      );
+      expect(
+        sourcesLine(['deezer', 'musicbrainz', 'itunes']),
+        'Deezer, MusicBrainz and iTunes',
+      );
+    });
+
     test('Home asks once, unless there is a computer to ask at', () async {
       on = false;
       await f.refreshAsk();
@@ -292,6 +377,50 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
       expect((asked.isEmpty, f.filler.done), (false, 2));
+    });
+
+    test('a computer is asked often for what it looks up now only', () async {
+      HttpOverrides.global = null;
+      await computer(does: true);
+      final got = <String>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        final body = await utf8.decodeStream(req);
+        got.add(body);
+        req.response
+          ..headers.contentType = ContentType.json
+          ..write(
+            jsonEncode({
+              'live': body.contains('live'),
+              'on': true,
+              'state': 'working',
+              'songs': 10,
+              'waiting': 4,
+              'done': got.length,
+              'looking': [
+                {
+                  'song': 7,
+                  'title': 'T',
+                  'artist': 'A',
+                  'steps': {'deezer': 'found', 'musicbrainz': 'asking'},
+                },
+              ],
+            }),
+          );
+        await req.response.close();
+      });
+      client = CompanionClient('127.0.0.1', port: server.port, authToken: 't');
+      await f.refresh();
+      expect(f.live.value.looking.single.steps['deezer'], 'found');
+      await f.peek();
+      await f.peek();
+      await f.peek();
+      expect(got, ['', '{"live":true}', '{"live":true}', '']);
+      expect(f.live.value.done, 4);
+      sight = false;
+      await f.peek();
+      expect(got, hasLength(4));
     });
 
     test('a computer goes first, also when it is switched off there', () async {
@@ -356,48 +485,6 @@ void main() {
     });
   });
 
-  testWidgets('the card and its list, on a small phone', (tester) async {
-    tester.view.physicalSize = const Size(360 * 3, 700 * 3);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
-    await tester.runAsync(open);
-    final f = make();
-    Future<void> settle() async {
-      for (var i = 0; i < 6; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 30)),
-        );
-        await tester.pump(const Duration(milliseconds: 200));
-      }
-    }
-
-    await tester.runAsync(() => f.filler.run());
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: Tokens.theme(),
-        home: Scaffold(
-          body: Center(child: FactsCard(facts: f)),
-        ),
-      ),
-    );
-    await settle();
-    await tester.tap(find.text('2 songs found'));
-    await settle();
-    expect(find.text('Undo'), findsNWidgets(2));
-    await tester.tap(find.text('Undo').first);
-    await settle();
-    expect(find.text('Undo'), findsOneWidget);
-    await tester.tapAt(const Offset(20, 20));
-    await settle();
-    await tester.tap(find.byType(AppSwitch));
-    await settle();
-    expect(on, isFalse);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
-    f.dispose();
-    await tester.runAsync(shut);
-  });
-
   testWidgets('Home\'s card, on a small phone', (tester) async {
     tester.view.physicalSize = const Size(320 * 3, 700 * 3);
     tester.view.devicePixelRatio = 3;
@@ -434,6 +521,7 @@ void main() {
       });
     }
 
+    var opened = 0;
     Widget home([Key? key]) => RepaintBoundary(
       key: shot,
       child: MaterialApp(
@@ -443,8 +531,7 @@ void main() {
           body: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              FactsHomeCard(key: key, facts: f),
-              if (key != null) FactsCard(facts: f),
+              FactsHomeCard(key: key, facts: f, onOpen: () => opened++),
             ],
           ),
         ),
@@ -496,8 +583,8 @@ void main() {
     await save('look');
     await tester.tap(find.text('See them'));
     await settle();
-    expect(find.text('Undo'), findsNWidgets(2));
-    await tester.tap(find.text('Keep going').last);
+    expect(opened, 1);
+    await tester.tap(find.text('Keep going'));
     await settle();
     expect(find.text('Does this look right?'), findsNothing);
     expect(on, isTrue);
