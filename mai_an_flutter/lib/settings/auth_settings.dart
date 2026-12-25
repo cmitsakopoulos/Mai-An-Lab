@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../scan/library_folder.dart' show storagePathsFor;
@@ -172,9 +173,15 @@ class _AuthGroupState extends State<AuthGroup> {
           for (final dev in household.devices)
             if (dev.sources.contains('soulseek')) dev,
         ];
-        // One row, shown once another device can download too.
+        // One row, shown once another device can download too. On iPhone,
+        // Soulseek downloads never delegate via the household default, so
+        // offering the switch here has no effect on this phone and would only
+        // change Android devices in the household.
+        final showDownloadOn =
+            defaultTargetPlatform != TargetPlatform.iOS &&
+            devices.any((dev) => dev.uid.isNotEmpty);
         return section([
-          if (devices.any((dev) => dev.uid.isNotEmpty))
+          if (showDownloadOn)
             SettingsAnchor(
               id: 'account.download_device',
               child: SettingsPickerTile<String>(

@@ -515,6 +515,7 @@ class _Hub extends StatelessWidget {
   }
 
   static const _hiddenIosRows = {
+    'account.download_device',
     'account.soulseek',
     'updates.check',
     'updates.engine',

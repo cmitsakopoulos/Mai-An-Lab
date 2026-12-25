@@ -3,6 +3,7 @@ import 'soulseek_query_ui.dart';
 import 'package:mai_an_core/formats.dart';
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/search_groups.dart';
 
@@ -1208,33 +1209,19 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  String _getLabel(Map<String, Object?> item) {
-    final household = widget.downloads?.household;
-    final destination =
-        item['source'] == 'soulseek' && _ctrl.soulseekThrough != null
-        ? _ctrl.soulseekThrough!
-        : household?.name(household.targetFor('${item['source']}')) ??
-              'This phone';
-    if (item['source'] == 'soulseek' &&
-        normalizedDefaultTier(_ctrl.sourceConfig.defaultQuality) == null) {
-      final quality = readResult(item).quality;
-      final tier = quality.hiRes
-          ? 'Hi-Res'
-          : quality.lossless && quality.bitDepth == 16
-          ? 'CD Quality'
-          : quality.label.isEmpty
-          ? 'Original'
-          : quality.label;
-      return 'Get · $tier · on $destination';
-    }
-    final tier = normalizedDefaultTier(_ctrl.sourceConfig.defaultQuality);
-    return [
-      'Get',
-      for (final option in kQualityTiers)
-        if (option.tier == tier) option.title,
-      'on $destination',
-    ].join(' · ');
-  }
+  String _getLabel(Map<String, Object?> item) => searchResultGetLabel(
+    item,
+    defaultQuality: _ctrl.sourceConfig.defaultQuality,
+    soulseekThrough: _ctrl.soulseekThrough,
+    householdDestination: widget.downloads?.household != null
+        ? widget.downloads!.household!.name(
+            widget.downloads!.household!.targetFor('${item['source']}'),
+          )
+        : null,
+    isIPhone:
+        defaultTargetPlatform == TargetPlatform.iOS ||
+        _ctrl.soulseek?.isIPhone == true,
+  );
 
   String? _conversion(Map<String, Object?> item) {
     if (item['source'] != 'soulseek') return null;
@@ -2193,6 +2180,43 @@ class _StatCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Label for a search result's Get button and menu row. On iPhone, Soulseek
+/// downloads stay on this phone unless searching through a Mac Companion, so
+/// the household Android default is not shown here.
+@visibleForTesting
+String searchResultGetLabel(
+  Map<String, Object?> item, {
+  required String defaultQuality,
+  String? soulseekThrough,
+  String? householdDestination,
+  required bool isIPhone,
+}) {
+  final source = '${item['source']}';
+  final destination = source == 'soulseek' && soulseekThrough != null
+      ? soulseekThrough
+      : source == 'soulseek' && isIPhone
+      ? 'This phone'
+      : householdDestination ?? 'This phone';
+  if (source == 'soulseek' && normalizedDefaultTier(defaultQuality) == null) {
+    final quality = readResult(item).quality;
+    final tier = quality.hiRes
+        ? 'Hi-Res'
+        : quality.lossless && quality.bitDepth == 16
+        ? 'CD Quality'
+        : quality.label.isEmpty
+        ? 'Original'
+        : quality.label;
+    return 'Get · $tier · on $destination';
+  }
+  final tier = normalizedDefaultTier(defaultQuality);
+  return [
+    'Get',
+    for (final option in kQualityTiers)
+      if (option.tier == tier) option.title,
+    'on $destination',
+  ].join(' · ');
 }
 
 /// Python's `f"{n:,}"`.
