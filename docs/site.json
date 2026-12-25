@@ -1,7 +1,7 @@
 {
   "version": 1,
   "$comment": "Read by the portfolio site (cmitsakopoulos.github.io) at build time, from the latest release tag, or from master until a release includes this file. Everything here is public. Edit freely: if the file is missing or invalid, the site keeps its last good copy. Release counts, stars, languages and activity come from GitHub on their own; only what GitHub cannot know lives here. sources, catalogue, network and docs are optional sections; docs lists the Markdown files the site mirrors as pages (nothing else in the repo is published).",
-  "tagline": "A music player and library system for Android, macOS and Linux: one catalogue shared by every device, a link that follows the network, and one search across your library, Qobuz, Deezer and Soulseek.",
+  "tagline": "A music player and library system for Android, macOS and Linux: one catalogue shared by every device, a link that follows the network, and one search across your library and Soulseek.",
   "status": "iOS preview in development",
   "screenshots": [
     {
@@ -207,11 +207,11 @@
         "w": 230,
         "h": 62,
         "kind": "external",
-        "title": "Qobuz · Deezer · LRCLIB",
-        "sub": "your own subscription · lyrics",
-        "body": "Qobuz and Deezer appear in the same search as the local library and Soulseek, using the listener's own subscription. Synchronised lyrics come from LRCLIB.",
+        "title": "LRCLIB",
+        "sub": "synchronised lyrics",
+        "body": "Synchronised lyrics come from LRCLIB.",
         "tech": [
-          "HTTP APIs",
+          "HTTP API",
           "Lyrics"
         ]
       }
@@ -261,10 +261,10 @@
       "role": "iOS integration, CI"
     }
   ],
-  "notice": "Released under GPL-3.0. Qobuz and Deezer need your own subscription; Soulseek runs only behind a VPN, is offline by default and always visible.",
+  "notice": "Released under GPL-3.0. Soulseek runs only behind a VPN, is offline by default and always visible.",
   "sources": {
-    "title": "Search your library, and Qobuz, Deezer or Soulseek",
-    "body": "Type once. Your own library answers instantly, and the source you pick answers beside it. You choose the quality for each download, and it arrives tagged, with artwork, and joins the catalogue on every device.",
+    "title": "Search your library and Soulseek",
+    "body": "Type once. Your own library answers instantly, and Soulseek answers beside it when you pick it. You choose the quality for each download, and it arrives tagged, with artwork, and joins the catalogue on every device.",
     "items": [
       {
         "name": "Your library",
@@ -272,22 +272,6 @@
         "tags": [
           "Instant",
           "Every device"
-        ]
-      },
-      {
-        "name": "Qobuz",
-        "body": "Signs in with your own subscription. One household login, entered once, the same on every device.",
-        "tags": [
-          "Your subscription",
-          "Quality per download"
-        ]
-      },
-      {
-        "name": "Deezer",
-        "body": "Signs in with your own subscription, in the same search and with the same tagging as everything else.",
-        "tags": [
-          "Your subscription",
-          "Tagged, with artwork"
         ]
       },
       {
@@ -573,7 +557,7 @@
     "beats": [
       {
         "line": "Search.",
-        "sub": "Pick a source, Qobuz, Deezer or Soulseek. What you already own shows first, under “In your library”."
+        "sub": "Search your library and Soulseek. What you already own shows first, under “In your library”."
       },
       {
         "line": "Keep it.",
@@ -581,7 +565,7 @@
       },
       {
         "line": "Play it.",
-        "sub": "Tap a result to hear a preview. Your own songs play in their original quality, streamed from your computer when they aren’t on the phone."
+        "sub": "Your own songs play in their original quality, streamed from your computer when they aren’t on the phone."
       },
       {
         "line": "It listens.",
