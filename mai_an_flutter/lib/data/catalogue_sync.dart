@@ -12,6 +12,7 @@ import 'library_compat.dart';
 import 'library_sync_jobs.dart' show songUidAtJob;
 import 'library_schema.dart'
     show createLookupTables, migrateLibrary, recountPlays;
+import 'metadata_queries.dart' show moveArtistFacts;
 import 'scan_writes.dart';
 
 /// The phone's writes to the song catalogue (mai_an_core), in the phone's
@@ -122,6 +123,7 @@ LibraryOpened openLibraryJob(Database db, String dbPath) {
   }
   catalogueOf(db); // schema 2 for a library that has none yet
   createLookupTables(db);
+  moveArtistFacts(db);
   final hadCompat = db
       .select(
         "SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = 'tracks'",
@@ -426,14 +428,16 @@ DbJob<int> applyFillJob(FillPlan plan) =>
 DbJob<int> undoFillsJob(String? uid) =>
     (db) => undoFills(catalogueOf(db), uid: uid);
 
-/// How far it is ([fillCounts]), the newest ones filled in (`recent`) and the
-/// covers and pictures found (`art`).
+/// How far it is ([fillCounts]), the newest ones filled in (`recent`), the
+/// covers and pictures found (`art`) and what was found of artists
+/// (`artistFacts`).
 Map<String, Object?> factsStatusJob(Database db) {
   catalogueOf(db);
   return {
     ...fillCounts(db),
     'recent': recentFills(db, limit: 200),
     'art': foundArt(db, limit: 200),
+    'artistFacts': foundArtists(db, limit: 200),
   };
 }
 

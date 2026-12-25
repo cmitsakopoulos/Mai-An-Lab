@@ -8,6 +8,7 @@ import 'package:sqlite3/sqlite3.dart';
 import '../catalogue.dart';
 import '../entities.dart';
 import '../household.dart' show DeviceCan, DeviceRecord;
+import 'artists.dart';
 import 'sources.dart' show SourceUnavailable;
 
 /// Covers and artists' pictures in the library (5.3), the same on the phone
@@ -352,11 +353,11 @@ class CoverKeeper {
 
 // ── What to look up online ──
 
-/// What a song's lookup should also bring: a cover for its album and a
-/// picture of its artist, by uid.
+/// What a song's lookup should also bring: a cover for its album, a picture
+/// of its artist, and the artist's genres and country, by uid.
 class ArtWants {
-  const ArtWants({this.cover, this.picture});
-  final String? cover, picture;
+  const ArtWants({this.cover, this.picture, this.facts});
+  final String? cover, picture, facts;
 }
 
 final _several = RegExp(
@@ -372,8 +373,8 @@ const _songTries = 3;
 /// How long a cover is left to the device that has the files.
 const _filesFirst = Duration(days: 2);
 
-/// The songs whose album lacks a cover, or whose artist lacks a picture, and
-/// which may be looked up now. With [song], for that one, whether or not it
+/// The songs whose album lacks a cover, or whose artist lacks a picture or
+/// genres and a country, and which may be looked up now. With [song], for that one, whether or not it
 /// was looked up already.
 Map<int, ArtWants> artWants(Database db, {DateTime? now, int? song}) {
   _ensureTables(db);
@@ -395,6 +396,7 @@ Map<int, ArtWants> artWants(Database db, {DateTime? now, int? song}) {
         r['key'] as String,
   };
   final maybeInFiles = song != null ? const <String>{} : _maybeInFiles(db, t);
+  final emptiedFacts = emptiedArtistFacts(db);
   bool may(String? uid) {
     if (uid == null || emptied.contains(uid)) return false;
     final l = looked[uid];
@@ -420,7 +422,7 @@ Map<int, ArtWants> artWants(Database db, {DateTime? now, int? song}) {
   final out = <int, ArtWants>{};
   for (final r in db.select(
     'SELECT s.id, s.artist, al.uid AS album, al.fold AS al_fold, al.artwork, '
-    'ar.uid AS ar_uid, ar.fold AS ar_fold, ar.picture '
+    'ar.uid AS ar_uid, ar.fold AS ar_fold, ar.picture, ar.genres, ar.country '
     'FROM songs s LEFT JOIN albums al ON al.id = s.album_id '
     "LEFT JOIN song_artists sa ON sa.song_id = s.id AND sa.role = 'main' "
     'AND sa.position = 0 LEFT JOIN artists ar ON ar.id = sa.artist_id '
@@ -432,18 +434,28 @@ Map<int, ArtWants> artWants(Database db, {DateTime? now, int? song}) {
         : null;
     // "Ann feat. Bo" is nobody a picture could be of.
     final credit = '${r['artist'] ?? ''}';
-    final picture =
-        r['picture'] == null &&
-            r['ar_fold'] != null &&
+    final artist =
+        r['ar_fold'] != null &&
             r['ar_fold'] != _noArtist &&
             !_several.hasMatch(credit)
         ? r['ar_uid'] as String?
         : null;
+    final picture = r['picture'] == null ? artist : null;
+    final facts =
+        artist != null &&
+            const ['genres', 'country'].any(
+              (f) => artistBlank(r[f]) && !emptiedFacts.contains('$artist|$f'),
+            )
+        ? artist
+        : null;
     final w = ArtWants(
       cover: may(cover) ? cover : null,
       picture: may(picture) ? picture : null,
+      facts: facts != null && may(artistFactsKey(facts)) ? facts : null,
     );
-    if (w.cover != null || w.picture != null) out[r['id'] as int] = w;
+    if (w.cover != null || w.picture != null || w.facts != null) {
+      out[r['id'] as int] = w;
+    }
   }
   return out;
 }
@@ -460,20 +472,50 @@ Map<String, int> artTries(Database db, {DateTime? now}) {
   };
 }
 
-/// Albums whose files may have a cover nobody looked at yet: files here that
-/// weren't, or files of another device that is about and doesn't say it is
-/// done.
-Set<String> _maybeInFiles(Database db, double t) {
+/// The other devices that are about and whose files' covers nobody read yet:
+/// their names, by uid.
+Map<String, String> _behind(Database db, double t) {
   final self = _self(db);
-  final behind = {
+  return {
     for (final r in db.select('SELECT * FROM devices'))
       if (DeviceRecord.fromRow(r) case final d
           when d.uid != self &&
               !d.can.contains(DeviceCan.covers) &&
               d.seen != null &&
               t - _secs(d.seen!) < const Duration(days: 7).inSeconds)
-        d.uid,
+        d.uid: d.name,
   };
+}
+
+/// Covers left to other devices for now, because their files may have them:
+/// how many, and which devices would have to open the app.
+({int covers, List<String> devices}) coversLeft(Database db, {DateTime? now}) {
+  _ensureTables(db);
+  final t = _secs(now ?? DateTime.now());
+  final names = _behind(db, t);
+  if (names.isEmpty) return (covers: 0, devices: const []);
+  final albums = <String>{}, by = <String>{};
+  for (final r in db.select(
+    'SELECT DISTINCT al.uid, l.device FROM art_lookups a '
+    'JOIN albums al ON al.uid = a.uid JOIN songs s ON s.album_id = al.id '
+    'JOIN files f ON f.song_id = s.id JOIN locations l ON l.id = f.location_id '
+    'WHERE al.artwork IS NULL AND a.n = 0 AND a.until > ?',
+    [t],
+  )) {
+    if (names[r['device']] case final name?) {
+      albums.add(r['uid'] as String);
+      by.add(name);
+    }
+  }
+  return (covers: albums.length, devices: by.toList()..sort());
+}
+
+/// Albums whose files may have a cover nobody looked at yet: files here that
+/// weren't, or files of another device that is about and doesn't say it is
+/// done.
+Set<String> _maybeInFiles(Database db, double t) {
+  final self = _self(db);
+  final behind = _behind(db, t).keys.toSet();
   return {
     for (final r in db.select(
       'SELECT DISTINCT al.uid, l.device, l.root IS NOT NULL OR '
@@ -503,6 +545,47 @@ class ArtAnswer {
   final bool later;
 }
 
+/// This song led to nothing for [uid]: after [_songTries] of them it is left
+/// alone for a while. [all] when no other song would help.
+void _tried(
+  Database db,
+  String uid,
+  double t, {
+  bool later = false,
+  bool all = false,
+}) {
+  final was = db.select('SELECT * FROM art_lookups WHERE uid = ?', [
+    uid,
+  ]).firstOrNull;
+  final again = was != null && t - (was['at'] as num) < _rest.inSeconds;
+  db.execute(
+    'INSERT OR REPLACE INTO art_lookups (uid, n, at, until) '
+    'VALUES (?, ?, ?, ?)',
+    [
+      uid,
+      all ? _songTries : (again ? was['n'] as int : 0) + (later ? 0 : 1),
+      t,
+      later ? t + _busy.inSeconds : 0,
+    ],
+  );
+}
+
+/// Fills in the artist [wants] still stands for. Whether anything came of it.
+bool applyArtist(Database db, ArtWants wants, ArtistAnswer a, {DateTime? now}) {
+  if (a.uid != wants.facts) return false;
+  final facts = a.facts;
+  final filled = facts != null && fillArtist(db, a.uid, facts);
+  // Even where not all is known: nobody else would know more.
+  _tried(
+    db,
+    artistFactsKey(a.uid),
+    _secs(now ?? DateTime.now()),
+    later: a.later,
+    all: a.known && !a.later,
+  );
+  return filled;
+}
+
 /// Puts what was found where there is nothing. [wants] is what the song still
 /// stands for ([artWants]). Returns how many pictures it put.
 int applyArt(
@@ -518,16 +601,7 @@ int applyArt(
     if (a.uid != wants.cover && a.uid != wants.picture) continue;
     final p = a.picture;
     if (p == null || !p.fits) {
-      final was = db.select('SELECT * FROM art_lookups WHERE uid = ?', [
-        a.uid,
-      ]).firstOrNull;
-      final again = was != null && t - (was['at'] as num) < _rest.inSeconds;
-      final n = (again ? was['n'] as int : 0) + (a.later ? 0 : 1);
-      db.execute(
-        'INSERT OR REPLACE INTO art_lookups (uid, n, at, until) '
-        'VALUES (?, ?, ?, ?)',
-        [a.uid, n, t, a.later ? t + _busy.inSeconds : 0],
-      );
+      _tried(db, a.uid, t, later: a.later);
       continue;
     }
     final has = _artOf(db, a.uid);

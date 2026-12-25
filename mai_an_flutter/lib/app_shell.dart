@@ -172,9 +172,6 @@ class AppShellState extends State<AppShell> {
       widget.router?.register('sync', _openSync);
       widget.router?.register('update', _openUpdate);
     }
-    if (widget.settings?.workbench != null) {
-      widget.router?.register('workbench', _openWorkbenchRoute);
-    }
     if (widget.settings != null) {
       widget.router?.register('audio', _openAudioRoute);
     }
@@ -563,26 +560,6 @@ class AppShellState extends State<AppShell> {
     unawaited(widget.library.scan());
   }
 
-  /// main.py `_on_notification_navigate`, "workbench": Settings → Metadata,
-  /// and for the cards' buttons, Sync again ("sync") or the suggestions
-  /// selected ("suggestions").
-  void _openWorkbenchRoute(String action) {
-    WidgetsBinding.instance
-      ..addPostFrameCallback((_) {
-        if (!mounted) return;
-        final w = widget.settings!.workbench!;
-        openSettings(context, widget.settings!, initial: SettingsPage.metadata);
-        if (action == 'sync') {
-          w.startSync().ignore();
-        } else if (action == 'suggestions') {
-          // After the page's own reload, which would clear the selection's
-          // source rows.
-          w.reload().then((_) => w.reviewSuggestions()).ignore();
-        }
-      })
-      ..ensureVisualUpdate();
-  }
-
   /// main.py `open_artist_metadata_editor` / `open_genre_metadata_workbench`.
   void _openWorkbench({String? artist, String? genre}) {
     final deps = widget.settings!;
@@ -723,9 +700,6 @@ class AppShellState extends State<AppShell> {
       widget.router
         ?..unregister('sync')
         ..unregister('update');
-    }
-    if (widget.settings?.workbench != null) {
-      widget.router?.unregister('workbench');
     }
     if (widget.settings != null) {
       widget.router?.unregister('audio');

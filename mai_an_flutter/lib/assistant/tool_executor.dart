@@ -13,7 +13,6 @@ import 'runner.dart';
 /// Never throws: any error becomes `{"success": false, "error": ...}` so the
 /// model can reason about it. Tools whose backend belongs to a later stage or
 /// phase (`web_search`, `learn_about`, `find_related_artists` in stage e;
-/// `research_artist_metadata` and
 /// `apply_artist_metadata` in phase 7) call the runner's optional hooks when
 /// provided, and otherwise return a clear error dict the model can read.
 
@@ -26,10 +25,7 @@ typedef ToolHandler =
 
 const _webTools = {'web_search', 'learn_about', 'find_related_artists'};
 const _metadataReadTools = {'get_metadata_status', 'get_artist_metadata'};
-const _metadataWriteTools = {
-  'research_artist_metadata',
-  'apply_artist_metadata',
-};
+const _metadataWriteTools = {'apply_artist_metadata'};
 
 const _transportActionMap = {
   'pause': intentPause,
@@ -615,20 +611,16 @@ Future<Map<String, Object?>> _metadataReadTool(
   if (toolName == 'get_metadata_status') {
     final gaps = await runner.library.getMetadataGapArtists(limit: 2000);
     final cov = await runner.library.getMetadataCoverage(gaps: gaps);
-    final pending = await runner.library.getPendingAiResearch();
     final blocking = [
       for (final g in gaps)
         if (g['gap_severity'] == 0) g['artist_name'],
     ];
-    final pendingSorted = pending.keys.toList()..sort(pyStrCompare);
     return {
       'success': true,
       'artists': cov['artists'] ?? 0,
       'placeable': cov['placeable'] ?? 0,
       'missing_genre_and_country': blocking.take(25).toList(),
       'missing_count': blocking.length,
-      'ai_suggestions_pending': pendingSorted.take(25).toList(),
-      'research_available': await runner.isResearchAvailable(),
       'where_to_review': 'Settings → Metadata',
     };
   }
@@ -642,8 +634,7 @@ Future<Map<String, Object?>> _metadataReadTool(
   }
 
   final enr = await runner.library.getArtistEnrichment(artist) ?? const {};
-  final cached = await runner.library.getAiResearch(artist);
-  final out = <String, Object?>{
+  return {
     'success': true,
     'artist': artist,
     'genres': _genreList(enr['genres']),
@@ -651,17 +642,6 @@ Future<Map<String, Object?>> _metadataReadTool(
     'provenance': pyOr([enr['provenance'], <String, Object?>{}]),
     'file_tags': await runner.library.getArtistSourceGenres(artist),
   };
-  if (cached != null) {
-    final p = cached['payload']! as Map<String, Object?>;
-    out['ai_suggestion'] = {
-      'state': cached['state'],
-      'genres': p['genres'],
-      'country': p['country'],
-      'summary': p['summary'],
-      'confidence': p['confidence'],
-    };
-  }
-  return out;
 }
 
 Future<Row> _nowPlaying(AssistantRunner runner) async {

@@ -51,7 +51,7 @@ class AssistantController extends ChangeNotifier {
   final ValueListenable<PlayerController?>? player;
   final FutureOr<AssistantConfig?> Function()? loadAssistantConfig;
 
-  /// `research_artist_metadata` / `apply_artist_metadata` (phase 7).
+  /// `apply_artist_metadata` (phase 7).
   final ToolHandler? metadataWriteHandler;
   final AssistantRunner? _customRunner;
 

@@ -150,6 +150,8 @@ class FactsService {
     _settings.set('auto_facts', v);
     // Switched on again after the first look: that was the answer to it.
     if (v && reviewing) _settings.set('auto_facts_seen', true);
+    // Off means now: what is on its way is dropped.
+    if (!v) filler.stop();
     if (v && _started) filler.schedule();
     onSwitch?.call();
     onChange?.call();
@@ -165,7 +167,8 @@ class FactsService {
 
   /// What Home shows now, or null: `{ask: 'on', songs}` until it was answered
   /// once, `{ask: 'first', of, …}` with the [status] while the first songs are
-  /// looked up, `{ask: 'look', filled, covers, pictures, art}` after them. Not
+  /// looked up, `{ask: 'look', filled, covers, pictures, artists, art}` after
+  /// them. Not
   /// when another computer does it, or was told not to.
   Map<String, Object?>? card() {
     final answered = _settings.get('auto_facts') != null;
@@ -186,7 +189,8 @@ class FactsService {
         for (final k in const ['state', 'read', 'now', 'looked']) k: ?n[k],
         'of': min(firstLook, looked + waiting),
       },
-      for (final k in const ['filled', 'covers', 'pictures']) k: n[k],
+      for (final k in const ['filled', 'ids', 'covers', 'pictures', 'artists'])
+        k: n[k],
       'art': [
         for (final a in foundArt(_cat.db, limit: 8))
           {'hash': a['hash'], 'artist': a['title'] == null},
@@ -231,7 +235,7 @@ class FactsService {
   /// What the page or a phone asks for: `{on}`, `{go: true}` (the first
   /// results are fine), `{undo: uid}` (a song, album or artist) or `{undoAll:
   /// true}`; with nothing, only how it stands. Answers [status] with the
-  /// `recent` songs and the `art` found.
+  /// `recent` songs, the `art` and the `artistFacts` found.
   Map<String, Object?> act(Map<String, Object?> b) {
     if (b['go'] == true) goOn();
     if (b['on'] case final bool v) setOn(v);
@@ -246,6 +250,7 @@ class FactsService {
       'undone': ?undone,
       'recent': recent(),
       'art': foundArt(_cat.db, limit: 200),
+      'artistFacts': foundArtists(_cat.db, limit: 200),
     };
   }
 

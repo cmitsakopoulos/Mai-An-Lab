@@ -391,7 +391,7 @@ List<Map<String, Object?>> agentTools() => [
   {
     "name": "get_metadata_status",
     "description":
-        "Metadata health: how many artists Auto-Play can place (have a genre or country), which artists have neither, and AI suggestions waiting for review. Use for 'which artists are missing info', 'is my metadata OK'.",
+        "Metadata health: how many artists Auto-Play can place (have a genre or country) and which artists have neither. Use for 'which artists are missing info', 'is my metadata OK'.",
     "parameters": {
       "type": "object",
       "properties": <String, Object?>{},
@@ -401,27 +401,11 @@ List<Map<String, Object?>> agentTools() => [
   {
     "name": "get_artist_metadata",
     "description":
-        "The stored genres and country of one library artist, where each came from, and any AI suggestion on file.",
+        "The stored genres and country of one library artist and where each came from.",
     "parameters": {
       "type": "object",
       "properties": {
         "artist": {"type": "string", "description": "Artist name."},
-      },
-      "required": ["artist"],
-    },
-  },
-  {
-    "name": "research_artist_metadata",
-    "description":
-        "Search the web (Google, with sources) for a library artist's genres and country. Saves the answer only as a SUGGESTION for review; changes nothing. Use when the user asks who an artist is, or to fill in a missing genre/country.",
-    "parameters": {
-      "type": "object",
-      "properties": {
-        "artist": {"type": "string", "description": "Artist name."},
-        "refresh": {
-          "type": "boolean",
-          "description": "Search again even if an answer is cached.",
-        },
       },
       "required": ["artist"],
     },
@@ -429,7 +413,7 @@ List<Map<String, Object?>> agentTools() => [
   {
     "name": "apply_artist_metadata",
     "description":
-        "Save genres and/or a country for one or MANY library artists in one call (this changes what Auto-Play does). By default the genres REPLACE what the artists had — use this to correct a wrong genre; mode='add' keeps existing tags. Omit genres and country to accept a single artist's pending AI suggestion. Always confirms with the user first.",
+        "Save genres and/or a country for one or MANY library artists in one call (this changes what Auto-Play does). By default the genres REPLACE what the artists had — use this to correct a wrong genre; mode='add' keeps existing tags. Always confirms with the user first.",
     "parameters": {
       "type": "object",
       "properties": {

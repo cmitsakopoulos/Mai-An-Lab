@@ -383,28 +383,6 @@ class ReleaseFetcher {
     return (null, status);
   }
 
-  /// An artist's picture on Deezer's free API (4.2.0), for the Mac's artist
-  /// tiles: the first result whose name matches exactly. '' when there is
-  /// none (or only Deezer's blank silhouette), null when Deezer can't be
-  /// reached.
-  Future<String?> deezerArtistPicture(String name) async {
-    final target = normReleaseText(name);
-    if (target.isEmpty) return '';
-    final found = await _deezerGet('search/artist', {'q': name, 'limit': '10'});
-    if (found == null) return null;
-    final list = found['data'];
-    if (list is! List) return '';
-    for (final a in list) {
-      if (a is! Map<String, Object?>) continue;
-      if (normReleaseText('${a['name'] ?? ''}') != target) continue;
-      final pic = '${a['picture_big'] ?? a['picture_medium'] ?? ''}';
-      // Deezer's stand-in for "no picture" has an empty image hash.
-      if (!pic.startsWith('https://') || pic.contains('/artist//')) return '';
-      return pic;
-    }
-    return '';
-  }
-
   /// Album covers to choose from for the Mac's tag editor (4.2.0):
   /// MusicBrainz release groups matching [album] (and [artist]), each with
   /// its Cover Art Archive images. MusicBrainz and the archive are open

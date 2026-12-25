@@ -12,7 +12,6 @@ import {renderMcp, initMcp} from '/js/mcp.js';
 import {renderPageAccess, initPageAccess} from '/js/page_access.js';
 import {renderHousehold} from '/js/household.js';
 import {renderBackup} from '/js/backup.js';
-import {forgetArtists} from '/js/covers.js';
 import {app} from '/js/state.js';
 import {
   $, post, el, hhmm, sw, fill, badge, btn, qrPair, viaOf, awaySince,
@@ -50,7 +49,7 @@ const FAMILIES = [
   [/^appearance\.show_(playlists|genres|artists|albums|tracks)$/, 'Library tabs'],
   [/^appearance\.(glass_opacity|pill_style|accent_color)$/, 'Colours and glass'],
   [/^soulseek\./, 'Soulseek'],
-  [/^landing\./, 'Search landing'], [/^general\.auto_enrich/, 'Metadata'],
+  [/^landing\./, 'Search landing'],
   [/^assistant\.(gemini_|load_models)/, 'Gemini'], [/^assistant\.ollama_/, 'Ollama'],
   [/^(appearance\.show_jarvis|assistant\.)/, 'Assistant'],
   [/^haptics\./, 'Haptics'], [/^permissions\./, 'Permissions'],
@@ -481,7 +480,7 @@ function renderMacBlocks(s) {
   $('loginRow').hidden = !!s.container;
   $('loginT').textContent = s.headless || s.role === 'server' ? 'Start with the computer' : 'Open at login';
   $('loginX').textContent = s.headless || s.role === 'server' ? 'Runs as a service, so the phone finds it after a restart.' : 'Start in the background when you log in to this computer.';
-  sw('notify', s.notify); sw('login', s.login_item); sw('artistPics', !!s.artist_pictures);
+  sw('notify', s.notify); sw('login', s.login_item);
   renderCompanionUpdate(s);
   const addr = s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network';
   fill('pairRight', !s.services.phone ? badge('Off', 'warn') : linked(s) ? badge('Live', 'ok') : live ? badge('Connected', 'ok') : null);
@@ -722,11 +721,6 @@ export function initSettings() {
   }
   $('notify').addEventListener('change', e => post('/api/notify', {on: e.target.checked}));
   $('cuAuto').addEventListener('change', e => post('/api/companion-update/auto', {on: e.target.checked}));
-  $('artistPics').addEventListener('change', e => {
-    if (app.S) app.S.artist_pictures = app.S.artist_art = e.target.checked;
-    if (e.target.checked) forgetArtists();
-    post('/api/artist-pictures', {on: e.target.checked});
-  });
   $('login').addEventListener('change', e => post('/api/login-item', {on: e.target.checked}));
   $('setOpenSound').addEventListener('click', () => go('audio'));
   $('setOpenCare').addEventListener('click', () => go('hub/care'));

@@ -10,6 +10,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show Catalogue;
 import 'package:mai_an_lab/core/py_json.dart';
 import 'package:mai_an_lab/core/py_num.dart';
 import 'package:mai_an_lab/data/graph_build.dart';
@@ -62,7 +63,22 @@ Future<(Database, Directory)> openScenario(List<dynamic> setup) async {
   seed.close();
   // Opened as the app opens it: the Flet rows are adopted into the catalogue.
   await (await LibraryRepository.open(path, writable: true)).close();
-  return (sqlite3.open(path), dir);
+  final db = sqlite3.open(path);
+  // The recorded model also counted guesses and artists with no songs, which
+  // the library doesn't keep (5.3): they are put in here.
+  final artists = Catalogue(db).entities;
+  for (final s in setup.cast<List<dynamic>>()) {
+    if (!(s[0] as String).startsWith('INSERT INTO artist_enrichment (')) {
+      continue;
+    }
+    final [name as String, genres, status, ...] = s[1] as List;
+    if (status != 'ok' && status != 'lowconfidence') continue;
+    db.execute('UPDATE artists SET genres = ? WHERE id = ?', [
+      genres,
+      artists.artist(name),
+    ]);
+  }
+  return (db, dir);
 }
 
 Map<String, List<double>> storedCoords(Database db) => {

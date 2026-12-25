@@ -482,10 +482,12 @@ class RemoteSettingsService {
             'value': tabVisible('tracks', true),
           },
           {
-            'key': 'landing.show_new_releases',
+            'key': 'landing.new_releases',
             'type': 'bool',
             'label': 'Search landing: New releases',
-            'help': 'What the Search tab shows before you type.',
+            'help':
+                'Looks online once a day for new releases by your artists. '
+                'Off until you switch it on.',
             'value': c.landing.newReleases,
           },
           {
@@ -764,16 +766,8 @@ class RemoteSettingsService {
       {
         'id': 'metadata',
         'title': 'Library & Metadata',
-        'subtitle': 'Automatic enrichment and library behaviour',
+        'subtitle': 'Missing details and library behaviour',
         'fields': [
-          {
-            'key': 'general.auto_enrich_metadata',
-            'type': 'bool',
-            'label': 'Auto-enrich artist metadata',
-            'help':
-                'Runs the artist-metadata enrichment pass at launch and after library scans.',
-            'value': c.autoEnrichMetadata,
-          },
           {
             'key': 'general.fill_song_details',
             'type': 'bool',

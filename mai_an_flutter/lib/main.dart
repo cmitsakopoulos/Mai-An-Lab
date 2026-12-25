@@ -39,12 +39,10 @@ import 'downloads/download_queue.dart';
 import 'library/browse_controller.dart';
 import 'library/playlist_undo.dart';
 import 'library/library_controller.dart';
-import 'library/artist_pictures.dart';
 import 'library/library_pictures.dart';
 import 'library/playlist_cover.dart' show coverFileFor, forgetCoverArt;
 import 'library/song_cover.dart' show SongCovers;
 import 'library/track_menu.dart' show sidecarCover;
-import 'metadata/metadata_ai.dart';
 import 'metadata/metadata_service.dart';
 import 'metadata/song_facts.dart';
 import 'metadata/workbench_controller.dart';
@@ -311,29 +309,19 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     final battery = BatteryCheck(syncPrefs);
     ProgressNotifier.onLongJob = () => unawaited(battery.check());
   }
-  // main.py's automatic artist-metadata pass and refresh_walk_models.
+  // main.py's refresh_walk_models.
   final metadata = MetadataService(
     repository: () => library.repository,
     reloadLibrary: library.reload,
-    autoEnrichEnabled: () => settings.config.autoEnrichMetadata,
-    preferredProvider: () =>
-        syncPrefs.getString('sync_provider', 'musicbrainz'),
   );
   if (writable) {
-    library.onIndexed = metadata.schedule;
     library.autoAnalyseEnabled = () => settings.config.dsp.autoAnalyse;
   }
-  MetadataResearcher researcherFor(LibraryRepository repo) =>
-      MetadataResearcher(
-        repo: repo,
-        loadConfig: () => settings.config.assistant,
-      );
   // Settings → Metadata (the workbench); a read-only library has none.
   final workbench = writable
       ? WorkbenchController(
           repository: () => library.repository,
           service: metadata,
-          researcher: researcherFor,
           prefs: syncPrefs,
         )
       : null;
@@ -572,7 +560,6 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     loadAssistantConfig: () => settings.config.assistant,
     metadataWriteHandler: buildMetadataWriteHandler(
       repository: () => library.repository,
-      researcher: researcherFor,
       refreshWalkModels: metadata.refreshWalkModels,
     ),
     voice: FlutterVoiceBackend(),
@@ -967,23 +954,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     loadConfig: () => settings.config.assistant,
   ).registerRpc(sync.rpc);
   // Album covers for the Mac's Home, Library and playlists (3.3, step 1e).
-  // Artist pictures for the Mac (4.2.0): Deezer's free API, like new
-  // releases, fetched and kept by the phone.
-  final artistPictures = ArtistPictures(
-    dir: Directory('$dataDir/artist_art'),
-    find: coverFetcher.deezerArtistPicture,
-    download: (u) async {
-      final got = await RemoteSearchService.fetchLimited(
-        u,
-        maxBytes: ArtistPictures.maxBytes + 1,
-        allow: isReleaseCoverHost,
-      );
-      if (got == null || !got.contentType.startsWith('image/')) return null;
-      return got.bytes.length > ArtistPictures.maxBytes ? const [] : got.bytes;
-    },
-  );
   RemoteArtService(
-    artists: artistPictures,
     resolve: (path) async {
       final t = (await library.tracksBrief([path]))[path];
       return t == null ? null : coverFileFor(t);
@@ -1152,10 +1123,10 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
           }),
           inSight: () => ProgressNotifier.appInForeground,
           reloadLibrary: library.reload,
+          refreshStations: metadata.refreshWalkModels,
           told: syncPrefs.getBool,
           tell: (k) => unawaited(syncPrefs.set(k, true)),
           metered: sync.meteredProbe,
-          turn: metadata.whenIdle,
           userAgent: factsAgent,
           fileCover: MaianNative.makesSmallCovers ? fileCoverOf : null,
         )
@@ -1172,20 +1143,20 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       if (library.dataGeneration == seen) return;
       seen = library.dataGeneration;
       unawaited(LibraryPictures.refresh());
+      unawaited(songFacts.artistsMoved());
     }
 
     library.addListener(look);
     unawaited(loaded.then((_) => LibraryPictures.refresh()));
+    unawaited(loaded.then((_) => songFacts.artistsMoved()));
+    settings.addListener(songFacts.switched);
     SongCovers.changed.addListener(() {
       if (player.value?.backend case final AudioPlayerHandler b) {
         b.libraryCoversChanged();
       }
     });
     coversEdited = songFacts.coversEdited;
-    library.onIndexed = () {
-      metadata.schedule();
-      songFacts.schedule();
-    };
+    library.onIndexed = songFacts.schedule;
   }
   settingsDeps = SettingsDeps(
     iphoneSharing: iphoneSharing,
@@ -1460,9 +1431,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   if (writable) unawaited(library.ensureGraphBuilt());
   // main.py `ensure_new_releases_refresh` + `_prune_caches_async`.
   if (writable) {
-    // main.py: the artist-metadata catch-up, once per launch and well
-    // behind the UI; then the new-releases daily gate.
-    metadata.scheduleBoot();
+    // The new-releases daily gate, where it is switched on.
     songFacts?.schedule(SongFacts.bootDelay);
     releasesScheduler.ensureRefresh(delay: NewReleasesScheduler.bootDelay);
   }

@@ -20,7 +20,10 @@ import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/ui/app_switch.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
-/// Knows every song and gives it an ISRC and a year.
+/// Called while a source is asked.
+void Function()? asking;
+
+/// Knows every song and gives it an ISRC, a year and its artist's country.
 class _Knows implements SongSource {
   _Knows(this.witness, this.asked);
   @override
@@ -31,6 +34,7 @@ class _Knows implements SongSource {
   @override
   Future<List<Candidate>> find(SongQuery q) async {
     asked.add(q.title);
+    asking?.call();
     return [
       Candidate(
         source: name,
@@ -41,12 +45,14 @@ class _Knows implements SongSource {
         album: q.album,
         seconds: q.seconds,
         isrcs: {'USABC120000${q.id}'},
+        albumDate: '1997',
+        firstDate: '1997',
       ),
     ];
   }
 
   @override
-  Future<Candidate> complete(Candidate c) async => c;
+  Future<Candidate> complete(Candidate c, SongQuery q) async => c;
   @override
   void close() {}
 }
@@ -55,13 +61,15 @@ void main() {
   late Directory dir;
   late LibraryRepository repo;
   final asked = <String>[], told = <String>{};
-  var on = true, sight = true, mobile = false, reloads = 0;
+  var on = true, sight = true, mobile = false, reloads = 0, stations = 0;
   CompanionClient? client;
 
   Future<void> open() async {
     asked.clear();
     told.clear();
     (on, sight, mobile, reloads) = (true, true, false, 0);
+    stations = 0;
+    asking = null;
     client = null;
     dir = Directory.systemTemp.createTempSync('song_facts');
     repo = await LibraryRepository.open(
@@ -97,6 +105,7 @@ void main() {
       on = v;
       return true;
     },
+    refreshStations: () async => stations++,
     inSight: () => sight,
     metered: () async => mobile,
     reloadLibrary: () async => reloads++,
@@ -160,6 +169,75 @@ void main() {
       mobile = false;
       await f.filler.run();
       expect(asked, isNotEmpty);
+    });
+
+    test(
+      'switched off in the settings, what is on its way is dropped',
+      () async {
+        asking = () {
+          on = false;
+          f.switched();
+        };
+        await f.filler.run();
+        expect(asked, isNotEmpty);
+        await f.refresh();
+        expect((f.view!.filled, f.view!.ids), (0, 0));
+        asking = null;
+        on = true;
+        f.switched();
+        await f.filler.run();
+        await f.refresh();
+        expect(f.view!.filled, 2);
+      },
+    );
+
+    test('Auto-Play follows when genres of artists came', () async {
+      await f.artistsMoved();
+      expect(stations, 0, reason: 'what was there at the start is known');
+      await repo.debugExecute([
+        (
+          'UPDATE artists SET genres = \'[{"name": "rock", "count": 1}]\', '
+              "country = 'GR', found = 'country,genres'",
+          const [],
+        ),
+      ]);
+      await f.artistsMoved();
+      await f.artistsMoved();
+      expect(stations, 1);
+      await f.refresh();
+      expect(
+        (f.view!.artists, foundLine(f.view!)),
+        (1, 'genre or country of 1 artist'),
+      );
+      final a = f.view!.artistFacts.single;
+      expect(
+        [a['artist'], a['country'], a['genres']],
+        [
+          'Ana',
+          'GR',
+          ['rock'],
+        ],
+      );
+      await f.act({'undo': a['uid']});
+      expect((f.view!.artists, foundLine(f.view!)), (0, ''));
+    });
+
+    test('what it says was found, and what it waits for', () {
+      FactsView v(Map<String, Object?> j) => FactsView.of({'on': true, ...j});
+      expect(
+        foundLine(v({'filled': 2, 'covers': 1, 'ids': 9})),
+        '2 songs, 1 cover',
+      );
+      expect(foundLine(v({'ids': 9})), 'only IDs, for 9 songs');
+      expect(
+        coversLine(
+          v({
+            'left': 1,
+            'leftTo': ['Pixel'],
+          }),
+        ),
+        startsWith('1 cover waits for Pixel'),
+      );
     });
 
     test('Home asks once, unless there is a computer to ask at', () async {

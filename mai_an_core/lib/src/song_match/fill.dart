@@ -6,6 +6,7 @@ import '../catalogue.dart';
 import '../household.dart' show DeviceCan, DeviceRecord;
 import '../roles.dart' show DeviceRole;
 import 'art.dart';
+import 'artists.dart';
 import 'engine.dart';
 import 'judge.dart';
 import 'sources.dart';
@@ -18,6 +19,9 @@ const kFillAuthor = 'auto';
 
 /// The fields the matcher may fill.
 const kFactFields = {'mb_recording', 'isrc', 'track_no', 'year', 'genre'};
+
+/// Those people see; the others are ids that make the next lookup surer.
+const kShownFields = {'track_no', 'year', 'genre'};
 
 /// How long a song is left alone after it was looked up with this result.
 Duration restAfter(Verdict v) => switch (v) {
@@ -35,19 +39,24 @@ class FillPlan {
     required this.verdict,
     this.fills = const {},
     this.art = const [],
+    this.artist,
   });
 
-  factory FillPlan.of(SongFinding f, {List<ArtAnswer> art = const []}) =>
-      FillPlan(
-        art: art,
-        id: f.query.id,
-        key: lookupKey(f.query),
-        verdict: f.verdict,
-        fills: {
-          for (final x in f.fields)
-            if (x.action == FieldAction.fill) x.field: x.value,
-        },
-      );
+  factory FillPlan.of(
+    SongFinding f, {
+    List<ArtAnswer> art = const [],
+    ArtistAnswer? artist,
+  }) => FillPlan(
+    art: art,
+    artist: artist,
+    id: f.query.id,
+    key: lookupKey(f.query),
+    verdict: f.verdict,
+    fills: {
+      for (final x in f.fields)
+        if (x.action == FieldAction.fill) x.field: x.value,
+    },
+  );
 
   final int id;
 
@@ -58,6 +67,9 @@ class FillPlan {
 
   /// Pictures looked for on the way.
   final List<ArtAnswer> art;
+
+  /// The song's artist, when that was asked too.
+  final ArtistAnswer? artist;
 }
 
 /// What a lookup's answer hangs on: when one of these changes, the song is
@@ -80,17 +92,18 @@ void _ensureLookups(Database db) => db.execute('''
 
 double _secs(DateTime t) => t.millisecondsSinceEpoch / 1000;
 
-bool _lacks(SongQuery q) => {
+Set<String> _lacks(SongQuery q) => {
   if (q.mbRecording == null) 'mb_recording',
   if (q.isrc == null) 'isrc',
   if (q.trackNo == null) 'track_no',
   if (q.year == null) 'year',
   if (q.genre == null) 'genre',
-}.difference(q.locked).isNotEmpty;
+}.difference(q.locked);
 
-/// The songs to look up now, newest first: those that lack something and
-/// weren't looked up lately, and one for each album without a cover and
-/// artist without a picture (unless [art] is false).
+/// The songs to look up now: those that lack something and weren't looked up
+/// lately, and one for each album without a cover and artist without a
+/// picture or genres and a country (unless [art] is false). First those with
+/// a gap people see, then those that only lack an id; newest first.
 List<SongQuery> songsToFill(
   Database db, {
   int? limit,
@@ -126,15 +139,25 @@ List<SongQuery> songsToFill(
     return i == (tries[uid] ?? 0);
   }
 
-  final out = <SongQuery>[];
+  final out = <SongQuery>[], ids = <SongQuery>[];
   for (final q in songsToMatch(db, all: true).reversed) {
     final w = wants[q.id];
     final cover = turn(w?.cover), picture = turn(w?.picture);
-    if (!cover && !picture && !(_lacks(q) && due(q))) continue;
-    out.add(w == null ? q : q.wanting(cover: w.cover, picture: w.picture));
-    if (out.length == limit) break;
+    final facts = turn(w?.facts == null ? null : artistFactsKey(w!.facts!));
+    final lacks = _lacks(q);
+    if (!cover && !picture && !facts && !(lacks.isNotEmpty && due(q))) {
+      continue;
+    }
+    final seen = cover || picture || facts || lacks.any(kShownFields.contains);
+    (seen ? out : ids).add(
+      w == null
+          ? q
+          : q.wanting(cover: w.cover, picture: w.picture, facts: w.facts),
+    );
+    if (out.length == limit) return out;
   }
-  return out;
+  out.addAll(ids);
+  return limit == null || out.length <= limit ? out : out.sublist(0, limit);
 }
 
 /// Does what [p] says to its song, unless the song changed since it was
@@ -163,13 +186,12 @@ int applyFill(Catalogue cat, FillPlan p, {DateTime? now}) {
     };
     if (fills.isNotEmpty) cat.fillSong(p.id, fills, author: kFillAuthor);
     var got = 0;
-    if (p.art.isNotEmpty) {
-      got = applyArt(
-        db,
-        artWants(db, now: now, song: p.id)[p.id] ?? const ArtWants(),
-        p.art,
-        now: now,
-      );
+    final artist = p.artist;
+    if (p.art.isNotEmpty || artist != null) {
+      final wants =
+          artWants(db, now: now, song: p.id)[p.id] ?? const ArtWants();
+      got = applyArt(db, wants, p.art, now: now);
+      if (artist != null && applyArtist(db, wants, artist, now: now)) got++;
     }
     db.execute(
       'INSERT OR REPLACE INTO song_lookups (uid, key, verdict, at) '
@@ -201,7 +223,9 @@ bool _yearFits(Database db, Map<String, Object?> song, String year) {
   return others.isEmpty || others.any((y) => y.startsWith(year));
 }
 
-/// What was filled in on this device and still stands, newest first:
+/// What was filled in on this device and still stands: songs that got
+/// something people see ([kShownFields]) before those with only an ID, newest
+/// first:
 /// `{song, uid, title, artist, album, rev, at, fields: {field: value}}`.
 List<Map<String, Object?>> recentFills(Database db, {int limit = 100}) => [
   for (final r in db.select(
@@ -209,7 +233,9 @@ List<Map<String, Object?>> recentFills(Database db, {int limit = 100}) => [
     's.album, json_group_object(r.field, r.after) AS fields '
     'FROM song_revisions r JOIN songs s ON s.id = r.song_id '
     'WHERE r.author = ? AND $_stands '
-    'GROUP BY r.song_id, r.rev ORDER BY MAX(r.id) DESC LIMIT ?',
+    'GROUP BY r.song_id, r.rev ORDER BY '
+    "MAX(r.field IN (${kShownFields.map((f) => "'$f'").join(', ')})) DESC, "
+    'MAX(r.id) DESC LIMIT ?',
     [kFillAuthor, limit],
   ))
     {
@@ -234,7 +260,7 @@ const _stands =
 /// emptied on purpose). Returns how many changed.
 int undoFills(Catalogue cat, {String? uid}) {
   final art = uid == null || uid.startsWith('a:') || uid.startsWith('b:')
-      ? undoArt(cat, uid: uid)
+      ? undoArt(cat, uid: uid) + undoArtists(cat.db, uid: uid)
       : 0;
   final songs = <int>{};
   cat.db.execute('SAVEPOINT unfill');
@@ -275,12 +301,21 @@ int songsLooked(Database db) {
 }
 
 /// How far it is: `songs` that can be looked up, how many are `waiting`, how
-/// many were `looked` up here ([songsLooked]) and `filled` here, and the
-/// `covers` and artists' `pictures` found online.
-Map<String, int> fillCounts(Database db, {DateTime? now}) {
-  final art = artCounts(db);
+/// many were `looked` up here ([songsLooked]) and `filled` here with something
+/// people see ([kShownFields]; `ids` got only the rest), the `covers`,
+/// artists' `pictures` and `artists` found online, and the covers `left` to
+/// other devices for now, `leftTo` those ([coversLeft]).
+Map<String, Object> fillCounts(Database db, {DateTime? now}) {
+  final art = artCounts(db), left = coversLeft(db, now: now);
   int n(String sql, [List<Object?> args = const []]) =>
       db.select(sql, args).first.columnAt(0) as int;
+  int songsWith(Set<String> fields) => n(
+    'SELECT COUNT(DISTINCT r.song_id) FROM song_revisions r '
+    'JOIN songs s ON s.id = r.song_id WHERE r.author = ? AND $_stands '
+    "AND r.field IN (${fields.map((f) => "'$f'").join(', ')})",
+    [kFillAuthor],
+  );
+  final all = songsWith(kFactFields), shown = songsWith(kShownFields);
   return {
     'songs': n(
       "SELECT COUNT(*) FROM songs WHERE COALESCE(TRIM(title), '') != '' "
@@ -288,13 +323,13 @@ Map<String, int> fillCounts(Database db, {DateTime? now}) {
     ),
     'waiting': songsToFill(db, now: now).length,
     'looked': songsLooked(db),
-    'filled': n(
-      'SELECT COUNT(DISTINCT r.song_id) FROM song_revisions r '
-      'JOIN songs s ON s.id = r.song_id WHERE r.author = ? AND $_stands',
-      [kFillAuthor],
-    ),
+    'filled': shown,
+    'ids': all - shown,
     'covers': art.covers,
     'pictures': art.pictures,
+    'artists': foundArtistCount(db),
+    'left': left.covers,
+    'leftTo': left.devices,
   };
 }
 

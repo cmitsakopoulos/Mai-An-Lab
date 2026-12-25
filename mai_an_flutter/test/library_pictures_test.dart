@@ -65,7 +65,7 @@ class _Shop implements SongSource {
   }
 
   @override
-  Future<Candidate> complete(Candidate c) async => c;
+  Future<Candidate> complete(Candidate c, SongQuery q) async => c;
   @override
   void close() {}
 }

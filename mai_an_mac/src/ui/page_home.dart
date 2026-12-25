@@ -114,7 +114,7 @@ function factsCard(s) {
     el('div', {class: 'thumb'}, icon('disc')),
     el('div', {class: 'grow', style: 'min-width:280px;flex-basis:420px'}, ...(ask ? [
       el('h2', {}, 'Fill in missing details?'),
-      el('div', {class: 'lede'}, 'Covers, artist pictures, years, genres and track numbers that your songs lack can be looked up. Only gaps are filled: nothing you have changes, your music files stay as they are, and all of it can be undone.'),
+      el('div', {class: 'lede'}, 'Covers, artist pictures, years, genres and track numbers that your songs lack can be looked up. Only gaps are filled, and only where sources agree: nothing you have changes, your music files stay as they are, and all of it can be undone.'),
       el('div', {class: 'small mute', style: 'margin-top:6px'}, 'Song and artist names are sent to MusicBrainz, Deezer and iTunes. Pictures come from Deezer and the Cover Art Archive. It takes ' + lookupTime(f.songs) + ' on this computer, for all your devices. After the first 20 songs it stops and shows you what it found.'),
     ] : [
       el('h2', {}, found ? 'Does this look right?' : 'Nothing found yet'),

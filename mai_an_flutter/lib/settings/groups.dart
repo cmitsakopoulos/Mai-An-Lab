@@ -301,7 +301,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
       'library_stats': landing('show_library_stats'),
       'top_artists': landing('show_top_artists'),
       'top_genres': landing('show_top_genres'),
-      'new_releases': landing('show_new_releases'),
+      'new_releases': _toBool(c.value('landing', 'new_releases'), false),
       'playlists': tab('playlists', true),
       'genres': tab('genres', true),
       'artists': tab('artists', true),
@@ -359,7 +359,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
           'show_library_stats': s['library_stats'],
           'show_top_artists': s['top_artists'],
           'show_top_genres': s['top_genres'],
-          'show_new_releases': s['new_releases'],
+          'new_releases': s['new_releases'],
         },
         'general': {
           'startup_page': s['startup_page'],
@@ -585,7 +585,10 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
               child: tickRow(
                 title: 'Search before you type',
                 icon: Icons.search_rounded,
-                info: 'What the Search tab shows before you type.',
+                info:
+                    'What the Search tab shows before you type. New From Your '
+                    'Artists looks online once a day, so it is off until you '
+                    'tick it.',
                 items: const [
                   ('new_releases', 'New From Your Artists', null),
                   ('most_listened', 'Most Listened Tracks', null),

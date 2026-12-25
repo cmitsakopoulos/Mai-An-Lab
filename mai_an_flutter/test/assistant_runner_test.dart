@@ -316,12 +316,6 @@ class _FakeLibrary implements AssistantLibrary {
   Future<Row?> getArtistEnrichment(String name) async => null;
 
   @override
-  Future<Row?> getAiResearch(String artistName) async => null;
-
-  @override
-  Future<Map<String, Object?>> getPendingAiResearch() async => const {};
-
-  @override
   Future<List<String>> getArtistSourceGenres(String artistName) async =>
       const [];
 

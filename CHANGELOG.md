@@ -24,10 +24,17 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   Tools → Metadata and Settings → Metadata show it all, with Undo and Undo
   all; what you undo stays empty. One computer does it for all your devices,
   or the phone itself without one (while the app is open, not on mobile data).
-  Song and artist names go to those services.
+  Song and artist names go to those services. A genre is filled in only when
+  the shop's and MusicBrainz's agree. Switching it off stops it at once.
   While it works you can see it: Home shows how the first 20 are coming along,
   and Tools → Metadata and Settings → Metadata show a progress bar, the song
   just checked and what was found.
+  *(Untested on devices.)*
+- **Artists' genres and countries come with it** (phone and Companion). They
+  are found through a matched song, not the name alone, kept once in the
+  library for all your devices, listed with Undo, and used by Auto-Play. What
+  you set yourself always stays. What the phone knew of artists moves into the
+  library on first start; matches that were never confirmed are left behind.
   *(Untested on devices.)*
 - **Covers and artist pictures in the library** (phone and Companion). With the
   same switch on, small copies of the covers in your files are kept in the
@@ -357,6 +364,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **Nothing is looked up by itself unless you switch it on.** That includes
+  *New From Your Artists* on Home, which is off until you tick it again in
+  Settings → Appearance.
 - **Punch hits harder and on time** (Android and Companion). It looks 20 ms
   ahead, so the start of a hit is lifted too, and its bands no longer cancel
   each other where they meet. A loud song is turned down a little first, up
@@ -670,6 +680,11 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Removed
 
+- **The older ways of looking artists up**, now that missing details fill
+  themselves in: *Sync* with MusicBrainz, AI research (also Jarvis's), the
+  pass at every start with its setting, the phone's own artist picture
+  search, and *Find on MusicBrainz* in the Companion. Editing by hand stays,
+  and so do the suggestions from your files' genres.
 - **Dynamism**, on the phone and in the Companion. Punch does the same work
   hit by hit instead of turning the whole song up. Analysing new tracks
   stays: Auto-Play and the Acoustic Network use it.

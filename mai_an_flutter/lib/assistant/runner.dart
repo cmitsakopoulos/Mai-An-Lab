@@ -100,12 +100,9 @@ abstract class AssistantLibrary {
   Future<int> createPlaylist(String name);
   Future<void> addTrackToPlaylist(int playlistId, String path);
 
-  /// Read-only metadata queries (`get_artist_enrichment`, `get_ai_research`,
-  /// `get_pending_ai_research`, `get_artist_source_genres`,
+  /// Read-only metadata queries (`get_artist_enrichment`, `get_artist_source_genres`,
   /// `get_metadata_gap_artists`, `get_metadata_coverage`).
   Future<Row?> getArtistEnrichment(String name);
-  Future<Row?> getAiResearch(String artistName);
-  Future<Map<String, Object?>> getPendingAiResearch();
   Future<List<String>> getArtistSourceGenres(String artistName);
   Future<List<Row>> getMetadataGapArtists({required int limit});
   Future<Row> getMetadataCoverage({List<Row>? gaps});
@@ -622,14 +619,12 @@ class AssistantRunner {
     WebResearcher? webResearcher,
     this.webToolHandler,
     this.metadataWriteHandler,
-    bool Function()? researchAvailable,
   }) : random = random ?? SystemAssistantRandom(),
        now = now ?? DateTime.now,
        _loadHistory = loadHistory ?? (() async => const []),
        _engineFactory = engineFactory ?? _defaultEngineFactory,
        webResearcher =
-           webResearcher ?? WebResearcher(loadConfig: loadAssistantConfig),
-       _researchAvailableOverride = researchAvailable;
+           webResearcher ?? WebResearcher(loadConfig: loadAssistantConfig);
 
   final AssistantLibrary library;
   final AssistantPlayer player;
@@ -662,16 +657,6 @@ class AssistantRunner {
   /// Optional test/phase hooks.
   final ToolHandler? webToolHandler;
   final ToolHandler? metadataWriteHandler;
-
-  final bool Function()? _researchAvailableOverride;
-
-  /// `metadata_ai.research_available()`: true when a Gemini API key is set
-  /// (or overridden in tests).
-  Future<bool> isResearchAvailable() async {
-    final override = _researchAvailableOverride;
-    if (override != null) return override();
-    return webResearcher.isResearchAvailable();
-  }
 
   final List<String> _recent = [];
   static const _recentCap = 50;

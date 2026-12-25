@@ -273,6 +273,26 @@ class SyncEngine implements SyncHooks {
         rethrow;
       }
     }
+    if (state('artist_found_read') == null) {
+      // Likewise which facts of an artist were found online.
+      db.execute('SAVEPOINT sync_artist_found');
+      try {
+        e.quiet(() {
+          for (final r in db.select(
+            "SELECT DISTINCT key FROM sync_log WHERE entity = 'artist' "
+            "AND field = 'found'",
+          )) {
+            e._readable(() => e._facts('artist', r['key'] as String));
+          }
+        });
+        init('artist_found_read', 1);
+        db.execute('RELEASE sync_artist_found');
+      } catch (_) {
+        db.execute('ROLLBACK TO sync_artist_found');
+        db.execute('RELEASE sync_artist_found');
+        rethrow;
+      }
+    }
     if (state('device_gone_read') == null) {
       // An older build may already have relayed that a device was forgotten.
       db.execute('SAVEPOINT sync_device_gone');

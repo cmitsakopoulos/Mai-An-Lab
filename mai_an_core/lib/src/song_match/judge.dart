@@ -148,6 +148,7 @@ class SongFinding {
     required this.unavailable,
     this.covers = const [],
     this.artistPicture,
+    this.artistId,
   });
   final SongQuery query;
   final Verdict verdict;
@@ -162,6 +163,10 @@ class SongFinding {
   /// Where the album's cover may be, the likeliest first.
   final List<String> covers;
   final String? artistPicture;
+
+  /// MusicBrainz's id of the song's artist, once the song is proven: a song
+  /// tells namesakes apart, a name doesn't.
+  final String? artistId;
 
   Map<String, Object?> toJson() => {
     'song': query.id,
@@ -186,6 +191,7 @@ class SongFinding {
     if (unavailable.isNotEmpty) 'unavailable': unavailable,
     if (covers.isNotEmpty) 'covers': covers,
     'artistPicture': ?artistPicture,
+    'artistId': ?artistId,
   };
 }
 
@@ -287,13 +293,18 @@ SongFinding judge(
     onAlbum.map((g) => g.candidate.trackNo).nonNulls.firstOrNull,
     'from the same album',
   );
+  // A shop has one broad word for the whole album: it takes people to say so
+  // too.
+  final shops = label.expand((g) => g.candidate.genres);
+  final agreed = shops
+      .where((g) => genreAgrees(g, people?.candidate.genres ?? const []))
+      .firstOrNull;
   offer(
     'genre',
     q.genre,
-    label.map((g) => g.candidate.genre).nonNulls.firstOrNull,
-    'the shop’s genre',
-    // One shop's broad word for the album: no second witness.
-    proven: false,
+    agreed ?? shops.firstOrNull,
+    agreed == null ? 'one shop’s genre' : 'a shop and MusicBrainz agree',
+    proven: agreed != null,
   );
 
   // Shops date an album by the edition they sell ("Nevermind", 2011), so a
@@ -387,6 +398,12 @@ SongFinding judge(
               .map((g) => g.candidate.artistPicture)
               .nonNulls
               .firstOrNull
+        : null,
+    artistId:
+        sure &&
+            people != null &&
+            Catalogue.fold(people.candidate.artist) == Catalogue.fold(q.artist)
+        ? people.candidate.artistId
         : null,
   );
 }

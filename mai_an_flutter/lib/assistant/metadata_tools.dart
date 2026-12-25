@@ -1,20 +1,40 @@
 import 'dart:async';
 
-import '../assistant/web_research.dart' show ResearchUnavailable;
 import '../core/py_text.dart';
 import '../core/py_values.dart';
 import '../data/library_repository.dart';
-import '../metadata/metadata_ai.dart';
 import 'runner.dart';
 import 'tool_executor.dart';
 
-/// `llm_tools.py`'s metadata write tools for [AssistantRunner]:
-/// `research_artist_metadata` (an AI suggestion, never applied) and
+final _isoAlpha2 = {
+  ...'''
+AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL
+BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV
+CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD
+GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM
+IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK
+LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW
+MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR
+PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS
+ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY
+UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW XK
+'''
+      .split(RegExp(r'\s+'))
+      .where((s) => s.isNotEmpty),
+};
+const _countryAliases = {'UK': 'GB', 'EL': 'GR', 'EN': 'GB'};
+
+/// `_clean_country`: a real ISO code, or ''.
+String _cleanCountry(String raw) {
+  final cc = _countryAliases[raw] ?? raw;
+  return _isoAlpha2.contains(cc) ? cc : '';
+}
+
+/// `llm_tools.py`'s metadata write tool for [AssistantRunner]:
 /// `apply_artist_metadata` (genres/country on one or many artists, gated on
 /// a yes/no confirmation).
 ToolHandler buildMetadataWriteHandler({
   required LibraryRepository? Function() repository,
-  required MetadataResearcher Function(LibraryRepository repo) researcher,
   required Future<Object?> Function() refreshWalkModels,
 }) {
   return (toolName, args, runner) async {
@@ -23,40 +43,7 @@ ToolHandler buildMetadataWriteHandler({
       return {'success': false, 'error': 'Library unavailable.'};
     }
     if (toolName == 'apply_artist_metadata') {
-      return _apply(args, runner, repo, researcher(repo), refreshWalkModels);
-    }
-    final artist = await _resolveArtist(runner, _text(args['artist']));
-    if (artist == null) {
-      return {
-        'success': false,
-        'message': "No library artist matching '${pyStr(args['artist'])}'.",
-      };
-    }
-    if (toolName == 'research_artist_metadata') {
-      final Map<String, Object?> res;
-      try {
-        res = await researcher(
-          repo,
-        ).researchArtist(artist, force: pyTruthy(args['refresh']));
-      } on ResearchUnavailable catch (e) {
-        return {'success': false, 'error': e.message};
-      }
-      return {
-        'success': true,
-        'artist': artist,
-        'status': res['status'],
-        'summary': res['summary'],
-        'genres': res['genres'],
-        'country': res['country'],
-        'confidence': res['confidence'],
-        'sources': [
-          for (final s in (res['sources'] as List?) ?? const [])
-            (s as Map)['title'],
-        ],
-        'saved_as':
-            'suggestion — not applied; the user can accept it in Settings → '
-            'Metadata or ask you to apply it',
-      };
+      return _apply(args, runner, repo, refreshWalkModels);
     }
     return {'success': false, 'error': 'Unknown tool: $toolName'};
   };
@@ -82,13 +69,11 @@ String _repr(String s) => s.contains("'") && !s.contains('"')
     ? '"$s"'
     : "'${s.replaceAll("'", r"\'")}'";
 
-/// `_apply_metadata`: REPLACES genres by default (mode "add" merges); with
-/// no genres or country, a single artist takes its pending AI suggestion.
+/// `_apply_metadata`: REPLACES genres by default (mode "add" merges).
 Future<Map<String, Object?>> _apply(
   Map<String, Object?> args,
   AssistantRunner runner,
   LibraryRepository repo,
-  MetadataResearcher researcher,
   Future<Object?> Function() refresh,
 ) async {
   var requested = [
@@ -121,35 +106,17 @@ Future<Map<String, Object?>> _apply(
     if (t.isNotEmpty && !genres.contains(t)) genres.add(t);
   }
   var country = pyStrip(_text(args['country'])).toUpperCase();
-  if (country.isNotEmpty && cleanCountry(country).isEmpty) {
+  if (country.isNotEmpty && _cleanCountry(country).isEmpty) {
     return {'success': false, 'error': "'$country' isn't an ISO country code."};
   }
-  country = cleanCountry(country);
+  country = _cleanCountry(country);
   final replace =
       (pyTruthy(args['mode']) ? _text(args['mode']) : 'replace') != 'add';
-  var useAi = false;
   if (genres.isEmpty && country.isEmpty) {
-    if (artists.length != 1) {
-      return {
-        'success': false,
-        'message': 'Give the genres and/or country to set.',
-      };
-    }
-    final cached = await repo.aiResearch(artists.first);
-    final p = cached?['payload'] is Map<String, Object?>
-        ? cached!['payload']! as Map<String, Object?>
-        : const <String, Object?>{};
-    if (cached == null || p['status'] != 'ok') {
-      return {
-        'success': false,
-        'message':
-            'No suggestion on file for ${artists.first}; research it first '
-            'or give genres/country.',
-      };
-    }
-    genres = [for (final x in (p['genres'] as List?) ?? const []) _text(x)];
-    country = pyTruthy(p['country']) ? _text(p['country']) : '';
-    useAi = true;
+    return {
+      'success': false,
+      'message': 'Give the genres and/or country to set.',
+    };
   }
 
   var what = genres.join(', ');
@@ -158,13 +125,7 @@ Future<Map<String, Object?>> _apply(
   final verb = replace && genres.isNotEmpty ? 'set' : 'tag';
 
   Future<AssistantResponse> doIt() async {
-    if (useAi) {
-      await researcher.acceptSuggestion(
-        artists.first,
-        genres: genres,
-        country: country.isEmpty ? null : country,
-      );
-    } else if (replace && genres.isNotEmpty) {
+    if (replace && genres.isNotEmpty) {
       await repo.setArtistsGenres(
         artists,
         genres,

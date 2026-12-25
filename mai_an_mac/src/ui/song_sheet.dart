@@ -14,7 +14,6 @@ const LABELS = {
   title: 'Title', artist: 'Artist', album_artist: 'Album artist', album: 'Album', track_no: 'Track', disc_no: 'Disc',
   year: 'Year', genre: 'Genre', composer: 'Composer', isrc: 'ISRC', lyrics: 'Lyrics', mb_recording: 'MusicBrainz recording',
 };
-const LOOKUP = {musicbrainz: 'MusicBrainz', lrclib: 'LRCLIB'};
 const EDITABLE = ['title', 'artist', 'album_artist', 'album', 'track_no', 'disc_no', 'year', 'genre', 'composer', 'isrc'];
 const SOURCES = {you: 'You chose it', autoplay: 'Autoplay', playlist: 'A playlist', jarvis: 'Jarvis', station: 'A station', unknown: 'Not recorded'};
 
@@ -39,7 +38,7 @@ async function load(ref, editing = false) {
   s.setBody([
     head(d),
     editing ? form(d, ref) : fields(d),
-    editing ? null : lookUp(d, ref),
+    editing ? null : lookUp(d),
     section('Files', d.files.length === 1 ? 'One copy' : d.files.length + ' copies', d.files.map(fileRow)),
     listening(d.plays),
     history(d, ref),
@@ -148,7 +147,7 @@ function history(d, ref) {
   const say = v => v == null || v === '' ? '(empty)' : String(v);
   return section('History', null, d.history.map(h => el('div', {class: 'song-rev'},
     el('div', {class: 'row', style: 'gap:8px'},
-      el('b', {class: 'small'}, h.author === 'mac' ? 'Edited here' : h.author === 'undo' ? 'Undone' : 'By ' + h.author),
+      el('b', {class: 'small'}, h.author === 'mac' ? 'Edited here' : h.author === 'undo' ? 'Undone' : h.author === 'auto' ? 'Found online' : 'By ' + h.author),
       el('span', {class: 'tiny mute'}, agoMs(h.at * 1000)),
       el('span', {class: 'grow'}),
       btn('Undo', async () => {
@@ -163,7 +162,7 @@ function history(d, ref) {
 }
 // ── Look it up (4.1, step 3.3) ──
 
-function lookUp(d, ref) {
+function lookUp(d) {
   const f = d.fields, q = s => encodeURIComponent(s);
   const who = [f.artist, f.title].filter(Boolean).join(' ');
   const link = (label, href, title) => el('a', {class: 'chip', href, target: '_blank', rel: 'noopener noreferrer', title: title || ''}, icon('external'), label);
@@ -176,26 +175,19 @@ function lookUp(d, ref) {
     f.artist ? link(f.artist + ' on Discogs', 'https://www.discogs.com/search/?type=artist&q=' + q(f.artist)) : null,
   ].filter(Boolean);
   const out = el('div', {class: 'look-out'});
-  const find = (source, label) => btn(label, async (e) => {
+  const find = btn('Find lyrics', async (e) => {
     const b = e.currentTarget; b.disabled = true;
-    out.replaceChildren(el('p', {class: 'small mute'}, 'Asking ' + LOOKUP[source] + '…'));
-    if (source === 'lrclib') {
-      // 5.1: lyrics live in the library (song_lyrics), never in the file.
-      const r = await post('/api/lyrics', {ref: 'song:' + d.id, fetch: true, force: true});
-      b.disabled = false;
-      if (!r._ok) { out.replaceChildren(); return; }
-      out.replaceChildren(lyricsFound(r));
-      return;
-    }
-    const r = await post('/api/lookup/musicbrainz', {id: d.id});
+    out.replaceChildren(el('p', {class: 'small mute'}, 'Asking LRCLIB…'));
+    // 5.1: lyrics live in the library (song_lyrics), never in the file.
+    const r = await post('/api/lyrics', {ref: 'song:' + d.id, fetch: true, force: true});
     b.disabled = false;
     if (!r._ok) { out.replaceChildren(); return; }
-    out.replaceChildren(found(d, ref, source, r));
+    out.replaceChildren(lyricsFound(r));
   }, 'ghost small', 'search');
   return section('Look it up', null, [
     links.length ? el('div', {class: 'chips look-links'}, ...links) : null,
     el('div', {class: 'row', style: 'gap:8px;margin-top:10px;flex-wrap:wrap'},
-      find('musicbrainz', 'Find on MusicBrainz'), find('lrclib', 'Find lyrics')),
+      find),
     out,
   ]);
 }
@@ -211,36 +203,4 @@ function lyricsFound(r) {
     first ? el('p', {class: 'tiny mute'}, first + ' …') : null);
 }
 
-function found(d, ref, source, r) {
-  const head = [];
-  if (source === 'musicbrainz') {
-    if (!r.match) return el('p', {class: 'small mute'}, r.why);
-    const m = r.match;
-    head.push(el('p', {class: 'small'}, 'Found ',
-      el('a', {href: m.url, target: '_blank', rel: 'noopener noreferrer'}, '“' + m.title + '” by ' + m.artist),
-      m.year ? ' (' + m.year + ')' : '', m.score != null ? el('span', {class: 'mute'}, ' · ' + m.score + '% sure') : ''));
-    if (r.others && r.others.length) head.push(el('p', {class: 'tiny mute'}, 'Also close: ' + r.others.map(o => '“' + o.title + '” ' + (o.year || '')).join(' · ')));
-  }
-  if (!r.facts.length) return el('div', {}, ...head, el('p', {class: 'small mute'}, 'Nothing to add: the song already says the same.'));
-  const boxes = r.facts.map(x => ({x, box: el('input', {type: 'checkbox', checked: x.pick ? true : null, disabled: x.cant ? true : null})}));
-  const say = (k, v) => v == null || v === '' ? '(empty)' : k === 'lyrics' ? String(v).split('\n').slice(0, 3).join(' / ') + (String(v).split('\n').length > 3 ? ' …' : '') : String(v);
-  const rows = boxes.map(({x, box}) => el('label', {class: 'look-fact'}, box,
-    el('span', {class: 'mute'}, LABELS[x.field] || x.field),
-    el('span', {}, say(x.field, x.value), x.current != null && x.current !== '' ? el('span', {class: 'tiny mute'}, ' · now ' + say(x.field, x.current)) : null,
-      x.cant ? el('span', {class: 'tiny mute'}, ' · the phone\'s tag editor can\'t set this') : null)));
-  const use = async () => {
-    const changes = {};
-    for (const {x, box} of boxes) if (box.checked && !x.cant) changes[x.field] = x.value;
-    if (!Object.keys(changes).length) return notify('Tick what to use first');
-    const res = await post('/api/lookup/use', {id: d.id, changes, source});
-    if (!res._ok) return;
-    if (res.applied != null) notify('Used. Undo it from History.');
-    load(ref);
-  };
-  const usable = r.facts.some(x => !x.cant);
-  return el('div', {class: 'look-found'}, ...head, el('div', {class: 'look-facts'}, ...rows),
-    !usable ? null : el('div', {class: 'row', style: 'gap:8px;margin-top:8px'},
-      btn('Use the ticked ones', use, 'primary small'),
-      el('span', {class: 'tiny mute'}, 'An edit you can undo.')));
-}
 ''';

@@ -1,55 +1,33 @@
 import 'dart:async';
-import '../core/finite_job.dart';
 
 import 'package:flutter/foundation.dart';
 
-import '../assistant/web_research.dart' show ResearchUnavailable;
-import '../core/progress_notify.dart';
 import '../core/py_text.dart';
 import '../core/py_values.dart';
 import '../data/library_repository.dart';
-import '../data/metadata_queries.dart' show genreName, kGapNone;
+import '../data/metadata_queries.dart' show genreName, kGapNone, kGapSuggested;
 import '../player/queue_store.dart' show Prefs;
-import '../search/new_releases.dart' show kMusicBrainzDefaultContact;
 import '../stations/genre_taxonomy.dart';
-import 'metadata_ai.dart';
-import 'metadata_enrich.dart';
 import 'metadata_service.dart';
-import 'musicbrainz.dart';
 
 /// A snackbar's tone (`show_snackbar(color=…)`).
-enum WbTone { info, success, warn, error, ai }
+enum WbTone { info, success, warn, error }
 
 /// The state and actions of `metadata_workbench.py`'s
 /// `MetadataWorkbenchPane`: every artist in one confidence-ordered list,
-/// search, the Sync and AI research runs, accepting suggestions, the
-/// audit's review answers, bulk genre edits, the per-artist editor's
-/// saves, merges, and MusicBrainz matches. One instance lives for the
-/// process (Flet reuses its pane), so a running Sync survives leaving the
-/// page.
+/// search, taking over the files' genres, the audit's review answers, bulk
+/// genre edits, the per-artist editor's saves and merges. All of it is the
+/// user's own hand; what is found online is `SongFacts`.
 class WorkbenchController extends ChangeNotifier {
   WorkbenchController({
     required this.repository,
     required this.service,
-    required this.researcher,
     required this.prefs,
-    MusicBrainzClient Function()? musicBrainz,
-    ProgressNotifier Function(String title, void Function() onCancel)? notifier,
-  }) : _musicBrainz =
-           musicBrainz ??
-           (() => MusicBrainzClient(contact: kMusicBrainzDefaultContact)),
-       _notifier =
-           notifier ??
-           ((title, onCancel) =>
-               ProgressNotifier('metadata', title, onCancel: onCancel));
+  });
 
   final LibraryRepository? Function() repository;
   final MetadataService service;
-  final MetadataResearcher Function(LibraryRepository repo) researcher;
   final Prefs prefs;
-  final MusicBrainzClient Function() _musicBrainz;
-  final ProgressNotifier Function(String title, void Function() onCancel)
-  _notifier;
 
   /// Snackbars for whichever screen shows the workbench.
   final _snacks = StreamController<(String, WbTone)>.broadcast();
@@ -67,14 +45,10 @@ class WorkbenchController extends ChangeNotifier {
   Map<String, Object?> coverage = const {};
   List<Map<String, Object?>> everyone = const [];
   List<Map<String, Object?>> allGaps = const [];
-  List<Map<String, Object?>> lowConf = const [];
   List<Map<String, Object?>> reviewRows = const [];
   Map<String, List<Map<String, Object?>>> reviewByName = const {};
   List<Map<String, Object?>> vocab = const [];
   List<Map<String, Object?>> countries = const [];
-  Map<String, Object?> aiPending = {};
-  Set<String> researched = {};
-  bool aiReady = false;
   bool loaded = false;
 
   // ── view state ──
@@ -82,19 +56,6 @@ class WorkbenchController extends ChangeNotifier {
   String search = '';
   final selected = <String>{};
   String? _pendingFocus;
-
-  // ── runs ──
-  bool syncing = false;
-  bool researching = false;
-  bool _cancel = false;
-  int sCur = 0, sTotal = 0, sOk = 0, sBlank = 0, sErr = 0;
-  String sName = '';
-  int rCur = 0, rTotal = 0, rFound = 0, rUnknown = 0;
-  String rName = '';
-  bool rSearching = false;
-
-  /// MusicBrainz is the only sync source since Qobuz was removed (5.3).
-  String get syncProvider => 'musicbrainz';
 
   LibraryRepository? get _repo {
     final r = repository();
@@ -104,7 +65,7 @@ class WorkbenchController extends ChangeNotifier {
   // ── loading ───────────────────────────────────────────────────────────────
 
   /// `_reload_async`: one full-library gap scan shared with coverage, the
-  /// review rows, the vocabulary, countries and AI suggestions.
+  /// review rows, the vocabulary and countries.
   ///
   /// Calls while one is running share it: the Library's edit button asks
   /// for a focused reload just as the page opening asks for its own.
@@ -138,7 +99,6 @@ class WorkbenchController extends ChangeNotifier {
             g,
       ];
       coverage = await repo.metadataCoverage(gaps: allGaps);
-      lowConf = await repo.lowConfidenceArtists(500);
       reviewRows = await _buildReviewRows(repo);
       reviewByName = {
         for (final r in reviewRows)
@@ -147,9 +107,6 @@ class WorkbenchController extends ChangeNotifier {
       };
       vocab = await repo.genreVocabulary(300);
       countries = await repo.libraryCountries();
-      aiPending = Map.of(await repo.pendingAiResearch());
-      researched = await repo.researchedArtistNames();
-      aiReady = await researcher(repo).available();
     } catch (e) {
       debugPrint('Metadata workbench load failed: $e');
     }
@@ -175,8 +132,7 @@ class WorkbenchController extends ChangeNotifier {
     }
   }
 
-  /// `_build_review_rows`: unsure MusicBrainz matches, the audit's flags and
-  /// look-alike names, one row per artist, most tracks first.
+  /// `_build_review_rows`: the audit's flags and look-alike names, one row per artist, most tracks first.
   Future<List<Map<String, Object?>>> _buildReviewRows(
     LibraryRepository repo,
   ) async {
@@ -189,12 +145,6 @@ class WorkbenchController extends ChangeNotifier {
       (row['review']! as List).add(reason);
     }
 
-    for (final item in lowConf) {
-      add(item, {
-        'kind': 'mb',
-        'text': "MusicBrainz wasn't sure about this match.",
-      });
-    }
     Map<String, List<Map<String, Object?>>> flags;
     List<Map<String, Object?>> dups;
     try {
@@ -273,36 +223,17 @@ class WorkbenchController extends ChangeNotifier {
 
   // ── derived ───────────────────────────────────────────────────────────────
 
-  /// `_research_targets`: unplaceable artists nobody has researched.
-  List<String> researchTargets() => [
-    for (final g in allGaps)
-      if (g['gap_severity'] == 0 &&
-          !researched.contains(pyLower(g['artist_name']! as String)))
-        g['artist_name']! as String,
-  ];
-
-  /// `_suggestion_rows`: an AI answer waiting, or a tag the files carry.
+  /// `_suggestion_rows`: artists whose files carry a genre they don't have.
   List<Map<String, Object?>> suggestionRows() => [
     for (final g in allGaps)
-      if (aiPending.containsKey(g['artist_name']) || g['gap_severity'] == 1) g,
+      if (g['gap_severity'] == kGapSuggested) g,
   ];
 
-  /// `_suggestion_of`: (genres, country, origin) Accept would write.
-  (List<String>, String, String) suggestionOf(Map<String, Object?> g) {
-    final ai = aiPending[g['artist_name']];
-    if (ai is Map && pyTruthy(ai)) {
-      return (
-        [for (final x in (ai['genres'] as List?) ?? const []) '$x'],
-        pyTruthy(ai['country']) ? '${ai['country']}' : '',
-        'ai',
-      );
-    }
-    final files = [
-      for (final f in ((g['source_genres'] as List?) ?? const []).take(3))
-        pyLower('$f'),
-    ];
-    return (files, '', 'files');
-  }
+  /// `_suggestion_of`: the genres Accept would write.
+  List<String> suggestionOf(Map<String, Object?> g) => [
+    for (final f in ((g['source_genres'] as List?) ?? const []).take(3))
+      pyLower('$f'),
+  ];
 
   /// `_visible`: every artist (search matches name, genres or file tags),
   /// in confidence order.
@@ -322,7 +253,7 @@ class WorkbenchController extends ChangeNotifier {
     }
     final keyed = [for (final (i, g) in pool.indexed) (_sortKey(g), i, g)];
     keyed.sort((a, b) {
-      for (var k = 0; k < 3; k++) {
+      for (var k = 0; k < 2; k++) {
         final c = a.$1[k].compareTo(b.$1[k]);
         if (c != 0) return c;
       }
@@ -331,25 +262,18 @@ class WorkbenchController extends ChangeNotifier {
     return [for (final (_, _, g) in keyed) g];
   }
 
-  /// `_sure_tier`: 0 (least sure) … 7 (set by hand).
+  /// `_sure_tier`: 0 (least sure) … 5 (set by hand).
   int sureTier(Map<String, Object?> g) {
-    final kinds = {
-      for (final r in reviewByName[g['artist_name']] ?? const []) r['kind'],
-    };
-    if (kinds.contains('audit') || kinds.contains('dup')) return 0;
-    if (kinds.contains('mb')) return 1;
-    if (g['source'] == 'manual') return 7;
+    if (reviewByName.containsKey(g['artist_name'])) return 0;
+    if (g['source'] == 'manual') return 5;
     final sev = (g['gap_severity'] as int?) ?? 2;
-    if (sev < kGapNone) return 2 + sev;
-    final prov = g['provenance'];
-    return prov is Map && prov['genres'] == 'ai' ? 5 : 6;
+    return sev < kGapNone ? 1 + sev : 4;
   }
 
   List<num> _sortKey(Map<String, Object?> g) {
     final tier = sureTier(g);
-    final score = (g['score'] as num?) ?? 0;
     final tracks = -_tracks(g);
-    return sort == 'least' ? [tier, score, tracks] : [-tier, -score, tracks];
+    return [sort == 'least' ? tier : -tier, tracks];
   }
 
   /// `_fix_of`: the audit's own answer for a flagged row.
@@ -381,209 +305,6 @@ class WorkbenchController extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ── Sync ──────────────────────────────────────────────────────────────────
-
-  /// `_start_sync` / `_do_sync`: the manual Sync against the chosen source,
-  /// parked and incomplete artists included.
-  Future<void> startSync({bool userInitiated = true}) async {
-    if (syncing || researching) return;
-    final deps = service.deps();
-    if (deps == null) return;
-    syncing = true;
-    _cancel = false;
-    sCur = sTotal = sOk = sBlank = sErr = 0;
-    sName = 'Starting…';
-    notifyListeners();
-    final notifier = _notifier('Syncing artist metadata', cancel);
-    final execution = await FiniteJob.begin(
-      'metadata',
-      'Syncing artist metadata',
-      (_) => cancel(),
-      userInitiated: userInitiated,
-    );
-    final provider = syncProvider;
-    Map<String, Object?> summary = {};
-    try {
-      if (execution != null) notifier.stage('Starting artist sync…');
-      // One pass at a time: the automatic one finishes first.
-      if (service.running) {
-        sName = 'Waiting for the automatic pass…';
-        notifyListeners();
-        await service.whenIdle();
-      }
-      if (_cancel) return;
-      summary = await enrichLibrary(
-        deps,
-        provider: provider,
-        includeFailed: true,
-        retryIncomplete: true,
-        cancelled: () => _cancel,
-        progress: (i, total, name, res) {
-          execution?.progress(i, total, '$i / $total artists');
-          notifier.update(i, total, metadataProgressText(i, total, name));
-          sCur = i;
-          sTotal = total;
-          sName = name;
-          final reason = res['reason'];
-          if (res['status'] == 'error' ||
-              (reason is String && reason.startsWith('error:'))) {
-            sErr++;
-          } else if (!pyTruthy(res['genres'])) {
-            sBlank++;
-          } else {
-            sOk++;
-          }
-          notifyListeners();
-        },
-      );
-    } catch (e) {
-      debugPrint('Workbench sync failed: $e');
-      summary = {'status': 'error: $e'};
-    } finally {
-      notifier.finish(
-        _cancel
-            ? '${execution?.pauseReason ?? 'Artist sync cancelled.'} Saved artist updates are available.'
-            : metadataSummaryText(summary),
-        _cancel ? null : metadataRetryAction(summary),
-      );
-      await execution?.end(
-        success: !_cancel && !'${summary['status']}'.startsWith('error'),
-      );
-      syncing = false;
-      // The run's notification says how it went.
-      await reload();
-    }
-  }
-
-  /// `_cancel_sync`: stops a Sync or a research run between artists.
-  void cancel() => _cancel = true;
-
-  // ── AI research ───────────────────────────────────────────────────────────
-
-  /// `_start_research` / `_do_research`: a dozen artists per Gemini call;
-  /// answers land as suggestions, nothing is saved until accepted.
-  Future<void> startResearch(
-    List<String> names, {
-    bool userInitiated = true,
-  }) async {
-    if (syncing || researching || names.isEmpty) return;
-    final repo = _repo;
-    if (repo == null) return;
-    researching = true;
-    _cancel = false;
-    rCur = 0;
-    rTotal = names.length;
-    rFound = rUnknown = 0;
-    rName = 'Starting…';
-    rSearching = false;
-    notifyListeners();
-    final notifier = _notifier('Researching artists', cancel);
-    final execution = await FiniteJob.begin(
-      'research',
-      'Researching artists',
-      (_) => cancel(),
-      userInitiated: userInitiated,
-    );
-    Map<String, Object?> summary = {};
-    try {
-      if (execution != null) notifier.stage('Starting artist research…');
-      if (_cancel) return;
-      summary = await researcher(repo).researchArtists(
-        names,
-        cancelled: () => _cancel,
-        progress: (i, total, name, res) {
-          execution?.progress(i, total, '$i / $total artists');
-          rCur = i;
-          rTotal = total;
-          rName = name;
-          final st = res['status'];
-          if (st == 'searching') {
-            rSearching = true;
-            notifyListeners();
-            return;
-          }
-          rSearching = false;
-          if (st == 'ok') {
-            rFound++;
-          } else if (st != 'skipped') {
-            rUnknown++;
-          }
-          notifier.update(i, total, '$i / $total artists · $name');
-          notifyListeners();
-        },
-      );
-    } catch (e) {
-      debugPrint('AI research run failed: $e');
-      summary = {'status': 'error: $e'};
-    } finally {
-      final status = (summary['status'] as String?) ?? '';
-      final found = (summary['found'] as int?) ?? 0;
-      notifier.finish(
-        _cancel
-            ? '${execution?.pauseReason ?? 'Research cancelled.'} Saved suggestions are available for review.'
-            : status.startsWith('error')
-            ? 'Research failed: ${pyStrip(status.substring(6))}'
-            : found > 0
-            ? '$found suggestion${found != 1 ? 's' : ''} to review'
-            : 'No new suggestions found',
-        found > 0 ? ('Review', 'workbench:suggestions') : null,
-      );
-      await execution?.end(success: !_cancel && !status.startsWith('error'));
-      researching = false;
-      await reload();
-      _reportResearch(summary);
-    }
-  }
-
-  /// The run's notification says how it went; suggestions open to review.
-  void _reportResearch(Map<String, Object?> summary) {
-    final status = (summary['status'] as String?) ?? '';
-    final found = (summary['found'] as int?) ?? 0;
-    if (!status.startsWith('error') && found > 0) reviewSuggestions();
-  }
-
-  /// `_research_selected`.
-  void researchSelected() {
-    final names = selected.toList()..sort(pyStrCompare);
-    selected.clear();
-    startResearch(names).ignore();
-  }
-
-  /// The editor's one-artist research (`research_artist`); a flagged
-  /// artist's research is told what looks wrong. Throws
-  /// [ResearchUnavailable] for the caller to show.
-  Future<Map<String, Object?>> researchOne(
-    String name, {
-    bool force = false,
-    String dispute = '',
-  }) async {
-    final repo = _repo;
-    if (repo == null) throw const ResearchUnavailable('Library unavailable.');
-    final res = await researcher(
-      repo,
-    ).researchArtist(name, force: force, dispute: dispute);
-    researched.add(pyLower(name));
-    if (res['status'] == 'ok') {
-      aiPending[name] = res;
-    } else {
-      aiPending.remove(name);
-    }
-    notifyListeners();
-    return res;
-  }
-
-  /// `dismiss_suggestion`.
-  Future<void> dismissAi(String name) async {
-    final repo = _repo;
-    if (repo == null) return;
-    await researcher(repo).dismissSuggestion(name);
-    aiPending.remove(name);
-    notifyListeners();
-  }
-
-  Future<Map<String, Object?>?> aiResearch(String name) async =>
-      _repo?.aiResearch(name);
-
   // ── writes ────────────────────────────────────────────────────────────────
 
   /// `_schedule_walk_refresh`: one rebuild per burst; "Auto-Play updated."
@@ -605,13 +326,9 @@ class WorkbenchController extends ChangeNotifier {
       final g = byName[name];
       if (g == null) continue;
       try {
-        if (aiPending.containsKey(name)) {
-          await researcher(repo).acceptSuggestion(name);
-        } else {
-          final (genres, _, _) = suggestionOf(g);
-          if (genres.isEmpty) continue;
-          await repo.bulkTagArtists([name], genre: genres.join(','));
-        }
+        final genres = suggestionOf(g);
+        if (genres.isEmpty) continue;
+        await repo.bulkTagArtists([name], genre: genres.join(','));
         n++;
       } catch (e) {
         debugPrint('accept failed for $name: $e');
@@ -691,8 +408,6 @@ class WorkbenchController extends ChangeNotifier {
     switch (r['kind']) {
       case 'audit':
         await repo.dismissAuditFlag(name, r['rule']! as String, cc);
-      case 'mb':
-        await repo.acceptArtistMatches([name]);
       case 'dup':
         await repo.rejectAliasPair(
           r['alias']! as String,
@@ -701,8 +416,8 @@ class WorkbenchController extends ChangeNotifier {
     }
   }
 
-  /// One review answer from the editor: dismiss an audit flag, vouch for a
-  /// MusicBrainz match, or "not the same artist".
+  /// One review answer from the editor: dismiss an audit flag, or "not the
+  /// same artist".
   Future<void> answerReview(
     String name,
     Map<String, Object?> r,
@@ -808,103 +523,11 @@ class WorkbenchController extends ChangeNotifier {
     _scheduleWalkRefresh();
   }
 
-  /// `_review_reject`: "Reject this match".
-  Future<void> rejectMatch(String name) async {
-    final repo = _repo;
-    if (repo == null) return;
-    try {
-      await repo.confirmArtistMatch(name, status: 'notfound', score: 0);
-    } catch (e) {
-      _snack("Couldn't reject: ${_msg(e)}", WbTone.error);
-      return;
-    }
-    selected.remove(name);
-    await reload();
-    _snack('Rejected $name', WbTone.warn);
-    _scheduleWalkRefresh();
-  }
-
   Future<List<String>> aliasesOf(String name) async =>
       await _repo?.aliasesOf(name) ?? const [];
 
   Future<List<String>> albumTitles(String artist) async =>
       await _repo?.albumTitles(artist) ?? const [];
-
-  // ── other sources ─────────────────────────────────────────────────────────
-
-  /// The MusicBrainz identity picker's candidates: junk last, best first,
-  /// eight at most.
-  Future<List<Map<String, Object?>>> mbCandidates(String query) async {
-    final client = _musicBrainz();
-    try {
-      final cands = await client.searchCandidates(query);
-      final idx = [for (var i = 0; i < cands.length; i++) i]
-        ..sort((a, b) {
-          final ja = cands[a]['is_junk'] == true ? 1 : 0;
-          final jb = cands[b]['is_junk'] == true ? 1 : 0;
-          if (ja != jb) return ja.compareTo(jb);
-          final c = ((cands[b]['score'] as num?) ?? 0).compareTo(
-            (cands[a]['score'] as num?) ?? 0,
-          );
-          return c != 0 ? c : a.compareTo(b);
-        });
-      return [for (final i in idx.take(8)) cands[i]];
-    } finally {
-      client.close();
-    }
-  }
-
-  /// `_use_mb_candidate`: the pick's full genres/country fetched by MBID
-  /// and saved as a confirmed match.
-  Future<void> useMbCandidate(String artist, Map<String, Object?> cand) async {
-    final repo = _repo;
-    if (repo == null) return;
-    final mbid = cand['mbid'] as String?;
-    var country = cand['country'] as String?;
-    var area = cand['area'] as String?;
-    var genres = (cand['genres'] as List?)?.cast<Object?>();
-    if (mbid != null && mbid.isNotEmpty) {
-      final client = _musicBrainz();
-      Map<String, Object?> details;
-      try {
-        details = await client.artistDetails(mbid);
-      } catch (_) {
-        details = {};
-      } finally {
-        client.close();
-      }
-      if (pyTruthy(details['genres'])) {
-        genres = (details['genres']! as List).cast<Object?>();
-      }
-      country = (details['country'] as String?) ?? country;
-      area = (details['area'] as String?) ?? area;
-    }
-    try {
-      await repo.confirmArtistMatch(
-        artist,
-        mbid: mbid,
-        country: country,
-        area: area,
-        genres: genres,
-        status: 'ok',
-        score: pyTruthy(cand['score']) ? (cand['score']! as num).toInt() : 100,
-      );
-    } catch (e) {
-      _snack("Couldn't save: ${_msg(e)}", WbTone.error);
-      return;
-    }
-    final got = genreNames(genres);
-    selected.remove(artist);
-    await reload();
-    _snack(
-      got.isNotEmpty
-          ? 'Matched $artist · ${got.take(3).join(', ')}'
-          : 'Matched $artist, but MusicBrainz lists no genres — add one by '
-                'hand.',
-      got.isNotEmpty ? WbTone.success : WbTone.warn,
-    );
-    _scheduleWalkRefresh();
-  }
 
   // ── genre vocabulary helpers ──────────────────────────────────────────────
 

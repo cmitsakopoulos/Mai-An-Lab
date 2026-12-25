@@ -37,7 +37,7 @@ class _Knows implements SongSource {
     ),
   ];
   @override
-  Future<Candidate> complete(Candidate c) async => c;
+  Future<Candidate> complete(Candidate c, SongQuery q) async => c;
   @override
   void close() {}
 }
@@ -112,7 +112,7 @@ void main() {
     expect(home.catalogue.db.select('SELECT 1 FROM song_revisions'), isEmpty);
     f.setOn(true);
     await f.filler.run();
-    expect(f.act(const {})['filled'], 3);
+    expect(f.act(const {})['ids'], 3);
   });
 
   test('covers and pictures: found, shown by the page, taken back', () async {
@@ -139,7 +139,7 @@ void main() {
     expect(server.nowArt(album['hash'] as String)!.readAsBytesSync(), _jpeg(2));
     expect(server.nowArt('0' * 32), isNull);
     expect(server.showsArtists, isTrue);
-    expect((await server.picturesFor(['ann', 'Bo'])).keys, ['ann']);
+    expect(server.picturesFor(['ann', 'Bo']).keys, ['ann']);
 
     expect(f.act({'undo': album['uid']})['covers'], 0);
     expect(f.act({'undoAll': true})['pictures'], 0);
@@ -218,17 +218,17 @@ void main() {
     expect(home.catalogue.staleCount(), 0, reason: 'no file is rewritten');
     final s = f.act(const {});
     expect(
-      (s['on'], s['state'], s['songs'], s['waiting'], s['filled']),
+      (s['on'], s['state'], s['songs'], s['waiting'], s['ids']),
       (true, 'idle', 3, 0, 3),
     );
     final first = (s['recent'] as List).first as Map;
     expect((first['fields'] as Map).keys, {'isrc', 'mb_recording'});
     expect(jsonDecode(jsonEncode(s)), isA<Map<String, Object?>>());
     final u = f.act({'undo': first['uid']});
-    expect((u['undone'], u['filled']), (1, 2));
-    expect(f.act({'undoAll': true})['filled'], 0);
+    expect((u['undone'], u['ids']), (1, 2));
+    expect(f.act({'undoAll': true})['ids'], 0);
     await f.filler.run();
-    expect(f.status()['filled'], 0, reason: 'what was undone stays empty');
+    expect(f.status()['ids'], 0, reason: 'what was undone stays empty');
   });
 
   test('Home asks once, then shows what the first songs brought', () async {
@@ -255,16 +255,16 @@ void main() {
     }
     await f.filler.run();
     final c = f.card()!;
-    expect((c['ask'], c['filled'], c['covers']), ('look', firstLook, 1));
+    expect((c['ask'], c['ids'], c['covers']), ('look', firstLook, 1));
     expect(c['art'], hasLength(1));
     expect(f.status()['state'], 'review');
     await f.filler.run();
-    expect(f.status()['filled'], firstLook, reason: 'it waits');
+    expect(f.status()['ids'], firstLook, reason: 'it waits');
     // A phone may say so too.
     expect(f.act({'go': true})['state'], 'idle');
     expect(f.card(), isNull);
     await f.filler.run();
-    expect(f.status()['filled'], 40);
+    expect(f.status()['ids'], 40);
   });
 
   test('stopped at the first look, switching it on again is a yes', () async {
@@ -287,6 +287,47 @@ void main() {
     expect(f.card()!['of'], 3);
     await f.filler.run();
     expect((f.card(), f.status()['waiting']), (null, 0));
+  });
+
+  test('artists: found, listed, taken back', () async {
+    final f = service()..setOn(true);
+    final db = home.catalogue.db;
+    final uid = db
+        .select("SELECT uid FROM artists WHERE name = 'Ann'")
+        .first[0];
+    fillArtist(
+      db,
+      '$uid',
+      const ArtistFacts(
+        id: 'm',
+        country: 'GB',
+        genres: [(name: 'trip hop', count: 3)],
+      ),
+    );
+    final s = f.act(const {});
+    expect(s['artists'], 1);
+    expect(s['artistFacts'], [
+      {
+        'uid': uid,
+        'artist': 'Ann',
+        'genres': ['trip hop'],
+        'country': 'GB',
+      },
+    ]);
+    expect(f.act({'undo': uid})['artists'], 0);
+  });
+
+  test('switched off while it works, it stops and writes no more', () async {
+    late final FactsService f;
+    f = service(
+      onChange: () {
+        if (f.filler.done == 1) f.setOn(false);
+      },
+    );
+    f.setOn(true);
+    await f.filler.run();
+    expect(f.act(const {})['ids'], 1);
+    expect(f.filler.state, isNot('working'));
   });
 
   test('switched off it does nothing, and says so to the household', () async {

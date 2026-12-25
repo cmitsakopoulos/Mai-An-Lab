@@ -423,10 +423,6 @@ const uiHtml = r'''<!doctype html>
         <div class="head"><div><h2>Logins</h2><div class="sub">One Soulseek login for the whole household: set it here or on any phone or computer, and every one uses it. The server only passes it on, sealed.</div></div><div class="right" id="loginsRight"></div></div>
         <div id="loginsCard"></div>
       </div>
-      <div class="card" data-block="artistpics" data-group="online" data-device="mac" data-keywords="artist artists picture pictures photo photos image images deezer avatar">
-        <div class="head"><div><h2>Artist pictures</h2><div class="sub">For the Companion's artist tiles. The phone's own screens don't change.</div></div></div>
-        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Show artist pictures</div><div class="x">The phone looks each artist up once on Deezer's free API, by name only and without the VPN, like new releases. Off, artists show their initial.</div></div><span class="switch"><input type="checkbox" id="artistPics"><span></span></span></label>
-      </div>
       <div class="card" data-block="selfupdate" data-group="mac" data-device="mac" data-keywords="update updates upgrade version github release new companion restart">
         <div class="head"><div><h2>Companion updates</h2><div class="sub">New versions of this app, from its GitHub releases.</div></div><div class="right" id="cuRight"></div></div>
         <div id="cuBody"></div>

@@ -169,12 +169,14 @@ Mai An starts; the databases it replaces are kept in `state_backups/`.
 
 ## Looking songs up
 
-A song's page links out to MusicBrainz, Discogs and a lyrics search, and
-can fetch its facts from MusicBrainz (recording id, ISRC, year, album,
-track, genre) and its lyrics from LRCLIB. You tick what to use: a song this
-Mac holds takes it as an edit you can undo; a song the phone holds gets it
-as a suggestion in To review. Only the song's title, artist, album and
-length are sent, and only when you ask.
+**Fill in missing details** (Tools → Metadata) looks up what songs, albums
+and artists lack on MusicBrainz, Deezer and iTunes. It is off until you switch
+it on, fills only gaps, and only where sources agree; everything it found is
+listed with Undo. Song, artist and album names and lengths are sent.
+
+By hand, a song's page links out to MusicBrainz, Discogs and a lyrics search,
+and can fetch its lyrics from LRCLIB. That sends its title, artist, album and
+length, and only when you ask.
 
 ## Building it
 

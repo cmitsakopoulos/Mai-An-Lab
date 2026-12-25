@@ -4,6 +4,7 @@ import 'package:mai_an_core/adopt.dart';
 import 'package:mai_an_core/catalogue.dart';
 import 'package:mai_an_lab/data/library_compat.dart';
 import 'package:mai_an_lab/data/library_schema.dart';
+import 'package:mai_an_lab/data/metadata_queries.dart' show moveArtistFacts;
 import 'package:sqlite3/sqlite3.dart';
 
 /// What the app's readers ask of the library, as rows, in a fixed order.
@@ -113,6 +114,7 @@ void main() {
 
   void adopt() {
     adoptFletLibrary(db, name: 'Pixel', locationUid: 'pixel')!;
+    moveArtistFacts(db);
     installLibraryCompat(db);
     rebuildLibraryCompat(db);
   }

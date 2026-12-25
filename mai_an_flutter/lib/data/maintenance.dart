@@ -58,12 +58,7 @@ void wipeDatabaseJob(Database db) => _maintain(
   ]),
   // Files of songs deleted before are scanned in again: the wipe starts
   // over from what is on disk.
-  optional: _all([
-    'artist_enrichment',
-    'genre_affinity',
-    'fts_search',
-    'ignored_files',
-  ]),
+  optional: _all(['genre_affinity', 'fts_search', 'ignored_files']),
 );
 
 /// main.py `clear_dsp_features`: every track's analysis and coordinates,

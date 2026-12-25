@@ -177,6 +177,7 @@ void main() {
       ('artwork', 'origin'),
       ('artwork', 'url'),
       ('artists', 'picture'),
+      ('artists', 'found'),
     ]) {
       a.db.execute('ALTER TABLE $t DROP COLUMN $c');
     }

@@ -195,6 +195,7 @@ const artistSyncFields = [
   'area',
   'genres',
   'picture',
+  'found',
 ];
 const albumSyncFields = ['genre_bucket', 'mb_release', 'artwork'];
 

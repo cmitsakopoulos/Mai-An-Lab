@@ -5,7 +5,7 @@ import {
   $, el, icon, fill, badge, btn, empty, notice, notify, nTracks, pctOf, extCover, fieldError, getMenuOpen,
   get, post, compact, mmss, agoMs, openMenu, popper, pillMenu, setPill, pick,
 } from '/js/core.js';
-import {rpcCall, rpcCancel, rpcCan, uploadRpcBlob} from '/js/rpc.js';
+import {rpcCall, rpcCan, uploadRpcBlob} from '/js/rpc.js';
 import {confirmAction, confirmPrompt, openSheet, hasOpenOverlay} from '/js/components.js';
 import {coverArt, coverUrl, placeholder, forgetAllCovers, forgetCovers} from '/js/covers.js';
 import {canPlay} from '/js/macplayer.js';
@@ -46,19 +46,9 @@ const MB = {
   sel: new Set(),
   activeName: null,
   inspectSingle: false,
-  lookupByArtist: new Map(),
-  // Active long-running sync/research RPC call
-  runId: null,
-  runKind: null, // 'sync' | 'research'
-  runUnsub: null,
-  runProgress: null,
 };
 
 let searchTimer = null;
-
-function uid(prefix) {
-  return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
-}
 
 // ── Cover art in the tag editor (4.2.0) ──
 
@@ -639,18 +629,28 @@ function drawFacts() {
         el('div', {class: 'small mute ell', title: words}, words)),
       found ? btn('See what was found', openFacts, 'ghost') : null,
       here && d.state === 'review' ? btn('Keep going', () => loadFacts({go: true}), 'primary') : null,
-      el('label', {class: 'switch', title: 'Looks songs up on MusicBrainz, Deezer and iTunes by name, and fills in what is missing when they agree. Covers and artist pictures come from Deezer and the Cover Art Archive. Music files are not changed.'}, sw, el('span', {}))),
+      el('label', {class: 'switch', title: 'Looks songs up on MusicBrainz, Deezer and iTunes by name, and fills in what is missing when they agree. Covers and artist pictures come from Deezer and the Cover Art Archive, artists\' genres and countries from MusicBrainz. Music files are not changed.'}, sw, el('span', {}))),
     here && d.songs ? factsBar(checked, d.songs, 'Songs checked') : null,
     here && d.songs ? el('div', {class: 'facts-sum small'},
       el('span', {}, compact(checked) + ' of ' + compact(d.songs) + ' songs checked' + (d.waiting && d.state !== 'waiting' ? ' · ' + lookupTime(d.waiting) + (d.state === 'review' ? ' for the rest' : ' left') : '')),
-      el('span', {class: 'mute'}, found ? 'Found: ' + found : checked && d.looked ? 'Nothing found yet' : '')) : null));
+      el('span', {class: 'mute'}, found ? 'Found: ' + found : checked && d.looked ? 'Nothing found yet' : '')) : null,
+    here && d.left ? el('div', {class: 'small mute'}, coversWait(d)) : null));
+}
+
+/// Covers that wait for a device whose own files may have them.
+export function coversWait(d) {
+  const who = (d.leftTo || []).join(' and ');
+  return plural(d.left, 'cover') + (d.left === 1 ? ' waits' : ' wait') + ' for ' + who + ': its files may already have them. Open Mai An there once';
 }
 
 const plural = (n, one) => compact(n) + ' ' + one + (n === 1 ? '' : 's');
-/// "12 songs, 3 covers, 1 artist picture", or '' for nothing.
+/// "12 songs, 3 covers, 1 artist picture, 4 artists", or '' for nothing. Songs
+/// that got only an ID, which nobody sees, count when there is nothing else.
 export function foundText(d) {
-  return [d.filled ? plural(d.filled, 'song') : '', d.covers ? plural(d.covers, 'cover') : '',
-    d.pictures ? plural(d.pictures, 'artist picture') : ''].filter(Boolean).join(', ');
+  const seen = [d.filled ? plural(d.filled, 'song') : '', d.covers ? plural(d.covers, 'cover') : '',
+    d.pictures ? plural(d.pictures, 'artist picture') : '',
+    d.artists ? 'genre or country of ' + plural(d.artists, 'artist') : ''].filter(Boolean).join(', ');
+  return seen || (d.ids ? 'only IDs, for ' + plural(d.ids, 'song') : '');
 }
 
 /// A picture the library keeps, by its key.
@@ -670,23 +670,38 @@ export function openFacts() {
   };
   const sheet = openSheet({
     title: 'Found for your library',
-    subtitle: 'Only what was missing was filled in. Details need independent sources that agree; a cover or picture needs one exact match. All of it is kept in the library, not in your music files. What you undo stays empty.',
+    subtitle: 'Only what was missing was filled in. Details and genres need two sources that agree; a cover or picture needs one exact match. All of it is kept in the library, not in your music files. What you undo stays empty.',
     onClose: () => loadMetaSongs({silent: true}),
   });
   const draw = () => {
-    const d = MF.data || {}, rows = d.recent || [], art = d.art || [], any = rows.length || art.length;
+    const d = MF.data || {}, all = d.recent || [], art = d.art || [];
+    const seen = f => ['year', 'track_no', 'genre'].some(k => k in (f.fields || {}));
+    const rows = all.filter(seen), ids = all.filter(f => !seen(f));
+    // One row an artist: the picture with what else was found.
+    const facts = new Map((d.artistFacts || []).map(a => [a.uid, [...(a.genres || []), a.country].filter(Boolean).join(', ')]));
+    const pictured = new Set(art.map(a => a.uid));
+    const artists = (d.artistFacts || []).filter(a => !pictured.has(a.uid));
+    const any = all.length || art.length || artists.length;
+    const song = f => el('div', {class: 'item'},
+      el('div', {class: 't'}, el('b', {}, [f.artist, f.title].filter(Boolean).join(' – ')),
+        el('small', {}, line(f)), el('small', {class: 'mute'}, agoMs(f.at * 1000))),
+      el('div', {class: 'end'}, btn('Undo', () => undone({undo: f.uid}, 'Undone'), 'ghost small', 'undo')));
     const head = (text, on) => on ? el('h3', {style: 'margin:14px 0 4px'}, text) : null;
     sheet.setBody(any ? [
       head('Covers and artist pictures', art.length),
       ...art.map(a => el('div', {class: 'item'}, thumb(a.hash, !a.title),
-        el('div', {class: 't'}, el('b', {}, a.title || a.artist), el('small', {}, a.title ? a.artist : 'Artist')),
+        el('div', {class: 't'}, el('b', {}, a.title || a.artist), el('small', {}, a.title ? a.artist : facts.get(a.uid) || 'Artist')),
         el('div', {class: 'end'}, btn('Undo', () => undone({undo: a.uid}, 'Undone'), 'ghost small', 'undo')))),
-      head('Details', rows.length),
-      ...rows.map(f => el('div', {class: 'item'},
-        el('div', {class: 't'}, el('b', {}, [f.artist, f.title].filter(Boolean).join(' – ')),
-          el('small', {}, line(f)), el('small', {class: 'mute'}, agoMs(f.at * 1000))),
-        el('div', {class: 'end'}, btn('Undo', () => undone({undo: f.uid}, 'Undone'), 'ghost small', 'undo')))),
-      d.filled > rows.length ? el('div', {class: 'tiny mute'}, 'The newest ' + rows.length + ' changes are listed.') : null,
+      head('Artists', artists.length),
+      ...artists.map(a => el('div', {class: 'item'},
+        el('div', {class: 't'}, el('b', {}, a.artist), el('small', {}, facts.get(a.uid))),
+        el('div', {class: 'end'}, btn('Undo', () => undone({undo: a.uid}, 'Undone'), 'ghost small', 'undo')))),
+      head('Songs', rows.length),
+      ...rows.map(song),
+      d.filled > rows.length ? el('div', {class: 'tiny mute'}, 'The newest ' + rows.length + ' songs are listed.') : null,
+      d.ids ? el('details', {style: 'margin-top:14px'},
+        el('summary', {class: 'small mute', style: 'cursor:pointer'}, plural(d.ids, 'more song') + ' got only an ID, which tells the exact recording'),
+        ...ids.map(song)) : null,
     ] : empty('check', 'Nothing filled in', 'What is found shows here, with an Undo beside it.'));
     sheet.setActions([any ? btn('Undo all', async () => {
       const ok = await confirmPrompt({
@@ -1085,44 +1100,6 @@ function drawTracksInspector() {
   activeTrackCover = cover;
 
   const extraBox = el('div', {class: 'stack'});
-  const mbBox = el('div', {class: 'stack'});
-
-  const doMbLookup = async () => {
-    if (!single) return;
-    mbBox.replaceChildren(el('div', {class: 'small mute'}, 'Looking up on MusicBrainz…'));
-    const r = await post('/api/lookup/musicbrainz', {id: first.id}).catch(() => ({_ok: false}));
-    if (!r._ok) { mbBox.replaceChildren(); return; }
-    if (!r.match) {
-      mbBox.replaceChildren(notice('', 'info', r.why || 'No matching MusicBrainz recording found.'));
-      return;
-    }
-    const m = r.match;
-    const boxes = (r.facts || []).map(f => ({f, box: el('input', {type: 'checkbox', checked: f.pick ? true : null})}));
-    mbBox.replaceChildren(notice('acc', 'spark',
-      el('div', {class: 'stack-s', style: 'width:100%'},
-        el('div', {}, el('b', {}, m.title), ' · ', el('span', {class: 'small mute'}, [m.artist, m.year].filter(Boolean).join(' · '))),
-        boxes.length
-          ? el('div', {class: 'stack-s'},
-              ...boxes.map(({f, box: cb}) => el('label', {class: 'row', style: 'gap:6px;font-size:12px'}, cb, el('b', {}, f.field + ': '), el('span', {}, String(f.value)))),
-              el('div', {class: 'btns'},
-                btn('Apply ticked', async () => {
-                  const ch = {};
-                  for (const {f, box: cb} of boxes) if (cb.checked) ch[f.field] = f.value;
-                  if (!Object.keys(ch).length) return notify('Tick fields to apply');
-                  const res = await post('/api/lookup/use', {id: first.id, changes: ch, source: 'musicbrainz'});
-                  if (!res._ok) return;
-                  notify('Applied MusicBrainz facts');
-                  MT.songCache.delete(first.id);
-                  MT.dirtyReload = true;
-                  await loadMetaSongs({silent: true});
-                }, 'primary small', 'check'),
-              ),
-            )
-          : el('div', {class: 'tiny mute'}, 'Recording matched, all fields already match.'),
-      ),
-    ));
-  };
-
   if (single) {
     const cached = MT.songCache.get(first.id);
     const drawExtra = d => {
@@ -1265,10 +1242,6 @@ function drawTracksInspector() {
       makeField('composer', 'Composer'),
       makeField('isrc', 'ISRC'),
     ),
-    single ? el('div', {class: 'meta-sec'},
-      el('div', {class: 'meta-sec-h'}, el('h4', {}, 'MusicBrainz lookup'), btn('Find on MusicBrainz', doMbLookup, 'ghost small', 'search')),
-      mbBox,
-    ) : null,
     albumTrackList,
     extraBox,
     el('div', {class: 'meta-insp-foot'},
@@ -1993,7 +1966,7 @@ export function renderMetadata(s) {
     fill('metaHeadRight');
     const why = app.live
       ? app.live.name + ' needs an update to expose the Artist Workbench over the live link.'
-      : 'Connect the phone (or switch to Albums & Tracks / Lyrics) to audit artists, edit genres/countries, and run lookups.';
+      : 'Connect the phone (or switch to Albums & Tracks / Lyrics) to audit artists and edit their genres and countries.';
     fill('metaBody', el('div', {class: 'card'}, empty('spark', 'Artist workbench is offline', why)));
     return;
   }
@@ -2051,78 +2024,6 @@ async function runArtistAction(params, msg) {
   }
 }
 
-function paintArtistRunCard() {
-  const slot = $('mbRunCard');
-  if (!slot) return;
-  if (!MB.runId || !MB.runProgress) {
-    if (slot.firstChild) slot.replaceChildren();
-    return;
-  }
-  const pr = MB.runProgress;
-  const p = pr.total ? pctOf(pr.cur || 0, pr.total) : 0;
-  const sub = MB.runKind === 'sync'
-    ? (pr.cur || 0) + ' / ' + (pr.total || '?') + ' · ' + (pr.name || '') + ' (' + (pr.ok || 0) + ' matched)'
-    : (pr.cur || 0) + ' / ' + (pr.total || '?') + ' · ' + (pr.name || '') + (pr.searching ? ' (searching web…)' : ' (' + (pr.found || 0) + ' found)');
-  const titleText = MB.runKind === 'sync' ? 'Syncing artist metadata…' : 'AI metadata research…';
-  let card = slot.firstChild;
-  if (!card) {
-    const bar = el('div', {class: 'bar blue' + (!pr.total ? ' indet' : ''), style: 'margin-top:8px'}, el('i', {}));
-    if (pr.total) bar.firstChild.style.width = p + '%';
-    card = el('div', {class: 'card', style: 'margin-bottom:14px'},
-      el('div', {class: 'row between'},
-        el('div', {class: 'grow'}, el('b', {id: 'mbRunTitle'}, titleText), el('div', {class: 'small mute', id: 'mbRunSub'}, sub)),
-        btn('Cancel', () => rpcCancel(MB.runId), 'ghost danger'),
-      ),
-      bar,
-    );
-    slot.replaceChildren(card);
-  } else {
-    const tEl = $('mbRunTitle'), sEl = $('mbRunSub'), bEl = card.querySelector('.bar');
-    if (tEl && tEl.textContent !== titleText) tEl.textContent = titleText;
-    if (sEl && sEl.textContent !== sub) sEl.textContent = sub;
-    if (bEl) {
-      bEl.className = 'bar blue' + (!pr.total ? ' indet' : '');
-      if (pr.total && bEl.firstChild) bEl.firstChild.style.width = p + '%';
-    }
-  }
-}
-
-async function startStreamedJob(kind, method, params) {
-  if (MB.runId) return;
-  const id = uid(kind);
-  MB.runId = id;
-  MB.runKind = kind;
-  MB.runProgress = {cur: 0, total: 0, name: 'Starting…'};
-  if (app.events) {
-    MB.runUnsub = app.events.onRpcEvent(id, data => {
-      MB.runProgress = data;
-      if (onMeta() && MB.view === 'artists') {
-        if ($('mbRunCard')) paintArtistRunCard();
-        else drawWorkbench();
-      }
-    });
-  }
-  drawWorkbench();
-  try {
-    const res = await rpcCall(method, params, {timeoutMs: 120000, id});
-    if (kind === 'sync') {
-      notify('Sync done · ' + (res.ok || 0) + ' matched');
-    } else {
-      notify('AI research done · ' + (res.found || 0) + ' suggestion(s)');
-    }
-  } catch (e) {
-    if (e.code === 'cancelled') notify('Stopped');
-    else notify(e.message || (kind + ' failed'), {kind: 'problem'});
-  } finally {
-    if (MB.runUnsub) { MB.runUnsub(); MB.runUnsub = null; }
-    MB.runId = null;
-    MB.runKind = null;
-    MB.runProgress = null;
-    MB.dirtyReload = true;
-    await loadWorkbench({refresh: true, silent: true});
-  }
-}
-
 let activeArtistSave = null;
 
 function setArtistFilter(k) {
@@ -2150,24 +2051,18 @@ function drawWorkbench({forceInsp = false} = {}) {
   const totalArtists = counts.all ?? cov.total_artists ?? cov.total ?? 0;
   const enriched = cov.placeable ?? cov.complete ?? cov.enriched ?? Math.max(0, totalArtists - (counts.gaps || 0));
   const pct = totalArtists ? Math.round((enriched / totalArtists) * 100) : 0;
-  const running = !!(MB.runId || d.syncing || d.researching);
 
   morphKids($('metaKpis'),
     el('span', {class: 'meta-kpi'}, el('b', {}, String(totalArtists)), ' artists · ' + pct + '% complete'),
   );
 
-  const headSig = 'art|' + d.syncProvider + '|' + (running ? '1' : '0') + '|' + (d.aiReady ? counts.research_targets || 0 : '-');
+  const headSig = 'art';
   const hr = $('metaHeadRight');
   if (hr && hr.dataset.sig !== headSig) {
     hr.dataset.sig = headSig;
     fill('metaHeadRight',
-      btn('Sync metadata', () => startStreamedJob('sync', 'meta.sync', {provider: 'musicbrainz'}), 'primary', 'refresh'),
-      d.aiReady ? btn('AI Research (' + (counts.research_targets || 0) + ')', () => startStreamedJob('research', 'meta.research', {}), '', 'spark') : null,
       refreshBtn(() => { MB.dirtyReload = true; loadWorkbench({refresh: true}); }),
     );
-    if (running) {
-      for (const b of $('metaHeadRight').querySelectorAll('button')) b.disabled = true;
-    }
   }
 
   const artists = d.artists || [];
@@ -2188,15 +2083,15 @@ function drawWorkbench({forceInsp = false} = {}) {
     const sug = a.suggestion;
     const statusKids = [];
     if (flags.length) {
-      statusKids.push(badge(flags[0].kind === 'dup' ? 'Duplicate' : flags[0].kind === 'mb' ? 'Check match' : 'Audit flag', 'warn'));
+      statusKids.push(badge(flags[0].kind === 'dup' ? 'Duplicate' : 'Audit flag', 'warn'));
       statusKids.push(el('div', {class: 'tiny mute ell'}, flags[0].text || ''));
     } else if (sug) {
-      statusKids.push(badge(sug.origin === 'ai' ? 'AI' : 'From files', 'blue'));
+      statusKids.push(badge('From files', 'blue'));
       statusKids.push(el('div', {class: 'tiny mute ell'}, (sug.genres || []).join(', ') + (sug.country ? ' · ' + sug.country : '')));
     } else if (a.source === 'manual') {
       statusKids.push(badge('Manual', 'ok'));
     } else if (a.genres && a.genres.length) {
-      statusKids.push(badge(a.source || 'Enriched'));
+      statusKids.push(badge(a.source === 'auto' ? 'Found online' : 'Set'));
     } else {
       statusKids.push(badge('Missing', 'bad'));
     }
@@ -2244,7 +2139,6 @@ function drawWorkbench({forceInsp = false} = {}) {
     {id: 'metaArtFilters', aria: 'Show'});
 
   if ($('metaArtistsSplit')) {
-    paintArtistRunCard();
     setPill($('metaArtFilters'), filterLabel(mbFilters(), MB.filter));
     const ab = $('metaArtBatch');
     if (ab) {
@@ -2327,10 +2221,8 @@ function drawWorkbench({forceInsp = false} = {}) {
   const insp = el('aside', {id: 'metaInsp', class: 'card meta-insp', 'aria-label': 'Artist inspector'});
 
   fill('metaBody',
-    el('div', {id: 'mbRunCard'}),
     el('div', {class: 'meta-split', id: 'metaArtistsSplit'}, leftCard, insp),
   );
-  paintArtistRunCard();
   if (selNames.length) drawWorkbench({forceInsp: true});
   else drawArtistInspector();
 
@@ -2379,7 +2271,7 @@ function drawArtistInspector() {
   const artists = d.artists || [];
   const artist = artists.find(a => a.artist_name === MB.activeName) || artists[0];
   if (!artist) {
-    box.replaceChildren(empty('user', 'No artist selected', 'Pick an artist from the list to inspect genres, country, or run online lookups.'));
+    box.replaceChildren(empty('user', 'No artist selected', 'Pick an artist from the list to see and edit its genres and country.'));
     return;
   }
   MB.activeName = artist.artist_name;
@@ -2412,14 +2304,6 @@ function drawArtistInspector() {
     genreInput.value = next.join(', ');
     syncChips();
   };
-  const addGenre = g => {
-    const cur = genreInput.value.split(',').map(s => s.trim()).filter(Boolean);
-    if (!cur.some(x => x.toLowerCase() === g.toLowerCase())) {
-      cur.push(g);
-      genreInput.value = cur.join(', ');
-      syncChips();
-    }
-  };
   genreInput.addEventListener('input', syncChips);
 
   const reviewKids = [];
@@ -2432,74 +2316,9 @@ function drawArtistInspector() {
     if (r.kind === 'audit' && r.suggest_country) {
       acts.push(btn('Apply fix', () => runArtistAction({action: 'apply_fixes', artists: [name]}, 'Applied audit fix'), 'primary small'));
     }
-    if (r.kind === 'mb') {
-      acts.push(btn('Reject match', () => runArtistAction({action: 'reject_match', artist: name}, 'Rejected match'), 'danger small'));
-    }
     acts.push(btn('Looks right', () => runArtistAction({action: 'looks_right', artists: [name]}, 'Kept as is'), 'ghost small'));
     reviewKids.push(notice('warn', 'alert', el('div', {class: 'stack-s'}, el('b', {}, r.text || 'Needs review'), el('div', {class: 'btns'}, ...acts))));
   }
-  if (artist.suggestion && artist.suggestion.origin === 'ai') {
-    const sug = artist.suggestion;
-    reviewKids.push(notice('acc', 'spark',
-      el('div', {class: 'stack-s'},
-        el('b', {}, 'AI suggestion ready'),
-        el('div', {class: 'tiny mute'}, [(sug.genres || []).join(', '), sug.country].filter(Boolean).join(' · ')),
-        el('div', {class: 'btns'},
-          btn('Accept', () => runArtistAction({action: 'accept', artists: [name]}, 'Accepted AI suggestion'), 'primary small'),
-          btn('Dismiss AI', () => runArtistAction({action: 'dismiss_ai', artist: name}, 'Dismissed AI suggestion'), 'ghost small'),
-        ),
-      ),
-    ));
-  }
-
-  const lookupBox = el('div', {class: 'stack'});
-  const renderLookupCached = entry => {
-    if (!entry) { lookupBox.replaceChildren(); return; }
-    if (entry.loading) { lookupBox.replaceChildren(el('div', {class: 'small mute'}, 'Looking up on ' + entry.provider + '…')); return; }
-    if (entry.error) { lookupBox.replaceChildren(notice('bad', 'alert', entry.error)); return; }
-    const {provider, res} = entry;
-    if (provider === 'musicbrainz') {
-      const cands = res.candidates || [];
-      if (!cands.length) { lookupBox.replaceChildren(notice('', 'info', 'No MusicBrainz matches found for ' + name)); return; }
-      lookupBox.replaceChildren(...cands.map(c => el('div', {class: 'item'},
-        el('div', {class: 't'},
-          el('b', {}, (c.name || name) + (c.country ? ' · ' + c.country : '') + (c.score != null ? ' (' + c.score + '%)' : '')),
-          el('small', {}, [c.disambiguation, (c.genres || []).map(g => typeof g === 'string' ? g : g.name).filter(Boolean).join(', ')].filter(Boolean).join(' · ') || 'No genres listed'),
-        ),
-        btn('Use', () => runArtistAction({action: 'use_mb_candidate', artist: name, candidate: c}, 'Matched ' + name), 'primary small'),
-      )));
-    } else if (provider === 'ai') {
-      const r = res.result || {};
-      const gs = r.genres || [];
-      const cc = r.country || '';
-      if (r.status !== 'ok' && !gs.length && !cc) { lookupBox.replaceChildren(notice('warn', 'alert', r.reason || 'AI could not find reliable metadata for ' + name)); return; }
-      lookupBox.replaceChildren(notice('acc', 'spark',
-        el('div', {},
-          el('b', {}, 'AI suggestion'),
-          el('div', {class: 'small'}, [gs.join(', '), cc].filter(Boolean).join(' · ')),
-          r.reasoning ? el('div', {class: 'tiny mute', style: 'margin-top:4px'}, r.reasoning) : null,
-        ),
-        btn('Fill', () => {
-          gs.forEach(addGenre);
-          if (cc) countrySel.value = cc.toUpperCase();
-          notify('Filled from AI — click Save');
-        }, 'primary small'),
-      ));
-    }
-  };
-
-  const doLookup = async provider => {
-    MB.lookupByArtist.set(name, {loading: true, provider});
-    if (MB.activeName === name) renderLookupCached(MB.lookupByArtist.get(name));
-    try {
-      const res = await rpcCall('meta.lookup', {provider, query: name, artist: name}, {timeoutMs: 30000});
-      MB.lookupByArtist.set(name, {provider, res});
-    } catch (e) {
-      MB.lookupByArtist.set(name, {provider, error: e.message || 'Lookup failed'});
-    }
-    if (MB.activeName === name && onMeta()) renderLookupCached(MB.lookupByArtist.get(name));
-  };
-
   const quickGenres = [...new Set([
     ...(artist.source_genres || []),
     ...(d.recentGenres || []),
@@ -2509,7 +2328,6 @@ function drawArtistInspector() {
     class: 'pill', type: 'button', 'data-g': g, onclick: () => toggleGenre(g),
   }, g)));
   syncChips();
-  renderLookupCached(MB.lookupByArtist.get(name));
 
   const saveArtist = async () => {
     const genres = genreInput.value.split(',').map(s => s.trim()).filter(Boolean);
@@ -2520,7 +2338,7 @@ function drawArtistInspector() {
   const head = el('div', {class: 'meta-insp-head'},
     el('div', {class: 'grow', style: 'min-width:0'},
       el('h3', {class: 'ell', title: name}, name),
-      el('div', {class: 'tiny mute'}, nTracks(artist.track_count || 0) + (artist.source ? ' · ' + artist.source : '')),
+      el('div', {class: 'tiny mute'}, nTracks(artist.track_count || 0) + (artist.source ? ' · ' + (artist.source === 'auto' ? 'found online' : 'set by you') : '')),
     ),
     el('div', {class: 'row', style: 'gap:4px;flex:none'},
       selNames.length > 1 ? btn('Batch (' + selNames.length + ')', () => { MB.inspectSingle = false; drawArtistInspector(); }, 'ghost small') : null,
@@ -2535,14 +2353,6 @@ function drawArtistInspector() {
     el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Genres'), genreInput),
     quickGenres.length ? chipWrap : null,
     el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Country'), countrySel),
-    el('div', {class: 'meta-sec'},
-      el('div', {class: 'meta-sec-h'}, el('h4', {}, 'Online lookup'), el('span', {class: 'tiny mute'}, d.aiReady ? 'MusicBrainz · AI' : 'MusicBrainz')),
-      el('div', {class: 'btns'},
-        btn('MusicBrainz', () => doLookup('musicbrainz'), 'small', 'search'),
-        d.aiReady ? btn('AI Research', () => doLookup('ai'), 'small', 'spark') : null,
-      ),
-      lookupBox,
-    ),
     el('div', {class: 'meta-insp-foot'},
       el('span', {class: 'tiny mute'}, '⌘S to save · ↑↓ to step'),
       el('div', {class: 'row', style: 'gap:8px'},
@@ -2596,7 +2406,6 @@ function drawBatchArtistInspector(box, names, wbData) {
       btn('Accept suggestions', () => runArtistAction({action: 'accept', artists: names}, 'Accepted suggestions'), 'small'),
       btn('Apply fixes', () => runArtistAction({action: 'apply_fixes', artists: names}, 'Applied audit fixes'), 'small'),
       btn('Looks right', () => runArtistAction({action: 'looks_right', artists: names}, 'Marked looks right'), 'small'),
-      wbData.aiReady ? btn('AI Research', () => startStreamedJob('research', 'meta.research', {artists: names}), 'small', 'spark') : null,
     ),
     el('div', {class: 'meta-sec'},
       el('div', {class: 'meta-sec-h'}, el('h4', {}, 'Batch edit genres & country')),

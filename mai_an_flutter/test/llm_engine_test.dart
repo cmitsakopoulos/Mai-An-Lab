@@ -44,9 +44,9 @@ void main() {
   });
   tearDown(() => server.close(force: true));
 
-  test('agentTools is Python\'s get_agent_tools, byte for byte', () {
+  test('agentTools goes out as recorded, byte for byte', () {
     expect(pyJsonDumps(agentTools()), golden['tools_json']);
-    expect(agentTools().length, 29);
+    expect(agentTools().length, 28);
   });
 
   for (final sc

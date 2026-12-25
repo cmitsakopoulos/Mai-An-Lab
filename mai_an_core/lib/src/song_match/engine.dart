@@ -30,7 +30,7 @@ class SongMatcher {
       try {
         final b = bestOf(q, await s.find(q));
         if (b == null) return;
-        best[s.name] = grade(q, await s.complete(b.candidate));
+        best[s.name] = grade(q, await s.complete(b.candidate, q));
       } on SourceUnavailable catch (e) {
         best.remove(s.name);
         unavailable[s.name] = e.message;
@@ -44,6 +44,15 @@ class SongMatcher {
       await ask(s);
     }
     return judge(q, best, unavailable: unavailable);
+  }
+
+  /// What is known about the artist with this id ([SongFinding.artistId]), or
+  /// null. Throws [SourceUnavailable].
+  Future<ArtistFacts?> artist(String id) async {
+    for (final s in [...first, ...tieBreakers]) {
+      if (s case final ArtistSource a) return a.artist(id);
+    }
+    return null;
   }
 
   /// [songs] in turn, a few under way at once (each source still gets one

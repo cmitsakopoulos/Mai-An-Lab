@@ -115,7 +115,7 @@ import 'builder.dart';
 import 'updates.dart';
 import 'usb_link.dart';
 import 'backup.dart';
-import 'lookup.dart';
+import 'cover_search.dart';
 import 'lyrics_service.dart';
 import 'matching.dart';
 import 'mcp.dart';
@@ -445,30 +445,16 @@ class CompanionServer {
     return out;
   }
 
-  /// Artists' pictures for the page by name: the library's (5.3), else, where
-  /// that is switched on, what the phone finds by name.
-  Future<Map<String, String?>> picturesFor(List<String> names) async {
+  /// The library's pictures of artists (5.3), for the page by name.
+  Map<String, String> picturesFor(List<String> names) {
     final db = home.catalogue.db;
-    final out = <String, String?>{
-      for (final n in names) n: ?pictureOfArtist(db, n)?.hash,
-    };
-    final ask = [
-      for (final n in names)
-        if (!out.containsKey(n)) n,
-    ];
-    if (ask.isNotEmpty && settings.artistPictures) {
-      out.addAll(await artistPics.lookup(ask));
-    }
-    return out;
+    return {for (final n in names) n: ?pictureOfArtist(db, n)?.hash};
   }
 
-  /// Whether the page shows artists' pictures: the library has some, or the
-  /// phone is to find them.
-  bool get showsArtists =>
-      settings.artistPictures ||
-      home.catalogue.db
-          .select('SELECT 1 FROM artists WHERE picture IS NOT NULL LIMIT 1')
-          .isNotEmpty;
+  /// Whether the page shows artists' pictures: the library has some.
+  bool get showsArtists => home.catalogue.db
+      .select('SELECT 1 FROM artists WHERE picture IS NOT NULL LIMIT 1')
+      .isNotEmpty;
 
   /// Album covers by track path (step 1e); see [CoverIndex].
   late final CoverIndex covers = CoverIndex(
@@ -481,23 +467,6 @@ class CompanionServer {
       }
       return live.call(d, 'art.covers', {
         'paths': paths,
-      }, const Duration(seconds: 60));
-    },
-  );
-
-  /// Artist pictures by name (4.2.0): found online by the phone (Deezer's
-  /// free API, like new releases) and sent into the same art store.
-  late final CoverIndex artistPics = CoverIndex(
-    File('${home.cache.path}/artists.json'),
-    hasArt: (k) => nowArt(k) != null,
-    batch: 20,
-    ask: (names) async {
-      final d = _activeDevice();
-      if (d == null || !live.supports(d, 'art.artists')) {
-        return const RpcResult.err('unavailable', 'No phone sends pictures');
-      }
-      return live.call(d, 'art.artists', {
-        'names': names,
       }, const Duration(seconds: 60));
     },
   );
@@ -620,7 +589,7 @@ class CompanionServer {
         }
       }
     }
-    got ??= await lookups.fetchCoverImage(url);
+    got ??= await coverSearch.image(url);
     if (got == null) return null;
     return _keepCover(url, got);
   }
@@ -991,8 +960,8 @@ class CompanionServer {
   /// Other apps (4.1, step 3.1): the MCP server and its key.
   late final McpKey mcpKey = McpKey(home.mcpKeyFile);
 
-  /// Song facts from MusicBrainz and lyrics from LRCLIB (4.1, step 3.3).
-  late final Lookups lookups = Lookups(home.catalogue, version: appVersion);
+  /// Covers to choose from by hand, in the tag editor.
+  late final CoverSearch coverSearch = CoverSearch(version: appVersion);
 
   /// Lyrics (5.1): looked up here for every device, kept in the catalogue.
   late final LyricsService lyrics = LyricsService(
@@ -2612,7 +2581,6 @@ class CompanionServer {
     _noticeEvents = null;
     selfUpdate?.stop();
     covers.flush();
-    artistPics.flush();
     _tick?.cancel();
     _fillingEnd?.cancel();
     await _downloadRunner?.close();
@@ -6116,7 +6084,6 @@ class CompanionServer {
         'app_signer': updates.appSigner,
       },
       'notify': settings.notify,
-      'artist_pictures': settings.artistPictures,
       'artist_art': showsArtists,
       'companion_update': ?selfUpdate?.toJson(),
       'catalogue': {

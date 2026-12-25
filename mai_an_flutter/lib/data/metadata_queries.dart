@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:mai_an_core/catalogue.dart' show Entities;
+import 'package:mai_an_core/song_match.dart'
+    show artistBlank, emptiedArtistFacts, setArtist;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/db_worker.dart';
@@ -8,17 +10,13 @@ import '../core/py_json.dart';
 import '../core/py_text.dart';
 import '../core/py_values.dart';
 import '../stations/genre_taxonomy.dart';
-import 'assistant_queries.dart'
-    show aiResearchJob, artistEnrichmentJob, cleanSourceTags;
+import 'assistant_queries.dart' show artistEnrichmentJob, cleanSourceTags;
 import 'catalogue_sync.dart' show catalogueOf;
 
 /// Phase 7a: the artist-metadata writes and reads of `db_manager.py` behind
-/// the enrichment pass, the AI research cache, the metadata audit, artist
-/// aliases and the workbench — as DB isolate jobs with Python's exact SQL.
-///
-/// Rows travel as Python's dicts (`Map<String, Object?>`, `genres` and
-/// `provenance` decoded), so the enrichment pass and the workbench read them
-/// as Flet does.
+/// the metadata audit, artist aliases and the workbench — as DB isolate jobs.
+/// What is known of an artist is in the library's `artists` (5.3) and written
+/// there only; `artist_enrichment` is a view of it with the old columns.
 
 Map<String, Object?> _rowMap(Row r) => {for (final c in r.keys) c: r[c]};
 
@@ -47,181 +45,91 @@ void _transaction(Database db, void Function() body) {
   }
 }
 
-// ── artist_enrichment writes ────────────────────────────────────────────────
+// ── an artist's genres and country ──────────────────────────────────────────
 
-/// `upsert_artist_enrichment`: insert/replace one artist's row. A manual row
-/// is kept unless [source] is 'manual' or [force]. [genres] null stores
-/// NULL; [provenance] empty or null stores NULL.
-void upsertArtistEnrichment(
-  Database db,
+/// The user's own answer for one artist: nothing found online replaces it.
+DbJob<bool> setManualArtistEnrichmentJob(
   String artistName, {
-  Object? mbid,
   String? country,
-  String? area,
-  List<Object?>? genres,
-  String source = 'musicbrainz',
-  Object? score,
-  String status = 'ok',
-  bool force = false,
-  Map<String, Object?>? provenance,
-}) {
-  final genresText = genres == null ? null : pyJsonDumps(genres);
-  final provText = provenance == null || provenance.isEmpty
-      ? null
-      : pyJsonDumps(provenance);
-  if (!force && source != 'manual') {
-    final existing = db.select(
-      'SELECT source FROM artist_enrichment WHERE artist_name = ?',
-      [artistName],
-    );
-    if (existing.isNotEmpty && existing.first.columnAt(0) == 'manual') return;
-  }
-  db.execute(
-    '''
-                INSERT OR REPLACE INTO artist_enrichment
-                    (artist_name, mbid, country, area, genres, source, score, status,
-                     provenance, fetched_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%s','now'))
-            ''',
-    [
+  List<String>? genres,
+}) =>
+    (db) => setArtist(
+      db,
       artistName,
-      mbid,
-      country,
-      area,
-      genresText,
-      source,
-      score,
-      status,
-      provText,
+      genres: genres ?? const [],
+      country: country ?? '',
+    );
+
+const _artistFacts = ['mbid', 'country', 'area', 'genres'];
+
+/// Gives the artist called [name] what [facts] say (a row kept from
+/// elsewhere: `source` 'manual' for a person's own word, or `found`) where
+/// it has nothing.
+void _giveArtist(Database db, String name, Map<String, Object?> facts) {
+  final a = db.select('SELECT * FROM artists WHERE fold = ?', [
+    Entities.keyOf(name),
+  ]).firstOrNull;
+  if (a == null) return;
+  final emptied = emptiedArtistFacts(db);
+  final gives = {
+    for (final f in _artistFacts)
+      if (facts[f] is String &&
+          !artistBlank(facts[f]) &&
+          artistBlank(a[f]) &&
+          !emptied.contains('${a['uid']}|$f'))
+        f: facts[f] as String,
+  };
+  // An area goes with the country it came with.
+  if (!gives.containsKey('country')) gives.remove('area');
+  if (gives.isEmpty) return;
+  final was = facts.containsKey('found')
+      ? '${facts['found'] ?? ''}'.split(',').toSet()
+      : facts['source'] == 'manual'
+      ? const {'mbid', 'area'}
+      : _artistFacts.toSet();
+  final found = {
+    ...'${a['found'] ?? ''}'.split(','),
+    for (final f in gives.keys)
+      if (was.contains(f)) f,
+  };
+  db.execute(
+    'UPDATE artists SET ${gives.keys.map((f) => '$f = ?').join(', ')}, '
+    'found = ? WHERE id = ?',
+    [
+      ...gives.values,
+      switch (_artistFacts.where(found.contains).join(',')) {
+        '' => null,
+        final l => l,
+      },
+      a['id'],
     ],
   );
 }
 
-/// [upsertArtistEnrichment] as a job.
-DbJob<void> upsertArtistEnrichmentJob(
-  String artistName, {
-  Object? mbid,
-  String? country,
-  String? area,
-  List<Object?>? genres,
-  String source = 'musicbrainz',
-  Object? score,
-  String status = 'ok',
-  bool force = false,
-  Map<String, Object?>? provenance,
-}) =>
-    (db) => upsertArtistEnrichment(
-      db,
-      artistName,
-      mbid: mbid,
-      country: country,
-      area: area,
-      genres: genres,
-      source: source,
-      score: score,
-      status: status,
-      force: force,
-      provenance: provenance,
-    );
-
-/// `record_enrichment_failure`: one failed lookup counted. 'retry' below
-/// [maxAttempts], 'error' (parked) at it; null when the row was left alone
-/// (a manual row, or one holding a real answer).
-DbJob<String?> recordEnrichmentFailureJob(
-  String artistName, {
-  required String source,
-  int maxAttempts = 3,
-}) => (db) {
-  final rows = db.select(
-    'SELECT status, source, COALESCE(attempts, 0) '
-    'FROM artist_enrichment WHERE artist_name = ?',
-    [artistName],
-  );
-  final row = rows.isEmpty ? null : rows.first;
-  if (row != null &&
-      (row.columnAt(1) == 'manual' ||
-          !const ['retry', 'error'].contains(row.columnAt(0)))) {
-    return null;
+/// Until 5.3 the phone kept what it knew of artists in a table of its own.
+/// It moves into the library, where every device has it, once: the old table
+/// stays on disk under another name. Matches nobody had confirmed are left
+/// behind.
+void moveArtistFacts(Database db) {
+  const old = 'artist_enrichment';
+  if (db.select(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+    [old],
+  ).isEmpty) {
+    return;
   }
-  final attempts = ((row?.columnAt(2) as int?) ?? 0) + 1;
-  final status = attempts >= maxAttempts ? 'error' : 'retry';
-  db.execute(
-    '''
-                INSERT OR REPLACE INTO artist_enrichment
-                    (artist_name, source, status, attempts, fetched_at)
-                VALUES (?, ?, ?, ?, strftime('%s','now'))
-            ''',
-    [artistName, source, status, attempts],
-  );
-  return status;
-};
-
-/// `set_manual_artist_enrichment`: the user's own answer (source 'manual',
-/// never overwritten by a sync). [origin] labels the provenance ('ai' for an
-/// accepted suggestion).
-void setManualArtistEnrichment(
-  Database db,
-  String artistName, {
-  String? country,
-  List<Object?>? genres,
-  String origin = 'manual',
-}) {
-  final genreObjs = <Object?>[];
-  for (final g in genres ?? const <Object?>[]) {
-    if (g is Map) {
-      genreObjs.add(g);
-    } else if (g is String && pyStrip(g).isNotEmpty) {
-      genreObjs.add({'name': pyStrip(g), 'count': 1});
+  _transaction(db, () {
+    for (final r in db.select(
+      "SELECT * FROM $old WHERE COALESCE(status, 'ok') = 'ok'",
+    )) {
+      _giveArtist(db, r['artist_name'] as String, {
+        for (final f in [..._artistFacts, 'source']) f: r[f],
+      });
     }
-  }
-  final hasCountry = country != null && country.isNotEmpty;
-  upsertArtistEnrichment(
-    db,
-    artistName,
-    country: hasCountry ? country : null,
-    genres: genreObjs,
-    source: 'manual',
-    status: 'ok',
-    score: 100,
-    force: true,
-    provenance: {
-      'country': hasCountry ? origin : null,
-      'genres': genreObjs.isNotEmpty ? origin : null,
-    },
-  );
+    db.execute('DROP TABLE IF EXISTS ${old}_before_5_3');
+    db.execute('ALTER TABLE $old RENAME TO ${old}_before_5_3');
+  });
 }
-
-/// [setManualArtistEnrichment] as a job.
-DbJob<void> setManualArtistEnrichmentJob(
-  String artistName, {
-  String? country,
-  List<Object?>? genres,
-  String origin = 'manual',
-}) =>
-    (db) => setManualArtistEnrichment(
-      db,
-      artistName,
-      country: country,
-      genres: genres,
-      origin: origin,
-    );
-
-/// `set_manual_artist_enrichment_bulk` (without the model refresh, which
-/// the caller schedules): the same answer for many artists.
-DbJob<int> setManualArtistEnrichmentBulkJob(
-  List<String> names, {
-  String? country,
-  List<String>? genres,
-}) => (db) {
-  var n = 0;
-  for (final name in names) {
-    try {
-      setManualArtistEnrichment(db, name, country: country, genres: genres);
-      n++;
-    } catch (_) {}
-  }
-  return n;
-};
 
 /// `set_artists_genres` (refresh left to the caller): REPLACE many artists'
 /// genres with one list; each keeps its country unless [country] is given.
@@ -235,22 +143,10 @@ DbJob<int> setArtistsGenresJob(
     final t = pyLower(pyStrip(g));
     if (t.isNotEmpty && !tags.contains(t)) tags.add(t);
   }
-  final c = pyStrip(country ?? '').toUpperCase();
+  final c = pyStrip(country ?? '');
   var n = 0;
   for (final name in names) {
-    try {
-      final cur = artistEnrichmentJob(name)(db) ?? const {};
-      final curCountry = cur['country'];
-      setManualArtistEnrichment(
-        db,
-        name,
-        country: c.isNotEmpty
-            ? c
-            : (pyTruthy(curCountry) ? curCountry as String : null),
-        genres: tags,
-      );
-      n++;
-    } catch (_) {}
+    if (setArtist(db, name, genres: tags, country: c.isEmpty ? null : c)) n++;
   }
   return n;
 };
@@ -263,112 +159,32 @@ DbJob<int> bulkTagArtistsJob(
   String? country,
 }) => (db) {
   final g = pyLower(pyStrip(genre ?? ''));
-  final c = pyStrip(country ?? '').toUpperCase();
+  final c = pyStrip(country ?? '');
   if (g.isEmpty && c.isEmpty) return 0;
   var n = 0;
   for (final name in names) {
-    try {
-      final cur = artistEnrichmentJob(name)(db) ?? const {};
-      final merged = <Object?>[
-        for (final x in (cur['genres'] as List?) ?? const []) genreName(x),
-      ];
-      if (g.isNotEmpty) {
-        for (final piece in g.split(',')) {
-          final p = pyLower(pyStrip(piece));
-          if (p.isEmpty) continue;
-          final have = {
-            for (final s in merged)
-              if (s is String && s.isNotEmpty) pyLower(s),
-          };
-          if (!have.contains(p)) merged.add(p);
-        }
-      }
-      final curCountry = cur['country'];
-      setManualArtistEnrichment(
-        db,
-        name,
-        country: c.isNotEmpty
-            ? c
-            : (pyTruthy(curCountry) ? curCountry as String : null),
-        genres: merged,
-      );
+    final cur = artistEnrichmentJob(name)(db) ?? const {};
+    final merged = <String>[
+      for (final x in (cur['genres'] as List?) ?? const [])
+        if (genreName(x) case final String s) s,
+    ];
+    for (final piece in g.split(',')) {
+      final p = pyLower(pyStrip(piece));
+      if (p.isNotEmpty && !merged.any((s) => pyLower(s) == p)) merged.add(p);
+    }
+    if (setArtist(
+      db,
+      name,
+      genres: g.isEmpty ? null : merged,
+      country: c.isEmpty ? null : c,
+    )) {
       n++;
-    } catch (_) {}
+    }
   }
   return n;
 };
 
-/// `accept_artist_matches`: 'lowconfidence' → 'ok' for these artists.
-DbJob<int> acceptArtistMatchesJob(List<String> names) => (db) {
-  final ns = [
-    for (final n in names)
-      if (n.isNotEmpty) n,
-  ];
-  if (ns.isEmpty) return 0;
-  final marks = List.filled(ns.length, '?').join(',');
-  db.execute(
-    "UPDATE artist_enrichment SET status='ok' "
-    "WHERE status='lowconfidence' AND artist_name IN ($marks)",
-    ns,
-  );
-  return db.updatedRows;
-};
-
-/// `confirm_artist_match`: a chosen MusicBrainz match written as confirmed.
-DbJob<void> confirmArtistMatchJob(
-  String artistName, {
-  Object? mbid,
-  String? country,
-  String? area,
-  List<Object?>? genres,
-  String status = 'ok',
-  int score = 100,
-}) =>
-    (db) => upsertArtistEnrichment(
-      db,
-      artistName,
-      mbid: mbid,
-      country: country,
-      area: area,
-      genres: genres,
-      source: 'musicbrainz',
-      score: score,
-      status: status,
-      force: true,
-      provenance: {
-        'country': pyTruthy(country) ? 'musicbrainz' : null,
-        'genres': pyTruthy(genres) ? 'musicbrainz' : null,
-      },
-    );
-
-// ── artist_enrichment reads ─────────────────────────────────────────────────
-
-/// `get_artists_needing_enrichment(with_attempts=True)`: (name, failed
-/// attempts) the next pass should fetch, most-played first. Manual rows are
-/// never re-fetched.
-DbJob<List<(String, int)>> artistsNeedingEnrichmentJob({
-  int? limit,
-  bool includeFailed = false,
-  bool retryIncomplete = false,
-}) => (db) {
-  final clauses = ['e.artist_name IS NULL', "e.status = 'retry'"];
-  if (includeFailed) clauses.add("e.status = 'error'");
-  if (retryIncomplete) {
-    clauses.add("(e.genres IS NULL OR e.genres = '' OR e.genres = '[]')");
-  }
-  var sql =
-      'SELECT a.name, COALESCE(e.attempts, 0) FROM artists a '
-      'LEFT JOIN artist_enrichment e ON e.artist_name = a.name '
-      'WHERE a.album_count > 0 AND (${clauses.join(' OR ')}) '
-      "  AND (e.source IS NULL OR e.source <> 'manual') "
-      'ORDER BY a.track_count DESC';
-  if (limit != null) sql += ' LIMIT $limit';
-  return [
-    for (final r in db.select(sql))
-      if (r.columnAt(0) is String && (r.columnAt(0) as String).isNotEmpty)
-        (r.columnAt(0) as String, (r.columnAt(1) as num?)?.toInt() ?? 0),
-  ];
-};
+// ── reads ───────────────────────────────────────────────────────────────────
 
 /// `get_genre_vocabulary`: the library's genre tokens, most-attested first,
 /// as `[{'name', 'artists'}]`.
@@ -418,21 +234,6 @@ List<Map<String, Object?>> libraryCountriesJob(Database db) => [
     if (pyTruthy(r.columnAt(0)))
       {'code': r.columnAt(0), 'artists': r.columnAt(1)},
 ];
-
-/// `get_low_confidence_artists`.
-DbJob<List<Map<String, Object?>>> lowConfidenceArtistsJob([int limit = 200]) =>
-    (db) => [
-      for (final r in db.select(
-        'SELECT a.name AS artist_name, a.track_count AS track_count, '
-        'e.mbid AS mbid, e.country AS country, e.area AS area, e.genres AS genres, '
-        'e.source AS source, e.score AS score, e.status AS status '
-        'FROM artists a JOIN artist_enrichment e ON e.artist_name = a.name '
-        "WHERE e.status = 'lowconfidence' "
-        'ORDER BY a.track_count DESC LIMIT ?',
-        [limit],
-      ))
-        {..._rowMap(r), 'genres': _decode(r['genres'], <Object?>[])},
-    ];
 
 /// `GAP_*` severities.
 const kGapBlocking = 0, kGapSuggested = 1, kGapThin = 2, kGapNone = 3;
@@ -517,81 +318,6 @@ DbJob<void> dismissAuditFlagJob(String artist, String rule, String value) =>
       [artist, rule, value],
     );
 
-// ── AI research cache ───────────────────────────────────────────────────────
-
-/// `save_ai_research`.
-DbJob<void> saveAiResearchJob(
-  String artistName,
-  Map<String, Object?> payload, {
-  String state = 'pending',
-}) =>
-    (db) => db.execute(
-      'INSERT OR REPLACE INTO artist_ai_research '
-      '(artist_name, payload, state, created_at) '
-      "VALUES (?, ?, ?, strftime('%s','now'))",
-      [artistName, pyJsonDumps(payload), state],
-    );
-
-/// `set_ai_research_state`.
-DbJob<void> setAiResearchStateJob(String artistName, String state) =>
-    (db) => db.execute(
-      'UPDATE artist_ai_research SET state = ? WHERE artist_name = ?',
-      [state, artistName],
-    );
-
-/// `get_researched_artist_names`: lower-cased, any state.
-Set<String> researchedArtistNamesJob(Database db) => {
-  for (final r in db.select('SELECT artist_name FROM artist_ai_research'))
-    if (pyTruthy(r.columnAt(0))) pyLower(r.columnAt(0) as String),
-};
-
-/// `get_artist_research_evidence`: what the library knows about an artist,
-/// for the model to tell namesakes apart.
-DbJob<Map<String, Object?>> artistResearchEvidenceJob(String artist) => (db) {
-  final albums = [
-    for (final r in db.select(
-      'SELECT al.title, al.year, al.genre FROM albums al '
-      'JOIN artists ar ON ar.id = al.artist_id WHERE ar.name = ? '
-      'ORDER BY al.track_count DESC LIMIT 12',
-      [artist],
-    ))
-      {
-        'title': r.columnAt(0),
-        'year': pyTruthy(r.columnAt(1)) ? r.columnAt(1) : '',
-      },
-  ];
-  final tracks = [
-    for (final r in db.select(
-      'SELECT t.title FROM tracks t JOIN albums al ON al.id = t.album_id '
-      'JOIN artists ar ON ar.id = al.artist_id '
-      "WHERE ar.name = ? AND t.title IS NOT NULL AND t.title <> '' "
-      'ORDER BY t.id LIMIT 12',
-      [artist],
-    ))
-      r.columnAt(0),
-  ];
-  final enr = artistEnrichmentJob(artist)(db) ?? const {};
-  final fileTags = cleanSourceTags([
-    for (final r in db.select(
-      'SELECT al.genre FROM albums al JOIN artists ar ON ar.id = al.artist_id '
-      "WHERE ar.name = ? AND al.genre IS NOT NULL AND al.genre <> ''",
-      [artist],
-    ))
-      r.columnAt(0) as String?,
-  ]);
-  return {
-    'artist': artist,
-    'albums': albums,
-    'tracks': tracks,
-    'file_tags': fileTags,
-    'known_country': pyTruthy(enr['country']) ? enr['country'] : '',
-    'known_area': pyTruthy(enr['area']) ? enr['area'] : '',
-    'known_genres': [
-      for (final g in (enr['genres'] as List?) ?? const []) genreName(g),
-    ],
-  };
-};
-
 // ── artist aliases: merge & separate ────────────────────────────────────────
 
 /// `merge_artists`: fold [alias] into [canonical], library-only. Throws a
@@ -617,67 +343,21 @@ DbJob<void> mergeArtistsJob(String alias0, String canonical0) => (db) {
       );
     }
     final (aId, alias) = ids[alias0]!;
-    final (cId, canonical) = ids[canonical0]!;
+    final (_, canonical) = ids[canonical0]!;
+
+    final row = db.select('SELECT * FROM artists WHERE id = ?', [aId]).first;
+    final snapshot = _artistFacts.every((f) => artistBlank(row[f]))
+        ? null
+        : {
+            for (final f in [..._artistFacts, 'found']) f: row[f],
+          };
 
     // Its songs and albums move to the canonical artist; the songs keep
     // the artist their own tags say, which is how a merge is undone.
     catalogueOf(db).entities.setAlias(alias, canonical);
 
-    final aRows = db.select(
-      'SELECT * FROM artist_enrichment WHERE artist_name = ?',
-      [alias],
-    );
-    final snapshot = aRows.isEmpty ? null : _rowMap(aRows.first);
-    if (snapshot != null) {
-      final cRows = db.select(
-        'SELECT country, genres, provenance FROM artist_enrichment '
-        'WHERE artist_name = ?',
-        [canonical],
-      );
-      if (cRows.isEmpty) {
-        db.execute(
-          'UPDATE artist_enrichment SET artist_name = ? WHERE artist_name = ?',
-          [canonical, alias],
-        );
-      } else {
-        final c = cRows.first;
-        final rawProv = c.columnAt(2);
-        final prov = pyTruthy(rawProv)
-            ? Map<String, Object?>.from(
-                jsonDecode(rawProv as String) as Map? ?? const {},
-              )
-            : <String, Object?>{};
-        final sProv = snapshot['provenance'];
-        final aProv = pyTruthy(sProv)
-            ? (jsonDecode(sProv as String) as Map? ?? const {})
-            : const <String, Object?>{};
-        var country = c.columnAt(0);
-        var genres = c.columnAt(1);
-        if (!pyTruthy(country) && pyTruthy(snapshot['country'])) {
-          country = snapshot['country'];
-          prov['country'] = aProv['country'];
-        }
-        final sg = snapshot['genres'];
-        if ((!pyTruthy(genres) || genres == '[]') &&
-            !(sg == null || sg == '' || sg == '[]')) {
-          genres = sg;
-          prov['genres'] = aProv['genres'];
-        }
-        db.execute(
-          'UPDATE artist_enrichment SET country = ?, genres = ?, provenance = ? '
-          'WHERE artist_name = ?',
-          [country, genres, pyJsonDumps(prov), canonical],
-        );
-        db.execute('DELETE FROM artist_enrichment WHERE artist_name = ?', [
-          alias,
-        ]);
-      }
-    }
-    for (final table in const [
-      'artist_ai_research',
-      'artist_releases',
-      'metadata_audit_dismissed',
-    ]) {
+    if (snapshot != null) _giveArtist(db, canonical, snapshot);
+    for (final table in const ['artist_releases', 'metadata_audit_dismissed']) {
       db.execute('DELETE FROM $table WHERE artist_name = ?', [alias]);
     }
     db.execute('UPDATE artist_aliases SET enrichment = ? WHERE alias_key = ?', [
@@ -688,7 +368,7 @@ DbJob<void> mergeArtistsJob(String alias0, String canonical0) => (db) {
 };
 
 /// `separate_artist`: undo a merge — the tracks tagged [alias0] go back to
-/// an artist of that name with its old enrichment, and the pair is never
+/// an artist of that name with what was known of it, and the pair is never
 /// suggested again.
 DbJob<void> separateArtistJob(String alias0) => (db) {
   final rows = db.select(
@@ -708,21 +388,7 @@ DbJob<void> separateArtistJob(String alias0) => (db) {
     catalogueOf(db).entities.removeAlias(alias);
 
     final snap = pyTruthy(snapshot) ? jsonDecode(snapshot!) : null;
-    if (snap is Map && snap.isNotEmpty) {
-      final exists = db.select(
-        'SELECT 1 FROM artist_enrichment WHERE artist_name = ?',
-        [alias],
-      );
-      if (exists.isEmpty) {
-        final m = Map<String, Object?>.from(snap)..['artist_name'] = alias;
-        final cols = m.keys.join(', ');
-        final marks = List.filled(m.length, '?').join(', ');
-        db.execute(
-          'INSERT INTO artist_enrichment ($cols) VALUES ($marks)',
-          m.values.toList(),
-        );
-      }
-    }
+    if (snap is Map) _giveArtist(db, alias, Map<String, Object?>.from(snap));
     final (a, b) = _sortedPair(alias, canonical);
     db.execute(
       'INSERT OR IGNORE INTO artist_alias_rejections (a, b) VALUES (?, ?)',
@@ -974,62 +640,3 @@ int _pyIntOr1(Object? v) {
   if (v is String) return int.tryParse(pyStrip(v)) ?? 1;
   return 1;
 }
-
-/// `metadata_ai.accept_suggestion`: an AI suggestion written as the user's
-/// own answer (source 'manual'), labelled 'ai' in provenance and merged with
-/// what the artist already has; the research row is marked accepted.
-DbJob<void> acceptAiSuggestionJob(
-  String artist, {
-  List<String>? genres,
-  String? country,
-}) => (db) {
-  final cached = aiResearchJob(artist)(db);
-  final payload = cached?['payload'] is Map
-      ? cached!['payload']! as Map
-      : const <Object?, Object?>{};
-  final add = <Object?>[
-    ...?(genres ??
-        (payload['genres'] is List ? payload['genres'] as List : null)),
-  ];
-  final rawCountry = country ?? payload['country'];
-  final aiCountry = pyTruthy(rawCountry) ? '$rawCountry' : null;
-  final cur = artistEnrichmentJob(artist)(db) ?? const <String, Object?>{};
-  final have = [
-    for (final g in (cur['genres'] as List?) ?? const []) genreName(g),
-  ];
-  final merged = List<Object?>.of(have);
-  for (final g in add) {
-    if (!pyTruthy(g)) continue;
-    final lowered = {
-      for (final h in merged)
-        if (h is String && h.isNotEmpty) pyLower(h),
-    };
-    if (!lowered.contains(pyLower('$g'))) merged.add(g);
-  }
-  final curCountry = pyTruthy(cur['country']) ? cur['country'] as String : null;
-  final finalCountry = aiCountry ?? curCountry;
-  final oldProv = cur['provenance'] is Map
-      ? cur['provenance']! as Map
-      : const <Object?, Object?>{};
-  upsertArtistEnrichment(
-    db,
-    artist,
-    mbid: cur['mbid'],
-    country: finalCountry,
-    area: cur['area'] as String?,
-    genres: [
-      for (final g in merged) {'name': g, 'count': 1},
-    ],
-    source: 'manual',
-    status: 'ok',
-    score: 100,
-    force: true,
-    provenance: {
-      'country': aiCountry != null
-          ? 'ai'
-          : (finalCountry != null ? oldProv['country'] : null),
-      'genres': add.isNotEmpty ? 'ai' : oldProv['genres'],
-    },
-  );
-  if (cached != null) setAiResearchStateJob(artist, 'accepted')(db);
-};

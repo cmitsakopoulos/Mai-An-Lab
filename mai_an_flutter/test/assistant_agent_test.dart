@@ -100,14 +100,6 @@ void main() {
         e,
       ));
     }
-    for (final r
-        in (fixture['ai_research']! as List<Object?>).cast<List<Object?>>()) {
-      stmts.add((
-        'INSERT INTO artist_ai_research (artist_name, payload, state, '
-            'created_at) VALUES (?, ?, ?, ?)',
-        r,
-      ));
-    }
     return LibraryRepository.open(path, writable: true, fletSeed: stmts);
   }
 
@@ -340,10 +332,7 @@ void main() {
         final eng = _FakeEngine(const {});
 
         final unhooked = AssistantRunner(library: lib, player: eng);
-        for (final name in [
-          'research_artist_metadata',
-          'apply_artist_metadata',
-        ]) {
+        for (final name in ['apply_artist_metadata']) {
           final r = await executeTool(name, const {'query': 'test'}, unhooked);
           expect(r['success'], isFalse, reason: name);
           expect(r['error'], isA<String>(), reason: name);

@@ -1,7 +1,8 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:flutter/material.dart';
-import 'package:mai_an_core/song_match.dart' show firstLook;
+import 'package:mai_an_core/song_match.dart' show firstLook, kShownFields;
 
 import '../core/notify.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
@@ -25,13 +26,28 @@ const _fieldNames = {
 
 String _count(int n, String one) => '$n $one${n == 1 ? '' : 's'}';
 
-/// "12 songs, 3 covers, 1 artist picture", or '' for nothing.
+/// "12 songs, 3 covers, 1 artist picture, genre or country of 4 artists", or
+/// '' for nothing. Songs that got only an ID, which nobody sees, count when
+/// there is nothing else.
 @visibleForTesting
-String foundLine(FactsView v) => [
-  if (v.filled > 0) _count(v.filled, 'song'),
-  if (v.covers > 0) _count(v.covers, 'cover'),
-  if (v.pictures > 0) _count(v.pictures, 'artist picture'),
-].join(', ');
+String foundLine(FactsView v) {
+  final seen = [
+    if (v.filled > 0) _count(v.filled, 'song'),
+    if (v.covers > 0) _count(v.covers, 'cover'),
+    if (v.pictures > 0) _count(v.pictures, 'artist picture'),
+    if (v.artists > 0) 'genre or country of ${_count(v.artists, 'artist')}',
+  ].join(', ');
+  return seen.isEmpty && v.ids > 0
+      ? 'only IDs, for ${_count(v.ids, 'song')}'
+      : seen;
+}
+
+/// Covers that wait for a device whose own files may have them.
+@visibleForTesting
+String coversLine(FactsView v) =>
+    '${_count(v.left, 'cover')} ${v.left == 1 ? 'waits' : 'wait'} for '
+    '${v.leftTo.join(' and ')}: its files may already have them. '
+    'Open Mai An there once.';
 
 /// The line under the switch's name.
 @visibleForTesting
@@ -173,6 +189,16 @@ class _FactsCardState extends State<FactsCard> {
                           ),
                         ],
                       ],
+                      if (v.on && v.left > 0 && v.leftTo.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          coversLine(v),
+                          style: TextStyle(
+                            color: context.tones.dim,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
                       if (review)
                         Padding(
                           padding: const EdgeInsets.only(top: 6),
@@ -250,7 +276,20 @@ class _FactsSheet extends StatelessWidget {
       listenable: facts,
       builder: (context, _) {
         final v = facts.view ?? const FactsView(on: false);
-        final any = v.recent.isNotEmpty || v.art.isNotEmpty;
+        final any =
+            v.recent.isNotEmpty || v.art.isNotEmpty || v.artistFacts.isNotEmpty;
+        final about = {for (final a in v.artistFacts) a['uid']: _about(a)};
+        final pictured = {for (final a in v.art) a['uid']};
+        final artists = [
+          for (final a in v.artistFacts)
+            if (!pictured.contains(a['uid'])) a,
+        ];
+        final seen = <Map<String, Object?>>[],
+            idOnly = <Map<String, Object?>>[];
+        for (final f in v.recent) {
+          final keys = (f['fields'] as Map? ?? const {}).keys;
+          (keys.any(kShownFields.contains) ? seen : idOnly).add(f);
+        }
         final rows = <Widget>[
           if (v.state == 'review') _look(context),
           if (any) ...[
@@ -261,24 +300,39 @@ class _FactsSheet extends StatelessWidget {
             ),
             _note(
               context,
-              'Only what was missing was filled in. Details need independent '
-              'sources that agree; a cover or picture needs one exact match. '
+              'Only what was missing was filled in, and only where sources '
+              'agree; a cover or picture needs one exact match. '
               'All of it is kept in the library, not in your music files. What '
               'you undo stays empty.',
             ),
           ],
           if (v.art.isNotEmpty) ...[
             _part(context, 'Covers and artist pictures'),
-            for (final a in v.art) _picture(context, a),
+            for (final a in v.art) _picture(context, a, about[a['uid']]),
             if (v.covers + v.pictures > v.art.length)
               _note(context, 'The newest ${v.art.length} are listed.'),
           ],
-          if (v.recent.isNotEmpty) ...[
-            _part(context, 'Details'),
-            for (final f in v.recent) _filled(context, f),
-            if (v.filled > v.recent.length)
-              _note(context, 'The newest ${v.recent.length} are listed.'),
+          if (artists.isNotEmpty) ...[
+            _part(context, 'Artists'),
+            for (final a in artists)
+              _row(context, '${a['artist']}', _about(a), [_undo(a['uid'])]),
           ],
+          if (seen.isNotEmpty) ...[
+            _part(context, 'Songs'),
+            for (final f in seen) _filled(context, f),
+            if (v.filled > seen.length)
+              _note(context, 'The newest ${seen.length} are listed.'),
+          ],
+          if (idOnly.isNotEmpty)
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              shape: const Border(),
+              title: Text(
+                'Only an ID, for ${_count(max(v.ids, idOnly.length), 'song')}',
+                style: TextStyle(color: context.tones.dim, fontSize: 13),
+              ),
+              children: [for (final f in idOnly) _filled(context, f)],
+            ),
           if (!any)
             Padding(
               padding: const EdgeInsets.all(28),
@@ -408,26 +462,29 @@ class _FactsSheet extends StatelessWidget {
         '${_fieldNames[e.key] ?? e.key}'
             '${e.key == 'mb_recording' ? '' : ' ${e.value}'}',
     ].join(' · '),
-    [
-      TextButton(
-        onPressed: () => _do(facts, {'undo': f['uid']}),
-        child: const Text('Undo'),
-      ),
-    ],
+    [_undo(f['uid'])],
   );
 
-  Widget _picture(BuildContext context, Map<String, Object?> a) {
+  Widget _undo(Object? uid) => TextButton(
+    onPressed: () => _do(facts, {'undo': uid}),
+    child: const Text('Undo'),
+  );
+
+  /// "rock, pop, GR": what was found of an artist.
+  static String _about(Map<String, Object?> a) =>
+      [...?a['genres'] as List?, ?a['country']].join(', ');
+
+  Widget _picture(
+    BuildContext context,
+    Map<String, Object?> a, [
+    String? about,
+  ]) {
     final title = a['title'] as String?;
     return _row(
       context,
       title ?? '${a['artist']}',
-      title == null ? 'Artist' : '${a['artist']}',
-      [
-        TextButton(
-          onPressed: () => _do(facts, {'undo': a['uid']}),
-          child: const Text('Undo'),
-        ),
-      ],
+      title == null ? about ?? 'Artist' : '${a['artist']}',
+      [_undo(a['uid'])],
       start: [LibraryPicture('${a['hash']}', size: 44, artist: title == null)],
     );
   }
@@ -489,8 +546,8 @@ class _FactsHomeCardState extends State<FactsHomeCard> {
         FactsAsk.turnOn => (
           'Fill in missing details?',
           const [
-            'Covers, artist pictures, years, genres and track numbers that '
-                'your songs lack can be looked up. Only gaps are filled: '
+            'Covers, artist pictures and countries, years, genres and track '
+                'numbers that you lack can be looked up. Only gaps are filled: '
                 'nothing you have changes, your music files stay as they are, '
                 'and all of it can be undone.',
             'Song and artist names are sent to MusicBrainz, Deezer and '

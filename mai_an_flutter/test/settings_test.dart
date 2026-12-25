@@ -366,14 +366,15 @@ void main() {
           find.byType(ListView).first,
           const Offset(0, -100),
         );
-        expect(find.text('4 of 5'), findsOneWidget);
+        // Home starts without its new releases, so that says 4 of 5 too.
+        expect(find.text('4 of 5'), findsNWidgets(2));
         await tester.tap(find.text('Library views'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Albums'));
         await tester.pumpAndSettle();
         await tester.tapAt(const Offset(4, 4));
         await tester.pumpAndSettle();
-        expect(find.text('4 of 5'), findsNothing);
+        expect(find.text('4 of 5'), findsOneWidget);
         await settle(
           tester,
           () =>

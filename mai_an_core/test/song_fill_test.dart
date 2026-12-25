@@ -48,7 +48,7 @@ class _Source implements SongSource {
   }
 
   @override
-  Future<Candidate> complete(Candidate c) async => c;
+  Future<Candidate> complete(Candidate c, SongQuery q) async => c;
   @override
   void close() {}
 }
@@ -287,9 +287,9 @@ void main() {
       var looks = 0;
       final (f, _, _) = filler(allowed: () => looks++ < 10);
       await f.run();
-      expect(f.done, 9, reason: 'asked once before the first song');
+      expect(f.done, 4, reason: 'once before the first, twice a song');
       await f.run();
-      expect(f.done, 9);
+      expect(f.done, 4);
     });
   });
 }

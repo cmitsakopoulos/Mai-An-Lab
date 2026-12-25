@@ -88,7 +88,7 @@ void main() {
     idx.flush();
   });
 
-  test('names the phone left out stay unknown (artist pictures)', () async {
+  test('paths the phone left out stay unknown', () async {
     final asked = <List<String>>[];
     var round = 0;
     final idx = CoverIndex(

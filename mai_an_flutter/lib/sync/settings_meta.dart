@@ -252,10 +252,10 @@ const kSettingMeta = <String, SettingMeta>{
   ),
 
   // Discovery & Metadata
-  'landing.show_new_releases': SettingMeta(
+  'landing.new_releases': SettingMeta(
     'discovery',
     keywords: ['search', 'landing', 'new', 'releases'],
-    def: true,
+    def: false,
   ),
   'landing.show_search_history': SettingMeta(
     'discovery',
@@ -280,11 +280,6 @@ const kSettingMeta = <String, SettingMeta>{
   'general.check_updates': SettingMeta(
     'system',
     keywords: ['update', 'updates', 'github', 'version', 'release', 'new'],
-    def: true,
-  ),
-  'general.auto_enrich_metadata': SettingMeta(
-    'discovery',
-    keywords: ['metadata', 'artist', 'enrich', 'tags', 'bio'],
     def: true,
   ),
   'general.fill_song_details': SettingMeta(

@@ -194,10 +194,6 @@ String toolLabel(String name, Map<String, Object?> args) {
       artist.isEmpty
           ? 'Reading artist metadata'
           : withQ('Reading metadata for', artist),
-    'research_artist_metadata' =>
-      artist.isEmpty
-          ? 'Researching artist metadata'
-          : withQ('Researching', artist),
     'apply_artist_metadata' => 'Saving artist metadata',
     _ => name.replaceAll('_', ' '),
   };

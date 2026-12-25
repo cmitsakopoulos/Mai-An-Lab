@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'art.dart';
+import 'artists.dart';
 import 'engine.dart';
 import 'fill.dart';
 import 'judge.dart';
@@ -82,6 +83,18 @@ class FactFiller {
     _timer = Timer(delay, () => unawaited(run()));
   }
 
+  /// It was switched off: what is being asked is dropped at once, and the
+  /// answers on their way with it.
+  void stop() {
+    _stopped = true;
+    _asking?.close();
+    _fetching?.close();
+  }
+
+  bool _stopped = false;
+  SongMatcher? _asking;
+  ArtWeb? _fetching;
+
   void _say(String s, [String? song]) {
     if (_closed || (state == s && now == song)) return;
     state = s;
@@ -94,7 +107,7 @@ class FactFiller {
     if (_running || _closed) return;
     _timer?.cancel();
     _running = true;
-    _again = false;
+    _again = _stopped = false;
     var wait = look;
     try {
       final end = await _pass();
@@ -116,10 +129,12 @@ class FactFiller {
     }
   }
 
+  bool get _off => _closed || _stopped;
+
   /// The [state] it ends in.
   Future<String> _pass() async {
     await before?.call();
-    if (_closed || !await allowed()) return 'idle';
+    if (_off || !await allowed()) return 'idle';
     if (await review?.call() ?? false) return 'review';
     final tried = <int>{};
     // Albums and artists settled in this pass: their other songs in the same
@@ -136,22 +151,24 @@ class FactFiller {
         ];
         if (songs.isEmpty) return 'idle';
         _say('working');
-        await for (final f in (m ??= matcher()).matchAll(songs)) {
-          if (_closed || !await allowed()) return 'idle';
+        await for (final f in (_asking = m ??= matcher()).matchAll(songs)) {
+          if (_off || !await allowed()) return 'idle';
           tried.add(f.query.id);
           // Nobody answered at all: that is the connection, not the song.
           if (f.best.isEmpty && f.unavailable.isNotEmpty) {
             if (++silent >= tooMany) return 'waiting';
             continue;
           }
-          final r = await apply(
-            FillPlan.of(
-              f,
-              art: art == null
-                  ? const []
-                  : await _artOf(f, web ??= art!(), settled),
-            ),
+          final plan = FillPlan.of(
+            f,
+            art: art == null
+                ? const []
+                : await _artOf(f, _fetching = web ??= art!(), settled),
+            artist: await _artistOf(f, m, settled),
           );
+          // Switched off while these were fetched: nothing more is changed.
+          if (_off || !await allowed()) return 'idle';
+          final r = await apply(plan);
           done++;
           if (r > 0) filled++;
           silent = f.verdict == Verdict.later ? silent + 1 : 0;
@@ -163,8 +180,31 @@ class FactFiller {
         }
       }
     } finally {
+      _asking = null;
+      _fetching = null;
       m?.close();
       web?.close();
+    }
+  }
+
+  /// What is known about the artist of [f], where that is wanted and the song
+  /// says who it is.
+  static Future<ArtistAnswer?> _artistOf(
+    SongFinding f,
+    SongMatcher m,
+    Set<String> settled,
+  ) async {
+    final uid = f.query.factsFor;
+    if (uid == null || settled.contains(artistFactsKey(uid))) return null;
+    final id = f.artistId;
+    if (id == null) {
+      return ArtistAnswer(uid, null, later: f.unavailable.isNotEmpty);
+    }
+    settled.add(artistFactsKey(uid));
+    try {
+      return ArtistAnswer(uid, await m.artist(id), known: true);
+    } on SourceUnavailable {
+      return ArtistAnswer(uid, null, later: true);
     }
   }
 
@@ -200,5 +240,6 @@ class FactFiller {
   void close() {
     _closed = true;
     _timer?.cancel();
+    stop();
   }
 }

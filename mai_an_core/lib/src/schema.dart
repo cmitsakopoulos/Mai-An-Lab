@@ -208,9 +208,10 @@ void _createNew(Database db) {
       thumb  BLOB                             -- a small copy, synced
     )''');
   // 5.3: where a cover came from (`file` or `web`), the page of a larger one,
-  // and artists' pictures.
+  // artists' pictures, and which of an artist's facts were found online
+  // (song_match/artists.dart); the rest a person set.
   _addColumns(db, 'artwork', const ['origin', 'url']);
-  _addColumns(db, 'artists', const ['picture']);
+  _addColumns(db, 'artists', const ['picture', 'found']);
   db.execute('''
     CREATE TABLE IF NOT EXISTS albums (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,

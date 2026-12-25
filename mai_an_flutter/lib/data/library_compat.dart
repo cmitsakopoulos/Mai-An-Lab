@@ -32,6 +32,33 @@ String _pathOf(String song) =>
     'AND f.location_id = $_loc ORDER BY f.id LIMIT 1)';
 
 final _views = <String, String>{
+  // What is known of artists, from the library's own `artists`. `source` is
+  // who gave the genres (or the country, where there are none).
+  'artist_enrichment': '''
+    CREATE VIEW artist_enrichment AS
+    SELECT name AS artist_name, mbid, country, area, genres,
+           CASE WHEN CASE WHEN has_genres THEN found_genres
+                          ELSE has_country AND found_country END
+                     OR NOT (has_genres OR has_country)
+                THEN 'auto' ELSE 'manual' END AS source,
+           100 AS score,
+           'ok' AS status,
+           json_object(
+             'genres', CASE WHEN has_genres THEN
+                         CASE WHEN found_genres THEN 'auto' ELSE 'manual' END
+                       END,
+             'country', CASE WHEN has_country THEN
+                          CASE WHEN found_country THEN 'auto' ELSE 'manual' END
+                        END) AS provenance,
+           NULL AS fetched_at
+    FROM (SELECT *,
+                 COALESCE(genres, '') NOT IN ('', '[]') AS has_genres,
+                 COALESCE(country, '') <> '' AS has_country,
+                 COALESCE(found, '') LIKE '%genres%' AS found_genres,
+                 COALESCE(found, '') LIKE '%country%' AS found_country
+          FROM artists)
+    WHERE has_genres OR has_country OR mbid > ''
+  ''',
   'tracks': '''
     CREATE VIEW tracks AS
     SELECT f.id AS id,

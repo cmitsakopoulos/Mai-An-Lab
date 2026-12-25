@@ -3,6 +3,7 @@
 library;
 
 export 'src/song_match/art.dart';
+export 'src/song_match/artists.dart';
 export 'src/song_match/engine.dart';
 export 'src/song_match/fill.dart';
 export 'src/song_match/filler.dart';

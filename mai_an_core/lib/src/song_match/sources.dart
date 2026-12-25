@@ -20,6 +20,7 @@ class SongQuery {
     this.locked = const {},
     this.coverFor,
     this.pictureFor,
+    this.factsFor,
   });
 
   final int id;
@@ -35,21 +36,26 @@ class SongQuery {
   /// uid, when this song's lookup should bring them too (art.dart).
   final String? coverFor, pictureFor;
 
-  SongQuery wanting({String? cover, String? picture}) => SongQuery(
-    id: id,
-    title: title,
-    artist: artist,
-    album: album,
-    seconds: seconds,
-    isrc: isrc,
-    year: year,
-    trackNo: trackNo,
-    genre: genre,
-    mbRecording: mbRecording,
-    locked: locked,
-    coverFor: cover,
-    pictureFor: picture,
-  );
+  /// The artist whose genres and country aren't known, by uid (artists.dart).
+  final String? factsFor;
+
+  SongQuery wanting({String? cover, String? picture, String? facts}) =>
+      SongQuery(
+        id: id,
+        title: title,
+        artist: artist,
+        album: album,
+        seconds: seconds,
+        isrc: isrc,
+        year: year,
+        trackNo: trackNo,
+        genre: genre,
+        mbRecording: mbRecording,
+        locked: locked,
+        coverFor: cover,
+        pictureFor: picture,
+        factsFor: facts,
+      );
 }
 
 /// Who stands behind what a source says. Shops all repeat what the label sent
@@ -71,7 +77,9 @@ class Candidate {
     this.albumDate,
     this.firstDate,
     this.trackNo,
-    this.genre,
+    this.genres = const [],
+    this.artistId,
+    this.albumGroup,
     this.cover,
     this.artistPicture,
     this.note = '',
@@ -79,7 +87,14 @@ class Candidate {
 
   final String source, id, title, artist, album, note;
   final Witness witness;
-  final String? albumId, albumDate, firstDate, genre, cover, artistPicture;
+  final String? albumId, albumDate, firstDate, cover, artistPicture;
+
+  /// The likeliest first.
+  final List<String> genres;
+
+  /// The artist, where the song is by one only; and what all editions of the
+  /// album have in common. By MusicBrainz's ids.
+  final String? artistId, albumGroup;
   final double? seconds;
   final Set<String> isrcs;
   final int? trackNo;
@@ -101,10 +116,36 @@ abstract interface class SongSource {
   /// Songs that may be [q]. Throws [SourceUnavailable].
   Future<List<Candidate>> find(SongQuery q);
 
-  /// [c] with the facts a search leaves out. Throws [SourceUnavailable].
-  Future<Candidate> complete(Candidate c);
+  /// [c] with the facts a search leaves out, as far as [q] lacks them. Throws
+  /// [SourceUnavailable].
+  Future<Candidate> complete(Candidate c, SongQuery q);
 
   void close();
+}
+
+/// What is known about an artist.
+class ArtistFacts {
+  const ArtistFacts({
+    required this.id,
+    this.country,
+    this.area,
+    this.genres = const [],
+  });
+
+  /// MusicBrainz's.
+  final String id;
+
+  /// Two letters ("GR"), and the place as it is called.
+  final String? country, area;
+
+  /// By how many say so, the most first.
+  final List<({String name, int count})> genres;
+}
+
+/// A source that knows artists too.
+abstract interface class ArtistSource {
+  /// The artist with this id, or null. Throws [SourceUnavailable].
+  Future<ArtistFacts?> artist(String id);
 }
 
 typedef WebFetch =
@@ -235,6 +276,22 @@ double? _n(Object? v) => v is num && v > 0 ? v.toDouble() : null;
 int? _i(Object? v) => v is num && v > 0 ? v.toInt() : null;
 Map _m(Object? v) => v is Map ? v : const {};
 List<Map> _l(Object? v) => v is List ? v.whereType<Map>().toList() : const [];
+
+/// Named things, by how many say so; as they came where nobody counted.
+List<Map> _byCount(Object? v) {
+  final all = _l(v).where((g) => _s(g['name']).isNotEmpty).indexed.toList();
+  int n(Map g) => _i(g['count']) ?? 0;
+  all.sort((a, b) {
+    final c = n(b.$2).compareTo(n(a.$2));
+    return c != 0 ? c : a.$1.compareTo(b.$1);
+  });
+  return [for (final (_, g) in all) g];
+}
+
+/// Their names, the first few: a genre one person gave says little.
+List<String> _names(Object? v) => [
+  for (final g in _byCount(v).take(5)) _s(g['name']),
+];
 String? _date(Object? v) {
   final s = _s(v);
   return RegExp(r'^[12]\d{3}').hasMatch(s) && !s.startsWith('1000') ? s : null;
@@ -316,7 +373,7 @@ class DeezerSource implements SongSource {
   }
 
   @override
-  Future<Candidate> complete(Candidate c) async {
+  Future<Candidate> complete(Candidate c, SongQuery q) async {
     final t = c.isrcs.isEmpty || c.trackNo == null
         ? await _get('track/${c.id}')
         : const {};
@@ -336,9 +393,7 @@ class DeezerSource implements SongSource {
       isrcs: full.isrcs,
       trackNo: full.trackNo,
       albumDate: _date(al['release_date']) ?? full.albumDate,
-      genre: _l(
-        _m(al['genres'])['data'],
-      ).map((g) => _s(g['name'])).where((g) => g.isNotEmpty).firstOrNull,
+      genres: _names(_m(al['genres'])['data']),
       cover: full.cover ?? c.cover,
       artistPicture: full.artistPicture ?? c.artistPicture,
     );
@@ -350,7 +405,7 @@ class DeezerSource implements SongSource {
 
 /// MusicBrainz: kept by people, so a second witness beside the shops. One
 /// request a second, by its rules, with a [userAgent] that says who asks.
-class MusicBrainzSource implements SongSource {
+class MusicBrainzSource implements SongSource, ArtistSource {
   MusicBrainzSource({required String userAgent, WebFetch? fetch, Duration? gap})
     : _web = PacedJson(
         name: 'MusicBrainz',
@@ -365,6 +420,7 @@ class MusicBrainzSource implements SongSource {
 
   static const _base = 'https://musicbrainz.org/ws/2';
   final PacedJson _web;
+  final _groups = <String, Future<List<String>>>{};
 
   @override
   String get name => 'musicbrainz';
@@ -397,9 +453,10 @@ class MusicBrainzSource implements SongSource {
   }
 
   Candidate _of(Map r, String wantAlbum) {
-    final credit = _l(
-      r['artist-credit'],
-    ).map((c) => '${c['name'] ?? ''}${c['joinphrase'] ?? ''}').join();
+    final credits = _l(r['artist-credit']);
+    final credit = credits
+        .map((c) => '${c['name'] ?? ''}${c['joinphrase'] ?? ''}')
+        .join();
     final rels = _l(r['releases']);
     final mine =
         rels.where((x) => albumAgrees(wantAlbum, _s(x['title']))).toList()
@@ -408,6 +465,7 @@ class MusicBrainzSource implements SongSource {
                 (_date(a['date']) ?? '9').compareTo(_date(b['date']) ?? '9'),
           );
     final rel = mine.firstOrNull ?? rels.firstOrNull;
+    final group = _s(_m(mine.firstOrNull?['release-group'])['id']);
     int? no;
     for (final md in _l(rel?['media'])) {
       final t = _l(md['track'] ?? md['tracks']).firstOrNull;
@@ -433,17 +491,91 @@ class MusicBrainzSource implements SongSource {
       firstDate: _date(r['first-release-date']),
       trackNo: no,
       // Whichever edition of the album has one.
-      cover: switch (_s(_m(mine.firstOrNull?['release-group'])['id'])) {
-        '' => null,
-        final id => 'https://coverartarchive.org/release-group/$id/front-1200',
+      cover: group.isEmpty
+          ? null
+          : 'https://coverartarchive.org/release-group/$group/front-1200',
+      albumGroup: group.isEmpty ? null : group,
+      artistId: switch (credits) {
+        [final one] when _s(_m(one['artist'])['id']).isNotEmpty => _s(
+          _m(one['artist'])['id'],
+        ),
+        _ => null,
       },
+      genres: _names(r['tags']),
       note: _s(r['disambiguation']),
     );
   }
 
-  /// The search says all that is used.
+  /// The search says all that is used, but for the album's genres: those are
+  /// asked for only when the song has none.
   @override
-  Future<Candidate> complete(Candidate c) async => c;
+  Future<Candidate> complete(Candidate c, SongQuery q) async {
+    final group = c.albumGroup;
+    if (group == null || q.genre != null || q.locked.contains('genre')) {
+      return c;
+    }
+    final List<String> more;
+    try {
+      more = await (_groups[group] ??= _genresOf('release-group/$group'));
+    } on SourceUnavailable {
+      _groups.remove(group)?.ignore();
+      return c; // it still is a witness to the rest
+    }
+    return Candidate(
+      source: name,
+      witness: witness,
+      id: c.id,
+      title: c.title,
+      artist: c.artist,
+      album: c.album,
+      albumId: c.albumId,
+      seconds: c.seconds,
+      isrcs: c.isrcs,
+      albumDate: c.albumDate,
+      firstDate: c.firstDate,
+      trackNo: c.trackNo,
+      genres: [...more, ...c.genres],
+      artistId: c.artistId,
+      albumGroup: group,
+      cover: c.cover,
+      note: c.note,
+    );
+  }
+
+  Future<Map> _about(String path) async => _m(
+    await _web.get(
+      Uri.parse(
+        '$_base/$path',
+      ).replace(queryParameters: const {'inc': 'genres', 'fmt': 'json'}),
+    ),
+  );
+
+  Future<List<String>> _genresOf(String path) async =>
+      _names((await _about(path))['genres']);
+
+  @override
+  Future<ArtistFacts?> artist(String id) async {
+    final a = await _about('artist/$id');
+    if (_s(a['id']).isEmpty) return null;
+    final area = _m(a['area']);
+    final codes = area['iso-3166-1-codes'];
+    final code = _s(a['country']).isNotEmpty
+        ? _s(a['country'])
+        : codes is List
+        ? _s(codes.firstOrNull)
+        : '';
+    return ArtistFacts(
+      id: id,
+      country: RegExp(r'^[A-Z]{2}$').hasMatch(code) && !code.startsWith('X')
+          ? code
+          : null,
+      area: _s(area['name']).isEmpty ? null : _s(area['name']),
+      genres: [
+        for (final g in _byCount(a['genres']).take(8))
+          (name: _s(g['name']), count: _i(g['count']) ?? 1),
+      ],
+    );
+  }
 
   @override
   void close() => _web.close();
@@ -498,15 +630,15 @@ class ItunesSource implements SongSource {
           },
           albumDate: _date(t['releaseDate']),
           trackNo: _i(t['trackNumber']),
-          genre: _s(t['primaryGenreName']).isEmpty
-              ? null
-              : _s(t['primaryGenreName']),
+          genres: [
+            if (_s(t['primaryGenreName']) case final g when g.isNotEmpty) g,
+          ],
         ),
     ];
   }
 
   @override
-  Future<Candidate> complete(Candidate c) async => c;
+  Future<Candidate> complete(Candidate c, SongQuery q) async => c;
 
   @override
   void close() => _web.close();

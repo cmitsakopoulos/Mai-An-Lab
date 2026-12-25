@@ -122,7 +122,7 @@ see the [private Companion fixture and simulator instructions](../mai_an_mac/too
 | `lib/analysis/` | On-phone audio analysis: FFT, mel and chroma features, tempo and key. |
 | `lib/stations/` | Acoustic geometry (PCA), the artist graph, genre taxonomy and stations. |
 | `lib/assistant/` | Jarvis: the LLM client (Gemini or a local Ollama / LM Studio server), its tools, the agent runner and voice. |
-| `lib/metadata/` | The metadata workbench: MusicBrainz and AI lookups, and audits. |
+| `lib/metadata/` | Missing details that fill themselves in (the matcher is in `mai_an_core`), and the metadata workbench for doing it by hand, with audits. |
 | `lib/soulseek/` | The Soulseek UI, session, chat and shares. It talks to the engine APK through `maian_native`. |
 | `lib/sync/` | Mac Companion sync: discovery, the client, the USB cable, live link (now playing), app updates, state bundles and problem reports. |
 | `lib/scan/` | The library scanner and tag reader (a translation of tinytag). |

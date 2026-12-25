@@ -1,12 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
-import '../assistant/web_research.dart' show ResearchUnavailable;
 import '../core/notify.dart';
 import '../core/py_text.dart';
-import '../core/py_values.dart';
 import '../ui/tokens.dart';
 import 'song_facts.dart';
 import 'song_facts_view.dart';
@@ -14,22 +11,19 @@ import 'workbench_controller.dart';
 import '../ui/frost.dart';
 import '../ui/glass_search_bar.dart';
 
-/// `metadata_workbench.py`'s pane: the hero (status, Sync, Research), the
+/// `metadata_workbench.py`'s pane: the hero (status), the
 /// search and confidence sort, every artist as one table, and the tray
 /// that appears once rows are ticked. Tapping a row opens its editor.
 
-const kAiColor = Color(0xFF5E5CE6);
 const kCountryColor = Color(0xFFBF5AF2);
 const _checkW = 34.0;
 const _tracksW = 26.0;
 
 /// `_SOURCE_STYLE`.
 const _sourceStyle = <String, (String, Color?)>{
-  'musicbrainz': ('MB', null),
+  'auto': ('ONLINE', null),
   'files': ('FILES', Tokens.accentGreen),
-  'qobuz': ('QOBUZ', Tokens.amber),
   'manual': ('YOURS', Color(0xFFFFD60A)),
-  'ai': ('AI', kAiColor),
 };
 
 Color _accent(BuildContext c) => Theme.of(c).colorScheme.primary;
@@ -42,11 +36,6 @@ String _thousands(Object? n) {
     b.write(s[i]);
   }
   return b.toString();
-}
-
-String _clip(String s, int n) {
-  final r = s.runes.toList();
-  return r.length <= n ? s : String.fromCharCodes(r.sublist(0, n));
 }
 
 /// The Settings → Metadata page.
@@ -77,8 +66,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         if (mounted) showArtistEditor(context, c, row);
       }),
     );
-    // A running Sync keeps its state; otherwise the page opens fresh.
-    if (!c.syncing && !c.researching) c.reload().ignore();
+    c.reload().ignore();
     if (c.takeWaitingEditor() case final row?) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) showArtistEditor(context, c, row);
@@ -145,149 +133,88 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   // ── hero ──────────────────────────────────────────────────────────────────
 
   Widget _hero(BuildContext context) {
-    final Widget body;
-    if (c.syncing) {
-      body = _runBanner(
-        label: _clip(
-          '${pyCapitalize(c.syncProvider)}: ${c.sCur} of ${c.sTotal} · '
-          '${c.sName}',
-          64,
-        ),
-        value: c.sTotal > 0 ? c.sCur / c.sTotal : null,
-        color: _accent(context),
-        counters: [
-          ('matched', c.sOk, context.success),
-          ('no tags found', c.sBlank, context.tones.dim),
-          ('failed', c.sErr, context.danger),
-        ],
-      );
-    } else if (c.researching) {
-      body = _runBanner(
-        label: _clip(
-          c.rSearching
-              ? 'Searching the web · ${c.rName}'
-              : 'Researching ${c.rCur} of ${c.rTotal} · ${c.rName}',
-          64,
-        ),
-        value: c.rTotal > 0 ? c.rCur / c.rTotal : null,
-        color: context.decor(kAiColor),
-        counters: [
-          ('suggested', c.rFound, context.decor(kAiColor)),
-          ('not found', c.rUnknown, context.tones.dim),
-        ],
-      );
+    final cov = c.coverage;
+    final artists = (cov['artists'] as int?) ?? 0;
+    final placeable = (cov['placeable'] as int?) ?? 0;
+    final blocking = (cov['blocking'] as int?) ?? 0;
+    final nSugg = c.suggestionRows().length;
+    String headline, sub;
+    Color tone;
+    if (artists == 0) {
+      headline = 'No artists yet';
+      sub = 'Index your library to begin.';
+      tone = context.tones.dim;
+    } else if (blocking == 0) {
+      headline = 'Every artist is placeable.';
+      sub = 'All ${_thousands(artists)} have a genre or a country.';
+      tone = context.success;
     } else {
-      final cov = c.coverage;
-      final artists = (cov['artists'] as int?) ?? 0;
-      final placeable = (cov['placeable'] as int?) ?? 0;
-      final blocking = (cov['blocking'] as int?) ?? 0;
-      final nSugg = c.suggestionRows().length;
-      final targets = c.researchTargets();
-      String headline, sub;
-      Color tone;
-      if (artists == 0) {
-        headline = 'No artists yet';
-        sub = 'Index your library to begin.';
-        tone = context.tones.dim;
-      } else if (blocking == 0) {
-        headline = 'Every artist is placeable.';
-        sub = 'All ${_thousands(artists)} have a genre or a country.';
-        tone = context.success;
-      } else {
-        headline =
-            '${_thousands(placeable)} of ${_thousands(artists)} artists '
-            'placeable';
-        sub = '$blocking still need a genre or a country.';
-        tone = context.warning;
-      }
-      if (nSugg > 0) {
-        sub += ' $nSugg suggestion${nSugg != 1 ? 's' : ''} ready to review.';
-      }
-      final nDoubt = c.reviewRows.length;
-      if (nDoubt > 0) {
-        sub +=
-            ' $nDoubt look${nDoubt == 1 ? 's' : ''} doubtful (listed first).';
-      }
-      final actions = <Widget>[_syncButton(context, disabled: artists == 0)];
-      if (targets.isNotEmpty && c.aiReady) {
-        actions.add(
-          WbFilledButton(
-            'Research ${targets.length}',
-            icon: Icons.auto_awesome_rounded,
-            color: context.decor(kAiColor),
-            onTap: () => c.startResearch(targets).ignore(),
-          ),
-        );
-      } else if (nSugg > 0) {
-        actions.add(
-          WbFilledButton(
-            'Review',
-            icon: Icons.checklist_rounded,
-            onTap: c.reviewSuggestions,
-          ),
-        );
-      }
-      body = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 3,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: tone,
-                  borderRadius: BorderRadius.circular(2),
-                ),
+      headline =
+          '${_thousands(placeable)} of ${_thousands(artists)} artists '
+          'placeable';
+      sub = '$blocking still need a genre or a country.';
+      tone = context.warning;
+    }
+    if (nSugg > 0) {
+      sub += ' $nSugg suggestion${nSugg != 1 ? 's' : ''} ready to review.';
+    }
+    final nDoubt = c.reviewRows.length;
+    if (nDoubt > 0) {
+      sub += ' $nDoubt look${nDoubt == 1 ? 's' : ''} doubtful (listed first).';
+    }
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 3,
+              height: 34,
+              decoration: BoxDecoration(
+                color: tone,
+                borderRadius: BorderRadius.circular(2),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      headline,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: context.tones.text,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                      ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    headline,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: context.tones.text,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      sub,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: context.tones.dim,
-                        fontSize: 11.5,
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    sub,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: context.tones.dim, fontSize: 11.5),
+                  ),
+                ],
               ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: 8,
-            runSpacing: 8,
-            children: actions,
-          ),
-          if (targets.isNotEmpty && !c.aiReady) ...[
-            const SizedBox(height: 10),
-            Text(
-              'Tip: add a Gemini API key in Settings → AI Assistant and the '
-              'app can research these artists on the web for you.',
-              style: TextStyle(color: context.tones.dim, fontSize: 10.5),
             ),
           ],
+        ),
+        if (nSugg > 0) ...[
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: WbFilledButton(
+              'Review',
+              icon: Icons.checklist_rounded,
+              onTap: c.reviewSuggestions,
+            ),
+          ),
         ],
-      );
-    }
+      ],
+    );
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -296,128 +223,6 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         border: Border.all(color: context.tones.edge),
       ),
       child: body,
-    );
-  }
-
-  Widget _runBanner({
-    required String label,
-    required double? value,
-    required Color color,
-    required List<(String, int, Color)> counters,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: context.tones.text,
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const SizedBox(height: 9),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(3),
-          child: LinearProgressIndicator(
-            value: value,
-            minHeight: 5,
-            color: color,
-            backgroundColor: context.tones.surface2,
-          ),
-        ),
-        const SizedBox(height: 9),
-        Row(
-          children: [
-            Expanded(
-              child: Wrap(
-                spacing: 14,
-                runSpacing: 4,
-                children: [
-                  for (final (label, n, col) in counters)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          '$n',
-                          style: TextStyle(
-                            color: col,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          label,
-                          style: TextStyle(
-                            color: context.tones.dim,
-                            fontSize: 10.5,
-                          ),
-                        ),
-                      ],
-                    ),
-                ],
-              ),
-            ),
-            WbGhostButton('Stop', color: context.danger, onTap: c.cancel),
-          ],
-        ),
-      ],
-    );
-  }
-
-  /// `_sync_button`: "Sync · MusicBrainz" (the only source since 5.3).
-  Widget _syncButton(BuildContext context, {required bool disabled}) {
-    final color = _accent(context);
-    const label = 'MusicBrainz', icon = Icons.public_rounded;
-    return Opacity(
-      opacity: disabled ? 0.5 : 1,
-      child: Container(
-        decoration: BoxDecoration(
-          border: Border.all(color: context.tones.border),
-          borderRadius: BorderRadius.circular(Tokens.radiusPill),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Narrow phones and large text: the label gives way first.
-            Flexible(
-              child: InkWell(
-                borderRadius: BorderRadius.circular(Tokens.radiusPill),
-                onTap: disabled ? null : () => c.startSync().ignore(),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(icon, size: 15, color: color),
-                      const SizedBox(width: 7),
-                      Flexible(
-                        child: Text(
-                          'Sync · $label',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: context.tones.text,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -564,19 +369,10 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         : const <Object?, Object?>{};
     final selected = c.selected.contains(name);
 
-    final ai = c.aiPending[name];
     String gtext;
     Color gcolor;
     String? srcKey;
-    if (ai is Map && pyTruthy(ai)) {
-      final bits = [
-        for (final x in ((ai['genres'] as List?) ?? const []).take(3)) '$x',
-        if (pyTruthy(ai['country'])) '${ai['country']}',
-      ];
-      gtext = bits.isEmpty ? '—' : bits.join(', ');
-      gcolor = context.decor(kAiColor);
-      srcKey = 'ai';
-    } else if (genres.isNotEmpty) {
+    if (genres.isNotEmpty) {
       gtext = genres.take(3).join(', ');
       gcolor = context.tones.text;
       srcKey = prov['genres'] as String?;
@@ -591,9 +387,6 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     var (badge, badgeColor) =
         _sourceStyle[srcKey ?? ''] ?? ('', context.tones.dim);
     badgeColor = badgeColor == null ? accent : context.decor(badgeColor);
-    if (ai is Map && pyTruthy(ai['confidence'])) {
-      badge = 'AI · ${'${ai['confidence']}'.toUpperCase()}';
-    }
     final reasons = c.reviewByName[name] ?? const [];
     var edge = sev == 0
         ? context.danger
@@ -809,38 +602,6 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                     style: TextStyle(color: context.tones.dim),
                   ),
                 ),
-                if (c.aiReady)
-                  PopupMenuButton<int>(
-                    tooltip: 'More',
-                    color: context.tones.surface2,
-                    icon: Icon(
-                      Icons.more_horiz_rounded,
-                      color: context.tones.dim,
-                    ),
-                    onSelected: (_) => c.researchSelected(),
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: 0,
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.auto_awesome_rounded,
-                              size: 15,
-                              color: context.decor(kAiColor),
-                            ),
-                            SizedBox(width: 8),
-                            Text(
-                              'Research on the web',
-                              style: TextStyle(
-                                color: context.tones.text,
-                                fontSize: 12.5,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
               ],
             ),
             Wrap(
@@ -850,11 +611,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               children: [
                 if (acceptable.isNotEmpty)
                   WbGhostButton(
-                    'Accept suggestion · ${acceptable.length}',
+                    'Use the files’ genres · ${acceptable.length}',
                     icon: Icons.done_all_rounded,
-                    color: acceptable.any(c.aiPending.containsKey)
-                        ? context.decor(kAiColor)
-                        : context.success,
+                    color: context.success,
                     onTap: () => c.accept(acceptable).ignore(),
                   ),
                 if (fixable.isNotEmpty)
@@ -1110,39 +869,6 @@ Widget _sheetHandle(BuildContext context) => Center(
     decoration: BoxDecoration(
       color: context.tones.surfaceElevated,
       borderRadius: BorderRadius.circular(3),
-    ),
-  ),
-);
-
-Future<void> _open(String url) async {
-  try {
-    await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-  } catch (e) {
-    debugPrint('open $url failed: $e');
-  }
-}
-
-Widget _link(
-  String label,
-  String url, {
-  IconData icon = Icons.open_in_new_rounded,
-}) => Builder(
-  builder: (context) => InkWell(
-    borderRadius: BorderRadius.circular(Tokens.radiusChip),
-    onTap: () => _open(url),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 11, color: context.decor(kAiColor)),
-          const SizedBox(width: 3),
-          Text(
-            _clip(label, 40),
-            style: TextStyle(color: context.decor(kAiColor), fontSize: 11),
-          ),
-        ],
-      ),
     ),
   ),
 );
@@ -1549,8 +1275,8 @@ class _GenrePickerState extends State<_GenrePicker> {
 
 // ── artist editor ───────────────────────────────────────────────────────────
 
-/// `_open_editor`: one artist's genres, country, AI research, review
-/// answers, aliases and other sources, in a sheet.
+/// `_open_editor`: one artist's genres, country, review answers and
+/// aliases, in a sheet.
 Future<void> showArtistEditor(
   BuildContext context,
   WorkbenchController c,
@@ -1596,8 +1322,6 @@ class _ArtistEditorState extends State<_ArtistEditor> {
   ];
   final custom = TextEditingController();
 
-  Map<String, Object?>? aiPayload;
-  bool aiBusy = false, aiDismissed = false;
   final dupKeep = <String, String>{};
   final evidence = <String, List<String>>{};
   List<String> aliases = const [];
@@ -1605,8 +1329,6 @@ class _ArtistEditorState extends State<_ArtistEditor> {
   @override
   void initState() {
     super.initState();
-    final p = c.aiPending[name];
-    aiPayload = p is Map<String, Object?> ? p : null;
     for (final r in review) {
       if (r['kind'] == 'dup') {
         dupKeep[r['alias']! as String] = r['canonical']! as String;
@@ -1616,16 +1338,6 @@ class _ArtistEditorState extends State<_ArtistEditor> {
   }
 
   Future<void> _load() async {
-    if (aiPayload == null) {
-      try {
-        final cached = await c.aiResearch(name);
-        final p = cached?['payload'];
-        if (p is Map<String, Object?>) {
-          aiPayload = p;
-          aiDismissed = cached!['state'] == 'dismissed' && p['status'] == 'ok';
-        }
-      } catch (_) {}
-    }
     for (final r in review) {
       if (r['kind'] == 'dup') {
         for (final a in [r['alias']! as String, r['canonical']! as String]) {
@@ -1655,40 +1367,6 @@ class _ArtistEditorState extends State<_ArtistEditor> {
       custom.clear();
     });
   }
-
-  void _use(Iterable<String> gs, [String cc = '', bool toggle = false]) {
-    setState(() {
-      for (final g in gs) {
-        final low = pyLower(g);
-        if (toggle && genres.contains(low)) {
-          genres.remove(low);
-        } else {
-          genres.add(low);
-        }
-      }
-      if (cc.isNotEmpty) country = toggle && country == cc ? '' : cc;
-    });
-  }
-
-  Future<void> _research(bool force) async {
-    setState(() => aiBusy = true);
-    try {
-      final dispute = [
-        for (final r in review)
-          if (r['kind'] == 'audit') '${r['text']}',
-      ].join(' ');
-      final res = await c.researchOne(name, force: force, dispute: dispute);
-      aiPayload = res;
-      aiDismissed = false;
-    } on ResearchUnavailable catch (e) {
-      _snack(e.message);
-    } catch (e) {
-      _snack('$e');
-    }
-    if (mounted) setState(() => aiBusy = false);
-  }
-
-  void _snack(String text) => notifyText('Metadata', text);
 
   Future<void> _answer(Map<String, Object?> r) async {
     final cc = ((widget.item['country'] as String?) ?? '').toUpperCase();
@@ -1810,254 +1488,26 @@ class _ArtistEditorState extends State<_ArtistEditor> {
               onTap: () =>
                   setState(() => country = country == code ? '' : code),
             ),
-        ],
-      ),
-    );
-  }
-
-  Widget _ai() {
-    final p = aiPayload;
-    final ctrls = <Widget>[];
-    var title = 'AI RESEARCH';
-    if (aiBusy) {
-      ctrls.add(
-        Row(
-          children: [
-            SizedBox(
-              width: 15,
-              height: 15,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: context.decor(kAiColor),
-              ),
-            ),
-            SizedBox(width: 8),
-            Text(
-              'Searching the web…',
-              style: TextStyle(color: context.tones.dim, fontSize: 12),
-            ),
-          ],
-        ),
-      );
-    } else if (p != null && p['status'] == 'ok' && !aiDismissed) {
-      final conf = pyTruthy(p['confidence']) ? '${p['confidence']}' : 'low';
-      title = 'AI SUGGESTION · ${'$conf confidence'.toUpperCase()}';
-      if (pyTruthy(p['summary'])) {
-        ctrls.add(
-          Text(
-            '${p['summary']}',
-            style: TextStyle(color: context.tones.text, fontSize: 12.5),
-          ),
-        );
-      }
-      final matched = '${p['matched_as'] ?? ''}';
-      if (matched.isNotEmpty && pyLower(matched) != pyLower(name)) {
-        ctrls.add(
-          Text(
-            'Matched as: $matched',
-            style: TextStyle(color: context.tones.dim, fontSize: 11),
-          ),
-        );
-      }
-      final fresh = {
-        for (final g in (p['new_genres'] as List?) ?? const []) '$g',
-      };
-      final gs = [for (final g in (p['genres'] as List?) ?? const []) '$g'];
-      final cc = pyTruthy(p['country']) ? '${p['country']}' : '';
-      ctrls.add(
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final g in gs)
-              WbChip(
-                '$g${fresh.contains(g) ? '  (new)' : ''}',
-                on: genres.contains(g),
-                prefix: genres.contains(g) ? '' : '+ ',
-                color: context.decor(kAiColor),
-                onTap: () => _use([g], '', true),
-              ),
-            if (cc.isNotEmpty)
-              WbChip(
-                '$cc · ${countryLabel(cc)}',
-                on: country == cc,
-                prefix: country == cc ? '' : '+ ',
-                color: context.decor(kCountryColor),
-                onTap: () => _use(const [], cc, true),
-              ),
-          ],
-        ),
-      );
-      final origin =
-          switch ('${p['origin_mode'] ?? (pyTruthy(p['grounded']) ? 'google_grounding' : '')}') {
-            'google_grounding' => 'From Google Search.',
-            'web_snippets' =>
-              pyTruthy(p['grounded'])
-                  ? 'From web search results that mention your albums or tracks.'
-                  : 'From web search results — none mention your albums or '
-                        "tracks, so check it's the right artist.",
-            _ =>
-              "From the model's memory — no web search results"
-                  '${pyTruthy(p['search_failed']) ? ' (search was unreachable).' : '.'}',
-          };
-      final basis = switch ('${p['country_basis'] ?? ''}') {
-        'web' => 'The search results name this country.',
-        'script' => 'Country matches the script of your titles.',
-        'memory' => 'Country is from memory only.',
-        _ => '',
-      };
-      final withheld = switch ('${p['country_withheld'] ?? ''}') {
-        'contradicted' =>
-          'Country withheld: the search results name a different one.',
-        'unsupported' => "Country withheld: nothing backs the model's answer.",
-        _ => '',
-      };
-      ctrls.add(
-        Text(
-          [origin, basis].where((s) => s.isNotEmpty).join(' '),
-          style: TextStyle(color: _accent(context), fontSize: 10.5),
-        ),
-      );
-      if (withheld.isNotEmpty) {
-        ctrls.add(
-          Text(
-            withheld,
-            style: TextStyle(color: context.warning, fontSize: 10.5),
-          ),
-        );
-      }
-      final sources = [
-        for (final s in ((p['sources'] as List?) ?? const []).take(5))
-          if (s is Map && pyTruthy(s['uri']))
-            _link(
-              pyTruthy(s['title']) ? '${s['title']}' : 'source',
-              '${s['uri']}',
-            ),
-      ];
-      if (sources.isNotEmpty) {
-        ctrls.add(
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 4,
-            runSpacing: 2,
-            children: [
-              Text(
-                'Sources',
-                style: TextStyle(
-                  color: context.tones.textTertiary,
-                  fontSize: 10,
-                ),
-              ),
-              ...sources,
+          PopupMenuButton<String>(
+            tooltip: 'Another country',
+            color: context.tones.surface2,
+            onSelected: (code) => setState(() => country = code),
+            itemBuilder: (_) => [
+              for (final e
+                  in kCountryNames.entries.toList()
+                    ..sort((a, b) => a.value.compareTo(b.value)))
+                if (!codes.contains(e.key))
+                  PopupMenuItem(value: e.key, child: Text(e.value)),
             ],
-          ),
-        );
-      }
-      final searches = [
-        for (final q in ((p['queries'] as List?) ?? const []).take(3))
-          _link(
-            '$q',
-            'https://www.google.com/search?q='
-                '${pyQuote('$q', safe: ' ').replaceAll(' ', '+')}',
-            icon: Icons.search_rounded,
-          ),
-      ];
-      if (searches.isNotEmpty) {
-        ctrls.add(
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 4,
-            runSpacing: 2,
-            children: [
-              Text(
-                'Google',
-                style: TextStyle(
-                  color: context.tones.textTertiary,
-                  fontSize: 10,
-                ),
+            child: IgnorePointer(
+              child: WbChip(
+                'Other…',
+                on: false,
+                color: context.tones.dim,
+                onTap: () {},
               ),
-              ...searches,
-            ],
-          ),
-        );
-      }
-      ctrls.add(
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            WbGhostButton(
-              'Use all',
-              icon: Icons.done_all_rounded,
-              color: context.decor(kAiColor),
-              onTap: () => _use(gs, cc),
             ),
-            WbGhostButton(
-              'Dismiss',
-              onTap: () async {
-                await c.dismissAi(name);
-                if (mounted) setState(() => aiDismissed = true);
-              },
-            ),
-            WbGhostButton(
-              'Again',
-              icon: Icons.refresh_rounded,
-              onTap: () => _research(true),
-            ),
-          ],
-        ),
-      );
-    } else if (p != null) {
-      ctrls.add(
-        Text(
-          p['status'] != 'ok'
-              ? 'The web had nothing reliable on $name.'
-              : 'Suggestion dismissed.',
-          style: TextStyle(color: context.tones.dim, fontSize: 12),
-        ),
-      );
-      ctrls.add(
-        Align(
-          alignment: Alignment.centerLeft,
-          child: WbGhostButton(
-            'Search again',
-            icon: Icons.refresh_rounded,
-            color: context.decor(kAiColor),
-            onTap: () => _research(true),
           ),
-        ),
-      );
-    } else {
-      ctrls.add(
-        Text(
-          "Search the web for this artist's genre and country. Nothing is "
-          'saved until you accept it.',
-          style: TextStyle(color: context.tones.dim, fontSize: 11.5),
-        ),
-      );
-      ctrls.add(
-        Align(
-          alignment: Alignment.centerLeft,
-          child: WbFilledButton(
-            'Research on the web',
-            icon: Icons.auto_awesome_rounded,
-            color: context.decor(kAiColor),
-            onTap: () => _research(false),
-          ),
-        ),
-      );
-    }
-    return _section(
-      title,
-      Icons.auto_awesome_rounded,
-      context.decor(kAiColor),
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final (i, w) in ctrls.indexed) ...[
-            if (i > 0) const SizedBox(height: 8),
-            w,
-          ],
         ],
       ),
     );
@@ -2086,22 +1536,6 @@ class _ArtistEditorState extends State<_ArtistEditor> {
         ),
       );
       switch (r['kind']) {
-        case 'mb':
-          parts.add(
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                WbGhostButton(
-                  'Reject this match',
-                  icon: Icons.close_rounded,
-                  color: context.danger,
-                  onTap: () => _closeThen(() => c.rejectMatch(name)),
-                ),
-                WbGhostButton("It's right", onTap: () => _answer(r)),
-              ],
-            ),
-          );
         case 'audit' when r['rule'] == 'collab':
           final sg = [
             for (final x in (r['suggest_genres'] as List?) ?? const []) '$x',
@@ -2141,7 +1575,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
                     'Use $cc',
                     icon: Icons.public_rounded,
                     color: context.decor(kCountryColor),
-                    onTap: () => _use(const [], cc),
+                    onTap: () => setState(() => country = cc),
                   ),
                 WbGhostButton('Country is right', onTap: () => _answer(r)),
               ],
@@ -2245,39 +1679,11 @@ class _ArtistEditorState extends State<_ArtistEditor> {
 
   @override
   Widget build(BuildContext context) {
-    final accent = _accent(context);
-    final showAi = c.aiReady || aiPayload != null;
     final body = <Widget>[
       if (review.isNotEmpty) _review(context),
-      if (showAi) _ai(),
       _genres(context),
       _country(),
       if (aliases.isNotEmpty) _aliases(context),
-      Text(
-        'OTHER SOURCES',
-        style: TextStyle(
-          color: context.tones.textTertiary,
-          fontSize: 10,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          WbGhostButton(
-            'Find on MusicBrainz',
-            icon: Icons.travel_explore_rounded,
-            color: accent,
-            onTap: () {
-              final nav = Navigator.of(context);
-              final host = nav.context;
-              nav.pop();
-              showMbPicker(host, c, name);
-            },
-          ),
-        ],
-      ),
     ];
     return SizedBox(
       height: MediaQuery.sizeOf(context).height * 0.9,
@@ -2332,241 +1738,6 @@ class _ArtistEditorState extends State<_ArtistEditor> {
           ],
         ),
       ),
-    );
-  }
-}
-
-// ── MusicBrainz identity picker ─────────────────────────────────────────────
-
-/// `_open_mb_dialog`: pick the right act; its country and genres are
-/// fetched and saved as a confirmed match.
-Future<void> showMbPicker(
-  BuildContext context,
-  WorkbenchController c,
-  String artist,
-) => showDialog<void>(
-  context: context,
-  builder: (_) => _MbPicker(c: c, artist: artist),
-);
-
-class _MbPicker extends StatefulWidget {
-  const _MbPicker({required this.c, required this.artist});
-  final WorkbenchController c;
-  final String artist;
-
-  @override
-  State<_MbPicker> createState() => _MbPickerState();
-}
-
-class _MbPickerState extends State<_MbPicker> {
-  late final query = TextEditingController(text: widget.artist);
-  bool busy = false;
-  String? error;
-  List<Map<String, Object?>> cands = const [];
-
-  @override
-  void initState() {
-    super.initState();
-    _search();
-  }
-
-  @override
-  void dispose() {
-    query.dispose();
-    super.dispose();
-  }
-
-  Future<void> _search() async {
-    final q = pyStrip(query.text).isEmpty ? widget.artist : pyStrip(query.text);
-    setState(() {
-      busy = true;
-      error = null;
-    });
-    try {
-      cands = await widget.c.mbCandidates(q);
-    } catch (e) {
-      error = 'Lookup failed — are you offline?';
-    }
-    if (mounted) setState(() => busy = false);
-  }
-
-  Widget _card(Map<String, Object?> cand) {
-    final cname = pyTruthy(cand['name']) ? '${cand['name']}' : widget.artist;
-    final disamb = pyStrip('${cand['disambiguation'] ?? ''}');
-    final cc = cand['country'] as String?;
-    final gstr = genreNames(cand['genres']).join(', ');
-    final score = (cand['score'] as num?)?.toInt() ?? 0;
-    final sc = score >= 80
-        ? context.success
-        : score >= 50
-        ? context.warning
-        : context.danger;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: context.tones.surface2,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: context.tones.edge),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              if (cc != null && cc.isNotEmpty) ...[
-                _CountryTag(cc.toUpperCase()),
-                const SizedBox(width: 6),
-              ],
-              Expanded(
-                child: Text(
-                  cname,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: context.tones.text,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: sc.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(Tokens.radiusChip),
-                ),
-                child: Text(
-                  '$score%',
-                  style: TextStyle(
-                    color: sc,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (disamb.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              disamb,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: context.tones.text, fontSize: 11),
-            ),
-          ],
-          const SizedBox(height: 6),
-          Text(
-            gstr.isEmpty ? 'No genres listed — fetched when you select' : gstr,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: gstr.isEmpty ? context.warning : context.tones.dim,
-              fontSize: 10.5,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Align(
-            alignment: Alignment.centerRight,
-            child: WbFilledButton(
-              'Use this match',
-              icon: Icons.check_rounded,
-              onTap: () {
-                Navigator.of(context).pop();
-                widget.c.useMbCandidate(widget.artist, cand).ignore();
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final width = (size.width - 40).clamp(280.0, 420.0);
-    final resH = (size.height - 280).clamp(200.0, 380.0);
-    return AlertDialog(
-      backgroundColor: context.tones.surface,
-      title: Text(
-        _clip('MusicBrainz · ${widget.artist}', 40),
-        style: TextStyle(
-          color: context.tones.text,
-          fontSize: 15,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-      content: SizedBox(
-        width: width,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Pick the right act — its country and genres are fetched and '
-              'saved as a confirmed match.',
-              style: TextStyle(color: context.tones.dim, fontSize: 11),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: query,
-              style: TextStyle(color: context.tones.text, fontSize: 13),
-              decoration: const InputDecoration(
-                labelText: 'Artist name',
-                isDense: true,
-              ),
-              onSubmitted: (_) => _search(),
-            ),
-            const SizedBox(height: 10),
-            SizedBox(
-              height: resH,
-              child: busy
-                  ? Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                          width: 15,
-                          height: 15,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                        SizedBox(width: 8),
-                        Text(
-                          'Searching MusicBrainz…',
-                          style: TextStyle(
-                            color: context.tones.dim,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    )
-                  : error != null
-                  ? Text(
-                      error!,
-                      style: TextStyle(color: context.warning, fontSize: 12),
-                    )
-                  : cands.isEmpty
-                  ? Text(
-                      'No candidates. Try a different spelling.',
-                      style: TextStyle(color: context.tones.dim, fontSize: 12),
-                    )
-                  : ListView.separated(
-                      itemCount: cands.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 8),
-                      itemBuilder: (_, i) => _card(cands[i]),
-                    ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
-        ),
-        WbFilledButton('Search', onTap: _search),
-      ],
     );
   }
 }

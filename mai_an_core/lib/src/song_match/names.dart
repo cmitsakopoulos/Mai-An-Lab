@@ -175,3 +175,35 @@ int _distance(String a, String b) {
   }
   return row.last;
 }
+
+/// What the shops call a genre that people call something else.
+const _genreWords = {
+  'rap': 'hip hop',
+  'hiphop': 'hip hop',
+  'electro': 'electronic',
+  'electronica': 'electronic',
+  'r and b': 'r b',
+  'rnb': 'r b',
+  'latin music': 'latin',
+  'films': 'soundtrack',
+};
+
+String _genreKey(String g) {
+  final s = Catalogue.fold(
+    g,
+  ).replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ').trim();
+  return _genreWords[s] ?? s;
+}
+
+/// Whether [shop]'s broad word for a genre ("Rap/Hip Hop") is what [people]
+/// say too, as such or more closely ("alternative hip hop").
+bool genreAgrees(String shop, Iterable<String> people) {
+  final broad = {
+    for (final p in shop.split(RegExp(r'[/,;]|\s&\s')))
+      if (_genreKey(p) case final k when k.isNotEmpty) k,
+  };
+  return people.any((g) {
+    final k = ' ${_genreKey(g)} ';
+    return broad.any((b) => k.contains(' $b '));
+  });
+}

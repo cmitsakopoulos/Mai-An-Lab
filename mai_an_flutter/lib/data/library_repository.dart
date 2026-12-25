@@ -8,7 +8,13 @@ import 'package:mai_an_core/catalogue.dart'
 import 'package:sqlite3/sqlite3.dart';
 import 'package:mai_an_core/download_history.dart';
 import 'package:mai_an_core/song_match.dart'
-    show ArtPicture, CoverCheck, FillPlan, LibraryArt, SongQuery;
+    show
+        ArtPicture,
+        CoverCheck,
+        FillPlan,
+        LibraryArt,
+        SongQuery,
+        foundArtistCount;
 import 'package:mai_an_core/party.dart' as party;
 import 'package:mai_an_core/party.dart' show PartySong;
 import 'package:mai_an_core/download_jobs.dart' as remote;
@@ -866,10 +872,6 @@ class LibraryRepository {
       _db.run(firstTrackPathByArtistJob(name));
   Future<Map<String, Object?>?> artistEnrichment(String name) =>
       _db.run(artistEnrichmentJob(name));
-  Future<Map<String, Object?>?> aiResearch(String artistName) =>
-      _db.run(aiResearchJob(artistName));
-  Future<Map<String, Object?>> pendingAiResearch() =>
-      _db.run(pendingAiResearchJob);
   Future<List<String>> artistSourceGenres(String artistName) =>
       _db.run(artistSourceGenresJob(artistName));
   Future<List<Map<String, Object?>>> metadataGapArtists({
@@ -882,72 +884,12 @@ class LibraryRepository {
 
   // Artist metadata (phase 7: metadata_queries.dart, metadata_audit.dart).
 
-  Future<List<(String, int)>> artistsNeedingEnrichment({
-    int? limit,
-    bool includeFailed = false,
-    bool retryIncomplete = false,
-  }) => _db.run(
-    artistsNeedingEnrichmentJob(
-      limit: limit,
-      includeFailed: includeFailed,
-      retryIncomplete: retryIncomplete,
-    ),
-  );
-  Future<void> upsertArtistEnrichment(
-    String artistName, {
-    Object? mbid,
-    String? country,
-    String? area,
-    List<Object?>? genres,
-    String source = 'musicbrainz',
-    Object? score,
-    String status = 'ok',
-    bool force = false,
-    Map<String, Object?>? provenance,
-  }) => _write(
-    upsertArtistEnrichmentJob(
-      artistName,
-      mbid: mbid,
-      country: country,
-      area: area,
-      genres: genres,
-      source: source,
-      score: score,
-      status: status,
-      force: force,
-      provenance: provenance,
-    ),
-  );
-  Future<String?> recordEnrichmentFailure(
-    String artistName, {
-    required String source,
-    int maxAttempts = 3,
-  }) => _writeR(
-    recordEnrichmentFailureJob(
-      artistName,
-      source: source,
-      maxAttempts: maxAttempts,
-    ),
-  );
   Future<void> setManualArtistEnrichment(
     String artistName, {
     String? country,
-    List<Object?>? genres,
-    String origin = 'manual',
-  }) => _write(
-    setManualArtistEnrichmentJob(
-      artistName,
-      country: country,
-      genres: genres,
-      origin: origin,
-    ),
-  );
-  Future<int> setManualArtistEnrichmentBulk(
-    List<String> names, {
-    String? country,
     List<String>? genres,
-  }) => _writeR(
-    setManualArtistEnrichmentBulkJob(names, country: country, genres: genres),
+  }) => _write(
+    setManualArtistEnrichmentJob(artistName, country: country, genres: genres),
   );
   Future<int> setArtistsGenres(
     List<String> names,
@@ -959,33 +901,13 @@ class LibraryRepository {
     String? genre,
     String? country,
   }) => _writeR(bulkTagArtistsJob(names, genre: genre, country: country));
-  Future<int> acceptArtistMatches(List<String> names) =>
-      _writeR(acceptArtistMatchesJob(names));
-  Future<void> confirmArtistMatch(
-    String artistName, {
-    Object? mbid,
-    String? country,
-    String? area,
-    List<Object?>? genres,
-    String status = 'ok',
-    int score = 100,
-  }) => _write(
-    confirmArtistMatchJob(
-      artistName,
-      mbid: mbid,
-      country: country,
-      area: area,
-      genres: genres,
-      status: status,
-      score: score,
-    ),
-  );
+
+  /// How many artists have genres or a country found online.
+  Future<int> foundArtists() => _db.run(foundArtistCount);
   Future<List<Map<String, Object?>>> genreVocabulary([int limit = 60]) =>
       _db.run(genreVocabularyJob(limit));
   Future<List<Map<String, Object?>>> libraryCountries() =>
       _db.run(libraryCountriesJob);
-  Future<List<Map<String, Object?>>> lowConfidenceArtists([int limit = 200]) =>
-      _db.run(lowConfidenceArtistsJob(limit));
   Future<Map<String, Object?>?> artistWorkbenchItem(String name) =>
       _db.run(artistWorkbenchItemJob(name));
   Future<List<String>> aliasesOf(String canonical) =>
@@ -1003,22 +925,6 @@ class LibraryRepository {
       _db.run(duplicateArtistsJob);
   Future<List<String>> albumTitles(String artist, [int limit = 3]) =>
       _db.run(albumTitlesJob(artist, limit));
-  Future<void> saveAiResearch(
-    String artistName,
-    Map<String, Object?> payload, {
-    String state = 'pending',
-  }) => _write(saveAiResearchJob(artistName, payload, state: state));
-  Future<void> setAiResearchState(String artistName, String state) =>
-      _write(setAiResearchStateJob(artistName, state));
-  Future<Set<String>> researchedArtistNames() =>
-      _db.run(researchedArtistNamesJob);
-  Future<Map<String, Object?>> artistResearchEvidence(String artist) =>
-      _db.run(artistResearchEvidenceJob(artist));
-  Future<void> acceptAiSuggestion(
-    String artist, {
-    List<String>? genres,
-    String? country,
-  }) => _write(acceptAiSuggestionJob(artist, genres: genres, country: country));
 
   /// `metadata_enrich._do_refresh_walk_models`: the album genres
   /// normalised against the enrichment, then the NPMI genre model rebuilt.

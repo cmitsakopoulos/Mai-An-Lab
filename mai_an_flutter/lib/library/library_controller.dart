@@ -567,7 +567,7 @@ class LibraryController extends ChangeNotifier
   VoidCallback? _cancelScan;
   VoidCallback? get cancelScan => _cancelScan;
 
-  /// A scan indexed something (main.py `schedule_metadata_enrichment`).
+  /// A scan indexed something: what the new songs lack may be looked up.
   void Function()? onIndexed;
 
   /// Downloaded files about to be added to the library (awaited before the

@@ -1,14 +1,11 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fake_async/fake_async.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/assistant/adapters.dart';
 import 'package:mai_an_lab/assistant/metadata_tools.dart';
 import 'package:mai_an_lab/assistant/runner.dart';
-import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/metadata/metadata_service.dart';
 import 'package:mai_an_lab/metadata/workbench_controller.dart';
@@ -17,12 +14,11 @@ import 'package:mai_an_lab/ui/tokens.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
 
 import 'phase7a_test.dart' as p7a;
-import 'sync_fakes.dart' show RecordingBridge;
 
-/// Phase 7b: Jarvis's metadata write tools against Flet's own outputs
-/// (`tool/export_phase7a_goldens.py`, "tools"), and the workbench's
-/// plumbing: the automatic pass's scheduling, the coalesced walk refresh,
-/// the controller on the 7a fixture, and the Library's entry points.
+/// Jarvis's metadata write tool against outputs recorded from the Flet app
+/// (goldens/phase7a.json, "tools"), and the workbench's plumbing: the
+/// coalesced walk refresh, the controller on the 7a fixture, and the
+/// Library's entry points.
 
 Object? _j(Object? v) => jsonDecode(jsonEncode(v));
 
@@ -33,14 +29,11 @@ class _NoPlayer implements AssistantPlayer {
 
 void main() {
   late Directory tmp;
-  final savedBridge = NotificationBridge.instance;
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('mai_an_7b_');
-    NotificationBridge.instance = RecordingBridge();
   });
   tearDown(() {
-    NotificationBridge.instance = savedBridge;
     tmp.deleteSync(recursive: true);
   });
 
@@ -54,7 +47,6 @@ void main() {
         var refreshes = 0;
         final handler = buildMetadataWriteHandler(
           repository: () => repo,
-          researcher: p7a.goldenResearcher,
           refreshWalkModels: () async => refreshes++,
         );
         final runner = AssistantRunner(
@@ -90,7 +82,6 @@ void main() {
     test('no writable library', () async {
       final handler = buildMetadataWriteHandler(
         repository: () => null,
-        researcher: p7a.goldenResearcher,
         refreshWalkModels: () async => null,
       );
       final runner = AssistantRunner(
@@ -105,26 +96,12 @@ void main() {
   });
 
   group('MetadataService', () {
-    MetadataService service(
-      LibraryRepository repo, {
-      bool auto = true,
-      List<String>? reloads,
-    }) => MetadataService(
-      repository: () => repo,
-      reloadLibrary: () async => reloads?.add('reload'),
-      autoEnrichEnabled: () => auto,
-      preferredProvider: () => 'musicbrainz',
-      refreshDebounce: const Duration(milliseconds: 20),
-    );
-
-    test('auto-enrich off: the pass never runs', () async {
-      final repo = await p7a.fixtureRepo(tmp, 'off');
-      addTearDown(repo.close);
-      final before = await p7a.dump(repo);
-      await service(repo, auto: false).runPending();
-      expect(_j(await p7a.dump(repo)), _j(before));
-      expect((NotificationBridge.instance as RecordingBridge).calls, isEmpty);
-    });
+    MetadataService service(LibraryRepository repo, {List<String>? reloads}) =>
+        MetadataService(
+          repository: () => repo,
+          reloadLibrary: () async => reloads?.add('reload'),
+          refreshDebounce: const Duration(milliseconds: 20),
+        );
 
     test('refresh_walk_models: a burst is one rebuild', () async {
       final repo = await p7a.fixtureRepo(tmp, 'refresh');
@@ -144,62 +121,6 @@ void main() {
       );
       expect(identical(outs[0], outs[2]), isTrue);
     });
-
-    test('whenIdle: completes once the running pass ends', () async {
-      var reads = 0;
-      final s = MetadataService(
-        repository: () {
-          reads++;
-          return null;
-        },
-        reloadLibrary: () async {},
-        autoEnrichEnabled: () => true,
-        preferredProvider: () => 'musicbrainz',
-      );
-      await s.whenIdle();
-      // A pass with no library still runs (and ends) as one pass.
-      final run = s.runPending();
-      expect(s.running, isTrue);
-      var idle = false;
-      unawaited(s.whenIdle().then((_) => idle = true));
-      await run;
-      await pumpEventQueue();
-      expect(idle, isTrue);
-      expect(s.running, isFalse);
-      expect(reads, greaterThan(0));
-    });
-
-    test('schedule: coalesced, and one boot pass per process', () {
-      fakeAsync((async) {
-        var passes = 0;
-        final s = MetadataService(
-          repository: () => null,
-          reloadLibrary: () async {},
-          autoEnrichEnabled: () {
-            passes++;
-            return false;
-          },
-          preferredProvider: () => 'musicbrainz',
-        );
-        s
-          ..scheduleBoot()
-          ..scheduleBoot()
-          ..schedule()
-          ..schedule();
-        async.elapse(const Duration(seconds: 29));
-        expect(passes, 0);
-        async.elapse(const Duration(seconds: 1));
-        expect(passes, 1);
-        // The boot pass is spent; a scan's schedule runs 5 s later.
-        s.scheduleBoot();
-        async.elapse(const Duration(seconds: 30));
-        expect(passes, 1);
-        s.schedule();
-        async.elapse(const Duration(seconds: 5));
-        expect(passes, 2);
-        s.dispose();
-      });
-    });
   });
 
   group('WorkbenchController', () {
@@ -216,16 +137,12 @@ void main() {
       svc = MetadataService(
         repository: () => repo,
         reloadLibrary: () async {},
-        autoEnrichEnabled: () => true,
-        preferredProvider: () => 'musicbrainz',
         refreshDebounce: const Duration(milliseconds: 10),
       );
       wb = WorkbenchController(
         repository: () => repo,
         service: svc,
-        researcher: p7a.goldenResearcher,
         prefs: prefs,
-        musicBrainz: p7a.mbClient,
       );
       snacks.clear();
       wb.snacks.listen((s) => snacks.add(s.$1));
@@ -246,10 +163,10 @@ void main() {
       wb.setSort('most');
       final most = [for (final g in wb.visible()) wb.sureTier(g)];
       expect(most, [...most]..sort((a, b) => b.compareTo(a)));
-      // The fixture's pending AI answers are suggestions (Drifter's
-      // country-only answer included).
+      // The files' own genres are suggested where nothing is known.
       final names = {for (final g in wb.suggestionRows()) g['artist_name']};
-      expect(names, containsAll(['Nomad', 'Drifter']));
+      expect(names, containsAll(['Kanye West', 'Sigur Rós']));
+      expect(names, isNot(contains('Kasabian')));
       wb.reviewSuggestions();
       expect(wb.selected, names);
       expect(wb.search, '');
@@ -290,10 +207,12 @@ void main() {
 
     test('accept, save genres, recent genres', () async {
       await wb.reload();
-      await wb.accept(['Nomad']);
+      await wb.accept(['Kanye West']);
       await pumpEventQueue();
       expect(snacks, contains('Accepted 1 suggestion'));
-      expect(wb.aiPending.containsKey('Nomad'), isFalse);
+      expect((await repo.artistEnrichment('Kanye West'))?['genres'], [
+        {'name': 'hip-hop', 'count': 1},
+      ]);
       await wb.saveGenres(['Kasabian', 'Slipknot'], ['rock'], replace: true);
       await pumpEventQueue();
       expect(snacks, contains('2 artists → rock'));
@@ -329,15 +248,11 @@ void main() {
     final svc = MetadataService(
       repository: () => repo,
       reloadLibrary: () async {},
-      autoEnrichEnabled: () => false,
-      preferredProvider: () => 'musicbrainz',
     );
     final wb = WorkbenchController(
       repository: () => repo,
       service: svc,
-      researcher: p7a.goldenResearcher,
       prefs: prefs,
-      musicBrainz: p7a.mbClient,
     );
     // The Library's edit button: focus first, then the page opens.
     await tester.runAsync(() => wb.focusArtist('Moose'));
@@ -354,8 +269,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
     }
     expect(tester.takeException(), isNull);
-    expect(find.text('Sync · MusicBrainz'), findsOneWidget);
-    expect(find.textContaining('Research '), findsWidgets);
+    // Looking things up is the matcher's (song_facts.dart), not this page's.
+    expect(find.textContaining('MusicBrainz'), findsNothing);
+    expect(find.textContaining('Research'), findsNothing);
     expect(find.text('Moose'), findsWidgets);
     await tester.pumpWidget(const SizedBox());
     wb.dispose();

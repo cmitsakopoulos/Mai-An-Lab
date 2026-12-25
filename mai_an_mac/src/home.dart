@@ -222,7 +222,6 @@ class Settings {
 
   /// Artist pictures (4.2.0): off until turned on in Settings, since the
   /// phone looks artists up on Deezer without the VPN.
-  bool get artistPictures => _data['artist_pictures'] == true;
 
   Object? get(String key) => _data[key];
 

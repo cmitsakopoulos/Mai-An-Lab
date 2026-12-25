@@ -17,8 +17,7 @@ import 'catalogue_sync.dart' show phoneLocation;
 /// `get_tracks_by_album`, `get_all_playlists`, `get_tracks_in_playlist`,
 /// `get_recent_tracks`, `recent_played_paths`, `record_playback`,
 /// `_apply_anaphora_resolution`'s NOCASE artist-track lookup, and the
-/// read-only metadata queries (`get_artist_enrichment`, `get_ai_research`,
-/// `get_pending_ai_research`, `get_artist_source_genres`,
+/// read-only metadata queries (`get_artist_enrichment`, `get_artist_source_genres`,
 /// `get_metadata_gap_artists`, `get_metadata_coverage`).
 ///
 /// Exact SQL and Python fallback rules, golden-tested against Python's
@@ -633,49 +632,6 @@ DbJob<Map<String, Object?>?> artistEnrichmentJob(String name) => (db) {
   out['provenance'] = _decodeJsonOr(out['provenance'], <String, Object?>{});
   return out;
 };
-
-/// `db_manager.get_ai_research(artist_name)`.
-DbJob<Map<String, Object?>?> aiResearchJob(String artistName) => (db) {
-  final rows = db.select(
-    'SELECT payload, state, created_at FROM artist_ai_research '
-    'WHERE artist_name = ?',
-    [artistName],
-  );
-  if (rows.isEmpty) return null;
-  final r = rows.first;
-  final raw = r.columnAt(0);
-  if (raw is! String) return null;
-  final Object? payload;
-  try {
-    payload = jsonDecode(raw);
-  } catch (_) {
-    return null;
-  }
-  return {
-    'payload': payload,
-    'state': r.columnAt(1),
-    'created_at': r.columnAt(2),
-  };
-};
-
-/// `db_manager.get_pending_ai_research()`.
-Map<String, Object?> pendingAiResearchJob(Database db) {
-  final rows = db.select(
-    'SELECT r.artist_name, r.payload FROM artist_ai_research r '
-    'LEFT JOIN artist_enrichment e ON e.artist_name = r.artist_name '
-    "WHERE r.state = 'pending' AND (e.source IS NULL OR e.source <> 'manual')",
-  );
-  final out = <String, Object?>{};
-  for (final r in rows) {
-    final name = r.columnAt(0);
-    final raw = r.columnAt(1);
-    if (name is! String || raw is! String) continue;
-    try {
-      out[name] = jsonDecode(raw);
-    } catch (_) {}
-  }
-  return out;
-}
 
 /// `db_manager.get_artist_source_genres(artist_name)`.
 DbJob<List<String>> artistSourceGenresJob(String artistName) => (db) {

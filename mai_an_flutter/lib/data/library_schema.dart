@@ -56,13 +56,12 @@ void migrateLibrary(Database db) {
   }
 }
 
-/// The lookup caches beside the catalogue (artist facts fetched from the
-/// web, releases, AI research, dismissed audit rules, rejected merges): what
-/// [migrateLibrary] makes of them, for a library that is at schema 2 and so
-/// is not given the rest of the Flet tables. Idempotent.
+/// What the phone keeps beside the catalogue (the genre model, releases,
+/// dismissed audit rules, rejected merges): what [migrateLibrary] makes of
+/// them, for a library that is at schema 2 and so is not given the rest of
+/// the Flet tables. Idempotent.
 void createLookupTables(Database db) {
-  _migrateEnrichment(db);
-  db.execute(_aiResearch);
+  _genreAffinity(db);
   db.execute('''
             CREATE TABLE IF NOT EXISTS artist_alias_rejections (
                 a TEXT NOT NULL, b TEXT NOT NULL,   -- casefolded, a < b
@@ -204,6 +203,10 @@ void _migrateEnrichment(Database db) {
       'ALTER TABLE artist_enrichment ADD COLUMN attempts INTEGER DEFAULT 0',
     );
   }
+  _genreAffinity(db);
+}
+
+void _genreAffinity(Database db) {
   db.execute('''
             CREATE TABLE IF NOT EXISTS genre_affinity (
                 id         INTEGER PRIMARY KEY CHECK (id = 1),

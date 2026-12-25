@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import '../assistant/web_research.dart' show ResearchUnavailable;
 import '../core/py_text.dart';
 import '../data/library_repository.dart';
 import '../metadata/metadata_service.dart';
@@ -43,9 +42,8 @@ typedef RemoteBlobDownloader = Future<List<int>> Function(String handle);
 ///   [coversChanged] lets the app forget the covers it had cached.
 /// - `meta.cover_options {album, artist}` lists MusicBrainz / Cover Art
 ///   Archive covers for the Mac to choose from (open services: no VPN).
-/// - Workbench audit, batch genre/country edits, MusicBrainz / Qobuz / AI
-///   lookups, and cancellable streamed Sync / AI Research passes delegate
-///   directly to [WorkbenchController].
+/// - Workbench audit and batch genre/country edits delegate directly to
+///   [WorkbenchController].
 class RemoteMetadataService {
   RemoteMetadataService({
     required this.repository,
@@ -111,9 +109,6 @@ class RemoteMetadataService {
     'meta.apply',
     'meta.workbench',
     'meta.artist_action',
-    'meta.lookup',
-    'meta.sync',
-    'meta.research',
     'meta.cover_options',
   ];
 
@@ -153,27 +148,6 @@ class RemoteMetadataService {
         mutates: true,
         summarize: (p) => 'action=${p['action']}',
         handler: (p, _) => artistAction(p),
-      ),
-      RpcMethod(
-        name: 'meta.lookup',
-        version: 1,
-        mutates: false,
-        handler: (p, _) => lookup(p),
-      ),
-      RpcMethod(
-        name: 'meta.sync',
-        version: 1,
-        mutates: true,
-        summarize: (p) => 'provider=${p['provider'] ?? 'default'}',
-        handler: (p, ctx) => runSync(p, ctx),
-      ),
-      RpcMethod(
-        name: 'meta.research',
-        version: 1,
-        mutates: true,
-        summarize: (p) =>
-            'artists=${p['artists'] is List ? (p['artists']! as List).length : 'auto'}',
-        handler: (p, ctx) => runResearch(p, ctx),
       ),
       RpcMethod(
         name: 'meta.cover_options',
@@ -708,14 +682,11 @@ class RemoteMetadataService {
       final fix = wb.fixOf(name);
       Map<String, Object?>? suggestion;
       if (sugNames.contains(name)) {
-        final (sGenres, sCountry, sOrigin) = wb.suggestionOf(g);
-        if (sGenres.isNotEmpty || sCountry.isNotEmpty) {
-          suggestion = {
-            'genres': sGenres,
-            'country': sCountry,
-            'origin': sOrigin,
-          };
-        }
+        suggestion = {
+          'genres': wb.suggestionOf(g),
+          'country': '',
+          'origin': 'files',
+        };
       }
       rows.add({
         'artist_name': name,
@@ -726,7 +697,6 @@ class RemoteMetadataService {
           for (final s in (g['source_genres'] as List?) ?? const []) '$s',
         ],
         'source': g['source'] as String? ?? '',
-        'score': (g['score'] as num?)?.toDouble() ?? 0.0,
         'gap_severity': (g['gap_severity'] as num?)?.toInt() ?? 0,
         'sure_tier': wb.sureTier(g),
         'review': reviews,
@@ -743,12 +713,7 @@ class RemoteMetadataService {
         'review': wb.reviewRows.length,
         'gaps': wb.allGaps.length,
         'suggestions': wb.suggestionRows().length,
-        'research_targets': wb.researchTargets().length,
       },
-      'syncProvider': wb.syncProvider,
-      'syncing': wb.syncing,
-      'researching': wb.researching,
-      'aiReady': wb.aiReady,
       'recentGenres': wb.recentGenres(),
       'vocab': [
         for (final v in wb.vocab.take(80))
@@ -844,29 +809,10 @@ class RemoteMetadataService {
             );
           }
           await wb.looksRight(artists);
-        case 'reject_match':
-          await wb.rejectMatch(reqStr('artist'));
         case 'merge':
           await wb.merge(reqStr('alias'), reqStr('canonical'));
         case 'separate':
           await wb.separate(reqStr('alias'), reqStr('canonical'));
-        case 'dismiss_ai':
-          await wb.dismissAi(reqStr('artist'));
-        case 'use_mb_candidate':
-          final artist = reqStr('artist');
-          final cand = params['candidate'];
-          if (cand is! Map) {
-            throw const RpcException(RpcException.badArgs, 'Missing candidate');
-          }
-          await wb.useMbCandidate(artist, _stringMap(cand));
-        case 'set_provider':
-          // MusicBrainz is the only provider since Qobuz was removed (5.3).
-          if (reqStr('provider') != 'musicbrainz') {
-            throw const RpcException(
-              RpcException.badArgs,
-              'provider must be "musicbrainz"',
-            );
-          }
         default:
           throw RpcException(RpcException.badArgs, 'Unknown action "$action"');
       }
@@ -886,138 +832,6 @@ class RemoteMetadataService {
         'suggestions': wb.suggestionRows().length,
       },
     };
-  }
-
-  /// MusicBrainz or AI lookup for one artist (`meta.lookup`).
-  Future<Map<String, Object?>> lookup(Map<String, Object?> params) async {
-    final wb = _requireWorkbench();
-    final provider = params['provider'];
-    final query = '${params['query'] ?? params['artist'] ?? ''}'.trim();
-    if (query.isEmpty) {
-      throw const RpcException(RpcException.badArgs, 'Missing query or artist');
-    }
-
-    switch (provider) {
-      case 'musicbrainz':
-        final candidates = await wb.mbCandidates(query);
-        return {
-          'provider': 'musicbrainz',
-          'query': query,
-          'candidates': candidates,
-        };
-      case 'ai':
-        try {
-          final res = await wb.researchOne(
-            query,
-            force: params['force'] == true,
-            dispute: '${params['dispute'] ?? ''}',
-          );
-          return {'provider': 'ai', 'query': query, 'result': res};
-        } on ResearchUnavailable catch (e) {
-          throw RpcException(RpcException.unavailable, e.message);
-        }
-      default:
-        throw const RpcException(
-          RpcException.badArgs,
-          'provider must be "musicbrainz" or "ai"',
-        );
-    }
-  }
-
-  /// Streamed, cancellable metadata sync pass (`meta.sync`).
-  Future<Map<String, Object?>> runSync(
-    Map<String, Object?> params,
-    RpcContext ctx,
-  ) async {
-    final wb = _requireWorkbench();
-    if (wb.syncing || wb.researching) {
-      throw const RpcException(
-        RpcException.conflict,
-        'A metadata sync or research run is already in progress',
-      );
-    }
-    void onProgress() {
-      ctx.emit({
-        'phase': 'sync',
-        'cur': wb.sCur,
-        'total': wb.sTotal,
-        'name': wb.sName,
-        'ok': wb.sOk,
-        'blank': wb.sBlank,
-        'err': wb.sErr,
-      });
-    }
-
-    wb.addListener(onProgress);
-    unawaited(ctx.onCancel.then((_) => wb.cancel()));
-    try {
-      await wb.startSync(userInitiated: false);
-      _rev++;
-      return {
-        'rev': _rev,
-        'provider': wb.syncProvider,
-        'ok': wb.sOk,
-        'blank': wb.sBlank,
-        'err': wb.sErr,
-        'total': wb.sTotal,
-        'coverage': wb.coverage,
-      };
-    } finally {
-      wb.removeListener(onProgress);
-    }
-  }
-
-  /// Streamed, cancellable AI metadata research run (`meta.research`).
-  Future<Map<String, Object?>> runResearch(
-    Map<String, Object?> params,
-    RpcContext ctx,
-  ) async {
-    final wb = _requireWorkbench();
-    if (wb.syncing || wb.researching) {
-      throw const RpcException(
-        RpcException.conflict,
-        'A metadata sync or research run is already in progress',
-      );
-    }
-    if (!wb.loaded) await wb.reload();
-    final rawArtists = params['artists'];
-    final targets = rawArtists is List && rawArtists.isNotEmpty
-        ? [
-            for (final a in rawArtists)
-              if (a is String && a.trim().isNotEmpty) a.trim(),
-          ]
-        : wb.researchTargets();
-    if (targets.isEmpty) {
-      return {'rev': _rev, 'total': 0, 'found': 0, 'unknown': 0};
-    }
-
-    void onProgress() {
-      ctx.emit({
-        'phase': 'research',
-        'cur': wb.rCur,
-        'total': wb.rTotal,
-        'name': wb.rName,
-        'found': wb.rFound,
-        'unknown': wb.rUnknown,
-        'searching': wb.rSearching,
-      });
-    }
-
-    wb.addListener(onProgress);
-    unawaited(ctx.onCancel.then((_) => wb.cancel()));
-    try {
-      await wb.startResearch(targets, userInitiated: false);
-      _rev++;
-      return {
-        'rev': _rev,
-        'total': wb.rTotal,
-        'found': wb.rFound,
-        'unknown': wb.rUnknown,
-        'coverage': wb.coverage,
-      };
-    } finally {
-      wb.removeListener(onProgress);
-    }
   }
 
   static const _trackEditableFields = {

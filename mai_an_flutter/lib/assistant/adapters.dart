@@ -94,13 +94,6 @@ class RepoAssistantLibrary implements AssistantLibrary {
   Future<Row?> getArtistEnrichment(String name) => repo.artistEnrichment(name);
 
   @override
-  Future<Row?> getAiResearch(String artistName) => repo.aiResearch(artistName);
-
-  @override
-  Future<Map<String, Object?>> getPendingAiResearch() =>
-      repo.pendingAiResearch();
-
-  @override
   Future<List<String>> getArtistSourceGenres(String artistName) =>
       repo.artistSourceGenres(artistName);
 

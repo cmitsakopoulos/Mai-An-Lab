@@ -66,7 +66,6 @@ class DemoRpc {
     'config.raw_read': 1,
     'config.raw_save': 1,
     'art.covers': 1,
-    'art.artists': 1,
     'catalogue.inbox': 1,
     'catalogue.review': 1,
     'catalogue.settle': 1,
@@ -131,12 +130,11 @@ class DemoRpc {
     'appearance.pill_style': 'harmonised',
     'appearance.accent_color': '#FF7A59',
     'appearance.show_jarvis': true,
-    'landing.show_new_releases': true,
+    'landing.new_releases': true,
     'landing.show_search_history': true,
     'landing.show_top_artists': true,
     'landing.show_top_genres': false,
     'landing.show_library_stats': true,
-    'general.auto_enrich_metadata': true,
     'haptics.haptic_feedback_enabled': true,
     'haptics.eq_drag_intensity': 'light',
     'haptics.swipe_queue_intensity': 'medium',
@@ -562,21 +560,6 @@ class DemoRpc {
         ],
       },
       {
-        'id': 'metadata',
-        'title': 'Library & Metadata',
-        'fields': [
-          _f(
-            'general.auto_enrich_metadata',
-            'bool',
-            'Auto-enrich artist metadata',
-            'discovery',
-            def: true,
-            help:
-                'Runs the artist-metadata enrichment pass at launch and after library scans.',
-          ),
-        ],
-      },
-      {
         'id': 'permissions',
         'title': 'Android Permissions & System',
         'fields': [
@@ -692,18 +675,6 @@ class DemoRpc {
         if (paths is! List) return err('bad_args', 'Missing paths');
         return ok({
           'covers': {for (final x in paths) '$x': coverOf?.call('$x')},
-        });
-      case 'art.artists':
-        // Demo artist pictures reuse the album covers; others have none.
-        final names = p['names'];
-        if (names is! List) return err('bad_args', 'Missing names');
-        const pics = {
-          'Massive Attack': 'a1b0c0de000000000000',
-          'Boards of Canada': 'a1b0c0de000000000010',
-          'Bonobo': 'a1b0c0de000000000020',
-        };
-        return ok({
-          'covers': {for (final x in names) '$x': pics['$x']},
         });
       case 'search.landing':
         final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;

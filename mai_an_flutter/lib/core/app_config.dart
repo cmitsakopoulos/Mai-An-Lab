@@ -30,7 +30,6 @@ class AppConfig {
     this.landing = const LandingSections(),
     this.assistant = const AssistantConfig(),
     this.sources = const SourceConfig(),
-    this.autoEnrichMetadata = true,
     this.fillSongDetails = false,
     this.checkUpdates = true,
   });
@@ -38,11 +37,6 @@ class AppConfig {
   /// `general.check_updates`: look on GitHub once a day for a newer Mai An
   /// (and its Soulseek engine). Downloads still wait for a tap.
   final bool checkUpdates;
-
-  /// `general.auto_enrich_metadata` (main.py `_enrich_metadata_async`): the
-  /// automatic artist-metadata pass at launch and after a scan. No settings
-  /// row writes it; default on.
-  final bool autoEnrichMetadata;
 
   /// `general.fill_song_details` (5.3): looks up what songs lack, covers and
   /// artists' pictures (metadata/song_facts.dart). Off until switched on.
@@ -150,10 +144,6 @@ class AppConfig {
       landing: LandingSections.fromToml(doc['landing']),
       assistant: AssistantConfig.fromToml(doc['assistant']),
       sources: SourceConfig.fromTomlMap(doc),
-      autoEnrichMetadata: LibraryTabs.parseBool(
-        general is Map ? general['auto_enrich_metadata'] : null,
-        true,
-      ),
       fillSongDetails: LibraryTabs.parseBool(
         general is Map ? general['fill_song_details'] : null,
         false,
@@ -204,18 +194,20 @@ class AppConfig {
 }
 
 /// search.py `refresh_setup_state`'s `sections`: each `[landing]` key read
-/// with Python's `bool()`, defaulting to shown. `show_search_history` is the
+/// with Python's `bool()`, defaulting to shown (new releases to hidden). `show_search_history` is the
 /// historical key of the Most Listened Tracks card.
 class LandingSections {
   const LandingSections({
-    this.newReleases = true,
+    this.newReleases = false,
     this.mostListened = true,
     this.topArtists = true,
     this.topGenres = true,
     this.stats = true,
   });
 
-  /// New From Your Artists (phase 6; read so the setting carries over).
+  /// New From Your Artists. It looks online by itself, so it is off until
+  /// switched on (5.3): the old `show_new_releases` was on in every file
+  /// without anyone having asked for it, and is no longer read.
   final bool newReleases;
   final bool mostListened;
   final bool topArtists;
@@ -237,8 +229,8 @@ class LandingSections {
 
   static LandingSections fromToml(Object? landing) {
     final l = landing is Map ? landing : const <String, Object?>{};
-    bool on(String key) => switch (l[key]) {
-      null => true,
+    bool on(String key, [bool or = true]) => switch (l[key]) {
+      null => or,
       bool b => b,
       String s => s.isNotEmpty,
       num n => n != 0,
@@ -247,7 +239,7 @@ class LandingSections {
       _ => true,
     };
     return LandingSections(
-      newReleases: on('show_new_releases'),
+      newReleases: on('new_releases', false),
       mostListened: on('show_search_history'),
       topArtists: on('show_top_artists'),
       topGenres: on('show_top_genres'),

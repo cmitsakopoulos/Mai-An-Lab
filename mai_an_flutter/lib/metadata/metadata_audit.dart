@@ -11,14 +11,13 @@ import '../stations/credit_keys.dart';
 import '../stations/genre_taxonomy.dart';
 
 /// `metadata_audit.py`: mistakes in metadata the library already has — a
-/// country that contradicts the artist's own titles, tags, collaborators or
-/// a web-backed AI answer, and one artist under two spellings. Plain rules,
+/// country that contradicts the artist's own titles, tags or
+/// collaborators, and one artist under two spellings. Plain rules,
 /// run on the DB isolate on every workbench load.
 
 const _greekCountries = {'GR', 'CY'};
 const _scriptShare = 0.5;
 const _minTitles = 2;
-const _trustedAiBasis = {'web', 'grounding', 'script'};
 const _placeholderArtists = {
   'various artists',
   'unknown artist',
@@ -72,19 +71,6 @@ Map<String, List<Map<String, Object?>>> auditFlagsJob(Database db) {
     if (g is String && g.isNotEmpty) {
       fileGenres.putIfAbsent(name, () => {}).add(g);
     }
-  }
-
-  final ai = <String, Map<String, Object?>>{};
-  for (final r in db.select(
-    'SELECT artist_name, payload FROM artist_ai_research '
-    "WHERE state <> 'dismissed'",
-  )) {
-    try {
-      final p = jsonDecode(r.columnAt(1) as String);
-      if (p is Map<String, Object?>) {
-        ai[pyCasefold(r.columnAt(0) as String)] = p;
-      }
-    } catch (_) {}
   }
 
   final collab = _collaboratorCultures(db);
@@ -152,18 +138,6 @@ Map<String, List<Map<String, Object?>>> auditFlagsJob(Database db) {
           'Tagged ${cultural.first}, but the country is $country.',
           'GR',
         ),
-      );
-    }
-
-    final p = ai[pyCasefold(name)] ?? const <String, Object?>{};
-    final aiCc = (pyTruthy(p['country']) ? '${p['country']}' : '')
-        .toUpperCase();
-    if (aiCc.isNotEmpty &&
-        aiCc != country &&
-        _trustedAiBasis.contains(p['country_basis']) &&
-        !(_greekCountries.contains(aiCc) && flags.isNotEmpty)) {
-      flags.add(
-        _flag('ai', 'The web says $aiCc; the library says $country.', aiCc),
       );
     }
 

@@ -1,12 +1,7 @@
 import 'dart:io';
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, debugDefaultTargetPlatformOverride;
-import 'package:mai_an_lab/core/finite_job.dart';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mai_an_lab/core/app_config.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
-import 'package:mai_an_lab/metadata/metadata_ai.dart';
 import 'package:mai_an_lab/metadata/metadata_service.dart';
 import 'package:mai_an_lab/metadata/workbench_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
@@ -97,17 +92,11 @@ void main() {
     metadataService = MetadataService(
       repository: () => repo,
       reloadLibrary: () async => reloadCalls++,
-      autoEnrichEnabled: () => false,
-      preferredProvider: () => 'musicbrainz',
       refreshDebounce: const Duration(milliseconds: 20),
     );
     workbench = WorkbenchController(
       repository: () => repo,
       service: metadataService,
-      researcher: (r) => MetadataResearcher(
-        repo: r,
-        loadConfig: () => const AssistantConfig(),
-      ),
       prefs: prefs,
     );
     rpc = RpcRegistry();
@@ -151,37 +140,6 @@ void main() {
     await repo.close();
     tmp.deleteSync(recursive: true);
   });
-
-  test(
-    'local artist Sync and Research stop before provider work when iPhone files are locked',
-    () async {
-      TestWidgetsFlutterBinding.ensureInitialized();
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      final kinds = <String>[], outcomes = <bool>[];
-      messenger.setMockMethodCallHandler(FiniteJob.channel, (call) async {
-        if (call.method == 'begin') {
-          kinds.add(call.arguments['kind'] as String);
-          return 'Unlock the iPhone to continue.';
-        }
-        if (call.method == 'end') {
-          outcomes.add(call.arguments['success'] as bool);
-        }
-        return null;
-      });
-      addTearDown(() {
-        messenger.setMockMethodCallHandler(FiniteJob.channel, null);
-        debugDefaultTargetPlatformOverride = null;
-      });
-      await workbench.startSync();
-      await workbench.startResearch(['Boards of Canada']);
-      expect(kinds, ['metadata', 'research']);
-      expect(outcomes, [false, false]);
-      expect(workbench.syncing || workbench.researching, isFalse);
-      expect(workbench.sCur + workbench.rCur, 0);
-    },
-  );
 
   test(
     'meta.track_tags reads library metadata and meta.apply writes tags, cover blob, and DB',
@@ -320,8 +278,6 @@ void main() {
       final row = ((wbAfter['data']! as Map)['artists']! as List).first as Map;
       expect(row['country'], 'GB');
       expect(row['genres'], containsAll(['idm', 'downtempo', 'ambient']));
-      // MusicBrainz is the only lookup provider since 5.3.
-      expect(workbench.syncProvider, 'musicbrainz');
     },
   );
 

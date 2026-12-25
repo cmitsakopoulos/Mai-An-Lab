@@ -158,12 +158,8 @@ export function coverArt(path, {seed = '', size = null, cls = '', round = null, 
 /// Covers in the library changed: ask again as tiles are drawn.
 export function forgetAllCovers() { known.clear(); artists.known.clear(); }
 
-/// Artist pictures were just turned on: ask again for names that had none.
-export function forgetArtists() { artists.known.clear(); }
-
 /// An artist's picture, round, over a placeholder with their initial. The
-/// library's own (5.3), else, while "Show artist pictures" is on (off by
-/// default), the phone finds it online by exact name.
+/// library's own (5.3), found with the other missing details or chosen by hand.
 export function artistArt(name, {size = null, cls = '', lazy = true} = {}) {
   const box = el('div', {class: 'cover artist' + (cls ? ' ' + cls : '')});
   if (size) box.style.cssText = `width:${size}px;height:${size}px`;

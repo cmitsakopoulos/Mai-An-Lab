@@ -13,10 +13,6 @@ import 'rpc.dart';
 /// seen, or whose cover was pruned. "No cover" is remembered for a day, so a
 /// track that gains art shows it by tomorrow without a phone round trip per
 /// page view.
-///
-/// Artist pictures (4.2.0) use a second index keyed by artist name, asked of
-/// `art.artists`; the phone leaves out names it had no time to look up, and
-/// those stay unknown here.
 class CoverIndex {
   CoverIndex(
     this.file, {

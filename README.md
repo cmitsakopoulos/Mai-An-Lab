@@ -55,11 +55,13 @@ back. Chat, rooms and the wishlist are all in Mai An.
 
 **Jarvis.** An assistant for your library, by text or voice. It can play
 music by name, mood or sound, save the queue as a playlist, look things up
-online, and research and fix artist metadata. It uses your own
+online, and set artists' genres and countries. It uses your own
 Google Gemini key, or a local model through Ollama or LM Studio.
 
-**Metadata workbench.** Find and fix missing or wrong tags using
-MusicBrainz and AI lookups.
+**Missing details fill themselves in.** Off until you switch it on. Years,
+genres, track numbers, covers and artist pictures come from MusicBrainz,
+Deezer and iTunes, only where something is missing and the match is sure, with
+Undo. Or edit everything by hand in the metadata workbench.
 
 **Audio.**
 - **The 10-band equaliser** needs Android 9 or later; older phones get the
@@ -167,8 +169,8 @@ from the device and from the household's shared logins.
 
 Releases before that are still on GitHub as history, but they are no longer
 supported, and we ask you not to use their Qobuz or Deezer features. New
-releases and artist pictures still come from Deezer's free public API, which
-needs no account.
+releases, covers, artist pictures and missing details can still come from
+Deezer's free public API, which needs no account.
 
 ## History
 

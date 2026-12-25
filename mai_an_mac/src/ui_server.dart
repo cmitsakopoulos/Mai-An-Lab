@@ -31,7 +31,7 @@ import 'folder_browser.dart';
 import 'layout_here.dart' show LibraryLayout;
 import 'library_link.dart';
 import 'library_where.dart';
-import 'lookup.dart';
+import 'cover_search.dart';
 import 'os/os.dart';
 import 'page_access.dart';
 import 'peers.dart';
@@ -1063,7 +1063,6 @@ class UiServer {
       // Artist pictures by name (4.2.0), the same way.
       case '/api/artists':
         final b = await _body(req);
-        // Off (the default) and none in the library.
         if (!server.showsArtists) {
           return _send(
             req,
@@ -1082,7 +1081,7 @@ class UiServer {
           req,
           200,
           'application/json',
-          jsonEncode({'covers': await server.picturesFor(names)}),
+          jsonEncode({'covers': server.picturesFor(names)}),
         );
       // A cover was edited on these tracks: ask the phone again next time.
       case '/api/covers/forget':
@@ -1688,11 +1687,6 @@ class UiServer {
           'Daily Companion update check ${b['on'] == true ? 'on' : 'off'}',
         );
         return _ok(req);
-      case '/api/artist-pictures':
-        final b = await _body(req);
-        server.settings.set('artist_pictures', b['on'] == true);
-        server.note('Artist pictures ${b['on'] == true ? 'on' : 'off'}');
-        return _ok(req);
       case '/api/notify':
         final b = await _body(req);
         server.settings.set('notify', b['on'] == true);
@@ -1836,28 +1830,6 @@ class UiServer {
         if (b['on'] is! bool) return _bad(req, 'On or off?');
         server.mcpKey.set(b['on'] as bool);
         return _send(req, 200, 'application/json', jsonEncode(_mcpInfo()));
-      case '/api/lookup/musicbrainz':
-        final b = await _body(req);
-        final id = b['id'];
-        if (id is! int) return _bad(req, 'Which song?');
-        const who = 'MusicBrainz';
-        final Map<String, Object?> out;
-        try {
-          out = await server.lookups.musicbrainz(id);
-        } on ArgumentError catch (e) {
-          return _bad(req, '${e.message}');
-        } on LookupError catch (e) {
-          return _bad(req, '$who is $e');
-        } on SocketException {
-          return _bad(req, 'Couldn\'t reach $who: is this computer online?');
-        } on TimeoutException {
-          return _bad(req, '$who didn\'t answer in time.');
-        } on HandshakeException {
-          return _bad(req, 'Couldn\'t reach $who securely.');
-        } on FormatException {
-          return _bad(req, '$who sent something unexpected.');
-        }
-        return _send(req, 200, 'application/json', jsonEncode(out));
       case '/api/lyrics':
         // A song's lyrics (5.1): kept ones, or looked up now (`fetch`), or
         // asked again (`force`). `ref` is `song:<id|uid>` or a file's path.
@@ -1949,23 +1921,6 @@ class UiServer {
           'application/json',
           jsonEncode(server.facts.act(await _body(req))),
         );
-      case '/api/lookup/use':
-        final b = await _body(req);
-        final id = b['id'], ch = b['changes'], src = b['source'];
-        if (id is! int || ch is! Map || src is! String) {
-          return _bad(req, 'Which song, and what to use?');
-        }
-        final Map<String, Object?> out;
-        try {
-          out = server.lookups.use(id, ch.cast<String, Object?>(), src);
-          // A change here reaches the files, and the page.
-          server.locations.changed();
-        } on ArgumentError catch (e) {
-          return _bad(req, '${e.message}');
-        } on StateError catch (e) {
-          return _bad(req, e.message);
-        }
-        return _send(req, 200, 'application/json', jsonEncode(out));
       case '/api/song/edit':
       case '/api/song/undo':
         final b = await _body(req);
@@ -2031,7 +1986,7 @@ class UiServer {
         final artist = '${b['artist'] ?? ''}'.trim();
         if (album.isEmpty) return _bad(req, 'Fill in an album name first');
         try {
-          final opts = await server.lookups.coverOptions(
+          final opts = await server.coverSearch.options(
             album: album,
             artist: artist,
           );
@@ -2041,7 +1996,7 @@ class UiServer {
             'application/json',
             jsonEncode({'options': opts}),
           );
-        } on LookupError catch (e) {
+        } on CoverSearchError catch (e) {
           return _bad(req, e.message);
         }
       case '/api/meta/artwork':

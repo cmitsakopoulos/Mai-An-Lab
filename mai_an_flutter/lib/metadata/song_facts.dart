@@ -22,10 +22,15 @@ class FactsView {
     this.songs = 0,
     this.waiting = 0,
     this.filled = 0,
+    this.ids = 0,
     this.covers = 0,
     this.pictures = 0,
+    this.artists = 0,
+    this.left = 0,
+    this.leftTo = const [],
     this.recent = const [],
     this.art = const [],
+    this.artistFacts = const [],
     this.looked = 0,
   });
 
@@ -43,11 +48,16 @@ class FactsView {
       songs: n('songs'),
       waiting: n('waiting'),
       filled: n('filled'),
+      ids: n('ids'),
       covers: n('covers'),
       pictures: n('pictures'),
+      artists: n('artists'),
+      left: n('left'),
+      leftTo: [for (final d in j['leftTo'] as List? ?? const []) '$d'],
       looked: n('looked'),
       recent: list('recent'),
       art: list('art'),
+      artistFacts: list('artistFacts'),
     );
   }
 
@@ -76,14 +86,26 @@ class FactsView {
   final String? now;
   final int songs, waiting, looked, filled;
 
-  /// Covers and artists' pictures found.
-  final int covers, pictures;
+  /// Songs that got only an ID, which shows nowhere.
+  final int ids;
+
+  /// Covers and artists' pictures found, and artists whose genres or country
+  /// were.
+  final int covers, pictures, artists;
+
+  /// Covers not looked for yet: the files of the devices called [leftTo] may
+  /// have them.
+  final int left;
+  final List<String> leftTo;
 
   /// The newest ones filled in (core `recentFills`).
   final List<Map<String, Object?>> recent;
 
   /// The newest covers and pictures found (core `foundArt`).
   final List<Map<String, Object?>> art;
+
+  /// The artists with found genres or country (core `foundArtists`).
+  final List<Map<String, Object?>> artistFacts;
 }
 
 /// What Home shows: whether to switch it on, how the first songs are coming
@@ -124,13 +146,13 @@ class SongFacts extends ChangeNotifier {
     required this.told,
     required this.tell,
     required String userAgent,
+    this.refreshStations,
     Future<bool> Function()? metered,
-    Future<void> Function()? turn,
     SongMatcher Function()? matcher,
     ArtWeb Function()? art,
     Future<ArtPicture?> Function(String path)? fileCover,
   }) : _metered = metered,
-       _turn = turn {
+       _was = enabled() {
     final keeper = fileCover == null
         ? null
         : CoverKeeper(
@@ -154,7 +176,7 @@ class SongFacts extends ChangeNotifier {
     );
   }
 
-  /// Behind the artists' own pass, which starts 30 s after launch.
+  /// Well behind the launch.
   static const bootDelay = Duration(seconds: 45);
 
   final LibraryRepository? Function() repository;
@@ -168,16 +190,15 @@ class SongFacts extends ChangeNotifier {
   final bool Function() inSight;
   final Future<void> Function() reloadLibrary;
 
+  /// Auto-Play made to follow the artists' genres.
+  final Future<void> Function()? refreshStations;
+
   /// What was answered here and is remembered: [_answered], [_seen].
   final bool Function(String key) told;
   final void Function(String key) tell;
   static const _answered = 'facts_answered', _seen = 'facts_seen';
 
   final Future<bool> Function()? _metered;
-
-  /// Completes when MusicBrainz is free: it takes one question a second, and
-  /// the artists' pass asks it too.
-  final Future<void> Function()? _turn;
 
   late final FactFiller filler;
   FactsView? view;
@@ -246,6 +267,31 @@ class SongFacts extends ChangeNotifier {
   Future<bool> mayFetchCover() async =>
       await _mayRead() && !(await _metered?.call() ?? false);
 
+  int? _artists;
+
+  /// The library was loaded again: genres of artists may have come with it,
+  /// from here or from another device. Never throws.
+  Future<void> artistsMoved() async {
+    final repo = repository();
+    if (_disposed || repo == null || !repo.writable) return;
+    try {
+      final was = _artists, now = _artists = await repo.foundArtists();
+      if (was != null && was != now) await refreshStations?.call();
+    } catch (e) {
+      debugPrint('Missing details: $e');
+    }
+  }
+
+  bool _was;
+
+  /// The settings changed, here or from the computer. Off means now: what is
+  /// on its way is dropped.
+  void switched() {
+    if (enabled() == _was) return;
+    _was = !_was;
+    _was ? schedule() : filler.stop();
+  }
+
   void _picturesMoved() {
     if (!_disposed) unawaited(LibraryPictures.refresh());
   }
@@ -273,7 +319,6 @@ class SongFacts extends ChangeNotifier {
       _onMobile = true;
       return false;
     }
-    await _turn?.call();
     return true;
   }
 
@@ -314,7 +359,7 @@ class SongFacts extends ChangeNotifier {
       if (ask == FactsAsk.turnOn) ask = null; // answered: gone at once
       // Switched on again after the first look: that was the answer to it.
       if (on && await _reviewing()) tell(_seen);
-      if (on) filler.schedule();
+      on ? filler.schedule() : filler.stop();
     }
     if (body['go'] == true) {
       tell(_seen);
