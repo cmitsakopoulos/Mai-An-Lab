@@ -2,7 +2,11 @@
 //
 //   dart run tool/remote_lock_trial.dart --out DIR [--phone lock|keep]
 //       [--ui-port 38971] [--phone-port 38970] [--cdp-port 38972]
-//       [--latency-ms 200] [--only mac,phone,boundary]
+//       [--latency-ms 200] [--only mac,phone,boundary,partial,host]
+//       [--keep-seconds 30] [--partial-away 90]
+//
+// Use only on a network-isolated host. The phone server binds all IPv4
+// interfaces. The optional host case shuts down both servers and runs last.
 //
 // A Companion from this source tree runs on its own ports with a temporary
 // home. Its control page runs in headless Chrome (the real page module and
@@ -25,13 +29,24 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../src/download_credentials.dart';
 import '../src/home.dart';
 import '../src/locations.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
 import '../test/seed_library.dart';
 
-const keepSeconds = 30;
+class _TrialVault implements DownloadCredentialVault {
+  final _data = <String, String>{};
+  @override
+  String? read(String source) => _data[source];
+  @override
+  void write(String source, String value) => _data[source] = value;
+  @override
+  void delete(String source) => _data.remove(source);
+}
+
+var keepSeconds = 30;
 
 late IOSink _log;
 final _t0 = DateTime.now();
@@ -61,10 +76,10 @@ Future<void> main(List<String> argv) async {
     milliseconds: int.parse(args['latency-ms'] ?? '200'),
   );
   final only = (args['only'] ?? 'mac,phone,boundary').split(',');
+  keepSeconds = int.parse(args['keep-seconds'] ?? '30');
 
   final tmp = Directory.systemTemp.createTempSync('maian_lock_trial_');
   record('setup', {
-    'tmp': tmp.path,
     'phone': phoneMode,
     'ports': [phonePort, uiPort, cdpPort],
     'latency_ms': latency.inMilliseconds,
@@ -196,6 +211,8 @@ Future<void> main(List<String> argv) async {
 
     final settings = Settings.load(home)
       ..set('receive_dir', '${tmp.path}/recv')
+      ..set('svc_beacon', false)
+      ..set('svc_usb', false)
       ..set('companion_update_check', false);
     srv = CompanionServer(
       home: home,
@@ -203,15 +220,17 @@ Future<void> main(List<String> argv) async {
       port: phonePort,
       pin: '4821',
       deviceName: 'Fixture Mac',
+      downloadCredentialVault: _TrialVault(),
+      p2pLibraries: const [],
       beaconUdpPort: 0,
       beaconTargets: const [],
-      log: (m) => record('companion.log', {'text': m}),
+      log: (_) {},
     )..notifier = (t, b) => record('companion.notice', {'title': t, 'body': b});
     await srv.start();
     ui = UiServer(srv, port: uiPort);
     await ui.start();
     final base = 'http://127.0.0.1:${srv.port}';
-    record('companion', {'phone_api': base, 'page': ui.url});
+    record('companion.ready', {});
 
     final phone = FixturePhone(base, {
       for (final t in [...phoneTracks, ...macTracks])
@@ -227,6 +246,12 @@ Future<void> main(List<String> argv) async {
       '--user-data-dir=${tmp.path}/chrome',
       '--autoplay-policy=no-user-gesture-required',
       '--mute-audio',
+      '--use-mock-keychain',
+      '--password-store=basic',
+      '--disable-background-networking',
+      '--disable-sync',
+      '--disable-component-update',
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
       '--no-first-run',
       '--no-default-browser-check',
       'about:blank',
@@ -238,10 +263,34 @@ Future<void> main(List<String> argv) async {
     await page.send('Page.addScriptToEvaluateOnNewDocument', {
       'source': '''
         window.__notes = [];
+        // The page's <audio> elements, for what they really do.
+        const A = window.Audio;
+        window.__audios = [];
+        window.Audio = function (...a) {
+          const x = new A(...a);
+          window.__audios.push(x);
+          for (const e of ['pause', 'ended', 'error', 'emptied', 'abort', 'stalled', 'suspend']) {
+            x.addEventListener(e, () => (window.__pauses || []).push({at: Date.now(), what: 'event:' + e, t: x.currentTime, err: x.error && x.error.code, ready: x.readyState}));
+          }
+          return x;
+        };
+        window.Audio.prototype = A.prototype;
+        // Who pauses it, when nobody asked.
+        window.__pauses = [];
+        const trace = (what, el) => window.__pauses.push({at: Date.now(), what, t: el.currentTime});
+        const L = HTMLMediaElement.prototype.load;
+        HTMLMediaElement.prototype.load = function () { trace('load()', this); return L.call(this); };
+        const d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+        Object.defineProperty(HTMLMediaElement.prototype, 'src', {get: d.get, set(v) { trace('src=', this); d.set.call(this, v); }, configurable: true});
+        const P = HTMLMediaElement.prototype.pause;
+        HTMLMediaElement.prototype.pause = function () {
+          trace('pause()', this);
+          return P.call(this);
+        };
         const f = window.fetch;
         window.fetch = (u, o) => {
           if (String(u).startsWith('/api/notify') && o && o.body) {
-            try { window.__notes.push(JSON.parse(o.body).body); } catch (_) {}
+            try { window.__notes.push('notification'); } catch (_) {}
           }
           return f(u, o);
         };''',
@@ -259,8 +308,12 @@ Future<void> main(List<String> argv) async {
           const n = m.macNow();
           const notes = window.__notes.splice(0);
           return JSON.stringify({now: n && {path: n.path, title: n.title, i: n.i,
-            pos: Math.round(n.pos), playing: n.playing, loading: n.loading,
-            from: n.from}, queue: m.macQueue().total, notes});
+            pos: Math.round(n.pos), playing: n.playing, loading: n.loading, stalled: n.stalled,
+            from: n.from}, queue: m.macQueue().total, notes, pauses: window.__pauses.splice(0),
+            el: window.__audios.filter(a => !String(a.src).startsWith('data:')).map(a => ({
+              t: Math.round(a.currentTime * 10) / 10, paused: a.paused, ready: a.readyState,
+              net: a.networkState, err: a.error && a.error.code,
+              buf: a.buffered.length ? Math.round(a.buffered.end(a.buffered.length - 1)) : 0}))});
         })''');
       return (jsonDecode(v as String) as Map).cast<String, Object?>();
     }
@@ -427,10 +480,61 @@ Future<void> main(List<String> argv) async {
         awaySecs: 50,
       );
     }
+    if (only.contains('partial')) {
+      // The phone goes silent while the next song is only partly here
+      // (a slow link, iOS granting only a short hold): does the page say
+      // it plays while nothing moves?
+      summary['phone_only_partly_copied'] = await scenario(
+        'partly_copied',
+        phoneTracks.sublist(0, 3),
+        at: 165,
+        awakeSecs: 2,
+        awaySecs: int.parse(args['partial-away'] ?? '90'),
+      );
+    }
+    if (only.contains('host')) {
+      // The Companion process goes away (its servers stop) while the page
+      // plays a Mac-resident queue: what the browser does on its own.
+      record('scenario', {'name': 'host_gone'});
+      await page.send('Page.reload');
+      for (var i = 0; i < 100 && !srv.pagePlayer.open; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      await Future<void>.delayed(const Duration(seconds: 1));
+      final hand = await phone.player({
+        'op': 'play_paths',
+        'paths': [for (final t in macTracks) t['p'] as String],
+        'start': 0,
+        'at': 28,
+        'paused': false,
+        'from': 'iPhone fixture',
+      });
+      record('remote.handover', {'status': hand.$1});
+      final before = await watch('host_gone.up', 3);
+      record('host.stop', {});
+      await ui.stop();
+      await srv.stop();
+      final after = <Map<String, Object?>>[];
+      for (var k = 0; k < 40; k++) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        final x = await sample();
+        after.add(x);
+        record('sample', {'phase': 'host_gone.down', ...x});
+      }
+      summary['host_gone'] = {
+        'before': {'title': titleOf(before.last), 'pos': posOf(before.last)},
+        'titles': {for (final x in after) titleOf(x)}.toList(),
+        'end': after.last['now'],
+        'end_element': after.last['el'],
+        'notes': [for (final x in after) ...?(x['notes'] as List?)],
+      };
+      srv = null;
+      ui = null;
+    }
     await page.close();
-  } catch (e, st) {
-    record('error', {'error': '$e', 'stack': '$st'});
-    summary['error'] = '$e';
+  } catch (e) {
+    record('error', {'type': e.runtimeType.toString()});
+    summary['error'] = e.runtimeType.toString();
   } finally {
     chrome?.kill();
     await ui?.stop();
@@ -597,7 +701,7 @@ class FixturePhone {
       await ws?.close(1000, 'background');
       return;
     }
-    _silence = Timer(const Duration(seconds: keepSeconds), () {
+    _silence = Timer(Duration(seconds: keepSeconds), () {
       // iOS suspends the app: no goodbye, nothing answers.
       record('phone.suspended', {'after_s': keepSeconds});
       _answering = false;
