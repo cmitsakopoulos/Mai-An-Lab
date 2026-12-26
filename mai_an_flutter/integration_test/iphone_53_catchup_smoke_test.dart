@@ -17,7 +17,7 @@ import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/search/landing_controller.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
-import 'package:mai_an_lab/settings/friend_invitation.dart';
+import 'package:mai_an_lab/settings/friend_invite_preview.dart';
 import 'package:mai_an_lab/settings/settings_page.dart';
 import 'package:mai_an_lab/soulseek/iphone_sharing.dart';
 import 'package:mai_an_lab/soulseek/iphone_sharing_page.dart';
@@ -54,8 +54,6 @@ class _FakeHost implements SyncHost {
   void dismissTransferPrompt(TransferPrompt prompt) {}
   @override
   TransferQueue? get queue => null;
-  @override
-  Future<Map<String, Object?>?> storedFeatures(String path) async => null;
 }
 
 class _CountingFriends extends PhoneFriends {
@@ -209,7 +207,7 @@ void main() {
     expect(find.text('Hub'), findsWidgets);
     expect(find.text('Friends'), findsOneWidget);
     expect(find.text('Messages'), findsOneWidget);
-    expect(find.text('Paste a link'), findsOneWidget);
+    expect(find.byTooltip('Add a friend'), findsOneWidget);
     expect(host.prefs, isEmpty);
     await shot('01-hub');
 
@@ -235,7 +233,11 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('LISTENING'), findsOneWidget);
     expect(find.text('LIBRARY'), findsOneWidget);
-    expect(find.text('ACCOUNTS'), findsOneWidget);
+    expect(find.text('SERVICES'), findsOneWidget);
+    await t.ensureVisible(find.text('Soulseek'));
+    await t.tap(find.text('Soulseek'));
+    await t.pumpAndSettle();
+    await t.scrollUntilVisible(find.text('Sharing'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.text('Sharing'), findsOneWidget);
     await shot('04-settings-regroup');
 
@@ -245,6 +247,9 @@ void main() {
     expect(sharing.source, IPhoneShareSource.off);
     expect(sharing.libraryStore.enabled, isFalse);
     await shot('05-soulseek-sharing-off');
+    await t.tap(find.byTooltip('Back'));
+    await t.pumpAndSettle();
+
     await t.tap(find.byTooltip('Back'));
     await t.pumpAndSettle();
 
@@ -274,7 +279,7 @@ void main() {
     ).toUri();
 
     final navCtx = t.element(find.byType(AppShell));
-    final preview = reviewFriend(navCtx, friends, link: fixtureLink);
+    final preview = showFriendInvitePreview(navCtx, friends, fixtureLink);
     await t.pumpAndSettle();
     expect(find.text('Fixture Studio'), findsWidgets);
     expect(find.text('Send request'), findsOneWidget);

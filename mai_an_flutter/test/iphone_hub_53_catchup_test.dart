@@ -72,8 +72,6 @@ class _MinHost implements SyncHost {
   void dismissTransferPrompt(TransferPrompt prompt) {}
   @override
   TransferQueue? get queue => null;
-  @override
-  Future<Map<String, Object?>?> storedFeatures(String path) async => null;
 }
 
 void main() {
@@ -139,7 +137,7 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.text('Accept'), findsOneWidget);
-      expect(find.text('Decline'), findsOneWidget);
+      expect(find.byTooltip('Decline'), findsOneWidget);
     },
   );
 
@@ -186,7 +184,7 @@ void main() {
   });
 
   testWidgets(
-    'Regrouped Settings surfaces iPhone Soulseek Sharing (OFF by default) under Accounts',
+    'Regrouped Settings surfaces iPhone Soulseek Sharing (OFF by default) under Services',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -252,8 +250,10 @@ void main() {
 
       expect(find.text('LISTENING'), findsOneWidget);
       expect(find.text('LIBRARY'), findsOneWidget);
-      expect(find.text('ACCOUNTS'), findsOneWidget);
-      expect(find.text('Sharing'), findsOneWidget);
+      expect(find.text('SERVICES'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'sharing');
+      await tester.pumpAndSettle();
+      expect(find.text('Soulseek sharing'), findsOneWidget);
       expect(sharing.source, IPhoneShareSource.off);
       expect(sharing.libraryStore.enabled, isFalse);
       debugDefaultTargetPlatformOverride = null;
