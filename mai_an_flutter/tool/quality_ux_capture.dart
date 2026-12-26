@@ -21,6 +21,7 @@ import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
 import 'package:mai_an_lab/player/ui/mini_player.dart';
+import 'package:mai_an_lab/player/ui/player_menus.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
 import '../test/fake_backend.dart';
@@ -214,7 +215,7 @@ void main() {
             await tester.pump();
             await tester.pump(const Duration(milliseconds: 160));
             await tester.pumpAndSettle();
-            final q = find.byIcon(Icons.high_quality_outlined);
+            final q = find.byType(QualityButton);
             await tester.ensureVisible(q);
             await tester.pumpAndSettle();
             await _save(tester, '${tag}_player');
