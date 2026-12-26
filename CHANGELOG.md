@@ -438,6 +438,7 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Changed
 
+- Android development scripts now require a file with `--db`. Settings stay behind unless you add `--with-config`.
 - **Nothing is looked up by itself unless you switch it on.** That includes
   *New From Your Artists* on Home, which is off until you tick it again in
   Settings → Appearance.

@@ -900,6 +900,12 @@ iOS framework too.
 | R1 | The Mac counted an update as sent when it left for the link; over the relay up to ~10 MB sits in the QUIC send window, so its bar ran ahead and showed done early. The phone now reports what has arrived (`POST /api/v1/app/status` with `state: downloading, got, total`, about once a second, last count always sent). The Mac shows `served.got` when present and marks the download done only on the phone's `downloaded` (older phones: when the last byte is sent). Progress reports never change the phone's state; a resumed request keeps the last count. | `lib/sync/app_update.dart`, `lib/sync/companion_client.dart`; Mac `src/server.dart`, `src/ui/page_updates.dart`, `src/ui/core.dart` | Android, Mac | iOS doesn't take app updates from the Mac; shared code, no change needed |
 | R2 | Phone's time left after a resumed download counted the kept piece as just downloaded (too short); the rate now counts this run only. | `lib/sync/app_update.dart` | Android | none |
 
+## Android tools: require an explicit database and opt in to copying settings (DB1, proposed)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| DB1 | Require a named development database or bundle. Leave the bundled configuration behind unless explicitly requested. | `mai_an_flutter/README.md`, `mai_an_flutter/docs/PORT_MAP.md`, `mai_an_flutter/tool/install_phone.sh` and related fixtures | Android tooling | No action |
+
 ## Library scan: progress that moves (S1–S5, 2026-12-20)
 
 Plan: `docs/archive/PLAN_SCAN_UI.md`. All shared Dart, so it reaches iOS on merge.

@@ -22,7 +22,7 @@ tool/install_phone.sh --profile    # release speed plus DevTools
 flutter build apk --release --target-platform android-arm64
 ```
 
-`install_phone.sh --help` lists the rest: `--db` seeds a library, `--grant`
+`install_phone.sh --help` lists the rest: `--db FILE` seeds a library, `--grant`
 skips the permission prompts, `--logs` and `--wifi IP:PORT`.
 
 ### Android signing

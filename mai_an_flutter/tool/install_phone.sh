@@ -3,9 +3,12 @@
 # (com.mitsakopoulos.maianlab.mai_an_lab).
 #
 #   tool/install_phone.sh                 debug build: install, launch
-#   tool/install_phone.sh --db            ...and copy the newest phone state
-#                                         bundle's library.db into the app first
-#   tool/install_phone.sh --db FILE       ...or this bundle .zip / library.db
+#   tool/install_phone.sh --db FILE       ...and copy this library into the app
+#                                         first: a library.db, or a state bundle
+#                                         .zip (its library.db only)
+#   tool/install_phone.sh --db FILE.zip --with-config
+#                                         ...and the bundle's config.toml, which
+#                                         replaces the app's settings
 #   tool/install_phone.sh --release       release build (smooth; for daily use)
 #   tool/install_phone.sh --profile       profile build: release speed, plus
 #                                         DevTools (jank, CPU, memory); then
@@ -16,14 +19,15 @@
 #   tool/install_phone.sh --logs          follow the app's log after launch
 #   tool/install_phone.sh --wifi IP:PORT  adb connect first (Wireless debugging)
 #
-# Flags combine. Typical first run: --db, then try the phase 1/2 checks in
+# Flags combine. Typical first run: --db FILE, then try the phase 1/2 checks in
 # docs/PORT_MAP.md §4. Later, for everyday listening: --release (the data in
 # the app is kept across reinstalls).
 #
 # Debug vs release: a debug build is slow to scroll but lets --db write into
 # the app's private folder (run-as). A release build is fast but not
 # debuggable, so --db needs a debug build installed at that moment: run
-# `--db` once, then `--release`; the database stays. All three modes are
+# `--db FILE` once, then `--release`; the database stays. FILE is checked
+# before anything is built or installed. All three modes are
 # signed with Mai An's release key (android/key.properties), so they install
 # over each other.
 # Judge speed (scrolling, DSP seconds per track) only in --profile/--release.
@@ -36,7 +40,7 @@ PKG=com.mitsakopoulos.maianlab.mai_an_lab
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$(cd "$HERE/.." && pwd)"
 
-mode=debug build=1 db=0 db_src="" grant=0 logs=0 wifi=""
+mode=debug build=1 db=0 db_src="" with_config=0 grant=0 logs=0 wifi=""
 while (($#)); do
   case $1 in
     --release) mode=release ;;
@@ -44,13 +48,19 @@ while (($#)); do
     --debug) mode=debug ;;
     --no-build) build=0 ;;
     --db)
-      db=1
-      if [[ ${2:-} && $2 != --* ]]; then db_src=$2; shift; fi
+      ((!db)) || { echo "--db takes one library: give it once." >&2; exit 2; }
+      if [[ -z ${2:-} || $2 == -* ]]; then
+        echo "--db needs a FILE: a state bundle .zip or a library.db (see --help)." >&2
+        exit 2
+      fi
+      db=1 db_src=$2
+      shift
       ;;
+    --with-config) with_config=1 ;;
     --grant) grant=1 ;;
     --logs) logs=1 ;;
     --wifi) wifi=${2:?--wifi needs IP:PORT}; shift ;;
-    -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -58,8 +68,33 @@ done
 
 if ((db)) && [[ $mode != debug ]]; then
   echo "--db needs a debug build ($mode builds are not debuggable)." >&2
-  echo "Run '$0 --db' first, then '$0 --release'; the database is kept." >&2
+  echo "Run '$0 --db FILE' first, then '$0 --release'; the database is kept." >&2
   exit 2
+fi
+
+# ── the library to copy ─────────────────────────────────────────────────────
+# Checked here, so a bad FILE stops before adb, the build and the install.
+# Only reads FILE: opening a live library.db with sqlite3 could write next to it.
+bad_db() { echo "--db: $1: $db_src" >&2; exit "${2:-1}"; }
+is_sqlite() { [[ $(head -c 15 2>/dev/null) == "SQLite format 3" ]]; }
+
+if ((with_config && !db)); then
+  echo "--with-config goes with --db FILE.zip." >&2
+  exit 2
+fi
+if ((db)); then
+  [[ -f $db_src ]] || bad_db "no such file"
+  [[ -r $db_src ]] || bad_db "can't read"
+  if [[ $db_src == *.zip ]]; then
+    unzip -tqq "$db_src" library.db >/dev/null 2>&1 || bad_db "not a state bundle (no intact library.db in it)"
+    is_sqlite < <(unzip -p "$db_src" library.db 2>/dev/null) || bad_db "the bundle's library.db is not a database"
+    if ((with_config)); then
+      unzip -tqq "$db_src" config.toml >/dev/null 2>&1 || bad_db "no intact config.toml in the bundle"
+    fi
+  else
+    ((!with_config)) || bad_db "--with-config needs a state bundle (.zip)" 2
+    is_sqlite <"$db_src" || bad_db "not a database"
+  fi
 fi
 
 # ── adb ─────────────────────────────────────────────────────────────────────
@@ -131,7 +166,11 @@ if ((grant)); then
 fi
 
 if ((db)); then
-  "$HERE/push_db.sh" ${db_src:+"$db_src"}
+  if ((with_config)); then
+    "$HERE/push_db.sh" --with-config "$db_src"
+  else
+    "$HERE/push_db.sh" "$db_src"
+  fi
 fi
 
 # ── launch ──────────────────────────────────────────────────────────────────

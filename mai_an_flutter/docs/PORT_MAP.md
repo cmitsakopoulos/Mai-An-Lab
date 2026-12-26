@@ -120,13 +120,13 @@ Permanent deliberate differences from Flet (do **not** "fix" these back to Flet'
 - **Connected Android phone (fastest, real audio/sync):**
   ```bash
   cd mai_an_flutter
-  ./tool/install_phone.sh --db          # debug build + latest phone state bundle (library.db + config.toml)
+  ./tool/install_phone.sh --db FILE     # debug build + this library.db, or a state bundle's (.zip); --with-config adds its config.toml
   ./tool/install_phone.sh --release     # smooth arm64 release build (keeps data from debug install)
   ./tool/install_phone.sh --profile     # release speed + DevTools: `flutter attach` for jank/CPU/memory
   flutter run                           # hot reload (r) / hot restart (R)
   ```
   *Tip:* `brew install scrcpy && scrcpy` mirrors and controls the phone directly on macOS.
-  `tool/push_db.sh` pushes the newest bundle from `tools/state_backups/` (Android paths).
+  `tool/push_db.sh FILE` copies the library alone. Name the file: neither script picks a backup itself. A phone's bundle has Android paths, so its tracks play.
 - **Android Emulator on macOS (no Xcode needed):** `~/Library/Android/sdk/emulator/emulator` and system image `android-36.1` are already installed — create an AVD with `avdmanager` and run `flutter run`.
 - **Native macOS UI preview on macOS 15.7.3 (Sequoia):** App Store blocks newer Xcode, but **Xcode 16.4** works on macOS 15.7.3 (`brew install xcodesorg/made/xcodes && xcodes install 16.4`, then `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`; CocoaPods is already installed). Run read-only against the Mac Flet DB:
   ```bash
