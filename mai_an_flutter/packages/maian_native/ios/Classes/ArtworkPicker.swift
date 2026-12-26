@@ -42,9 +42,17 @@ final class ArtworkPicker: NSObject, PHPickerViewControllerDelegate, UIAdaptiveP
     picker = sheet
     NotificationCenter.default.addObserver(
       self, selector: #selector(disconnected), name: UIScene.didDisconnectNotification, object: scene)
-    presenter.present(sheet, animated: true)
+    // PhotosUI can attach after present returns. Keep the request alive
+    // through the transition and check attachment only once UIKit finishes.
+    presenter.present(sheet, animated: true) { [weak self, weak sheet] in
+      guard let self, let sheet, sheet === self.picker else { return }
+      guard sheet.presentingViewController != nil else {
+        self.finish(unavailable)
+        return
+      }
+      sheet.presentationController?.delegate = self
+    }
     sheet.presentationController?.delegate = self
-    if sheet.presentingViewController == nil { finish(unavailable) }
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
