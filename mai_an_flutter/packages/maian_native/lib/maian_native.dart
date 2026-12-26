@@ -344,6 +344,7 @@ abstract final class MaianNative {
   static Future<Uint8List?> pickPicture({
     required int maxPx,
     required int maxBytes,
+    int? requestId,
   }) async {
     if (pictureOf case final pick?) return pick();
     if (!picksPictures) return null;
@@ -351,6 +352,8 @@ abstract final class MaianNative {
     // cancellation. Keep Android's existing null fallback on channel errors.
     try {
       return await _channel.invokeMethod<Uint8List>('pickPicture', {
+        if (_picturePlatform == TargetPlatform.iOS && requestId != null)
+          'requestId': requestId,
         'maxPx': maxPx,
         'maxBytes': maxBytes,
       });
@@ -363,6 +366,13 @@ abstract final class MaianNative {
     } on PlatformException {
       if (_picturePlatform == TargetPlatform.android) return null;
       rethrow;
+    }
+  }
+
+  /// Release only the iPhone picker owned by the closing Edit sheet.
+  static Future<void> cancelPicture(int requestId) async {
+    if (_picturePlatform == TargetPlatform.iOS && pictureOf == null) {
+      await _channel.invokeMethod<void>('cancelPicture', requestId);
     }
   }
 

@@ -203,7 +203,9 @@ class _EditSheetState extends State<EditSheet> {
   PictureChange? _picture;
   late bool _songOnly = item['song_only'] == true;
   bool _online = false, _allJoint = false, _saving = false;
-  bool _picking = false;
+  static int _nextPick = 0;
+  int? _pendingPick;
+  bool get _picking => _pendingPick != null;
   String? _error;
 
   String _was(String f) => '${item[f] ?? ''}';
@@ -212,6 +214,9 @@ class _EditSheetState extends State<EditSheet> {
 
   @override
   void dispose() {
+    if (_pendingPick case final id?) {
+      MaianNative.cancelPicture(id).ignore();
+    }
     for (final t in [
       ..._text.values,
       for (final n in _names.values) n.text,
@@ -325,9 +330,11 @@ class _EditSheetState extends State<EditSheet> {
 
   Future<void> _own() async {
     if (_picking || _saving) return;
-    setState(() => _picking = true);
+    final id = ++_nextPick;
+    setState(() => _pendingPick = id);
     try {
       final bytes = await MaianNative.pickPicture(
+        requestId: id,
         maxPx: 500,
         maxBytes: kThumbMaxBytes,
       );
@@ -345,7 +352,7 @@ class _EditSheetState extends State<EditSheet> {
     } on PlatformException catch (e) {
       if (mounted) setState(() => _error = e.message ?? 'No picture came.');
     } finally {
-      if (mounted) setState(() => _picking = false);
+      if (mounted) setState(() => _pendingPick = null);
     }
   }
 

@@ -111,7 +111,54 @@ final class CompanionDownloadPowerTests: XCTestCase {
   }
 }
 
+private final class PendingPhoto: NSItemProvider, @unchecked Sendable {
+  let progress = Progress(totalUnitCount: 1)
+  var complete: (@Sendable (URL?, Error?) -> Void)?
+
+  override func loadFileRepresentation(forTypeIdentifier typeIdentifier: String,
+      completionHandler: @escaping @Sendable (URL?, Error?) -> Void) -> Progress {
+    complete = completionHandler
+    return progress
+  }
+}
+
 final class RunnerTests: XCTestCase {
+  @MainActor func testPhotoSupersessionTimeoutAndLateCallbacks() throws {
+    let plugin = MaianPcmPlugin()
+    var replies: [String] = []
+    func start(_ id: Int) throws -> ArtworkPicker {
+      try XCTUnwrap(plugin.beginArtworkPick(["requestId": id]) { value in
+        replies.append((value as? FlutterError)?.code ?? (value == nil ? "cancel" : "unexpected"))
+      })
+    }
+    func close(_ id: Int) {
+      plugin.handle(FlutterMethodCall(methodName: "cancelPicture", arguments: id)) {
+        XCTAssertNil($0)
+      }
+    }
+    let old = try start(1), first = PendingPhoto()
+    old.selected(first)
+    let current = try start(2), second = PendingPhoto()
+    XCTAssertTrue(first.progress.isCancelled)
+    current.selected(second)
+    close(1)
+    old.providerTimedOut()
+    first.complete?(nil, nil)
+    XCTAssertEqual(replies, ["cancel"])
+    XCTAssertFalse(second.progress.isCancelled)
+    current.providerTimedOut()
+    XCTAssertTrue(second.progress.isCancelled)
+    second.complete?(nil, nil)
+    let last = try start(3), third = PendingPhoto()
+    last.selected(third)
+    let drained = expectation(description: "late replies have reached main")
+    DispatchQueue.main.async { drained.fulfill() }
+    withExtendedLifetime((old, current)) { wait(for: [drained], timeout: 5) }
+    close(3)
+    XCTAssertTrue(third.progress.isCancelled)
+    XCTAssertEqual(replies, ["cancel", "unreadable", "cancel"])
+  }
+
   @MainActor func testSelectedPhotoReturnsJustTheBoundedJPEG() throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
     defer { try? FileManager.default.removeItem(at: url) }

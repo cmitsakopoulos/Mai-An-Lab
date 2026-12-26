@@ -274,7 +274,11 @@ void main() {
       var calls = 0;
       messenger.setMockMethodCallHandler(channel, (call) async {
         expect(call.method, 'pickPicture');
-        expect(call.arguments, {'maxPx': 500, 'maxBytes': 40000});
+        expect(call.arguments, {
+          'maxPx': 500,
+          'maxBytes': 40000,
+          if (platform == TargetPlatform.iOS) 'requestId': isA<int>(),
+        });
         calls++;
         if (calls == 1) return null;
         if (calls == 2) {
@@ -305,6 +309,42 @@ void main() {
       expect(saves.single.$2!.picture!.url, isNull);
     });
   }
+
+  testWidgets('closing Edit releases only its own pending iPhone photo', (
+    tester,
+  ) async {
+    MaianNative.picturePlatformForTesting = TargetPlatform.iOS;
+    final loads = <int, Completer<Uint8List?>>{};
+    final cancelled = <int>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'cancelPicture') {
+        cancelled.add(call.arguments as int);
+        return null;
+      }
+      expect(call.method, 'pickPicture');
+      final id = (call.arguments as Map)['requestId'] as int;
+      final load = Completer<Uint8List?>();
+      loads[id] = load;
+      return load.future;
+    });
+    await open(tester, EditKind.album, _album);
+    await tap(tester, find.text('Pick a photo'));
+    await tap(tester, find.byTooltip('Close without saving'));
+    expect(cancelled, [loads.keys.single]);
+    await open(tester, EditKind.artist, _artist);
+    await tap(tester, find.text('Pick a photo'));
+    expect(loads, hasLength(2));
+    loads.values.first.complete(colour['plum']);
+    await settle(tester);
+    expect(canSave(tester), isFalse);
+    loads.values.last.complete(colour['teal']);
+    await settle(tester);
+    await done(tester);
+    expect(saves.single.$2!.picture!.bytes, colour['teal']);
+    expect(cancelled, [loads.keys.first]);
+  });
 
   testWidgets('one pending photo, no early save or late update after close', (
     tester,

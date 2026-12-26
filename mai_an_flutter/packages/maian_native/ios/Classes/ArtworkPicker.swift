@@ -8,12 +8,15 @@ final class ArtworkPicker: NSObject, PHPickerViewControllerDelegate, UIAdaptiveP
   private weak var picker: PHPickerViewController?
   private var reply: FlutterResult?
   private var loading: Progress?
+  let requestId: Int?
+  var isLoading: Bool { loading != nil }
   private let maxPx: Int
   private let maxBytes: Int
 
   init(arguments: Any?, reply: @escaping FlutterResult) {
     self.reply = reply
     let args = arguments as? [String: Any]
+    requestId = args?["requestId"] as? Int
     maxPx = args?["maxPx"] as? Int ?? 500
     maxBytes = args?["maxBytes"] as? Int ?? 40_000
   }
@@ -41,7 +44,7 @@ final class ArtworkPicker: NSObject, PHPickerViewControllerDelegate, UIAdaptiveP
     sheet.delegate = self
     picker = sheet
     NotificationCenter.default.addObserver(
-      self, selector: #selector(disconnected), name: UIScene.didDisconnectNotification, object: scene)
+      self, selector: #selector(cancel), name: UIScene.didDisconnectNotification, object: scene)
     // PhotosUI can attach after present returns. Keep the request alive
     // through the transition and check attachment only once UIKit finishes.
     presenter.present(sheet, animated: true) { [weak self, weak sheet] in
@@ -59,7 +62,7 @@ final class ArtworkPicker: NSObject, PHPickerViewControllerDelegate, UIAdaptiveP
     if presentationController.presentedViewController === picker { finish(nil) }
   }
 
-  @objc private func disconnected() {
+  @objc func cancel() {
     picker?.dismiss(animated: false)
     finish(nil)
   }
@@ -89,7 +92,11 @@ final class ArtworkPicker: NSObject, PHPickerViewControllerDelegate, UIAdaptiveP
       }
     }
     // An unresponsive cloud provider must not keep Edit busy indefinitely.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in self?.loaded(nil) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in self?.providerTimedOut() }
+  }
+
+  func providerTimedOut() {
+    if isLoading { loaded(nil) }
   }
 
   private func loaded(_ data: Data?) {
