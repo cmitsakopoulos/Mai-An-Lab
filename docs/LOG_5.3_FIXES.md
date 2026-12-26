@@ -17,6 +17,24 @@ Companion (`mai_an_mac`) needs anything more. A row says when it does.
 On the next writable open the existing trigger check rebuilds the counts and
 the search index once. Untested on devices.
 
+## Phone AAC cache for Companion (Q2.7, 2026-12-26)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| Q2.7 | Keep the four most recently used AAC copies, including cache hits. Tied file times could cause the phone to delete the copy it was about to send. After restart, older copies are sorted by file time and then name. Open the converted file before a competing request can evict its path. | `mai_an_flutter/lib/stream/stream_converter.dart`, `lib/sync/file_range_rpc.dart`, `test/file_range_test.dart`, `test/stream_converter_trim_test.dart` | Android and iPhone | Shared Dart. Check a fifth song and repeat ranges on a phone with Companion. |
+
+Synthetic host checks on macOS reproduced 17 failures in 25 runs of the
+old two-copy test and 4 missing paths in 30 five-song trials at the default
+limit. The fix passed all 25 and 30 repeats, including exact retention.
+
+Independent review also found a race between a hit and a finishing encode.
+Each range now opens its own handle while the converter still protects the
+copy, including ranges waiting for the same encode. At the four-copy limit,
+coordinated lookups with generated AAC failed 25 of 25 times before this
+follow-up and 0 of 25 after it. Separate database worker replies failed
+0 of 25 times both before and after. These are controlled host timings.
+Physical phones and live Companion playback remain untested.
+
 ## Companion pairing instructions (CW1, 2026-12-26)
 
 | ID | Change | Files | Platforms | iOS |
