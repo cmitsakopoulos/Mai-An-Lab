@@ -38,7 +38,10 @@ String coversLine(FactsView v) =>
 String factsLine(FactsView v) {
   final by = v.by;
   if (by != null && !v.reached) {
-    return v.on
+    return v.standsIn
+        ? '$by does this for all your devices. It can’t be reached now, so '
+              'this phone looks up new songs.'
+        : v.on
         ? '$by does this for all your devices.'
         : 'Switched off on $by.';
   }

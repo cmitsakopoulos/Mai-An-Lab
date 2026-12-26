@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../catalogue.dart';
-import '../household.dart' show DeviceCan, DeviceRecord;
+import '../household.dart' show DeviceCan, DeviceRecord, factsPick;
 import '../roles.dart' show DeviceRole;
 import 'art.dart';
 import 'artists.dart';
@@ -162,7 +162,8 @@ Set<String> _lacks(SongQuery q) => {
 /// picture or genres and a country (unless [art] is false). First those with
 /// a gap people see, then those that only lack an id (none of these without
 /// [ids]); newest first. With [fresh], only those never looked up as they are
-/// now: the rest can wait for a better moment.
+/// now: the rest can wait for a better moment. With [since], only songs added
+/// after that: for a phone that stands in for a computer that is away.
 List<SongQuery> songsToFill(
   Database db, {
   int? limit,
@@ -170,6 +171,7 @@ List<SongQuery> songsToFill(
   bool art = true,
   bool ids = true,
   bool fresh = false,
+  DateTime? since,
 }) {
   _ensureLookups(db);
   final t = _secs(now ?? DateTime.now());
@@ -211,6 +213,15 @@ List<SongQuery> songsToFill(
     return i == (tries[uid] ?? 0);
   }
 
+  final added = since == null
+      ? null
+      : {
+          for (final r in db.select('SELECT id FROM songs WHERE created > ?', [
+            _secs(since),
+          ]))
+            r['id'] as int,
+        };
+
   final out = <SongQuery>[], unseen = <SongQuery>[];
   for (final q in songsToMatch(db, all: true).reversed) {
     final w = wants[q.id];
@@ -222,6 +233,7 @@ List<SongQuery> songsToFill(
     }
     final seen = cover || picture || facts || lacks.any(kShownFields.contains);
     if (!seen && !ids || fresh && !isNew(q)) continue;
+    if (added != null && !added.contains(q.id)) continue;
     (seen ? out : unseen).add(
       w == null
           ? q
@@ -531,31 +543,45 @@ Map<String, Object> fillCounts(Database db, {DateTime? now, bool ids = true}) {
   };
 }
 
+/// How long a computer that was not there still counts, to the phones.
+const kComputerAway = Duration(days: 30);
+
 /// The other device that fills in facts for the household, so [self] needn't:
-/// a computer that says it does and was there in the last week. Of several,
-/// the one with the smallest uid does it ([self] too, when [willing]).
+/// the one that was picked ([pickFacts]), also where it is switched off or not
+/// there. Nobody picked: a computer that says it does and was there in the
+/// last week. Of several, the one with the smallest uid does it ([self] too,
+/// when [willing]).
 ///
 /// To a device that is not [willing] (a phone), a computer where it is
 /// switched off counts too ([DeviceCan.factsOff]), if no other does it: off
-/// at the computer is off, not left to the phones.
+/// at the computer is off, not left to the phones. And one that does it counts
+/// for [kComputerAway]: the phone stands in for it until it is back.
 DeviceRecord? fillsInstead(
   Database db, {
   required String self,
   required bool willing,
   DateTime? now,
 }) {
+  final pick = factsPick(db).uid;
+  if (pick == self) return null;
   final t = now ?? DateTime.now();
   DeviceRecord? off;
   for (final r in db.select('SELECT * FROM devices ORDER BY uid')) {
     final d = DeviceRecord.fromRow(r);
+    if (pick != null) {
+      if (d.uid == pick) return d;
+      continue;
+    }
     if (d.uid == self) {
       if (willing) return null;
       continue;
     }
+    if (d.isPhone) continue;
     final does = d.can.contains(DeviceCan.facts);
     if (!does && !d.can.contains(DeviceCan.factsOff)) continue;
     final seen = d.seen;
-    if (seen == null || t.difference(seen) >= const Duration(days: 7)) continue;
+    final long = does && !willing ? kComputerAway : const Duration(days: 7);
+    if (seen == null || t.difference(seen) >= long) continue;
     if (does) return d;
     off ??= d;
   }
@@ -573,6 +599,6 @@ bool computerAsks(Database db, {required String self, DateTime? now}) {
         d.uid != self &&
         d.role != DeviceRole.phone &&
         d.seen != null &&
-        t.difference(d.seen!) < const Duration(days: 30),
+        t.difference(d.seen!) < kComputerAway,
   );
 }

@@ -373,6 +373,50 @@ void main() {
     expect(f.status()['state'], 'idle', reason: 'nothing waits');
   });
 
+  test('given to a phone it stops; given back it goes on', () async {
+    final cat = home.catalogue, me = home.sync.deviceUid;
+    sayWhoIAm(
+      cat,
+      uid: me,
+      name: 'Desk',
+      kind: 'mac',
+      role: DeviceRole.companion,
+      can: {DeviceCan.factsAble, DeviceCan.facts},
+    );
+    cat.db.execute(
+      'INSERT INTO devices (uid, name, kind, role, created, seen, can) '
+      "VALUES ('px', 'Pixel', 'phone', 'phone', 1, 1, ?)",
+      [
+        jsonEncode([DeviceCan.factsAble, DeviceCan.facts]),
+      ],
+    );
+    final f = service();
+    List<Object?> names() => [
+      for (final d in (f.status()['who'] as Map)['devices'] as List)
+        (d as Map)['name'],
+    ];
+    expect(names(), ['Desk', 'Pixel']);
+    final s = f.act({'who': 'px'});
+    expect(
+      (s['by'], s['on'], (s['who'] as Map)['pick']),
+      ('Pixel', true, 'px'),
+    );
+    f.setOn(true);
+    await f.filler.run();
+    expect(f.status()['ids'], 0, reason: 'the phone does it');
+    // It was off here: giving it to this computer switches it on, once.
+    f.setOn(false);
+    expect(f.act({'who': me})['by'], isNull);
+    expect(f.on, isTrue);
+    await f.filler.run();
+    expect(f.status()['ids'], 3);
+    f.setOn(false);
+    f.settle();
+    expect(f.on, isFalse);
+    f.act({'who': null});
+    expect((f.status()['who'] as Map)['pick'], isNull);
+  });
+
   test('switched off while it works, it stops and writes no more', () async {
     late final FactsService f;
     f = service(

@@ -437,6 +437,42 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('who looks songs up is picked from a dropdown', (tester) async {
+    facts.show(_state());
+    await open(tester);
+    await settle(tester);
+    expect(find.text('Looked up by'), findsNothing, reason: 'only this phone');
+    void who(String? pick) => facts.who = FactsWho.of({
+      'self': 'me',
+      'pick': pick,
+      'devices': [
+        {'uid': 'me', 'name': 'Pixel 8', 'phone': true},
+        {'uid': 'pc', 'name': 'christos-Predator-PH317-56', 'phone': false},
+      ],
+    });
+    who(null);
+    facts.show(_state());
+    await settle(tester);
+    await save(tester, 'who');
+    expect(find.text('Automatic'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('facts-who')));
+    await settle(tester);
+    await save(tester, 'who_open');
+    await tester.tap(find.text('This phone'));
+    await settle(tester);
+    expect(facts.did.removeLast(), {'who': 'me'});
+    who('pc');
+    facts.show(_state());
+    await settle(tester);
+    await save(tester, 'who_pc');
+    await tester.tap(find.byKey(const ValueKey('facts-who')));
+    await settle(tester);
+    await tester.tap(find.text('Automatic'));
+    await settle(tester);
+    expect(facts.did.removeLast(), {'who': null});
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('undone one by one, an artist at a time, or a kind', (
     tester,
   ) async {

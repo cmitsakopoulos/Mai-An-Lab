@@ -1876,6 +1876,7 @@ class CompanionServer {
       can: {
         ...canFor(role),
         ..._downloadCapabilities,
+        if (_factsHere) DeviceCan.factsAble,
         if (_factsHere && facts.on) DeviceCan.facts,
         if (_factsHere && facts.refused) DeviceCan.factsOff,
       },
@@ -5556,6 +5557,7 @@ class CompanionServer {
   Future<void> _syncAccepted(String from, {String? peer}) async {
     peers.changed();
     library.synced();
+    if (_factsHere) facts.settle();
     await letGoneGo();
     // A song the phone edited may need its tags rewritten on this Mac's
     // copies.

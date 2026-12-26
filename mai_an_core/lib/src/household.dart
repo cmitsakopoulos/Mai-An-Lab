@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:math';
+
+import 'package:sqlite3/sqlite3.dart';
 
 import 'catalogue.dart';
 import 'formats.dart';
@@ -26,6 +29,9 @@ abstract final class DeviceCan {
   /// The same, switched off there: the household doesn't want it, so its
   /// phones don't start doing it instead.
   static const factsOff = 'facts-off';
+
+  /// It can be picked to do it ([pickFacts]): it knows what that is.
+  static const factsAble = 'facts-able';
 
   /// The covers its music files have are in the library (5.3): what is still
   /// missing may be looked up online. [sayWhoIAm] says it by itself.
@@ -210,6 +216,8 @@ bool sayWhoIAm(
   final formatWire = keepFormat == null
       ? null
       : parseDeviceKeepFormat(keepFormat).wire;
+  final old = cat.db.select('SELECT * FROM devices WHERE uid = ?', [uid]);
+  final said = old.isEmpty ? const <String>{} : _canOf(old.first['can']);
   final want = <String, Object?>{
     'name': name,
     'kind': kind,
@@ -220,11 +228,14 @@ bool sayWhoIAm(
       {
         ...(can ?? canFor(role)),
         if (coversChecked(cat.db)) DeviceCan.covers,
+        // Said elsewhere: [pickFacts], and by a phone [sayFacts].
+        for (final c in said)
+          if (c.startsWith(_factsBy) || can == null && _factsWords.contains(c))
+            c,
       }.toList()..sort(),
     ),
     'keep_format': ?formatWire,
   };
-  final old = cat.db.select('SELECT * FROM devices WHERE uid = ?', [uid]);
   if (old.isEmpty) {
     cat.db.execute(
       'INSERT INTO devices (uid, name, kind, created, role, addrs, remote, '
@@ -258,4 +269,109 @@ bool sayWhoIAm(
     [for (final k in diff) want[k], t, uid],
   );
   return true;
+}
+
+// ── Who fills in what songs lack (5.3) ──
+
+/// In a device's own record: "somebody said here, at this time (ms), that this
+/// device does it" (`facts-by:<ms>:<uid>`, no uid: whichever fits). The newest
+/// of all records holds, so it can be said on any device, with any other away.
+const _factsBy = 'facts-by:';
+const _factsWords = {DeviceCan.facts, DeviceCan.factsOff, DeviceCan.factsAble};
+
+Set<String> _canOf(Object? json) => DeviceRecord._strings(json).toSet();
+
+/// The device picked to look songs up for the household and when (ms) that was
+/// said. No uid: nobody was picked, or a device that is gone since.
+({String? uid, int at}) factsPick(Database db) {
+  final uids = <String>{};
+  String? uid;
+  var at = 0;
+  for (final r in db.select('SELECT uid, can FROM devices ORDER BY uid')) {
+    uids.add('${r['uid']}');
+    for (final c in _canOf(r['can'])) {
+      if (!c.startsWith(_factsBy)) continue;
+      final rest = c.substring(_factsBy.length), i = rest.indexOf(':');
+      final t = i < 0 ? null : int.tryParse(rest.substring(0, i));
+      if (t == null || t <= at) continue;
+      at = t;
+      uid = rest.substring(i + 1);
+    }
+  }
+  return (uid: uids.contains(uid) ? uid : null, at: at);
+}
+
+/// Says on [self] that [uid] looks songs up for the household from now on;
+/// null leaves it to whichever fits (`fillsInstead`).
+bool pickFacts(
+  Catalogue cat, {
+  required String self,
+  String? uid,
+  DateTime? now,
+}) {
+  final was = factsPick(cat.db);
+  if (was.uid == uid) return false;
+  // After what was said before, also where another device's clock is ahead.
+  final t = max((now ?? DateTime.now()).millisecondsSinceEpoch, was.at + 1);
+  return _sayCan(
+    cat,
+    self,
+    drop: (c) => c.startsWith(_factsBy),
+    add: {'$_factsBy$t:${uid ?? ''}'},
+  );
+}
+
+/// What a phone's record says of it: that it can be picked, and, when it was,
+/// whether it is switched [on] there. (A computer says so in [sayWhoIAm].)
+bool sayFacts(Catalogue cat, {required String self, required bool on}) =>
+    _sayCan(
+      cat,
+      self,
+      drop: _factsWords.contains,
+      add: {
+        DeviceCan.factsAble,
+        if (factsPick(cat.db).uid == self)
+          on ? DeviceCan.facts : DeviceCan.factsOff,
+      },
+    );
+
+bool _sayCan(
+  Catalogue cat,
+  String uid, {
+  required bool Function(String c) drop,
+  required Set<String> add,
+}) {
+  final r = cat.db.select('SELECT can FROM devices WHERE uid = ?', [uid]);
+  if (r.isEmpty) return false;
+  final old = _canOf(r.first['can']);
+  final now = {...old.where((c) => !drop(c)), ...add};
+  if (now.length == old.length && now.containsAll(old)) return false;
+  cat.db.execute('UPDATE devices SET can = ? WHERE uid = ?', [
+    jsonEncode(now.toList()..sort()),
+    uid,
+  ]);
+  return true;
+}
+
+/// Who may be picked, by name, [self] first, and who is (`pick`, null:
+/// whichever fits), as the page and the phone show it.
+Map<String, Object?> factsWho(Database db, {required String self}) {
+  final pick = factsPick(db);
+  final all = [
+    for (final r in db.select('SELECT * FROM devices ORDER BY name, uid'))
+      DeviceRecord.fromRow(r),
+  ];
+  return {
+    'self': self,
+    'pick': pick.uid,
+    'at': pick.at,
+    'devices': [
+      for (final d in [
+        ...all.where((d) => d.uid == self),
+        ...all.where((d) => d.uid != self),
+      ])
+        if (d.can.contains(DeviceCan.factsAble) || d.uid == pick.uid)
+          {'uid': d.uid, 'name': d.name, 'phone': d.role == DeviceRole.phone},
+    ],
+  };
 }

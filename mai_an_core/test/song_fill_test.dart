@@ -183,6 +183,109 @@ void main() {
     expect(due(const Duration(hours: 6)), isTrue);
   });
 
+  test('for a phone that stands in, only what was added since', () {
+    a.addSong('/m/x.flac', _tags);
+    a.db.execute('UPDATE songs SET created = 1000');
+    List<String> due(int at) => [
+      for (final q in songsToFill(
+        a.db,
+        art: false,
+        since: DateTime.fromMillisecondsSinceEpoch(at * 1000),
+      ))
+        q.title,
+    ];
+    expect(due(999), hasLength(1));
+    expect(due(1000), isEmpty);
+    a.addSong('/m/y.flac', {..._tags, 'title': 'New'});
+    expect(due(1000), ['New']);
+  });
+
+  test('who does it: the last one picked, on any device', () {
+    final c = Dev('c', seed: 3);
+    addTearDown(c.close);
+    final now = DateTime(2026, 12, 26);
+    void say(Dev d, {bool on = true, DateTime? at}) => sayWhoIAm(
+      d.cat,
+      uid: d.uid,
+      name: 'Name ${d.name}',
+      kind: d == b ? 'mac' : 'phone',
+      role: d == b ? DeviceRole.companion : DeviceRole.phone,
+      can: d != b
+          ? null
+          : {DeviceCan.factsAble, on ? DeviceCan.facts : DeviceCan.factsOff},
+      now: at ?? now,
+    );
+    final all = [a, b, c];
+    for (final d in all) {
+      say(d);
+    }
+    for (final d in [a, c]) {
+      expect(sayFacts(d.cat, self: d.uid, on: false), isTrue);
+      expect(sayFacts(d.cat, self: d.uid, on: false), isFalse);
+    }
+    settle(all);
+    String? doer(Dev d) =>
+        fillsInstead(d.db, self: d.uid, willing: d == b, now: now)?.uid;
+    List<String?> seen() => [for (final d in all) doer(d) ?? d.uid];
+    expect(seen(), [b.uid, b.uid, b.uid]);
+
+    // The phone is picked, on the phone, while the others are away.
+    expect(pickFacts(a.cat, self: a.uid, uid: a.uid, now: now), isTrue);
+    expect(pickFacts(a.cat, self: a.uid, uid: a.uid, now: now), isFalse);
+    sayFacts(a.cat, self: a.uid, on: true);
+    expect(doer(a), isNull);
+    settle(all);
+    expect(seen(), [a.uid, a.uid, a.uid]);
+    expect(
+      fillsInstead(b.db, self: b.uid, willing: true, now: now)!.can,
+      contains(DeviceCan.facts),
+    );
+    // Its record is said again (each sync does): the pick stays in it.
+    say(a);
+    say(b, on: false);
+    settle(all);
+    expect(seen(), [a.uid, a.uid, a.uid]);
+    expect((factsWho(b.db, self: b.uid)['devices'] as List).first, {
+      'uid': b.uid,
+      'name': 'Name b',
+      'phone': false,
+    });
+
+    // Another device says otherwise, with a clock that is behind.
+    final early = now.subtract(const Duration(days: 3));
+    pickFacts(c.cat, self: c.uid, uid: b.uid, now: early);
+    settle(all);
+    expect(seen(), [b.uid, b.uid, b.uid]);
+    // Picked, it does it also when it was not there for long.
+    expect(
+      fillsInstead(
+        a.db,
+        self: a.uid,
+        willing: false,
+        now: now.add(const Duration(days: 90)),
+      )?.uid,
+      b.uid,
+    );
+    // Whichever fits: the computer again, also for a phone still saying it.
+    pickFacts(b.cat, self: b.uid, now: now);
+    say(b);
+    settle(all);
+    expect(factsPick(a.db).uid, isNull);
+    expect(seen(), [b.uid, b.uid, b.uid]);
+    sayFacts(a.cat, self: a.uid, on: true);
+    expect(
+      a.db.select('SELECT can FROM devices WHERE uid = ?', [
+        a.uid,
+      ]).single['can'],
+      isNot(contains('"facts"')),
+    );
+    // One that is gone is no pick.
+    pickFacts(a.cat, self: a.uid, uid: c.uid, now: now);
+    expect(doer(a), c.uid);
+    a.db.execute('DELETE FROM devices WHERE uid = ?', [c.uid]);
+    expect(doer(a), b.uid);
+  });
+
   test('one computer does it for the household', () {
     final now = DateTime(2026, 12, 24);
     void say(Dev d, bool on, DateTime seen) => sayWhoIAm(
@@ -201,7 +304,9 @@ void main() {
     say(b, true, now);
     settle([a, b]);
     expect(other(), b.uid);
-    expect(other(at: now.add(const Duration(days: 8))), isNull);
+    // Away: a phone stands in for it, for a month.
+    expect(other(at: now.add(const Duration(days: 8))), b.uid);
+    expect(other(at: now.add(const Duration(days: 31))), isNull);
     say(b, false, now);
     settle([a, b]);
     expect(other(), isNull);

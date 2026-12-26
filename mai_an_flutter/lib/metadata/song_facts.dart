@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/song_match.dart';
 import 'package:maian_native/maian_native.dart';
 
+import '../data/catalogue_sync.dart' show FactsElsewhere;
 import '../data/library_repository.dart';
 import '../library/library_pictures.dart';
 import '../library/track_menu.dart' show sidecarCover;
@@ -70,6 +71,7 @@ class FactsView {
     this.state = 'idle',
     this.by,
     this.reached = true,
+    this.standsIn = false,
     this.now,
     this.songs = 0,
     this.waiting = 0,
@@ -141,6 +143,9 @@ class FactsView {
   /// Whether that computer answers now: its switch and its list are there
   /// only then.
   final bool reached;
+
+  /// It is away, so this phone looks up what was added since.
+  final bool standsIn;
   final String? now;
   final int songs, waiting, looked, filled;
 
@@ -169,6 +174,29 @@ class FactsView {
   /// enough to use it unasked (core `factOffers`).
   final List<Map<String, Object?>> offers;
   final int unsure;
+}
+
+/// Who looks songs up for the household, as the dropdown shows it.
+class FactsWho {
+  const FactsWho({this.self = '', this.pick, this.devices = const []});
+
+  factory FactsWho.of(Map<String, Object?> j) => FactsWho(
+    self: '${j['self']}',
+    pick: j['pick'] as String?,
+    devices: [
+      for (final d in j['devices'] as List? ?? const [])
+        if (d is Map)
+          (uid: '${d['uid']}', name: '${d['name']}', phone: d['phone'] == true),
+    ],
+  );
+
+  final String self;
+
+  /// The device somebody picked; null: whichever fits.
+  final String? pick;
+
+  /// Which there are to pick from, this phone first.
+  final List<({String uid, String name, bool phone})> devices;
 }
 
 /// What Home shows: whether to switch it on, how the first songs are coming
@@ -232,14 +260,16 @@ class SongFacts extends ChangeNotifier {
     filler = FactFiller(
       before: keeper?.run,
       art: art ?? () => ArtWeb(userAgent: userAgent),
-      next: (n) async => await repository()?.songsToFill(n) ?? const [],
+      next: (n) async =>
+          await repository()?.songsToFill(n, since: _since) ?? const [],
       apply: (p) => repository()!.applyFill(p),
       lend: () async => await repository()?.lendToJoint() ?? 0,
       // One sync round for all of it.
       onEnd: () => repository()?.tellChanges(),
       matcher: matcher ?? () => SongMatcher.standard(userAgent: userAgent),
       allowed: _allowed,
-      review: _reviewing,
+      // What the computer found was looked at there.
+      review: () async => _since == null && await _reviewing(),
       onChange: _moved,
       onLive: () {
         if (!_disposed) live.value = FactsLive.of(filler.live());
@@ -286,7 +316,46 @@ class SongFacts extends ChangeNotifier {
 
   void schedule([Duration delay = const Duration(seconds: 10)]) {
     filler.schedule(delay);
-    unawaited(refreshAsk());
+    unawaited(settle().then((_) => refreshAsk()));
+  }
+
+  /// Who may do it, and who was picked.
+  FactsWho who = const FactsWho();
+
+  /// Since when the computer that does it is away: this phone stands in for
+  /// it, for songs added after that. Null when it doesn't.
+  DateTime? _since;
+
+  bool _standsIn(FactsElsewhere other) =>
+      other.on &&
+      other.computer &&
+      !other.picked &&
+      other.seen != null &&
+      companion() == null;
+
+  /// Reads who does it. Was it given to this phone, here or on another
+  /// device, it is switched on: once each time, so that switching it off
+  /// afterwards holds. Tells the others how it stands here. Never throws.
+  Future<void> settle() async {
+    final repo = repository();
+    if (_disposed || repo == null || !repo.writable) return;
+    try {
+      final w = await repo.factsWho();
+      if (_disposed) return;
+      who = FactsWho.of(w);
+      final key = 'facts_pick_${w['at']}';
+      if (who.pick == who.self && who.pick != null && !told(key)) {
+        tell(key);
+        tell(_answered);
+        // What was found before, wherever, was seen.
+        if (((await repo.factsStatus())['filled'] as int) > 0) tell(_seen);
+        if (!enabled()) await setEnabled(true);
+        filler.schedule();
+      }
+      await repo.sayFacts(enabled());
+    } catch (e) {
+      debugPrint('Missing details: $e');
+    }
   }
 
   Future<bool> _reviewing() async {
@@ -349,6 +418,7 @@ class SongFacts extends ChangeNotifier {
   Future<void> artistsMoved() async {
     final repo = repository();
     if (_disposed || repo == null || !repo.writable) return;
+    await settle(); // somebody may have been picked elsewhere
     try {
       final was = _artists, now = _artists = await repo.foundArtists();
       if (was != null && was != now) await refreshStations?.call();
@@ -386,10 +456,10 @@ class SongFacts extends ChangeNotifier {
   Future<bool> _allowed() async {
     _onMobile = _onSaver = false;
     final repo = repository();
-    if (repo == null || !repo.writable || !enabled() || !inSight()) {
-      return false;
-    }
-    if (await repo.factsElsewhere() != null) return false;
+    if (repo == null || !repo.writable || !inSight()) return false;
+    final other = await repo.factsElsewhere();
+    if (other == null ? !enabled() : !_standsIn(other)) return false;
+    _since = other?.seen;
     if (await _metered?.call() ?? false) {
       _onMobile = true;
       return false;
@@ -441,13 +511,21 @@ class SongFacts extends ChangeNotifier {
 
   /// Reads how it stands, after doing what [body] says (see
   /// [CompanionClient.facts]). Throws when a computer that should do it
-  /// can't be reached.
+  /// can't be reached. `{who: uid}` is said here and synced: that device does
+  /// it from now on, null leaves it to whichever fits.
   Future<void> act(Map<String, Object?> body) async {
     final repo = repository();
     if (repo == null) return;
+    if (body.containsKey('who')) {
+      await repo.pickFacts(body['who'] as String?);
+      await settle();
+      filler.schedule(); // it may be this phone's now
+      await refresh();
+      return refreshAsk();
+    }
     final other = await repo.factsElsewhere();
     if (other != null) {
-      final r = await companion()?.facts(body);
+      final r = other.computer ? await companion()?.facts(body) : null;
       if (r == null) throw StateError('${other.name} can’t be reached now');
       await _show(repo, other, r);
       return;
@@ -459,6 +537,7 @@ class SongFacts extends ChangeNotifier {
       // Switched on again after the first look: that was the answer to it.
       if (on && await _reviewing()) tell(_seen);
       on ? filler.schedule() : filler.stop();
+      await repo.sayFacts(on);
     }
     if (body['go'] == true) {
       tell(_seen);
@@ -525,9 +604,10 @@ class SongFacts extends ChangeNotifier {
       ..reset()
       ..start();
     try {
+      await settle();
       final other = await repo.factsElsewhere();
       Map<String, Object?>? r;
-      if (other != null) {
+      if (other != null && other.computer) {
         try {
           r = await companion()?.facts();
         } catch (_) {
@@ -542,7 +622,7 @@ class SongFacts extends ChangeNotifier {
 
   Future<void> _show(
     LibraryRepository repo,
-    ({String name, bool on})? other,
+    FactsElsewhere? other,
     Map<String, Object?>? theirs,
   ) async {
     final FactsView v;
@@ -562,13 +642,21 @@ class SongFacts extends ChangeNotifier {
         if (filler.state == 'working') 'now': filler.now,
       });
     } else if (theirs == null) {
-      v = FactsView(on: other.on, by: other.name, reached: false);
+      final here = _standsIn(other);
+      v = FactsView(
+        on: other.on,
+        by: other.name,
+        reached: false,
+        standsIn: here,
+        state: here && filler.state == 'working' ? 'working' : 'idle',
+        now: here && filler.state == 'working' ? filler.now : null,
+      );
     } else {
       v = FactsView.of(theirs, by: other.name);
     }
     if (_disposed) return;
     // An older computer doesn't say what it is looking up.
-    live.value = other == null
+    live.value = other == null || v.standsIn
         ? FactsLive.of(filler.live())
         : FactsLive.of(theirs ?? const {});
     view = v;

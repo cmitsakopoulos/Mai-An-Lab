@@ -8,6 +8,7 @@ import '../core/notify.dart';
 import '../core/py_text.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../library/library_pictures.dart';
+import '../ui/anchored_menu.dart';
 import '../ui/app_switch.dart';
 import '../ui/glass_search_bar.dart';
 import '../ui/page_header.dart';
@@ -1203,6 +1204,19 @@ class _Now extends StatelessWidget {
           const SizedBox(height: 4),
           Text(factsLine(v), style: small()),
           Reveal(
+            child:
+                facts.who.devices.length > 1 &&
+                    (v.on || v.by != null || facts.who.pick != null)
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: _Who(
+                      who: facts.who,
+                      onPick: (uid) => act({'who': uid}),
+                    ),
+                  )
+                : null,
+          ),
+          Reveal(
             child: v.on || !v.reached
                 ? null
                 : Padding(
@@ -1273,6 +1287,65 @@ class _Now extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Which device looks songs up: whichever fits, this phone or another one.
+class _Who extends StatelessWidget {
+  const _Who({required this.who, required this.onPick});
+  final FactsWho who;
+  final ValueChanged<String?> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    String name(({String uid, String name, bool phone}) d) =>
+        d.uid == who.self ? 'This phone' : d.name;
+    Widget icon(IconData i) => Icon(i, size: 20, color: context.tones.dim);
+    final at = who.devices.where((d) => d.uid == who.pick).firstOrNull;
+    return Row(
+      children: [
+        Text(
+          'Looked up by',
+          style: TextStyle(color: context.tones.text, fontSize: 14),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerRight,
+            // The menu gives no answer for null: '' is whichever fits.
+            child: DropdownPill<String>(
+              key: const ValueKey('facts-who'),
+              label: at == null ? 'Automatic' : name(at),
+              value: at?.uid ?? '',
+              items: [
+                AnchoredMenuItem(
+                  value: '',
+                  label: 'Automatic',
+                  subtitle:
+                      'The computer; this phone for new songs while '
+                      'the computer is away',
+                  leading: icon(Icons.sync_rounded),
+                ),
+                for (final d in who.devices)
+                  AnchoredMenuItem(
+                    value: d.uid,
+                    label: name(d),
+                    subtitle: d.phone
+                        ? 'While Mai An is open, not on mobile data'
+                        : 'By itself, also while your phone is away',
+                    leading: icon(
+                      d.phone
+                          ? Icons.smartphone_rounded
+                          : Icons.computer_rounded,
+                    ),
+                  ),
+              ],
+              onChanged: (v) => onPick(v.isEmpty ? null : v),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

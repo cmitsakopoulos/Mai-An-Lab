@@ -410,18 +410,53 @@ DbJob<int> catalogueSettleJob(List<int> ids, bool accept) => (db) {
 
 // ── Filling in what songs lack (5.3; core `song_match`) ──
 
-/// The computer that does it for the household instead of this phone: its
-/// name, and whether it is switched on there. Null when none does.
-({String name, bool on})? factsElsewhereJob(Database db) {
+/// The device that does it for the household instead of this phone: its name,
+/// whether it is switched on there, whether somebody [picked] it, whether it
+/// is a computer (which can be asked how far it is) and when it was last
+/// [seen]. Null when none does.
+typedef FactsElsewhere = ({
+  String name,
+  bool on,
+  bool picked,
+  bool computer,
+  DateTime? seen,
+});
+
+FactsElsewhere? factsElsewhereJob(Database db) {
   final d = fillsInstead(db, self: syncEngineOf(db).deviceUid, willing: false);
-  return d == null ? null : (name: d.name, on: d.can.contains(DeviceCan.facts));
+  return d == null
+      ? null
+      : (
+          name: d.name,
+          on: d.can.contains(DeviceCan.facts),
+          picked: factsPick(db).uid != null,
+          computer: !d.isPhone,
+          seen: d.seen,
+        );
 }
+
+/// Who may do it and who was picked (core `factsWho`).
+Map<String, Object?> factsWhoJob(Database db) =>
+    factsWho(db, self: syncEngineOf(db).deviceUid);
+
+/// [uid] does it from now on; null: whichever fits.
+DbJob<bool> pickFactsJob(String? uid) => (db) {
+  final e = syncEngineOf(db);
+  return pickFacts(e.cat, self: e.deviceUid, uid: uid);
+};
+
+/// This phone's record says that it can, and whether it is [on] here.
+DbJob<bool> sayFactsJob(bool on) => (db) {
+  final e = syncEngineOf(db);
+  return sayFacts(e.cat, self: e.deviceUid, on: on);
+};
 
 /// The next songs to look up, at most [limit]. Not those that only lack an id
 /// nobody sees: that isn't worth a phone's battery, and comes by itself with
-/// anything else a song is looked up for.
-DbJob<List<SongQuery>> songsToFillJob(int limit) =>
-    (db) => songsToFill(db, limit: limit, ids: false);
+/// anything else a song is looked up for. With [since] only songs added after
+/// that.
+DbJob<List<SongQuery>> songsToFillJob(int limit, {DateTime? since}) =>
+    (db) => songsToFill(db, limit: limit, ids: false, since: since);
 
 /// Does what a lookup came to.
 DbJob<int> applyFillJob(FillPlan plan) =>

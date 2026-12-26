@@ -512,7 +512,10 @@ void main() {
       await f.filler.run();
       expect(asked, isEmpty);
       await f.refresh();
-      expect(factsLine(f.view!), 'Desk does this for all your devices.');
+      expect(
+        factsLine(f.view!),
+        startsWith('Desk does this for all your devices.'),
+      );
       await computer(does: false);
       await f.filler.run();
       expect(asked, isEmpty);
@@ -523,6 +526,54 @@ void main() {
       );
       await expectLater(f.act({'on': true}), throwsStateError);
       expect(on, isTrue, reason: 'the phone\'s own switch is left alone');
+    });
+
+    test('the computer is away: new songs are looked up here', () async {
+      await repo.syncHello('Pixel');
+      await computer(does: true);
+      on = false; // it was never switched on here
+      await repo.debugExecute([('UPDATE songs SET created = 5', const [])]);
+      await f.filler.run();
+      expect(asked, isEmpty, reason: 'the older ones wait for it');
+      await repo.debugExecute([
+        (
+          'UPDATE songs SET created = ? WHERE id = 1',
+          [DateTime.now().millisecondsSinceEpoch / 1000 + 60],
+        ),
+      ]);
+      await f.filler.run();
+      expect(asked.toSet(), {'Song 1'});
+      await f.refresh();
+      expect((f.view!.by, f.view!.standsIn), ('Desk', true));
+      expect(factsLine(f.view!), contains('this phone looks up new songs'));
+      expect(on, isFalse);
+      // Picked by name it is waited for.
+      asked.clear();
+      await f.act({'who': 'pc'});
+      await repo.debugExecute([('DELETE FROM song_lookups', const [])]);
+      await f.filler.run();
+      expect(asked, isEmpty);
+      expect(f.view!.standsIn, isFalse);
+    });
+
+    test('given to this phone, it does all of it', () async {
+      await repo.syncHello('Pixel');
+      await computer(does: true);
+      on = false;
+      await f.settle();
+      await f.act({'who': f.who.self});
+      expect(on, isTrue);
+      expect(f.who.pick, f.who.self);
+      await f.filler.run();
+      expect(asked.toSet(), {'Song 1', 'Song 2'});
+      await f.refresh();
+      expect(f.view!.by, isNull);
+      // Switched off afterwards, it stays off.
+      await f.act({'on': false});
+      await f.settle();
+      expect(on, isFalse);
+      await f.act({'who': null});
+      expect(f.view!.by, 'Desk');
     });
 
     test('its list, switch and Undo are the computer\'s', () async {

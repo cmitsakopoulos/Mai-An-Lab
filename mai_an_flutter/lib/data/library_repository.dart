@@ -301,10 +301,12 @@ class LibraryRepository {
       _writeR(catalogueSettleJob(ids, accept));
 
   // Filling in what songs lack (5.3; metadata/song_facts.dart).
-  Future<({String name, bool on})?> factsElsewhere() =>
-      _db.run(factsElsewhereJob);
-  Future<List<SongQuery>> songsToFill(int limit) =>
-      _writeR(songsToFillJob(limit));
+  Future<FactsElsewhere?> factsElsewhere() => _db.run(factsElsewhereJob);
+  Future<Map<String, Object?>> factsWho() => _db.run(factsWhoJob);
+  Future<bool> pickFacts(String? uid) => _writeR(pickFactsJob(uid));
+  Future<bool> sayFacts(bool on) => _writeR(sayFactsJob(on));
+  Future<List<SongQuery>> songsToFill(int limit, {DateTime? since}) =>
+      _writeR(songsToFillJob(limit, since: since));
 
   /// This, [lendToJoint] and [keepFileCover] are told to [companionChanges]
   /// by [tellChanges] only: a pass makes hundreds of them.

@@ -71,6 +71,13 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   is plugged in. When a service is away, the song is tried again after 6 hours,
   then a day, 3 days and a week, not every 6 hours for ever.
   *(Untested on devices.)*
+- **Choose which device looks songs up** (phone and Companion). A dropdown in
+  Settings → Metadata and Tools → Metadata: Automatic, this phone, or a
+  computer by name. The choice holds for all your devices, and the device you
+  pick is switched on for it. On Automatic the computer does it, and while it
+  can't be reached the phone looks up the songs added since, without going
+  through the older ones again.
+  *(Untested on devices.)*
 - **A smaller library, and quieter syncing** (phone and Companion). The small
   copies of covers were in the library file twice; now they are there once, and
   the first start gives the space back (62 MB became 36 MB on a library of

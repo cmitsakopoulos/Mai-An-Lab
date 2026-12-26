@@ -102,17 +102,42 @@ class FactsService {
       _settings.get('auto_facts_seen') != true &&
       songsLooked(_cat.db) >= firstLook;
 
-  /// Switched on, here or at the computer that does it.
-  bool get wanted => on || (instead?.can.contains(DeviceCan.facts) ?? false);
+  /// Switched on, here or at the device that does it.
+  bool get wanted => instead?.can.contains(DeviceCan.facts) ?? on;
 
-  /// The other computer that does it, if one does.
+  /// The other device that does it, if one does.
   DeviceRecord? get instead =>
       fillsInstead(_cat.db, self: _home.sync.deviceUid, willing: on);
+
+  /// Takes the job when it was given to this computer, here or on another
+  /// device: once each time, so that switching it off afterwards holds. And
+  /// lets go of it when another device got it.
+  void settle() {
+    final p = factsPick(_cat.db);
+    if (_settings.get('facts_pick') == p.at || p.at == 0) return;
+    _settings.set('facts_pick', p.at);
+    if (p.uid != _home.sync.deviceUid) {
+      if (instead != null) {
+        filler.stop();
+      } else if (_started) {
+        filler.schedule();
+      }
+      return onChange?.call();
+    }
+    // What was found before, wherever, was seen.
+    if ((fillCounts(_cat.db)['filled'] as int) > 0) {
+      _settings.set('auto_facts_seen', true);
+    }
+    setOn(true);
+    if (_started) filler.schedule();
+    onChange?.call();
+  }
 
   /// Files whose cover was looked at in this pass, null when none is.
   int? _coversRead;
 
   Future<void> _readCovers() async {
+    settle();
     try {
       await covers.run();
     } finally {
@@ -225,7 +250,8 @@ class FactsService {
     final other = instead;
     final counts = fillCounts(_cat.db);
     return {
-      'on': on,
+      'on': other?.can.contains(DeviceCan.facts) ?? on,
+      'who': factsWho(_cat.db, self: _home.sync.deviceUid),
       'state': switch (filler.state) {
         _ when other == null && reviewing => 'review',
         'review' => 'idle', // answered: it goes on in a moment
@@ -257,7 +283,8 @@ class FactsService {
       recentFills(_cat.db, limit: limit);
 
   /// What the page or a phone asks for: `{on}`, `{go: true}` (the first
-  /// results are fine), `{undo: …}` or `{undoAll: …}` ([undoAsked]), `{use: uid, field, value}` (one of the [factOffers]) or `{leave:
+  /// results are fine), `{who: uid}` (that device does it from now on, null:
+  /// whichever fits), `{undo: …}` or `{undoAll: …}` ([undoAsked]), `{use: uid, field, value}` (one of the [factOffers]) or `{leave:
   /// uid, field}` (it stays blank); with nothing, only how it stands. Answers
   /// [status] with the `recent` songs, the `art` and the `artistFacts` found,
   /// and the `offers`. `{live: true}` is asked often: only the songs being
@@ -278,6 +305,10 @@ class FactsService {
     if (b['leave'] case final String uid) {
       leaveOffer(_cat.db, uid, '${b['field']}');
       onChange?.call();
+    }
+    if (b.containsKey('who') &&
+        pickFacts(_cat, self: _home.sync.deviceUid, uid: b['who'] as String?)) {
+      settle();
     }
     if (b['go'] == true) goOn();
     if (b['on'] case final bool v) setOn(v);

@@ -593,7 +593,7 @@ export function lookupTime(n) {
 
 /// What it is doing right now: [mark (a CSS class), words].
 export function factsNow(d) {
-  if (d.by) return ['on', d.by + ' does this for all your devices'];
+  if (d.by) return d.on ? ['on', d.by + ' does this for all your devices'] : ['', 'Switched off on ' + d.by];
   if (!d.on) return ['', 'Off. Nothing is looked up, and nothing changes'];
   if (d.state === 'covers') return ['spin', 'First reading the covers in your files' + (d.read > 1 ? ': ' + compact(d.read) + ' so far' : '')];
   if (d.state === 'review') return ['busy', 'The first ' + compact(d.looked) + ' songs are done. Paused until you say to go on'];
@@ -602,6 +602,20 @@ export function factsNow(d) {
   if (d.state === 'working') return ['spin', d.now ? 'Just checked ' + d.now : 'Looking songs up'];
   if (d.waiting > 0) return ['spin', 'Starts in a moment'];
   return ['on', 'All songs checked. New ones are looked up as they arrive'];
+}
+
+/// Who looks songs up: whichever fits, this computer or another device. Only
+/// where there is a choice.
+function factsWho(d) {
+  const w = d.who;
+  if (!w || w.devices.length < 2 || !(d.on || d.by)) return null;
+  const name = x => x.uid === w.self ? 'This computer' : x.name;
+  const at = w.devices.find(x => x.uid === w.pick);
+  return pillMenu('Looked up by: ' + (at ? name(at) : 'Automatic'), () => {
+    const now = MF.data.who;
+    return [[null, 'Automatic'], ...now.devices.map(x => [x.uid, name(x)])]
+      .map(([uid, label]) => pick(label, (now.pick || null) === uid, () => loadFacts({who: uid})));
+  }, {id: 'factsWho', aria: 'Which device looks songs up'});
 }
 
 /// A mark that turns while it works, else a dot in the state's colour.
@@ -621,7 +635,7 @@ function drawFacts() {
   if (MB.view !== 'tracks' || !d) { slot.replaceChildren(); return; }
   const found = foundText(d), [mark, words] = factsNow(d), here = d.on && !d.by;
   const checked = Math.max(0, d.songs - d.waiting);
-  const sw = el('input', {type: 'checkbox', checked: d.on, 'aria-label': 'Fill in missing details', onchange: e => loadFacts({on: e.target.checked})});
+  const sw = el('input', {type: 'checkbox', checked: d.on, disabled: !!d.by, 'aria-label': 'Fill in missing details', onchange: e => loadFacts({on: e.target.checked})});
   morphKids(slot, el('div', {class: 'card facts'},
     el('div', {class: 'facts-top'},
       factsMark(mark),
@@ -630,7 +644,8 @@ function drawFacts() {
         el('div', {class: 'small mute ell', title: words}, words)),
       found ? btn('See what was found', openFacts, 'ghost') : null,
       here && d.state === 'review' ? btn('Keep going', () => loadFacts({go: true}), 'primary') : null,
-      el('label', {class: 'switch', title: 'Looks songs up on MusicBrainz, Deezer and iTunes by name, and fills in what is missing when they agree. Covers and artist pictures come from Deezer and the Cover Art Archive, artists\' genres and countries from MusicBrainz. Music files are not changed.'}, sw, el('span', {}))),
+      factsWho(d),
+      el('label', {class: 'switch', title: d.by ? 'Switch it on or off on ' + d.by : 'Looks songs up on MusicBrainz, Deezer and iTunes by name, and fills in what is missing when they agree. Covers and artist pictures come from Deezer and the Cover Art Archive, artists\' genres and countries from MusicBrainz. Music files are not changed.'}, sw, el('span', {}))),
     here && d.songs ? factsBar(checked, d.songs, 'Songs checked') : null,
     here && d.songs ? el('div', {class: 'facts-sum small'},
       el('span', {}, compact(checked) + ' of ' + compact(d.songs) + ' songs checked' + (d.waiting && d.state !== 'waiting' && d.state !== 'mains' ? ' · ' + lookupTime(d.waiting) + (d.state === 'review' ? ' for the rest' : ' left') : '')),
