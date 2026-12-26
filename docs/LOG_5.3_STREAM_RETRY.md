@@ -15,7 +15,9 @@ method, including mobile callers, still start at zero.
 The page reports loading while a stream is waiting and stops extrapolating
 the position. After one automatic retry, a further error leaves that track
 selected. Press Play to prepare it again at the saved position or Next to
-skip. Local files retain their previous skip behavior.
+skip. A seek updates the pending retry. Switching copies or handing back
+to the phone uses the saved position even if the browser has reset its
+clock. Local files retain their previous skip behavior.
 
 The stream, playback, page player and mock audio tests cover these cases.
 Real browser media events and audible handover still need separate checks.

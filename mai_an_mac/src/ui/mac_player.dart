@@ -428,7 +428,7 @@ async function load(i, play = true, at = null) {
     audio.pause();
     MP.loading = true;
     changed();
-    const ok = await openStream(it, false);
+    const ok = await openStream(it, false).catch(() => false);
     if (MP.q[MP.i] !== it) return; // Moved on meanwhile.
     MP.loading = false;
     if (!ok) { it.retryAt = at ?? 0; changed(); return; }
@@ -518,6 +518,12 @@ export function macCmd(op, x = {}) {
   if (it && it.retryAt != null && (op === 'play' || op === 'toggle')) {
     return load(MP.i, true, it.retryAt);
   }
+  if (it?.retryAt != null && (op === 'seek' || op === 'previous')) {
+    if (op === 'previous' && it.retryAt <= 3 && MP.i > 0) return advance(-1, false);
+    it.retryAt = op === 'seek' ? Math.max(0, (x.ms || 0) / 1000) : 0;
+    changed();
+    return;
+  }
   switch (op) {
     case 'toggle': if (!it) break; if (audio.paused) { if (ctx && ctx.state === 'suspended') ctx.resume(); audio.play().catch(() => {}); } else audio.pause(); break;
     case 'play': if (it) audio.play().catch(() => {}); break;
@@ -603,7 +609,7 @@ export function macTakeOver() {
   const current = MP.q[MP.i], requested = selection;
   const refs = MP.q.slice(MP.i, MP.i + 500).map(x =>
     x.ref.startsWith('song:') && x.uid ? 'song:' + x.uid : x.ref);
-  return {refs, at: audio ? audio.currentTime : 0, playing: !!(audio && !audio.paused),
+  return {refs, at: current.retryAt ?? MP.seekTo ?? (audio ? audio.currentTime : 0), playing: !!(audio && !audio.paused),
     current: () => requested === selection && MP.q[MP.i] === current};
 }
 
@@ -618,6 +624,22 @@ export function stopMac() {
   changed();
 }
 
+// A failed media element can already have reset its clock. A newly
+// prepared copy replaces the pending retry but keeps its position.
+function switchSource(it, url) {
+  const playing = !audio.paused;
+  MP.seekTo = it.retryAt ?? MP.seekTo ?? audio.currentTime;
+  delete it.retryAt;
+  delete it.retried;
+  MP.waitSince = 0;
+  audio.src = url;
+  flushPunch();
+  refreshSound();
+  if (playing) audio.play().catch(() => changed());
+  changed();
+  return true;
+}
+
 /// Plays the song playing here from another of its copies [c] (5.0 D2.7),
 /// at the same second; for this play only. True once it plays from it.
 export async function macCopy(c) {
@@ -630,18 +652,11 @@ export async function macCopy(c) {
   if (!it.was) it.was = Object.fromEntries(keys.map(k => [k, it[k]]));
   const remote = c.here !== true;
   Object.assign(it, {
-    url: r.url, from: remote ? (c.kind === 'phone' ? 'phone' : 'computer') : 'mac',
+    url: r.url, stream: remote, from: remote ? (c.kind === 'phone' ? 'phone' : 'computer') : 'mac',
     device: remote ? c.device_name : undefined, location: remote ? undefined : c.location,
     loc: c.loc, path: c.path, format: r.format || c.format, lossless: r.lossless, label: r.label || c.title,
   });
-  const at = audio.currentTime, playing = !audio.paused;
-  MP.seekTo = at;
-  audio.src = r.url;
-  flushPunch();
-  refreshSound();
-  if (playing) audio.play().catch(() => changed());
-  changed();
-  return true;
+  return switchSource(it, r.url);
 }
 
 /// Plays the song playing again as streaming now plans it, from the same
@@ -655,14 +670,7 @@ export async function macReplan() {
   if (MP.q[MP.i] !== it) return false;
   if (it.was) { Object.assign(it, it.was); delete it.was; }
   it.url = r.url;
-  const at = audio.currentTime, playing = !audio.paused;
-  MP.seekTo = at;
-  audio.src = r.url;
-  flushPunch();
-  refreshSound();
-  if (playing) audio.play().catch(() => changed());
-  changed();
-  return true;
+  return switchSource(it, r.url);
 }
 
 export const macActive = () => MP.i >= 0 && !!MP.q[MP.i];

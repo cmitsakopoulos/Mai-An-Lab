@@ -155,11 +155,47 @@ globalThis.post = async (path, body) =>
 await player.fromPhone({op:'play'});
 assert.equal(player.macNow().playing, false);
 assert.equal(player.macNow().pos, 90000);
+globalThis.post = async (path, body) => {
+  if (path === '/api/play/prepare') throw new Error('offline');
+  return post(path, body);
+};
+await player.fromPhone({op:'play'});
+assert.equal(player.macNow().loading, false);
+assert.equal(player.macNow().pos, 90000);
 globalThis.post = post;
 await player.fromPhone({op:'play'});
 el.fire('loadedmetadata');
 assert.equal(el.currentTime, 90);
 assert.equal(player.macNow().path, 'a');
+''');
+
+  check('a stopped stream hands back the saved position and honours seeks', r'''
+await player.fromPhone({op:'play_paths', paths:['a'], at:90});
+await new Promise(r => setTimeout(r, 10));
+el.fire('error');
+el.fire('error');
+el.currentTime = 0;
+assert.equal(player.macTakeOver().at, 90);
+await player.fromPhone({op:'seek', ms:45000});
+assert.equal(player.macNow().pos, 45000);
+await player.fromPhone({op:'play'});
+el.fire('loadedmetadata');
+assert.equal(el.currentTime, 45);
+''');
+
+  check('selecting a local copy after a stall clears the pending retry', r'''
+await player.fromPhone({op:'play_paths', paths:['a','b'], at:90});
+await new Promise(r => setTimeout(r, 10));
+el.fire('error');
+el.fire('error');
+el.currentTime = 0;
+assert.equal(await player.macCopy({here:true, loc:'local', path:'a'}), true);
+el.fire('loadedmetadata');
+assert.equal(el.currentTime, 90);
+await player.fromPhone({op:'play'});
+assert.equal(player.macNow().from, 'mac');
+el.fire('error');
+assert.equal(player.macNow().path, 'b');
 ''');
 
   check('a local track keeps its existing skip behaviour', r'''
