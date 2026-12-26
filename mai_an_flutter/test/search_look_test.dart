@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/soulseek/soulseek_session.dart';
 import 'package:mai_an_lab/sources/source_config.dart';
 import 'support/fake_soulseek_platform.dart';
+import 'support/look.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/search/landing_controller.dart';
 import 'package:mai_an_lab/search/local_search.dart';
@@ -13,6 +14,8 @@ import 'package:mai_an_lab/search/search_screen.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
 void main() {
+  compareLooks();
+
   Future<SearchTabController> pumpSearch(
     WidgetTester tester, {
     double textScale = 1.0,

@@ -57,6 +57,29 @@ Map<String, Uint8List> extraSources(Map<String, dynamic> extra) {
 DateTime _mtime(num s) =>
     DateTime.fromMicrosecondsSinceEpoch((s * 1e6).round());
 
+/// [path] under [root], its folders spelled as those already there. The goldens
+/// were made on a Mac, where `album` and `Album` are one folder; Linux would
+/// make two.
+String _inTree(String root, String path) {
+  final parts = path.split('/');
+  var at = root;
+  for (final name in parts.take(parts.length - 1)) {
+    final folder = Directory(at);
+    final there = !folder.existsSync()
+        ? name
+        : folder
+              .listSync()
+              .whereType<Directory>()
+              .map((d) => d.path.split('/').last)
+              .firstWhere(
+                (n) => n.toLowerCase() == name.toLowerCase(),
+                orElse: () => name,
+              );
+    at = '$at/$there';
+  }
+  return '$at/${parts.last}';
+}
+
 /// The export's `apply`: copy, symlink, delete, touch.
 void applyLayout(
   String root,
@@ -73,7 +96,7 @@ void applyLayout(
       continue;
     }
     final e = (raw['copy'] as Map<String, dynamic>?) ?? raw;
-    final dst = '$root/${e['path']}';
+    final dst = _inTree(root, e['path'] as String);
     Directory(File(dst).parent.path).createSync(recursive: true);
     if (e['symlink'] case final String target) {
       Link(dst).createSync(target);

@@ -16,8 +16,11 @@ import 'package:mai_an_lab/ui/tokens.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'fixtures.dart';
+import 'support/look.dart';
 
 void main() {
+  compareLooks();
+
   late Directory dir;
   late String path;
 
