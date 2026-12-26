@@ -769,6 +769,12 @@ any test ran. `flutter analyze` showed the two known infos. Focused tests
 shared files on `85956ba` passed 131 and failed 1: the flaky *keeps the
 newest few*. Device checks for X2, IQ and Q2.7 on iOS are still open.
 
+## Companion: respect metered links when phone conversion fails (Q2.10, proposed)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| Q2.10 | If a phone cannot convert a song, request the original only over a known direct, unmetered connection. Keep an explicit refusal final. | `mai_an_mac/src/playback.dart`, `mai_an_mac/src/server.dart`, `mai_an_mac/test/notices_test.dart` and related fixtures | macOS, Linux | No action |
+
 ## Direct first, and stream quality you choose (2026-12-22)
 
 **UNTESTED on devices.** Committed for review. Unit tests pass, but no row

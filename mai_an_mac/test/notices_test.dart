@@ -199,6 +199,25 @@ done
       expect(shown, hasLength(2));
     });
 
+    test('the original after a failed phone conversion only on a direct, '
+        'unmetered path (5.3 handoff §4)', () {
+      final s = make();
+      final direct = s.playback.phoneDirectUnmetered!;
+      // No phone away and this Mac unmetered: at home or on the cable.
+      expect(direct(), isTrue);
+      s.macMetered = true;
+      expect(direct(), isFalse, reason: 'this Mac is metered');
+      s.macMetered = false;
+      s.phoneNetForTests = (relayed: false, metered: true);
+      expect(direct(), isFalse, reason: 'metered, direct');
+      s.phoneNetForTests = (relayed: true, metered: false);
+      expect(direct(), isFalse, reason: 'through the relay');
+      s.phoneNetForTests = (relayed: true, metered: true);
+      expect(direct(), isFalse);
+      s.phoneNetForTests = (relayed: false, metered: false);
+      expect(direct(), isTrue);
+    });
+
     test('only the relay: Optimised, said once per stretch (5.3)', () {
       final s = make();
       final shown = <String>[];

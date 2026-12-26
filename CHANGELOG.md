@@ -488,6 +488,7 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   and taking it. Your choices carry over.
 - **A Linux computer with a screen is a Companion**, not the server: songs
   play there. Settings can still make it the server.
+- When the phone cannot make a smaller copy, the Companion explains why playback stopped on mobile data or a relay. You can still choose Original.
 - **Fewer connection settings, one rule** (phone; the Companion shows the
   same). Big jobs over a relay or mobile data: what runs by itself (songs
   the computer sends, background copies) waits for a free connection

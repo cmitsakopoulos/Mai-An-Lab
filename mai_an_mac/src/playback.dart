@@ -36,6 +36,7 @@ class MacPlayback {
     this.phoneSleeps,
     this.phoneCap,
     this.phoneConverts,
+    this.phoneDirectUnmetered,
     this.onConverted,
     this.prefer,
     this.phoneName,
@@ -108,6 +109,21 @@ class MacPlayback {
 
   /// The phone converts parts to AAC (its `file.range` version 2, 5.3).
   final bool Function()? phoneConverts;
+
+  /// The path to the phone is known to be direct and unmetered now: home
+  /// Wi-Fi, the cable or a direct remote path, with neither end on a
+  /// metered network. Null, or false while unsure: not known. Only then
+  /// does a song the phone couldn't convert stream as the original
+  /// (5.3 stream quality, handoff §4); else [phoneNotConverted].
+  final bool Function()? phoneDirectUnmetered;
+
+  /// Why a song the phone couldn't convert wasn't streamed, on a metered
+  /// or relayed path (5.3 handoff §4). The player puts it after "It
+  /// couldn't be streamed:".
+  static const phoneNotConverted =
+      'The phone couldn\'t make a smaller copy of it just now, and the '
+      'original isn\'t streamed on a metered network or through the relay. '
+      'Stream at → Original plays it anyway.';
 
   /// A song the page's player hears streams converted ([StreamPlan.variant])
   /// from the device holding it (5.3: the relay notice).
@@ -678,8 +694,20 @@ class MacPlayback {
       if (plan.variant != null) onConverted?.call(plan);
     } catch (e) {
       if (plan.variant == null || StreamNotNow.by(e)) return {'error': '$e'};
-      // The holder couldn't convert it now (the phone's battery is low):
-      // the file as it is (5.3).
+      // The phone couldn't convert it now (its battery is low, its
+      // encoder failed, no answer in time): the original only on a path
+      // known to be direct and unmetered, asked at the moment it failed;
+      // else it stops and says why (5.3 stream quality, handoff §4).
+      // Another computer that couldn't convert still sends the original.
+      if (plan.copy!.locationKind == 'phone' &&
+          !(phoneDirectUnmetered?.call() ?? false)) {
+        log?.call(
+          'The phone couldn\'t convert it, and the path to it isn\'t direct '
+          'and unmetered: the original isn\'t sent. $e',
+        );
+        return {'error': phoneNotConverted};
+      }
+      // The holder couldn't convert it now: the file as it is (5.3).
       log?.call('Converted stream failed, playing the original: $e');
       try {
         plan = _plan(all, can, pin: pin, original: true);

@@ -198,6 +198,11 @@ void main() {
     FormatProfile? cap,
     bool converts = false,
     bool convertFails = false,
+    RpcResult convertFailure = const RpcResult.err(
+      'unavailable',
+      'The battery is low',
+    ),
+    bool Function()? directUnmetered,
     void Function(StreamPlan)? onConverted,
   }) {
     final blobs = RpcBlobStore();
@@ -205,6 +210,7 @@ void main() {
       home,
       phoneCap: () => cap,
       phoneConverts: () => converts,
+      phoneDirectUnmetered: directUnmetered,
       onConverted: onConverted,
       phoneName: () => 'Pixel',
       phoneLive: live ?? () => true,
@@ -217,9 +223,7 @@ void main() {
         expect(m, 'file.range');
         asked.add(p);
         if (delay > Duration.zero) await Future<void>.delayed(delay);
-        if (convertFails && p['as'] != null) {
-          return const RpcResult.err('unavailable', 'The battery is low');
-        }
+        if (convertFails && p['as'] != null) return convertFailure;
         final start = p['start']! as int, length = p['length']! as int;
         if (start == 0 && refuse != null) {
           return RpcResult.ok({'refused': true, 'message': refuse});
@@ -338,27 +342,139 @@ void main() {
     expect(older.last.containsKey('as'), isFalse);
   });
 
-  test(
-    'a phone that says no to converting (its battery is low): the file as it is (5.3 stream quality)',
-    () async {
-      final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
-      final low = <Map<String, Object?>>[];
+  // 5.3 handoff §4. Until this change a failed conversion played the
+  // original on any path (the old test: "a phone that says no to
+  // converting (its battery is low): the file as it is"). Now the
+  // original comes only on a path known to be direct and unmetered,
+  // checked when the conversion fails; else the player says why.
+  group('the phone couldn\'t convert it (5.3 handoff §4)', () {
+    final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
+
+    Future<(Map<String, Object?>, List<Map<String, Object?>>, List<StreamPlan>)>
+    play({
+      bool Function()? directUnmetered,
+      RpcResult failure = const RpcResult.err(
+        'unavailable',
+        "The phone's battery is low: it sends songs as they are",
+      ),
+      String? refuse,
+      List<Map<String, Object?>>? asked,
+    }) async {
+      final a = asked ?? <Map<String, Object?>>[];
       final told = <StreamPlan>[];
-      final pb3 = phoneWith(
+      final pb = phoneWith(
         data,
-        asked: low,
+        asked: a,
         cap: FormatProfile.aac192,
         converts: true,
-        convertFails: true,
+        convertFails: refuse == null,
+        convertFailure: failure,
+        refuse: refuse,
+        directUnmetered: directUnmetered,
         onConverted: told.add,
       );
-      final y3 = await pb3.prepare('/sdcard/Isobel.m4a', can: {'aac'});
-      expect(y3['url'], startsWith('/api/play/stream?k='));
-      expect(low.first['as'], 'aac_192k');
-      expect(low.last.containsKey('as'), isFalse);
+      final y = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'});
+      return (y, a, told);
+    }
+
+    void stoppedWithWhy(
+      Map<String, Object?> y,
+      List<Map<String, Object?>> asked,
+    ) {
+      expect(y['url'], isNull);
+      expect(y['error'], MacPlayback.phoneNotConverted);
+      // The stream may ask for the converted part again before it gives
+      // up; it never asks for the original.
+      expect(asked, isNotEmpty);
+      expect(
+        asked.map((p) => p['as']),
+        everyElement('aac_192k'),
+        reason: 'no ask for the original',
+      );
+    }
+
+    test('metered, direct: low battery stops with why, no original', () async {
+      final (y, asked, told) = await play(directUnmetered: () => false);
+      stoppedWithWhy(y, asked);
+      expect(told, isEmpty);
+    });
+
+    test('through the relay: stops with why, no original', () async {
+      final (y, asked, _) = await play(directUnmetered: () => false);
+      stoppedWithWhy(y, asked);
+    });
+
+    test('no answer in time: stops with why, no original', () async {
+      final (y, asked, _) = await play(
+        directUnmetered: () => false,
+        failure: const RpcResult.err('timeout', 'No answer in 120 s'),
+      );
+      stoppedWithWhy(y, asked);
+    });
+
+    test('the encoder failed: our words, not the phone\'s', () async {
+      final (y, asked, _) = await play(
+        directUnmetered: () => false,
+        failure: const RpcResult.err(
+          'unavailable',
+          'AudioConverter failed (-50) /synthetic/audio/x.flac',
+        ),
+      );
+      stoppedWithWhy(y, asked);
+      expect('${y['error']}', isNot(contains('AudioConverter')));
+      expect('${y['error']}', isNot(contains('/private')));
+      expect('${y['error']}', contains('Stream at → Original'));
+    });
+
+    test('no path check wired (older callers): stops, unsure is not '
+        'unmetered', () async {
+      final (y, asked, _) = await play();
+      stoppedWithWhy(y, asked);
+    });
+
+    test('a refusal stays final, even on a direct unmetered path', () async {
+      const no =
+          'The phone is on mobile data, and streams there only when its '
+          'Stream songs setting is Always.';
+      final (y, asked, _) = await play(directUnmetered: () => true, refuse: no);
+      expect('${y['error']}', contains('Stream songs setting is Always'));
+      expect(asked, hasLength(1), reason: 'final: not tried again');
+    });
+
+    test('direct and unmetered (a tier picked at home): the original, '
+        'asked once more without "as"', () async {
+      final (y, asked, told) = await play(directUnmetered: () => true);
+      expect(y['url'], startsWith('/api/play/stream?k='));
+      expect(asked.first['as'], 'aac_192k');
+      expect(asked.last.containsKey('as'), isFalse);
       expect(told, isEmpty, reason: 'nothing converted to tell of');
-    },
-  );
+    });
+
+    test('the path is checked when it fails, not before', () async {
+      // Direct and unmetered when asked, metered by the time it failed.
+      final asked = <Map<String, Object?>>[];
+      final seen = <int>[];
+      final (y, _, _) = await play(
+        asked: asked,
+        directUnmetered: () {
+          seen.add(asked.length);
+          return asked.isEmpty;
+        },
+      );
+      expect(seen, hasLength(1), reason: 'asked once');
+      expect(seen.single, greaterThan(0), reason: 'after the failed ask');
+      stoppedWithWhy(y, asked);
+      // And the other way: metered when asked, direct and unmetered when
+      // it failed: the original.
+      final asked2 = <Map<String, Object?>>[];
+      final (y2, _, _) = await play(
+        asked: asked2,
+        directUnmetered: () => asked2.isNotEmpty,
+      );
+      expect(y2['url'], startsWith('/api/play/stream?k='));
+      expect(asked2.last.containsKey('as'), isFalse);
+    });
+  });
 
   test('a song only the phone holds streams through here (5.0 D2.6)', () async {
     final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));

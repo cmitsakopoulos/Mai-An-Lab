@@ -1065,6 +1065,7 @@ class CompanionServer {
     },
     onConverted: sayRelayOnly,
     phoneConverts: () => live.peers.any((p) => (p.can['file.range'] ?? 0) >= 2),
+    phoneDirectUnmetered: () => phoneDirectUnmetered,
     prefer: () => streamPreferred,
     phoneName: () => _activeDevice(),
     wakePhone: (why) async => await phoneBack(why) != null,
@@ -1272,6 +1273,18 @@ class CompanionServer {
       relayed: away && p2pRelayed(remote.status()) == true,
       metered: macMetered || live.peers.any((p) => p.metered),
     );
+  }
+
+  /// The path to the phone is known to be direct and unmetered (5.3
+  /// handoff §4): at home or on the cable, or away on a tunnel whose path
+  /// is known not to run through the relay, and neither end metered. A
+  /// tunnel still finding its path counts as not known.
+  bool get phoneDirectUnmetered {
+    if (phoneNetForTests case final n?) return !n.relayed && !n.metered;
+    final n = phoneNet;
+    if (n.metered) return false;
+    final away = live.peers.any((p) => p.ip == 'remote');
+    return !away || p2pRelayed(remote.status()) == false;
   }
 
   /// Tests set the path to the phone here.
