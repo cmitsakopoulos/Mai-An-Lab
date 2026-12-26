@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/notification_health.dart';
+import '../scan/ios_folders.dart';
 import '../scan/storage_paths.dart';
 import '../settings/config_controller.dart';
 import '../settings/folder_browser.dart';
@@ -32,6 +33,8 @@ class FirstRunDeps {
     required this.config,
     required this.storage,
     required this.folder,
+    this.folderDisplay,
+    this.folderError,
     this.accent = '#FFD60A',
     this.startup = 'Library',
     this.sync,
@@ -47,6 +50,12 @@ class FirstRunDeps {
 
   /// Pre-filled: the suggested folder on a fresh install, else the user's.
   final String folder;
+
+  /// Human-readable label for [folder] (e.g. resolved iOS Files bookmark).
+  final String? folderDisplay;
+
+  /// Inline error shown on the Music folder card (e.g. moved Files bookmark).
+  final String? folderError;
   final String accent;
   final String startup;
 
@@ -108,7 +117,19 @@ class FirstRunPageState extends State<FirstRunPage> {
   FirstRunStep get step => steps[_at];
 
   late String _folder = d.folder;
+  late String _folderDisplay = _displayFor(d.folder, d.folderDisplay);
+  late String? _folderError = d.folderError;
   late String _accent = d.accent.toUpperCase();
+
+  String _displayFor(String folder, String? explicit) {
+    final ios = d.storage.platform.documentsDir != null;
+    final label = (explicit != null && explicit.isNotEmpty) ? explicit : folder;
+    if (ios && label == d.storage.defaultMusicDir()) {
+      return 'On My iPhone → Mai An → Music';
+    }
+    return label;
+  }
+
   late String _startup = d.startup;
   bool _finishing = false;
 
@@ -440,13 +461,43 @@ class FirstRunPageState extends State<FirstRunPage> {
   );
 
   Future<void> _browse() async {
-    final path = await showFolderBrowser(
-      context,
-      label: 'Music folder',
-      isPrivate: d.storage.isAppPrivate,
-      documentsDir: d.storage.platform.documentsDir,
-    );
-    if (path != null && mounted) setState(() => _folder = path);
+    final String? path;
+    if (IosFolders.enabled) {
+      try {
+        path = await IosFolders.pick(download: true);
+      } on FolderAccessException catch (error) {
+        if (mounted) setState(() => _folderError = error.message);
+        return;
+      }
+    } else {
+      path = await showFolderBrowser(
+        context,
+        label: 'Music folder',
+        isPrivate: d.storage.isAppPrivate,
+        documentsDir: d.storage.platform.documentsDir,
+      );
+    }
+    if (path == null || !mounted) return;
+    final chosen = path;
+    var display = chosen;
+    if (IosFolders.enabled && IosFolders.isReference(chosen)) {
+      final roots = await IosFolders.restore([chosen]);
+      if (!mounted) return;
+      final resolved = roots[chosen];
+      if (resolved == null) {
+        setState(
+          () => _folderError =
+              'Could not access that folder. Choose an available folder in Files.',
+        );
+        return;
+      }
+      display = resolved;
+    }
+    setState(() {
+      _folder = chosen;
+      _folderDisplay = _displayFor(chosen, display);
+      _folderError = null;
+    });
   }
 
   _Page _music() {
@@ -458,8 +509,9 @@ class FirstRunPageState extends State<FirstRunPage> {
         icon: Icons.folder_rounded,
         title: 'Your music',
         text: ios
-            ? 'Mai-An plays the songs in its Music folder. In Files, copy '
-                  'songs to On My iPhone → Mai An → Music.'
+            ? 'Mai-An plays the songs in its Music folder '
+                  '(On My iPhone → Mai An → Music in Files), or any folder '
+                  'you choose in Files.'
             : 'Choose the folder that holds your music. Mai-An reads it and '
                   'saves downloads there.',
         children: [
@@ -473,7 +525,7 @@ class FirstRunPageState extends State<FirstRunPage> {
               children: [
                 Expanded(
                   child: Text(
-                    _folder,
+                    _folderDisplay,
                     key: const ValueKey('first-run-folder'),
                     style: TextStyle(color: context.tones.text, fontSize: 15),
                   ),
@@ -485,6 +537,18 @@ class FirstRunPageState extends State<FirstRunPage> {
                 ),
               ],
             ),
+            if (_folderError case final err?) ...[
+              const SizedBox(height: 8),
+              Text(
+                err,
+                key: const ValueKey('first-run-folder-error'),
+                style: TextStyle(
+                  color: context.danger,
+                  fontSize: 13,
+                  height: 1.35,
+                ),
+              ),
+            ],
           ]),
           if (d.askMusicAccess) ...[
             const SizedBox(height: 16),

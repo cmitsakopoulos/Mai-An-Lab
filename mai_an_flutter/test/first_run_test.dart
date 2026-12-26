@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/app_shell.dart';
 import 'package:mai_an_lab/core/config_file.dart';
@@ -365,4 +366,241 @@ void main() {
       },
     );
   }
+
+  test('L1: finishOnboarding keeps an iOS Files folder reference', () async {
+    final iosStorage = StoragePaths(
+      StoragePlatform(
+        isAndroid: false,
+        realHome: tmp.path,
+        documentsDir: '${tmp.path}/Documents',
+      ),
+    );
+    final config = await _config(tmp.path);
+    final saved = await finishOnboarding(
+      dataDir: tmp.path,
+      config: config,
+      storage: iosStorage,
+      choices: const OnboardingChoices(folder: 'ios-files:music-folder'),
+    );
+    expect(saved, 'ios-files:music-folder');
+    expect(config.value('downloads', 'folder'), 'ios-files:music-folder');
+    final prefs = Prefs(tmp.path);
+    await prefs.load();
+    expect(prefs['folder_path'], 'ios-files:music-folder');
+    expect(prefs['library_path'], 'ios-files:music-folder');
+
+    // Android still rejects non-path values.
+    final androidSaved = await finishOnboarding(
+      dataDir: tmp.path,
+      config: config,
+      storage: _android,
+      choices: const OnboardingChoices(folder: 'ios-files:music-folder'),
+    );
+    expect(androidSaved, StoragePlatform.androidMusicDirs.first);
+  });
+
+  testWidgets(
+    'L1: iPhone first start opens the Files picker and saves the chosen folder',
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    (tester) async {
+      const channel = MethodChannel('mai_an/files_folders');
+      final calls = <(String, Object?)>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        calls.add((call.method, call.arguments));
+        return switch (call.method) {
+          'pick' => 'ios-files:picked-1',
+          'restore' => {'ios-files:picked-1': '/private/var/SharedMusic'},
+          _ => null,
+        };
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      final iosStorage = StoragePaths(
+        StoragePlatform(
+          isAndroid: false,
+          realHome: tmp.path,
+          documentsDir: '${tmp.path}/Documents',
+        ),
+      );
+      final config = (await tester.runAsync(() => _config(tmp.path)))!;
+      final result = await walk(
+        tester,
+        FirstRunDeps(
+          dataDir: tmp.path,
+          config: config,
+          storage: iosStorage,
+          folder: '${tmp.path}/Documents/Music',
+          askMusicAccess: false,
+          askNotifications: false,
+        ),
+        () async {
+          await next(tester);
+          expect(find.text('Your music'), findsOneWidget);
+          await tester.tap(
+            find.byKey(const ValueKey('first-run-folder-change')),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('/private/var/SharedMusic'), findsOneWidget);
+          await next(tester);
+          await tester.tap(find.text('Finish'));
+        },
+      );
+      expect(calls.first, ('pick', true));
+      expect(result, ('Library', 'ios-files:picked-1'));
+      expect(config.value('downloads', 'folder'), 'ios-files:picked-1');
+    },
+  );
+
+  test(
+    'F1: resolveOnboardingFolder preserves saved ios-files references even if moved',
+    () async {
+      final config = await _config(tmp.path);
+      await config.update({
+        'downloads': {'folder': 'ios-files:saved-1'},
+      });
+      final prefs = Prefs(tmp.path);
+      await prefs.load();
+      await prefs.set('library_path', 'ios-files:saved-1');
+      await prefs.flush();
+
+      // Resolved saved folder: preserves raw reference + resolved display path.
+      final resolvedStorage = StoragePaths(
+        StoragePlatform(
+          isAndroid: false,
+          realHome: tmp.path,
+          documentsDir: '${tmp.path}/Documents',
+        ),
+        selectedFolders: const {'ios-files:saved-1': '/private/var/SavedMusic'},
+      );
+      final ok = await resolveOnboardingFolder(
+        tmp.path,
+        resolve: (_) async => (
+          '/private/var/SavedMusic',
+          '/private/var/SavedMusic',
+          resolvedStorage,
+        ),
+      );
+      expect(ok.folder, 'ios-files:saved-1');
+      expect(ok.folderDisplay, '/private/var/SavedMusic');
+      expect(ok.folderError, isNull);
+      final savedOk = await finishOnboarding(
+        dataDir: tmp.path,
+        config: config,
+        storage: ok.storage,
+        choices: OnboardingChoices(folder: ok.folder),
+      );
+      expect(savedOk, 'ios-files:saved-1');
+
+      // Moved/unavailable saved folder: does not throw and keeps reference + inline error.
+      final missingStorage = StoragePaths(
+        StoragePlatform(
+          isAndroid: false,
+          realHome: tmp.path,
+          documentsDir: '${tmp.path}/Documents',
+        ),
+      );
+      final missing = await resolveOnboardingFolder(
+        tmp.path,
+        resolve: (_) async =>
+            ('ios-files:saved-1', 'ios-files:saved-1', missingStorage),
+      );
+      expect(missing.folder, 'ios-files:saved-1');
+      expect(missing.folderError, isNotNull);
+      final savedMissing = await finishOnboarding(
+        dataDir: tmp.path,
+        config: config,
+        storage: missing.storage,
+        choices: OnboardingChoices(folder: missing.folder),
+      );
+      expect(savedMissing, 'ios-files:saved-1');
+    },
+  );
+
+  testWidgets(
+    'F5, F12, F13: default Files label, inline refusal error, and unresolvable bookmark',
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    (tester) async {
+      const channel = MethodChannel('mai_an/files_folders');
+      var pickMode = 'refuse';
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'pick') {
+          if (pickMode == 'refuse') {
+            throw PlatformException(code: 'FOLDER_ACCESS', message: 'denied');
+          }
+          return 'ios-files:cloud-unresolvable';
+        }
+        if (call.method == 'restore') return <String, String>{};
+        return null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      final iosStorage = StoragePaths(
+        StoragePlatform(
+          isAndroid: false,
+          realHome: tmp.path,
+          documentsDir: '${tmp.path}/Documents',
+        ),
+      );
+      final defaultDir = iosStorage.defaultMusicDir();
+      final config = (await tester.runAsync(() => _config(tmp.path)))!;
+      final result = await walk(
+        tester,
+        FirstRunDeps(
+          dataDir: tmp.path,
+          config: config,
+          storage: iosStorage,
+          folder: defaultDir,
+          askMusicAccess: false,
+          askNotifications: false,
+        ),
+        () async {
+          await next(tester);
+          // F12: shows friendly Files path and instructions instead of raw sandbox path.
+          expect(find.text('On My iPhone → Mai An → Music'), findsOneWidget);
+          expect(
+            find.textContaining('On My iPhone → Mai An → Music in Files'),
+            findsOneWidget,
+          );
+
+          // F5: refused folder shows an inline error on the Music card.
+          await tester.tap(
+            find.byKey(const ValueKey('first-run-folder-change')),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const ValueKey('first-run-folder-error')),
+            findsOneWidget,
+          );
+
+          // F13: unresolvable bookmark shows inline error and does not replace folder.
+          pickMode = 'cloud';
+          await tester.tap(
+            find.byKey(const ValueKey('first-run-folder-change')),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const ValueKey('first-run-folder-error')),
+            findsOneWidget,
+          );
+          expect(find.text('On My iPhone → Mai An → Music'), findsOneWidget);
+
+          await next(tester);
+          await tester.tap(find.text('Finish'));
+        },
+      );
+      expect(result, ('Library', defaultDir));
+    },
+  );
 }

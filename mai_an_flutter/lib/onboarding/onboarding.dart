@@ -2,7 +2,10 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 
+import '../core/app_config.dart';
 import '../player/queue_store.dart' show Prefs;
+import '../scan/ios_folders.dart';
+import '../scan/library_folder.dart' show resolveFolders;
 import '../scan/storage_paths.dart';
 import '../settings/config_controller.dart';
 
@@ -87,6 +90,67 @@ Map<String, Map<String, Object?>> onboardingConfigUpdate(
   };
 }
 
+/// Resolves the storage paths, saved folder value (preserving an iOS
+/// `ios-files:` reference), display label, and optional error for first start.
+/// Never throws if a saved external Files folder was moved or is unavailable.
+Future<
+  ({
+    StoragePaths storage,
+    String folder,
+    String folderDisplay,
+    String? folderError,
+  })
+>
+resolveOnboardingFolder(
+  String dataDir, {
+  Future<(String, String, StoragePaths)> Function(String)? resolve,
+}) async {
+  final (library, _, paths) = await (resolve ?? resolveFolders)(dataDir);
+  if (paths.platform.documentsDir != null) {
+    final prefs = Prefs(dataDir);
+    await prefs.load();
+    final rawLib = prefs.getString('library_path', '').trim();
+    final config = await AppConfig.load(dataDir);
+    final rawDl = config.downloadsFolder.trim();
+    final rawRef = IosFolders.isReference(rawLib)
+        ? rawLib
+        : IosFolders.isReference(rawDl)
+        ? rawDl
+        : null;
+    if (rawRef != null) {
+      final resolved = paths.selectedFolders[rawRef];
+      if (resolved != null) {
+        return (
+          storage: paths,
+          folder: rawRef,
+          folderDisplay: resolved,
+          folderError: null,
+        );
+      }
+      return (
+        storage: paths,
+        folder: rawRef,
+        folderDisplay: 'Unavailable folder in Files',
+        folderError: IosFolders.unavailable,
+      );
+    }
+    if (IosFolders.isReference(library)) {
+      return (
+        storage: paths,
+        folder: library,
+        folderDisplay: 'Unavailable folder in Files',
+        folderError: IosFolders.unavailable,
+      );
+    }
+  }
+  return (
+    storage: paths,
+    folder: library,
+    folderDisplay: library,
+    folderError: null,
+  );
+}
+
 /// The marker, then the choices saved. Returns the
 /// folder actually saved (a sandboxed or relative path falls back to the
 /// public Music folder: it would strand every download).
@@ -103,7 +167,10 @@ Future<String> finishOnboarding({
   } catch (e) {
     debugPrint("Onboarding: couldn't write the marker: $e");
   }
-  final folder = storage.usable(choices.folder)
+  final folder =
+      (storage.platform.documentsDir != null &&
+              IosFolders.isReference(choices.folder)) ||
+          storage.usable(choices.folder)
       ? choices.folder
       : storage.defaultMusicDir();
   await config.update(onboardingConfigUpdate(choices, folder));

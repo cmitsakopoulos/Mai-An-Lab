@@ -1107,8 +1107,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // hasn't seen 5.3's (pre-filled with their choices). A restored bundle
   // writes the marker.
   final onboard = writable && await needsOnboarding(dataDir);
-  final storage = onboard ? await storagePathsFor(dataDir) : null;
-  final firstFolder = onboard ? await resolveLibraryFolder(dataDir) : '';
+  final onboardingFolder = onboard
+      ? await resolveOnboardingFolder(dataDir)
+      : null;
   // What songs lack (5.3): a computer finds it out for the household, else
   // this phone does.
   const factsAgent = 'MaiAn/$kAppVersion'; // the app, never whose it is
@@ -1182,8 +1183,10 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
               FirstRunDeps(
                 dataDir: dataDir,
                 config: settings,
-                storage: storage!,
-                folder: firstFolder,
+                storage: onboardingFolder!.storage,
+                folder: onboardingFolder.folder,
+                folderDisplay: onboardingFolder.folderDisplay,
+                folderError: onboardingFolder.folderError,
                 accent: config.accent == null
                     ? '#FFD60A'
                     : accentHex(config.accent!),
