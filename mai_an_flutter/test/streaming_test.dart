@@ -4,10 +4,14 @@ import 'dart:typed_data';
 
 import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
         FormatProfile,
+        LinkPace,
+        PartTimedOut,
         RangeSource,
         SongCopy,
         SongStream,
@@ -43,6 +47,15 @@ class FakeHolder {
     final end = (start + length).clamp(0, file.length);
     return (bytes: Uint8List.sublistView(file, start, end), total: file.length);
   }
+}
+
+/// One whose parts never come in the time allowed.
+class _Slow extends FakeHolder {
+  _Slow(super.file);
+
+  @override
+  Future<({Uint8List bytes, int total})> fetch(int start, int length) async =>
+      throw const PartTimedOut('Studio Mac took too long');
 }
 
 SongCopy copy({
@@ -196,6 +209,241 @@ void main() {
       final again = await SongAudioSource(make(fresh), 'song-1').request();
       expect(again.sourceLength, 3000);
       expect(await collect(again.stream), file);
+    });
+
+    group('"aac" is a bare AAC file or one in an M4A:', () {
+      // The first bytes of files made by ffmpeg and by Apple's encoder.
+      Uint8List starting(List<int> head) =>
+          bytesOf(3000)..setRange(0, head.length, head);
+      final adts = starting([0xff, 0xf1, 0x50, 0x80, 0x1d, 0x1f, 0xfc]);
+      final adts2 = starting([0xff, 0xf9, 0x50, 0xa0, 0x01, 0xa0, 0x00]);
+      final tagged = starting([...'ID3'.codeUnits, 4, 0, 0, 0, 0, 0, 56]);
+      final m4a = starting([0, 0, 0, 0x1c, ...'ftypM4A '.codeUnits]);
+      final mpeg = starting([0xff, 0xfb, 0x90, 0x64]);
+
+      tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      /// The source for [file], held by the computer, or [here] by the phone.
+      SongAudioSource playing(
+        Uint8List file, {
+        String codec = 'aac',
+        int? bitDepth,
+        bool here = false,
+        FakeHolder? mac,
+        FakeHolder? converted,
+        Directory? cached,
+        bool connected = true,
+        StreamWatch? watch,
+      }) {
+        final path = '${dir.path}/mine.aac';
+        if (here) File(path).writeAsBytesSync(file);
+        final holder = mac ?? FakeHolder(file);
+        return SongAudioSource(
+          SongStreamer(
+            cache: StreamCache(cached ?? dir.createTempSync('own')),
+            copies: (_) async => [
+              copy(
+                file: 1,
+                device: here ? 'phone' : 'mac',
+                codec: codec,
+                bitDepth: bitDepth,
+                sampleRate: 44100,
+                here: here,
+                path: path,
+                sha: shaOf(file),
+              ),
+            ],
+            devices: () => [
+              StreamDevice(
+                uid: 'mac',
+                name: 'Studio Mac',
+                connected: connected,
+                slow: converted != null,
+                fetch: (_, s, n) => holder.fetch(s, n),
+                fetchConverted: converted == null
+                    ? null
+                    : (_, s, n, _) => converted.fetch(s, n),
+              ),
+            ],
+            metered: () async => false,
+            pref: (_) => null,
+            savePref: (_, _) async {},
+          )..watch = watch,
+          'song-1',
+        );
+      }
+
+      Future<String> type(SongAudioSource s) async =>
+          (await s.request(0, 2)).contentType;
+
+      test('the iPhone is told which, by the first bytes', () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        expect(await type(playing(adts)), 'audio/aac');
+        expect(await type(playing(adts2)), 'audio/aac');
+        expect(await type(playing(tagged)), 'audio/aac');
+        expect(await type(playing(adts, codec: 'm4a')), 'audio/aac');
+        expect(await type(playing(adts, here: true)), 'audio/aac');
+        expect(await type(playing(m4a, here: true)), 'audio/mp4');
+        expect(await type(playing(m4a)), 'audio/mp4', reason: 'named .aac');
+        expect(await type(playing(m4a, codec: 'm4a')), 'audio/mp4');
+        expect(await type(playing(mpeg)), 'audio/mp4', reason: 'as before');
+        expect(
+          await type(playing(m4a, codec: 'm4a', bitDepth: 16)),
+          'audio/mp4',
+          reason: 'ALAC',
+        );
+        expect(await type(playing(adts, codec: 'mp3')), 'audio/mpeg');
+      });
+
+      test('a copy converted to AAC is still an M4A', () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        final src = playing(
+          bytesOf(3000),
+          codec: 'flac',
+          bitDepth: 24,
+          converted: FakeHolder(m4a),
+        );
+        final r = await src.request();
+        expect(r.contentType, 'audio/mp4');
+        expect(await collect(r.stream), m4a);
+      });
+
+      test('every range is as asked, and nothing is fetched twice', () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        final mac = FakeHolder(adts);
+        final src = playing(adts, mac: mac);
+        for (final (a, b) in [(1000, 2000), (0, 2), (2999, 3000)]) {
+          final r = await src.request(a, b);
+          expect(
+            [r.offset, r.contentLength, r.sourceLength, r.contentType],
+            [a, b - a, 3000, 'audio/aac'],
+          );
+          expect(await collect(r.stream), adts.sublist(a, b));
+        }
+        final whole = await src.request();
+        expect(await collect(whole.stream), adts);
+        expect(mac.asked, hasLength(1));
+      });
+
+      test('one whole in the cache plays with no computer connected', () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        final cached = dir.createTempSync('cached');
+        final e = await StreamCache(
+          cached,
+        ).open(shaOf(adts), total: 3000, sha: shaOf(adts), ext: 'aac');
+        await e.write(0, adts);
+        expect(await e.finish(), isTrue);
+        // Read from disk again, as after a restart.
+        final mac = FakeHolder(adts);
+        final src = playing(adts, mac: mac, cached: cached, connected: false);
+        for (final (a, b) in [(0, 2), (1000, 2000), (2999, 3000)]) {
+          final r = await src.request(a, b);
+          expect(
+            [r.offset, r.contentLength, r.sourceLength, r.contentType],
+            [a, b - a, 3000, 'audio/aac'],
+          );
+          expect(await collect(r.stream), adts.sublist(a, b));
+        }
+        expect(await collect((await src.request()).stream), adts);
+        expect(mac.asked, isEmpty);
+      });
+
+      /// A cache holding all of [file] but its first 1000 bytes.
+      Future<Directory> headless(Uint8List file) async {
+        final cached = dir.createTempSync('headless');
+        final e = await StreamCache(
+          cached,
+        ).open(shaOf(file), total: 3000, sha: shaOf(file), ext: 'aac');
+        await e.write(1000, file.sublist(1000));
+        return cached;
+      }
+
+      void noPauses() {
+        final was = SongStream.retryPauses;
+        SongStream.retryPauses = const [Duration.zero, Duration.zero];
+        addTearDown(() => SongStream.retryPauses = was);
+      }
+
+      test('when its first bytes can\'t be read, the next request tries '
+          'again', () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        noPauses();
+        final mac = FakeHolder(adts, failAfter: 0);
+        final src = playing(adts, mac: mac, cached: await headless(adts));
+        await expectLater(src.request(0, 2), throwsA(isA<StreamFailed>()));
+        expect(mac.asked, isEmpty);
+        mac.failAfter = null;
+        final r = await src.request(500, 1500);
+        expect(
+          [r.offset, r.contentLength, r.sourceLength, r.contentType],
+          [500, 1000, 3000, 'audio/aac'],
+        );
+        expect(await collect(r.stream), adts.sublist(500, 1500));
+        expect(mac.asked, [(0, 1000)], reason: 'only what was missing');
+      });
+
+      test('a failure to read its first bytes is in the journal, in plain '
+          'words', () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        noPauses();
+        final said = <(String, Map<String, Object?>)>[];
+        final watch = StreamWatch((k, d) => said.add((k, d)));
+        addTearDown(watch.flush);
+        final mac = FakeHolder(adts, failAfter: 0);
+        final src = playing(
+          adts,
+          mac: mac,
+          cached: await headless(adts),
+          watch: watch,
+        );
+        List<Object?> failures() => [
+          for (final (k, d) in said)
+            if (k == 'stream.fail') d['why'],
+        ];
+        await expectLater(src.request(0, 2), throwsA(isA<StreamFailed>()));
+        // Not the error itself: it can name an address or a file.
+        expect(failures(), ['The start of the song couldn\'t be read']);
+        mac.failAfter = null;
+        await collect((await src.request()).stream);
+        expect(failures(), hasLength(1));
+      });
+
+      test(
+        'over a weak link the journal keeps the words that say so',
+        () async {
+          debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+          noPauses();
+          LinkPace.forget();
+          addTearDown(LinkPace.forget);
+          final said = <(String, Map<String, Object?>)>[];
+          final watch = StreamWatch((k, d) => said.add((k, d)));
+          addTearDown(watch.flush);
+          final src = playing(
+            adts,
+            mac: _Slow(adts),
+            cached: await headless(adts),
+            watch: watch,
+          );
+          await expectLater(src.request(0, 2), throwsA(isA<StreamFailed>()));
+          expect(
+            [
+              for (final (k, d) in said)
+                if (k == 'stream.fail') d['why'],
+            ],
+            [
+              'Connected to Studio Mac, but the connection is weak: the song '
+                  "didn't arrive in time",
+            ],
+          );
+        },
+      );
+
+      test('Android is told audio/mp4 as before: it looks itself', () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        expect(await type(playing(adts)), 'audio/mp4');
+        expect(await type(playing(adts, here: true)), 'audio/mp4');
+        expect(await type(playing(m4a)), 'audio/mp4');
+      });
     });
   });
 

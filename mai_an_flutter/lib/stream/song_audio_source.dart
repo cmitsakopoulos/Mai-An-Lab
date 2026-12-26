@@ -5,9 +5,12 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:just_audio/just_audio.dart';
 
-import 'package:mai_an_core/catalogue.dart' show SongStream, StreamPlan;
+import 'package:mai_an_core/catalogue.dart'
+    show SongStream, StreamFailed, StreamPlan;
 import 'streamer.dart';
 
 /// The MIME type the player is told for a format ("flac").
@@ -19,6 +22,33 @@ String audioMime(String format) => switch (format.toLowerCase()) {
   'wav' => 'audio/wav',
   'aiff' || 'aif' => 'audio/aiff',
   _ => 'application/octet-stream',
+};
+
+/// The MIME type of a file of [format], whose bytes [read] gives. "aac" is
+/// the name of a bare AAC file (ADTS) and of AAC in an M4A, converted copies
+/// among them. AVFoundation goes by the type and can't open the first as
+/// audio/mp4, so on iPhone the first bytes say which it is. Android finds
+/// out by itself.
+Future<String> _typeOf(
+  String format,
+  Stream<List<int>> Function(int start, int end) read,
+) async {
+  final type = audioMime(format);
+  if (format.toLowerCase() != 'aac' ||
+      defaultTargetPlatform != TargetPlatform.iOS) {
+    return type;
+  }
+  final head = [await for (final part in read(0, 3)) ...part];
+  return _bareAac(head) ? 'audio/aac' : type;
+}
+
+/// Whether a file starting with [head] is bare AAC: an ADTS frame (twelve
+/// bits set, then a layer of 0, which MP3 never has), or an ID3 tag before
+/// one. An M4A starts with the size of its first box.
+bool _bareAac(List<int> head) => switch (head) {
+  [0xff, final b, ...] => b & 0xf6 == 0xf0,
+  [0x49, 0x44, 0x33, ...] => true, // "ID3"
+  _ => false,
 };
 
 /// A song streamed from another device, for just_audio (5.0 D2.5). The
@@ -34,8 +64,28 @@ class SongAudioSource extends StreamAudioSource {
   Future<_Opened>? _opened;
 
   Future<_Opened> _open() async {
-    final (plan, stream) = await streamer.open(uid);
-    return _Opened(plan, stream);
+    final (plan, s) = await streamer.open(uid);
+    if (s == null) {
+      final file = File(plan.localPath!);
+      return _Opened(plan, s, await _typeOf(plan.copy!.format, file.openRead));
+    }
+    try {
+      return _Opened(plan, s, await _typeOf(s.entry!.ext, s.read));
+    } catch (e) {
+      // In plain words: the error can name an address or a file, and the
+      // journal goes to the computer. Words that don't quote the error, such
+      // as those on a weak link, go as they are.
+      final plain =
+          e is StreamFailed &&
+          (e.cause == null || !e.message.contains('${e.cause}'));
+      streamer.readFailed(
+        plan.key,
+        plain
+            ? e
+            : const StreamFailed('The start of the song couldn\'t be read'),
+      );
+      rethrow;
+    }
   }
 
   @override
@@ -51,7 +101,7 @@ class SongAudioSource extends StreamAudioSource {
     final s = o.stream;
     if (s == null) {
       // The phone's own file.
-      return _local(o.plan.localPath!, o.plan.copy!.format, start, end);
+      return _local(o.plan.localPath!, o.type, start, end);
     }
     streamer.nowPlaying(o.plan.key);
     final from = start ?? 0;
@@ -70,14 +120,14 @@ class SongAudioSource extends StreamAudioSource {
               },
             ),
           ),
-      contentType: audioMime(s.entry!.ext),
+      contentType: o.type,
     );
   }
 }
 
 Future<StreamAudioResponse> _local(
   String path,
-  String format,
+  String type,
   int? start,
   int? end,
 ) async {
@@ -89,12 +139,15 @@ Future<StreamAudioResponse> _local(
     contentLength: to - from,
     offset: from,
     stream: f.openRead(from, to),
-    contentType: audioMime(format),
+    contentType: type,
   );
 }
 
 class _Opened {
-  _Opened(this.plan, this.stream);
+  _Opened(this.plan, this.stream, this.type);
   final StreamPlan plan;
   final SongStream? stream;
+
+  /// What the player is told it is.
+  final String type;
 }
