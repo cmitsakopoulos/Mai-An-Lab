@@ -221,45 +221,37 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# The app's entry point: reopen the page if this version already runs;
-# replace an older one; else start maian in the background. Extra arguments
-# (--no-open from the login item) are passed on.
+# Reopen this executable or start it on an unused port. If a different
+# copy is running, leave it alone. Pass through login item arguments.
 cat > "$APP/Contents/MacOS/launch" <<'LAUNCH'
 #!/bin/bash
 RES="$(cd "$(dirname "$0")/../Resources" && pwd)"
 HOME_DIR="${MAIAN_HOME:-$HOME/Library/Application Support/MaiAn}"
 LOGS="$HOME/Library/Logs/MaiAn"
-VERSION="@VERSION@"
 PORT=$(cat "$HOME_DIR/ui.port" 2>/dev/null || echo 8946)
 
-up() { curl -fsS -o /dev/null --max-time 1 "http://127.0.0.1:$1/" 2>/dev/null; }
-running_version() {
-  curl -fsS --max-time 2 -H 'x-maian: 1' "http://127.0.0.1:$1/api/state" 2>/dev/null |
-    grep -o '"version":"[^"]*"' | head -1 | cut -d'"' -f4
+# Two builds can share a version. Check the file mapped by the listener
+# without reading application state or asking an unknown process to quit.
+refuse() {
+  [[ " $* " == *" --no-open "* ]] || osascript -e 'display alert "Mai An Companion" message "Cannot confirm which copy is running. Check the other copy and quit it when idle before opening this one."' >/dev/null 2>&1
+  exit 1
 }
-# Ask it to quit; a companion too old to have Quit is stopped by its PID
-# (only a process named maian, only the one on our port).
-stop_companion() {
-  curl -fsS -o /dev/null --max-time 3 -X POST -H 'x-maian: 1' \
-    "http://127.0.0.1:$1/api/quit" 2>/dev/null || true
-  for _ in $(seq 1 25); do up "$1" || return 0; sleep 0.2; done
-  for p in $(lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null); do
-    [[ "$(ps -o comm= -p "$p")" == *maian ]] && kill "$p"
-  done
-  for _ in $(seq 1 25); do up "$1" || return 0; sleep 0.2; done
-  return 1
-}
-
-if up "$PORT"; then
-  if [[ "$(running_version "$PORT")" == "$VERSION" ]]; then
-    [[ " $* " == *" --no-open "* ]] || open "http://localhost:$PORT/"
-    exit 0
-  fi
-  stop_companion "$PORT" || {
-    osascript -e 'display alert "Mai An Companion" message "An older companion is still running and would not stop. Quit it (or restart the Mac) and open the app again."' >/dev/null 2>&1
-    exit 1
-  }
+[[ "$PORT" =~ ^[1-9][0-9]{0,4}$ && "$PORT" -le 65535 ]] || refuse "$@"
+listener=$(lsof -nP -t -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null)
+result=$?
+if [[ $result == 0 ]]; then
+  [[ "$listener" =~ ^[1-9][0-9]*$ ]] || refuse "$@"
+  mapped=$(lsof -nP -a -p "$listener" -d txt -t "$RES/maian" 2>/dev/null) || refuse "$@"
+  [[ "$mapped" == "$listener" ]] || refuse "$@"
+  [[ " $* " == *" --no-open "* ]] || open "http://localhost:$PORT/"
+  exit 0
 fi
+
+# A listener might be invisible to lsof. An HTTP error or timeout still
+# means the port could be occupied. Only a failed connect permits startup.
+[[ $result == 1 && -z "$listener" ]] || refuse "$@"
+curl -q --noproxy '*' -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/"
+[[ $? == 7 ]] || refuse "$@"
 mkdir -p "$LOGS"
 LOG="$LOGS/companion.log"
 # Keep one old log, so a long-running Mac doesn't grow it forever.
@@ -277,7 +269,7 @@ DEFAULTS=""
 if ((!release)); then
   DEFAULTS="--default-watch-apk \"$APK_DIR\" --default-watch-engine \"$ENGINE_DIR\" --default-flutter-project \"$PROJECT\""
 fi
-sed -i '' -e "s#@VERSION@#${VERSION%%+*}#" -e "s#@DEFAULTS@#$DEFAULTS#" \
+sed -i '' -e "s#@DEFAULTS@#$DEFAULTS#" \
   "$APP/Contents/MacOS/launch"
 
 chmod +x "$APP/Contents/MacOS/launch" "$APP/Contents/Resources/maian"
