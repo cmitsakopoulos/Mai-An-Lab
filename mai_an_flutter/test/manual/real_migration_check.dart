@@ -1,68 +1,40 @@
 // Adopt a genuine pre-4.5 phone library on a temporary copy. Its data and
 // the extra plays and playlist fixtures must survive two application opens.
-// Prepared by tool/prepare_flet_reference.py.
+//
+// Manual only: `flutter test` doesn't pick this file up, and it never looks
+// for a library. Give it a disposable copy (see support/migration_input.dart):
+//
+//   MAIAN_REAL_MIGRATION=1 MAIAN_REAL_MIGRATION_INPUT="$TMPDIR/copy.zip" \
+//     flutter test test/manual/real_migration_check.dart
+//
+// The same checks on a made-up library: iphone_legacy_migration_trial_test.dart.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'support/flet_reference.dart';
-
-/// The newest dated bundle of each place this machine keeps them.
-List<File> _bundles() {
-  final home = Platform.environment['HOME'] ?? '';
-  final out = <File>[];
-  final prepared = preparedFletPath('source');
-  if (prepared != null) out.add(File(prepared));
-  for (final d in [
-    '$home/Library/Application Support/MaiAn/state_backups',
-    '../tools/state_backups',
-  ]) {
-    if (!Directory(d).existsSync()) continue;
-    final dated = [
-      for (final f in Directory(d).listSync().whereType<File>())
-        if (RegExp(r'mai_an_lab_state_\d{8}_\d{6}\.zip$').hasMatch(f.path)) f,
-    ]..sort((a, b) => a.path.compareTo(b.path));
-    if (dated.isNotEmpty) out.add(dated.last);
-  }
-  return out;
-}
+import '../support/migration_input.dart';
 
 int _n(Database db, String sql) => db.select(sql).first.values.first! as int;
 
+const _name = 'a real library keeps every play, playlist entry and analysis';
+
 void main() {
-  final bundles = _bundles();
-  if (bundles.isEmpty) {
-    test(
-      'a real library keeps every play, playlist entry and analysis',
-      () {},
-      skip: 'no state bundle on this machine',
-    );
+  final copy = manualMigrationInput(Platform.environment);
+  if (copy == null) {
+    test(_name, () {}, skip: 'manual: needs $kMigrationOptIn=1 (see header)');
+    return;
   }
-  for (final bundle in bundles) {
-    _check(bundle);
-  }
+  _check(copy);
 }
 
 void _check(File bundle) {
-  test('a real library keeps every play, playlist entry and analysis: '
-      '${bundle.uri.pathSegments.last}', () async {
+  test(_name, () async {
     final tmp = Directory.systemTemp.createTempSync('real_migration');
     addTearDown(() => tmp.deleteSync(recursive: true));
     final path = '${tmp.path}/library.db';
-    if (bundle.path.endsWith('.db')) {
-      bundle.copySync(path);
-    } else {
-      final unzip = Process.runSync('unzip', [
-        '-q',
-        bundle.path,
-        'library.db',
-        '-d',
-        tmp.path,
-      ]);
-      expect(unzip.exitCode, 0, reason: '${unzip.stderr}');
-    }
+    copyLibrary(bundle, path);
 
     // Playlists, in the tables the app had before 4.5.
     final old = sqlite3.open(path);

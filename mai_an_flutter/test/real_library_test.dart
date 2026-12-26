@@ -1,15 +1,16 @@
-// Opt-in smoke test against a real library.db written by the Python app:
-//   LIBRARY_DB=/path/to/library.db flutter test test/real_library_test.dart
-import 'dart:io';
-
+// Opt-in smoke test against a disposable copy of a real library.db written by
+// the Python app:
+//   MAIAN_REAL_FIXTURES=1 LIBRARY_DB="$TMPDIR/library.db" \
+//     flutter test test/real_library_test.dart
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 
 import 'support/flet_reference.dart';
 
 void main() {
-  final path =
-      Platform.environment['LIBRARY_DB'] ?? fletGolden('library.db')?.path;
+  final path = fletFixtures()
+      ?.golden('library.db', override: 'LIBRARY_DB')
+      .path;
   test(
     'loads tracks and stations from a real library',
     () async {
@@ -36,6 +37,6 @@ void main() {
       expect(walk, isNotEmpty);
       expect(paths.containsAll([seed, ...walk]), isTrue);
     },
-    skip: path == null ? 'set LIBRARY_DB to run' : false,
+    skip: path == null ? kNoFletFixtures : false,
   );
 }

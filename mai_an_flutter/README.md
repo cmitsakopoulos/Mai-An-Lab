@@ -183,12 +183,14 @@ a small signed APK in a temporary directory. The installer handoff is simulated.
 To run all phone checks on macOS, use the commands below from `mai_an_flutter`.
 The Flet comparisons need `uv`, `ffmpeg`, the repository's Git history, an
 analysed pre-4.5 library database and a folder of recordings. A state ZIP
-can be supplied with `--bundle` in place of `--library`.
+can be supplied with `--bundle` in place of `--library`. One of the two is
+required: the preparer never looks for a library or a backup.
 
 ```sh
 uv run tool/prepare_flet_reference.py --library /path/to/library.db --music /path/to/recordings
 ../maian_p2p/build.sh --mac
-MAIAN_P2P_TEST=1 flutter test
+MAIAN_P2P_TEST=1 MAIAN_REAL_FIXTURES=1 \
+  MAIAN_FLET_REFERENCE="$PWD/.dart_tool/flet_reference" flutter test
 ```
 
 The preparer saves a database copy, up to 24 recordings, and the original
@@ -197,6 +199,30 @@ directory. A successful rerun replaces the previous generated set. Removing
 this directory removes the prepared copies. Building the native link needs
 current stable Rust. The relay interop tests use the internet when
 `MAIAN_P2P_TEST=1`.
+
+The Flet comparisons are manual. Without `MAIAN_REAL_FIXTURES=1` they are
+skipped and touch nothing, even when a prepared set is there. With it, they
+use only the folder `MAIAN_FLET_REFERENCE` names, and fail without one. It
+must be the preparer's folder or be inside the system's temporary folder, and
+no data path in it may lead out of it. One test can take another export
+instead: a copy in the temporary folder, named by `ACOUSTIC_GOLDEN`,
+`LIBRARY_GOLDEN`, `NETWORK_GOLDEN`, `STATION_GOLDEN` or, for
+`real_library_test.dart`, `LIBRARY_DB`.
+
+Use only a set you prepared yourself. It also names the Python that made it,
+which may be anywhere and isn't checked, and `companion_protocol_test.dart` runs
+that Python with the set's own server script and your access. The preparer and
+that test give Flet's code a home and settings file of its own, so it doesn't
+open yours, but that is not a sandbox.
+
+The migration check on a real library is manual. `flutter test` doesn't run
+it, and it never looks for a library. Give it a disposable copy, a state ZIP
+or a closed `library.db`, inside the system's temporary folder:
+
+```sh
+MAIAN_REAL_MIGRATION=1 MAIAN_REAL_MIGRATION_INPUT="$TMPDIR/copy.zip" \
+  flutter test test/manual/real_migration_check.dart
+```
 
 ## Data on the phone
 

@@ -10,9 +10,9 @@
 
 From mai_an_flutter, run:
     uv run tool/prepare_flet_reference.py --music DIR --library /path/to/library.db
-Then run flutter test. Requires Git history, ffmpeg, and readable audio.
-Alternatively use --bundle for an analysed pre-4.5 state ZIP. If neither
-input is specified, the newest local Mai An state backup is used.
+Then run the tests with the command it prints. Requires Git history, ffmpeg,
+and readable audio. Alternatively use --bundle for an analysed pre-4.5 state
+ZIP. One of the two is required: it never looks for a library or a backup.
 """
 import argparse
 import asyncio
@@ -21,7 +21,9 @@ import fcntl
 from importlib.metadata import distribution
 import io
 import json
+import os
 from pathlib import Path
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -36,6 +38,12 @@ PORT = Path(__file__).resolve().parents[1]
 # Last revision with both the final Flet app and the Flutter port's exporters.
 REVISION = "2d064f25647ec0e9d9bb689695c32c85ef7fcb23"
 CACHE = PORT / ".dart_tool" / "flet_reference"
+# Where else the archived code, or a library it loads, looks for its files.
+APP_FOLDERS = (
+    "APP_FILES_PATH", "FILES_DIR", "INTERNAL_STORAGE", "FLET_APP_STORAGE_DATA",
+    "FLET_APP_STORAGE_TEMP", "APP_CACHE_PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+    "XDG_STATE_HOME", "XDG_CACHE_HOME",
+)
 
 
 def git(*args):
@@ -56,7 +64,48 @@ def sample(items, limit):
     return [items[i * (len(items) - 1) // (limit - 1)] for i in range(limit)]
 
 
+def given_library(args):
+    """The database or bundle the caller named. Nothing is looked for."""
+    given = getattr(args, "bundle", None) or getattr(args, "library", None)
+    if given is None:
+        raise ValueError("supply an analysed pre-4.5 database with --library or a state ZIP with --bundle")
+    if not given.is_file():
+        raise ValueError("the supplied database or bundle does not exist")
+    return given
+
+
+@contextlib.contextmanager
+def private_settings(work):
+    """A new home, settings file and temporary folder inside `work`.
+
+    Imported, the archived code makes a folder in the home and reads, and may
+    rewrite, a settings file that can hold logins. It also decodes recordings
+    into the temporary folder. The caller's environment, temporary folder and
+    import path come back afterwards, whatever happened.
+    """
+    environ, temporary, path = dict(os.environ), tempfile.tempdir, sys.path[:]
+    with tempfile.TemporaryDirectory(prefix="settings-", dir=work, ignore_cleanup_errors=True) as own:
+        home, temp = Path(own, "home"), Path(own, "tmp")
+        home.mkdir()
+        temp.mkdir()
+        try:
+            for name in APP_FOLDERS:
+                os.environ.pop(name, None)
+            os.environ.update(
+                HOME=str(home), USERPROFILE=str(home), CFFIXED_USER_HOME=str(home),
+                STREAMRIP_CONFIG_PATH=str(home / "streamrip.toml"), TMPDIR=str(temp))
+            tempfile.tempdir = str(temp)
+            yield
+        finally:
+            for name in os.environ.keys() - environ.keys():
+                del os.environ[name]
+            os.environ.update(environ)
+            tempfile.tempdir = temporary
+            sys.path[:] = path
+
+
 def prepare(work, args):
+    given_library(args)
     exporters = ["acoustic", "db", "dsp", "library", "network", "scan", "station"]
     sources = git(
         "archive", REVISION, "StreamripApp/utils", "StreamripApp/ui",
@@ -66,6 +115,12 @@ def prepare(work, args):
     )
     with tarfile.open(fileobj=io.BytesIO(sources)) as archive:
         archive.extractall(work, filter="data")
+    with private_settings(work):
+        return export(work, args)
+
+
+def export(work, args):
+    """Run the archived exporters. Only inside `private_settings`."""
     tool = work / "mai_an_flutter" / "tool"
     # The original scanner asserts it loaded the tinytag bundled on Android.
     pydeps = tool / ".pydeps"
@@ -152,23 +207,18 @@ def prepare(work, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--music", required=True, type=Path, help="sample up to 24 recordings from this directory")
-    group = parser.add_mutually_exclusive_group()
+    group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--library", type=Path, help="an analysed Flet library.db")
     group.add_argument("--bundle", type=Path, help="an analysed Flet state ZIP")
     args = parser.parse_args()
+    try:
+        given_library(args)
+    except ValueError as error:
+        parser.error(str(error))
     if not args.music.is_dir():
         parser.error("--music must name a directory containing recordings")
     if shutil.which("ffmpeg") is None:
         parser.error("ffmpeg is required for the Python DSP comparison")
-    if args.library is None and args.bundle is None:
-        roots = [PORT.parent / "tools/state_backups",
-                 Path.home() / "Library/Application Support/MaiAn/state_backups"]
-        backups = [p for root in roots for p in root.glob("mai_an_lab_state_*.zip")]
-        if not backups:
-            parser.error("supply an analysed pre-4.5 database with --library or a state ZIP with --bundle")
-        args.bundle = max(backups, key=lambda p: p.stat().st_mtime)
-    if not (args.bundle or args.library).is_file():
-        parser.error("the supplied database or bundle does not exist")
     CACHE.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (CACHE / "prepare.lock").open("w") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
@@ -193,7 +243,8 @@ def main():
             raise SystemExit(f"Reference export failed. See the local log at {error}.") from None
         if previous is not None and previous.parent == CACHE and previous.name.startswith("run-"):
             shutil.rmtree(previous)
-    print("Flet reference fixtures are ready. Run flutter test from mai_an_flutter.")
+    print("Flet reference fixtures are ready. From mai_an_flutter, run:\n"
+          f"  MAIAN_REAL_FIXTURES=1 MAIAN_FLET_REFERENCE={shlex.quote(str(CACHE))} flutter test")
 
 
 if __name__ == "__main__":

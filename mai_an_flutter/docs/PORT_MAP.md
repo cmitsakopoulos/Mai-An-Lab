@@ -136,7 +136,7 @@ Permanent deliberate differences from Flet (do **not** "fix" these back to Flet'
 - **Headless tests & analyzer (zero setup):**
   ```bash
   flutter analyze && flutter test
-  LIBRARY_DB=/path/to/library.db flutter test test/real_library_test.dart
+  MAIAN_REAL_FIXTURES=1 LIBRARY_DB="$TMPDIR/library.db" flutter test test/real_library_test.dart  # a disposable copy
   ```
 - **Goldens:** Run `~/miniconda3/bin/python tool/export_*_goldens.py` from `mai_an_flutter/` (run `export_station_goldens.py` before network/acoustic real-library exports; `tinytag==2.3.2` & `tomlkit==0.15.2` live in `tool/.pydeps`). `export_dsp_goldens.py --real 6` also caches real Flet-library tracks for the DSP parity test (needs ffmpeg).
 - **Native Kotlin:** lives in `packages/maian_native/android/src/main/kotlin` (moved from the Flet extension; the Flet copy is on the `flet` branch).

@@ -1,6 +1,6 @@
 // Compare real album, artist, genre and search queries with Flet.
-// LIBRARY_GOLDEN selects an existing independent export.
-// Prepared by tool/prepare_flet_reference.py.
+// Manual: MAIAN_REAL_FIXTURES=1 with what tool/prepare_flet_reference.py made
+// (see README), or LIBRARY_GOLDEN naming a disposable copy of another export.
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -19,16 +19,21 @@ List<Object?> _artist(ArtistRow a) => [
 ];
 
 void main() {
-  final file = fletGolden('library_views.json', override: 'LIBRARY_GOLDEN');
-  if (file == null) {
-    test('library view goldens', () {}, skip: 'no exported goldens');
+  final fixtures = fletFixtures();
+  if (fixtures == null) {
+    test('library view goldens', () {}, skip: kNoFletFixtures);
     return;
   }
+  final file = fixtures.golden(
+    'library_views.json',
+    override: 'LIBRARY_GOLDEN',
+  );
   final golden = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+  final library = insideFolder(file.parent.path, golden['db'] as String);
   late LibraryRepository repo;
 
   setUpAll(() async {
-    repo = await LibraryRepository.open('${file.parent.path}/${golden['db']}');
+    repo = await LibraryRepository.open(library);
   });
   tearDownAll(() => repo.close());
 

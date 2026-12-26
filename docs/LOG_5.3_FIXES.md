@@ -961,6 +961,12 @@ Plan: `docs/archive/PLAN_ONBOARDING.md` (D1–D5). Not yet tried on a device.
 | O11 | Tests for the Mac fallback (GitHub's engine refused → Mac's copy installed; neither → failure shown) and the Android 10 check. | `test/github_update_test.dart` | Android | n/a |
 | C4 | Companion first run remembers its step across a page reload (`localStorage` `maian.welcome.step`, cleared when finished). | `mai_an_mac/src/ui/page_welcome.dart`, `test/first_run_test.dart` | macOS | n/a |
 
+## Flutter tests: isolate migration inputs and archived Flet settings (MI1, proposed)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| MI1 | Move the real migration check out of automatic discovery. Require explicit input for real-library checks and give archived Flet tools a temporary home and settings. | `mai_an_flutter/README.md`, `mai_an_flutter/docs/PORT_MAP.md`, `mai_an_flutter/test/acoustic_real_golden_test.dart` and related fixtures | Flutter tooling | No action |
+
 ## Round 12: Outline format badges (B1, 2026-12-20)
 
 | ID | Change | Files | Platforms | iOS |

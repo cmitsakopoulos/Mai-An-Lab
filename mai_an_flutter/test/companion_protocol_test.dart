@@ -1,6 +1,7 @@
 // Compare the phone client with Flet's own CompanionServer and Python client
 // on loopback. The original harness keeps the server state in a scratch directory.
-// Prepared by tool/prepare_flet_reference.py.
+// Manual: MAIAN_REAL_FIXTURES=1 with what tool/prepare_flet_reference.py made
+// (see README).
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -15,10 +16,7 @@ import 'package:mai_an_lab/sync/sync_manager.dart';
 
 import 'support/flet_reference.dart';
 
-final _python =
-    preparedFletPath('python') ??
-    '${Platform.environment['HOME']}/miniconda3/bin/python';
-final _harness = preparedFletPath('server') ?? 'tool/companion_test_server.py';
+final _fixtures = fletFixtures();
 
 class _Server {
   _Server(this.proc, this.info, this._lines);
@@ -32,8 +30,12 @@ class _Server {
   String get token => info['token']! as String;
   String get scratch => info['scratch']! as String;
 
-  static Future<_Server> start(String scratch) async {
-    final proc = await Process.start(_python, [_harness, scratch]);
+  /// Its state goes to `server` in [folder], which the test made.
+  static Future<_Server> start(String folder) async {
+    final proc = await startPrivately(_fixtures!.python, [
+      _fixtures!.path('server'),
+      '$folder/server',
+    ], scratch: folder);
     final errors = proc.stderr.transform(utf8.decoder).join();
     final lines = StreamIterator(
       proc.stdout.transform(utf8.decoder).transform(const LineSplitter()),
@@ -122,13 +124,8 @@ List<Object?> _wire(FeatureRow r) => [
 ];
 
 void main() {
-  final legacyCheckout =
-      File(_python).existsSync() &&
-      File(_harness).existsSync() &&
-      File('../StreamripApp/utils/sync/server.py').existsSync() &&
-      Process.runSync(_python, ['-c', 'import aiohttp, numpy']).exitCode == 0;
-  if (preparedFletPath('server') == null && !legacyCheckout) {
-    test('companion protocol', () {}, skip: 'no Flet Python environment');
+  if (_fixtures == null) {
+    test('companion protocol', () {}, skip: kNoFletFixtures);
     return;
   }
 
@@ -139,7 +136,7 @@ void main() {
   setUpAll(() async {
     scratch = await Directory.systemTemp.createTemp('companion_');
     addTearDown(() => scratch.delete(recursive: true));
-    server = await _Server.start('${scratch.path}/server');
+    server = await _Server.start(scratch.path);
     addTearDown(server.stop);
     phone = Directory('${scratch.path}/phone')..createSync();
   });

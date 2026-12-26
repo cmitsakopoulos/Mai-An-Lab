@@ -1,6 +1,7 @@
 // Rebuild the graph on a copy of the real library and compare the matrix,
 // eigenvalues and coordinates with the original Python exporter.
-// Prepared by tool/prepare_flet_reference.py.
+// Manual: MAIAN_REAL_FIXTURES=1 with what tool/prepare_flet_reference.py made
+// (see README), or ACOUSTIC_GOLDEN naming a disposable copy of another export.
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,18 +13,20 @@ import 'acoustic_build_test.dart' show checkScenario;
 import 'support/flet_reference.dart';
 
 void main() {
-  final file = fletGolden('acoustic.json', override: 'ACOUSTIC_GOLDEN');
-  if (file == null) {
-    test('acoustic goldens', () {}, skip: 'no exported goldens');
+  final fixtures = fletFixtures();
+  if (fixtures == null) {
+    test('acoustic goldens', () {}, skip: kNoFletFixtures);
     return;
   }
+  final file = fixtures.golden('acoustic.json', override: 'ACOUSTIC_GOLDEN');
   final want = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+  final library = insideFolder(file.parent.path, 'library.db');
 
   test('build_acoustic_edges on the real library', () async {
     final dir = Directory.systemTemp.createTempSync('acoustic_real');
     addTearDown(() => dir.deleteSync(recursive: true));
     final copy = '${dir.path}/library.db';
-    final src = sqlite3.open('${file.parent.path}/library.db');
+    final src = sqlite3.open(library);
     src.execute('VACUUM INTO ?', [copy]);
     // Python read the analysed tracks in the rowid order of play_counts.
     final order = [
@@ -71,7 +74,7 @@ void main() {
     final dir = Directory.systemTemp.createTempSync('acoustic_real');
     addTearDown(() => dir.deleteSync(recursive: true));
     final copy = '${dir.path}/library.db';
-    final src = sqlite3.open('${file.parent.path}/library.db');
+    final src = sqlite3.open(library);
     src.execute('VACUUM INTO ?', [copy]);
     src.close();
     final repo = await LibraryRepository.open(copy, writable: true);

@@ -9,24 +9,23 @@ import 'audio_features_test.dart' show expectFeatures;
 import 'support/flet_reference.dart';
 
 /// Compare Flet's own ffmpeg decode and Python features on real recordings.
+/// Manual: MAIAN_REAL_FIXTURES=1 with what tool/prepare_flet_reference.py made
+/// (see README).
 void main() {
-  final cache = preparedFletPath('dsp') ?? 'tool/.dsp_cache';
-  final manifest = File('$cache/manifest.json');
-  if (preparedFletPath('dsp') == null && !manifest.existsSync()) {
-    test(
-      'real-audio DSP parity',
-      () {},
-      skip: 'run tool/prepare_flet_reference.py first',
-    );
+  final fixtures = fletFixtures();
+  if (fixtures == null) {
+    test('real-audio DSP parity', () {}, skip: kNoFletFixtures);
     return;
   }
+  final cache = fixtures.path('dsp');
+  final manifest = File(insideFolder(cache, 'manifest.json'));
   final entries = (jsonDecode(manifest.readAsStringSync()) as List)
       .cast<Map<String, Object?>>();
   if (entries.isEmpty) {
     throw StateError('The DSP export contains no recordings');
   }
   for (final (i, e) in entries.indexed) {
-    final pcm = File('$cache/${e['pcm']}');
+    final pcm = File(insideFolder(cache, e['pcm']! as String));
     test('real recording ${i + 1}', () {
       final sw = Stopwatch()..start();
       final f = extractFeaturesFromPcmBytes(

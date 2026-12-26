@@ -1,6 +1,6 @@
 // Compare the tag reader and library scanner with Flet on isolated recordings.
-// MAIAN_REAL_SCAN=1 also permits older exports that point to live music folders.
-// Prepared by tool/prepare_flet_reference.py.
+// Manual: MAIAN_REAL_FIXTURES=1 with what tool/prepare_flet_reference.py made
+// (see README).
 import 'dart:convert';
 import 'dart:io';
 
@@ -52,30 +52,24 @@ Database _pythonScan(Map<String, dynamic> dump) {
 }
 
 void main() {
-  final prepared = preparedFletPath('scan');
-  if (prepared == null && Platform.environment['MAIAN_REAL_SCAN'] != '1') {
-    test('real scan goldens', () {}, skip: 'set MAIAN_REAL_SCAN=1 to run');
+  final fixtures = fletFixtures();
+  if (fixtures == null) {
+    test('real scan goldens', () {}, skip: kNoFletFixtures);
     return;
   }
-  final dir = prepared ?? '../tools/state_backups/goldens/mac_music';
-  final tagsFile = File('$dir/tags.json');
-  final scanFile = File('$dir/scan.json');
-  if (prepared == null && (!tagsFile.existsSync() || !scanFile.existsSync())) {
-    test('real scan goldens', () {}, skip: 'no exported goldens');
-    return;
-  }
+  final dir = fixtures.path('scan');
+  final tagsFile = File(insideFolder(dir, 'tags.json'));
+  final scanFile = File(insideFolder(dir, 'scan.json'));
   final tags = jsonDecode(tagsFile.readAsStringSync()) as Map<String, dynamic>;
-  final music = tags['music'] as String;
-  if (prepared == null && !Directory(music).existsSync()) {
-    test('real scan goldens', () {}, skip: '$music is gone');
-    return;
-  }
+  // The recordings the preparer copied. The scanner follows links to files.
+  final music = fixtures.inside(tags['music'] as String);
+  refuseLinks(music);
 
   test('tinytag reads every file as Python does', () {
     final files = tags['tags'] as Map<String, dynamic>;
     for (final MapEntry(:key, :value) in files.entries) {
       expectSameTags(
-        tagResult('$music/$key'),
+        tagResult(insideFolder(music, key)),
         value as Map<String, dynamic>,
         key,
       );

@@ -1,6 +1,6 @@
 // Compare real metadata edges and neighbourhoods with Flet.
-// NETWORK_GOLDEN selects an existing independent export.
-// Prepared by tool/prepare_flet_reference.py.
+// Manual: MAIAN_REAL_FIXTURES=1 with what tool/prepare_flet_reference.py made
+// (see README), or NETWORK_GOLDEN naming a disposable copy of another export.
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,13 +12,14 @@ import 'network_synthetic_test.dart' show neighborRow, norm;
 import 'support/flet_reference.dart';
 
 void main() {
-  final file = fletGolden('network.json', override: 'NETWORK_GOLDEN');
-  if (file == null) {
-    test('network goldens', () {}, skip: 'no exported goldens');
+  final fixtures = fletFixtures();
+  if (fixtures == null) {
+    test('network goldens', () {}, skip: kNoFletFixtures);
     return;
   }
+  final file = fixtures.golden('network.json', override: 'NETWORK_GOLDEN');
   final golden = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
-  final dbPath = '${file.parent.path}/${golden['db']}';
+  final dbPath = insideFolder(file.parent.path, golden['db'] as String);
 
   test('build_metadata_edges writes the artist tier Python writes', () async {
     final dir = Directory.systemTemp.createTempSync('network_real');

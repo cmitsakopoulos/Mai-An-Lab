@@ -1,6 +1,7 @@
 // Run Dart and Flet migrations on separate copies of the same original
 // legacy database and compare every table and schema object.
-// Prepared by tool/prepare_flet_reference.py.
+// Manual: MAIAN_REAL_FIXTURES=1 with what tool/prepare_flet_reference.py made
+// (see README).
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -13,7 +14,9 @@ String _collapse(String? s) =>
     s == null ? '' : s.replaceAll(RegExp(r'\s+'), ' ').trim();
 
 void main() {
-  final migrated = fletGolden('library_migrated.db');
+  final fixtures = fletFixtures();
+  final migrated = fixtures?.golden('library_migrated.db');
+  final source = fixtures?.path('source');
 
   test(
     'migrating a real library matches db_manager',
@@ -21,10 +24,7 @@ void main() {
       final tmp = Directory.systemTemp.createTempSync('real_schema');
       addTearDown(() => tmp.deleteSync(recursive: true));
       // A consistent copy, as the export takes it (folds in any WAL).
-      final src = sqlite3.open(
-        preparedFletPath('source') ?? '${migrated!.parent.path}/library.db',
-        mode: OpenMode.readOnly,
-      );
+      final src = sqlite3.open(source!, mode: OpenMode.readOnly);
       final path = '${tmp.path}/library.db';
       src.execute('VACUUM INTO ?', [path]);
       src.close();
@@ -74,6 +74,6 @@ void main() {
         }
       }
     },
-    skip: migrated == null ? 'no library_migrated.db (see header)' : false,
+    skip: fixtures == null ? kNoFletFixtures : false,
   );
 }

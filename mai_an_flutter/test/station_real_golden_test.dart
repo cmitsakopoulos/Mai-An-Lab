@@ -1,6 +1,6 @@
 // Compare the real artist graph, walks and radio stations with Flet.
-// STATION_GOLDEN selects an existing independent export.
-// Prepared by tool/prepare_flet_reference.py.
+// Manual: MAIAN_REAL_FIXTURES=1 with what tool/prepare_flet_reference.py made
+// (see README), or STATION_GOLDEN naming a disposable copy of another export.
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -10,17 +10,19 @@ import 'package:mai_an_lab/stations/station.dart';
 import 'support/flet_reference.dart';
 
 void main() {
-  final file = fletGolden('stations.json', override: 'STATION_GOLDEN');
-  if (file == null) {
-    test('station goldens', () {}, skip: 'no exported goldens');
+  final fixtures = fletFixtures();
+  if (fixtures == null) {
+    test('station goldens', () {}, skip: kNoFletFixtures);
     return;
   }
+  final file = fixtures.golden('stations.json', override: 'STATION_GOLDEN');
   final golden = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+  final library = insideFolder(file.parent.path, golden['db'] as String);
   late StationSource src;
   late LibraryRepository repo;
 
   setUpAll(() async {
-    repo = await LibraryRepository.open('${file.parent.path}/${golden['db']}');
+    repo = await LibraryRepository.open(library);
     src = await repo.stations();
   });
   tearDownAll(() => repo.close());
