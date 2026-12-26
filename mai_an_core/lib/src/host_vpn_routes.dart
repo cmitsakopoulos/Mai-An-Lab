@@ -82,3 +82,9 @@ void verifyCoverage(List<HostRoute> routes, String device, List<String> dns) {
     }
   }
 }
+
+/// Not in any of the non-public ranges the coverage check skips.
+bool isPublicIPv4(String ip) {
+  final n = ipv4Number(ip);
+  return !_nonPublic.any((r) => r.contains(n));
+}
