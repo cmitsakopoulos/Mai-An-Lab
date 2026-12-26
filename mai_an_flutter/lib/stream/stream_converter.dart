@@ -19,7 +19,9 @@ class StreamConverter {
     required this.toAac,
     this.battery,
     this.keep = 4,
-  });
+  }) {
+    if (keep < 1) throw RangeError.range(keep, 1, null, 'keep');
+  }
 
   final Directory dir;
 
@@ -32,6 +34,16 @@ class StreamConverter {
   final int keep;
 
   final _making = <String, Future<String>>{};
+
+  // File times can tie even across several requests. Remember actual use
+  // in insertion order, including hits, for at most [keep] distinct copies.
+  final _recent = <String>{};
+
+  void _touch(String path) {
+    _recent.remove(path);
+    _recent.add(path);
+    if (_recent.length > keep) _recent.remove(_recent.first);
+  }
 
   /// The path of [path] converted to [as].
   Future<String> convert(String path, FormatProfile as) async {
@@ -55,6 +67,7 @@ class StreamConverter {
     final out = File('${dir.path}/$name-$kbps.m4a');
     if (out.existsSync()) {
       out.setLastModifiedSync(DateTime.now());
+      _touch(out.path);
       return out.path;
     }
     final k = out.path;
@@ -83,7 +96,9 @@ class StreamConverter {
         r.reason ?? 'The phone couldn\'t convert it',
       );
     }
-    await File(part).rename(out.path);
+    // Publish and protect together, before another conversion can trim.
+    File(part).renameSync(out.path);
+    _touch(out.path);
     _trim();
     return out.path;
   }
@@ -93,13 +108,21 @@ class StreamConverter {
   /// flight now, so those are neither counted nor removed here.
   void _trim() {
     final all = [
-      for (final e in dir.listSync())
+      for (final e in dir.listSync(followLinks: false))
         if (e is File &&
             e.path.endsWith('.m4a') &&
             !e.uri.pathSegments.last.startsWith('.'))
           e,
-    ]..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
-    for (final f in all.skip(keep)) {
+    ];
+    if (all.length <= keep) return;
+    // Never evict the copy we're returning. For copies from a previous
+    // run we only have timestamps, with the path breaking ties.
+    final older = all.where((f) => !_recent.contains(f.path)).toList()
+      ..sort((a, b) {
+        final byTime = a.lastModifiedSync().compareTo(b.lastModifiedSync());
+        return byTime != 0 ? byTime : a.path.compareTo(b.path);
+      });
+    for (final f in older.take(all.length - keep)) {
       try {
         f.deleteSync();
       } catch (_) {}

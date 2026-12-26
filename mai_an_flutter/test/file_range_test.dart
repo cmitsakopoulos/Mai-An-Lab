@@ -361,6 +361,8 @@ void main() {
     late TranscodeBatteryStatus? power;
     late bool fails;
 
+    final stamp = DateTime.utc(2024);
+
     StreamConverter converter() => StreamConverter(
       dir: Directory('${dir.path}/conv'),
       keep: 2,
@@ -370,7 +372,9 @@ void main() {
         if (fails) {
           return const TranscodeOutcome.failure(reason: 'no encoder');
         }
-        File(dst).writeAsStringSync('aac$kbps');
+        File(dst)
+          ..writeAsStringSync('aac$kbps')
+          ..setLastModifiedSync(stamp);
         return const TranscodeOutcome.success(
           outputPath: '',
           durationMs: 1,
@@ -510,15 +514,55 @@ void main() {
       );
     });
 
-    test('keeps the newest few', () async {
+    test('keeps the newest few even when timestamps tie', () async {
       final conv = converter();
-      for (final kbps in ['aac_320k', 'aac_256k', 'aac_192k']) {
-        await conv.convert(song.path, FormatProfile.tryParse(kbps)!);
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+      final paths = <String>[];
+      for (final tier in [
+        FormatProfile.high,
+        FormatProfile.aac256,
+        FormatProfile.aac192,
+      ]) {
+        paths.add(await conv.convert(song.path, tier));
       }
-      final left = Directory('${dir.path}/conv').listSync().map((e) => e.path);
-      expect(left, hasLength(2));
-      expect(left.any((p) => p.endsWith('-320.m4a')), isFalse);
+      expect(
+        conv.dir.listSync().map((e) => e.path),
+        unorderedEquals(paths.skip(1)),
+      );
     });
+
+    test(
+      'a hit refreshes recency and a new AAC is readable across ranges',
+      () async {
+        final conv = converter();
+        final first = await conv.convert(song.path, FormatProfile.high);
+        final second = await conv.convert(song.path, FormatProfile.aac256);
+        expect(await conv.convert(song.path, FormatProfile.high), first);
+        // A coarse filesystem cannot distinguish the hit. The next encoder
+        // output even predates both copies, as after a clock change.
+        for (final path in [first, second]) {
+          File(path).setLastModifiedSync(DateTime.utc(2025));
+        }
+        final svc = service(conv: conv);
+        for (final start in [0, 3, 0]) {
+          final part = await svc.range({
+            'sha': 'aa',
+            'start': start,
+            'length': 3,
+            'as': 'aac_192k',
+          });
+          expect(part, {
+            'handle': start == 0 ? 'aac' : '192',
+            'start': start,
+            'length': 3,
+            'total': 6,
+          });
+        }
+        expect(File(first).readAsStringSync(), 'aac320');
+        expect(File(second).existsSync(), isFalse);
+        expect(conv.dir.listSync(), hasLength(2));
+        expect(made.map((m) => m.$2), [320, 256, 192]);
+        expect(song.readAsStringSync(), '0123456789');
+      },
+    );
   });
 }
