@@ -231,12 +231,16 @@ class SyncReport {
   bool get changedHere => pulled > 0;
 
   /// The round in words, for the user.
-  String get said => switch ((pushed, pulled)) {
-    (0, 0) => 'Already in sync',
-    (0, _) => 'Got ${changesCount(pulled)}',
-    (_, 0) => 'Sent ${changesCount(pushed)}',
-    _ => 'Sent ${changesCount(pushed)}, got $pulled',
-  };
+  String get said {
+    if (!complete && pushed == 0 && pulled == 0) return 'Sync incomplete';
+    final moved = switch ((pushed, pulled)) {
+      (0, 0) => 'Already in sync',
+      (0, _) => 'Got ${changesCount(pulled)}',
+      (_, 0) => 'Sent ${changesCount(pushed)}',
+      _ => 'Sent ${changesCount(pushed)}, got $pulled',
+    };
+    return complete ? moved : '$moved. Sync incomplete';
+  }
 
   /// This round and [next], as one.
   SyncReport then(SyncReport next) => SyncReport(

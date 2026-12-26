@@ -52,4 +52,36 @@ void main() {
       isNull,
     );
   });
+  test('hello then silence cannot establish completion', () async {
+    final rounds = SyncRounds(onChange: () {}, quiet: Duration.zero);
+    addTearDown(rounds.close);
+    rounds.came('phone');
+    final summary = SyncSummary();
+    expect(summary.said, isNull);
+    summary.phone((await rounds.settled('phone', max: Duration.zero))!);
+    expect(summary.said, 'Phone sync not confirmed');
+    summary.phone((got: 1, sent: 2));
+    expect(summary.said, 'Sent 1 change, got 2. Phone sync not confirmed');
+  });
+
+  test('a later complete computer round cannot hide an interrupted peer', () {
+    SyncReport peer(bool ok) => SyncReport(
+      peer: 'p',
+      peerName: 'P',
+      pulled: 0,
+      pushed: 0,
+      complete: ok,
+    );
+    final summary = SyncSummary()..computer(peer(true));
+    expect(summary.said, 'Already in sync');
+    summary
+      ..computer(peer(false))
+      ..computer(peer(true));
+    expect(summary.said, 'Sync incomplete');
+    summary.phone((got: 0, sent: 1));
+    expect(
+      summary.said,
+      'Got 1 change. Sync incomplete. Phone sync not confirmed',
+    );
+  });
 }

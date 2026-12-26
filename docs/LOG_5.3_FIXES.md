@@ -875,6 +875,12 @@ failures; new tests: idle/resume, a waiter in the background, the cable
 pulled mid-song, the link not back in time, the streamer's wait, one
 rule. Not checked on devices (no APK built tonight).
 
+## Sync: distinguish interrupted rounds from unconfirmed phone activity (SR1, SR2, proposed)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| SR1, SR2 | Report an interrupted round even when no rows moved. Preserve computer completion flags and describe observed phone activity without claiming the phone has finished. | `mai_an_core/lib/src/sync_link.dart`, `mai_an_core/test/sync_link_test.dart`, `mai_an_mac/src/server.dart` and related fixtures | iOS, Android, macOS, Linux | Phone review |
+
 ## Away from home + sync modes (R1–R10, H0–H3, 2026-12-21/22)
 
 Plans: `docs/archive/PLAN_5.3_REMOTE.md` (R), `docs/archive/PLAN_5.3_HYBRID.md` (H). The

@@ -49,7 +49,6 @@ import 'package:mai_an_core/catalogue.dart'
         buildGraph,
         changesNotSeen,
         musicSpread,
-        SyncReport,
         SyncResponder,
         SyncStep,
         isInside,
@@ -3211,14 +3210,12 @@ class CompanionServer {
   Future<String> syncEverything({String? from}) async {
     _syncAsked = DateTime.now();
     rounds.ask();
-    var got = 0, sent = 0, there = 0;
+    final summary = SyncSummary();
     final missed = <String>[];
     Future<void> phone(String name) async {
       final r = await rounds.settled(name, max: const Duration(seconds: 10));
       if (r == null) return missed.add(name);
-      there++;
-      got += r.sent;
-      sent += r.got;
+      summary.phone(r);
     }
 
     Future<void> phones() async {
@@ -3241,9 +3238,7 @@ class CompanionServer {
     Future<void> computer(Peer p) async {
       final r = await peers.syncOne(p);
       if (r == null) return missed.add(p.name);
-      there++;
-      got += r.pulled;
-      sent += r.pushed;
+      summary.computer(r);
     }
 
     await Future.wait([
@@ -3253,14 +3248,8 @@ class CompanionServer {
     final gone = missed.isEmpty
         ? null
         : 'Couldn’t reach ${missed.join(' or ')}';
-    if (there == 0) return gone ?? 'No other device is connected';
-    final said = SyncReport(
-      peer: '',
-      peerName: '',
-      pulled: got,
-      pushed: sent,
-      complete: true,
-    ).said;
+    final said = summary.said;
+    if (said == null) return gone ?? 'No other device is connected';
     return gone == null ? said : '$said. $gone';
   }
 

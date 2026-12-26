@@ -275,7 +275,7 @@ void main() {
       // What came may bring the phone once more for the records it made.
       await Future<void>.delayed(const Duration(seconds: 2));
       await srv.syncEverything();
-      expect(await srv.syncEverything(), 'Already in sync');
+      expect(await srv.syncEverything(), 'Phone sync not confirmed');
       expect(ways, contains('compare'));
     },
   );

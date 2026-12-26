@@ -216,6 +216,23 @@ void main() {
   });
 
   test(
+    'an interrupted zero-row round cannot say the catalogues match',
+    () async {
+      mac.addSong('/m/one.mp3', {'title': 'One', 'artist': 'Ann'});
+      final r = await syncWith(
+        EngineStore(phone.engine),
+        Wire(mac).store,
+        stop: () => true,
+      );
+      expect((r.pulled, r.pushed, r.complete), (0, 0, false));
+      expect(r.said, 'Sync incomplete');
+      expect(phone.db.select('SELECT 1 FROM songs'), isEmpty);
+      expect((await round(phone, mac)).complete, isTrue);
+      expect(phone.db.select('SELECT 1 FROM songs'), hasLength(1));
+    },
+  );
+
+  test(
     'stop between pages leaves the round unfinished, and nothing lost',
     () async {
       for (var i = 0; i < 10; i++) {
@@ -229,6 +246,7 @@ void main() {
         stop: () => ++asked > 2,
       );
       expect(r.complete, isFalse);
+      expect(r.said, contains('Sync incomplete'));
       final done = await round(phone, mac, page: 6);
       expect(done.complete, isTrue);
       expectSame([phone, mac]);

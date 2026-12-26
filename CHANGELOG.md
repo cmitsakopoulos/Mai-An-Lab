@@ -609,6 +609,7 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- An interrupted sync now says it is incomplete, even when no rows moved. The Companion also says when it could not confirm that a phone finished syncing.
 - In the Companion Hub, Backup and database buttons move below the text
   when the panel is narrow, keeping the description readable.
 - **Pictures no longer flicker when an artist opens or closes** (phone). Every

@@ -13,7 +13,7 @@ class SyncRounds {
   /// What [flows] gives has changed.
   final void Function() onChange;
 
-  /// Without a request for this long, a device's round is over.
+  /// Without a request for this long, stop counting for this summary.
   final Duration quiet;
 
   final _of = <String, ({SyncShow show, Timer? next})>{};
@@ -72,8 +72,8 @@ class SyncRounds {
     );
   }
 
-  /// What device [name] moved since [ask], once its round is over; null when
-  /// it didn't come within [max].
+  /// Rows observed before a quiet interval or timeout. This is not an
+  /// acknowledgement that both directions finished. Null if absent.
   Future<({int got, int sent})?> settled(
     String name, {
     required Duration max,
@@ -98,5 +98,40 @@ class SyncRounds {
       x.next?.cancel();
     }
     _of.clear();
+  }
+}
+
+/// A phone initiates its own round. Its requests tell us how many rows
+/// moved, but even a quiet interval after hello cannot establish completion.
+class SyncSummary {
+  int _got = 0, _sent = 0;
+  bool _seen = false, _unknown = false, _complete = true;
+
+  void phone(({int got, int sent}) observed) {
+    _seen = _unknown = true;
+    _got += observed.sent;
+    _sent += observed.got;
+  }
+
+  void computer(SyncReport report) {
+    _seen = true;
+    _complete = _complete && report.complete;
+    _got += report.pulled;
+    _sent += report.pushed;
+  }
+
+  String? get said {
+    if (!_seen) return null;
+    if (_complete && _unknown && _got == 0 && _sent == 0) {
+      return 'Phone sync not confirmed';
+    }
+    final text = SyncReport(
+      peer: '',
+      peerName: '',
+      pulled: _got,
+      pushed: _sent,
+      complete: _complete,
+    ).said;
+    return _unknown ? '$text. Phone sync not confirmed' : text;
   }
 }
