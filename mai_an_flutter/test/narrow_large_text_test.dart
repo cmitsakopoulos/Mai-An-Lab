@@ -21,7 +21,8 @@ import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/settings/settings_kit.dart';
 import 'package:mai_an_lab/settings/settings_page.dart';
 import 'package:mai_an_lab/sources/source_config.dart';
-import 'package:mai_an_lab/sources/streamrip_search.dart';
+import 'package:mai_an_lab/soulseek/soulseek_session.dart';
+import 'support/fake_soulseek_platform.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
 Widget _app(Widget home, double scale) => MaterialApp(
@@ -39,16 +40,8 @@ void _size(WidgetTester tester, double width, [double height = 640]) {
   addTearDown(tester.view.reset);
 }
 
-final _searchers = <StreamripSearcher>[];
-
-/// Unmount, close the searcher's idle timer (the list asked for more) and
-/// let the page's own timers run out.
 Future<void> _done(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox());
-  for (final s in _searchers) {
-    await s.closeAll();
-  }
-  _searchers.clear();
   await tester.pump(const Duration(seconds: 10));
 }
 
@@ -62,25 +55,13 @@ void main() {
       required double scale,
     }) async {
       _size(tester, width);
-      final dir = (await tester.runAsync(
-        () => Directory.systemTemp.createTemp('narrow_search'),
-      ))!;
-      addTearDown(() => dir.deleteSync(recursive: true));
-      final config = (await tester.runAsync(
-        () => ConfigController.load(
-          ConfigStore(dir.path, template: () async => ''),
-        ),
-      ))!;
-      final searcher = StreamripSearcher(
-        readConfig: () async => const SourceConfig(),
-        clientFactory: (_, _) => throw UnimplementedError(),
+      final session = SoulseekSession(
+        platform: FakePlatform(),
+        config: () => const SoulseekConfig(),
+        engineFor: (_) => null,
       );
-      _searchers.add(searcher);
-      final ctrl = SearchTabController(
-        repository: () => null,
-        config: config,
-        searcher: searcher,
-      );
+      addTearDown(session.dispose);
+      final ctrl = SearchTabController(repository: () => null, soulseek: session);
       addTearDown(ctrl.dispose);
       ctrl.debugShowResults('Fixture Artist', {
         'track': [
@@ -88,7 +69,8 @@ void main() {
             {
               'id': '$i',
               'media_type': 'track',
-              'name': 'Fixture Song $i',
+              'source': 'soulseek',
+              'ui_title': 'Fixture Song $i',
               'artist': 'Fixture Artist',
               'bit_depth': i.isEven ? 24 : 16,
               'sampling_rate': i.isEven ? 96.0 : 44.1,
@@ -305,8 +287,8 @@ void main() {
       });
       await tester.pumpWidget(
         _app(
-          SettingsScreen(
-            initial: page,
+          SettingsSubpage(
+            page: page,
             deps: SettingsDeps(
               dataDir: dir.path,
               config: config,

@@ -580,7 +580,7 @@ class SettingsSegmentedTile<T> extends StatelessWidget {
       final p = TextPainter(
         text: TextSpan(
           text: word,
-          style: DefaultTextStyle.of(context).style.merge(SettingsStyle.title),
+          style: DefaultTextStyle.of(context).style.merge(SettingsStyle.title(context)),
         ),
         textScaler: MediaQuery.textScalerOf(context),
         textDirection: Directionality.of(context),
