@@ -517,6 +517,12 @@ took 8 s, now 2 to 3 s (1.4 s with nothing abandoned).
 | WL2 | **Parts sized to the link** (`LinkPace`, per device): the first is 128 KB, doubling up to 512 KB while quick, cut to about 4 s' worth when slow, an eighth (at least 32 KB) after a timeout. Parts that arrived stay in the cache, so a retry carries on. Works with an older phone or Companion at the other end. | `mai_an_core/lib/src/link_pace.dart`, `song_stream.dart`, `fill.dart`, `mai_an_mac/src/playback.dart` | all | shared Dart |
 | WL3 | **"Connected directly to …, but the connection is weak"** when parts time out, and "…, but the connection is weak" on the link's status line for two minutes after a part that was too slow (under 256 kbit/s) or never came. An iPhone that may just be asleep isn't called weak. | `song_stream.dart`, `p2p_link.dart`, `sync_manager.dart`, `mai_an_mac/src/server.dart`, `src/ui/mac_player.dart` | all | shared Dart |
 
+## Hub on a narrow screen (HB1, 2026-12-26)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| HB1 | In Care, the Backup, Database and Caches buttons wrap below the description when they would crowd it. The order and confirmations stay the same. | `mai_an_mac/src/ui_style.dart` | macOS, Linux | No action |
+
 ## Hide from Hub (Raul, PR #4; 2026-12-23)
 
 **UNTESTED on devices.** Synthetic graph, sync, restart and phone widget tests only.
