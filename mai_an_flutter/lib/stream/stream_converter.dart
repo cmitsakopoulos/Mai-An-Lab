@@ -103,16 +103,16 @@ class StreamConverter {
     return out.path;
   }
 
+  // Only our completed copies can be evicted, never an arbitrary M4A.
+  static final _copyName = RegExp(r'^[0-9a-f]{20}-[0-9]+\.m4a$');
+
   /// Keeps the newest [keep] copies. The bridges stage each conversion
   /// beside its output as a hidden `.<name>.<job>.part.m4a`: one may be in
   /// flight now, so those are neither counted nor removed here.
   void _trim() {
     final all = [
       for (final e in dir.listSync(followLinks: false))
-        if (e is File &&
-            e.path.endsWith('.m4a') &&
-            !e.uri.pathSegments.last.startsWith('.'))
-          e,
+        if (e is File && _copyName.hasMatch(e.uri.pathSegments.last)) e,
     ];
     if (all.length <= keep) return;
     // Never evict the copy we're returning. For copies from a previous

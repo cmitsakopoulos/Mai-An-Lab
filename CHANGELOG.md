@@ -609,6 +609,10 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Streaming from a phone to Companion** (Android and iPhone). The phone
+  could discard the AAC copy it had just made before Companion received
+  the first part of the song. It now keeps the four most recently used
+  copies even when their file times match.
 - **Pictures no longer flicker when an artist opens or closes** (phone). Every
   row below it was thrown away and made again, twice per tap; now the rows stay
   and only move. Albums and Genres use the same list, so they gain too.

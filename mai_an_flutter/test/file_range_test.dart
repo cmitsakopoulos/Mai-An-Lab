@@ -363,25 +363,30 @@ void main() {
 
     final stamp = DateTime.utc(2024);
 
-    StreamConverter converter() => StreamConverter(
-      dir: Directory('${dir.path}/conv'),
-      keep: 2,
-      battery: () async => power,
-      toAac: (src, dst, kbps) async {
-        made.add((src, kbps));
-        if (fails) {
-          return const TranscodeOutcome.failure(reason: 'no encoder');
-        }
-        File(dst)
-          ..writeAsStringSync('aac$kbps')
-          ..setLastModifiedSync(stamp);
-        return const TranscodeOutcome.success(
-          outputPath: '',
-          durationMs: 1,
-          inputDurationMs: 1,
+    StreamConverter converter({int keep = 2, Completer<void>? gate}) =>
+        StreamConverter(
+          dir: Directory('${dir.path}/conv'),
+          keep: keep,
+          battery: () async => power,
+          toAac: (src, dst, kbps) async {
+            made.add((src, kbps));
+            if (fails) {
+              return const TranscodeOutcome.failure(reason: 'no encoder');
+            }
+            File(dst)
+              ..writeAsStringSync('aac$kbps')
+              ..setLastModifiedSync(stamp);
+            if (gate != null) {
+              if (made.length == 2) gate.complete();
+              await gate.future;
+            }
+            return const TranscodeOutcome.success(
+              outputPath: '',
+              durationMs: 1,
+              inputDurationMs: 1,
+            );
+          },
         );
-      },
-    );
 
     setUp(() {
       made = [];
@@ -529,6 +534,52 @@ void main() {
         unorderedEquals(paths.skip(1)),
       );
     });
+
+    test('a cache must have room for the returned copy', () {
+      expect(() => converter(keep: 0), throwsRangeError);
+      expect(() => converter(keep: -1), throwsRangeError);
+    });
+
+    test('overlapping ranges can share one cache slot', () async {
+      // Release both encodes together. The third request shares the first.
+      final conv = converter(keep: 1, gate: Completer<void>());
+      final svc = service(conv: conv);
+      final parts = await Future.wait([
+        for (final tier in [192, 256, 192])
+          svc.range({
+            'sha': 'aa',
+            'start': 0,
+            'length': 6,
+            'as': 'aac_${tier}k',
+          }),
+      ]);
+      expect(parts.map((p) => p['handle']), ['aac192', 'aac256', 'aac192']);
+      expect(made.map((m) => m.$2), unorderedEquals([192, 256]));
+      expect(conv.dir.listSync(), hasLength(1));
+      expect(song.readAsStringSync(), '0123456789');
+    });
+
+    test(
+      'after restart, file time then path break ties among old copies',
+      () async {
+        final first = converter(keep: 3);
+        final old = [
+          await first.convert(song.path, FormatProfile.aac192),
+          await first.convert(song.path, FormatProfile.aac256),
+        ]..sort();
+        final newer = await first.convert(song.path, FormatProfile.high);
+        File(newer).setLastModifiedSync(DateTime.utc(2025));
+        final next = converter(keep: 3);
+        final other = File('${dir.path}/other.m4a')
+          ..writeAsStringSync('original');
+        final added = await next.convert(other.path, FormatProfile.aac192);
+        expect(
+          next.dir.listSync().map((e) => e.path),
+          unorderedEquals([old.last, newer, added]),
+        );
+        expect(other.readAsStringSync(), 'original');
+      },
+    );
 
     test(
       'a hit refreshes recency and a new AAC is readable across ranges',

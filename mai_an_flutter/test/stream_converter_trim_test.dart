@@ -54,35 +54,36 @@ void main() {
     },
   );
 
-  test(
-    'a staging file is neither counted nor removed as a kept copy',
-    () async {
-      final cdir = Directory('${dir.path}/conv')..createSync();
-      final conv = StreamConverter(
-        dir: cdir,
-        keep: 2,
-        toAac: (src, dst, kbps) async {
-          File(dst).writeAsStringSync('aac');
-          return const TranscodeOutcome.success(
-            outputPath: '',
-            durationMs: 1,
-            inputDurationMs: 1,
-          );
-        },
-      );
-      final staged = File('${cdir.path}/.other-256.m4a.part.tc-9.part.m4a')
-        ..writeAsStringSync('in flight')
-        ..setLastModifiedSync(DateTime.now().add(const Duration(hours: 1)));
-      final a = File('${dir.path}/a.flac')..writeAsStringSync('a');
-      final b = File('${dir.path}/b.flac')..writeAsStringSync('b');
-      await conv.convert(a.path, FormatProfile.aac256);
-      await conv.convert(b.path, FormatProfile.aac256);
-      expect(staged.existsSync(), isTrue);
-      final kept = [
-        for (final f in cdir.listSync().whereType<File>())
-          if (!f.uri.pathSegments.last.startsWith('.')) f,
-      ];
-      expect(kept, hasLength(2));
-    },
-  );
+  test('trim leaves source and staging files alone', () async {
+    final cdir = Directory('${dir.path}/conv')..createSync();
+    final conv = StreamConverter(
+      dir: cdir,
+      keep: 2,
+      toAac: (src, dst, kbps) async {
+        File(dst)
+          ..writeAsStringSync('aac')
+          ..setLastModifiedSync(DateTime.utc(2024));
+        return const TranscodeOutcome.success(
+          outputPath: '',
+          durationMs: 1,
+          inputDurationMs: 1,
+        );
+      },
+    );
+    final staged = File('${cdir.path}/.other-256.m4a.part.tc-9.part.m4a')
+      ..writeAsStringSync('in flight')
+      ..setLastModifiedSync(DateTime.utc(2025));
+    final a = File('${cdir.path}/original.m4a')
+      ..writeAsStringSync('a')
+      ..setLastModifiedSync(DateTime.utc(2023));
+    final b = File('${dir.path}/b.flac')..writeAsStringSync('b');
+    final one = await conv.convert(a.path, FormatProfile.aac256);
+    final two = await conv.convert(b.path, FormatProfile.aac256);
+    expect(a.readAsStringSync(), 'a');
+    expect(staged.readAsStringSync(), 'in flight');
+    expect(
+      cdir.listSync().map((e) => e.path),
+      unorderedEquals([a.path, staged.path, one, two]),
+    );
+  });
 }

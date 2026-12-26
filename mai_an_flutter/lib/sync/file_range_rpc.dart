@@ -195,7 +195,9 @@ class FileRangeService {
       }
     }
     if (call?.cancelled ?? false) throw _calledOff;
-    final raf = await File(serve).open();
+    // Open a converted copy before another request can evict its path.
+    // The phone's local cache can then drop the name while we read the fd.
+    final raf = as == null ? await File(serve).open() : File(serve).openSync();
     bool Function()? finish;
     try {
       final total = await raf.length();
