@@ -598,6 +598,7 @@ export function factsNow(d) {
   if (d.state === 'covers') return ['spin', 'First reading the covers in your files' + (d.read > 1 ? ': ' + compact(d.read) + ' so far' : '')];
   if (d.state === 'review') return ['busy', 'The first ' + compact(d.looked) + ' songs are done. Paused until you say to go on'];
   if (d.state === 'waiting') return ['wait', 'The services are busy or out of reach. It tries again by itself'];
+  if (d.state === 'mains') return ['wait', 'Goes on when this computer is plugged in. New songs are looked up right away'];
   if (d.state === 'working') return ['spin', d.now ? 'Just checked ' + d.now : 'Looking songs up'];
   if (d.waiting > 0) return ['spin', 'Starts in a moment'];
   return ['on', 'All songs checked. New ones are looked up as they arrive'];
@@ -632,7 +633,7 @@ function drawFacts() {
       el('label', {class: 'switch', title: 'Looks songs up on MusicBrainz, Deezer and iTunes by name, and fills in what is missing when they agree. Covers and artist pictures come from Deezer and the Cover Art Archive, artists\' genres and countries from MusicBrainz. Music files are not changed.'}, sw, el('span', {}))),
     here && d.songs ? factsBar(checked, d.songs, 'Songs checked') : null,
     here && d.songs ? el('div', {class: 'facts-sum small'},
-      el('span', {}, compact(checked) + ' of ' + compact(d.songs) + ' songs checked' + (d.waiting && d.state !== 'waiting' ? ' · ' + lookupTime(d.waiting) + (d.state === 'review' ? ' for the rest' : ' left') : '')),
+      el('span', {}, compact(checked) + ' of ' + compact(d.songs) + ' songs checked' + (d.waiting && d.state !== 'waiting' && d.state !== 'mains' ? ' · ' + lookupTime(d.waiting) + (d.state === 'review' ? ' for the rest' : ' left') : '')),
       el('span', {class: 'mute'}, found ? 'Found: ' + found : checked && d.looked ? 'Nothing found yet' : '')) : null,
     here && d.left ? el('div', {class: 'small mute'}, coversWait(d)) : null));
 }

@@ -75,6 +75,7 @@ class MaiAnHome {
       final cat = Catalogue(db);
       if (first) cat.dropCopiedPlays();
       SyncEngine.attach(cat, deviceName: deviceName, deviceKind: 'mac');
+      compactCatalogue(db);
       // Before 4.5 a song the phone held was this Mac's copy, edited only
       // through the phone. Now every song is the same song on every device and
       // edits are made where you are, so nothing is "held by" another device.

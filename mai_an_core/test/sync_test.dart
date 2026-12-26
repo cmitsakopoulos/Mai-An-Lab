@@ -679,6 +679,146 @@ void main() {
     });
   });
 
+  group('a cover’s small copy is kept once', () {
+    void cover(Dev d, String hash, String hex) => d.db.execute(
+      'INSERT INTO artwork (hash, type, size, width, height, thumb) '
+      "VALUES ('$hash', 'image/jpeg', 5000, 300, 300, x'$hex')",
+    );
+    String log(Dev d) => [
+      for (final r in d.db.select(
+        "SELECT value FROM sync_log WHERE entity = 'artwork' ORDER BY key, field",
+      ))
+        '${r['value']}',
+    ].join(' ');
+    String? thumb(Dev d, [String hash = 'h1']) =>
+        d.db.select('SELECT hex(thumb) h FROM artwork WHERE hash = ?', [
+              hash,
+            ]).single['h']
+            as String?;
+    List<Object?> sent(Dev d) => [
+      for (final r in d.engine.pull({}, limit: 1000))
+        if (r.entity == 'artwork') (r.field, r.value),
+    ];
+
+    test('the log says it is here, the other device gets it whole', () {
+      cover(a, 'h1', 'AB12');
+      expect(log(a), allOf(contains('"thumb":true'), isNot(contains('AB12'))));
+      expect('${sent(a)}', contains('"thumb":"AB12"'));
+      settle([a, b]);
+      expect(thumb(b), 'AB12');
+      expect(log(b), log(a));
+      expect(sent(b), sent(a), reason: 'and it can pass it on');
+      a.setNow(2000);
+      a.db.execute("UPDATE artwork SET thumb = x'CD34'");
+      expect(log(a), isNot(contains('CD34')));
+      settle([a, b]);
+      expect(thumb(b), 'CD34');
+      expect(log(b), log(a));
+      // Another field alone leaves it.
+      a.setNow(3000);
+      a.db.execute('UPDATE artwork SET width = 301');
+      settle([a, b]);
+      expect(thumb(b), 'CD34');
+      b.setNow(4000);
+      b.db.execute('UPDATE artwork SET thumb = NULL');
+      settle([a, b]);
+      expect(thumb(a), isEmpty);
+      expect(dump(a), dump(b));
+      expect(
+        a.db.select('SELECT 1 FROM artwork WHERE thumb IS NULL').length,
+        1,
+      );
+    });
+
+    test('one that comes before its cover waits, and is passed on', () {
+      cover(a, 'h1', 'AB12');
+      a.setNow(2000);
+      a.db.execute("UPDATE artwork SET thumb = x'CD34'");
+      final (first, rest) = split(
+        a,
+        (r) => r.entity == 'artwork' && r.field == 'thumb',
+      );
+      expect(first, hasLength(1));
+      b.engine.apply(first);
+      expect(b.db.select('SELECT 1 FROM artwork'), isEmpty);
+      expect(log(b), '"CD34"', reason: 'the only place it is in');
+      final c = Dev('c', seed: 3);
+      addTearDown(c.close);
+      pull(c, b);
+      for (final d in [b, c]) {
+        d.engine.apply(rest);
+        expect(thumb(d), 'CD34');
+      }
+    });
+
+    test('a log from before is made small once, and nothing is resent', () {
+      cover(a, 'h1', 'AB12');
+      a.setNow(2000);
+      a.db.execute("UPDATE artwork SET thumb = x'CD34'");
+      cover(a, 'h2', 'EF56');
+      settle([a, b]);
+      // As 5.3's first builds kept it.
+      a.db.execute(
+        "UPDATE sync_log SET value = json_set(value, '\$.thumb', "
+        "(SELECT hex(thumb) FROM artwork WHERE hash = key)) "
+        "WHERE entity = 'artwork' AND field = ''",
+      );
+      a.db.execute(
+        "UPDATE sync_log SET value = '\"CD34\"' "
+        "WHERE entity = 'artwork' AND field = 'thumb'",
+      );
+      a.db.execute("DELETE FROM sync_state WHERE k = 'thumbs_once'");
+      List<Object?> marks() => [
+        for (final r in a.db.select(
+          'SELECT origin, seq, entity, key, field, clock FROM sync_log '
+          'ORDER BY origin, seq',
+        ))
+          r.values.join('|'),
+      ];
+      final before = marks(), out = sent(a), held = dump(a);
+      SyncEngine.attach(Catalogue(a.db), deviceUid: a.uid);
+      expect(marks(), before);
+      expect(log(a), log(b));
+      expect(log(a), isNot(contains('CD34')));
+      expect(sent(a), out);
+      expect(dump(a), held);
+      expect(pull(b, a) + pull(a, b), 0);
+    });
+  });
+
+  test('the disk gets back what the catalogue no longer uses', () {
+    final dir = Directory.systemTemp.createTempSync('compact');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final db = sqlite3.open('${dir.path}/c.db')
+      ..execute('PRAGMA journal_mode = WAL');
+    addTearDown(db.close);
+    final d = Dev.wrap(db, Catalogue(db, random: Random(4)), 'dev-w');
+    expect(compactCatalogue(db), isFalse);
+    db.execute(
+      'INSERT INTO artwork (hash, type, size, thumb) '
+      "VALUES ('h1', 'image/jpeg', 1, x'AB'), ('big', 'image/jpeg', 1, zeroblob(9000000))",
+    );
+    db.execute("DELETE FROM artwork WHERE hash = 'big'");
+    final before = dump(d);
+    db.execute('BEGIN');
+    expect(compactCatalogue(db), isFalse, reason: 'in the middle of something');
+    db.execute('COMMIT');
+    // Another connection reads: not now, and nothing is lost.
+    final other = sqlite3.open('${dir.path}/c.db')
+      ..execute('BEGIN')
+      ..select('SELECT * FROM artwork');
+    compactCatalogue(db);
+    expect(dump(d), before);
+    other
+      ..execute('COMMIT')
+      ..close();
+    compactCatalogue(db);
+    db.select('PRAGMA wal_checkpoint(TRUNCATE)');
+    expect(File('${dir.path}/c.db').lengthSync(), lessThan(4 << 20));
+    expect(dump(d), before);
+    expect(compactCatalogue(db), isFalse, reason: 'nothing more to give');
+  });
+
   group('names for artists', () {
     void songs(Dev d) {
       d.addSong('/m/1.flac', {

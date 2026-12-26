@@ -66,7 +66,17 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **Looking things up uses less battery** (phone and Companion). Your devices
   sync once, when the lookup is done, and not after every song; your own edits
   still sync at once. A phone that does the lookup skips songs that only lack
-  an ID you never see, and waits while battery saver is on.
+  an ID you never see, and waits while battery saver is on. A laptop on its
+  battery looks up only new songs; asking again about the others waits until it
+  is plugged in. When a service is away, the song is tried again after 6 hours,
+  then a day, 3 days and a week, not every 6 hours for ever.
+  *(Untested on devices.)*
+- **A smaller library, and quieter syncing** (phone and Companion). The small
+  copies of covers were in the library file twice; now they are there once, and
+  the first start gives the space back (62 MB became 36 MB on a library of
+  1,200 songs). The Companion packs what it sends, so a new phone downloads less
+  than half as much, and a sync with nothing new is one short question instead
+  of three.
   *(Untested on devices.)*
 - **Covers and artist pictures in the library** (phone and Companion). With the
   same switch on, small copies of the covers in your files are kept in the

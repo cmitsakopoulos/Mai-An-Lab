@@ -51,6 +51,7 @@ String factsLine(FactsView v) {
     'covers' => 'First reading the covers in your files$on',
     'wifi' when v.waiting > 0 => '$done. Goes on when you are on Wi-Fi.',
     'saver' when v.waiting > 0 => '$done. Goes on when battery saver is off.',
+    'mains' => '$done. Goes on when ${by ?? 'it'} is plugged in.',
     'waiting' =>
       '$done$on. The services are busy or out of reach; it goes on by itself.',
     _ when v.waiting > 0 => '$done$on',

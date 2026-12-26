@@ -136,7 +136,7 @@ class _PhoneStore implements SyncStore {
   };
 
   @override
-  Future<SyncHello> hello() async =>
+  Future<SyncHello> hello({Map<String, int>? seen}) async =>
       SyncHello.fromJson(await repo.syncHello(name, keepFormat: keepFormat));
 
   @override

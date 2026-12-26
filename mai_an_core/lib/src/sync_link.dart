@@ -11,9 +11,11 @@ import 'sync.dart';
 ///
 /// A round trip is: `hello` (who, and what each has seen), the phone **pulls**
 /// what the Mac has that it has not seen, a page at a time, then **pushes**
-/// what it has that the Mac has not. A page is one transaction on the side
-/// that takes it; that side's vector moves with it, so a link that drops in
-/// the middle loses nothing and the next round carries on.
+/// what it has that the Mac has not. Where one has nothing the other lacks,
+/// that half is not asked for: most rounds are the `hello` alone. A page is
+/// one transaction on the side that takes it; that side's vector moves with
+/// it, so a link that drops in the middle loses nothing and the next round
+/// carries on.
 
 /// The protocol number `hello` carries.
 const kSyncProtocol = 3;
@@ -85,7 +87,8 @@ Map<String, int> _vector(Object? v) => {
 
 /// One side of a sync, this device's or the other's.
 abstract interface class SyncStore {
-  Future<SyncHello> hello();
+  /// [seen] is what the one asking has seen.
+  Future<SyncHello> hello({Map<String, int>? seen});
 
   /// Up to [limit] changes the holder of [theirs] has not seen.
   Future<SyncPage> pull(Map<String, int> theirs, int limit);
@@ -112,7 +115,7 @@ class EngineStore implements SyncStore {
   final String name, kind;
 
   @override
-  Future<SyncHello> hello() async => SyncHello(
+  Future<SyncHello> hello({Map<String, int>? seen}) async => SyncHello(
     device: engine.deviceUid,
     name: name,
     kind: kind,
@@ -151,8 +154,9 @@ class RemoteStore implements SyncStore {
   send;
 
   @override
-  Future<SyncHello> hello() async =>
-      SyncHello.fromJson(await send('hello', {'device': ?device}));
+  Future<SyncHello> hello({Map<String, int>? seen}) async => SyncHello.fromJson(
+    await send('hello', {'device': ?device, 'vector': ?seen}),
+  );
 
   @override
   Future<SyncPage> pull(Map<String, int> theirs, int limit) async =>
@@ -249,11 +253,11 @@ Future<SyncReport> syncWith(
   int page = kSyncDefaultLimit,
   bool Function()? stop,
 }) async {
-  final them = await remote.hello();
+  final me = await local.hello();
+  final them = await remote.hello(seen: me.vector);
   if (them.protocol != kSyncProtocol) {
     throw SyncProtocolMismatch(kSyncProtocol, them.protocol);
   }
-  final me = await local.hello();
   if (them.device == me.device) {
     throw StateError('A device cannot sync with itself');
   }
@@ -261,7 +265,7 @@ Future<SyncReport> syncWith(
   var pulled = 0, pushed = 0, complete = true;
 
   // Pull: what the other has seen that this has not.
-  for (;;) {
+  while (_ahead(theirs, mine)) {
     if (stop?.call() == true) {
       complete = false;
       break;
@@ -269,17 +273,18 @@ Future<SyncReport> syncWith(
     final p = await remote.pull(mine, page);
     final next = await local.accept(p.rows, seen: p.more ? null : p.vector);
     pulled += p.rows.length;
+    final moved = !_same(mine, next);
+    mine = next;
     if (!p.more) break;
-    if (_same(mine, next)) {
+    if (!moved) {
       // A full page that moved nothing: it would repeat for ever.
       complete = false;
       break;
     }
-    mine = next;
   }
 
   // Push: what this has seen that the other has not.
-  for (;;) {
+  while (_ahead(mine, theirs)) {
     if (stop?.call() == true) {
       complete = false;
       break;
@@ -302,6 +307,10 @@ Future<SyncReport> syncWith(
     complete: complete,
   );
 }
+
+/// Whether [a] has seen something that [b] has not.
+bool _ahead(Map<String, int> a, Map<String, int> b) =>
+    a.entries.any((e) => e.value > (b[e.key] ?? 0));
 
 bool _same(Map<String, int> a, Map<String, int> b) {
   if (a.length != b.length) return false;

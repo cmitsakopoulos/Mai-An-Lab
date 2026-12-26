@@ -79,6 +79,7 @@ void main() {
     String? picture,
     Ffmpeg? ffmpeg,
     void Function()? onChange,
+    bool Function()? onMains,
   }) {
     final f = FactsService(
       home,
@@ -87,6 +88,7 @@ void main() {
       onSwitch: onSwitch,
       ffmpeg: () => ffmpeg,
       onChange: onChange,
+      onMains: onMains,
       matcher: () => SongMatcher(
         first: [
           _Knows(Witness.label, cover: cover, picture: picture),
@@ -346,6 +348,29 @@ void main() {
       },
     ]);
     expect(f.act({'undo': uid})['artists'], 0);
+  });
+
+  test('on its battery only new songs; the others wait for mains', () async {
+    var mains = false;
+    final f = service(onMains: () => mains)..setOn(true);
+    final cat = home.catalogue;
+    final q = songsToFill(cat.db).firstWhere((q) => q.id == 1);
+    applyFill(
+      cat,
+      FillPlan(id: q.id, key: lookupKey(q), verdict: Verdict.later),
+      now: DateTime.now().subtract(const Duration(days: 1)),
+    );
+    expect(f.status()['state'], 'idle', reason: 'new songs are done');
+    await f.filler.run();
+    final s = f.status();
+    expect((s['state'], s['ids'], s['waiting']), ('mains', 2, 1));
+    mains = true;
+    expect(f.status()['state'], 'idle');
+    await f.filler.run();
+    final e = f.status();
+    expect((e['state'], e['ids'], e['waiting']), ('idle', 3, 0));
+    mains = false;
+    expect(f.status()['state'], 'idle', reason: 'nothing waits');
   });
 
   test('switched off while it works, it stops and writes no more', () async {

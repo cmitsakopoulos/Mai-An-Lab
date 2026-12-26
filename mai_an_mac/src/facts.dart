@@ -23,9 +23,10 @@ class FactsService {
     this.onChange,
     this.onSwitch,
     this.ffmpeg,
+    bool Function()? onMains,
     SongMatcher Function()? matcher,
     ArtWeb Function()? art,
-  }) {
+  }) : _onMains = onMains ?? _always {
     final agent = 'MaiAnCompanion/$version'; // the app, never whose it is
     covers = CoverKeeper(
       next: (skip) async => coversToCheck(_cat.db, skip: skip),
@@ -43,7 +44,7 @@ class FactsService {
     filler = FactFiller(
       before: _readCovers,
       art: art ?? () => ArtWeb(userAgent: agent),
-      next: (n) async => songsToFill(_cat.db, limit: n),
+      next: (n) async => songsToFill(_cat.db, limit: n, fresh: !_onMains()),
       apply: (p) async => _own(() => applyFill(_cat, p)),
       lend: () async => _own(() => lendToJoint(_cat)),
       review: () async => reviewing,
@@ -74,6 +75,11 @@ class FactsService {
     _wrote += at() - before;
     return r;
   }
+
+  /// Whether this computer runs on mains power. On its battery only new songs
+  /// are looked up; asking again about the others waits.
+  final bool Function() _onMains;
+  static bool _always() => true;
 
   /// Reads the files' covers; without it they stay in the files only.
   final Ffmpeg? Function()? ffmpeg;
@@ -217,19 +223,27 @@ class FactsService {
   /// Where it stands: the same for the page and for a phone.
   Map<String, Object?> status() {
     final other = instead;
+    final counts = fillCounts(_cat.db);
     return {
       'on': on,
       'state': switch (filler.state) {
         _ when other == null && reviewing => 'review',
         'review' => 'idle', // answered: it goes on in a moment
         'idle' when _coversRead != null => 'covers',
+        'idle'
+            when on &&
+                other == null &&
+                counts['waiting'] != 0 &&
+                !_onMains() &&
+                songsToFill(_cat.db, limit: 1, fresh: true).isEmpty =>
+          'mains',
         final s => s,
       },
       'read': ?_coversRead,
       'by': ?other?.name,
       'now': ?(filler.state == 'working' ? filler.now : null),
       ...filler.live(),
-      ...fillCounts(_cat.db),
+      ...counts,
     };
   }
 

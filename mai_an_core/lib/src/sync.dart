@@ -273,6 +273,10 @@ class SyncEngine implements SyncHooks {
         rethrow;
       }
     }
+    if (state('thumbs_once') == null) {
+      // Until 5.3 the log held each small copy a second time, as hex.
+      e._thumbsOnce();
+    }
     if (state('artist_found_read') == null) {
       // Likewise which facts of an artist were found online.
       db.execute('SAVEPOINT sync_artist_found');
@@ -389,7 +393,20 @@ class SyncEngine implements SyncHooks {
       final rows = st.selectCursor([jsonEncode(theirs), limit]);
       while (rows.moveNext()) {
         final r = rows.current;
-        final value = r['value'] as String?;
+        var value = r['value'] as String?;
+        if (r['entity'] == 'artwork') {
+          value = _withThumb(
+            r['field'] as String,
+            value,
+            () =>
+                db.select(
+                      'SELECT hex(thumb) AS h FROM artwork '
+                      'WHERE hash = ? AND thumb IS NOT NULL',
+                      [r['key']],
+                    ).firstOrNull?['h']
+                    as String?,
+          );
+        }
         size += value?.length ?? 0;
         if (chars != null && size > chars && out.isNotEmpty) {
           return (rows: out, cut: true);
@@ -449,20 +466,124 @@ class SyncEngine implements SyncHooks {
             (have.first['clock'] as String).compareTo(r.clock) >= 0) {
           continue;
         }
+        var value = r.value;
+        if (r.entity == 'artwork') {
+          final (kept, thumb) = _withoutThumb(r.field, value);
+          value = kept;
+          if (thumb != null) {
+            (_arriving[r.key] ??= {})[r.field] = (hex: thumb, value: r.value!);
+          }
+        }
         db.execute(
           'INSERT OR REPLACE INTO sync_log '
           '(origin, seq, entity, key, field, value, clock) '
           'VALUES (?, ?, ?, ?, ?, ?, ?)',
-          [r.origin, r.seq, r.entity, r.key, r.field, r.value, r.clock],
+          [r.origin, r.seq, r.entity, r.key, r.field, value, r.clock],
         );
         (dirty[r.entity] ??= {}).add(r.key);
       }
       _materialize(dirty);
+      _keepUnplaced();
       _set('applying', 0);
       db.execute('RELEASE sync_apply');
     } catch (_) {
       db.execute('ROLLBACK TO sync_apply');
       db.execute('RELEASE sync_apply');
+      rethrow;
+    } finally {
+      _arriving.clear();
+    }
+  }
+
+  // ── Covers' small copies ──
+
+  /// Small copies in the page being applied, as hex: by cover, then by the
+  /// field of the change that brought it, and that change as it came.
+  final _arriving = <String, Map<String, ({String hex, String value})>>{};
+
+  /// The ones that found no row to be on (the cover's own record comes later)
+  /// stay in the log as they came.
+  void _keepUnplaced() {
+    for (final MapEntry(key: hash, value: fields) in _arriving.entries) {
+      if (db.select(
+        'SELECT 1 FROM artwork WHERE hash = ? AND thumb IS NOT NULL',
+        [hash],
+      ).isNotEmpty) {
+        continue;
+      }
+      for (final e in fields.entries) {
+        db.execute(
+          "UPDATE sync_log SET value = ? WHERE entity = 'artwork' "
+          'AND key = ? AND field = ?',
+          [e.value.value, hash, e.key],
+        );
+      }
+    }
+  }
+
+  /// A change of a cover as another device gets it: with the small copy
+  /// itself, not that it is here ([kThumbHere]).
+  static String? _withThumb(
+    String field,
+    String? value,
+    String? Function() thumb,
+  ) {
+    if (field == 'thumb') {
+      return value == kThumbHere ? jsonEncode(thumb()) : value;
+    }
+    if (field != '' || value == null) return value;
+    final v = jsonDecode(value);
+    if (v is! Map || v['thumb'] != true) return value;
+    return jsonEncode({...v, 'thumb': thumb()});
+  }
+
+  /// The other way round: the change as the log keeps it, and the small copy
+  /// that was in it.
+  static (String?, String?) _withoutThumb(String field, String? value) {
+    if (value == null || (field != '' && field != 'thumb')) {
+      return (value, null);
+    }
+    final Object? v;
+    try {
+      v = jsonDecode(value);
+    } on FormatException {
+      return (value, null);
+    }
+    final thumb = field == 'thumb' ? v : (v is Map ? v['thumb'] : null);
+    if (thumb is! String || !_isHex(thumb)) return (value, null);
+    return (
+      field == 'thumb' ? kThumbHere : jsonEncode({...v as Map, 'thumb': true}),
+      thumb,
+    );
+  }
+
+  static bool _isHex(String s) =>
+      s.isNotEmpty && s.length.isEven && RegExp(r'^[0-9A-Fa-f]+$').hasMatch(s);
+
+  /// Takes the small copies out of a log from before [kThumbHere], where the
+  /// cover's row has it too. Numbers and clocks stay: nothing is sent again.
+  void _thumbsOnce() {
+    db.execute('SAVEPOINT sync_thumbs');
+    try {
+      const here =
+          'AND EXISTS (SELECT 1 FROM artwork a WHERE a.hash = sync_log.key '
+          'AND a.thumb IS NOT NULL)';
+      db.execute(
+        "UPDATE sync_log SET value = json_set(value, '\$.thumb', "
+        "json('$kThumbHere')) WHERE entity = 'artwork' AND field = '' "
+        "AND json_valid(value) AND json_type(value, '\$.thumb') = 'text' $here",
+      );
+      db.execute(
+        "UPDATE sync_log SET value = '$kThumbHere' WHERE entity = 'artwork' "
+        "AND field = 'thumb' AND substr(value, 1, 1) = '\"' $here",
+      );
+      db.execute(
+        "INSERT OR REPLACE INTO sync_state (k, v) VALUES ('thumbs_once', 1)",
+      );
+      db.execute('RELEASE sync_thumbs');
+    } catch (_) {
+      db.execute('ROLLBACK TO sync_thumbs');
+      db.execute('RELEASE sync_thumbs');
       rethrow;
     }
   }
@@ -684,14 +805,28 @@ class SyncEngine implements SyncHooks {
   );
 
   void _artwork(String hash) {
-    final f = _fieldsOf(_cells('artwork', hash), artworkSyncFields);
+    final cells = _cells('artwork', hash);
+    // The small copies that came with this page, in their places.
+    for (final MapEntry(key: field, value: came)
+        in (_arriving[hash] ?? const {}).entries) {
+      final c = cells[field]!;
+      cells[field] = _Cell(
+        field == 'thumb' ? came.hex : {...c.value as Map, 'thumb': came.hex},
+        c.clock,
+        c.origin,
+      );
+    }
+    final f = _fieldsOf(cells, artworkSyncFields);
     if (f == null) return;
-    final thumb = f['thumb'] as String?;
+    // `true`: the one on the row stays.
+    final here = f['thumb'] == true;
+    final thumb = here ? null : f['thumb'] as String?;
     db.execute(
       'INSERT INTO artwork (hash, type, size, width, height, thumb, origin, '
       'url) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (hash) DO UPDATE SET '
       'type = excluded.type, size = excluded.size, width = excluded.width, '
-      'height = excluded.height, thumb = excluded.thumb, '
+      'height = excluded.height, '
+      'thumb = ${here ? 'artwork.thumb' : 'excluded.thumb'}, '
       'origin = excluded.origin, url = excluded.url',
       [
         hash,
@@ -1684,11 +1819,7 @@ class SyncEngine implements SyncHooks {
       for (final r in db.select("SELECT * FROM artwork WHERE type != ''")) {
         put('artwork', r['hash'] as String, {
           for (final f in artworkSyncFields)
-            f: f == 'thumb'
-                ? (r['thumb'] is Uint8List
-                      ? _hex(r['thumb'] as Uint8List)
-                      : null)
-                : r[f],
+            f: f == 'thumb' ? (r['thumb'] is Uint8List ? true : null) : r[f],
         }, stamp(0));
       }
       for (final r in db.select(
@@ -1860,3 +1991,34 @@ Uint8List _unhex(String h) => Uint8List.fromList([
 String _hex(Uint8List b) => [
   for (final x in b) x.toRadixString(16).padLeft(2, '0'),
 ].join().toUpperCase();
+
+/// Gives the disk back what the catalogue in [db] no longer uses, when that
+/// is a good part of the file (small copies of covers were once in it twice).
+/// Call when it has just been opened. Not now (another connection is at it, no
+/// room for the copy it makes): the next time. Returns whether it did.
+bool compactCatalogue(Database db) {
+  int n(String pragma) => db.select('PRAGMA $pragma').first.columnAt(0) as int;
+  final free = n('freelist_count');
+  if (!db.autocommit ||
+      free * n('page_size') < 4 << 20 ||
+      free * 4 < n('page_count')) {
+    return false;
+  }
+  try {
+    // A phone may have no folder for temporary files. (Setting this drops
+    // temporary tables: not where there are some.)
+    if (db.select('SELECT 1 FROM sqlite_temp_master LIMIT 1').isEmpty) {
+      db.execute('PRAGMA temp_store = MEMORY');
+    }
+    db.execute('VACUUM');
+    // Rows without a number of their own were given new ones: the old play
+    // history is read once more (a play it has is ignored).
+    db.execute("DELETE FROM catalogue_meta WHERE key = 'history_rowid'");
+    db.select('PRAGMA wal_checkpoint(TRUNCATE)');
+    return true;
+  } on SqliteException {
+    return false;
+  } finally {
+    db.execute('PRAGMA temp_store = DEFAULT');
+  }
+}

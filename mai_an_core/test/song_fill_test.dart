@@ -153,6 +153,36 @@ void main() {
     expect(due(Duration.zero), 1);
   });
 
+  test('a source that stays away is asked less and less often', () {
+    final id = a.addSong('/m/x.flac', _tags);
+    var t = DateTime(2026, 12, 24);
+    bool due(Duration later, {bool fresh = false}) => songsToFill(
+      a.db,
+      art: false,
+      now: t.add(later),
+      fresh: fresh,
+    ).isNotEmpty;
+    void away() =>
+        applyFill(a.cat, _plan(a.db, verdict: Verdict.later), now: t);
+    expect(due(Duration.zero, fresh: true), isTrue, reason: 'never asked');
+    for (final hours in [6, 24, 72, 168, 168]) {
+      away();
+      expect(due(Duration(hours: hours - 1)), isFalse, reason: '$hours');
+      expect(due(Duration(hours: hours)), isTrue, reason: '$hours');
+      expect(due(Duration(hours: hours), fresh: true), isFalse);
+      t = t.add(Duration(hours: hours));
+    }
+    // An answer, or a changed song, starts it over.
+    applyFill(a.cat, _plan(a.db, verdict: Verdict.oneWitness), now: t);
+    away();
+    expect(due(const Duration(hours: 6)), isTrue);
+    away();
+    a.cat.editSong(id, {'album': 'Nights'}, author: 'mac');
+    expect(due(Duration.zero, fresh: true), isTrue);
+    away();
+    expect(due(const Duration(hours: 6)), isTrue);
+  });
+
   test('one computer does it for the household', () {
     final now = DateTime(2026, 12, 24);
     void say(Dev d, bool on, DateTime seen) => sayWhoIAm(

@@ -93,6 +93,26 @@ void main() {
     },
   );
 
+  test('only what there is to say is asked for', () async {
+    phone.addSong('/p/one.mp3', {'title': 'One', 'artist': 'Ann'});
+    mac.addSong('/m/two.flac', {'title': 'Two', 'artist': 'Bob'});
+    Future<List<String>> ops() async {
+      final w = Wire(mac);
+      await round(phone, mac, wire: w);
+      return w.ops;
+    }
+
+    expect(await ops(), ['hello', 'pull', 'accept']);
+    expect(await ops(), ['hello'], reason: 'nothing new');
+    mac.setNow(5000);
+    mac.cat.editSong(1, {'title': 'Uno'}, author: 'mac');
+    expect(await ops(), ['hello', 'pull']);
+    phone.setNow(6000);
+    phone.cat.editSong(1, {'year': '1999'}, author: 'me');
+    expect(await ops(), ['hello', 'accept']);
+    expectSame([phone, mac]);
+  });
+
   test('an edit made on the Mac while the phone was away reaches it', () async {
     final id = phone.addSong('/p/one.mp3', {'title': 'One', 'artist': 'Ann'});
     await round(phone, mac);
@@ -198,15 +218,19 @@ void main() {
     // A peer that says there is more and sends only what is already known.
     mac.addSong('/m/one.flac', {'title': 'One', 'artist': 'Bob'});
     await round(phone, mac);
+    final known = mac.engine.pull({}, limit: 3);
+    mac.addSong('/m/two.flac', {'title': 'Two', 'artist': 'Bob'});
+    var pulls = 0;
     final liar = RemoteStore((op, body) async {
       if (op == 'pull') {
-        final rows = mac.engine.pull({}, limit: 3);
+        pulls++;
+        final rows = known;
         return SyncPage(rows, mac.engine.vector(), more: true).toJson();
       }
       return Wire(mac).store.send(op, body);
     });
     final r = await syncWith(EngineStore(phone.engine), liar, page: 3);
-    expect(r.complete, isFalse);
+    expect((r.complete, pulls), (false, 1));
   });
 
   test('through the Mac, one phone\'s song reaches another', () async {

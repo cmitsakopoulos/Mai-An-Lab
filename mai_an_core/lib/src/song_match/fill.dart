@@ -34,9 +34,16 @@ const kShownFields = {'track_no', 'year', 'genre'};
 /// left open with a gap people see are asked about once more.
 const kMatchRules = 1;
 
-/// How long a song is left alone after it was looked up with this result.
-Duration restAfter(Verdict v) => switch (v) {
-  Verdict.later => const Duration(hours: 6),
+/// How long a song is left alone after it was looked up with this result, for
+/// a source that was away the [fails]th time in a row: that costs as much as
+/// any other lookup, so it is tried less and less often.
+Duration restAfter(Verdict v, {int fails = 1}) => switch (v) {
+  Verdict.later => switch (fails) {
+    <= 1 => const Duration(hours: 6),
+    2 => const Duration(days: 1),
+    3 => const Duration(days: 3),
+    _ => const Duration(days: 7),
+  },
   Verdict.sure => const Duration(days: 180),
   _ => const Duration(days: 60),
 };
@@ -99,8 +106,8 @@ String lookupKey(SongQuery q) => [
 
 /// Which songs were looked up here, by uid, with what sources offered
 /// (`offers`, null before they were kept), the fields someone said to leave
-/// blank (`passed`) and the [kMatchRules] it was asked by. Each device keeps
-/// its own.
+/// blank (`passed`), the [kMatchRules] it was asked by and how many times in a
+/// row a source was away (`fails`). Each device keeps its own.
 void _ensureLookups(Database db) {
   db.execute('''
   CREATE TABLE IF NOT EXISTS song_lookups (
@@ -110,7 +117,8 @@ void _ensureLookups(Database db) {
     at      REAL NOT NULL,
     offers  TEXT,
     passed  TEXT,
-    rules   INTEGER
+    rules   INTEGER,
+    fails   INTEGER
   ) WITHOUT ROWID''');
   final has = {
     for (final r in db.select(
@@ -122,6 +130,7 @@ void _ensureLookups(Database db) {
     ('offers', 'TEXT'),
     ('passed', 'TEXT'),
     ('rules', 'INTEGER'),
+    ('fails', 'INTEGER'),
   ]) {
     if (!has.contains(c)) {
       db.execute('ALTER TABLE song_lookups ADD COLUMN $c $type');
@@ -152,27 +161,31 @@ Set<String> _lacks(SongQuery q) => {
 /// lately, and one for each album without a cover and artist without a
 /// picture or genres and a country (unless [art] is false). First those with
 /// a gap people see, then those that only lack an id (none of these without
-/// [ids]); newest first.
+/// [ids]); newest first. With [fresh], only those never looked up as they are
+/// now: the rest can wait for a better moment.
 List<SongQuery> songsToFill(
   Database db, {
   int? limit,
   DateTime? now,
   bool art = true,
   bool ids = true,
+  bool fresh = false,
 }) {
   _ensureLookups(db);
   final t = _secs(now ?? DateTime.now());
   final looked = {
     for (final r in db.select(
       'SELECT s.id, l.key, l.verdict, l.at, l.passed, '
-      'l.offers IS NULL AS old, COALESCE(l.rules, 0) AS rules FROM song_lookups l '
+      'l.offers IS NULL AS old, COALESCE(l.rules, 0) AS rules, '
+      'COALESCE(l.fails, 1) AS fails FROM song_lookups l '
       'JOIN songs s ON s.uid = l.uid',
     ))
       r['id'] as int: r,
   };
+  bool isNew(SongQuery q) => looked[q.id]?['key'] != lookupKey(q);
   bool due(SongQuery q) {
-    final l = looked[q.id];
-    if (l == null || l['key'] != lookupKey(q)) return true;
+    if (isNew(q)) return true;
+    final l = looked[q.id]!;
     final v = Verdict.values.asNameMap()[l['verdict']] ?? Verdict.later;
     // From before what isn't sure was kept, or before the matcher knew
     // better: once more, for that.
@@ -184,7 +197,7 @@ List<SongQuery> songsToFill(
     }
     final age = t - (l['at'] as num);
     // A clock set back must not put a lookup off for years.
-    return age < 0 || age >= restAfter(v).inSeconds;
+    return age < 0 || age >= restAfter(v, fails: l['fails'] as int).inSeconds;
   }
 
   final wants = art ? artWants(db, now: now) : const <int, ArtWants>{};
@@ -208,7 +221,7 @@ List<SongQuery> songsToFill(
       continue;
     }
     final seen = cover || picture || facts || lacks.any(kShownFields.contains);
-    if (!seen && !ids) continue;
+    if (!seen && !ids || fresh && !isNew(q)) continue;
     (seen ? out : unseen).add(
       w == null
           ? q
@@ -266,8 +279,10 @@ int applyFill(Catalogue cat, FillPlan p, {DateTime? now}) {
       if (artist != null && applyArtist(db, wants, artist, now: now)) got++;
     }
     db.execute(
-      'INSERT INTO song_lookups (uid, key, verdict, at, offers, rules) '
-      'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (uid) DO UPDATE SET '
+      'INSERT INTO song_lookups (uid, key, verdict, at, offers, rules, fails) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (uid) DO UPDATE SET '
+      'fails = CASE WHEN excluded.fails = 0 THEN 0 '
+      'WHEN key = excluded.key THEN COALESCE(fails, 0) + 1 ELSE 1 END, '
       'key = excluded.key, verdict = excluded.verdict, at = excluded.at, '
       'offers = excluded.offers, rules = excluded.rules',
       [
@@ -277,6 +292,7 @@ int applyFill(Catalogue cat, FillPlan p, {DateTime? now}) {
         _secs(now ?? DateTime.now()),
         encodeOffers(p.offers),
         kMatchRules,
+        p.verdict == Verdict.later ? 1 : 0,
       ],
     );
     db.execute('RELEASE fill');

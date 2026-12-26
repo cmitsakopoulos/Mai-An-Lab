@@ -202,7 +202,11 @@ const albumSyncFields = ['genre_bucket', 'mb_release', 'artwork'];
 /// A name that stands for an artist (`canonical` is the artist's name).
 const aliasSyncFields = ['alias', 'canonical', 'enrichment', 'created'];
 
-/// A cover: `thumb` is hex in the log.
+/// A cover's small copy in the log: `true`, "it is on the artwork's row". It
+/// is kept there once, and goes to another device as hex ([SyncEngine.pull]).
+const kThumbHere = 'true';
+
+/// A cover: for its `thumb` see [kThumbHere].
 const artworkSyncFields = [
   'type',
   'size',
@@ -587,8 +591,9 @@ void installSyncTriggers(Database db) {
 
   // Covers: content-addressed, so a row is made once; its thumbnail may come
   // later. A placeholder (no type) is not a fact.
+  // The log says only that there is one ([kThumbHere]).
   String thumb(String r) =>
-      'CASE WHEN $r.thumb IS NULL THEN NULL ELSE hex($r.thumb) END';
+      "json(CASE WHEN $r.thumb IS NULL THEN 'null' ELSE '$kThumbHere' END)";
   trigger(
     'sx_artwork_ai',
     "AFTER INSERT WHEN $_idle AND new.type != ''",
@@ -602,7 +607,7 @@ void installSyncTriggers(Database db) {
     "AFTER UPDATE WHEN $_idle AND new.type != '' AND (${_changed(artworkSyncFields)})",
     'artwork',
     '$syncTickSql '
-        '${[for (final (i, f) in artworkSyncFields.indexed) syncLogSql(i, 'artwork', 'new.hash', f, f == 'thumb' ? "json_quote(${thumb('new')})" : 'json_quote(new.$f)', where: 'old.$f IS NOT new.$f')].join(' ')} '
+        '${[for (final (i, f) in artworkSyncFields.indexed) syncLogSql(i, 'artwork', 'new.hash', f, f == 'thumb' ? thumb('new') : 'json_quote(new.$f)', where: 'old.$f IS NOT new.$f')].join(' ')} '
         '${_bump(artworkSyncFields.length)}',
   );
 

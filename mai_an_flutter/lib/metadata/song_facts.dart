@@ -130,7 +130,9 @@ class FactsView {
           (state == 'idle' && waiting > 0));
 
   /// `idle`, `working`, `covers` (a computer reads the files' covers first),
-  /// `waiting` (the services can't answer), `wifi` (left for Wi-Fi), `saver` (until battery saver is off) or `review` (waits for someone to look at the first results).
+  /// `waiting` (the services can't answer), `wifi` (left for Wi-Fi), `saver`
+  /// (until battery saver is off), `mains` (until the computer is plugged in)
+  /// or `review` (waits for someone to look at the first results).
   final String state;
 
   /// The computer that does it instead of this phone.
@@ -414,8 +416,28 @@ class SongFacts extends ChangeNotifier {
         ask == FactsAsk.first && filler.state != 'working') {
       unawaited(refreshAsk());
     }
-    if (hasListeners) unawaited(refresh());
+    if (!hasListeners) return;
+    // Counting takes the phone longer than keeping what a song got: while a
+    // pass runs it is done now and then. [live] shows each song.
+    final going = filler.state == 'working' && _readAs == 'working';
+    _readAs = filler.state;
+    if (!going || _sinceRead.elapsed >= readEvery) {
+      _readSoon?.cancel();
+      _readSoon = null;
+      unawaited(refresh());
+    } else {
+      _readSoon ??= Timer(readEvery - _sinceRead.elapsed, () {
+        _readSoon = null;
+        if (hasListeners) unawaited(refresh());
+      });
+    }
   }
+
+  /// How often a pass under way has [view] read again, at most.
+  static const readEvery = Duration(seconds: 10);
+  final _sinceRead = Stopwatch();
+  Timer? _readSoon;
+  String? _readAs;
 
   /// Reads how it stands, after doing what [body] says (see
   /// [CompanionClient.facts]). Throws when a computer that should do it
@@ -499,6 +521,9 @@ class SongFacts extends ChangeNotifier {
   Future<void> _read() async {
     final repo = repository();
     if (repo == null) return;
+    _sinceRead
+      ..reset()
+      ..start();
     try {
       final other = await repo.factsElsewhere();
       Map<String, Object?>? r;
@@ -553,6 +578,7 @@ class SongFacts extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _readSoon?.cancel();
     filler.close();
     live.dispose();
     super.dispose();

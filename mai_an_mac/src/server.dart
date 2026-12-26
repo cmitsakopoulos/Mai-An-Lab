@@ -978,6 +978,7 @@ class CompanionServer {
     onChange: _changed,
     onSwitch: () => unawaited(sayRecord(force: true)),
     ffmpeg: () => ffmpeg,
+    onMains: () => HostOs.current.onMains,
   );
   late final McpEndpoint mcp = McpEndpoint(
     McpTools(
@@ -3840,9 +3841,20 @@ class CompanionServer {
     final r = req.response
       ..statusCode = status
       ..headers.contentType = ContentType.json;
-    r.write(jsonEncode(body));
+    var bytes = utf8.encode(jsonEncode(body));
+    // A page of a sync is up to megabytes of text. Both apps read this by
+    // themselves, whatever their version.
+    if (bytes.length > 1400 &&
+        (req.headers.value('accept-encoding') ?? '').contains('gzip')) {
+      bytes = _zip.encode(bytes) as Uint8List;
+      r.headers.set(HttpHeaders.contentEncodingHeader, 'gzip');
+    }
+    r.contentLength = bytes.length;
+    r.add(bytes);
     await r.close();
   }
+
+  static final _zip = GZipCodec(level: 5);
 
   Future<Map<String, Object?>?> _readJson(HttpRequest req) async {
     try {
@@ -5474,7 +5486,7 @@ class CompanionServer {
         !await _welcome(req, body['device']! as String)) {
       return _json(req, {'error': 'Unauthorized'}, 401);
     }
-    if (op == 'pull' && body['vector'] is Map) {
+    if ((op == 'pull' || op == 'hello') && body['vector'] is Map) {
       _notePull(peer ?? key?['uid'] as String?, who, body['vector'] as Map);
     }
     final Map<String, Object?> out;

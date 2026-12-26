@@ -122,6 +122,7 @@ LibraryOpened openLibraryJob(Database db, String dbPath) {
     }
   }
   catalogueOf(db); // schema 2 for a library that has none yet
+  compactCatalogue(db);
   createLookupTables(db);
   moveArtistFacts(db);
   final hadCompat = db

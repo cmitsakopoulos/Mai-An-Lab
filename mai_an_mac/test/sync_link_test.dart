@@ -142,6 +142,45 @@ void main() {
     expect(open.containsKey('sync'), isFalse);
   });
 
+  test(
+    'a long answer is packed for who can read that, a short one not',
+    () async {
+      for (var i = 0; i < 40; i++) {
+        home.catalogue.addFile(
+          home.catalogue.ensureLocation(uid: 'm', kind: 'folder', name: 'M'),
+          '$i.flac',
+          tags: {'title': 'Song $i', 'artist': 'Ann'},
+          facts: FileFacts(codec: 'flac', duration: 100.0 + i),
+        );
+      }
+      Future<(String?, List<int>)> raw(String op, {bool zip = true}) async {
+        final c = HttpClient()..autoUncompress = false;
+        try {
+          final r = await c.postUrl(Uri.parse('$base/api/v1/sync/$op'));
+          r.headers
+            ..set('accept-encoding', zip ? 'gzip' : 'identity')
+            ..set('authorization', 'Bearer $token')
+            ..set('x-link-protocol', '3')
+            ..contentType = ContentType.json;
+          r.write('{"vector": {}, "limit": 500}');
+          final a = await r.close();
+          final b = [for (final x in await a.toList()) ...x];
+          expect((a.statusCode, a.contentLength), (200, b.length));
+          return (a.headers.value('content-encoding'), b);
+        } finally {
+          c.close(force: true);
+        }
+      }
+
+      final (how, packed) = await raw('pull');
+      final (not, plain) = await raw('pull', zip: false);
+      expect((how, not), ('gzip', null));
+      expect(packed.length * 3, lessThan(plain.length));
+      expect(utf8.decode(gzip.decode(packed)), utf8.decode(plain));
+      expect((await raw('hello')).$1, isNull);
+    },
+  );
+
   test('a phone and the Mac come to the same catalogue, in pages', () async {
     final phone = Phone();
     addTearDown(phone.db.close);

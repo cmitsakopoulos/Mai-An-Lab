@@ -207,6 +207,25 @@ void main() {
       expect(told, 2);
     });
 
+    test('a pass is not counted through again after every song', () async {
+      await repo.debugExecute([
+        for (var i = 3; i <= 12; i++)
+          (
+            'INSERT INTO songs (uid, title, artist, album, album_id, duration, '
+                "created, updated) SELECT 'u$i', 'Song $i', artist, album, "
+                'album_id, 200, created, updated FROM songs LIMIT 1',
+            const [],
+          ),
+      ]);
+      final seen = <FactsView?>{};
+      f.addListener(() => seen.add(f.view));
+      await f.filler.run();
+      expect(f.filler.done, 12);
+      await f.refresh();
+      expect(f.view!.filled, 12, reason: 'the end is always read');
+      expect(seen.length, lessThan(6));
+    });
+
     test('songs that only lack an ID are left alone', () async {
       await repo.debugExecute([
         (
@@ -294,6 +313,14 @@ void main() {
         ),
         startsWith('1 cover waits for Pixel'),
       );
+      final wait = FactsView.of(const {
+        'on': true,
+        'songs': 5,
+        'waiting': 3,
+        'state': 'mains',
+      }, by: 'Desk');
+      expect(wait.busy, isFalse);
+      expect(factsLine(wait), endsWith('Goes on when Desk is plugged in.'));
     });
 
     test('what nobody was sure of is used only when told', () async {
