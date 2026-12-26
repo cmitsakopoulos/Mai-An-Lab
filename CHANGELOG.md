@@ -609,10 +609,8 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
-- **The last song is easier to select with the phone on its side.** Search
-  and the view buttons share the Library title bar while selecting on a short,
-  wide screen. On Android the song rows also grow to fit large text.
-  *(Untested on devices.)*
+- In the Companion Hub, Backup and database buttons move below the text
+  when the panel is narrow, keeping the description readable.
 - **Pictures no longer flicker when an artist opens or closes** (phone). Every
   row below it was thrown away and made again, twice per tap; now the rows stay
   and only move. Albums and Genres use the same list, so they gain too.
@@ -622,6 +620,10 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   changes. The larger the library, the more it saves.
 - **The Library redraws only the row that changed** (phone). Opening an artist,
   ticking a song, or playing and pausing redrew every row on screen.
+  *(Untested on devices.)*
+- **The last song is easier to select with the phone on its side.** Search
+  and the view buttons share the Library title bar while selecting on a short,
+  wide screen. On Android the song rows also grow to fit large text.
   *(Untested on devices.)*
 - **The Companion's Metadata page works again**: its right side stayed empty,
   and Edit tags and Change album artwork stayed on "Loading". The Back button
