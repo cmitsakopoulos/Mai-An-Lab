@@ -419,6 +419,21 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **Nothing is looked up by itself unless you switch it on.** That includes
   *New From Your Artists* on Home, which is off until you tick it again in
   Settings → Appearance.
+- **iPhone notifications, first start, updates and wording.** *(Untested on
+  an iPhone.)* Friend alerts now play a sound (respecting friend switches,
+  muted chats and quiet burst updates; job summaries stay silent), the app icon
+  badge shows unread alertable friend messages and clears when read, tapping
+  finished backup, computer analysis, household download and Soulseek filing
+  cards opens the matching screen, and old plain finished-job summaries clear
+  when the app returns to the foreground without clearing failure/paused
+  summaries, friend messages or actionable alerts. First start can open the
+  Files folder picker, preserves saved Files folders and shows folder errors
+  inline; Settings and Search hide the ineffective *Download on* choice on
+  iPhone without altering the household setting; Settings → Updates checks
+  GitHub on Android's schedule for newer iPhone releases, keeps discovered
+  offers across restarts and opens the releases page; Settings → Permissions
+  lists Speech Recognition and appears in Settings search; and Punch help and
+  delete errors match iPhone.
 - **Punch hits harder and on time** (Android and Companion). It looks 20 ms
   ahead, so the start of a hit is lifted too, and its bands no longer cancel
   each other where they meet. A loud song is turned down a little first, up

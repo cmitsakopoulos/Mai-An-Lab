@@ -8,6 +8,55 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## iPhone small parity fixes on Build 84 (N3, N2, N5, N4, S14, T1, L1, U2, 2026-12-26, local)
+
+**UNTESTED on an iPhone or a simulator, and the app was not built here.** iOS
+line (Raul), on top of `rdurandealba/ios53-chris-first84` (`0de1b245`, ported
+onto `ios/5.3` Build 84 at `126ea6f0`). All iPhone behaviour is guarded so
+Android stays as on `ios/5.3`, and both `mai_an_core/` and `mai_an_mac/` are
+untouched on this branch (the 1-line Companion welcome wording fix is isolated
+on `rdurandealba/companion-welcome-wording84` off `126ea6f0`).
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| N3 | **Friend alerts play a sound on iPhone.** `MaianNotifications.swift` sets the default notification sound when `channel == "friend"` (as well as `urgent`), suppressing repeat chimes while the same friend's card is already delivered (matching Android's `setOnlyAlertOnce(true)`), and foreground `willPresent` asks for `.sound` only when the notification carries a sound. Existing friend switches (`notify.off`) and muted friends (`notify.muted`) continue to gate alerts before posting; confirmations, problems and finished-job cards stay silent. | `packages/maian_native/ios/Classes/MaianNotifications.swift`, `ios/RunnerTests/RunnerTests.swift`, `packages/maian_native/ios/host_harness/{test_notifications.sh,notifications_main.swift}`, `test/iphone_notifications_test.dart` | iOS | native: needs a build |
+| N2 | **Finished-job notifications open the matching page.** `MaianNotifications.defaultTarget` matches Android Build 84's `ProgressNotifications.navigateTargetFor` 1-to-1: `backup` → `sync`, `offload` → `audio`, `household-*` / `receive` → `downloads`, `soulseek*` → `soulseek`, `send` → `sync`, `metadata` → `workbench`, `update` / `update-engine` → `update`, and other library jobs → `library`. Preserves Build 79's removal of the old `'workbench'` route from `AppShell` (no metadata progress job fires on Build 84) while updating the stale `'home'` comment. | `packages/maian_native/ios/Classes/MaianNotifications.swift`, `lib/app_shell.dart`, `ios/RunnerTests/RunnerTests.swift`, `packages/maian_native/ios/host_harness/notifications_main.swift` | iOS | native: needs a build |
+| N5 | **App icon badge shows unread alertable friend messages and clears when read.** Added `MaianNative.setBadgeCount` (returning whether iOS accepted the update) and `MaianNotifications`'s `setBadgeCount` handler (`UNUserNotificationCenter.setBadgeCount`, clamped to ≥ 0). `PhoneFriends` exposes `alert_unread` (excluding muted friends and switched-off message/song alert categories, with zero `mai_an_core` changes) and `AppShell` mirrors it on iOS, retrying on foreground resume or permission changes if an earlier call failed, and clearing to `0` if friends becomes unavailable. | `packages/maian_native/ios/Classes/MaianNotifications.swift`, `packages/maian_native/lib/maian_native.dart`, `lib/sync/friends_phone.dart`, `lib/app_shell.dart`, `ios/RunnerTests/RunnerTests.swift`, `packages/maian_native/ios/host_harness/notifications_main.swift`, `test/iphone_friend_badge_test.dart` | iOS | native + Dart behind iOS check |
+| N4 | **Old plain finished-job notifications clear when the app enters the foreground.** Plain finished-job summaries (no action button and not marked `keep`) are stamped with a 12 s expiry (`summaryExpiresKey`, matching Android's `SUMMARY_TIMEOUT_MS`) without arming a live background deletion timer, and are cleared in `SceneDelegate.sceneWillEnterForeground` with sequence guards so an async snapshot never clobbers a newly posted card sharing an ID. Failure/paused/interrupted job summaries (`keep: true`), summaries with an action button (e.g. Retry), friend messages and problem/actionable alerts are never cleared on open, and tapping a still-visible old summary still opens its route. (`workbench_controller.dart` no longer posts progress notifications in Build 84 and is untouched.) | `packages/maian_native/ios/Classes/MaianNotifications.swift`, `lib/core/progress_notify.dart`, `lib/sync/{backup_upload.dart,dsp_offload.dart}`, `lib/analysis/library_analysis.dart`, `lib/library/convert_copies.dart`, `lib/downloads/household_downloads.dart`, `ios/RunnerTests/RunnerTests.swift`, `packages/maian_native/ios/host_harness/notifications_main.swift`, `test/iphone_notifications_test.dart` | iOS | native + Dart (`keep` hint in `look`) |
+| S14 | **Hide ineffective "Download on" choices on iPhone.** `AuthGroup` and Settings search hide `Download on` on iOS without modifying the household setting or Android, and Search result `Get` labels show `This phone` for iPhone Direct Soulseek instead of the household Android target (still naming the Mac when searching through an online Mac Companion). | `lib/settings/auth_settings.dart`, `lib/settings/settings_page.dart`, `lib/search/search_screen.dart`, `test/iphone_download_target_test.dart` | iOS | behind iOS check |
+| T1 | **iPhone wording, Speech Recognition permission and Settings search.** File-delete permission errors no longer mention Android's *Manage All Files* on iOS; Settings → Permissions adds *Speech Recognition* (`PermissionStatus.swift` + `Speech` framework in `maian_native.podspec`); Settings search no longer hides `permissions.access` on iOS and scopes iOS/Android row keywords (`speech`/`camera`/`local network`/`ipa` vs `storage`/`apk`/`install`); greyed-out *Via Mac Companion* explains *Not available in this build.*; Punch help and fine-tuning subtitle omit headroom and bottom level bars on iOS. | `lib/library/library_controller.dart`, `lib/settings/{groups.dart,settings_page.dart,settings_search.dart,audio_dsp.dart}`, `lib/soulseek/soulseek_ui.dart`, `packages/maian_native/lib/maian_native.dart`, `packages/maian_native/ios/Classes/PermissionStatus.swift`, `packages/maian_native/ios/maian_native.podspec`, `ios/RunnerTests/RunnerTests.swift`, `test/iphone_texts_parity_test.dart` | iOS | native + Dart behind iOS check |
+| L1 | **First start can choose a folder in Files and preserves saved folders.** On iOS, tapping *Change* on the first-run music folder step opens `IosFolders.pick(download: true)` (the same Files picker Settings uses), rejects unresolvable cloud bookmarks, shows folder errors inline on the Music card (since notification permission has not been asked yet), keeps `On My iPhone → Mai An → Music` default guidance, and preserves existing `ios-files:` references across 5.3 onboarding without crashing startup if a saved folder moved or is unavailable. | `lib/onboarding/{first_run.dart,onboarding.dart}`, `lib/main.dart`, `test/first_run_test.dart` | iOS | behind `IosFolders.enabled` / `documentsDir` |
+| U2 | **iPhone notifies when a newer release is out and opens GitHub releases.** `IPhoneUpdateChecker` reuses Android's `GithubReleases.latest()` check, `update_check_at` pref, 20 s start delay, hourly poll, 23 h interval and `general.check_updates` toggle, matching `Mai-An-<version>-<build>-ios-arm64-unsigned.ipa` per `docs/RELEASING.md` (ignoring releases without an iPhone IPA, and detecting both newer SemVer and higher build numbers on the same version). Persists the discovered offer and prompted release ID across restarts so cold-start notification taps, the *Not now* Settings reminder card, and the Settings Hub subtitle survive restart without repeating the scrollable dialog, and *Check now* reports clear status text on up-to-date, newer private, or non-IPA releases. | `lib/sync/{iphone_update.dart,update_check.dart,app_sync_host.dart}`, `lib/settings/{updates_page.dart,settings_page.dart}`, `lib/{app_shell.dart,main.dart}`, `test/iphone_update_test.dart` | iOS | behind `Platform.isIOS` / `TargetPlatform.iOS` |
+
+**Overlap with builds 79–84 (`9994d2b8..126ea6f0`):** `mai_an_flutter/lib/app_shell.dart`,
+`mai_an_flutter/lib/library/library_controller.dart`, `mai_an_flutter/lib/main.dart`,
+`mai_an_flutter/lib/search/search_screen.dart`, `mai_an_flutter/lib/settings/groups.dart`,
+`mai_an_flutter/lib/settings/settings_page.dart`, `mai_an_flutter/lib/settings/settings_search.dart`,
+and `CHANGELOG.md`. (All Builds 73–84 overlap also adds `mai_an_flutter/lib/sync/friends_phone.dart`
+and `mai_an_flutter/packages/maian_native/lib/maian_native.dart`.)
+
+**Checked offline on Build 84 on a Mac (invented data, muted, loopback `127.0.0.1` only):**
+`dart format` clean across all 30 changed Dart files; `dart analyze` clean across
+`mai_an_core`, `mai_an_mac`, and `mai_an_flutter` (only the 1 pre-existing
+deprecation info on `playlist_page.dart:442`); `xcrun swiftc` against `iPhoneOS27.2.sdk`
+(`arm64-apple-ios17.0`, unsigned, no device) clean for all `maian_native` Swift
+files and `SceneDelegate.swift` (only the 1 pre-existing `#ImplicitStrongCapture`
+warning in untouched `BonjourBrowser.swift`); `host_harness/test_notifications.sh`
+(61/61); and 19 related `mai_an_flutter` test files including `app_shell_test` and
+`metadata_page_test` (205 passed, 5 skipped needing the built `maian_p2p` dylib).
+
+**Needs an iPhone:** audible friend alert sound, mute/switch behaviour and single-chime
+burst behaviour on device; tapping finished backup, offload, household download and
+Soulseek filing cards from Notification Center (warm and cold start); app icon badge
+increment (excluding muted/disabled friends), retry after granting notification
+permission, and clear on read; keeping unread job summaries while backgrounded and
+clearing >12 s plain finished-job summaries on foreground return while preserving
+failure/paused summaries, Retry cards and friend alerts; *Speech Recognition* prompt
+and status refresh in Settings → Permissions; picking a normal, refused, or cloud
+Files folder during first run (and existing saved Files folders across 5.3 onboarding);
+cold-start update notification tap, persisted *Not now* reminder, scrollable update
+dialog in landscape/large text, and opening GitHub releases in Safari.
+
 ## iPhone additions on Build 84, the audio engine left as it is (2026-12-25, local preview)
 
 **UNTESTED on an iPhone or a simulator.** iOS line (Raul). Three pieces, ported
