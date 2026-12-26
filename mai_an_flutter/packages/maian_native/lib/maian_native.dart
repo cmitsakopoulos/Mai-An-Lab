@@ -479,8 +479,8 @@ abstract final class MaianNative {
   /// Punch's live state over the last [window], as it is being heard: each
   /// band's gain (dB, the furthest from 0), its level and its running average
   /// (dBFS), what the limiter takes back (dB, ≤ 0), how far a loud song is
-  /// turned down (dB, ≤ 0), and whether audio is going through it. The
-  /// iPhone's engine answers the gains and the limiter only. Null on desktop.
+  /// turned down (dB, ≤ 0), and whether audio is going through it. Null on
+  /// desktop.
   static Future<PunchMeter?> punchMeter({
     Duration window = const Duration(milliseconds: 60),
   }) async {

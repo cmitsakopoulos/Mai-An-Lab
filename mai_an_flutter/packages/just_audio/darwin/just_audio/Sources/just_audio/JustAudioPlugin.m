@@ -30,13 +30,30 @@
             if (MaianSetPunch(call.arguments)) result(nil);
             else result([FlutterError errorWithCode:@"invalid_punch" message:@"Invalid Punch band configuration" details:nil]);
         } else if ([call.method isEqualToString:@"punchMeter"]) {
-            result(MaianPunchMeter());
+            result([instance punchMeter:call.arguments]);
         } else {
             result(FlutterMethodNotImplemented);
         }
     }];
 #endif
 }
+
+#if TARGET_OS_IOS
+/// Punch's meter for the moment being heard. The tap works about half a
+/// second ahead of the speaker, so the player says where that is. Nothing is
+/// heard while it waits for a stream's data, though its rate stays.
+- (NSDictionary *)punchMeter:(id)args {
+    NSNumber *window = [args isKindOfClass:NSDictionary.class] ? args[@"windowMs"] : nil;
+    double ms = [window isKindOfClass:NSNumber.class] ? window.doubleValue : 60;
+    for (AudioPlayer *player in _players.allValues) {
+        AVPlayerItem *item = player.player.currentItem;
+        if (!item || player.player.timeControlStatus != AVPlayerTimeControlStatusPlaying) continue;
+        return MaianPunchMeter(ms, [MaianEqualizer meterSourceOfItem:item],
+                               CMTimeGetSeconds(item.currentTime), CMTimeGetSeconds(item.duration));
+    }
+    return MaianPunchMeter(ms, 0, 0, 0);
+}
+#endif
 
 - (instancetype)initWithRegistrar:(NSObject<FlutterPluginRegistrar> *)registrar {
     self = [super init];

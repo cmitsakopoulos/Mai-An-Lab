@@ -10,6 +10,20 @@ static MTAudioProcessingTapCallbacks dsp;
 static bool floatPCM;
 static _Atomic(float) peak;
 static atomic_uint blocks;
+/// How far into the item the tap has worked.
+static _Atomic(double) reached;
+/// When (on the item's clock) the sound given to the renderer last rose
+/// from the quiet tone to the loud one.
+static _Atomic(double) rose;
+
+static CMTimeRange sourceRange;
+OSStatus ProbeSourceAudio(MTAudioProcessingTapRef tap, CMItemCount n, AudioBufferList *audio,
+                          MTAudioProcessingTapFlags *flags, CMTimeRange *range, CMItemCount *got) {
+    OSStatus status = MTAudioProcessingTapGetSourceAudio(tap, n, audio, flags, &sourceRange, got);
+    if (range) *range = sourceRange;
+    if (CMTIME_IS_NUMERIC(sourceRange.start)) atomic_store(&reached, CMTimeGetSeconds(CMTimeRangeGetEnd(sourceRange)));
+    return status;
+}
 
 static void prepare(MTAudioProcessingTapRef tap, CMItemCount n, const AudioStreamBasicDescription *f) {
     floatPCM = (f->mFormatFlags & kAudioFormatFlagIsFloat) != 0;
@@ -23,10 +37,17 @@ static void process(MTAudioProcessingTapRef tap, CMItemCount n, MTAudioProcessin
     if (*frames < 64) return;
     AudioBuffer buffer = audio->mBuffers[0];
     float max = 0;
+    static size_t quiet;
     for (size_t i = 0; i < *frames; i++) {
         size_t j = i * buffer.mNumberChannels;
         float x = floatPCM ? ((float *)buffer.mData)[j] : ((int16_t *)buffer.mData)[j] / 32768.f;
         max = fmaxf(max, fabsf(x));
+        if (fabsf(x) < 0.05f) quiet++;
+        else {
+            // A loud tone is never this low for as long as a tenth of a second.
+            if (quiet > 4800) atomic_store(&rose, CMTimeGetSeconds(sourceRange.start) + i / 48000.);
+            quiet = 0;
+        }
     }
     atomic_store(&peak, max);
     atomic_fetch_add(&blocks, 1);
@@ -45,6 +66,7 @@ OSStatus ProbeCreateTap(CFAllocatorRef allocator, const MTAudioProcessingTapCall
 // Run the same Flutter method handlers as the app without a UI or Dart VM.
 @interface Messenger : NSObject
 @property(nonatomic, strong) NSMutableDictionary<NSString *, FlutterBinaryMessageHandler> *handlers;
+@property(nonatomic, strong) id plugin;
 @end
 @implementation Messenger
 - (id)messenger { return self; }
@@ -55,6 +77,7 @@ OSStatus ProbeCreateTap(CFAllocatorRef allocator, const MTAudioProcessingTapCall
 }
 - (void)cleanUpConnection:(FlutterBinaryMessengerConnection)connection {}
 - (void)addMethodCallDelegate:(id)delegate channel:(FlutterMethodChannel *)channel {
+    self.plugin = delegate;
     [channel setMethodCallHandler:^(FlutterMethodCall *call, FlutterResult result) {
         [delegate handleMethodCall:call result:result];
     }];
@@ -90,6 +113,39 @@ static void expectPeak(NSString *stage, double db) {
     NSLog(@"%@: %.2f dBFS", stage, 20 * log10(atomic_load(&peak)));
 }
 
+/// The meter against what is heard. The tone rises 20 dB once a second. The
+/// tap gives that rise to the renderer some 400 ms before the player's clock
+/// gets there; the meter must show it when the clock does. (The sound's own
+/// rise is the measure, not the file's: AVFoundation can land a quarter of a
+/// second off when it seeks in a FLAC without a seek table.)
+static void expectMeterOnTime(Messenger *messenger, NSString *effects, AVPlayer *player) {
+    double most = -1, least = 1, before = 0, lead = 0;
+    unsigned rises = 0;
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:8];
+    while (rises < 4 && deadline.timeIntervalSinceNow > 0) {
+        __block NSDictionary *m;
+        double t = CMTimeGetSeconds(player.currentItem.currentTime);
+        [messenger call:effects method:@"punchMeter" args:@{@"windowMs": @45} reply:^(id r) { m = r; }];
+        assert([m[@"levels"] count] == [m[@"bands"] count] && [m[@"averages"] count] == [m[@"bands"] count]);
+        if ([m[@"active"] boolValue]) {
+            double level = [m[@"levels"][0] doubleValue];
+            if (before < -35 && level >= -35) {
+                double late = t - atomic_load(&rose);
+                most = fmax(most, late);
+                least = fmin(least, late);
+                rises++;
+            }
+            before = level;
+        }
+        lead = fmax(lead, atomic_load(&reached) - t);
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.003]];
+    }
+    NSLog(@"Meter: %u rises shown %+.0f to %+.0f ms from the sound's own; the tap was up to %.0f ms ahead",
+          rises, least * 1000, most * 1000, lead * 1000);
+    // The level is read 20 ms ahead of the sound, for the look-ahead.
+    assert(rises == 4 && least > -0.03 && most < 0.02 && lead > 0.1);
+}
+
 static NSDictionary *source(NSString *url) {
     return @{@"audioSource": @{@"type": @"progressive", @"id": @"music", @"uri": url,
                                @"headers": NSNull.null, @"options": NSNull.null},
@@ -103,8 +159,11 @@ int main(int argc, char **argv) {
         Messenger *messenger = [Messenger new];
         messenger.handlers = [NSMutableDictionary dictionary];
         [JustAudioPlugin registerWithRegistrar:(id)messenger];
-        AudioPlayer *audio = [[AudioPlayer alloc] initWithRegistrar:(id)messenger playerId:@"probe"
-                                                  loadConfiguration:(id)NSNull.null useLazyPreparation:YES];
+        // As the app makes it, so the meter's side of the plugin knows it.
+        [messenger call:@"com.ryanheise.just_audio.methods" method:@"init"
+                   args:@{@"id": @"probe", @"audioLoadConfiguration": NSNull.null, @"useLazyPreparation": @YES} reply:nil];
+        AudioPlayer *audio = [messenger.plugin valueForKey:@"_players"][@"probe"];
+        assert(audio);
         NSString *player = @"com.ryanheise.just_audio.methods.probe";
         NSString *effects = @"mai_an/audio_effects";
         void (^call)(NSString *, id) = ^(NSString *method, id args) {
@@ -149,8 +208,15 @@ int main(int argc, char **argv) {
                   reply:^(id r) { sought = [r isKindOfClass:NSDictionary.class]; }];
         until(@"seek across unfetched data", ^BOOL{ return sought && CMTimeGetSeconds(item.currentTime) >= 94.9; });
         expectPeak(@"Punch after seek", -24);
+        NSDictionary *(^meter)(void) = ^{
+            __block NSDictionary *m;
+            [messenger call:effects method:@"punchMeter" args:@{@"windowMs": @60} reply:^(id r) { m = r; }];
+            return m;
+        };
+        until(@"meter", ^BOOL{ return [meter()[@"active"] boolValue]; });
         call(@"pause", @{});
         assert(audio.player.rate == 0);
+        assert(![meter()[@"active"] boolValue]); // nothing is heard
         call(@"play", @{});
         expectPeak(@"Punch after resume", -24);
         NSMutableDictionary *off = [punch mutableCopy];
@@ -166,6 +232,7 @@ int main(int argc, char **argv) {
             return CMTimeGetSeconds(item.currentTime) >= 110 && 20 * log10(atomic_load(&peak)) > -14;
         });
         NSLog(@"Punch transient: %.2f dBFS", 20 * log10(atomic_load(&peak)));
+        expectMeterOnTime(messenger, effects, audio.player);
         assert(audio.player.currentItem == item && item.audioMix == mix);
         assert([cancelled isKindOfClass:FlutterError.class] && [[cancelled code] isEqualToString:@"10000000"]);
         call(@"pause", @{});

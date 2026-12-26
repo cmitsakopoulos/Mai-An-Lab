@@ -467,6 +467,7 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   to about 3 dB, so its hits have room to rise. Two new settings: Headroom
   and Between hits. The iPhone keeps its Punch as it was for now.
   *(Untested on devices.)*
+- Experimental iPhone audio changes adjust Punch, equalization and transitions between queued songs. AAC endings and mixed formats still need work.
 - **The equalizer plays what it draws** (Companion). Neighbouring bands added
   up, so all ten at +6 played at up to +8.8 dB. *(Untested on devices.)*
 - **A new player** (phone). Play sits at the bottom, with Previous, Lyrics,

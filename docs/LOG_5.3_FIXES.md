@@ -389,6 +389,12 @@ computer off: Next ten times, taps on rows, skips from the lock screen, and one
 running into the next, with no freeze**; Wi-Fi only on mobile data with a song
 dropped after it opened. `test_stream.sh` on a simulator.
 
+## iPhone audio experiment: Punch, EQ and transitions between queued songs (IA1–6, IC1–4, proposed)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| IA1–6, IC1–4 | Compare the proposed Punch and equalizer changes with the existing engine and share taps between queued items. Includes synthetic comparison and queue fixtures. | `mai_an_flutter/lib/player/punch.dart`, `mai_an_flutter/lib/settings/audio_dsp.dart`, `mai_an_flutter/lib/settings/punch_section.dart` and related fixtures | iOS, shared settings | Phone review |
+
 ## iPhone only: bare AAC files stream (RA1–RA2, 2026-12-23, local)
 
 **UNTESTED on an iPhone or a simulator.** iOS line (Raul). Made and measured on

@@ -62,12 +62,11 @@ class PunchConfig {
   final double ceilingDb, limiterReleaseMs;
 
   /// The most a loud song may be turned down so its hits have room to rise
-  /// instead of being pushed back by the limiter. Android and the Companion;
-  /// the iPhone's engine doesn't read it yet.
+  /// instead of being pushed back by the limiter.
   final double headroomDb;
 
   /// How far a boosted band is eased down between hits (0 = never, 1 = as
-  /// much as its amount says). Same engines as [headroomDb].
+  /// much as its amount says).
   final double ease;
 
   int get bands => crossoversHz.length + 1;
@@ -305,7 +304,7 @@ Map<String, PunchConfig> punchCustomPresets(Object? table) {
 Map<String, Object?> punchCustomPresetsToml(Map<String, PunchConfig> presets) =>
     {for (final e in presets.entries) e.key: e.value.values()};
 
-/// The settings to the audio sink (no-op off Android).
+/// The settings to the audio sink (no-op on desktop).
 Future<void> applyPunch(PunchConfig c) => MaianNative.punchSet(c.toNative());
 
 /// `[punch]` from config.toml; defaults (off) when absent or unreadable.

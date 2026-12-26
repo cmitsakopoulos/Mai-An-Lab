@@ -200,7 +200,8 @@
 
 - (void)enqueueItem:(AVPlayerItem *)item {
 #if TARGET_OS_IOS
-    [MaianEqualizer attachToLocalItem:item];
+    [MaianEqualizer attachToLocalItem:item player:_player];
+    [MaianEqualizer attachToQueuedStreamItem:item after:_player.items.lastObject];
 #endif
     [_player insertItem:item afterItem:nil];
 }
@@ -827,7 +828,12 @@
         switch (status) {
             case AVPlayerItemStatusReadyToPlay: {
 #if TARGET_OS_IOS
-                [MaianEqualizer attachToReadyStreamItem:playerItem];
+                [MaianEqualizer attachToReadyStreamItem:playerItem player:_player];
+                // The first song of the queue was a stream: its next one.
+                NSUInteger next = [_player.items indexOfObject:playerItem];
+                if (next != NSNotFound && ++next < _player.items.count) {
+                    [MaianEqualizer attachToQueuedStreamItem:_player.items[next] after:playerItem];
+                }
 #endif
                 if (playerItem != _player.currentItem) return;
                 // Detect buffering in different ways depending on whether we're playing

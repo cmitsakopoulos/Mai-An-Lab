@@ -1,4 +1,3 @@
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -43,29 +42,26 @@ class PunchTuning extends StatelessWidget {
         set: (v) => c.copyWith(maxBoostDb: v),
         tuning: this,
       ),
-      // The iPhone's engine doesn't have these two yet.
-      if (!Platform.isIOS) ...[
-        _Tune(
-          'Headroom',
-          'How far a loud song may be turned down to make room for its hits',
-          c.headroomDb,
-          'headroom_db',
-          step: 0.5,
-          format: (v) => v == 0 ? 'Off' : '${v.toStringAsFixed(1)} dB',
-          set: (v) => c.copyWith(headroomDb: v),
-          tuning: this,
-        ),
-        _Tune(
-          'Between hits',
-          'How far a boosted band dips between hits, so they stand out more',
-          c.ease,
-          'ease',
-          step: 0.05,
-          format: (v) => v == 0 ? 'Off' : '${(v * 100).round()}%',
-          set: (v) => c.copyWith(ease: v),
-          tuning: this,
-        ),
-      ],
+      _Tune(
+        'Headroom',
+        'How far a loud song may be turned down to make room for its hits',
+        c.headroomDb,
+        'headroom_db',
+        step: 0.5,
+        format: (v) => v == 0 ? 'Off' : '${v.toStringAsFixed(1)} dB',
+        set: (v) => c.copyWith(headroomDb: v),
+        tuning: this,
+      ),
+      _Tune(
+        'Between hits',
+        'How far a boosted band dips between hits, so they stand out more',
+        c.ease,
+        'ease',
+        step: 0.05,
+        format: (v) => v == 0 ? 'Off' : '${(v * 100).round()}%',
+        set: (v) => c.copyWith(ease: v),
+        tuning: this,
+      ),
       _Tune(
         'Memory',
         'What a hit is measured against: short for single hits, long for '

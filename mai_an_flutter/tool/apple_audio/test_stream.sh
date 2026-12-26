@@ -17,7 +17,8 @@ for file in "$src"/*.m; do
         sources+=("$file")
     fi
 done
-"${cc[@]}" -DMTAudioProcessingTapCreate=ProbeCreateTap -c "$src/MaianEqualizer.m" -o "$scratch/eq.o"
+"${cc[@]}" -DMTAudioProcessingTapCreate=ProbeCreateTap \
+    -DMTAudioProcessingTapGetSourceAudio=ProbeSourceAudio -c "$src/MaianEqualizer.m" -o "$scratch/eq.o"
 "${cc[@]}" stream_test.m "${sources[@]}" "$scratch/eq.o" -framework Flutter -Wl,-rpath,"$framework" \
     -framework Foundation -framework AVFoundation -framework MediaToolbox -framework CoreMedia -o "$scratch/stream"
 # The last 12 seconds alternate a quiet tone and a rise to the original level.

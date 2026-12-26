@@ -498,11 +498,9 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
     if (held == _comparing) return;
     setState(() => _comparing = held);
     if (!held) return _applyAll();
-    var db =
+    final db =
         (_eq ? eqLoudnessDb(_gains) : 0.0) +
         (_punch.enabled ? _loudness.db : 0.0);
-    // Nothing catches a clipped song after the iPhone's EQ.
-    if (Platform.isIOS) db = math.min(db, 0);
     unawaited(applyPunch(_punch.copyWith(enabled: false)));
     unawaited(
       d.player.value?.backend.setEqGains(

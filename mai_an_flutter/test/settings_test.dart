@@ -4,6 +4,7 @@
 // Database Management actions on a real database.
 import 'dart:io';
 
+import 'fake_backend.dart';
 import 'notice_log.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -15,10 +16,11 @@ import 'package:mai_an_lab/core/haptics.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/library/track_query.dart';
-import 'package:mai_an_lab/player/dsp.dart' show kEqCentresHz;
+import 'package:mai_an_lab/player/dsp.dart' show eqPresetBands, kEqCentresHz;
 import 'package:mai_an_lab/player/player_controller.dart';
-import 'package:mai_an_lab/player/queue_store.dart' show Prefs;
-import 'package:mai_an_lab/player/sound_curves.dart' show kPunchReachDb;
+import 'package:mai_an_lab/player/queue_store.dart' show Prefs, QueueStore;
+import 'package:mai_an_lab/player/sound_curves.dart'
+    show eqLoudnessDb, kPunchReachDb;
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/settings/settings_kit.dart';
 import 'package:mai_an_lab/settings/settings_page.dart';
@@ -161,6 +163,7 @@ void main() {
       WidgetTester tester, {
       SettingsPage? initial,
       SoulseekSession? iphoneSoulseek,
+      PlayerController? player,
       double height = 844,
     }) async {
       tester.view.physicalSize = Size(390 * 3, height * 3);
@@ -180,7 +183,7 @@ void main() {
         iphoneSoulseek: iphoneSoulseek,
         config: config,
         library: library,
-        player: ValueNotifier<PlayerController?>(null),
+        player: ValueNotifier<PlayerController?>(player),
         haptics: Haptics(const HapticsConfig(enabled: false)),
       );
       await tester.pumpWidget(
@@ -563,8 +566,58 @@ void main() {
       await tester.tap(find.text('Punch fine tuning'));
       await tester.pumpAndSettle();
       expect(find.text('Limiter release'), findsOneWidget);
+      // On every phone: the iPhone's engine has these two as well.
+      expect(find.text('Headroom'), findsOneWidget);
       expect(find.text('Between hits'), findsOneWidget);
       expect(fileToml()['dsp'], isNot(contains('punch')));
+    });
+
+    testWidgets('Audio & DSP: Compare plays the plain song just as loud', (
+      tester,
+    ) async {
+      File(ConfigStore(dir.path).path)
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          template
+              .replaceFirst(
+                RegExp('equalizer_enabled = .*'),
+                'equalizer_enabled = true',
+              )
+              .replaceFirst(
+                RegExp('active_preset = .*'),
+                'active_preset = "Rock"',
+              ),
+        );
+      final backend = FakeBackend();
+      final player = PlayerController(
+        backend: backend,
+        store: QueueStore(dir.path),
+        prefs: Prefs(dir.path),
+        libraryTracks: () async => [],
+      );
+      addTearDown(player.dispose);
+      await pumpSettings(
+        tester,
+        initial: SettingsPage.audio,
+        player: player,
+        height: 1600,
+      );
+      final rock = eqPresetBands('Rock', const {});
+      final louder = eqLoudnessDb(rock);
+      expect(louder, greaterThan(0.5));
+      final hold = await tester.startGesture(
+        tester.getCenter(find.text('Hold to compare')),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Playing without effects'), findsOneWidget);
+      // The same at every band, and louder: the engines' limiters after the
+      // EQ (the iPhone's too) keep it from clipping, so nothing cuts it to 0.
+      expect(backend.eq, hasLength(10));
+      expect(backend.eq, everyElement(closeTo(louder, 1e-9)));
+      await hold.up();
+      await tester.pumpAndSettle();
+      expect(find.text('Hold to compare'), findsOneWidget);
+      expect(backend.eq, rock);
     });
 
     for (final (name, table) in [
