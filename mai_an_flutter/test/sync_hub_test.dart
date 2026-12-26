@@ -5,6 +5,8 @@
 import 'dart:io';
 
 import 'notice_log.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart'
@@ -885,6 +887,13 @@ void main() {
         snacks.last,
         'Keeping 1 song on Test Mac · it gets it over Wi-Fi or the cable',
       );
+      // A cable alone carries nothing on an iPhone.
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      final iphone = await tester.runAsync(
+        () => m.keepOnComputer(['/music/a.flac']),
+      );
+      debugDefaultTargetPlatformOverride = null;
+      expect(iphone, endsWith('it gets it over Wi-Fi or Personal Hotspot'));
       await drain(tester);
     });
 

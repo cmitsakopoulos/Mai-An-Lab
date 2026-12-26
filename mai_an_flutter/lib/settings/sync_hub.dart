@@ -319,11 +319,13 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             leading: Icon(Icons.qr_code_scanner_rounded, size: 20),
           ),
         if (!m.isConnected)
-          const AnchoredMenuItem(
+          AnchoredMenuItem(
             value: 'find',
             label: 'Find it nearby',
-            subtitle: 'On this network or the cable',
-            leading: Icon(Icons.radar_rounded, size: 20),
+            subtitle: Theme.of(context).platform == TargetPlatform.iOS
+                ? 'On this network'
+                : 'On this network or the cable',
+            leading: const Icon(Icons.radar_rounded, size: 20),
           ),
         const AnchoredMenuItem(
           value: 'ip',
@@ -725,6 +727,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     );
   }
 
+  /// A cable alone carries nothing on an iPhone: Personal Hotspot does.
+  bool get _iphone => Theme.of(context).platform == TargetPlatform.iOS;
+
   /// The songs the computer has waiting for this phone, while there are any.
   Widget? _waitingTile() {
     final n = m.pendingFromMac, held = m.heldForHome;
@@ -737,8 +742,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       ),
       title: 'Download $songs song${songs == 1 ? '' : 's'}',
       subtitle: held > 0
-          ? 'Waiting for a free connection: home, the cable, or a direct '
-                'path on Wi-Fi'
+          ? 'Waiting for a free connection: home, '
+                '${_iphone ? 'the computer on your Personal Hotspot' : 'the cable'}, '
+                'or a direct path on Wi-Fi'
           : 'Ready on the computer',
       onTap: _downloadTransfers,
     );
@@ -798,7 +804,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           'lower res holds every song converted smaller, in the quality you '
           'pick. Independent holds what you add here and the songs you mark '
           '(their ⋯ menu, Keep on this phone); the rest is grey and streams. '
-          'Songs come on Wi-Fi or the cable only, never over mobile data. '
+          'Songs come on Wi-Fi or '
+          '${_iphone ? 'with the computer on your Personal Hotspot' : 'the cable'} '
+          'only, never over mobile data. '
           'Changing this never deletes a song: Free up space does that, and '
           'never removes a song you marked. Whether songs stream, and over '
           'mobile data, is Stream songs alone. Each device chooses for '

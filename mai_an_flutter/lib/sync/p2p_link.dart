@@ -408,8 +408,9 @@ String? p2pPathLabel(Map<String, Object?> status) {
 
 /// Why this end's network keeps links on a relay, from iroh's network
 /// check in a [P2pTunnel.status] (`net`, 5.3 R2), or null when nothing on
-/// this side stands in the way (or no check has run yet).
-String? p2pWhyRelayed(Map<String, Object?> status) {
+/// this side stands in the way (or no check has run yet). On an [iphone] a
+/// cable alone carries nothing: Personal Hotspot does.
+String? p2pWhyRelayed(Map<String, Object?> status, {bool iphone = false}) {
   final net = status['net'];
   if (net is! Map) return null;
   if (net['captive_portal'] == true) {
@@ -420,8 +421,9 @@ String? p2pWhyRelayed(Map<String, Object?> status) {
   }
   if (_sharesPublicIp(net['global_v4'], status['peer_addrs'])) {
     return 'This network keeps devices apart (client isolation), so they '
-        'meet through the relay. A USB cable, or a hotspot one of them '
-        'joins, is much faster';
+        'meet through the relay. '
+        '${iphone ? "The computer on this phone's Personal Hotspot" : 'A USB cable, or a hotspot one of them joins,'} '
+        'is much faster';
   }
   if (net['symmetric'] == true) {
     return 'The router here gives every connection a new port (symmetric '
@@ -476,6 +478,7 @@ String? p2pDialLine(
   String here = 'this phone',
   String far = 'at its home address',
   bool weak = false,
+  bool iphone = false,
 }) {
   final relayed = p2pRelayed(status);
   if (relayed == null) return null;
@@ -494,7 +497,7 @@ String? p2pDialLine(
       ? "$name's network blocks UDP"
       : strict
       ? 'both sides are behind strict NAT'
-      : switch (p2pWhyRelayed(status)) {
+      : switch (p2pWhyRelayed(status, iphone: iphone)) {
           final w? => '${w[0].toLowerCase()}${w.substring(1)}',
           null when peer?['strict'] == true =>
             "$name's router gives every connection a new port (strict NAT)",
@@ -515,10 +518,12 @@ typedef RelayTip = ({String title, String detail});
 
 /// The [RelayTip] for a link that stays relayed ([name] and [peer] as in
 /// [p2pDialLine]), or null when the network check found nothing to act on.
+/// On an [iphone] a cable alone carries nothing: Personal Hotspot does.
 RelayTip? p2pRelayTip(
   Map<String, Object?> status, {
   required String name,
   Map<Object?, Object?>? peer,
+  bool iphone = false,
 }) {
   final net = status['net'];
   if (p2pRelayed(status) != true || net is! Map) return null;
@@ -531,18 +536,23 @@ RelayTip? p2pRelayTip(
   if (p2pKeptApart(status)) {
     return (
       title: 'This Wi-Fi keeps your devices apart',
-      detail:
-          'Songs play in lower quality. For full speed plug in the USB '
-          'cable, let $name join this phone\'s hotspot, or switch this '
-          'phone to mobile data.',
+      detail: iphone
+          ? 'Songs play in lower quality. For full speed turn on Personal '
+                'Hotspot and let $name join it, or switch this phone to '
+                'mobile data.'
+          : 'Songs play in lower quality. For full speed plug in the USB '
+                'cable, let $name join this phone\'s hotspot, or switch this '
+                'phone to mobile data.',
     );
   }
   if (net['udp_v4'] != true && net['udp_v6'] != true) {
     return (
       title: 'This network blocks direct links',
-      detail:
-          'Songs play in lower quality. Another network, or the USB cable, '
-          'gives full speed.',
+      detail: iphone
+          ? 'Songs play in lower quality. Another network, or $name on this '
+                'phone\'s Personal Hotspot, gives full speed.'
+          : 'Songs play in lower quality. Another network, or the USB cable, '
+                'gives full speed.',
     );
   }
   if (peer == null) return null;

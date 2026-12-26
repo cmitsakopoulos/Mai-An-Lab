@@ -851,8 +851,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     refuseFill: () async {
       await sync.refreshLinkCost();
       if (sync.linkCost?.metered != true) return null;
-      return 'The phone is on mobile data: songs are copied to the computer '
-          'on Wi-Fi or the cable.';
+      return fillWaitsForWifi;
     },
   ).registerRpc(sync.rpc);
   // Songs this phone hasn't got, played from the device that has them

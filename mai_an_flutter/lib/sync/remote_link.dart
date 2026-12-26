@@ -566,9 +566,13 @@ class RemoteLink extends ChangeNotifier {
     }
   }
 
-  static const notKnown =
+  /// A cable alone carries nothing on an iPhone: Personal Hotspot does.
+  static bool get _iphone => defaultTargetPlatform == TargetPlatform.iOS;
+
+  static String get notKnown =>
       "The computer doesn't know this phone any more. Connect at home or "
-      'over the cable, or scan its QR code, to pair again.';
+      '${_iphone ? "with the computer on this phone's Personal Hotspot" : 'over the cable'}, '
+      'or scan its QR code, to pair again.';
 
   /// Why the tunnel doesn't reach the Mac (A7), for Companion & Sync; null
   /// while it's connected, not running, or still trying for the first time.
@@ -629,7 +633,9 @@ class RemoteLink extends ChangeNotifier {
           'url': url,
           'error':
               "The relay at $url doesn't answer, so the computer can't be reached "
-              'from away. Wi-Fi at home and the cable still work.',
+              'from away. Wi-Fi at home and '
+              '${_iphone ? "the computer on this phone's Personal Hotspot" : 'the cable'} '
+              'still work.',
         };
         debugPrint('Remote link: relay check failed: $e');
       } finally {

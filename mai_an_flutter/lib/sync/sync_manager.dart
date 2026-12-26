@@ -132,6 +132,14 @@ String _plural(int n, String noun) => '$n $noun${n != 1 ? 's' : ''}';
 const _refused = {61, 111};
 const _unreachable = {65, 51, 113, 101};
 
+bool get _iphone => defaultTargetPlatform == TargetPlatform.iOS;
+
+/// What joins the phone and the computer when the network won't. A cable
+/// alone carries nothing on an iPhone.
+String get _ownLink => _iphone
+    ? "your phone's Personal Hotspot"
+    : "your phone's hotspot or a USB cable";
+
 /// `_explain_connect_error`: why host:port didn't answer, in terms the user
 /// can act on. Refused: the Mac is reachable and its server is off. Silence:
 /// the network (or the Mac being away) is in the way.
@@ -144,8 +152,7 @@ String explainConnectError(Object ex, String host, int port) {
   if (ex is TimeoutException || (code != null && _unreachable.contains(code))) {
     return 'No answer from $host. Either the computer is asleep or on another '
         'network, or this network keeps devices apart (office, campus, hotel '
-        'and guest Wi-Fi often do). Then only your phone\'s hotspot or a USB '
-        'cable will work.';
+        'and guest Wi-Fi often do). Then only $_ownLink will work.';
   }
   if (ex is CompanionHttpError || ex is _NotACompanion) {
     return "Something answered at $host:$port, but it isn't the Mai-An "
@@ -1378,6 +1385,7 @@ class CompanionSyncManager extends ChangeNotifier {
       name: name,
       peer: r.macReach,
       weak: LinkPace.of(_computerUidNow()).weak || FileRangeService.pace.weak,
+      iphone: _iphone,
     );
     if (line == null) return null;
     // An older computer says nothing of its network: mobile data's usual
@@ -2044,7 +2052,9 @@ class CompanionSyncManager extends ChangeNotifier {
     if (r == null || !r.available || computerSlept != null) return null;
     if (!r.enrolled) {
       return 'Away from home this phone reaches the computer once it has '
-          'connected at home or over the cable, or scanned its QR code.';
+          'connected at home or over '
+          '${_iphone ? 'Personal Hotspot' : 'the cable'}, '
+          'or scanned its QR code.';
     }
     return r.trouble;
   }
@@ -2662,13 +2672,13 @@ class CompanionSyncManager extends ChangeNotifier {
     final onLan = isPrivateIpv4(myIp) && !myIp.startsWith('127.');
     if (!onLan) {
       return "This phone isn't on a local network (its address is $myIp). "
-          "Join the computer's Wi-Fi, or use your phone's hotspot or a USB cable.";
+          "Join the computer's Wi-Fi, or use $_ownLink.";
     }
     return 'No computer answered. This phone is $myIp. Check Companion Server is '
         'on; if the address the computer shows starts differently, the two '
         "aren't on the same network. If it matches, type it under Add a computer: "
         'when that fails too, this network keeps devices apart, and only '
-        "your phone's hotspot or a USB cable will work.";
+        '$_ownLink will work.';
   }
 
   Future<String> connectManual(String h, int port) async {
@@ -3539,7 +3549,8 @@ class CompanionSyncManager extends ChangeNotifier {
             'on its own$tail';
       }
       return 'Keeping ${_plural(marked, 'song')} on $mac · it gets '
-          '${marked == 1 ? 'it' : 'them'} over Wi-Fi or the cable$tail';
+          '${marked == 1 ? 'it' : 'them'} over Wi-Fi or '
+          '${_iphone ? 'Personal Hotspot' : 'the cable'}$tail';
     } on CompanionAuthError {
       await _dropCurrent();
       _setDisconnected('Pairing was revoked on the computer');

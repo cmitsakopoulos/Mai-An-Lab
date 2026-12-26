@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart' show CopyChoice, StreamFailed;
 
@@ -48,10 +49,14 @@ String? cannotGet(Track t) {
   return 'Only another phone has it, and this phone gets songs from a computer.';
 }
 
-/// When a song kept now comes, for the Keep row and the snack.
+/// When a song kept now comes, for the Keep row and the snack. A cable alone
+/// carries nothing on an iPhone: Personal Hotspot does.
 String keepWhenLabel(KeepWhen w) => switch (w) {
   KeepWhen.now => 'Comes now',
-  KeepWhen.freePath => 'Comes on Wi-Fi or the cable, streams until then',
+  KeepWhen.freePath =>
+    'Comes on Wi-Fi or '
+        '${defaultTargetPlatform == TargetPlatform.iOS ? 'your Personal Hotspot' : 'the cable'}, '
+        'streams until then',
   KeepWhen.inReach => 'Comes when the computer is in reach',
 };
 

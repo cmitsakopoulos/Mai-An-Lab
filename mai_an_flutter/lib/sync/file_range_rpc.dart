@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:mai_an_core/catalogue.dart'
     show FormatProfile, LinkPace, StreamWatch, maxRangeBytes, variantFormat;
 
@@ -17,6 +19,13 @@ typedef OwnFileFinder =
 /// Once [cancel] completes it stops sending and fails.
 typedef BlobUpload =
     Future<String> Function(List<int> bytes, Future<void>? cancel);
+
+/// What the computer is told when its fill asks for songs on mobile data
+/// (5.3 H3). A cable alone carries nothing on an iPhone: Personal Hotspot
+/// does.
+String get fillWaitsForWifi =>
+    'The phone is on mobile data: songs are copied to the computer on Wi-Fi'
+    '${defaultTargetPlatform == TargetPlatform.iOS ? ", or with the computer on the phone's Personal Hotspot." : ' or the cable.'}';
 
 /// Any part of one of the phone's files (5.0 D2.4), for a device that
 /// streams it: the phone's half of `GET /api/v1/file`, over the link it

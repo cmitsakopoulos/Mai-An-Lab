@@ -312,6 +312,7 @@ extension SyncPaths on CompanionSyncManager {
       r.status(),
       name: _macName('the computer'),
       peer: r.macReach,
+      iphone: defaultTargetPlatform == TargetPlatform.iOS,
     );
   }
 
