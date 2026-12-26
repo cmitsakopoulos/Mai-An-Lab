@@ -9,7 +9,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart' show FontLoader, PlatformException;
+import 'package:flutter/services.dart'
+    show FontLoader, MethodChannel, PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/song_match.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
@@ -127,6 +128,7 @@ final colour = {
 };
 
 void main() {
+  const channel = MethodChannel('com.flet.flet_audio_service/decode');
   final shot = GlobalKey();
   late _Shop shop;
   final saves = <(Map<String, Object?>, PictureChange?)>[];
@@ -149,6 +151,9 @@ void main() {
   tearDown(() {
     LibraryEdits.setUp();
     MaianNative.pictureOf = null;
+    MaianNative.picturePlatformForTesting = null;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null);
   });
 
   Future<void> settle(WidgetTester tester) async {
@@ -259,6 +264,90 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Save'));
     await settle(tester);
   }
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets('$platform photo channel, preview and song scope', (
+      tester,
+    ) async {
+      MaianNative.picturePlatformForTesting = platform;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var calls = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'pickPicture');
+        expect(call.arguments, {'maxPx': 500, 'maxBytes': 40000});
+        calls++;
+        if (calls == 1) return null;
+        if (calls == 2) {
+          throw PlatformException(code: 'unreadable', message: 'Unreadable.');
+        }
+        return colour['teal'];
+      });
+      await open(tester, EditKind.song, _song);
+      final pick = find.text('Pick a photo');
+      await tap(tester, pick);
+      expect(canSave(tester), isFalse);
+      await tap(tester, pick);
+      expect(
+        find.text('Unreadable.'),
+        platform == TargetPlatform.iOS ? findsOneWidget : findsNothing,
+      );
+      expect(canSave(tester), isFalse);
+      await tap(tester, pick);
+      expect(find.text('Unreadable.'), findsNothing);
+      expect(find.byType(Image), findsOneWidget);
+      expect(saves, isEmpty);
+      expect(shop.asked, isEmpty);
+      await tap(tester, find.text('Only this song'));
+      await done(tester);
+      expect(calls, 3);
+      expect(saves.single.$2!.songOnly, isTrue);
+      expect(saves.single.$2!.picture!.bytes, colour['teal']);
+      expect(saves.single.$2!.picture!.url, isNull);
+    });
+  }
+
+  testWidgets('one pending photo, no early save or late update after close', (
+    tester,
+  ) async {
+    final pending = Completer<Uint8List?>();
+    var calls = 0;
+    MaianNative.pictureOf = () {
+      calls++;
+      return pending.future;
+    };
+    await open(tester, EditKind.artist, _artist);
+    await type(tester, 'name', 'Anna');
+    expect(canSave(tester), isTrue);
+    final pick = find.text('Pick a photo');
+    await show(tester, pick);
+    await tester.tap(pick);
+    await tester.tap(pick);
+    await tester.pump();
+    expect(calls, 1);
+    expect(canSave(tester), isFalse);
+    await tap(tester, find.byTooltip('Close without saving'));
+    expect(find.byType(EditSheet), findsNothing);
+    pending.complete(colour['plum']);
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(saves, isEmpty);
+  });
+
+  testWidgets('cancel or a bad photo leaves the online choice intact', (
+    tester,
+  ) async {
+    MaianNative.pictureOf = () async => null;
+    await open(tester, EditKind.album, _album);
+    await tap(tester, find.text('Find one online'));
+    await tap(tester, find.bySemanticsLabel(RegExp(r'^Cover of Roads \(plum')));
+    await tap(tester, find.text('Pick a photo'));
+    expect(canSave(tester), isTrue);
+    MaianNative.pictureOf = () async => Uint8List(10);
+    await tap(tester, find.text('Pick a photo'));
+    expect(find.text('This picture can’t be read.'), findsOneWidget);
+    await done(tester);
+    expect(saves.single.$2!.picture!.url, contains('plum'));
+  });
 
   testWidgets('a song: only what was changed is saved', (tester) async {
     await open(tester, EditKind.song, _song);
@@ -473,6 +562,7 @@ void main() {
   });
 
   testWidgets('large letters fit', (tester) async {
+    MaianNative.picturePlatformForTesting = TargetPlatform.iOS;
     tester.platformDispatcher.textScaleFactorTestValue = 1.8;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     for (final (kind, item) in [
@@ -482,6 +572,8 @@ void main() {
       (EditKind.playlist, _playlist),
     ]) {
       await open(tester, kind, item);
+      await show(tester, find.text('Pick a photo'));
+      expect(find.text('Pick a photo').hitTestable(), findsOneWidget);
       await tap(tester, find.text('Find one online'));
       expect(tester.takeException(), isNull, reason: '$kind');
       await tester.pumpWidget(const SizedBox());
@@ -494,6 +586,11 @@ void main() {
     late LibraryController lib;
     var learnt = 0;
     LibraryEdits.setUp(factsChanged: () => learnt++);
+    MaianNative.picturePlatformForTesting = TargetPlatform.iOS;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'pickPicture' ? colour['sand'] : null,
+    );
     await tester.runAsync(() async {
       repo = await LibraryRepository.open(
         '${dir.path}/library.db',
@@ -546,6 +643,7 @@ void main() {
     await tap(tester, find.byTooltip('Take Ann & Bo off'));
     await type(tester, 'by', 'Ann');
     await type(tester, 'title', 'Two');
+    await tap(tester, find.text('Pick a photo'));
     await done(tester);
     await settle(tester);
     expect(saved, isTrue);
@@ -553,6 +651,13 @@ void main() {
     expect(learnt, 1);
     final t = lib.allTracks.single;
     expect((t.title, t.artist), ('Two', 'Ann'));
+    await tester.runAsync(() async {
+      final uid = await repo.songUidAt('${dir.path}/1.flac');
+      final item = await repo.readEdit(EditKind.song, uid: uid);
+      final hash = ArtPicture(colour['sand']!).hash;
+      expect(item!['picture'], {'hash': hash, 'chosen': true});
+      expect(await repo.artThumb(hash), colour['sand']);
+    });
     lib.dispose();
     await tester.runAsync(repo.close);
     dir.deleteSync(recursive: true);

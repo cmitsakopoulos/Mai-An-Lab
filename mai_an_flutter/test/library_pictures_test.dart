@@ -1,6 +1,7 @@
 // Covers and artists' pictures the library keeps, on the phone (5.3): only
 // once switched on, the files' own left alone, shown for streamed songs and
 // in the artists' list.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -14,6 +15,7 @@ import 'package:mai_an_core/catalogue.dart' show DeviceCan;
 import 'package:mai_an_core/song_match.dart';
 import 'package:mai_an_lab/core/app_config.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/library/edit_sheet.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/library/library_pictures.dart';
 import 'package:mai_an_lab/library/song_cover.dart';
@@ -23,6 +25,7 @@ import 'package:mai_an_lab/metadata/song_facts.dart';
 import 'package:mai_an_lab/metadata/song_facts_view.dart' show foundLine;
 import 'package:mai_an_lab/metadata/workbench_controller.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
+import 'package:maian_native/maian_native.dart';
 
 // 64x64 of one colour each.
 final _red = base64Decode(
@@ -301,6 +304,68 @@ void main() {
       expect(await LibraryPictures.file('../../x'), isNull);
     });
   });
+
+  for (final kind in EditKind.values) {
+    testWidgets('a local photo survives Save and readback for ${kind.name}', (
+      tester,
+    ) async {
+      await tester.runAsync(open);
+      addTearDown(() async {
+        MaianNative.pictureOf = null;
+        await shut();
+      });
+      MaianNative.pictureOf = () async => _teal;
+      final id = kind == EditKind.playlist
+          ? await tester.runAsync(() => repo.createPlaylist('Mix'))
+          : 1;
+      final item = (await tester.runAsync(() => repo.readEdit(kind, id: id)))!;
+      final uid = item['uid']! as String;
+      final words = (await tester.runAsync(repo.editWords))!;
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final saved = Completer<String?>();
+      late PictureChange picked;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Tokens.theme(),
+          home: const Scaffold(),
+          initialRoute: '/edit',
+          routes: {
+            '/edit': (_) => Scaffold(
+              body: EditSheet(
+                kind: kind,
+                item: item,
+                words: words,
+                onSave: (changes, photo) {
+                  expect(changes, isEmpty);
+                  picked = photo!;
+                  return saved.future;
+                },
+              ),
+            ),
+          },
+        ),
+      );
+      final pick = find.text('Pick a photo');
+      expect(pick.hitTestable(), findsOneWidget);
+      await tester.tap(pick);
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+      expect(await tester.runAsync(() => repo.artThumb(_hash(_teal))), isNull);
+      await tester.tap(find.text('Save'));
+      final applied = await tester.runAsync(
+        () => repo.applyEdit(kind, uid, const {}, picture: picked),
+      );
+      expect(applied, isTrue);
+      saved.complete(null);
+      await tester.pumpAndSettle();
+      final after = await tester.runAsync(() => repo.readEdit(kind, uid: uid));
+      expect(after!['picture'], {'hash': _hash(_teal), 'chosen': true});
+      expect(await tester.runAsync(() => repo.artThumb(_hash(_teal))), _teal);
+      expect(fetched, isEmpty);
+    });
+  }
 
   testWidgets('the list, on a small phone', (tester) async {
     tester.view.physicalSize = const Size(360 * 2, 700 * 2);
