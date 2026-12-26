@@ -61,7 +61,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   A song: title, artists, guests, album, cover, year, genre and track number.
   An album: name, artist, year and cover, for all its songs. An artist: name,
   picture, genres and country. A playlist: name, colour and cover. Pictures
-  are found online or are your own. The Companion also edits several selected
+  are found online or are your own. On iPhone, **Pick a photo** opens Photos
+  and shares just the one you select with Mai An. Save keeps a square copy
+  in the library. The Companion also edits several selected
   songs together. Your edits always win over what was looked up and reach all
   your devices. What you type goes into your music files too; pictures you
   choose stay in the library. This replaces the artist editor and the

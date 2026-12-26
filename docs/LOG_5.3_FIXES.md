@@ -17,6 +17,33 @@ Companion (`mai_an_mac`) needs anything more. A row says when it does.
 On the next writable open the existing trigger check rebuilds the counts and
 the search index once. Untested on devices.
 
+## Pick a photo on iPhone (2026-12-26)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| Edit | Songs, albums, artists and playlists use the same **Pick a photo** button as Android. Photos gives the app only the selected image. Edit previews a square copy and keeps it on Save, with the existing song or album choice. | `lib/library/edit_sheet.dart`, `packages/maian_native/lib/maian_native.dart`, `ios/Classes/{MaianPcmPlugin,ArtworkPicker,ArtworkPhoto}.swift` in the plugin | iPhone | Requires a native build. No library permission. |
+
+The picker reads the provider’s temporary file, applies orientation, crops the
+center and writes a fresh JPEG without the original metadata. Android’s size
+and quality steps keep it within 500 px and 40,000 bytes. Cancel leaves the
+current choice alone. Closing Edit cancels its own in-flight request, so a
+slow download cannot block the next Edit. A two-minute timeout is the last
+resort for a provider that never replies. The saved thumbnail participates
+in normal library sync.
+
+From `mai_an_flutter`, run `flutter test test/edit_sheet_test.dart test/library_pictures_test.dart`.
+On a Mac, run `swiftc packages/maian_native/ios/Classes/ArtworkPhoto.swift packages/maian_native/ios/host_harness/artwork_main.swift -o "$TMPDIR/artwork-check" && "$TMPDIR/artwork-check"`
+for the synthetic image checks. RunnerTests covers missing presentation,
+cancellation, late callbacks, timeout and an unreadable provider.
+
+Run `tool/artwork_picker/run.sh` from `mai_an_flutter` with Xcode, an iOS
+simulator runtime, Flutter dependencies cached and CocoaPods installed. It
+builds the committed source in a temporary directory, creates an iPhone 16
+simulator and injects a synthetic image. XCUITest uses the real Photos UI and
+Flutter Edit sheet, cancels a second pick, swipes away a third, saves and
+checks the JPEG read back from a temporary library. The script removes the
+simulator on exit. Physical iPhone and live iCloud tests remain open.
+
 ## Companion pairing instructions (CW1, 2026-12-26)
 
 | ID | Change | Files | Platforms | iOS |
