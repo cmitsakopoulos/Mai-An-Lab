@@ -604,6 +604,8 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- In the Companion Hub, Backup and database buttons move below the text
+  when the panel is narrow, keeping the description readable.
 - **Pictures no longer flicker when an artist opens or closes** (phone). Every
   row below it was thrown away and made again, twice per tap; now the rows stay
   and only move. Albums and Genres use the same list, so they gain too.
