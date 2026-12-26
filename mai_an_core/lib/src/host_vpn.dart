@@ -203,9 +203,18 @@ final class HostVpnGuard {
       _dnsPort.toString(),
       host,
     ]);
+    // The answer counts only if the VPN still holds in a check begun after
+    // it. One already running may have read the routes before.
+    if (_checking case final running?) await running;
+    final verdict = await check();
+    if (!verdict.ok) throw StateError(verdict.reason);
     final address = InternetAddress.tryParse(ip);
     if (address == null || address.type != InternetAddressType.IPv4) {
       throw StateError('The VPN resolver returned no IPv4 address.');
+    }
+    // The one address routed around the VPN is never a destination.
+    if (path.endpoint.isNotEmpty && address.address == path.endpoint) {
+      throw StateError("The server's address is routed around the VPN.");
     }
     return address;
   }
@@ -215,6 +224,13 @@ final class HostVpnGuard {
     final path = _path;
     if (path == null) {
       throw StateError('Check the host VPN before downloading.');
+    }
+    // The relay resolves inside the helper, so it can't refuse the address
+    // routed around the VPN. Nothing uses it today: stay closed instead.
+    if (path.endpoint.isNotEmpty) {
+      throw StateError(
+        'HTTP downloads need a VPN that routes every public address.',
+      );
     }
     final client = HttpClient()..findProxy = (_) => 'DIRECT';
     client.connectionFactory = (uri, proxy, proxyPort) async {

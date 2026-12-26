@@ -93,7 +93,14 @@ void main() {
   /// A VPN guard over a fixture monitor: writing a line to [monitor]
   /// makes it report the network changed.
   HostVpnGuard guard() => testHostVpnGuard(
-    () async => (name: 'utun9', index: 9, address: '10.8.0.2', dns: ''),
+    () async => (
+      name: 'utun9',
+      index: 9,
+      address: '10.8.0.2',
+      dns: '',
+      verifiedDns: '',
+      endpoint: '',
+    ),
     helper: '/usr/bin/true',
     interval: const Duration(hours: 1),
     startMonitor: () async => monitor = await Process.start('/bin/sh', [
@@ -176,6 +183,77 @@ void main() {
     );
     expect(s.phase, SoulseekPhase.offline);
     expect(links.single.closed, isTrue);
+    s.dispose();
+  });
+
+  test('a DNS timeout is named, sends no login and is not retried', () async {
+    // Answers the guard's probe; a lookup waits, then fails as maian-vpn does.
+    final helper = File('${tmp.path}/helper');
+    await helper.writeAsString(
+      '#!/bin/sh\n[ "\$1" = resolve ] || exit 0\necho x >>${tmp.path}/lookups\n'
+      'sleep 1\necho "The VPN\'s DNS didn\'t answer in time." >&2\nexit 1\n',
+    );
+    await Process.run('chmod', ['+x', helper.path]);
+    final plat = HostSoulseekPlatform(
+      identity: () async =>
+          const EngineIdentity(installed: true, trusted: true),
+      newGuard: () => testHostVpnGuard(
+        () async => (
+          name: 'utun9',
+          index: 9,
+          address: '10.8.0.2',
+          dns: '',
+          verifiedDns: '',
+          endpoint: '',
+        ),
+        helper: helper.path,
+        interval: const Duration(hours: 1),
+        startMonitor: () =>
+            Process.start('/bin/sh', ['-c', 'echo READY; read line']),
+      ),
+    );
+    final s = SoulseekSession(
+      platform: plat,
+      config: () => const SoulseekConfig(
+        enabled: true,
+        username: 'me',
+        password: 'pw',
+        listenPort: 50000,
+      ),
+      engineFor: (_) => HostSoulseekEngine(
+        launch: () async {
+          final link = FakeLink();
+          links.add(link);
+          return link;
+        },
+        guard: () => plat.guard,
+        serverHost: 'server.invalid',
+        renewEvery: const Duration(milliseconds: 100),
+      ),
+      store: SoulseekStore('${tmp.path}/store.json'),
+      reconnectFloor: Duration.zero,
+    );
+    await expectLater(
+      s.goOnline(),
+      throwsA(
+        isA<SoulseekBlockedException>().having(
+          (e) => e.message,
+          'message',
+          "Could not log in: The VPN's DNS didn't answer in time.",
+        ),
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(s.phase, SoulseekPhase.offline);
+    final link = links.single;
+    expect(link.closed, isTrue);
+    expect(link.methods, isNot(contains('connect')));
+    expect(
+      link.methods.where((m) => m == 'vpnGuard').length,
+      greaterThan(2),
+      reason: 'the lease is renewed while the lookup waits',
+    );
+    expect(File('${tmp.path}/lookups').readAsLinesSync(), hasLength(1));
     s.dispose();
   });
 

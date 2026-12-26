@@ -70,6 +70,8 @@ Future<void> main(List<String> args) async {
       index: loop.index,
       address: '127.0.0.1',
       dns: '127.0.0.1',
+      verifiedDns: '',
+      endpoint: '',
     ),
     dnsPort: endpoint.port,
     startMonitor: () async => monitor = await Process.start('/bin/sh', [
