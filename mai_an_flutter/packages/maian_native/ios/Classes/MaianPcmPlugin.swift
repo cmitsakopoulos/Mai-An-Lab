@@ -10,6 +10,8 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
   private var watchingLink = false
   private var lastPath: [String: AnyHashable]?
   private var decodeChannel: FlutterMethodChannel?
+  private var registrar: FlutterPluginRegistrar?
+  private var artworkPicker: ArtworkPicker?
   private let haptics = HapticsPlayer()
   let bonjour = BonjourBrowser()
 
@@ -20,6 +22,7 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
     let channel = FlutterMethodChannel(
       name: "com.flet.flet_audio_service/decode", binaryMessenger: registrar.messenger())
     let plugin = MaianPcmPlugin()
+    plugin.registrar = registrar
     registrar.addMethodCallDelegate(plugin, channel: channel)
     let app = FlutterMethodChannel(name: "mai_an/app", binaryMessenger: registrar.messenger())
     registrar.addMethodCallDelegate(plugin, channel: app)
@@ -59,6 +62,22 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
       "at": Int64(Date().timeIntervalSince1970 * 1000)])
   }
 
+  // A new sheet may open before the outgoing route finishes disposal.
+  // Supersede its provider, never an already visible Photos sheet.
+  func beginArtworkPick(_ arguments: Any?, result: @escaping FlutterResult) -> ArtworkPicker? {
+    if let active = artworkPicker {
+      guard active.isLoading, let id = (arguments as? [String: Any])?["requestId"] as? Int,
+            id != active.requestId else { result(nil); return nil }
+      active.cancel()
+    }
+    let request = ArtworkPicker(arguments: arguments) { [weak self] value in
+      self?.artworkPicker = nil
+      result(value)
+    }
+    artworkPicker = request
+    return request
+  }
+
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     if call.method == "state" {
       watchingLink = true
@@ -70,6 +89,15 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
     if call.method == "takeNotificationRoutes" { MaianNotifications.shared.channel = decodeChannel }
     if MaianNotifications.shared.handle(call, result: result) { return }
     switch call.method {
+    case "cancelPicture":
+      if let id = call.arguments as? Int, artworkPicker?.requestId == id {
+        artworkPicker?.cancel()
+      }
+      result(nil)
+      return
+    case "pickPicture":
+      beginArtworkPick(call.arguments, result: result)?.present(from: registrar?.viewController)
+      return
     case "availableDownloadBytes", "shareSavedDownload", "isPlayableDownload":
       guard let path = call.arguments as? String else {
         result(FlutterError(code: "PATH", message: "Expected a saved file path.", details: nil))

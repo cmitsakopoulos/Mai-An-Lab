@@ -111,7 +111,110 @@ final class CompanionDownloadPowerTests: XCTestCase {
   }
 }
 
+private final class PendingPhoto: NSItemProvider, @unchecked Sendable {
+  let progress = Progress(totalUnitCount: 1)
+  var complete: (@Sendable (URL?, Error?) -> Void)?
+
+  override func loadFileRepresentation(forTypeIdentifier typeIdentifier: String,
+      completionHandler: @escaping @Sendable (URL?, Error?) -> Void) -> Progress {
+    complete = completionHandler
+    return progress
+  }
+}
+
 final class RunnerTests: XCTestCase {
+  @MainActor func testPhotoSupersessionTimeoutAndLateCallbacks() throws {
+    let plugin = MaianPcmPlugin()
+    var replies: [String] = []
+    func start(_ id: Int) throws -> ArtworkPicker {
+      try XCTUnwrap(plugin.beginArtworkPick(["requestId": id]) { value in
+        replies.append((value as? FlutterError)?.code ?? (value == nil ? "cancel" : "unexpected"))
+      })
+    }
+    func close(_ id: Int) {
+      plugin.handle(FlutterMethodCall(methodName: "cancelPicture", arguments: id)) {
+        XCTAssertNil($0)
+      }
+    }
+    let old = try start(1), first = PendingPhoto()
+    old.selected(first)
+    let current = try start(2), second = PendingPhoto()
+    XCTAssertTrue(first.progress.isCancelled)
+    current.selected(second)
+    close(1)
+    old.providerTimedOut()
+    first.complete?(nil, nil)
+    XCTAssertEqual(replies, ["cancel"])
+    XCTAssertFalse(second.progress.isCancelled)
+    current.providerTimedOut()
+    XCTAssertTrue(second.progress.isCancelled)
+    second.complete?(nil, nil)
+    let last = try start(3), third = PendingPhoto()
+    last.selected(third)
+    let drained = expectation(description: "late replies have reached main")
+    DispatchQueue.main.async { drained.fulfill() }
+    withExtendedLifetime((old, current)) { wait(for: [drained], timeout: 5) }
+    close(3)
+    XCTAssertTrue(third.progress.isCancelled)
+    XCTAssertEqual(replies, ["cancel", "unreadable", "cancel"])
+  }
+
+  @MainActor func testSelectedPhotoReturnsJustTheBoundedJPEG() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try png(side: 240, red: 0.7).write(to: url)
+    let provider = try XCTUnwrap(NSItemProvider(contentsOf: url))
+    let done = expectation(description: "photo bytes")
+    let request = ArtworkPicker(arguments: ["maxPx": 72, "maxBytes": 8000]) { value in
+      defer { done.fulfill() }
+      XCTAssertTrue(Thread.isMainThread)
+      guard let data = (value as? FlutterStandardTypedData)?.data else {
+        XCTFail("Expected JPEG bytes")
+        return
+      }
+      XCTAssertTrue(data.starts(with: [0xff, 0xd8]))
+      XCTAssertLessThanOrEqual(data.count, 8000)
+      XCTAssertEqual(UIImage(data: data)?.size, CGSize(width: 72, height: 72))
+    }
+    request.selected(provider)
+    withExtendedLifetime(request) { wait(for: [done], timeout: 5) }
+  }
+
+  @MainActor func testCancelledPhotoIgnoresALateSelection() {
+    var calls = 0
+    let request = ArtworkPicker(arguments: nil) { value in
+      XCTAssertNil(value)
+      calls += 1
+    }
+    request.selected(nil)
+    request.selected(NSItemProvider())
+    request.selected(nil)
+    XCTAssertEqual(calls, 1)
+  }
+
+  @MainActor func testUnreadablePhotoReportsAnErrorOnMain() {
+    let done = expectation(description: "unreadable photo")
+    let request = ArtworkPicker(arguments: nil) { value in
+      XCTAssertTrue(Thread.isMainThread)
+      XCTAssertEqual((value as? FlutterError)?.code, "unreadable")
+      done.fulfill()
+    }
+    request.selected(NSItemProvider())
+    withExtendedLifetime(request) { wait(for: [done], timeout: 5) }
+  }
+
+  @MainActor func testPhotoPickerWithoutAPresenterAnswersOnceAndCanRetry() {
+    let plugin = MaianPcmPlugin()
+    let call = FlutterMethodCall(methodName: "pickPicture", arguments: nil)
+    var replies: [String] = []
+    for _ in 0..<2 {
+      plugin.handle(call) { value in
+        replies.append((value as? FlutterError)?.code ?? "unexpected")
+      }
+    }
+    XCTAssertEqual(replies, ["no_picker", "no_picker"])
+  }
+
   func testCompanionLabelUsesTheCurrentDeviceModel() {
     let plugin = MaianPcmPlugin()
     let reply = expectation(description: "device model")
