@@ -247,10 +247,10 @@ abstract final class MaianNative {
     }
   }
 
-  /// iOS: `{notifications, microphone, camera, localNetwork}`, each
-  /// `granted`, `denied`, `restricted`, `provisional` or `notDetermined`.
-  /// Reading the local network status asks for it the first time
-  /// (PermissionStatus.swift). Null elsewhere.
+  /// iOS: `{notifications, microphone, speechRecognition, camera,
+  /// localNetwork}`, each `granted`, `denied`, `restricted`, `provisional` or
+  /// `notDetermined`. Reading the local network status asks for it the first
+  /// time (PermissionStatus.swift). Null elsewhere.
   static Future<Map<String, String>?> permissionStatuses() async {
     if (!_ios) return null;
     final r = await _invokeMobile<Map<Object?, Object?>>('permissionStatuses');

@@ -615,28 +615,51 @@ class LibraryController extends ChangeNotifier
     );
   }
 
+  /// Error shown when deleting a file fails with EPERM / EACCES.
+  @visibleForTesting
+  static String deletePermissionError({bool? ios}) => (ios ?? Platform.isIOS)
+      ? "Permission denied: iOS didn't allow deleting this file. "
+            'Check folder access in Settings → Storage.'
+      : "Permission denied: Android requires 'Manage All Files' "
+            'access to delete files.';
+
   /// Deletes the file at [path]: null when it's gone (or was), else what to
   /// tell the person.
-  Future<String?> _deleteFile(String path) async {
+  Future<String?> _deleteFile(
+    String path, {
+    Future<void> Function(String)? delete,
+    bool? ios,
+  }) async {
     try {
-      final f = File(path);
-      if (await f.exists()) {
-        await f.delete();
+      if (delete != null) {
+        await delete(path);
       } else {
-        // Gone from disk already: the rows still go.
-        debugPrint('delete: file not found on disk: $path');
+        final f = File(path);
+        if (await f.exists()) {
+          await f.delete();
+        } else {
+          // Gone from disk already: the rows still go.
+          debugPrint('delete: file not found on disk: $path');
+        }
       }
       return null;
     } on FileSystemException catch (e) {
       final code = e.osError?.errorCode;
       if (code == 1 || code == 13) {
         // EPERM / EACCES: Python's PermissionError.
-        return "Permission denied: Android requires 'Manage All Files' "
-            'access to delete files.';
+        return deletePermissionError(ios: ios);
       }
       return 'Could not delete: ${e.osError?.message ?? e.message}';
     }
   }
+
+  /// Exercises [_deleteFile]'s error path in tests.
+  @visibleForTesting
+  Future<String?> deleteFileForTesting(
+    String path, {
+    Future<void> Function(String)? delete,
+    bool? ios,
+  }) => _deleteFile(path, delete: delete, ios: ios);
 
   /// The other places the song of the file at [path] is held, by name; empty
   /// when this phone has the only copy anywhere.

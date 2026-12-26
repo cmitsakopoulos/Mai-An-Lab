@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:maian_native/maian_native.dart';
@@ -591,7 +592,9 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
         children: [
           SettingsDisclosure(
             title: 'Punch fine tuning',
-            subtitle: 'Timing, headroom and the limiter',
+            subtitle: defaultTargetPlatform == TargetPlatform.iOS
+                ? 'Timing and the limiter'
+                : 'Timing, headroom and the limiter',
             anchorIds: const ['audio.punch_tuning'],
             children: [
               SettingsAnchor(
@@ -629,14 +632,20 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
     ];
     return SettingsSection(
       header: 'Equalizer & Punch',
-      info:
-          'The line is the equalizer. The outline is where Punch aims, and '
-          'the filled part is what it is lifting as you listen.\n\n'
-          'Drag a point or a handle to change it, or tap it to type a value.'
-          '\n\n'
-          'The small bars at the bottom are how loud each band is now; the '
-          'mark on them is its recent average. The bar at the top is what '
-          'the output takes back: headroom first, then the limiter.',
+      info: defaultTargetPlatform == TargetPlatform.iOS
+          ? 'The line is the equalizer. The outline is where Punch aims, and '
+                'the filled part is what it is lifting as you listen.\n\n'
+                'Drag a point or a handle to change it, or tap it to type a '
+                'value.\n\n'
+                'The bar at the top is what the limiter takes back.'
+          : 'The line is the equalizer. The outline is where Punch aims, and '
+                'the filled part is what it is lifting as you listen.\n\n'
+                'Drag a point or a handle to change it, or tap it to type a '
+                'value.\n\n'
+                'The small bars at the bottom are how loud each band is now; '
+                'the mark on them is its recent average. The bar at the top '
+                'is what the output takes back: headroom first, then the '
+                'limiter.',
       headerTrailing: eq && _eq && _gains.any((g) => g.abs() >= 0.05)
           ? GestureDetector(
               onTap: () => _onEqPreset('Flat'),
@@ -667,13 +676,17 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
           id: 'audio.punch',
           child: SettingsTile.toggle(
             title: 'Punch',
-            info:
-                'Makes kicks and bass hit harder. Each part of the sound gets '
-                'extra gain while it rises above its own recent level, so '
-                'hits and drops stand out.\n\n'
-                'A loud song is turned down a little first, so its hits have '
-                'room to rise. Pull a band below the line to soften its hits '
-                'instead.',
+            info: defaultTargetPlatform == TargetPlatform.iOS
+                ? 'Makes kicks and bass hit harder. Each part of the sound '
+                      'gets extra gain while it rises above its own recent '
+                      'level, so hits and drops stand out.\n\n'
+                      'Pull a band below the line to soften its hits instead.'
+                : 'Makes kicks and bass hit harder. Each part of the sound '
+                      'gets extra gain while it rises above its own recent '
+                      'level, so hits and drops stand out.\n\n'
+                      'A loud song is turned down a little first, so its hits '
+                      'have room to rise. Pull a band below the line to soften '
+                      'its hits instead.',
             value: _punch.enabled,
             onChanged: _onPunch,
           ),

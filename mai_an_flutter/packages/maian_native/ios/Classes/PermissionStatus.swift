@@ -1,14 +1,17 @@
 import AVFoundation
 import Foundation
 import Network
+import Speech
 import UserNotifications
 
-/// Settings → Permissions on iPhone: the microphone, camera, local network
-/// and notification statuses, each as `granted`, `denied`, `restricted`,
-/// `provisional` or `notDetermined`, and asking for one that was never
-/// asked.
+/// Settings → Permissions on iPhone: the microphone, speech recognition,
+/// camera, local network and notification statuses, each as `granted`,
+/// `denied`, `restricted`, `provisional` or `notDetermined`, and asking for
+/// one that was never asked.
 enum PermissionStatus {
-  static let names = ["notifications", "microphone", "camera", "localNetwork"]
+  static let names = [
+    "notifications", "microphone", "speechRecognition", "camera", "localNetwork",
+  ]
 
   /// [notifications] is swapped in tests: the notification centre does
   /// not answer inside the unit-test host.
@@ -18,6 +21,7 @@ enum PermissionStatus {
   ) {
     var out: [String: String] = [
       "microphone": microphone(),
+      "speechRecognition": speechRecognition(),
       "camera": camera(),
     ]
     let group = DispatchGroup()
@@ -43,6 +47,10 @@ enum PermissionStatus {
     switch name {
     case "microphone":
       AVAudioApplication.requestRecordPermission { _ in main(microphone()) }
+    case "speechRecognition":
+      SFSpeechRecognizer.requestAuthorization { status in
+        main(speechAuthorization(status))
+      }
     case "camera":
       AVCaptureDevice.requestAccess(for: .video) { _ in main(camera()) }
     case "notifications":
@@ -61,6 +69,20 @@ enum PermissionStatus {
     case .granted: return "granted"
     case .denied: return "denied"
     case .undetermined: return "notDetermined"
+    @unknown default: return "notDetermined"
+    }
+  }
+
+  static func speechRecognition() -> String {
+    speechAuthorization(SFSpeechRecognizer.authorizationStatus())
+  }
+
+  static func speechAuthorization(_ s: SFSpeechRecognizerAuthorizationStatus) -> String {
+    switch s {
+    case .authorized: return "granted"
+    case .denied: return "denied"
+    case .restricted: return "restricted"
+    case .notDetermined: return "notDetermined"
     @unknown default: return "notDetermined"
     }
   }

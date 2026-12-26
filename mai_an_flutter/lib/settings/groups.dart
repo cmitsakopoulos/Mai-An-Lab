@@ -1001,6 +1001,11 @@ class PermissionsGroup extends StatefulWidget {
       'Confirmations, problems and job results',
     ),
     ('microphone', 'Microphone', 'Required for Jarvis voice commands'),
+    (
+      'speechRecognition',
+      'Speech Recognition',
+      'Transcribes your voice for Jarvis',
+    ),
     ('camera', 'Camera', 'Scan the pairing code shown on your Mac Companion'),
     (
       'localNetwork',

@@ -235,11 +235,25 @@ const kSettingEntries = [
 /// search). [id] matches the page's `SettingsAnchor`; separate from
 /// [kSettingEntries], whose search must list what Flet lists.
 class SettingRow {
-  const SettingRow(this.page, this.id, this.title, this.keywords);
+  const SettingRow(
+    this.page,
+    this.id,
+    this.title,
+    this.keywords, {
+    this.iosKeywords = const [],
+    this.androidKeywords = const [],
+  });
 
   final SettingsPage page;
   final String id, title;
   final List<String> keywords;
+  final List<String> iosKeywords;
+  final List<String> androidKeywords;
+
+  Iterable<String> keywordsFor({required bool ios}) sync* {
+    yield* keywords;
+    yield* ios ? iosKeywords : androidKeywords;
+  }
 }
 
 const kSettingRows = [
@@ -408,7 +422,9 @@ const kSettingRows = [
     SettingsPage.permissions,
     'permissions.access',
     'Permission access',
-    ['permission', 'notification', 'microphone', 'storage', 'grant'],
+    ['permission', 'notification', 'microphone', 'grant'],
+    iosKeywords: ['speech', 'camera', 'local network'],
+    androidKeywords: ['storage'],
   ),
   SettingRow(
     SettingsPage.permissions,
@@ -447,15 +463,14 @@ const kSettingRows = [
     'raw',
     'editor',
   ]),
-  SettingRow(SettingsPage.updates, 'updates.check', 'Check for updates', [
-    'check',
-    'update',
-    'daily',
-    'github',
-    'version',
-    'apk',
-    'install',
-  ]),
+  SettingRow(
+    SettingsPage.updates,
+    'updates.check',
+    'Check for updates',
+    ['check', 'update', 'daily', 'github', 'version'],
+    iosKeywords: ['ipa'],
+    androidKeywords: ['apk', 'install'],
+  ),
   SettingRow(SettingsPage.updates, 'updates.engine', 'Soulseek engine', [
     'soulseek',
     'engine',
@@ -568,6 +583,7 @@ const kSettingRows = [
 List<SettingRow> searchSettingRows(
   String query, [
   List<SettingRow> rows = kSettingRows,
+  bool ios = false,
 ]) {
   final q = query.trim().toLowerCase();
   if (q.length < 2) return const [];
@@ -577,7 +593,7 @@ List<SettingRow> searchSettingRows(
       if (terms.every(
         (t) =>
             r.title.toLowerCase().contains(t) ||
-            r.keywords.any((k) => k.contains(t)),
+            r.keywordsFor(ios: ios).any((k) => k.contains(t)),
       ))
         r,
   ];

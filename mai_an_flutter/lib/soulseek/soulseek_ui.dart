@@ -264,7 +264,11 @@ class IPhoneSoulseekChoices extends StatelessWidget {
                     : 'Via Mac Companion',
               ),
               subtitle: Text(
-                m == IPhoneSoulseekMode.direct
+                !session.supportsMode(m)
+                    ? m == IPhoneSoulseekMode.direct
+                          ? 'Not included in this build.'
+                          : 'Not available in this build.'
+                    : m == IPhoneSoulseekMode.direct
                     ? 'Requires a verified VPN route and protected DNS. Peers may see the public IP address of your VPN.'
                     : 'Uses your paired Mac and its VPN. Your Mac must be reachable.',
               ),

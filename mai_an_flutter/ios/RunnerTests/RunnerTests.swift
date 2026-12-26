@@ -619,7 +619,8 @@ final class RunnerTests: XCTestCase {
 
   // MARK: Permissions (PermissionStatus.swift)
 
-  func testPermissionStatusesCoverTheFourIphonePermissions() {
+  func testPermissionStatusesCoverAllFiveIphonePermissions() {
+    XCTAssertTrue(PermissionStatus.names.contains("speechRecognition"))
     let reply = expectation(description: "statuses")
     PermissionStatus.read(notifications: { $0("notDetermined") }) { m in
       XCTAssertEqual(Set(m.keys), Set(PermissionStatus.names))
@@ -628,6 +629,13 @@ final class RunnerTests: XCTestCase {
       reply.fulfill()
     }
     wait(for: [reply], timeout: 10)
+  }
+
+  func testSpeechRecognitionStatusNames() {
+    XCTAssertEqual(PermissionStatus.speechAuthorization(.authorized), "granted")
+    XCTAssertEqual(PermissionStatus.speechAuthorization(.denied), "denied")
+    XCTAssertEqual(PermissionStatus.speechAuthorization(.restricted), "restricted")
+    XCTAssertEqual(PermissionStatus.speechAuthorization(.notDetermined), "notDetermined")
   }
 
   func testLocalNetworkRefusalIsRecognised() {

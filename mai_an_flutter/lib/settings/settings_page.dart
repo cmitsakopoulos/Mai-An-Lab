@@ -519,7 +519,6 @@ class _Hub extends StatelessWidget {
     'account.soulseek',
     'updates.check',
     'updates.engine',
-    'permissions.access',
     'companion.reachable',
   };
 
@@ -608,7 +607,7 @@ class _Hub extends StatelessWidget {
           if (_has(e.page)) e,
       ];
       final rows = [
-        for (final r in searchSettingRows(query))
+        for (final r in searchSettingRows(query, kSettingRows, _ios))
           if (_has(r.page) &&
               (defaultTargetPlatform == TargetPlatform.iOS ||
                   r.id != 'appearance.theme_mode') &&
