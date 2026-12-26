@@ -8,6 +8,22 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Pick a photo on iPhone (2026-12-26)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| Edit | Songs, albums, artists and playlists use the same **Pick a photo** button as Android. Photos gives the app only the selected image. Edit previews a square copy and keeps it on Save, with the existing song or album choice. | `lib/library/edit_sheet.dart`, `packages/maian_native/lib/maian_native.dart`, `ios/Classes/{MaianPcmPlugin,ArtworkPicker,ArtworkPhoto}.swift` in the plugin | iPhone | Requires a native build. No library permission. |
+
+The picker reads the provider’s temporary file, applies orientation, crops the
+center and writes a fresh JPEG without the original metadata. Android’s size
+and quality steps keep it within 500 px and 40,000 bytes. Cancel leaves the
+current choice alone. The saved thumbnail participates in normal library sync.
+
+From `mai_an_flutter`, run `flutter test test/edit_sheet_test.dart test/library_pictures_test.dart`.
+On a Mac, run `swiftc packages/maian_native/ios/Classes/ArtworkPhoto.swift packages/maian_native/ios/host_harness/artwork_main.swift -o "$TMPDIR/artwork-check" && "$TMPDIR/artwork-check"`
+for the synthetic image checks. RunnerTests covers missing presentation, cancellation
+and an unreadable provider. Interactive Photos selection remains a device check.
+
 ## Companion pairing instructions (CW1, 2026-12-26)
 
 | ID | Change | Files | Platforms | iOS |
