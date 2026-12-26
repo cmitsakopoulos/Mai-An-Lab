@@ -414,12 +414,29 @@ class _SearchScreenState extends State<SearchScreen> {
         final hiddenByFilters = counts != null && counts.shown > 0
             ? counts.total - counts.shown
             : 0;
+        // Large text on a narrow phone: the source name would leave the
+        // query no room in the search bar, so the picker takes the title's
+        // place and the query keeps the whole bar. Never at 1.3× or less.
+        final scaler = MediaQuery.textScalerOf(context);
+        final separateSource =
+            ctrl.remoteEnabled &&
+            scaler.scale(13) > 13 * 1.35 &&
+            scaler.scale(13) * 5 + 48 > MediaQuery.sizeOf(context).width * .36;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
               child: PageHeader(
                 title: 'Search',
+                titleControl: separateSource
+                    ? Semantics(
+                        header: true,
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: SourcePickerChip(ctrl: ctrl, compact: true),
+                        ),
+                      )
+                    : null,
                 actions: [
                   if (counts != null) SearchFilterAction(ctrl: ctrl),
                   if (hasHistory && !ctrl.hasActiveQuery)
@@ -439,7 +456,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   GlassSearchBar(
                     controller: _queryController,
                     autocorrect: !ctrl.tidiesQuery,
-                    leading: ctrl.remoteEnabled
+                    leading: ctrl.remoteEnabled && !separateSource
                         ? SourcePickerChip(ctrl: ctrl, compact: true)
                         : null,
                     hintText: !ctrl.remoteEnabled
@@ -481,7 +498,10 @@ class _SearchScreenState extends State<SearchScreen> {
                           ? Padding(
                               key: const ValueKey('filters-hidden-bar'),
                               padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 4),
-                              child: Row(
+                              // Wraps at large text instead of running off
+                              // a narrow screen; one line otherwise.
+                              child: Wrap(
+                                crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
                                   GestureDetector(
                                     behavior: HitTestBehavior.opaque,

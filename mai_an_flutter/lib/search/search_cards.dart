@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../core/notification_health.dart';
@@ -280,6 +282,27 @@ class SearchEmptyState extends StatelessWidget {
   final bool problem;
   final bool compact;
 
+  /// The action button fits beside the message on one row, leaving the
+  /// message at least a few words' room ([compact] only).
+  bool _actionFits(BuildContext context, double width) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final label = TextPainter(
+      text: TextSpan(
+        text: actionLabel,
+        style:
+            Theme.of(context).textTheme.labelLarge ??
+            const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+      ),
+      textScaler: scaler,
+      textDirection: Directionality.of(context),
+      maxLines: 1,
+    )..layout();
+    final button = math.max(64.0, label.width + 48);
+    label.dispose();
+    final message = width - 20 - 10 - 6 - button;
+    return message >= scaler.scale(12) * 6;
+  }
+
   @override
   Widget build(BuildContext context) {
     final tone = problem
@@ -307,13 +330,40 @@ class SearchEmptyState extends StatelessWidget {
           border: Border.all(color: context.tones.tintEdge(tone)),
           borderRadius: BorderRadius.circular(Tokens.radiusCard),
         ),
-        child: Row(
-          children: [
-            Icon(icon, color: tone, size: 20),
-            const SizedBox(width: 10),
-            Expanded(child: text),
-            if (action != null) ...[const SizedBox(width: 6), action],
-          ],
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final row = Row(
+              children: [
+                Icon(icon, color: tone, size: 20),
+                const SizedBox(width: 10),
+                Expanded(child: text),
+                if (action != null) ...[const SizedBox(width: 6), action],
+              ],
+            );
+            if (action == null || _actionFits(context, box.maxWidth)) {
+              return row;
+            }
+            // Large text or a narrow phone: the button goes under the
+            // message so neither is cut off.
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(icon, color: tone, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(child: text),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 30),
+                  child: action,
+                ),
+              ],
+            );
+          },
         ),
       );
     }

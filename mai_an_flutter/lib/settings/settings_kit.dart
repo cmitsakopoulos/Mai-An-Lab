@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -539,24 +540,56 @@ class SettingsSegmentedTile<T> extends StatelessWidget {
       options: options,
       onChanged: onChanged,
     );
-    if (inline) {
-      return SettingsTile(
-        title: title,
-        subtitle: subtitle,
-        leading: leading,
-        info: info,
-        trailing: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: 84.0 * options.length),
-          child: control,
-        ),
-      );
-    }
-    return SettingsCustomTile(
+    final stacked = SettingsCustomTile(
       title: title,
       subtitle: subtitle,
       info: info,
       child: control,
     );
+    if (!inline) return stacked;
+    final row = SettingsTile(
+      title: title,
+      subtitle: subtitle,
+      leading: leading,
+      info: info,
+      trailing: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 84.0 * options.length),
+        child: control,
+      ),
+    );
+    // A narrow phone or large text: when the control would leave the title
+    // less room than its longest word, the control goes under the title
+    // (as with inline: false) instead of pushing the row off the screen.
+    return LayoutBuilder(
+      builder: (context, box) =>
+          _titleFits(context, box.maxWidth) ? row : stacked,
+    );
+  }
+
+  bool _titleFits(BuildContext context, double width) {
+    final room =
+        width -
+        2 * SettingsStyle.hPad -
+        (leading == null
+            ? 0
+            : SettingsStyle.iconBadge + SettingsStyle.iconGap) -
+        (info == null ? 12 : 4 + 36 + 4) -
+        84.0 * options.length;
+    var longest = 0.0;
+    for (final word in title.split(' ')) {
+      final p = TextPainter(
+        text: TextSpan(
+          text: word,
+          style: DefaultTextStyle.of(context).style.merge(SettingsStyle.title),
+        ),
+        textScaler: MediaQuery.textScalerOf(context),
+        textDirection: Directionality.of(context),
+        maxLines: 1,
+      )..layout();
+      longest = math.max(longest, p.width);
+      p.dispose();
+    }
+    return room >= longest;
   }
 }
 
@@ -775,12 +808,22 @@ class SettingsSliderTile extends StatelessWidget {
                   ? MainAxisAlignment.start
                   : MainAxisAlignment.spaceBetween,
               children: [
-                for (final m in marks)
-                  Text(
-                    m,
-                    style: TextStyle(
-                      color: context.tones.textTertiary,
-                      fontSize: 11,
+                // Flexible: laid out exactly as before while the labels
+                // fit; at large text they share the width and wrap instead
+                // of running off the row.
+                for (final (i, m) in marks.indexed)
+                  Flexible(
+                    child: Text(
+                      m,
+                      textAlign: i == 0
+                          ? TextAlign.start
+                          : i == marks.length - 1
+                          ? TextAlign.end
+                          : TextAlign.center,
+                      style: TextStyle(
+                        color: context.tones.textTertiary,
+                        fontSize: 11,
+                      ),
                     ),
                   ),
               ],

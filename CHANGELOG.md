@@ -645,6 +645,7 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   computer of yours is linked and answers friends for you. It stays open while
   you listen along or a friend can see what you play, and opens when you have
   something to send. *(Untested on devices.)*
+- At large text sizes on narrow phones, the Search source can move above the query and Settings choices can wrap below their titles.
 - **Songs over a weak connection arrive in smaller pieces** (phone and
   Companion). Pieces were always 512 KB, and one that took over 30 s was
   thrown away whole, so on a bad line a song never started. The size now

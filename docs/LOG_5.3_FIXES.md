@@ -1024,6 +1024,12 @@ unintended.
 Checks: `mai_an_flutter` analyze (2 old infos), `flutter test` 1637 pass;
 `mai_an_mac` analyze clean, `dart test` +383 ~3, `node --check` on the page JS.
 
+## Search and Settings: let large controls wrap on narrow screens (NT1, proposed)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| NT1 | Give the Search query room at large text sizes and wrap Settings choices and slider labels when they would overflow. | `mai_an_flutter/lib/search/search_cards.dart`, `mai_an_flutter/lib/search/search_screen.dart`, `mai_an_flutter/lib/search/search_toolbar.dart` and related fixtures | iOS, Android | Phone review |
+
 ## Round 9: Search polish (2026-12-19)
 
 | ID | Change | Files | Platforms | iOS |

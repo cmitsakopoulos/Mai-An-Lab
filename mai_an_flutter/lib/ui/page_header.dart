@@ -72,6 +72,7 @@ class PageHeader extends StatefulWidget {
   const PageHeader({
     super.key,
     required this.title,
+    this.titleControl,
     this.leading,
     this.titleLeading,
     this.caption,
@@ -101,6 +102,10 @@ class PageHeader extends StatefulWidget {
   static const largeTitleKey = ValueKey('page-header-large-title');
 
   final String title;
+
+  /// Shown in the title's place: a control that doubles as the heading
+  /// when the page needs the room below (large text on a narrow phone).
+  final Widget? titleControl;
 
   /// Before the title in the top row; a [HeaderBackButton] on pushed pages.
   final Widget? leading;
@@ -191,6 +196,7 @@ class _PageHeaderState extends State<PageHeader>
   }
 
   bool _showsLarge(BuildContext context) =>
+      widget.titleControl == null &&
       widget.largeTitle &&
       MediaQuery.sizeOf(context).height >= PageHeader.largeTitleMinScreen;
 
@@ -421,7 +427,7 @@ class _PageHeaderState extends State<PageHeader>
                                 children: [
                                   ?widget.leading,
                                   Expanded(
-                                    child: entrance(
+                                    child: widget.titleControl ?? entrance(
                                       Stack(
                                         alignment:
                                             AlignmentDirectional.centerStart,

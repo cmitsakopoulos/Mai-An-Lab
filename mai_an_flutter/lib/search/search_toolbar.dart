@@ -179,17 +179,36 @@ class SearchFilterAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final count = ctrl.refine.filterCount;
-    return Badge(
-      isLabelVisible: count > 0,
-      label: Text('$count'),
-      offset: const Offset(-5, 5),
-      backgroundColor: Theme.of(context).colorScheme.primary,
-      textColor: Theme.of(context).colorScheme.onPrimary,
-      child: HeaderAction(
-        icon: Icons.tune_rounded,
-        tooltip: 'Filter results',
-        accent: count > 0,
-        onPressed: () => showRefineSheet(context, ctrl),
+    // The digit grows no further than at 1.3×, so at large text it stays on
+    // its own button instead of covering the next one (Settings). The count
+    // is spoken with the button.
+    return MergeSemantics(
+      child: Semantics(
+        value: count == 0
+            ? null
+            : count == 1
+            ? '1 active filter'
+            : '$count active filters',
+        child: Badge(
+          isLabelVisible: count > 0,
+          label: ExcludeSemantics(
+            child: Text(
+              '$count',
+              textScaler: MediaQuery.textScalerOf(
+                context,
+              ).clamp(maxScaleFactor: 1.3),
+            ),
+          ),
+          offset: const Offset(-5, 5),
+          backgroundColor: Theme.of(context).colorScheme.primary,
+          textColor: Theme.of(context).colorScheme.onPrimary,
+          child: HeaderAction(
+            icon: Icons.tune_rounded,
+            tooltip: 'Filter results',
+            accent: count > 0,
+            onPressed: () => showRefineSheet(context, ctrl),
+          ),
+        ),
       ),
     );
   }
@@ -239,41 +258,52 @@ class _RefineSheetState extends State<_RefineSheet> {
         final accent = Theme.of(context).colorScheme.primary;
         final counts = ctrl.resultCounts;
         void set(SearchRefine next) => ctrl.setRefine(next);
+        // Above 1.5× text a pinned title and Reset can take half the sheet
+        // on a short phone: they scroll with the options instead.
+        final reflow = MediaQuery.textScalerOf(context).scale(16) > 24;
+        final title = Text(
+          'Sort & filter · ${ctrl.sourceLabel}',
+          style: TextStyle(
+            color: context.tones.text,
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+          ),
+        );
+        final reset = TextButton(
+          onPressed: r.isDefault
+              ? null
+              : () {
+                  _text.clear();
+                  set(SearchRefine.none);
+                },
+          child: const Text('Reset'),
+        );
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 12, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Sort & filter · ${ctrl.sourceLabel}',
-                      style: TextStyle(
-                        color: context.tones.text,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: r.isDefault
-                        ? null
-                        : () {
-                            _text.clear();
-                            set(SearchRefine.none);
-                          },
-                    child: const Text('Reset'),
-                  ),
-                ],
+            if (!reflow)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 12, 4),
+                child: Row(
+                  children: [
+                    Expanded(child: title),
+                    reset,
+                  ],
+                ),
               ),
-            ),
             Flexible(
               child: ListView(
                 shrinkWrap: true,
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
                 children: [
+                  if (reflow) ...[
+                    title,
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: reset,
+                    ),
+                  ],
                   const _SheetLabel('Sort by'),
                   Wrap(
                     spacing: 6,
