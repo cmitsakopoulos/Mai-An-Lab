@@ -24,6 +24,7 @@ import '../convert/transcoder.dart';
 import 'convert_copies.dart';
 import 'grey_actions.dart';
 import 'library_controller.dart';
+import 'live_track_row.dart';
 import 'scan_banner.dart';
 import 'library_dialogs.dart';
 import 'playlist_actions.dart';
@@ -137,6 +138,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _bindMessages();
     _libraryMessages = controller.messages.listen(_snack);
     controller.addListener(_syncSearch);
+    selection.addListener(_onSelection);
+  }
+
+  /// Selecting began or ended: the list makes room for the bar. What is
+  /// ticked is for the rows and the bar to show.
+  late bool _picking = selection.active;
+  void _onSelection() {
+    if (selection.active != _picking) {
+      setState(() => _picking = selection.active);
+    }
   }
 
   void _syncSearch() {
@@ -156,6 +167,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _messages?.cancel();
     _libraryMessages?.cancel();
     controller.removeListener(_syncSearch);
+    selection.removeListener(_onSelection);
     if (identical(PlaylistActions.current, playlists)) {
       PlaylistActions.current = null;
     }
@@ -219,7 +231,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget _screen() {
     return Scaffold(
       body: ListenableBuilder(
-        listenable: Listenable.merge([controller, browse, selection]),
+        listenable: Listenable.merge([controller, browse]),
         builder: (context, _) {
           final hPad = Tokens.pagePad(context);
           final showViewBar = browse.views.length >= 2;
@@ -310,7 +322,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget _body(BuildContext context) {
     final shellBottom = ShellInsets.bottomOf(context);
     final topChromeHeight = HeaderInsets.topOf(context);
-    final listBottomPad = shellBottom + (selection.active ? 72.0 : 0.0) + 16.0;
+    final listBottomPad = shellBottom + (_picking ? 72.0 : 0.0) + 16.0;
 
     final content = switch (controller.state) {
       LoadState.loading => const Center(child: CircularProgressIndicator()),
@@ -364,34 +376,39 @@ class _LibraryScreenState extends State<LibraryScreen> {
           left: 0,
           right: 0,
           bottom: shellBottom,
-          child: Reveal(
-            child: !selection.active
-                ? null
-                : Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: _SelectionBar(
-                      selection: selection,
-                      onPlay: () => _selectionPlay(replace: true),
-                      onQueue: () => _selectionPlay(replace: false),
-                      onAddToPlaylist: () =>
-                          _addToPlaylist(selection.tracks, fromSelection: true),
-                      canWritePlaylists: controller.canWrite,
-                      sendTarget: _keepTarget,
-                      onSend: () => _send(selection.tracks),
-                      onConvert: _canConvert
-                          ? () => _convert([
-                              ...selection.tracks,
-                              ...selection.grey,
-                            ])
-                          : null,
-                      greyCount: selection.grey.length,
-                      onKeep: () {
-                        final songs = selection.grey;
-                        selection.exit();
-                        unawaited(_keepGrey(songs));
-                      },
+          child: ListenableBuilder(
+            listenable: selection,
+            builder: (context, _) => Reveal(
+              child: !selection.active
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: _SelectionBar(
+                        selection: selection,
+                        onPlay: () => _selectionPlay(replace: true),
+                        onQueue: () => _selectionPlay(replace: false),
+                        onAddToPlaylist: () => _addToPlaylist(
+                          selection.tracks,
+                          fromSelection: true,
+                        ),
+                        canWritePlaylists: controller.canWrite,
+                        sendTarget: _keepTarget,
+                        onSend: () => _send(selection.tracks),
+                        onConvert: _canConvert
+                            ? () => _convert([
+                                ...selection.tracks,
+                                ...selection.grey,
+                              ])
+                            : null,
+                        greyCount: selection.grey.length,
+                        onKeep: () {
+                          final songs = selection.grey;
+                          selection.exit();
+                          unawaited(_keepGrey(songs));
+                        },
+                      ),
                     ),
-                  ),
+            ),
           ),
         ),
         if (_standalone)
@@ -433,45 +450,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget _tracksList({
     required double topPadding,
     required double bottomPadding,
-  }) => ValueListenableBuilder(
-    valueListenable: widget.player,
-    builder: (context, player, _) => ListenableBuilder(
-      // Rebuilds the visible rows when the playing track changes
-      // (highlight), nothing more.
-      listenable: Listenable.merge([player ?? controller, selection]),
-      builder: (context, _) {
-        final playing = player?.stopped == false
-            ? player?.nowPlaying?.path
-            : null;
-        final picking = selection.active;
-        return ListView.builder(
-          key: PageStorageKey('library-tracks-${browse.listing}'),
-          padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
-          // A fixed extent lets Flutter lay out only the visible rows and
-          // jump-scroll without measuring the rest.
-          itemExtent: TrackRow.heightOf(context),
-          itemCount: controller.rows.length,
-          itemBuilder: (context, i) {
-            final t = controller.rows[i];
-            return TrackRow(
-              track: t,
-              playing: t.onPhone && t.path == playing,
-              selected: picking
-                  ? selection.contains(SelectionController.keyOf(t))
-                  : null,
-              onTap: picking
-                  ? () => selection.toggle(t)
-                  : t.onPhone
-                  ? () => _play(t)
-                  : () => _greySheet(t),
-              onLongPress: t.onPhone
-                  ? () => _trackMenu(t)
-                  : () => _greySheet(t),
-            );
-          },
-        );
-      },
-    ),
+  }) => ListView.builder(
+    key: PageStorageKey('library-tracks-${browse.listing}'),
+    padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
+    // A fixed extent lets Flutter lay out only the visible rows and
+    // jump-scroll without measuring the rest.
+    itemExtent: TrackRow.heightOf(context),
+    itemCount: controller.rows.length,
+    itemBuilder: (context, i) {
+      final t = controller.rows[i];
+      return LiveTrackRow(
+        track: t,
+        player: widget.player,
+        selection: selection,
+        onPlay: () => _play(t),
+        onMenu: () => _trackMenu(t),
+        onGrey: () => _greySheet(t),
+      );
+    },
   );
 
   /// library.py `_open_sort_menu`: the options depend on the view. Tracks

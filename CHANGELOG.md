@@ -608,6 +608,12 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   row below it was thrown away and made again, twice per tap; now the rows stay
   and only move. Albums and Genres use the same list, so they gain too.
   *(Untested on devices.)*
+- **Artists and Albums no longer go through the whole library for every row**
+  (phone). Songs are sorted out by artist and album once, when the library
+  changes. The larger the library, the more it saves.
+- **The Library redraws only the row that changed** (phone). Opening an artist,
+  ticking a song, or playing and pausing redrew every row on screen.
+  *(Untested on devices.)*
 - **The Companion's Metadata page works again**: its right side stayed empty,
   and Edit tags and Change album artwork stayed on "Loading". The Back button
   on To review shows its arrow, Playlists no longer says "synced 20812 d ago"

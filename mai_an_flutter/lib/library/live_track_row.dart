@@ -1,0 +1,119 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import '../data/library_repository.dart';
+import '../player/player_controller.dart';
+import 'selection.dart';
+import 'track_row.dart';
+
+/// A song in the Library's lists: a [TrackRow] that watches the player and
+/// the selection by itself, and redraws only when its own song starts or
+/// stops playing or is ticked. The list around it needn't be built again.
+class LiveTrackRow extends StatefulWidget {
+  const LiveTrackRow({
+    super.key,
+    required this.track,
+    required this.player,
+    required this.selection,
+    required this.onPlay,
+    required this.onMenu,
+    required this.onGrey,
+    this.depth = 0,
+    this.inAlbum = false,
+  });
+
+  final Track track;
+  final ValueListenable<PlayerController?> player;
+  final SelectionController selection;
+
+  /// A tap on a song here, and a long press on it.
+  final VoidCallback onPlay, onMenu;
+
+  /// A tap or a long press on a song this phone lacks.
+  final VoidCallback onGrey;
+
+  final int depth;
+  final bool inAlbum;
+
+  @override
+  State<LiveTrackRow> createState() => _LiveTrackRowState();
+}
+
+class _LiveTrackRowState extends State<LiveTrackRow> {
+  PlayerController? _player;
+  late (bool playing, bool? ticked) _shown;
+
+  @override
+  void initState() {
+    super.initState();
+    _listen(widget);
+    _shown = _now();
+  }
+
+  @override
+  void didUpdateWidget(LiveTrackRow old) {
+    super.didUpdateWidget(old);
+    if (old.player != widget.player || old.selection != widget.selection) {
+      _leave(old);
+      _listen(widget);
+    }
+    _shown = _now();
+  }
+
+  @override
+  void dispose() {
+    _leave(widget);
+    super.dispose();
+  }
+
+  void _listen(LiveTrackRow w) {
+    w.selection.addListener(_look);
+    w.player.addListener(_changePlayer);
+    _player = w.player.value?..addListener(_look);
+  }
+
+  void _leave(LiveTrackRow w) {
+    w.selection.removeListener(_look);
+    w.player.removeListener(_changePlayer);
+    _player?.removeListener(_look);
+  }
+
+  /// The player starts a moment after the app does.
+  void _changePlayer() {
+    _player?.removeListener(_look);
+    _player = widget.player.value?..addListener(_look);
+    _look();
+  }
+
+  void _look() {
+    final now = _now();
+    if (now != _shown) setState(() => _shown = now);
+  }
+
+  (bool, bool?) _now() {
+    final t = widget.track, p = _player, s = widget.selection;
+    return (
+      t.onPhone && p != null && !p.stopped && p.nowPlaying?.path == t.path,
+      s.active ? s.contains(SelectionController.keyOf(t)) : null,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.track;
+    final (playing, ticked) = _shown;
+    return TrackRow(
+      track: t,
+      depth: widget.depth,
+      inAlbum: widget.inAlbum,
+      playing: playing,
+      selected: ticked,
+      onTap: ticked != null
+          ? () => widget.selection.toggle(t)
+          : t.onPhone
+          ? widget.onPlay
+          : widget.onGrey,
+      onLongPress: t.onPhone ? widget.onMenu : widget.onGrey,
+    );
+  }
+}

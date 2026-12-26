@@ -10,6 +10,7 @@ import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'genre_colors.dart';
 import 'library_pictures.dart';
+import 'live_track_row.dart';
 import 'playlist_actions.dart';
 import 'playlist_cover.dart';
 import 'smart_playlists.dart';
@@ -113,118 +114,145 @@ class BrowseList extends StatelessWidget {
             controller.view == LibraryView.genres &&
             !controller.loading &&
             controller.rows.isEmpty;
-        return ValueListenableBuilder(
-          valueListenable: player,
-          builder: (context, p, _) => ListenableBuilder(
-            // Only the track rows depend on the playing track and the
-            // selection.
-            listenable: Listenable.merge([?p, controller, selection]),
-            builder: (context, _) {
-              final playing = p?.stopped == false ? p?.nowPlaying?.path : null;
-              final rows = controller.rows;
-              final palette = CategoryPalette.of(context);
-              if (noGenres) {
-                return ListView(
-                  padding: EdgeInsets.only(
-                    top: topPadding,
-                    bottom: bottomPadding,
-                  ),
-                  children: [
-                    _EmptyBrowse(
-                      icon: CategoryIcons.genre,
-                      accent: palette.genre,
-                      title: 'No genres found.',
-                      body:
-                          'Hold an artist and tap Edit to give it one, or let '
-                          'Settings → Metadata look genres up.',
-                    ),
-                  ],
-                );
-              }
-              return _FoldingRows(
-                // Each view keeps its place; a new search or order starts at
-                // the top.
-                key: PageStorageKey(
-                  'library-${controller.view.name}-${controller.listing}',
-                ),
-                fold: controller.lastFold,
-                rows: rows,
-                padding: EdgeInsets.only(
-                  top: topPadding,
-                  bottom: bottomPadding,
-                ),
-                row: (n) => _row(context, n, playing),
-              );
-            },
+        if (noGenres) {
+          return ListView(
+            padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
+            children: [
+              _EmptyBrowse(
+                icon: CategoryIcons.genre,
+                accent: CategoryPalette.of(context).genre,
+                title: 'No genres found.',
+                body:
+                    'Hold an artist and tap Edit to give it one, or let '
+                    'Settings → Metadata look genres up.',
+              ),
+            ],
+          );
+        }
+        return _FoldingRows(
+          // Each view keeps its place; a new search or order starts at the
+          // top.
+          key: PageStorageKey(
+            'library-${controller.view.name}-${controller.listing}',
+          ),
+          fold: controller.lastFold,
+          rows: controller.rows,
+          padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
+          row: (n) => _BrowseRow(
+            key: ValueKey(n.key),
+            node: n,
+            expanded: controller.isExpanded(n),
+            list: this,
+            page: context,
           ),
         );
       },
     );
   }
+}
 
-  Widget _track(BuildContext context, TrackNode n, String? playing) {
-    final t = n.track;
-    final picking = selection.active;
-    return SizedBox(
-      key: ValueKey(n.key),
-      height: TrackRow.heightOf(context),
-      child: TrackRow(
-        track: t,
-        depth: n.depth,
-        inAlbum: true,
-        playing: t.onPhone && t.path == playing,
-        selected: picking
-            ? selection.contains(SelectionController.keyOf(t))
-            : null,
-        onTap: picking
-            ? () => selection.toggle(t)
-            : t.onPhone
-            ? () => onPlayTrack(t, n.context)
-            : () => onGreyTrack(t),
-        onLongPress: t.onPhone ? () => onTrackMenu(t) : () => onGreyTrack(t),
-      ),
-    );
+/// One row of a [BrowseList]. It is drawn again only when it is opened or
+/// closed or its [node] is a new one, which every change of the library makes
+/// it: the list around it changes far more often. A song row looks after
+/// itself ([LiveTrackRow]).
+class _BrowseRow extends StatefulWidget {
+  const _BrowseRow({
+    super.key,
+    required this.node,
+    required this.expanded,
+    required this.list,
+    required this.page,
+  });
+
+  final BrowseNode node;
+  final bool expanded;
+  final BrowseList list;
+
+  /// The list's own context, for the sheets a row opens: the row may be gone
+  /// before they are.
+  final BuildContext page;
+
+  @override
+  State<_BrowseRow> createState() => _BrowseRowState();
+}
+
+class _BrowseRowState extends State<_BrowseRow> {
+  /// What was drawn. Flutter passes over a child that is the same object.
+  Widget? _drawn;
+
+  @override
+  void didUpdateWidget(_BrowseRow old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.node, widget.node) || old.expanded != widget.expanded) {
+      _drawn = null;
+    }
   }
 
-  Widget _row(BuildContext context, BrowseNode n, String? playing) =>
-      switch (n) {
-        GenreNode(:final genre) => _GenreTile(
-          key: ValueKey(n.key),
-          genre: genre,
-          expanded: controller.isExpanded(n),
-          onTap: () => controller.toggle(n),
-          onPlay: () => onPlayGenre(genre),
-        ),
-        ArtistNode(:final artist) => _ArtistTile(
-          key: ValueKey(n.key),
-          artist: artist,
-          grey: controller.library.greyOfArtist(artist.id).length,
-          greyAlbums: controller.library.greyOnlyAlbums(artist.id),
-          onLongPress: () => onArtistMenu(artist),
+  /// The text got larger, or another theme.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _drawn = null;
+  }
+
+  @override
+  Widget build(BuildContext context) => _drawn ??= _draw(widget.node);
+
+  // What a tap does is read from [widget] then, not kept from when the row
+  // was drawn.
+  BrowseList get _list => widget.list;
+  void _toggle() => _list.controller.toggle(widget.node);
+
+  Widget _draw(BrowseNode n) {
+    final library = _list.controller.library;
+    return switch (n) {
+      GenreNode(:final genre) => _GenreTile(
+        genre: genre,
+        expanded: widget.expanded,
+        onTap: _toggle,
+        onPlay: () => _list.onPlayGenre(genre),
+      ),
+      ArtistNode(:final artist) => _ArtistTile(
+        artist: artist,
+        grey: library.greyOfArtist(artist.id).length,
+        greyAlbums: library.greyOnlyAlbums(artist.id),
+        depth: n.depth,
+        expanded: widget.expanded,
+        onTap: _toggle,
+        onLongPress: () => _list.onArtistMenu(artist),
+      ),
+      AlbumNode(:final album) => _AlbumTile(
+        album: album,
+        grey: library.greyOfAlbum(album).length,
+        depth: n.depth,
+        expanded: widget.expanded,
+        onTap: _toggle,
+        onLongPress: () => _list.onAlbumMenu(album),
+      ),
+      TrackNode(:final track) => SizedBox(
+        height: TrackRow.heightOf(context),
+        child: LiveTrackRow(
+          track: track,
           depth: n.depth,
-          expanded: controller.isExpanded(n),
-          onTap: () => controller.toggle(n),
+          inAlbum: true,
+          player: _list.player,
+          selection: _list.selection,
+          onPlay: () => _list.onPlayTrack(track, n.context),
+          onMenu: () => _list.onTrackMenu(track),
+          onGrey: () => _list.onGreyTrack(track),
         ),
-        AlbumNode(:final album) => _AlbumTile(
-          key: ValueKey(n.key),
-          album: album,
-          grey: controller.library.greyOfAlbum(album).length,
-          depth: n.depth,
-          expanded: controller.isExpanded(n),
-          onTap: () => controller.toggle(n),
-          onLongPress: () => onAlbumMenu(album),
-        ),
-        TrackNode() => _track(context, n, playing),
-        PlaylistNode(:final playlist) => _PlaylistTile(
-          key: ValueKey(n.key),
-          playlist: playlist,
-          cover: controller.covers[playlist.id] ?? const [],
-          onTap: () => playlists.open(context, playlist),
-          onLongPress: () => playlists.rowMenu(context, playlist),
-          onPlay: () => playlists.play(context, playlist),
-          onShuffle: () => playlists.play(context, playlist, shuffle: true),
-        ),
-      };
+      ),
+      PlaylistNode(:final playlist) => _PlaylistTile(
+        playlist: playlist,
+        cover: _list.controller.covers[playlist.id] ?? const [],
+        onTap: () => _list.playlists.open(widget.page, playlist),
+        onLongPress: () => _list.playlists.rowMenu(widget.page, playlist),
+        onPlay: () => _list.playlists.play(widget.page, playlist),
+        onShuffle: () =>
+            _list.playlists.play(widget.page, playlist, shuffle: true),
+      ),
+    };
+  }
 }
 
 /// The rows, unfolding from under the one that was opened and folding back
@@ -363,7 +391,6 @@ String _withGrey(String text, int grey, int here) => grey == 0
 
 class _GenreTile extends StatelessWidget {
   const _GenreTile({
-    super.key,
     required this.genre,
     required this.expanded,
     required this.onTap,
@@ -408,7 +435,6 @@ class _GenreTile extends StatelessWidget {
 
 class _ArtistTile extends StatelessWidget {
   const _ArtistTile({
-    super.key,
     required this.artist,
     required this.depth,
     required this.expanded,
@@ -466,7 +492,6 @@ class _ArtistTile extends StatelessWidget {
 
 class _AlbumTile extends StatelessWidget {
   const _AlbumTile({
-    super.key,
     required this.album,
     required this.depth,
     required this.expanded,
@@ -524,7 +549,6 @@ Color playlistAccent(BuildContext context, String? hex) {
 
 class _PlaylistTile extends StatelessWidget {
   const _PlaylistTile({
-    super.key,
     required this.playlist,
     required this.cover,
     required this.onTap,

@@ -4,7 +4,8 @@ Seen by the user on build 85, 2026-12-26. Phone only: the Companion opens an
 artist as its own list and folds nothing. Cause found and measured. **Ideas 1
 to 3 are built** (build 86): opening or closing an artist rebuilds no other row,
 and no picture goes blank. `mai_an_flutter/test/folding_rows_test.dart` keeps it
-so. Ideas 4 and 5 are not built.
+so. **Ideas 4 and 5 are built** too, after build 86. Nothing here is left to do
+but to look at it on a phone.
 
 ## What happened
 
@@ -64,21 +65,43 @@ sheet, playlist covers and Metadata, which use the same widget.
 `_file` sets the date each time so that the oldest pictures are cleared first.
 Once per app start is enough for that, and saves a disk write per row.
 
-### 4. Stop counting through the whole library for every row
+### 4. Stop counting through the whole library for every row: built
 
-Each artist row calls `greyOfArtist` and `greyOnlyAlbums`
-(`library_controller.dart`) whenever it is drawn, and each of those walks the
-full song list. Album rows do the same with the songs not on the phone. Ten
-rows on screen means ten full walks per redraw. Count once when the library
-changes and look the numbers up. Found by reading; the time was not measured.
+Each artist row asks for `greyOfArtist` and `greyOnlyAlbums`
+(`library_controller.dart`) whenever it is drawn, and each of those walked the
+full song list. Album rows did the same with the songs not on the phone.
 
-### 5. Redraw only the row that changed
+The songs are now sorted out by artist and album in one walk
+(`mai_an_flutter/lib/library/library_songs.dart`), when first asked for after
+the library changed. `test/library_songs_test.dart` checks every answer against
+a full walk.
 
-`BrowseList` listens to the browse controller twice, one inside the other, and
-redraws all visible rows when the player or the selection changes, though only
-song rows depend on those. Small next to the others; do it last.
+Time per artist row, in a test on the laptop:
+
+| Songs | Before | After | The one walk |
+|---|---|---|---|
+| 1,238 | 8 µs | 0.1 µs | up to 6 ms |
+| 20,000 | 244 µs | under 0.1 µs | about 30 ms |
+
+So a library of about a thousand songs gains little that can be seen; a large
+one does. Not measured on a phone.
+
+### 5. Redraw only the row that changed: built
+
+Opening one artist, ticking a song, or playing and pausing redrew every row on
+screen, and a tick redrew the whole Library page, header included.
+
+- A song row (`mai_an_flutter/lib/library/live_track_row.dart`) watches the
+  player and the selection itself, and redraws when its own song starts, stops
+  or is ticked. The Tracks list and the songs under an album share it.
+- The other rows (`_BrowseRow` in `browse_view.dart`) keep what they drew until
+  they are opened or closed, or the library changes.
+- The page redraws when selecting begins or ends, not at each tick.
+
+`mai_an_flutter/test/library_redraw_test.dart` names the rows that may redraw
+for each of these.
 
 ## Next
 
-Idea 4 is worth doing; leave 5 unless scrolling still feels heavy. Look at the
-fix on the phone with a long list: Artists, Albums, and an artist inside a genre.
+Look at the lists on the phone: Artists, Albums, an artist inside a genre,
+selecting several songs, and the playing song's highlight.

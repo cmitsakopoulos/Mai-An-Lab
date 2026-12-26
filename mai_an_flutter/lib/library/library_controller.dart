@@ -23,6 +23,7 @@ import '../stations/station.dart';
 import '../sync/companion_client.dart' show FeatureRow;
 import '../sync/offload_library.dart';
 import 'free_up.dart';
+import 'library_songs.dart';
 import 'track_query.dart';
 
 enum LoadState { loading, ready, error }
@@ -199,33 +200,30 @@ class LibraryController extends ChangeNotifier
   /// How many [rows] are grey.
   int get greyRows => rows.length - visible.length;
 
-  /// The grey songs of an album or an artist, as the Library lists them.
-  List<Track> greyOfAlbum(AlbumRow a) => [
-    for (final t in _grey)
-      if (t.albumId == a.id && a.has(t)) t,
-  ];
-  List<Track> greyOfArtist(int artistId) => [
-    for (final t in _grey)
-      if (t.artistIds.contains(artistId)) t,
-  ];
+  /// The songs by artist and album: made when first asked for after they
+  /// changed, by [_resort] alone.
+  LibrarySongs? _songs;
+  LibrarySongs get _byWho =>
+      _songs ??= LibrarySongs([for (final (t, _) in _sorted) t], _grey);
 
-  List<Track> localOfArtist(int artistId) => [
-    for (final (track, _) in _sorted)
-      if (track.artistIds.contains(artistId)) track,
-  ];
+  /// The grey songs of an album or an artist, as the Library lists them.
+  List<Track> greyOfAlbum(AlbumRow a) {
+    final songs = _byWho.greyOfAlbum(a.id);
+    return a.only == null
+        ? songs
+        : [
+            for (final t in songs)
+              if (a.has(t)) t,
+          ];
+  }
+
+  List<Track> greyOfArtist(int artistId) => _byWho.greyOfArtist(artistId);
+
+  List<Track> localOfArtist(int artistId) => _byWho.hereOfArtist(artistId);
 
   /// Albums of an artist that have songs but none here: they are not in the
   /// artist's own album count, which counts files at this phone.
-  int greyOnlyAlbums(int artistId) {
-    final here = {
-      for (final (t, _) in _sorted)
-        if (t.artistIds.contains(artistId) && t.albumId != null) t.albumId,
-    };
-    return {
-      for (final t in _grey)
-        if (t.artistIds.contains(artistId) && t.albumId != null) t.albumId,
-    }.difference(here).length;
-  }
+  int greyOnlyAlbums(int artistId) => _byWho.greyOnlyAlbums(artistId);
 
   /// Whether the Songs tab lists the songs this phone has no file for.
   bool get showAll => _scope == LibraryScope.all;
@@ -345,6 +343,7 @@ class LibraryController extends ChangeNotifier
   }
 
   void _resort(List<Track> tracks, List<Track> grey) {
+    _songs = null;
     _grey = grey;
     _sorted = [for (final t in sortTracks(tracks, _sort)) (t, searchKey(t))];
     _everything = grey.isEmpty
