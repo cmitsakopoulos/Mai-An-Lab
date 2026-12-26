@@ -470,6 +470,12 @@ session) were iPhone only, so Android had none.
 | SL1 | **One answer to "is the app on the screen"** (`AppVisibility`), taken from the states themselves and used by Soulseek, the player, sync, friends and Jarvis alike. It replaces two lists of calls, one in `onShow` and a shorter one in `onResume`. | `mai_an_flutter/lib/core/app_visibility.dart`, `lib/main.dart` | phones | shared Dart, same behaviour |
 | SL2 | **One place decides what leaving does** (`_leave`). What the user chose to keep running (Stay online, Keep Mac session, Continue over VPN) is one check. On Android the session ends after 30 s out of sight (`leaveGrace`), or once moving files finish; a login under way goes on. The VPN going ends it at once, as before. | `mai_an_core/lib/soulseek/session.dart`, `soulseek_ui.dart`, `mai_an_mac/src/ui/page_search.dart` | Android | same rule, no 30 s: iOS suspends the app before that |
 
+## iPhone tests: exercise path changes and taking playback back from a computer (IN1, M3, proposed)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| IN1, M3 | Exercise the link manager with synthetic iOS path events and test This phone takeover with a fake computer and generated silent audio. | `mai_an_flutter/integration_test/iphone_this_phone_takeover_test.dart`, `mai_an_flutter/test/ios_network_path_test.dart` | iOS | Phone review |
+
 ## Finding each other faster, on less battery (2026-12-24)
 
 **UNTESTED on devices.** The phone tried one route at a time and one computer
