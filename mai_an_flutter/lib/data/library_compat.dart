@@ -13,7 +13,7 @@ import 'package:sqlite3/sqlite3.dart';
 /// - **`artists.album_count`, `artists.track_count`, `albums.track_count`**
 ///   are kept by triggers that recount what they cover, so a recount is
 ///   always right however a row came to change. An artist's are of the songs
-///   they are on, for those with a song of their own here; a guest has 0.
+///   they are on here, for those with a song of their own anywhere.
 /// - **The search index** (`fts_search`, rowid = the file's id) is kept by
 ///   triggers on files, songs, albums and artists.
 ///
@@ -36,6 +36,12 @@ String _pathOf(String song) =>
 /// apart.
 const hasSongs =
     "a.id IN (SELECT artist_id FROM album_artists WHERE role = 'main')";
+
+/// An Artists row needs a main credit anywhere, even when this phone only
+/// has files for songs the artist features on.
+const hasMainCredit =
+    'EXISTS (SELECT 1 FROM song_artists x '
+    "WHERE x.artist_id = artists.id AND x.role = 'main')";
 
 /// The artist of song `s` as it is shown: an alias by the name it stands for.
 const ownArtist =
@@ -216,15 +222,14 @@ String _recountAlbum(String a) =>
 
 /// The counts of the artists of [where].
 String _recountArtists(String where) {
-  String here(String what, [String and = '']) =>
+  String here(String what) =>
       '(SELECT $what FROM song_artists x JOIN files f ON f.song_id = x.song_id '
       'JOIN songs s ON s.id = x.song_id WHERE x.artist_id = artists.id '
-      "AND x.role IN ('main', 'featured') AND f.location_id = $_loc $and)";
-  final own = "EXISTS ${here('1', "AND x.role = 'main'")}";
+      "AND x.role IN ('main', 'featured') AND f.location_id = $_loc)";
   return '''
   UPDATE artists SET
-    track_count = CASE WHEN $own THEN ${here('COUNT(DISTINCT f.id)')} ELSE 0 END,
-    album_count = CASE WHEN $own THEN ${here('COUNT(DISTINCT s.album_id)')} ELSE 0 END
+    track_count = CASE WHEN $hasMainCredit THEN ${here('COUNT(DISTINCT f.id)')} ELSE 0 END,
+    album_count = CASE WHEN $hasMainCredit THEN ${here('COUNT(DISTINCT s.album_id)')} ELSE 0 END
   WHERE $where;''';
 }
 

@@ -616,6 +616,8 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **Artists and Albums no longer go through the whole library for every row**
   (phone). Songs are sorted out by artist and album once, when the library
   changes. The larger the library, the more it saves.
+- **Artists count guest appearances on this phone** even when all their
+  own songs are on another device. *(Untested on devices.)*
 - **The Library redraws only the row that changed** (phone). Opening an artist,
   ticking a song, or playing and pausing redrew every row on screen.
   *(Untested on devices.)*

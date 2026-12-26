@@ -8,6 +8,17 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Library artist totals (2026-12-26)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| LA1 | The Artists list and the local file counts now use the same rule. A lead credit anywhere in the library qualifies the artist. Count each local file and album once, including guest appearances. Build 87 still adds songs and albums missing from the phone. | `mai_an_flutter/lib/data/{library_compat,browse_queries}.dart`, `test/grey_library_test.dart` | Android, iOS | Shared Dart |
+
+On the next writable open the existing trigger check rebuilds the derived
+counts and search index once. The read-only override path stays unchanged.
+The widget test opens both albums and checks the two songs against the
+artist row, with a duplicate guest credit. Untested on devices.
+
 ## Companion pairing instructions (CW1, 2026-12-26)
 
 | ID | Change | Files | Platforms | iOS |

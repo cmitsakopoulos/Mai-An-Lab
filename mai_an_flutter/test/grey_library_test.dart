@@ -359,6 +359,68 @@ void main() {
     lib.dispose();
   });
 
+  testWidgets(
+    'a local guest with a lead song elsewhere counts both albums and songs',
+    (tester) async {
+      // Bea leads Only Mac. Two credits on Here still mean one guest song.
+      await tester.runAsync(
+        () => repo.debugExecute([
+          for (final position in [0, 1])
+            (
+              'INSERT INTO song_artists (song_id, artist_id, role, position) '
+                  "SELECT s.id, a.id, 'featured', $position FROM songs s, artists a "
+                  "WHERE s.title = 'Here' AND a.uid = 'a-bea'",
+              const [],
+            ),
+        ]),
+      );
+      final lib = LibraryController(() async => repo);
+      final browse = BrowseController(lib, views: const [LibraryView.artists]);
+      addTearDown(lib.dispose);
+      addTearDown(browse.dispose);
+      await tester.runAsync(() async {
+        await lib.load();
+        // Wait behind the Artists query on the database isolate.
+        await repo.debugSelect('SELECT 1');
+        final bea = browse.rows.whereType<ArtistNode>().singleWhere(
+          (n) => n.artist.name == 'Bea',
+        );
+        await browse.toggle(bea);
+        final albums = browse.rows.whereType<AlbumNode>().toList();
+        expect(albums.map((n) => n.album.title), ['One', 'Two']);
+        for (final album in albums) {
+          await browse.toggle(album);
+        }
+        expect(browse.rows.whereType<TrackNode>().map((n) => n.track.title), [
+          'Here',
+          'Only Mac',
+        ]);
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Tokens.theme(),
+          home: LibraryScreen(
+            controller: lib,
+            browse: browse,
+            player: ValueNotifier<PlayerController?>(null),
+            haptics: Haptics(const HapticsConfig(enabled: false)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Here'), findsOneWidget);
+      expect(find.text('Only Mac'), findsOneWidget);
+      expect(
+        find.text('2 albums  ·  2 tracks  ·  1 not on this phone'),
+        findsOneWidget,
+      );
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
+  );
+
   testWidgets('albums and artists count the songs that are not here, list '
       'them grey, and keep them', (tester) async {
     tester.view.physicalSize = const Size(360 * 3, 760 * 3);

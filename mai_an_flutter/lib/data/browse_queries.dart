@@ -140,10 +140,7 @@ DbJob<List<ArtistRow>> allArtistsJob(String sortMode) {
     final songs = db
         .select("SELECT 1 FROM sqlite_master WHERE name = 'songs'")
         .isNotEmpty;
-    final any = songs
-        ? 'OR EXISTS (SELECT 1 FROM song_artists x '
-              "WHERE x.artist_id = artists.id AND x.role = 'main') "
-        : '';
+    final any = songs ? 'OR $hasMainCredit' : '';
     return [
       for (final r in db.select(
         'SELECT id, name, album_count, track_count FROM artists '
