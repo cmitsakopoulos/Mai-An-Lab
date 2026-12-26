@@ -203,6 +203,7 @@ class _EditSheetState extends State<EditSheet> {
   PictureChange? _picture;
   late bool _songOnly = item['song_only'] == true;
   bool _online = false, _allJoint = false, _saving = false;
+  bool _picking = false;
   String? _error;
 
   String _was(String f) => '${item[f] ?? ''}';
@@ -253,10 +254,12 @@ class _EditSheetState extends State<EditSheet> {
 
   bool get _canSave =>
       !_saving &&
+      !_picking &&
       _text.keys.every((f) => _wrong(f) == null) &&
       (_picture != null || _changes.isNotEmpty);
 
   Future<void> _save() async {
+    if (!_canSave) return;
     final changes = _changes, picture = _picture;
     setState(() {
       _saving = true;
@@ -321,29 +324,36 @@ class _EditSheetState extends State<EditSheet> {
   }
 
   Future<void> _own() async {
-    Uint8List? bytes;
+    if (_picking || _saving) return;
+    setState(() => _picking = true);
     try {
-      bytes = await MaianNative.pickPicture(
+      final bytes = await MaianNative.pickPicture(
         maxPx: 500,
         maxBytes: kThumbMaxBytes,
       );
+      if (bytes == null || !mounted) return;
+      final picture = ArtPicture(bytes);
+      if (!picture.fits) {
+        setState(() => _error = 'This picture can’t be read.');
+        return;
+      }
+      setState(() {
+        _picture = PictureChange(picture);
+        _online = false;
+        _error = null;
+      });
     } on PlatformException catch (e) {
       if (mounted) setState(() => _error = e.message ?? 'No picture came.');
-      return;
+    } finally {
+      if (mounted) setState(() => _picking = false);
     }
-    if (bytes == null || !mounted) return;
-    setState(() {
-      _picture = PictureChange(ArtPicture(bytes!));
-      _online = false;
-      _error = null;
-    });
   }
 
   Widget _pictures() {
     final artist = kind == EditKind.artist;
     Widget button(IconData icon, String label, VoidCallback run) =>
         TextButton.icon(
-          onPressed: _saving ? null : run,
+          onPressed: _saving || _picking ? null : run,
           icon: Icon(icon, size: 19),
           label: Text(label),
           style: TextButton.styleFrom(
@@ -431,10 +441,13 @@ class _EditSheetState extends State<EditSheet> {
                     EditKind.playlist => '',
                   },
                   chosen: _picture?.picture,
-                  onPick: (p) => setState(() {
-                    _picture = PictureChange(p);
-                    _error = null;
-                  }),
+                  onPick: (p) {
+                    if (_picking || _saving) return;
+                    setState(() {
+                      _picture = PictureChange(p);
+                      _error = null;
+                    });
+                  },
                 ),
         ),
         Reveal(

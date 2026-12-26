@@ -21,7 +21,7 @@ typedef PunchMeter = ({
 /// Dart side of FletAudioServicePlugin.kt. Same channel name and method names
 /// as the Flet extension, because it is the same Kotlin.
 ///
-/// iOS implements PCM decoding, playback effects and embedded artwork.
+/// iOS implements PCM decoding, playback effects, artwork and photo picking.
 /// Android services return null or do nothing on other platforms, so desktop
 /// tests and `flutter run -d macos` don't need a fake.
 abstract final class MaianNative {
@@ -318,7 +318,21 @@ abstract final class MaianNative {
   }
 
   /// Whether [pickPicture] works here.
-  static bool get picksPictures => pictureOf != null || _android;
+  static bool get picksPictures =>
+      pictureOf != null ||
+      _picturePlatform == TargetPlatform.android ||
+      _picturePlatform == TargetPlatform.iOS;
+
+  static TargetPlatform? get _picturePlatform =>
+      picturePlatformForTesting ??
+      (_ios
+          ? TargetPlatform.iOS
+          : _android
+          ? TargetPlatform.android
+          : null);
+
+  @visibleForTesting
+  static TargetPlatform? picturePlatformForTesting;
 
   /// In place of the phone's photo picker.
   @visibleForTesting
@@ -330,12 +344,27 @@ abstract final class MaianNative {
   static Future<Uint8List?> pickPicture({
     required int maxPx,
     required int maxBytes,
-  }) async => pictureOf != null
-      ? await pictureOf!()
-      : await _invoke<Uint8List>('pickPicture', {
-          'maxPx': maxPx,
-          'maxBytes': maxBytes,
-        });
+  }) async {
+    if (pictureOf case final pick?) return pick();
+    if (!picksPictures) return null;
+    // Unlike optional services, Edit distinguishes an unreadable photo from
+    // cancellation. Keep Android's existing null fallback on channel errors.
+    try {
+      return await _channel.invokeMethod<Uint8List>('pickPicture', {
+        'maxPx': maxPx,
+        'maxBytes': maxBytes,
+      });
+    } on MissingPluginException {
+      if (_picturePlatform == TargetPlatform.android) return null;
+      throw PlatformException(
+        code: 'no_picker',
+        message: 'Couldn’t open Photos.',
+      );
+    } on PlatformException {
+      if (_picturePlatform == TargetPlatform.android) return null;
+      rethrow;
+    }
+  }
 
   /// Dates a cover in the app's cache to now, so that clearing old ones out
   /// leaves it: the screens keep its path for as long as the app runs.
