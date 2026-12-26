@@ -241,6 +241,12 @@ computer then joins the iPhone's Personal Hotspot (does the link turn direct,
 and do kept songs and the Companion's copies start, before and after opening
 the app again), and pairing again over it.
 
+## Android: clear stale bitrate readings after a seek (IB7, proposed)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| IB7 | Use the iPhone’s clearing rule on Android too. Ignore an old bitrate answer after seeking or changing copies, and clear an unavailable reading. | `mai_an_flutter/lib/player/ui/live_rate.dart`, `mai_an_flutter/test/live_rate_test.dart` | Android | No action |
+
 ## iPhone only: live bitrate, and exact seeks beyond MP3 (IB1–IB6, 2026-12-23, corrected 2026-12-24, local)
 
 **UNTESTED on an iPhone or a simulator.** iOS line (Raul). Made and measured on

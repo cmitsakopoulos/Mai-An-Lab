@@ -13,8 +13,8 @@ import 'player_transport.dart';
 /// known, and on a computer, which doesn't tell.
 ///
 /// It asks every other second, and only while the song plays and [active].
-/// Paused, the last number stays. On an iPhone it goes after a seek and when
-/// the player doesn't know; on Android it stays until the next one.
+/// Paused, the last number stays. On iPhone and Android it goes after a seek
+/// and when the player doesn’t know.
 class LiveRate extends ValueNotifier<int?> {
   LiveRate(this.player) : _at = player.position.value, super(null) {
     _listening = Listenable.merge([player, player.onScreen, ?player.computer])
@@ -32,10 +32,12 @@ class LiveRate extends ValueNotifier<int?> {
   int _least = 0, _most = 0;
   bool _active = false, _disposed = false;
 
-  final bool _clears = defaultTargetPlatform == TargetPlatform.iOS;
+  final bool _clears =
+      defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.android;
   Duration _at;
 
-  /// Counts what makes an answer still on its way one of before (iPhone).
+  /// Counts what makes an answer still on its way one of before.
   int _since = 0;
 
   static const every = Duration(seconds: 2);

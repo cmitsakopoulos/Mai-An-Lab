@@ -533,7 +533,7 @@ void main() {
       rate.dispose();
     }, variant: iPhone);
 
-    testWidgets('stays on Android through a change of copy', (tester) async {
+    testWidgets('clears on Android after a change of copy', (tester) async {
       final rate = await shownAt10(tester, 39);
       await tester.runAsync(() async {
         p
@@ -542,25 +542,25 @@ void main() {
         await p.settled;
       });
       await tester.pump(LiveRate.every);
-      expect(rate.value, 912);
+      expect(rate.value, isNull);
       rate.dispose();
     }, variant: android);
 
-    testWidgets('stays on Android through short seeks too', (tester) async {
+    testWidgets('clears on Android after short seeks too', (tester) async {
       final rate = await shownAt10(tester, 35);
       final late = Completer<int?>();
       answer = () => late.future;
       await tester.pump(LiveRate.every);
       answer = () async => 0;
       await seek(tester, const Duration(milliseconds: 9100));
-      expect(rate.value, 912);
+      expect(rate.value, isNull);
       late.complete(700000);
       await tester.pump();
-      expect(rate.value, 700);
+      expect(rate.value, isNull);
       rate.dispose();
     }, variant: android);
 
-    testWidgets('stays on Android until the next one', (tester) async {
+    testWidgets('Android drops stale answers after a seek', (tester) async {
       final rate = await shown(tester, 17);
       final late = Completer<int?>();
       answer = () => late.future;
@@ -568,10 +568,10 @@ void main() {
       answer = () async => 0;
       await seek(tester, const Duration(seconds: 90));
       await tester.pump(LiveRate.every * 2);
-      expect(rate.value, 912);
+      expect(rate.value, isNull);
       late.complete(700000);
       await tester.pump();
-      expect(rate.value, 700);
+      expect(rate.value, isNull);
       rate.dispose();
     }, variant: android);
   });

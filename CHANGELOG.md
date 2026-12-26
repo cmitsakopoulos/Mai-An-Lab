@@ -656,6 +656,7 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **A weak connection is called that.** A song that can't get through says
   "Connected directly to Pixel 8, but the connection is weak" instead of "The
   phone did not answer", and so does the connection's status line.
+- Android hides the previous bitrate after a seek or a change of copy until the player reports a new value.
 - **The player stays smooth while a song loads** (phone). Every bit that
   arrived sent the whole queue to the system again (350 kB for a shuffled
   library of 1,200 songs), built the page twice and started fetching the next
