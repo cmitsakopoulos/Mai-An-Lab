@@ -127,6 +127,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   Letting go plays the song on show. This replaces its Next button.
 - **The bitrate as it plays** (Android), beside the quality at **Plays on**,
   for songs where it changes, such as FLAC. *(Untested on devices.)*
+- **The bitrate as it plays, on iPhone too**, for songs on the phone and for
+  M4A streams. Other streamed songs show none, also once they are cached.
+  *(Measured on a Mac, untested on an iPhone.)*
 - **The Hub fills the screen** (phone). The network is the page now, on any
   screen size and on its side, with this phone in the middle. **Friends**
   have their own view beside Devices and Music: those who play or listen
@@ -644,6 +647,18 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   taken the queue, so a refused or failed switch leaves the music where it
   was. If the computer can't be reached, *This phone* still brings the music
   back.
+- **iPhone: seeks land where they say in FLAC and bare AAC files on the
+  phone**, and the lyrics with them, as in MP3. Streamed songs still seek
+  approximately, also once they are cached, unless they are M4A. *(Measured on
+  a Mac, untested on an iPhone.)*
+- **Bare AAC files (`.aac`) stream on iPhone.** They failed to open, and the
+  queue stopped there. *(Measured on a Mac, untested on an iPhone.)*
+- **iPhone on its side, and with large text**: pages keep clear of the island,
+  Library rows and the pairing dialogs grow or scroll with the text, a wrong
+  PIN is said where it can be seen, and the pill-shaped switches take a thumb.
+  *(Untested on devices.)*
+- **iPhone: Sync names Personal Hotspot**, where it used to name a cable that
+  carries nothing there by itself. *(Untested on devices.)*
 - **iPhone: the Connection and Streaming ⓘ say what is there.** The
   Connection sheet points at More › Manual IP connection (it named a row
   that had moved) and says the Mac is reached from anywhere once paired by

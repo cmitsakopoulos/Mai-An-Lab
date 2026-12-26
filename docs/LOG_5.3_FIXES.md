@@ -8,6 +8,398 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## iPhone additions on Build 84, the audio engine left as it is (2026-12-25, local preview)
+
+**UNTESTED on an iPhone or a simulator.** iOS line (Raul). Three pieces, ported
+from `27757786` (Build 78; `74b58b8c` on Build 76) onto `ios/5.3` at `126ea6f0`
+(Build 84). Where one met newer work on `ios/5.3`, that work stays as it is:
+the queue and its edits (including `_order.behind` in `_spliceQueue`),
+listening along, parties, how a chat opens, and Builds 78–84's song facts,
+one-page Metadata screen, live lookup and "Needs a look", folded findings,
+Edit details on songs, artist genres/countries, library covers and artist
+pictures, battery-saver pause, quieter sync and device chooser are Build 84's,
+line for line.
+
+| Piece | Rows | Reviewed at | Changed to fit Build 84 |
+|---|---|---|---|
+| Touch, large text, on its side, Sync's words | IK1–IK15 | `e2309db7` | `p2pDialLine` keeps WL3's `weak` beside `iphone`. Tests only: the mini player no longer swipes to another song, and a chat keeps its draft. |
+| Live bitrate, exact seeks | IB1, IB2, IB4 | `337735db` | IB3 and IB5 are left out: exact timing in a cached stream could freeze the app (see IB3). |
+| Bare AAC streams | RA1–RA2 | `6fec264e` | WL3's words on a weak link go to the journal as they are; RA2's own sentence covered them. |
+
+**Punch, the equalizer, the meter, the audio tap and the change between songs
+are those of `ios/5.3`**, as the changelog says: the iPhone keeps its Punch as
+it was for now. `MaianPunch`, `MaianEqualizer`, `JustAudioPlugin.m` and the
+Settings for them are not touched, nor are the lines of `AudioPlayer.m` that
+queue songs. What `AudioPlayer.m` gains is the bitrate's question and where the
+last seek landed.
+
+Shared Dart that Android runs too: a count of seeks nobody there listens to
+(IB4), and the texts and layouts behind an iOS check. Android's and the
+Companion's own code, `mai_an_core` and `maian_p2p` are the same as on `ios/5.3`.
+
+**The same as on `ios/5.3`, measured on Build 76 beside it** through the
+plugin's own player on a Mac (three songs, in one format and in two, a song put
+in, a seek, a jump, Punch and the equalizer on and off): 0.41 to 0.47 s of
+silence at each change of song, and 0.41 s in the song playing when another is
+put in after it and the next one has already opened.
+
+**What still falls short on the iPhone:**
+
+- **A streamed song shows no bitrate and seeks approximately, unless it is an
+  M4A**, also when it is whole in the cache or is this phone's own file played
+  through a stream (IB3). The lyrics can then be seconds off after a seek, as on
+  `ios/5.3` before this. Songs in the phone's library are exact.
+- With *Wi-Fi only* on and mobile data simulated, a song dropped from the cache
+  after it had opened was fetched whole all the same. That limit is older and
+  shared with Android.
+- **From Builds 78–84 (left out of this port):** reading embedded covers from
+  the iPhone's own files (`MaianNative.makesSmallCovers`) is still Android-only;
+  `song_facts_view.dart` says "battery saver" where iOS calls it Low Power Mode
+  (though `DeviceHealth.swift` already reports `power_save` from
+  `isLowPowerModeEnabled`); and `metadata_page.dart` has fixed heights (`48` on
+  the chosen-value row and `44` on the search bar) that still need checking at
+  large iPhone text sizes.
+
+**Checked on Build 84**, on a Mac, offline, muted, with invented songs and data
+(loopback `127.0.0.1` only): `dart format` clean across all 50 changed Dart
+files; `dart analyze` clean across `mai_an_core`, `mai_an_mac`, and
+`mai_an_flutter` (1 pre-existing deprecation info on `playlist_page.dart`
+`onReorder`); 86 `mai_an_flutter` test files (1,029 passed; 11 skipped: 10
+needing the built P2P library and 1 needing Companion lab config; 3 golden
+pixel diffs of 24–30 px / 0.01% in `library_look_test.dart` that match
+unmodified `126ea6f0` identically; `file_range_test.dart`'s 20 ms mtime test
+failed once under parallel load and passed 7/7 on rerun); full `mai_an_core`
+suite (752 passed, 0 failed); 3 `mai_an_mac` loopback/in-process test files
+(`covers_test.dart` 4/4, `cover_search_test.dart` 3/3, `facts_test.dart` 14/14
+in-process tests, excluding the `CompanionServer.start()` test that binds
+`anyIPv4`); `test.sh` (EQ, Punch and transient gain); `test_bitrate.sh` (all 11
+AVFoundation file and loopback `127.0.0.1` stream cases plus the plugin's own
+player through seeks, next song, pause and repeat); and an unsigned iOS `arm64`
+release compile (`MAIAN_IOS_P2P=0 flutter build ios --release --no-codesign
+--no-pub` with clean Ruby gem env for CocoaPods 1.17.0: built
+`build/ios/iphoneos/Runner.app`, 33.7 MB, `Mach-O 64-bit executable arm64`).
+Full unsigned packaging with Friends/Together/Party requires building
+`maian_p2p/ios/MaianP2P.xcframework` first (`maian_p2p/build.sh --ios`).
+
+**Not run on Build 84:** any real iPhone or iOS Simulator run, code signing or
+provisioning, `test_stream.sh` (needs a simulator), live
+Companion/Soulseek/friends/mDNS tests, `anyIPv4` Companion server tests,
+real-library or Keychain tests, and the page a party's guests open. The
+sections below give what was measured on the older bases.
+
+## iPhone keeps up with the new player, Hub and Devices & Sync (IK1–IK15, 2026-12-23, local)
+
+iOS line (Raul). **UNTESTED on a phone.** Made and measured on `59326b59` and
+`db0670ed` (builds up to 67). The changes are in shared Dart behind an iOS
+check: Android looks and reads as before.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| IK1 | **An iPhone on its side keeps clear of the island.** The notch or island and the round corners take 62 pt on each side of an iPhone 17. The tab bar kept clear of them; the Hub, Library and Search pages and the rest of the dock ran under them, the mini player's cover and play/pause too. The full player was right already. Upright nothing moves. | `mai_an_flutter/lib/app_shell.dart` | iOS | this row is the iOS change |
+| IK2 | **Getting past the relay on an iPhone.** The tip said to plug in the USB cable. A cable carries nothing there without Personal Hotspot, so the tip, *Find it nearby* and the answer when no computer is found name Personal Hotspot instead. So do a typed address that does not answer, the note on songs that wait (a computer on the hotspot is as free as home), the way to the first link away from home, and songs kept on the computer. | `lib/sync/p2p_link.dart` (`p2pRelayTip`), `sync_paths.dart`, `sync_manager.dart`, `sync_dialogs.dart`, `lib/settings/sync_hub.dart` | iOS | this row is the iOS change |
+| IK3 | Tests: `iphone_shell_sides_test` (on its side, upright, Android unchanged) and seven in `ios_sync_words_test`; `iphone_touch_test`, `iphone_hub_voiceover_test`, `iphone_sync_dialogs_test`, `iphone_transfers_swipe_test` (real swipes, 12 songs), `iphone_library_text_test`, `iphone_empty_library_test`, `iphone_pushed_pages_test`, `iphone_more_pages_test`, `iphone_title_bars_test` (IK14), `iphone_pin_test` (IK12), `iphone_cable_words_test` (IK15). | `mai_an_flutter/test/` | tests | – |
+| IK4 | **The capsule switches take a thumb.** List and Roadmap, the Hub's Devices, Music and Friends, and the Library and Search views took taps over 30 to 36 pt; Apple asks for 44. They now do, drawn as before; the Hub, Library and Search bars take 2 to 6 pt more room. | `lib/ui/sliding_segmented.dart` | iOS | this row is the iOS change |
+| IK5 | **VoiceOver on the Hub.** The stage takes taps on its links, so VoiceOver stopped on all of it, a button with no name. Its stops are now the devices and friends. A finger still picks a link. | `lib/network/hub_stage.dart` | iOS | this row is the iOS change |
+| IK6 | **Pairing with large text.** With the keyboard up, the PIN dialog was cut off from 1.35× text on a small iPhone and at 2× on a large one; the transfers offer too, and on its side at any size. They now scroll, with the buttons in reach. The transfers offer is one scroll, songs included, so a swipe that starts on the songs reaches the last one and gets back to the cost; before, the songs scrolled by themselves and kept the finger. | `lib/sync/sync_dialogs.dart` | iOS | this row is the iOS change |
+| IK7 | **Library rows grow with large text.** A song row was 64 high whatever the text; an iPhone's goes to 3.1×, and from 1.8× the title and artist ran into the next row. Search rows grew already. | `lib/ui/media_row.dart` (`heightFor`), `lib/library/track_row.dart` (`heightOf`) and its four users | iOS | this row is the iOS change |
+| IK8 | **ENTER PATHS on the empty Library.** The button was under the dock on an iPhone on its side, and upright too with the largest text. The page scrolls now, under the header and the dock like the lists; where it all fits it stays in the middle. | `lib/library/library_screen.dart` | iOS | this row is the iOS change |
+| IK9 | **A playlist and a chat on their side.** They open over the shell, which insets only its own pages (IK1), so their back button, songs and bubbles ran under the island. | new `lib/ui/iphone_sides.dart`, `lib/library/playlist_page.dart`, `lib/together/chat_page.dart` | iOS | this row is the iOS change |
+| IK10 | **Downloads, Sharing and the Soulseek pages on their side.** As IK9: their back button, rows and message field began 16 to 20 pt from the edge, under the island. Messages, a conversation, Rooms, a room, the wishlist and Files share one frame, so one change covers them. | `lib/downloads/downloads_page.dart`, `lib/soulseek/iphone_sharing_page.dart`, `lib/soulseek/soulseek_chat_ui.dart` (`_Page`) | iOS | this row is the iOS change |
+| IK11 | **The QR scanner.** On its side its title and words went under the island; the strips beside it stay black. At the largest text the words took all the camera's room, and with the camera refused *Open settings* was off the screen. The words now scroll in at most 30% of the height, and the refusal scrolls. | `lib/sync/qr_scan_page.dart`, `lib/ui/iphone_sides.dart` (`color`) | iOS | this row is the iOS change |
+| IK12 | **A wrong PIN is said where it can be seen.** With the keyboard up the message landed below the PIN, out of sight, on its side at any text size and upright on a small iPhone from 1.35×: Connect seemed to do nothing. The dialog scrolls to it, and typing again brings the PIN back. **Corrected:** this row said the digits show at 3.1× on its side. They did not: the review measured 55% of the field's height on an SE and 74% on an iPhone 17. And an error taller than the dialog was shown from its end, without "Incorrect PIN". Now the digits show whole while typing, a long error shows from its first line, and a finger scrolls the rest; no text is made smaller. Typing again after an error shows the digits as whole as the first time (after the second review: on a zoomed SE on its side at 3.12×, 93% of their height showed over an assumed keyboard of 162 pt). On its side there is less room around the buttons and the field. The limit is below. | `lib/sync/sync_dialogs.dart` (`PinDialog`) | iOS | this row is the iOS change |
+| IK13 | **Three more messages in Sync that named the cable** (the other four: IK15). Songs that wait, *Sync this phone* ⓘ and the reason for the relay now name the computer on the iPhone's Personal Hotspot (IK2). The Companion shows the relay's reason too and keeps its words. | `lib/settings/sync_hub.dart`, `lib/sync/p2p_link.dart` (`p2pWhyRelayed`, `p2pDialLine`: `iphone`), `lib/sync/sync_manager.dart` | iOS | this row is the iOS change |
+| IK14 | **The last two title bars on their side.** *Soulseek on this iPhone* and the Companion lab page set in their lists but not their title bars: with the island on the left the back button was at 5 to 53 pt and the title began at 53, inside its 62 pt. Both pages now have the frame of IK9; the lists are set in once, not twice, and `PageHeader` is as it was. | `lib/soulseek/iphone_direct_search.dart`, `lib/soulseek/companion_lab_page.dart` | iOS | this row is the iOS change |
+| IK15 | **The four older texts that named the cable.** A computer that forgot this phone, a relay that does not answer, when a kept song comes, and what the Companion is told when it asks for songs while the phone is on mobile data. On an iPhone they name the computer on its Personal Hotspot, a free path like home once the link is direct (see below). The last one's words moved out of `main.dart` so that a test can read them. | `lib/sync/remote_link.dart`, `lib/library/grey_actions.dart`, `lib/sync/file_range_rpc.dart` (`fillWaitsForWifi`), `lib/main.dart` | iOS | this row is the iOS change |
+
+Checked (synthetic data and fake links only): the Runner builds for the
+Simulator, so the *Keep the screen on* lines in `AppDelegate.swift` compile,
+and they answer when called (P2P and Direct off, unsigned). The shell and the
+player were looked at on an iPhone 17 simulator, upright and on its side. The
+queue, mini player lever, Roadmap, lyrics, Hub, Devices & Sync and Forget
+tests also pass when run as an iPhone.
+
+The player, queue, Roadmap, lyrics, Hub, Friends and Devices & Sync were also
+measured as four iPhones (320×568 to 440×956, and on its side) at 1×, 1.35×,
+2× and 3.1× text, with reduced motion: they fit, and everything
+to tap has a name for VoiceOver.
+
+Found, not changed (shared with Android, for Chris to decide): on Android the
+song rows and the PIN and transfers dialogs are as they were, so 2× text can
+still cut them off, and the empty Library overflows on its side; with reduced
+motion the Hub's activity card trips a layout check in debug builds only
+(`AnimatedSize` with no duration, `together_screen.dart`).
+
+Measured for IK12, IK14 and IK15 (invented input, no network, before and
+after): the two title bars with the island left, right and on both sides, each
+corner of the back button and a tap at its edge; the PIN on an SE and an SE
+with Display Zoom, upright and on their side, and on an iPhone 17 on its side,
+at 1×, 2× and 3.12×, typing, with a wrong PIN and with a long error read from
+start to end; the four texts on iPhone and Android. Before, 4 of 14, 27 of 45
+and 4 of 12 of these failed; now none. Typing again at once after a wrong PIN,
+added after the second review: before, 4 of its 19 failed; now none.
+
+The limit of the PIN dialog on its side, at 3.12× text: the digits show whole,
+the first time and after an error, over a keyboard of up to 234 pt on an SE
+(667×375), 179 pt on an SE with Display Zoom (568×320) and 261 pt on an
+iPhone 17 (874×402). A taller one cuts them. On the zoomed SE the buttons
+start to be cut above 254 pt, and above 280 pt a tap at their centre no
+longer works.
+
+**These keyboards are simulated.** The tests cover the bottom of an invented
+screen with 200, 162 and 209 pt, heights assumed and not measured on a phone;
+a real number pad, or a password bar above it, may be taller. A swipe that
+starts on the caret moves the caret, as in any iPhone text field; from
+anywhere else in the dialog it scrolls. Known and left: on an upright SE with
+Display Zoom at normal text the dialog opens scrolled to the digits, with its
+title just out of sight; the words under it name the computer too, and a swipe
+brings the title back.
+
+**Not checked: moving to Personal Hotspot while connected.** IK15's texts on
+when a kept song comes and on the Companion's copies show while the phone
+reaches the computer through the tunnel on mobile data. They come true once
+the link turns direct, after the computer joins the hotspot. The phone looks
+for it from one address, the first that is not a VPN's (`resolveLocalIp`), and
+on an iPhone that may be the mobile one. With fake links in the review it
+turned direct within 5 minutes with the hotspot's address first; with the
+mobile one first it could still be on the tunnel after 5 minutes, until the
+app was closed and opened again. Which comes first on a real iPhone is not
+known. That was so before IK15, which changes words only. This was measured
+before FC1 and FC4 below. On mobile data the phone now asks from the hotspot's
+own address, so it should turn direct sooner. That was read in the code, not
+measured. With a VPN on, an iPhone may not say that it is on mobile data, and
+then the phone asks as it did before.
+
+The live bitrate, and lyrics after a seek: IB1, IB2 and IB4.
+
+Needs a phone: whether the screen stays on with lyrics, the lyrics' timing by
+ear, the lever and swipes by thumb, the vibration, a computer that goes to
+sleep and wakes, Personal Hotspot past a relay, Forget with a spare
+pairing, VoiceOver on the Hub, and on its side a transfers offer with many
+songs, the empty Library, a playlist and a chat, Downloads, Sharing and the
+Soulseek pages, the two title bars of IK14 with the island on either side; the
+scanner's live picture on its side (the tests give it an invented camera); the
+PIN on its side with the real keyboard, whose height decides whether the
+digits show whole at the largest text, a wrong PIN and typing again, and a
+long error there; and the ways IK15 names: connected over mobile data, the
+computer then joins the iPhone's Personal Hotspot (does the link turn direct,
+and do kept songs and the Companion's copies start, before and after opening
+the app again), and pairing again over it.
+
+## iPhone only: live bitrate, and exact seeks beyond MP3 (IB1–IB6, 2026-12-23, corrected 2026-12-24, local)
+
+**UNTESTED on an iPhone or a simulator.** iOS line (Raul). Made and measured on
+`59326b59`, on macOS's AVFoundation with synthetic songs. Android and the
+Companion behave as before.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| IB1 | **The bitrate as it plays, on iPhone**: the stored size of the packets of the last two seconds heard, as Android counts it. Not the network's speed, nor an average. | `packages/just_audio/darwin/…/MaianBitrate.{h,m}` (new), `AudioPlayer.m` | iOS | native: needs a build |
+| IB2 | **Seeks in local FLAC and bare `.aac` land where they say.** Only `.mp3` asked for precise timing. The others were off by seconds, and the lyrics with them. | `lib/player/audio_handler.dart` | iOS | behind `Platform.isIOS` |
+| IB3 | **Tried and left out.** A streamed song that was whole on the phone (cached, or its own file) asked for exact timing too. On an iPhone that could freeze the app for about 9 s on a jump to a cached FLAC: see below. No stream asks for it, so each opens and seeks as on `ios/5.3`. | none | – | nothing to do |
+| IB4 | **No number from another moment, on iPhone**: it goes at every seek, however short, when the song is to play from another copy or at another quality, playing or paused, and when the player doesn't know. An answer asked for before a seek is dropped, and nobody asks while paused or while a seek still waits for the player. A seek says so itself (`PlayerController.seeks`), from the app, the lock screen or a headset. So a player that corrects its time by under a second, as it does while a song loads since `41053b90`, doesn't take the number away. Android keeps the last number until the next one, as before. | `lib/player/ui/live_rate.dart`, `player_controller.dart` (`seeks`), `audio_handler.dart` (`sought`), `lib/main.dart` | iOS | behind `TargetPlatform.iOS`; on Android the count is kept and nobody listens |
+| IB5 | **Left out with IB3**, which it was for: a cached song dropped from the cache before it opened gave its exact timing back. | none | – | nothing to do |
+| IB6 | Test: the app's own wiring (`joinStreams`, out of `startApp` so that a test can run it), a real `SongStreamer` and a cache holding whole songs, down to what the phone's player is handed. Guests' songs streamed into a shuffled queue at a party still play next, in turn, as Build 76 has them. With IB3 put back it fails; IB3's own tests gave the player an answer of their own, and none looked at the app's. | `lib/main.dart` (`joinStreams`), `test/cached_stream_timing_test.dart` | tests | – |
+
+**What the iPhone can tell, by format:**
+
+| Format | A local file | Any stream, cached or not |
+|---|---|---|
+| M4A with AAC or ALAC (also the converted tiers) | bitrate, exact seeks | bitrate, exact seeks |
+| MP3 | bitrate if it varies, exact seeks | no bitrate, approximate seeks |
+| FLAC | bitrate, exact seeks | no bitrate, approximate seeks |
+| Bare AAC (`.aac`) | bitrate, exact seeks | no bitrate, approximate seeks (plays since RA1) |
+| WAV and other PCM | no bitrate: it never changes | the same |
+| Opus, Ogg and the rest | not measured | not measured |
+
+A local file is one the phone plays from its own library. The same file played
+through a stream counts as a stream.
+
+**Measured again on 2026-12-24** with the timing the app asks for now, one 80 s
+song in each format, after a seek to 0:45. On a Mac; the streams' bytes came from
+the same process, on a thread of their own:
+
+| | Off the clock | Bitrate shown, start and after the seek (true) |
+|---|---|---|
+| FLAC, stream | 6.8 s | none |
+| MP3, stream | 0.05 s in this song; up to 16 s below | none |
+| Bare AAC, stream | 4.9 s | none |
+| M4A with AAC, stream | 0.00 s | 115 and 143 kbps (114, 143) |
+| M4A with ALAC, stream | 0.00 s | 615 and 998 kbps (599, 998) |
+| FLAC, local | 0.00 s | 455 and 805 kbps (439, 805) |
+| MP3, local | 0.00 s | 84 and 122 kbps (83, 122) |
+| Bare AAC, local | 0.03 s | 115 and 143 kbps (117, 145) |
+| M4A with AAC, local | 0.00 s | 115 and 143 kbps (114, 143) |
+
+A song shows no number until its bitrate has been seen to change, so one with a
+constant bitrate normally shows none, on either platform. The exception: when a
+song known to vary goes on from a constant copy (a FLAC, then a 320 kbps MP3),
+iPhone and Android can both show that copy's bitrate. That number is right for
+the copy playing. It is not the fault fixed in `c39b963b`, where the iPhone kept
+the number of the copy before.
+
+There is no number in the first half second after a start or a seek. WAV was
+only checked for exact timing, not played through the harness.
+
+**Why seeks matter for lyrics.** The test song says its own time by its pitch,
+so the second really heard is known:
+
+| | Off the clock after a seek |
+|---|---|
+| Variable MP3, default timing, 9 seeks, local or streamed | median 3.8 s, worst 5.8 s |
+| MP3 with extreme changes, local or streamed | median 9.7 s, worst 16 s |
+| FLAC, default timing, with or without a seek table | 1.5 to 8 s |
+| Any of them with precise timing | under 0.03 s |
+| M4A, either way | under 0.01 s |
+
+Real songs change less than these and will be less far off.
+
+**The trade-off.** Precise timing makes AVPlayer fetch all that comes before
+the place sought. For an MP3 streamed for the first time at 150 kB/s:
+
+| | Default (used) | Precise (not used) |
+|---|---|---|
+| Sound after the tap | 1.0 s | 2.6 s |
+| Seek from 0:03 to 3:00 heard after | 0.6 s | 13.7 s |
+| Fetched by then | 0.7 MB | 2.8 MB |
+
+So a stream keeps its fast, approximate seeks and shows no number. An 82 MB
+local FLAC with precise timing was ready in 0.24 s on the Mac. An iPhone may be
+slower.
+
+**Why a cached stream doesn't ask for it either (IB3).** A stream's bytes
+come from just_audio's proxy, which is Dart, and on an iPhone Dart runs on the
+main thread. On a jump the player asks the new song for its position on that
+same thread, and with precise timing AVFoundation holds the question until it
+has read the song. Each waits for the other. The independent review measured it
+with this player code on a Mac, on Build 75, with a 31 MB FLAC, all of it at
+hand, served 64 KB at a time from inside the process:
+
+| Jump to the FLAC | Main thread held about 9 s |
+|---|---|
+| Precise timing, bytes from the main thread at 6 to 21 MB/s | 28 of 52 runs |
+| The same, 32 MB/s or faster | 0 of 20 |
+| Precise timing, bytes from another thread | 0 of 10 |
+| Default timing, as now | 0 of 27 |
+
+At 2 MB/s the ordinary change to the next song hung too, 3 of 3 times. Measured
+again here with a 17 MB FLAC: 9.1 s in 3 of 3 runs at 2 MB/s, none in 13 at 6 to
+16 MB/s, and none in 16 with default timing. On Build 76, the same: 3 of 3 at
+2 MB/s, none in 3 at 6 MB/s, and none in 6 with default timing.
+How fast Dart serves on an iPhone, and whether iOS waits in the same way, are not
+known: this was never seen on a phone. IB5 had met the same wait, but only for
+songs no longer in the cache, with bytes from another process.
+
+To have exact timing in cached songs, the player would have to be given the
+finished file itself and not the proxy's address. That is not done here.
+
+**For Chris to decide (shared, not in these commits).** (1) IB4 on Android too:
+one commit, on the local branch `rdurandealba/ios53-bitrate-clear-android-proposal`.
+(2) Whether a first-time stream should trade slower seeks and more data for
+exact lyrics, or hide the timed line after a seek until the time is known. The
+same now goes for a cached stream, where giving the player the file would do.
+Android has the same gap for streamed MP3s
+(`mai_an_flutter/docs/PLAYER_REDESIGN.md`, D3). (3) Wi-Fi only for a song
+dropped from the cache after it opened, above.
+
+**Checked on `db0670ed`,** offline and one at a time: `live_rate_test`,
+`stream_timing_test`, `precise_stream_test`, `streaming_test`,
+`player_controller_test` and `player_cost_test` (78 pass). `live_rate_test` seeks
+by -1 to -1001 ms and 1 to 2000 ms with an answer on its way, five times back by
+900 ms while paused, and corrects the time by up to 999 ms. It changes the copy
+paused, stopped, and playing while the new one loads. `stream_timing_test`
+ran the handler itself through queue edits, dropped songs, jumps and seeks, with
+IB3 and IB5 on; it and `precise_stream_test` left with them. That `main.dart` joins
+the handler's `sought` to the controller, and that a jump and a seek from the lock
+screen say so before they start, is run by IB6's test.
+Only the sequence listener says the queue after an edit, and the next song's
+timing is looked at again also when neither the queue nor the song changed. The
+`Platform.isIOS` branches in `audio_handler.dart` can't run in a test on a Mac;
+in a private copy with them forced on, that test and `player_cost_test` pass
+and every song put in was given exact timing, as IB3 then did. `lib` analyses with nothing new.
+`AudioPlayer.m`, `UriAudioSource.m` and `MaianBitrate.m` typecheck against the
+iOS SDK; the app itself was not built.
+
+**Checked before, on `59326b59`,** with the same native code: `tool/apple_audio/test_bitrate.sh` (new, a Mac without a simulator), 11
+cases, and the plugin's own `AudioPlayer.m` through a start, a seek, the next
+song, a jump, a pause and a repeat. Counting added no request to the stream. On
+Build 76 the cases that play files were run again; see above.
+
+**Needs an iPhone:** the number with FLAC, MP3, M4A and a stream, also while one
+loads, after short seeks from the app and the lock screen, and after another
+quality or copy is picked, playing and paused; lyrics after
+several seeks in a FLAC; a large FLAC's start and seek time; the change between
+songs by ear; battery with the player open; **a queue of cached FLACs with the
+computer off: Next ten times, taps on rows, skips from the lock screen, and one
+running into the next, with no freeze**; Wi-Fi only on mobile data with a song
+dropped after it opened. `test_stream.sh` on a simulator.
+
+## iPhone only: bare AAC files stream (RA1–RA2, 2026-12-23, local)
+
+**UNTESTED on an iPhone or a simulator.** iOS line (Raul). Made and measured on
+`59326b59`, on macOS's AVFoundation with synthetic songs. Android, the Companion and the bytes sent are unchanged.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| RA1 | **A bare `.aac` file (ADTS) plays when streamed.** It failed with "Cannot Open", also when it was whole in the cache or was the phone's own file played through a stream. A queue stopped there. The player is now told `audio/aac` when the first three bytes are an ADTS frame or an ID3 tag. | `lib/stream/song_audio_source.dart` | iOS | behind `TargetPlatform.iOS` |
+| RA2 | **A failed read of those first bytes is in the link journal.** The song failed with no word there. It says *The start of the song couldn't be read*, not the error itself, which can name an address or a file. When the link is weak it says so in WL3's own words, which quote nothing. The next request reads them again, as before. | `lib/stream/song_audio_source.dart` | iOS | same |
+
+**Cause.** The catalogue calls a bare AAC file and AAC in an M4A both `aac`,
+and so are converted copies. All were announced as `audio/mp4`. AVFoundation
+goes by that type for a stream. The same bytes open from a file, and as
+`audio/aac`, so neither the codec nor the files were at fault (made with two
+encoders, ffmpeg's and Apple's). Changing the type for every `aac` would not
+do: ALAC in an M4A whose bit depth is unknown is `aac` too, and fails as
+`audio/aac`.
+
+**Through the phone's own client, cache and proxy, to AVPlayer.** Each case
+plays, seeks to 0:45 and answers a range from the middle of the file:
+
+| Streamed | Told before | Told now | Before | Now |
+|---|---|---|---|---|
+| Bare AAC: LC from two encoders, HE-AAC, with an ID3 tag | `audio/mp4` | `audio/aac` | Cannot Open | plays |
+| Bare AAC, cached whole with no computer; the phone's own file | `audio/mp4` | `audio/aac` | Cannot Open | plays |
+| M4A with AAC (two encoders) or ALAC, bit depth known or not | `audio/mp4` | same | plays | plays |
+| Converted: AAC 320, 256, 192 | `audio/mp4` | same | plays | plays |
+| Converted CD, FLAC, MP3, WAV, AIFF | their own | same | plays | plays |
+
+A queue of M4A, bare AAC, a converted copy and FLAC moves on by itself in the
+plugin's own `AudioPlayer.m`, and the equalizer's tap attaches to each (with
+its iOS branch forced on in a Mac build).
+
+**Known limits.**
+
+- Seeks in a bare AAC stream are approximate, as in a local file: 0.3 to 5.7 s
+  off in these songs, whose bitrate moves a lot. AVFoundation also guesses the
+  length (86 to 126 s for 80 s). So it is for one whole in the cache too (IB3).
+  A local `.aac` file is exact (IB2).
+- An MP3 without a tag that is named `.aac` still fails, as before.
+- Not tested: ADIF, LATM, Opus and Ogg.
+
+**For review (shared code, read and not changed).**
+
+- The journal's other stream failures are not redacted. `SongStreamer.readFailed`
+  and the failures around opening a stream pass the error's own text, which can
+  hold an address, a port or a file path, and the phone sends its journal to the
+  computer. Android too.
+- After a part in the middle of a song fails for good, that song's open stream
+  has no source left, and the source keeps it: later requests for missing parts
+  fail until the song is put in the queue again. Only a failure while opening is
+  tried afresh.
+- The phone's own file, played through a stream, still fails without a line in
+  the journal.
+
+Checked: `streaming_test` (4 new tests; the two for the iPhone fail without the
+fix), `file_range`, `stream_fill` and `stream_converter` tests.
+
+RA2 and the cached case: eight named cases of `streaming_test`, three of them
+new, in a sandbox with no network and no home folder. The journal's fails
+without the fix. Not run again: the rest of that file, or anything on Android.
+
+**Needs an iPhone:** stream a bare `.aac` for the first time, then again with the
+computer off; seek in it, also from the lock screen; let the queue run from an
+M4A into it and on to a FLAC, with the equalizer and Punch on; a converted song
+on mobile data, and an ALAC, as before.
+
 ## Soulseek: one rule for leaving the app (2026-12-24)
 
 **UNTESTED on devices.** A search on Android checked the VPN, logged in and
