@@ -8,6 +8,15 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Library counts without reading every file (LA2, 2026-12-26)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| LA2 | Counts and search rows go from a song to its files, not from every file here to its song. SQLite had picked the second since credits per artist came in (build 85), so the work grew with the square of the library. The full recount uses the triggers' own album count instead of a copy. A test reads SQLite's plan for each trigger. | `mai_an_flutter/lib/data/library_compat.dart`, `test/library_compat_test.dart` | Android, iOS | Shared Dart |
+
+On the next writable open the existing trigger check rebuilds the counts and
+the search index once. Untested on devices.
+
 ## Companion pairing instructions (CW1, 2026-12-26)
 
 | ID | Change | Files | Platforms | iOS |

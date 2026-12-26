@@ -419,6 +419,34 @@ void main() {
     expect(libraryCompatIsCurrent(db), isTrue);
   });
 
+  test('no update goes through every file on the phone', () {
+    adopt();
+    final slow = <String>{};
+    for (final t in db.select(
+      "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' "
+      "AND (name LIKE 'trg!_cx!_%' ESCAPE '!' "
+      "OR name LIKE 'trg!_fx!_%' ESCAPE '!')",
+    )) {
+      final sql = t['sql'] as String;
+      final body = sql.substring(
+        sql.indexOf('BEGIN') + 5,
+        sql.lastIndexOf('END'),
+      );
+      for (final s in body.split(';').where((s) => s.trim().isNotEmpty)) {
+        final one = s.replaceAll(RegExp(r'\b(NEW|OLD)\.\w+'), '1');
+        for (final step in db.select('EXPLAIN QUERY PLAN $one')) {
+          final how = step['detail'] as String;
+          // By their place alone, or one after the other: all of them.
+          if (how.endsWith('(location_id=?)') ||
+              RegExp(r'^SCAN (f|f2|s|x)\b').hasMatch(how)) {
+            slow.add('${t['name']}: $how');
+          }
+        }
+      }
+    }
+    expect(slow, isEmpty);
+  });
+
   test('installing twice changes nothing', () {
     adopt();
     final once = {for (final e in _reads.entries) e.key: _rows(db, e.value)};

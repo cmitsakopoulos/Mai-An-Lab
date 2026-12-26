@@ -206,18 +206,24 @@ final _views = <String, String>{
     WHERE ${_pathOf('p.song_id')} IS NOT NULL''',
 };
 
+// The counts and the search rows below go from the songs to their files, never
+// from the files: CROSS JOIN keeps SQLite to that order. Left to choose, it
+// went through every file here for each artist and album, so four times the
+// work for twice the library, on every file added.
+
 /// The track-count recount of album [a] (an SQL expression for its id).
 String _recountAlbum(String a) =>
     '''
   UPDATE albums SET track_count = (
-    SELECT COUNT(*) FROM files f JOIN songs s ON s.id = f.song_id
+    SELECT COUNT(*) FROM songs s CROSS JOIN files f ON f.song_id = s.id
     WHERE s.album_id = albums.id AND f.location_id = $_loc)
   WHERE id = $a;''';
 
 /// The counts of the artists of [where].
 String _recountArtists(String where) {
   String here(String what, [String and = '']) =>
-      '(SELECT $what FROM song_artists x JOIN files f ON f.song_id = x.song_id '
+      '(SELECT $what FROM song_artists x '
+      'CROSS JOIN files f ON f.song_id = x.song_id '
       'JOIN songs s ON s.id = x.song_id WHERE x.artist_id = artists.id '
       "AND x.role IN ('main', 'featured') AND f.location_id = $_loc $and)";
   final own = "EXISTS ${here('1', "AND x.role = 'main'")}";
@@ -252,7 +258,8 @@ String _refreshFts(String where) =>
              JOIN albums b ON b.id = s.album_id WHERE f.id = fts_search.rowid),
     artist = (SELECT ${_ftsArtist('s')} FROM files f
               JOIN songs s ON s.id = f.song_id WHERE f.id = fts_search.rowid)
-  WHERE rowid IN (SELECT f.id FROM files f JOIN songs s ON s.id = f.song_id
+  WHERE rowid IN (SELECT f.id FROM songs s
+                  CROSS JOIN files f ON f.song_id = s.id
                   WHERE $where AND f.location_id = $_loc);''';
 
 /// The search row of file [f] (an SQL expression for its id).
@@ -441,11 +448,7 @@ void suspendLibraryCompatTriggers(Database db) {
 /// Counts and the search index made again from the tables: after the 4.5
 /// migration, and after anything that changed rows with the triggers away.
 void rebuildLibraryCompat(Database db) {
-  db.execute(
-    'UPDATE albums SET track_count = (SELECT COUNT(*) FROM files f '
-    'JOIN songs s ON s.id = f.song_id WHERE s.album_id = albums.id '
-    'AND f.location_id = $_loc)',
-  );
+  db.execute(_recountAlbum('albums.id'));
   db.execute(_recountArtists('1'));
   db.execute('DELETE FROM fts_search');
   db.execute(

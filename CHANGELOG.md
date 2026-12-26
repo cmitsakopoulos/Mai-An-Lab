@@ -618,6 +618,10 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **Artists and Albums no longer go through the whole library for every row**
   (phone). Songs are sorted out by artist and album once, when the library
   changes. The larger the library, the more it saves.
+- **Adding, moving or renaming music no longer reads every file on the phone**
+  to count the songs of an artist or album. In a library of 20,000 songs, a
+  full recount took over a minute on a computer; now under a second.
+  *(Untested on devices.)*
 - **The Library redraws only the row that changed** (phone). Opening an artist,
   ticking a song, or playing and pausing redrew every row on screen.
   *(Untested on devices.)*
