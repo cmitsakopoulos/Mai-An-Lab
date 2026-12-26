@@ -112,7 +112,7 @@ void main() {
         final macBytes = onMac.readAsBytesSync();
         proc = await Process.start('dart', [
           'run',
-          'cli/maian.dart',
+          'test/maian_without_keychain.dart',
           'serve',
           '--no-open',
           '--no-notify',
@@ -131,6 +131,9 @@ void main() {
           '${dir.path}/mac',
           '--receive-dir',
           '${dir.path}/recv',
+          // Not this checkout's app: the state reads android/key.properties.
+          '--flutter-project',
+          '${dir.path}/app',
         ], workingDirectory: '../mai_an_mac');
         proc.stdout.transform(utf8.decoder).listen(out.write);
         proc.stderr.transform(utf8.decoder).listen(out.write);
@@ -139,6 +142,7 @@ void main() {
           within: const Duration(seconds: 60),
           reason: 'maian did not start:\n$out',
         );
+        expect('$out', contains('Phone app from  ${dir.path}/app\n'));
         final uiPort = int.parse(
           File('${dir.path}/mac/ui.port').readAsStringSync(),
         );
@@ -275,15 +279,20 @@ void main() {
               kept.listSync(recursive: true).whereType<File>().isNotEmpty,
           reason: 'Keep on this phone brought nothing:\n$out',
         );
+        // The file is there before its row, and fillKeep doesn't wait for a
+        // fill already running.
+        Future<int> keptHere() => count(
+          'SELECT COUNT(*) FROM files f JOIN songs s ON s.id = f.song_id '
+          "WHERE s.uid = '$uid' AND COALESCE(f.origin, '') != 'mirror'",
+        );
+        final filing = Stopwatch()..start();
+        while (await keptHere() == 0 &&
+            filing.elapsed < const Duration(seconds: 20)) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
         await m.fillKeep();
         expect(host.q.items, isEmpty, reason: 'still no transfer');
-        expect(
-          await count(
-            'SELECT COUNT(*) FROM files f JOIN songs s ON s.id = f.song_id '
-            "WHERE s.uid = '$uid' AND COALESCE(f.origin, '') != 'mirror'",
-          ),
-          1,
-        );
+        expect(await keptHere(), 1);
         // No analysis ran on the phone for it, and the Mac's own is untouched.
         expect(await count('SELECT COUNT(*) FROM song_features'), 0);
         expect(onMac.readAsBytesSync(), macBytes);

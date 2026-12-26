@@ -11,6 +11,7 @@ import '../src/reports.dart';
 import '../src/server.dart';
 import '../src/store.dart';
 import '../src/transfers.dart';
+import 'helpers/memory_vault.dart';
 import 'seed_library.dart';
 
 /// Step 6a: companion.db replaces the Mac's JSON files.
@@ -179,6 +180,7 @@ void main() {
         settings: settings,
         port: 0,
         beaconUdpPort: 0,
+        downloadCredentialVault: MemoryVault(),
       );
       srv.cache.load();
       srv.queue.load();
@@ -222,6 +224,7 @@ void main() {
         settings: Settings.load(home),
         port: 0,
         beaconUdpPort: 0,
+        downloadCredentialVault: MemoryVault(),
       );
       await srv.start();
       try {

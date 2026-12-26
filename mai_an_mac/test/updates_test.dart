@@ -11,6 +11,7 @@ import '../src/home.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
 import '../src/updates.dart' show newestEngineApk;
+import 'helpers/memory_vault.dart';
 
 /// Phone app updates: the APK reader, the offer in /ping, the download and
 /// the phone's status reports, and the build-folder watcher.
@@ -281,12 +282,13 @@ void main() {
     final home = MaiAnHome('${tmp.path}/home');
     srv = CompanionServer(
       home: home,
-      settings: Settings.load(home),
+      settings: Settings.load(home)..set('receive_dir', '${tmp.path}/recv'),
       port: 0,
       pin: '1234',
       trustLoopback: false,
       beaconUdpPort: 0,
       beaconTargets: const [],
+      downloadCredentialVault: MemoryVault(),
     );
     notes.clear();
     srv.notifier = (t, b) => notes.add('$t: $b');
@@ -527,6 +529,7 @@ void main() {
         port: 0,
         beaconUdpPort: 0,
         beaconTargets: const [],
+        downloadCredentialVault: MemoryVault(),
       );
       srv.notifier = (_, _) {};
       await srv.start();
@@ -607,6 +610,7 @@ void main() {
       await srv.updates.publish(writeApk('${tmp.path}/j.apk').path);
       final s = await srv.snapshot();
       expect((s['update'] as Map)['current'], isNotNull);
+      expect(s['receive_dir'], '${tmp.path}/recv');
       expect(
         (s['log'] as List).map((l) => (l as Map)['text']),
         contains(contains('Offering app')),

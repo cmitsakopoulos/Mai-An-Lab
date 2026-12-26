@@ -5,6 +5,7 @@ import 'package:test/test.dart';
 
 import '../src/home.dart';
 import '../src/server.dart';
+import 'helpers/memory_vault.dart';
 
 /// The phone ↔ Mac link protocol: a phone below [minPhoneLink] stays
 /// paired and can fetch its update, and is refused everything else with a
@@ -52,6 +53,7 @@ void main() {
       trustLoopback: false,
       beaconUdpPort: 0,
       beaconTargets: const [],
+      downloadCredentialVault: MemoryVault(),
     );
     srv.notifier = (_, _) {};
     await srv.start();

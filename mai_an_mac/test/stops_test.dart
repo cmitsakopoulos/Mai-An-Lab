@@ -35,6 +35,7 @@ Future<(Process, StringBuffer)> _serve({int uiPort = 0}) async {
     '--ui-port=$uiPort',
     '--udp-port=0',
     '--receive-dir=${_tmp.path}/in',
+    '--flutter-project=${_tmp.path}/app',
   ]);
   final said = StringBuffer();
   p.stdout.transform(utf8.decoder).listen(said.write);

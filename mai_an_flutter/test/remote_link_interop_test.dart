@@ -4,6 +4,8 @@
 //
 // Needs the built library (maian_p2p/build.sh --mac) and the internet
 // (n0's discovery and relays), so it runs only with MAIAN_P2P_TEST=1.
+// With MAIAN_TEST_RELAY=http://127.0.0.1:<port>, an iroh-relay on this
+// computer, it needs no internet: the Mac hands that relay to the phone.
 import 'dart:convert';
 import 'dart:io';
 
@@ -27,8 +29,9 @@ RemoteLink _phone([Map<String, Object?>? saved]) {
 Future<Map<String, Object?>> _page(
   String home,
   String method,
-  String path,
-) async {
+  String path, [
+  Map<String, Object?> body = const {},
+]) async {
   final uiPort = int.parse(File('$home/ui.port').readAsStringSync());
   final http = HttpClient();
   try {
@@ -39,7 +42,7 @@ Future<Map<String, Object?>> _page(
     if (method == 'POST') {
       req.headers.set('x-maian', '1');
       req.headers.contentType = ContentType.json;
-      req.write('{}');
+      req.write(jsonEncode(body));
     }
     final r = await req.close();
     return jsonDecode(await utf8.decodeStream(r)) as Map<String, Object?>;
@@ -51,7 +54,7 @@ Future<Map<String, Object?>> _page(
 Future<(Process, int, StringBuffer)> _serve(String home) async {
   final proc = await Process.start('dart', [
     'run',
-    'cli/maian.dart',
+    'test/maian_without_keychain.dart',
     'serve',
     '--no-open',
     '--no-notify',
@@ -68,6 +71,11 @@ Future<(Process, int, StringBuffer)> _serve(String home) async {
     '4821',
     '--home',
     home,
+    '--receive-dir',
+    '$home-recv',
+    // Not this checkout's app: the state reads android/key.properties.
+    '--flutter-project',
+    '$home-app',
   ], workingDirectory: '../mai_an_mac');
   final out = StringBuffer();
   proc.stdout.transform(utf8.decoder).listen(out.write);
@@ -75,6 +83,24 @@ Future<(Process, int, StringBuffer)> _serve(String home) async {
   for (var i = 0; i < 300; i++) {
     if (out.toString().contains('Waiting for the phone')) break;
     await Future<void>.delayed(const Duration(milliseconds: 200));
+  }
+  try {
+    expect('$out', contains('Received into   $home-recv\n'));
+    expect('$out', contains('Phone app from  $home-app\n'));
+  } catch (_) {
+    proc.kill(ProcessSignal.sigkill); // nobody else holds it yet
+    rethrow;
+  }
+  final relay = Platform.environment['MAIAN_TEST_RELAY'];
+  if (relay != null) {
+    try {
+      await _page(home, 'POST', '/api/remote/relay', {'url': relay});
+      final now = (await _page(home, 'GET', '/api/state'))['remote']! as Map;
+      expect(now['relay'], relay, reason: 'else it would use n0');
+    } catch (_) {
+      proc.kill(ProcessSignal.sigkill);
+      rethrow;
+    }
   }
   final state = await _page(home, 'GET', '/api/state');
   return (proc, state['port']! as int, out);
@@ -103,6 +129,7 @@ void main() {
         final p2p = ping['p2p']! as Map;
         expect(p2p['phone'], isNull);
 
+        await remote.relayFromPing(ping, restart: false); // as the app does
         await remote.enrollIfNeeded(lan, ping);
         expect(remote.macId, p2p['id']);
         expect(remote.enrolled, isTrue);

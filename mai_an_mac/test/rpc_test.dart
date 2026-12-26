@@ -15,6 +15,7 @@ import '../src/home.dart';
 import '../src/rpc.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
+import 'helpers/memory_vault.dart';
 
 late Directory tmp;
 late CompanionServer srv;
@@ -116,6 +117,7 @@ void main() {
       trustLoopback: false,
       beaconUdpPort: 0,
       beaconTargets: const [],
+      downloadCredentialVault: MemoryVault(),
     );
     srv.notifier = (_, _) {};
     await srv.start();

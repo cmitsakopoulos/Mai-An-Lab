@@ -8,6 +8,7 @@ import '../src/home.dart';
 import '../src/layout_here.dart' show LibraryLayout;
 import '../src/server.dart';
 import '../src/ui_server.dart';
+import 'helpers/memory_vault.dart';
 
 /// 5.2 C7: per-device "Keep files here as" persistence, UI HTTP round-trips,
 /// independent household sync across computers, and Network payload exposure.
@@ -39,6 +40,7 @@ void main() {
       trustLoopback: true,
       beaconUdpPort: 0,
       beaconTargets: const [],
+      downloadCredentialVault: MemoryVault(),
     )..notifier = (_, _) {};
     await srv.start();
     addTearDown(srv.stop);

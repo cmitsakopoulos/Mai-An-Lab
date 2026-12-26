@@ -10,6 +10,7 @@ import '../src/reports.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
 import '../src/updates.dart';
+import 'helpers/memory_vault.dart';
 import 'updates_test.dart' show writeApk;
 
 /// Building the phone app from the page (with a fake `flutter`), and the
@@ -66,12 +67,13 @@ void main() {
     final home = MaiAnHome('${tmp.path}/home');
     srv = CompanionServer(
       home: home,
-      settings: Settings.load(home),
+      settings: Settings.load(home)..set('receive_dir', '${tmp.path}/recv'),
       port: 0,
       pin: '1234',
       trustLoopback: false,
       beaconUdpPort: 0,
       beaconTargets: const [],
+      downloadCredentialVault: MemoryVault(),
     );
     srv.notifier = (_, _) {};
     await srv.start();
@@ -126,6 +128,7 @@ echo "✓ Built build/app/outputs/flutter-apk/app-release.apk (9.1MB)"
       expect(srv.settings.get('build_last_ms'), isA<int>());
       final s = await srv.snapshot();
       expect((s['build'] as Map)['phase'], 'done');
+      expect(s['receive_dir'], '${tmp.path}/recv');
       expect(srv.updates.hold, isFalse);
     });
 
@@ -290,6 +293,15 @@ echo so > ../app/android/app/src/main/jniLibs/arm64-v8a/libmaian_p2p.so
       await post('$uiBase/api/build/cancel');
       await done.timeout(const Duration(seconds: 5));
       expect(srv.builder.phase, 'cancelled');
+    });
+
+    test('without one chosen, the app beside the checkout is found', () {
+      final app = Directory('${tmp.path}/repo/mai_an_flutter')
+        ..createSync(recursive: true);
+      final from = Directory('${tmp.path}/repo/mai_an_mac/cli')
+        ..createSync(recursive: true);
+      expect(guessFlutterProject(from.path), app.path);
+      expect(guessFlutterProject(from.parent.path), app.path);
     });
 
     test('says when this computer lacks the signing key', () {

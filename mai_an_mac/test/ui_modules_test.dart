@@ -8,6 +8,7 @@ import '../src/home.dart';
 import '../src/server.dart';
 import '../src/ui_page.dart';
 import '../src/ui_server.dart';
+import 'helpers/memory_vault.dart';
 
 void main() {
   test('every ES module import resolves to an existing module and export', () {
@@ -193,6 +194,7 @@ void main() {
         trustLoopback: false,
         beaconUdpPort: 0,
         beaconTargets: const [],
+        downloadCredentialVault: MemoryVault(),
       )..notifier = (_, _) {};
       await srv.start();
       addTearDown(srv.stop);

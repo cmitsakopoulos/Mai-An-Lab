@@ -8,6 +8,7 @@ import '../src/home.dart';
 import '../src/library_link.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
+import 'helpers/memory_vault.dart';
 import 'seed_library.dart';
 
 /// Companion v2: the phone's health reports, its playlists edited from the
@@ -114,6 +115,7 @@ void main() {
       trustLoopback: false,
       beaconUdpPort: 0,
       beaconTargets: const [],
+      downloadCredentialVault: MemoryVault(),
     );
     srv.notifier = (_, _) {};
     await srv.start();

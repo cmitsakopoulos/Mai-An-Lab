@@ -11,6 +11,7 @@ import 'package:test/test.dart';
 import '../src/home.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
+import 'helpers/memory_vault.dart';
 
 const _chromeEnv = 'MAIAN_TEST_CHROME';
 typedef Json = Map<String, Object?>;
@@ -345,6 +346,7 @@ void main() {
         trustLoopback: false,
         beaconUdpPort: 0,
         beaconTargets: const [],
+        downloadCredentialVault: MemoryVault(),
       )..notifier = (_, _) {};
       await server.start();
       addTearDown(server.stop);
@@ -365,6 +367,7 @@ void main() {
         trustLoopback: false,
         beaconUdpPort: 0,
         beaconTargets: const [],
+        downloadCredentialVault: MemoryVault(),
       )..notifier = (_, _) {};
       await remote.start();
       addTearDown(remote.stop);

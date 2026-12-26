@@ -739,10 +739,11 @@ void main() {
       final home = MaiAnHome('${tmp.path}/home2');
       final s = CompanionServer(
         home: home,
-        settings: Settings.load(home),
+        settings: Settings.load(home)..set('receive_dir', '${tmp.path}/recv2'),
         port: 0,
         beaconUdpPort: 0,
         beaconTargets: const [],
+        downloadCredentialVault: _MemoryVault(),
       );
       await s.start();
       final r = await call(
@@ -758,7 +759,7 @@ void main() {
       final home = MaiAnHome('${tmp.path}/home3');
       final s = CompanionServer(
         home: home,
-        settings: Settings.load(home),
+        settings: Settings.load(home)..set('receive_dir', '${tmp.path}/recv3'),
         port: 0,
         beaconUdpPort: 0,
         beaconTargets: const [],
@@ -779,6 +780,7 @@ void main() {
       expect(shown, hasLength(1));
       final st = await s.snapshot();
       expect(st['headless'], true);
+      expect(st['receive_dir'], '${tmp.path}/recv3');
       expect((st['install'] as Map)['ffmpeg'], contains('ffmpeg'));
     });
 
@@ -807,7 +809,8 @@ void main() {
       final vault = _MemoryVault();
       final locked = CompanionServer(
         home: home,
-        settings: Settings.load(home),
+        settings: Settings.load(home)
+          ..set('receive_dir', '${tmp.path}/recv-f1'),
         port: 0,
         beaconUdpPort: 0,
         beaconTargets: const [],
@@ -825,6 +828,7 @@ void main() {
       final st = await locked.snapshot();
       expect(st['server_only'], true);
       expect(st['providers'], true);
+      expect(st['receive_dir'], '${tmp.path}/recv-f1');
 
       final home2 = MaiAnHome('${tmp.path}/home-f1b');
       final noVpn = CompanionServer(
@@ -977,6 +981,7 @@ void main() {
           settings: Settings.load(MaiAnHome('${tmp.path}/home')),
           port: 0,
           beaconUdpPort: 0,
+          downloadCredentialVault: _MemoryVault(),
         );
         reloaded.cache.load();
         expect(reloaded.cache.get('/p/a.wav'), isNotNull);
@@ -1131,6 +1136,27 @@ void main() {
       expect(File('${tmp.path}/recv/x.flac').existsSync(), true);
       r = await push('empty.flac', {}, [], token);
       expect(r.status, 400);
+    });
+
+    // By name only: nothing here looks inside the real Music folder.
+    test('where they go: the chosen folder, the first one here, else '
+        'Music/MaiAn', () {
+      final home = MaiAnHome('${tmp.path}/home-recv');
+      final s = CompanionServer(
+        home: home,
+        settings: Settings.load(home),
+        port: 0,
+        beaconUdpPort: 0,
+        beaconTargets: const [],
+        downloadCredentialVault: _MemoryVault(),
+      );
+      expect(home.defaultReceiveDir, endsWith('/Music/MaiAn'));
+      expect(s.receiveDir, home.defaultReceiveDir);
+      final own = Directory('${tmp.path}/own')..createSync();
+      s.locations.add(own.path, scanNow: false);
+      expect(s.receiveDir, own.path);
+      s.settings.set('receive_dir', '${tmp.path}/chosen');
+      expect(s.receiveDir, '${tmp.path}/chosen');
     });
 
     test('state bundles are saved to the backups folder', () async {
@@ -1366,6 +1392,7 @@ void main() {
           trustLoopback: false,
           beaconUdpPort: 0,
           beaconTargets: const [],
+          downloadCredentialVault: _MemoryVault(),
         );
         await broken.start();
         addTearDown(broken.stop);
@@ -1665,6 +1692,7 @@ void main() {
         settings: Settings.load(MaiAnHome('${tmp.path}/home')),
         port: 0,
         beaconUdpPort: 0,
+        downloadCredentialVault: _MemoryVault(),
       );
       again.queue.load();
       expect(again.queue.items, hasLength(1));
@@ -1717,17 +1745,21 @@ void main() {
     final dylib = File(
       '../maian_p2p/target/release/libmaian_p2p.${Platform.isMacOS ? 'dylib' : 'so'}',
     );
+    // Naming the household makes its key: never in the login Keychain here.
+    late _MemoryVault vault;
     setUp(() async {
       if (!dylib.existsSync()) return;
       await ui.stop();
       await srv.stop();
       final home = MaiAnHome('${tmp.path}/home2');
+      vault = _MemoryVault();
       srv = CompanionServer(
         home: home,
-        settings: Settings.load(home),
+        settings: Settings.load(home)..set('receive_dir', '${tmp.path}/recv2'),
         port: 0,
         pin: '4821',
         deviceName: 'Friends Mac',
+        downloadCredentialVault: vault,
         trustLoopback: false,
         beaconUdpPort: 0,
         beaconTargets: const [],
@@ -1754,16 +1786,25 @@ void main() {
       var r = await fri('');
       expect(r.status, 200, reason: r.text);
       expect(r.json['name'], isNull);
-      if (!dylib.existsSync()) return; // no link library built
+      if (!dylib.existsSync()) return markTestSkipped('no libmaian_p2p');
       expect(r.json['available'], isNot(false), reason: r.text);
       expect(r.json['can_sign'], isTrue);
       expect(r.json['friends'], isEmpty);
       // The page never sees the endpoint's secret.
       expect(r.text, isNot(contains('${srv.settings.get('friend_secret')}')));
+      // Before the key is made, so a Companion without it writes nowhere.
+      expect(srv.downloadCredentialVault, same(vault));
+      expect(vault.stored, isEmpty);
 
       r = await fri('name', {'name': '  The Mitsas  '});
       expect(r.status, 200, reason: r.text);
       expect(r.json['name'], 'The Mitsas');
+      // The key it made is in this test's vault.
+      expect(vault.stored.keys, [householdKeyName]);
+      expect(
+        HouseholdKey.decode(vault.stored[householdKeyName])?.id,
+        srv.downloadCredentials.key!.id,
+      );
       r = await fri('add', {'link': 'maian://friend?nonsense'});
       expect(r.status, 409);
       expect(r.text, isNot(contains('Exception')));
@@ -1775,7 +1816,8 @@ void main() {
       'P1 persistent invites: create, list, regenerate, revoke, and diagnostics',
       () async {
         await srv.friends.tick();
-        if (!dylib.existsSync()) return; // no link library built
+        if (!dylib.existsSync()) return markTestSkipped('no libmaian_p2p');
+        expect(srv.downloadCredentialVault, same(vault)); // it makes the key
         var r = await fri('name', {'name': 'The Mitsas'});
         expect(r.status, 200, reason: r.text);
 
@@ -1822,7 +1864,7 @@ void main() {
     test('unpairing a device takes it off the friend roster', () async {
       await srv.friends.tick();
       final rt = srv.friends.runtime;
-      if (!dylib.existsSync()) return; // no link library built
+      if (!dylib.existsSync()) return markTestSkipped('no libmaian_p2p');
       expect(rt, isNotNull);
       rt!;
       rt.store.registerDevice('p1', key: 'ab' * 32, role: DeviceRole.phone);
@@ -1838,7 +1880,7 @@ void main() {
 
     test('song cards: inbox is empty, sending refuses in words', () async {
       await srv.friends.tick();
-      if (!dylib.existsSync()) return;
+      if (!dylib.existsSync()) return markTestSkipped('no libmaian_p2p');
       var r = await fri('inbox', {});
       expect(r.status, 200, reason: r.text);
       expect(r.json['inbox'], isEmpty);
@@ -1857,12 +1899,13 @@ void main() {
 
     test('shared playlists: empty lists, refusals in words', () async {
       await srv.friends.tick();
-      if (!dylib.existsSync()) return;
+      if (!dylib.existsSync()) return markTestSkipped('no libmaian_p2p');
       var r = await fri('shared', {});
       expect(r.status, 200, reason: r.text);
       expect(r.json['incoming'], isEmpty);
       expect(r.json['outgoing'], isEmpty);
       final st = await srv.snapshot();
+      expect(st['receive_dir'], '${tmp.path}/recv2');
       expect((st['friends'] as Map)['shared_new'], 0);
       expect((st['friends'] as Map)['can_add_shared'], isFalse);
       r = await fri('share/get', {'playlist': 999999});
@@ -1883,7 +1926,7 @@ void main() {
       'listening along: the page player reports, refusals in words',
       () async {
         await srv.friends.tick();
-        if (!dylib.existsSync()) return;
+        if (!dylib.existsSync()) return markTestSkipped('no libmaian_p2p');
         var r = await fri('player', {
           'ref': 'song:999999',
           'pos': 1000,
@@ -1974,7 +2017,7 @@ void main() {
     test('friends\' keys are denied on the household tunnel', () async {
       await srv.friends.tick();
       final rt = srv.friends.runtime;
-      if (!dylib.existsSync()) return;
+      if (!dylib.existsSync()) return markTestSkipped('no libmaian_p2p');
       expect(rt, isNotNull);
       rt!;
       expect(srv.friends.deniedTunnelKeys, contains(rt.deviceKey));

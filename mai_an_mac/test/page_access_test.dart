@@ -10,6 +10,7 @@ import '../src/home.dart';
 import '../src/page_access.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
+import 'helpers/memory_vault.dart';
 
 void main() {
   late Directory tmp;
@@ -112,6 +113,7 @@ void main() {
         beaconUdpPort: 0,
         beaconTargets: const [],
         headless: headless,
+        downloadCredentialVault: MemoryVault(),
       )..notifier = (_, _) {};
       await srv.start();
       addTearDown(srv.stop);

@@ -8,6 +8,7 @@ import 'package:test/test.dart';
 
 import '../src/home.dart';
 import '../src/server.dart';
+import 'helpers/memory_vault.dart';
 
 /// Link protocol 3 from the Mac's side: a phone's catalogue syncs with this
 /// Mac's over the real endpoints.
@@ -107,6 +108,7 @@ void main() {
       trustLoopback: false,
       beaconUdpPort: 0,
       beaconTargets: const [],
+      downloadCredentialVault: MemoryVault(),
     );
     srv.notifier = (_, _) {};
     await srv.start();

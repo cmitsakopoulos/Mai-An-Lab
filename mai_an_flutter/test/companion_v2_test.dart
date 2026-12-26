@@ -186,7 +186,7 @@ void main() {
       home = '${dir.path}/mac';
       proc = await Process.start('dart', [
         'run',
-        'cli/maian.dart',
+        'test/maian_without_keychain.dart',
         'serve',
         '--no-open',
         '--no-notify',
@@ -205,6 +205,9 @@ void main() {
         home,
         '--receive-dir',
         '${dir.path}/recv',
+        // Not this checkout's app: the state reads android/key.properties.
+        '--flutter-project',
+        '${dir.path}/app',
       ], workingDirectory: '../mai_an_mac');
       proc!.stdout.transform(utf8.decoder).listen(out.write);
       proc!.stderr.transform(utf8.decoder).listen(out.write);
@@ -215,6 +218,7 @@ void main() {
         }
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
+      expect('$out', contains('Phone app from  ${dir.path}/app\n'));
       uiPort = int.parse(File('$home/ui.port').readAsStringSync());
       port = (await _state(uiPort))['port']! as int;
     });

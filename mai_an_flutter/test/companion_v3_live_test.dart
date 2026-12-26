@@ -380,7 +380,7 @@ void main() {
       out.clear();
       proc = await Process.start('dart', [
         'run',
-        'cli/maian.dart',
+        'test/maian_without_keychain.dart',
         'serve',
         '--no-open',
         '--no-notify',
@@ -399,6 +399,9 @@ void main() {
         '${dir.path}/mac',
         '--receive-dir',
         '${dir.path}/recv',
+        // Not this checkout's app: the state reads android/key.properties.
+        '--flutter-project',
+        '${dir.path}/app',
       ], workingDirectory: '../mai_an_mac');
       proc!.stdout.transform(utf8.decoder).listen(out.write);
       proc!.stderr.transform(utf8.decoder).listen(out.write);
@@ -407,6 +410,7 @@ void main() {
         within: const Duration(seconds: 60),
         reason: 'maian did not start:\n$out',
       );
+      expect('$out', contains('Phone app from  ${dir.path}/app\n'));
       uiPort = int.parse(File('${dir.path}/mac/ui.port').readAsStringSync());
       port = (await _state(uiPort))['port']! as int;
     });
@@ -713,7 +717,7 @@ void main() {
         out.clear();
         proc = await Process.start('dart', [
           'run',
-          'cli/maian.dart',
+          'test/maian_without_keychain.dart',
           'serve',
           '--no-open',
           '--no-notify',
@@ -732,6 +736,8 @@ void main() {
           '${dir.path}/mac',
           '--receive-dir',
           '${dir.path}/recv',
+          '--flutter-project',
+          '${dir.path}/app',
         ], workingDirectory: '../mai_an_mac');
         proc!.stdout.transform(utf8.decoder).listen(out.write);
         proc!.stderr.transform(utf8.decoder).listen(out.write);
@@ -740,6 +746,7 @@ void main() {
           within: const Duration(seconds: 60),
           reason: 'maian did not restart:\n$out',
         );
+        expect('$out', contains('Phone app from  ${dir.path}/app\n'));
         uiPort = int.parse(File('${dir.path}/mac/ui.port').readAsStringSync());
         await m.stop();
         await m.start();

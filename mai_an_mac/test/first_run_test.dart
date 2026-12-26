@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 import '../src/home.dart';
 import '../src/server.dart';
 import '../src/ui_script.dart';
+import 'helpers/memory_vault.dart';
 
 /// The Companion's first run (PLAN_ONBOARDING C1–C3): due until finished
 /// or skipped, remembered by the Companion; a server asks only how it
@@ -24,6 +25,7 @@ void main() {
       beaconUdpPort: 0,
       beaconTargets: const [],
       headless: false,
+      downloadCredentialVault: MemoryVault(),
     );
   }
 

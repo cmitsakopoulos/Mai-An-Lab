@@ -10,6 +10,7 @@ import 'package:test/test.dart';
 import '../src/aoa_mux.dart';
 import '../src/home.dart';
 import '../src/server.dart';
+import 'helpers/memory_vault.dart';
 
 /// The USB link's multiplexer, end to end: a phone-role mux and a Mac-role
 /// mux joined by a fake cable that delivers each USB transfer in random
@@ -233,6 +234,7 @@ void main() {
         deviceName: 'Mac',
         beaconUdpPort: 0,
         beaconTargets: const [],
+        downloadCredentialVault: MemoryVault(),
       );
       srv.notifier = (_, _) {};
       await srv.start();

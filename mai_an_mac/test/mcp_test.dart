@@ -19,6 +19,7 @@ import '../src/playback.dart';
 import '../src/server.dart';
 import '../src/song_page.dart';
 import '../src/ui_server.dart';
+import 'helpers/memory_vault.dart';
 import 'seed_library.dart';
 
 Map<String, Object?> _snapshot(List<Map<String, Object?>> songs) => {
@@ -377,6 +378,7 @@ void main() {
       trustLoopback: false,
       beaconUdpPort: 0,
       beaconTargets: const [],
+      downloadCredentialVault: MemoryVault(),
     )..notifier = (_, _) {};
     await srv.start();
     addTearDown(srv.stop);

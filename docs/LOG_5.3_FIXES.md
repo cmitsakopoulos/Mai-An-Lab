@@ -509,6 +509,12 @@ took 8 s, now 2 to 3 s (1.4 s with nothing abandoned).
 |---|---|---|---|---|
 | HUB2 | **Hide from Hub** in the phone sheet and the Companion's phone menu (PR #4, there "Forget device"). For a phone unreachable and unseen for at least a week. The computer checks the ID, last announcement, song count and links again, then hides that record on its own Hub and phones viewing it. A fresh announcement brings it back. No key, file or synced record changes. Remembered graphs are read-only for this. Changed on merging: a phone with songs can be hidden too (the confirmation says how many); Remove from the household stays beside it; a phone paired by QR code (no catalogue ID) is found by its name again, so it keeps Remove and its details; of phones with one name, the one seen last is the one in use; the device lists leave hidden phones out. | `mai_an_mac/src/server.dart`, `ui_server.dart`, `ui/page_devices.dart`, `mai_an_flutter/lib/network/`, `sync/companion_client.dart` | all | shared Dart, needs an updated Companion and a paired phone |
 
+## Tests: isolate Companion credentials and receive folders (TI1, proposed)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| TI1 | Use temporary receive folders, in-memory vaults, a test-only launcher and local fixture paths. Keep the current server provider expectation. | `mai_an_flutter/test/companion_v2_test.dart`, `mai_an_flutter/test/companion_v3_live_test.dart`, `mai_an_flutter/test/library_sync_live_test.dart` and related fixtures | macOS, Linux, Flutter tests | No action |
+
 ## Server mode, and the computer's own fixes (2026-12-22 to 24)
 
 **UNTESTED on devices.** SRV1 to SRV4 replace *Low power*, which was in this

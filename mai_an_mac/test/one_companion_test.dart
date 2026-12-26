@@ -11,6 +11,7 @@ void main() {
       'killed hard leaves nothing in the way', () async {
     final tmp = Directory.systemTemp.createTempSync('one_companion');
     addTearDown(() => tmp.deleteSync(recursive: true));
+    final out = StringBuffer();
     Future<(Process, Future<String>)> serve() async {
       final p = await Process.start(Platform.resolvedExecutable, [
         'run',
@@ -26,8 +27,11 @@ void main() {
         '--udp-port=0',
         '--home=${tmp.path}',
         '--receive-dir=${tmp.path}/in',
+        // The second one asks the first for its state, which reads the
+        // signing key's settings of the app it builds: not this checkout's.
+        '--flutter-project=${tmp.path}/app',
       ]);
-      unawaited(p.stdout.drain<void>());
+      p.stdout.transform(utf8.decoder).listen(out.write);
       return (p, p.stderr.transform(utf8.decoder).join());
     }
 
@@ -42,6 +46,11 @@ void main() {
     final (first, _) = await serve();
     addTearDown(() => first.kill(ProcessSignal.sigkill));
     await up();
+    for (var i = 0; i < 300 && !'$out'.contains('Waiting for'); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    // Before the second one asks for the state.
+    expect('$out', contains('Phone app from  ${tmp.path}/app\n'));
     final at = port.readAsStringSync();
 
     final (second, said) = await serve();

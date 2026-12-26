@@ -9,6 +9,7 @@ import 'package:test/test.dart';
 
 import '../src/home.dart';
 import '../src/server.dart';
+import 'helpers/memory_vault.dart';
 
 typedef Reply = ({int status, Map<String, Object?> json});
 
@@ -106,6 +107,7 @@ void main() {
       trustLoopback: false,
       beaconUdpPort: 0,
       beaconTargets: const [],
+      downloadCredentialVault: MemoryVault(),
     )..notifier = (_, _) {};
     await s.start();
     addTearDown(s.stop);

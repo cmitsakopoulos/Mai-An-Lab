@@ -73,7 +73,7 @@ void main() {
     final home = MaiAnHome('${tmp.path}/home');
     srv = CompanionServer(
       home: home,
-      settings: Settings.load(home),
+      settings: Settings.load(home)..set('receive_dir', '${tmp.path}/recv'),
       port: 0,
       pin: '1234',
       // As the real server: loopback is trusted, for the USB cable.

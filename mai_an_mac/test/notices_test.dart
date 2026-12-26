@@ -12,6 +12,7 @@ import '../src/os/net_watch.dart';
 import '../src/os/os.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
+import 'helpers/memory_vault.dart';
 
 /// Records what would reach the desktop.
 class _Desk extends OtherOs {
@@ -144,6 +145,7 @@ done
         beaconUdpPort: 0,
         beaconTargets: const [],
         headless: headless,
+        downloadCredentialVault: MemoryVault(),
       )..pageUrl = 'http://localhost:8946';
     }
 
