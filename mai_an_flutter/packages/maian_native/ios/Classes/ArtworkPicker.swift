@@ -8,14 +8,24 @@ final class ArtworkPicker: NSObject, PHPickerViewControllerDelegate, UIAdaptiveP
   private weak var picker: PHPickerViewController?
   private var reply: FlutterResult?
   private var loading: Progress?
-  private var maxPx = 500
-  private var maxBytes = 40_000
+  private let maxPx: Int
+  private let maxBytes: Int
 
-  func present(from presenter: UIViewController?, arguments: Any?, reply: @escaping FlutterResult) {
+  init(arguments: Any?, reply: @escaping FlutterResult) {
     self.reply = reply
     let args = arguments as? [String: Any]
     maxPx = args?["maxPx"] as? Int ?? 500
     maxBytes = args?["maxBytes"] as? Int ?? 40_000
+  }
+
+  deinit {
+    loading?.cancel()
+    if let picker {
+      DispatchQueue.main.async { picker.dismiss(animated: false) }
+    }
+  }
+
+  func present(from presenter: UIViewController?) {
     let unavailable = FlutterError(code: "no_picker", message: "Couldn’t open Photos.", details: nil)
     guard let presenter, let scene = presenter.viewIfLoaded?.window?.windowScene,
           scene.activationState == .foregroundActive, presenter.presentedViewController == nil,
@@ -50,7 +60,12 @@ final class ArtworkPicker: NSObject, PHPickerViewControllerDelegate, UIAdaptiveP
     guard picker === self.picker else { return }
     self.picker = nil
     picker.dismiss(animated: true)
-    guard let provider = results.first?.itemProvider else {
+    selected(results.first?.itemProvider)
+  }
+
+  func selected(_ provider: NSItemProvider?) {
+    guard reply != nil, loading == nil else { return }
+    guard let provider else {
       finish(nil)
       return
     }

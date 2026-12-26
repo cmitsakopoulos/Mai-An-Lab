@@ -75,12 +75,12 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
     switch call.method {
     case "pickPicture":
       guard artworkPicker == nil else { result(nil); return }
-      let request = ArtworkPicker()
-      artworkPicker = request
-      request.present(from: registrar?.viewController, arguments: call.arguments) { [weak self] value in
+      let request = ArtworkPicker(arguments: call.arguments) { [weak self] value in
         self?.artworkPicker = nil
         result(value)
       }
+      artworkPicker = request
+      request.present(from: registrar?.viewController)
       return
     case "availableDownloadBytes", "shareSavedDownload", "isPlayableDownload":
       guard let path = call.arguments as? String else {
