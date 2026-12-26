@@ -23,7 +23,7 @@ abstract interface class DownloadCredentialVault {
 const householdKeyName = 'household';
 
 /// The names a vault keeps: the household key, and the logins sent here
-/// before 5.2 F11 (moved into the catalogue on first use).
+/// before 5.2 F11 (copied into the catalogue on first use).
 bool vaultNameAllowed(String name) =>
     name == householdKeyName || providerCredentialKeys.containsKey(name);
 
@@ -114,24 +114,22 @@ class DownloadCredentials {
     }
     logins.dropRemoved();
     for (final source in providerCredentialKeys.keys) {
-      String? raw;
+      // A current cell (even a tombstone) always wins. Keep the original
+      // non-retired entry intact, including when Keychain access fails.
+      if (logins.cell(source) != null) continue;
       try {
-        raw = _vault.read(source);
-      } catch (_) {
-        _vault.delete(source);
-        continue;
-      }
-      if (raw == null) continue;
-      try {
+        final raw = _vault.read(source);
+        if (raw == null) continue;
         final decoded = jsonDecode(raw);
         final login = decoded is Map
             ? parseProviderCredentials(source, decoded['credentials'])
             : null;
-        if (login != null && logins.cell(source) == null) {
+        if (login != null) {
           logins.write(source, login, _keyOrNew());
         }
-      } catch (_) {}
-      _vault.delete(source);
+      } catch (_) {
+        // Leave the original available for retry on the next launch.
+      }
     }
   }
 
@@ -351,7 +349,10 @@ class KeychainToFiles implements DownloadCredentialVault {
     String? old;
     try {
       old = _keychain.read(source);
-    } catch (_) {}
+    } catch (_) {
+      // A denied legacy read must not leave a permanent copy marker.
+      if (providerCredentialKeys.containsKey(source)) rethrow;
+    }
     if (old != null) _files.write(source, old);
     _files.markCopied(source);
     return old;

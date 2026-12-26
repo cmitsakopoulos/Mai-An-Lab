@@ -20,6 +20,22 @@ class MemoryVault implements DownloadCredentialVault {
   void delete(String source) => stored.remove(source);
 }
 
+class FailingVault extends MemoryVault {
+  bool failRead = false;
+  bool failWrite = false;
+  @override
+  String? read(String source) {
+    if (failRead && source == 'soulseek') throw StateError('read failed');
+    return super.read(source);
+  }
+
+  @override
+  void write(String source, String value) {
+    if (failWrite) throw StateError('write failed');
+    super.write(source, value);
+  }
+}
+
 Catalogue syncedCatalogue(String uid) {
   final cat = Catalogue(sqlite3.openInMemory());
   SyncEngine.attach(cat, deviceUid: uid, deviceKind: 'mac');
@@ -93,16 +109,99 @@ void main() {
     expect(() => closed.save('soulseek', soulseek), throwsStateError);
   });
 
-  test('a login sent here before F11 moves into the catalogue', () {
+  test('import preserves a legacy login and respects later removal', () {
     final cat = syncedCatalogue('mac-1');
     final vault = MemoryVault()
       ..stored['soulseek'] = jsonEncode({
         'owner': 'phone-1',
         'credentials': soulseek,
       });
+    final original = vault.stored['soulseek'];
     final creds = DownloadCredentials(vault, catalogue: () => cat);
     expect(creds.read('soulseek'), soulseek);
-    expect(vault.stored.keys, [householdKeyName]);
+    expect(vault.stored['soulseek'], original);
+    creds.save('soulseek', null);
+    final next = DownloadCredentials(vault, catalogue: () => cat);
+    expect(next.read('soulseek'), isNull);
+    expect(vault.stored['soulseek'], original);
+  });
+
+  for (final failure in ['read', 'decode', 'invalid', 'write', 'catalogue']) {
+    test('legacy login survives $failure failure during retirement', () {
+      final cat = syncedCatalogue('mac-1');
+      final valid = jsonEncode({'credentials': soulseek});
+      final raw = switch (failure) {
+        'decode' => 'invalid',
+        'invalid' => jsonEncode({
+          'credentials': {'username': 'incomplete'},
+        }),
+        _ => valid,
+      };
+      if (failure == 'catalogue') {
+        cat.db.execute(
+          "CREATE TEMP TRIGGER fail_login BEFORE INSERT ON sync_log "
+          "WHEN NEW.entity = 'household_login' BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+        );
+      }
+      final vault = FailingVault()
+        ..failRead = failure == 'read'
+        ..failWrite = failure == 'write'
+        ..stored['soulseek'] = raw
+        ..stored['qobuz'] = 'retired'
+        ..stored['deezer'] = 'retired';
+      DownloadCredentials(vault, catalogue: () => cat).status();
+      expect(vault.stored['soulseek'], raw);
+      expect(vault.stored.containsKey('deezer'), isFalse);
+      expect(vault.stored.containsKey('qobuz'), isFalse);
+      expect(HouseholdLogins(cat).cell('soulseek'), isNull);
+      if (failure == 'catalogue') {
+        expect(vault.stored[householdKeyName], isNotNull);
+        cat.db.execute('DROP TRIGGER fail_login');
+      }
+      // Next launch, after access returns or the user corrects bad input.
+      vault
+        ..failRead = false
+        ..failWrite = false;
+      if (raw != valid) vault.stored['soulseek'] = valid;
+      final next = DownloadCredentials(vault, catalogue: () => cat);
+      expect(next.read('soulseek'), soulseek);
+      expect(vault.stored['soulseek'], valid);
+    });
+  }
+
+  test('a failed development vault read can retry on launch', () {
+    final temp = Directory.systemTemp.createTempSync('legacy-import');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final files = OwnerCredentialFiles(Directory('${temp.path}/vault'));
+    final original = jsonEncode({'credentials': soulseek});
+    final vault = FailingVault()
+      ..stored['soulseek'] = original
+      ..failRead = true;
+    final cat = syncedCatalogue('mac-1');
+    DownloadCredentials launch() => DownloadCredentials(
+      KeychainToFiles(vault, files),
+      catalogue: () => cat,
+    );
+    expect(launch().read('soulseek'), isNull);
+    expect(files.copied('soulseek'), isFalse);
+    vault.failRead = false;
+    expect(launch().read('soulseek'), soulseek);
+    expect(files.copied('soulseek'), isTrue);
+    expect(vault.stored['soulseek'], original);
+  });
+
+  test('current sealed login wins over an older legacy login', () {
+    final cat = syncedCatalogue('mac-1');
+    final vault = MemoryVault();
+    DownloadCredentials(vault, catalogue: () => cat).save('soulseek', soulseek);
+    final key = vault.stored[householdKeyName];
+    final raw = jsonEncode({
+      'credentials': {...soulseek, 'username': 'older'},
+    });
+    vault.stored['soulseek'] = raw;
+    final next = DownloadCredentials(vault, catalogue: () => cat);
+    expect(next.read('soulseek'), soulseek);
+    expect(vault.stored, {householdKeyName: key, 'soulseek': raw});
   });
 
   test('Qobuz and Deezer logins kept before 5.3 are deleted', () {
