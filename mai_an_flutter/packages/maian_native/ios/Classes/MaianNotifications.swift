@@ -22,6 +22,7 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
   static let navigateAction = "maian.navigate"
   static let replyKey = "maian.replyTo"
   static let replyAction = "maian.reply"
+  static let seqKey = "maian.seq"
   /// Replies typed while Dart wasn't listening, as Android keeps them.
   static let pendingRepliesKey = "maian.pendingReplies"
 
@@ -32,9 +33,25 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
   private var recentResponses: [String] = []
   private let centerQueue = DispatchQueue(label: "lab.maian.notifications")
   private var expiryTimers: [String: DispatchWorkItem] = [:]
+  private var nextSeq = 0
+  private var latestSeq: [String: Int] = [:]
   private var categories: [String: UNNotificationCategory] = [:]
   private var categoriesLoaded = false
   private var waitingForCategories: [() -> Void] = []
+  var categoriesLoader: (@escaping (Set<UNNotificationCategory>) -> Void) -> Void = { done in
+    UNUserNotificationCenter.current().getNotificationCategories(completionHandler: done)
+  }
+  var categoriesSetter: (Set<UNNotificationCategory>) -> Void = { categories in
+    UNUserNotificationCenter.current().setNotificationCategories(categories)
+  }
+  var deliveredIdsReader: (@escaping (Set<String>) -> Void) -> Void = { done in
+    UNUserNotificationCenter.current().getDeliveredNotifications { notifications in
+      done(Set(notifications.map { $0.request.identifier }))
+    }
+  }
+  var requestAdder: (UNNotificationRequest, @escaping (Error?) -> Void) -> Void = { req, done in
+    UNUserNotificationCenter.current().add(req, withCompletionHandler: done)
+  }
 
   /// Installs [shared] as the delegate unless the app chose another one.
   public static func install() {
@@ -56,7 +73,7 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
         navigate: args["navigateTo"] as? String ?? "",
         actionLabel: args["actionLabel"] as? String ?? "",
         actionTarget: args["actionTarget"] as? String ?? "",
-        sound: args["urgent"] as? Bool == true,
+        sound: Self.shouldPlaySound(args: args),
         timeoutMs: args["timeoutMs"] as? Int ?? 0,
         replyTo: args["replyTo"] as? String ?? "", result: result)
     case "takePendingReplies":
@@ -118,6 +135,12 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
 
   static func alertId(_ key: String) -> String { "alert.\(key)" }
   static func progressId(_ job: String) -> String { "progress.\(job)" }
+
+  /// Sound plays for urgent alerts and friend notices (matching Android's
+  /// Alerts and Friends channels); confirmations, problems and jobs stay silent.
+  static func shouldPlaySound(args: [String: Any]) -> Bool {
+    args["urgent"] as? Bool == true || (args["channel"] as? String) == "friend"
+  }
 
   /// The screen a job's card opens: ProgressNotifications.kt `navigateTargetFor`.
   static func defaultTarget(job: String) -> String {
@@ -190,28 +213,53 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
       id: id, title: title, body: body, navigate: navigate,
       actionLabel: actionLabel, actionTarget: actionTarget, sound: sound, replyTo: replyTo)
     withCategories {
-      let center = UNUserNotificationCenter.current()
       if let c = category, self.categories[c.identifier] == nil {
         self.categories[c.identifier] = c
-        center.setNotificationCategories(Set(self.categories.values))
+        self.categoriesSetter(Set(self.categories.values))
       }
       self.expiryTimers.removeValue(forKey: id)?.cancel()
+      self.nextSeq += 1
+      let seq = self.nextSeq
+      self.latestSeq[id] = seq
       let expires = Date().addingTimeInterval(Double(timeoutMs) / 1000)
-      var request = req
-      if timeoutMs > 0, let content = req.content.mutableCopy() as? UNMutableNotificationContent {
-        content.userInfo["maian.expires"] = expires.timeIntervalSince1970
-        request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
-        let work = DispatchWorkItem { [weak self = self] in self?.remove(id) }
-        self.expiryTimers[id] = work
-        self.centerQueue.asyncAfter(deadline: .now() + Double(timeoutMs) / 1000, execute: work)
-      }
-      // A newer card with the same key replaces the older one, as on Android.
-      center.add(request) { error in
-        DispatchQueue.main.async {
-          if let error {
-            result(FlutterError(code: "NOTIFICATION", message: error.localizedDescription, details: nil))
-          } else { result(nil) }
+
+      func submit(_ quiet: Bool) {
+        var request = req
+        if let content = req.content.mutableCopy() as? UNMutableNotificationContent {
+          content.userInfo[Self.seqKey] = seq
+          if quiet { content.sound = nil }
+          if timeoutMs > 0 {
+            content.userInfo["maian.expires"] = expires.timeIntervalSince1970
+            let work = DispatchWorkItem { [weak self = self] in self?.remove(id) }
+            self.expiryTimers[id] = work
+            self.centerQueue.asyncAfter(deadline: .now() + Double(timeoutMs) / 1000, execute: work)
+          }
+          request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
         }
+        // A newer card with the same key replaces the older one, as on Android.
+        self.requestAdder(request) { error in
+          DispatchQueue.main.async {
+            if let error {
+              result(FlutterError(code: "NOTIFICATION", message: error.localizedDescription, details: nil))
+            } else { result(nil) }
+          }
+        }
+      }
+
+      // Match Android's setOnlyAlertOnce(true) on CHANNEL_FRIENDS: replacing an
+      // already-delivered unread card from the same friend updates quietly.
+      if sound && id.hasPrefix("alert.friend:") {
+        self.deliveredIdsReader { delivered in
+          self.centerQueue.async {
+            guard self.latestSeq[id] == seq else {
+              DispatchQueue.main.async { result(nil) }
+              return
+            }
+            submit(delivered.contains(id))
+          }
+        }
+      } else {
+        submit(false)
       }
     }
   }
@@ -223,7 +271,7 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
       if self.categoriesLoaded { post(); return }
       self.waitingForCategories.append(post)
       guard self.waitingForCategories.count == 1 else { return }
-      UNUserNotificationCenter.current().getNotificationCategories { existing in
+      self.categoriesLoader { existing in
         self.centerQueue.async {
           for category in existing { self.categories[category.identifier] = category }
           self.categoriesLoaded = true
@@ -253,6 +301,7 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
 
   private func remove(_ id: String) {
     expiryTimers.removeValue(forKey: id)?.cancel()
+    latestSeq.removeValue(forKey: id)
     let center = UNUserNotificationCenter.current()
     center.removePendingNotificationRequests(withIdentifiers: [id])
     center.removeDeliveredNotifications(withIdentifiers: [id])
@@ -345,12 +394,17 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
     }
   }
 
+  /// Foreground presentation options: sound only when the notification carries one.
+  static func presentationOptions(for content: UNNotificationContent) -> UNNotificationPresentationOptions {
+    content.sound != nil ? [.banner, .list, .sound] : [.banner, .list]
+  }
+
   /// In the app too, as Android's heads-up cards are.
   public func userNotificationCenter(
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
-    completionHandler([.banner, .list, .sound])
+    completionHandler(Self.presentationOptions(for: notification.request.content))
   }
 }
 

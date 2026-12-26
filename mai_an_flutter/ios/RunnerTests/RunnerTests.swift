@@ -357,6 +357,79 @@ final class RunnerTests: XCTestCase {
     XCTAssertEqual(c.actions.first?.identifier, MaianNotifications.navigateAction)
   }
 
+  func testFriendAlertsPlaySoundAndJobsStaySilent() {
+    XCTAssertTrue(MaianNotifications.shouldPlaySound(args: ["channel": "friend"]))
+    XCTAssertTrue(MaianNotifications.shouldPlaySound(args: ["channel": "friend", "urgent": false]))
+    XCTAssertTrue(MaianNotifications.shouldPlaySound(args: ["urgent": true]))
+    XCTAssertFalse(MaianNotifications.shouldPlaySound(args: ["channel": "confirm"]))
+    XCTAssertFalse(MaianNotifications.shouldPlaySound(args: ["channel": "problem"]))
+    XCTAssertFalse(MaianNotifications.shouldPlaySound(args: ["channel": ""]))
+    XCTAssertFalse(MaianNotifications.shouldPlaySound(args: [:]))
+
+    let (friendReq, _) = MaianNotifications.request(
+      id: MaianNotifications.alertId("friend:abc"), title: "Ana", body: "Hi",
+      navigate: "together:chat:abc", actionLabel: "", actionTarget: "",
+      sound: MaianNotifications.shouldPlaySound(args: ["channel": "friend"]))
+    XCTAssertNotNil(friendReq.content.sound)
+
+    let (jobReq, _) = MaianNotifications.request(
+      id: MaianNotifications.progressId("sync"), title: "Sync", body: "Done",
+      navigate: "sync", actionLabel: "", actionTarget: "", sound: false)
+    XCTAssertNil(jobReq.content.sound)
+
+    let soundOpts = MaianNotifications.presentationOptions(for: friendReq.content)
+    let silentOpts = MaianNotifications.presentationOptions(for: jobReq.content)
+    XCTAssertTrue(soundOpts.contains(.sound))
+    XCTAssertFalse(silentOpts.contains(.sound))
+  }
+
+  func testShowAlertNotificationWiringAndFriendBurstSilence() {
+    let n = MaianNotifications()
+    var delivered: Set<String> = []
+    var posted: [UNNotificationRequest] = []
+    n.categoriesLoader = { done in done([]) }
+    n.categoriesSetter = { _ in }
+    n.deliveredIdsReader = { done in done(delivered) }
+    n.requestAdder = { req, done in
+      posted.append(req)
+      done(nil)
+    }
+
+    func send(_ method: String, _ args: [String: Any]) {
+      let exp = expectation(description: method)
+      XCTAssertTrue(n.handle(FlutterMethodCall(methodName: method, arguments: args)) { _ in
+        exp.fulfill()
+      })
+      wait(for: [exp], timeout: 2)
+    }
+
+    send("showAlertNotification", [
+      "key": "friend:ana", "title": "Ana", "content": "Hi",
+      "navigateTo": "together:chat:ana", "channel": "friend",
+    ])
+    XCTAssertNotNil(posted.last?.content.sound)
+
+    delivered.insert("alert.friend:ana")
+    send("showAlertNotification", [
+      "key": "friend:ana", "title": "Ana (2)", "content": "Again",
+      "navigateTo": "together:chat:ana", "channel": "friend",
+    ])
+    XCTAssertNil(posted.last?.content.sound)
+
+    delivered.remove("alert.friend:ana")
+    send("showAlertNotification", [
+      "key": "friend:ana", "title": "Ana", "content": "Later",
+      "navigateTo": "together:chat:ana", "channel": "friend",
+    ])
+    XCTAssertNotNil(posted.last?.content.sound)
+
+    send("showAlertNotification", [
+      "key": "confirm", "title": "Library", "content": "Saved",
+      "navigateTo": "app", "channel": "confirm",
+    ])
+    XCTAssertNil(posted.last?.content.sound)
+  }
+
   func testSummaryWithoutButtonHasNoCategory() {
     let (req, category) = MaianNotifications.request(
       id: MaianNotifications.progressId("sync"), title: "Sending to Mac",
