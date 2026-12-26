@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/notify.dart';
 import '../ui/frost.dart';
+import '../ui/iphone_sides.dart';
 import '../ui/page_header.dart';
 import '../ui/tokens.dart';
 import 'soulseek_chat.dart';
@@ -297,7 +298,9 @@ class _Page extends StatelessWidget {
   final Widget? composer;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => IPhoneSides(child: _page(context));
+
+  Widget _page(BuildContext context) {
     final nav = Navigator.of(context);
     return Scaffold(
       backgroundColor: context.tones.bg,

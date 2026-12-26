@@ -181,7 +181,7 @@ class BrowseList extends StatelessWidget {
     final picking = selection.active;
     return SizedBox(
       key: ValueKey(n.key),
-      height: TrackRow.height,
+      height: TrackRow.heightOf(context),
       child: TrackRow(
         track: t,
         depth: n.depth,

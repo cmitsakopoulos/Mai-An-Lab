@@ -1005,7 +1005,15 @@ class AppShellState extends State<AppShell> {
             statusBarColor: Colors.transparent,
             systemNavigationBarColor: dockTheme.scaffoldBackgroundColor,
           ),
-      child: shell,
+      // An iPhone on its side: the notch or island and the round corners
+      // take about 60 pt on each side. The tab bar kept clear of them; the
+      // pages and the rest of the dock do now too. Upright nothing changes.
+      child: defaultTargetPlatform == TargetPlatform.iOS
+          ? ColoredBox(
+              color: dockTheme.scaffoldBackgroundColor,
+              child: SafeArea(top: false, bottom: false, child: shell),
+            )
+          : shell,
     );
   }
 }

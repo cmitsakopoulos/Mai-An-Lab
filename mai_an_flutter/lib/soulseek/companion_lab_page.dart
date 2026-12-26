@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../settings/settings_kit.dart';
+import '../ui/iphone_sides.dart';
 import '../ui/page_header.dart';
 import '../ui/tokens.dart';
 
@@ -236,7 +237,9 @@ class _CompanionLabPageState extends State<CompanionLabPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => IPhoneSides(child: _page(context));
+
+  Widget _page(BuildContext context) {
     final theme = Theme.of(context);
     final accent = theme.colorScheme.primary;
     final primary = FilledButton.styleFrom(

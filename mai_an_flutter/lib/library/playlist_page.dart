@@ -10,6 +10,7 @@ import '../player/ui/mini_player.dart';
 import '../settings/friend_playlists_ui.dart' show canShare;
 import '../sync/friends_phone.dart';
 import '../ui/frost.dart';
+import '../ui/iphone_sides.dart';
 import '../ui/page_header.dart';
 import '../ui/reveal.dart';
 import '../ui/tokens.dart';
@@ -234,7 +235,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
   // ── build ────────────────────────────────────────────────────────────────
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => IPhoneSides(child: _page(context));
+
+  Widget _page(BuildContext context) {
     final p = _p;
     final accent = playlistAccent(context, p?.color);
     return PopScope(
@@ -482,7 +485,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (_selecting) {
       return SizedBox(
         key: key,
-        height: TrackRow.height,
+        height: TrackRow.heightOf(context),
         child: TrackRow(
           track: t,
           playing: t.path == playing,
@@ -522,7 +525,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       ),
     );
     if (!_editable) {
-      return SizedBox(key: key, height: TrackRow.height, child: row);
+      return SizedBox(key: key, height: TrackRow.heightOf(context), child: row);
     }
     final danger = context.status(const Color(0xFFFF4444));
     return Dismissible(
@@ -537,7 +540,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       onDismissed: (_) => _remove([t.path], what: 'Removed “${t.title}”.'),
       child: ReorderableDelayedDragStartListener(
         index: i,
-        child: SizedBox(height: TrackRow.height, child: row),
+        child: SizedBox(height: TrackRow.heightOf(context), child: row),
       ),
     );
   }
@@ -1355,7 +1358,7 @@ class _GreySection extends StatelessWidget {
             ),
           for (final t in songs)
             SizedBox(
-              height: TrackRow.height,
+              height: TrackRow.heightOf(context),
               child: TrackRow(track: t, onTap: () => onSong(t)),
             ),
         ],

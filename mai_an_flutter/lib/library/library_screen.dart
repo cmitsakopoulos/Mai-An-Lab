@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -323,12 +324,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         fit: StackFit.expand,
         children: [
           if (controller.everything == 0 && !controller.scanning)
-            Padding(
-              padding: EdgeInsets.only(
-                top: topChromeHeight,
-                bottom: shellBottom,
-              ),
-              child: _EmptyLibrary(
+            _emptyRoom(
+              context,
+              EdgeInsets.only(top: topChromeHeight, bottom: shellBottom),
+              _EmptyLibrary(
                 onEnterPaths: widget.onOpenSettings == null
                     ? null
                     : () => widget.onOpenSettings!(SettingsPage.storage),
@@ -418,6 +417,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  /// [empty] in the middle of the page, clear of the [chrome] over it. An
+  /// iPhone on its side, or with its largest text, has no room for it all:
+  /// there it scrolls under the header and the dock, as the lists do.
+  Widget _emptyRoom(BuildContext context, EdgeInsets chrome, Widget empty) {
+    if (Theme.of(context).platform != TargetPlatform.iOS) {
+      return Padding(padding: chrome, child: empty);
+    }
+    return LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        padding: chrome,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: math.max(0, box.maxHeight - chrome.vertical),
+          ),
+          child: empty,
+        ),
+      ),
+    );
+  }
+
   Widget _tracksList({
     required double topPadding,
     required double bottomPadding,
@@ -437,7 +456,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
           // A fixed extent lets Flutter lay out only the visible rows and
           // jump-scroll without measuring the rest.
-          itemExtent: TrackRow.height,
+          itemExtent: TrackRow.heightOf(context),
           itemCount: controller.rows.length,
           itemBuilder: (context, i) {
             final t = controller.rows[i];

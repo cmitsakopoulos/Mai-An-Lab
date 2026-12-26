@@ -538,6 +538,10 @@ class _HubStageState extends State<HubStage>
         _built.removeWhere((id, _) => !_to.containsKey(id));
         return GestureDetector(
           behavior: HitTestBehavior.translucent,
+          // VoiceOver would stop on the whole stage, a button with no name;
+          // the devices are its stops.
+          excludeFromSemantics:
+              Theme.of(context).platform == TargetPlatform.iOS,
           onTapUp: widget.onTapAt == null
               ? null
               : (d) => widget.onTapAt!(d.localPosition, _now()),

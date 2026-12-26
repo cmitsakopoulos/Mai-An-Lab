@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/notify.dart';
 import '../ui/frost.dart';
+import '../ui/iphone_sides.dart';
 import '../ui/page_header.dart';
 import '../ui/tokens.dart';
 import 'iphone_sharing.dart';
@@ -167,7 +168,9 @@ class _IPhoneSharingPageState extends State<IPhoneSharingPage> {
       true;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => IPhoneSides(child: _page(context));
+
+  Widget _page(BuildContext context) {
     final session = _s.session;
     return ListenableBuilder(
       listenable: Listenable.merge([_s, _s.history, ?session?.listenable]),

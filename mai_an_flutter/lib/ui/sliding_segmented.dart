@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'frost.dart';
@@ -60,12 +62,38 @@ class SlidingSegmented<T> extends StatelessWidget {
   /// The unselected labels and icons (null: the theme's dim).
   final Color? inactiveInk;
 
+  /// The least height a finger needs on an iPhone (Apple's guideline).
+  static const _iosTouch = 44.0;
+
   @override
   Widget build(BuildContext context) {
+    // On an iPhone the segments take taps over the whole capsule and, when
+    // it is a slim one, a little above and below it. It looks the same.
+    final tall = Theme.of(context).platform == TargetPlatform.iOS;
     final n = segments.length;
     final index = segments.indexWhere((s) => s.value == selected);
     final shown = index >= 0 && n > 0;
     final pillColor = shown ? segments[index].color ?? accent : accent;
+    final cells = Row(
+      children: [
+        for (final s in segments)
+          Expanded(
+            child: _Cell(
+              label: s.label,
+              icon: s.icon,
+              badge: s.badge,
+              active: s.value == selected,
+              color: s.color ?? accent,
+              fontSize: fontSize,
+              iconSize: iconSize,
+              hPad: hPad,
+              iconOnly: iconOnly,
+              inactive: inactiveInk,
+              onTap: () => onSelect(s.value),
+            ),
+          ),
+      ],
+    );
     final content = SizedBox(
       height: height - 6,
       child: Stack(
@@ -102,48 +130,43 @@ class SlidingSegmented<T> extends StatelessWidget {
               ),
             ),
           ),
-          Row(
-            children: [
-              for (final s in segments)
-                Expanded(
-                  child: _Cell(
-                    label: s.label,
-                    icon: s.icon,
-                    badge: s.badge,
-                    active: s.value == selected,
-                    color: s.color ?? accent,
-                    fontSize: fontSize,
-                    iconSize: iconSize,
-                    hPad: hPad,
-                    iconOnly: iconOnly,
-                    inactive: inactiveInk,
-                    onTap: () => onSelect(s.value),
-                  ),
-                ),
-            ],
-          ),
+          if (!tall) cells,
         ],
       ),
     );
 
+    final Widget capsule;
     if (frosted) {
-      return GlassSurface(
+      capsule = GlassSurface(
         radius: Tokens.radiusPill,
         padding: const EdgeInsets.all(3),
         grouped: grouped,
         borderColor: edgeColor,
         child: content,
       );
+    } else {
+      capsule = Container(
+        height: height,
+        padding: const EdgeInsets.all(3),
+        decoration: cardDecoration(
+          radius: Tokens.radiusPill,
+          color: context.tones.surface,
+          border: context.tones.edge,
+        ),
+        child: content,
+      );
     }
-    return Container(
-      height: height,
-      padding: const EdgeInsets.all(3),
-      decoration: cardDecoration(
-        radius: Tokens.radiusPill,
-        color: context.tones.surface,
-        border: context.tones.edge,
-      ),
-      child: content,
+    if (!tall) return capsule;
+    return Stack(
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(
+            vertical: math.max(0, (_iosTouch - height) / 2),
+          ),
+          child: capsule,
+        ),
+        Positioned.fill(left: 3, right: 3, child: cells),
+      ],
     );
   }
 }

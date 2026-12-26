@@ -7,6 +7,7 @@ import 'package:mai_an_core/download_jobs.dart' as remote;
 import '../library/browse_controller.dart' show LibraryView;
 import '../soulseek/soulseek_ui.dart'
     show SoulseekDownloadRow, ResumeDirectDownloads;
+import '../ui/iphone_sides.dart';
 import '../ui/page_header.dart';
 import '../ui/reveal.dart';
 import '../ui/tokens.dart';
@@ -169,7 +170,9 @@ class _DownloadsPageState extends State<DownloadsPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => IPhoneSides(child: _page(context));
+
+  Widget _page(BuildContext context) {
     final hPad = Tokens.pagePad(context);
     return Scaffold(
       backgroundColor: context.tones.bg,

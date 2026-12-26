@@ -14,6 +14,7 @@ import '../library/library_dialogs.dart' show confirmDelete;
 import '../settings/friend_playlists_ui.dart' show showSharedPlaylists;
 import '../sync/friends_phone.dart';
 import '../ui/frost.dart';
+import '../ui/iphone_sides.dart';
 import '../ui/page_header.dart';
 import '../ui/reveal.dart';
 import '../ui/tokens.dart';
@@ -641,7 +642,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => IPhoneSides(child: _page(context));
+
+  Widget _page(BuildContext context) {
     final friend = _friend;
     // False only when their build is known to lack messages (C1).
     final tooOld = friend?['messages'] == false;

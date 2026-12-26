@@ -21,6 +21,9 @@ class TrackRow extends StatelessWidget {
 
   /// library.py ROW_H.
   static const height = MediaRow.height;
+
+  /// [height], or more for large text on an iPhone.
+  static double heightOf(BuildContext context) => MediaRow.heightFor(context);
   final Track track;
   final bool playing;
 

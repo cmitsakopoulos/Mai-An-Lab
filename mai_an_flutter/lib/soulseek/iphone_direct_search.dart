@@ -7,6 +7,7 @@ import '../search/soulseek_query.dart';
 import '../search/soulseek_query_ui.dart';
 import '../ui/keyboard_guard.dart';
 import '../ui/tokens.dart';
+import '../ui/iphone_sides.dart';
 import '../ui/page_header.dart';
 import 'soulseek_engine.dart';
 import 'iphone_soulseek_transfer.dart';
@@ -277,7 +278,9 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => IPhoneSides(child: _page(context));
+
+  Widget _page(BuildContext context) => Scaffold(
     body: PageHeader(
       title: 'Soulseek on this iPhone',
       leading: HeaderBackButton(

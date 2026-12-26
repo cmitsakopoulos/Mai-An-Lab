@@ -4,6 +4,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../ui/iphone_sides.dart';
 import '../ui/page_header.dart';
 import '../ui/tokens.dart';
 import 'p2p_link.dart';
@@ -136,8 +137,24 @@ class _QrScanPageState extends State<QrScanPage> {
     super.dispose();
   }
 
+  /// An iPhone's text grows to three times its size: there [child] scrolls,
+  /// in at most [share] of the screen's height, so the camera keeps its room
+  /// and Open settings can be reached.
+  Widget _fit(BuildContext context, Widget child, {double share = 1}) =>
+      Theme.of(context).platform != TargetPlatform.iOS
+      ? child
+      : ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * share,
+          ),
+          child: SingleChildScrollView(child: child),
+        );
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      IPhoneSides(color: Colors.black, child: _page(context));
+
+  Widget _page(BuildContext context) {
     final c = _camera;
     final body = _error != null
         ? Padding(
@@ -195,21 +212,29 @@ class _QrScanPageState extends State<QrScanPage> {
             padding: EdgeInsets.only(top: HeaderInsets.topOf(context)),
             child: Column(
               children: [
-                Expanded(child: Center(child: body)),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
-                  child: Text(
-                    _hint ??
-                        'On the computer, open Mai An Companion and choose "Pair with '
-                            'QR code". This works from anywhere: the phone and the '
-                            "computer don't need the same Wi-Fi.",
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: _hint != null
-                          ? Colors.amberAccent
-                          : Colors.white70,
-                      fontSize: 13.5,
-                      height: 1.35,
+                Expanded(
+                  child: Center(
+                    child: _error == null ? body : _fit(context, body),
+                  ),
+                ),
+                _fit(
+                  context,
+                  share: 0.3,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
+                    child: Text(
+                      _hint ??
+                          'On the computer, open Mai An Companion and choose "Pair with '
+                              'QR code". This works from anywhere: the phone and the '
+                              "computer don't need the same Wi-Fi.",
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: _hint != null
+                            ? Colors.amberAccent
+                            : Colors.white70,
+                        fontSize: 13.5,
+                        height: 1.35,
+                      ),
                     ),
                   ),
                 ),
