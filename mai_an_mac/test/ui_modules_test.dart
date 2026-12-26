@@ -118,6 +118,37 @@ void main() {
     expect(welcome, isNot(contains('on your Android phone')));
   });
 
+  test('how to pair is said once, in the words the phone app uses', () {
+    final core = uiModules['/js/core.js']!;
+    final steps = [
+      for (final m in RegExp(
+        r"(?:ADD_COMPUTER = '|ADD_COMPUTER \+ ')([^']+)'",
+      ).allMatches(core))
+        ...m[1]!.split('→').map((s) => s.trim()).where((s) => s.isNotEmpty),
+    ];
+    expect(steps, [
+      'Hub',
+      'Devices & Sync',
+      'Add a computer',
+      'Find it nearby',
+      'Scan its QR code',
+    ]);
+    final phone = '../mai_an_flutter/lib/settings';
+    final app =
+        File('$phone/sync_hub.dart').readAsStringSync() +
+        File('$phone/settings_search.dart').readAsStringSync();
+    for (final step in steps.skip(1)) {
+      expect(app, contains("'$step'"), reason: 'the phone has "$step"');
+    }
+    for (final MapEntry(key: path, value: js) in uiModules.entries) {
+      expect(
+        'Sync → Add a computer'.allMatches(js).length,
+        path == '/js/core.js' ? 1 : 0,
+        reason: '$path: PAIR_BY_PIN or qrPair say it',
+      );
+    }
+  });
+
   test('every ES module passes JavaScript syntax check via node', () async {
     final which = await Process.run('which', ['node']);
     if (which.exitCode != 0) return;

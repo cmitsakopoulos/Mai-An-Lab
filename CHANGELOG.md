@@ -443,6 +443,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   Settings → Appearance.
 - The Companion welcome page now says “your phone” when pairing, so the
   instructions include iPhones.
+- **The Companion's pairing steps match the phone app again.** The QR code is
+  under Add a computer → Scan its QR code, and the PIN is asked for after Find
+  it nearby. The welcome page, Home and Settings all say so.
 - **iPhone notifications, first start, updates and wording.** *(Untested on
   an iPhone.)* Friend alerts now play a sound (respecting friend switches,
   muted chats and quiet burst updates; job summaries stay silent), the app icon

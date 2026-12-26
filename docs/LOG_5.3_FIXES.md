@@ -13,6 +13,7 @@ Companion (`mai_an_mac`) needs anything more. A row says when it does.
 | ID | Change | Files | Platforms | iOS |
 |---|---|---|---|---|
 | CW1 | The welcome page says “your phone” so the pairing instructions include iPhones. The PIN and steps are unchanged. | `mai_an_mac/src/ui/page_welcome.dart`, `test/ui_modules_test.dart` | macOS, Linux | No action |
+| CW2 | The pairing steps name what the phone shows: Add a computer → Find it nearby (PIN) or Scan its QR code. Said once, in `core.dart`; a test holds them to the phone's own labels. | `mai_an_mac/src/ui/core.dart`, `page_welcome.dart`, `page_home.dart`, `page_settings.dart`, `test/ui_modules_test.dart` | macOS, Linux | No action |
 
 ## iPhone small parity fixes on Build 84 (N3, N2, N5, N4, S14, T1, L1, U2, 2026-12-26, local)
 
