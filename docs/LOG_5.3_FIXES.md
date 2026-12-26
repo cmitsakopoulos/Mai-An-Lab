@@ -891,6 +891,12 @@ iOS framework too.
 | H2 | **Sync this device**: Mirror / Mirror at lower res / Independent on phone, Companion and server (role switch asks; `maian serve --sync`). The Mac can set the phone's choice. | `lib/sync/keep_here.dart`, `lib/settings/sync_hub.dart`, `settings_rpc.dart`; Mac `src/layout_here.dart`, `page_settings.dart`, `page_welcome.dart`, `cli/maian.dart` | all | shared Dart; iOS shows the same section |
 | H3 | One fill loop on the stream path, phone and Mac: missing songs, then quality upgrades of kept copies (never automatic downgrades); background pulls marked `bg`, refused by the phone on mobile data; converted on the holder when it can; replaced kept copies deleted under `mayDropReplaced`. Metadata is not embedded on transfer (originals stay byte-identical; the catalogue is the truth). | core `src/fill.dart` (new), `song_stream.dart`; `lib/stream/streamer.dart` (`fill`), `lib/sync/sync_manager.dart` (`fillKeep`), `lib/data/library_sync_jobs.dart`; Mac `playback.dart`, `peer_fetch.dart`, `layout_here.dart`, `locations.dart`, `server.dart` | all | iOS: no quality replacements (folder grants); its background copies from paired phones (PR #3) stay |
 
+## Companion: compare automatic range recovery with manual retry (RT2, proposed)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| RT2 | Document the earlier automatic recovery proposal and its cancellation checks alongside the current manual retry proposal. No runtime changes. | `docs/proposals/COMPANION_RANGE_RECOVERY.md` | macOS, Linux | No action |
+
 ## Streaming phone songs on the Mac over the relay (2026-12-20)
 
 | ID | Change | Files | Platforms | iOS |
