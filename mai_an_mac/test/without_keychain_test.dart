@@ -28,7 +28,7 @@ void main() {
   setUp(() => tmp = Directory.systemTemp.createTempSync('no_keychain'));
   tearDown(() => tmp.deleteSync(recursive: true));
 
-  // The page's state, then the key made, met and forgotten.
+  // The page's state, then the key made and replaced by an older one.
   List<String> use(String name) {
     final asked = _Asked();
     final cat = Catalogue(sqlite3.openInMemory());
@@ -42,9 +42,9 @@ void main() {
     expect(creds.status()['key'], isFalse);
     final mine = creds.ensureKey();
     expect(HouseholdKey.decode(files.read(householdKeyName))!.id, mine.id);
-    creds.meet(HouseholdKey.generate(now: DateTime(2020)));
-    creds.forgetAll();
-    expect(files.read(householdKeyName), isNull);
+    final older = HouseholdKey.generate(now: DateTime(2020));
+    creds.meet(older);
+    expect(HouseholdKey.decode(files.read(householdKeyName))!.id, older.id);
     return asked.calls;
   }
 
