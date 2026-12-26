@@ -150,7 +150,7 @@ const PAGES = {
     return {
       skip: 'Skip',
       content: frame('phone', 'Your phone',
-        'Pair the Mai-An app on your Android phone. On the phone: Hub → Devices & Sync → Add a computer, then enter this PIN.',
+        'Pair the Mai-An app on your phone. On the phone: Hub → Devices & Sync → Add a computer, then enter this PIN.',
         el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
         el('div', {class: 'small mute'}, 'Or by hand: ', el('span', {class: 'mono'}, (s.ips || []).length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network')),
         qrPair(s),

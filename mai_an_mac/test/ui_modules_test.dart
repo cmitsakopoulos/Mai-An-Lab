@@ -112,6 +112,12 @@ void main() {
     }
   });
 
+  test('welcome page pairing text says your phone, not Android phone', () {
+    final welcome = uiModules['/js/pages/welcome.js']!;
+    expect(welcome, contains('Pair the Mai-An app on your phone.'));
+    expect(welcome, isNot(contains('on your Android phone')));
+  });
+
   test('every ES module passes JavaScript syntax check via node', () async {
     final which = await Process.run('which', ['node']);
     if (which.exitCode != 0) return;
