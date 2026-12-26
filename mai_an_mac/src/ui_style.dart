@@ -958,9 +958,11 @@ input.invalid,select.invalid,textarea.invalid{border-color:var(--bad)!important}
 .mf-presets .chip.on{border-color:var(--accent);color:var(--accent)}
 .mf-presets .chip.mute{color:var(--mute)}
 .cfg-editor{width:100%;min-height:58vh;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;tab-size:2}
-.care-row{display:flex;align-items:center;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
+.care-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:12px 0;border-top:1px solid var(--line)}
 .care-row:first-child{border-top:0;padding-top:0}
-.care-row .grow{min-width:0}
+/* The text keeps room to read; in a narrow pane the buttons go below it, on the right (5.3 fixes HB1) */
+.care-row .grow{flex:1 1 160px;min-width:0}
+.care-row .btns{margin-left:auto;justify-content:flex-end}
 
 /* Sound: the equalizer and Punch on one graph (/js/sound.js), its presets
    and Punch's fine tuning */

@@ -609,6 +609,8 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- In the Companion Hub, Backup and database buttons move below the text
+  when the panel is narrow, keeping the description readable.
 - **Streaming from a phone to Companion** (Android and iPhone). The phone
   could discard the AAC copy it had just made before Companion received
   the first part of the song. It now keeps the four most recently used
