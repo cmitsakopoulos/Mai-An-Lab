@@ -53,6 +53,7 @@ abstract final class LibraryPictures {
     SongCovers.alone = const {};
     _covers = null;
     _at.clear();
+    _known.clear();
   }
 
   /// Reads which there are now; what shows them asks again when that
@@ -91,15 +92,32 @@ abstract final class LibraryPictures {
   static final _hash = RegExp(r'^[0-9a-f]{16,64}$');
   static final Map<String, Future<String?>> _at = {};
 
+  /// Where the small copies used since the start are, by hash.
+  static final Map<String, String> _known = {};
+
+  /// The file of a small copy that was used before; null when it has to be
+  /// asked for with [file].
+  static String? known(String? hash) {
+    final f = _known[hash];
+    // The cache may be cleared out at any time.
+    return f != null && File(f).existsSync() ? f : null;
+  }
+
   /// The small copy with this [hash] as a file; null when it isn't here.
   static Future<String?> file(String hash) {
     if (!_hash.hasMatch(hash)) return Future.value();
+    if (known(hash) case final f?) return Future.value(f);
     return _at[hash] ??=
         _file('lib_$hash.jpg', () async {
-          return await _repository()?.artThumb(hash);
-        }).whenComplete(() {
-          _at.remove(hash); // not returned: whenComplete would wait on it
-        });
+              return await _repository()?.artThumb(hash);
+            })
+            .then((f) {
+              if (f != null) _known[hash] = f;
+              return f;
+            })
+            .whenComplete(() {
+              _at.remove(hash); // not returned: whenComplete would wait on it
+            });
   }
 
   /// The whole cover [art] is a small copy of, for the player: null when it
@@ -170,12 +188,13 @@ class LibraryPicture extends StatefulWidget {
 }
 
 class _LibraryPictureState extends State<LibraryPicture> {
-  String? _file;
+  // One seen before is there from the first frame.
+  late String? _file = LibraryPictures.known(widget.hash);
 
   @override
   void initState() {
     super.initState();
-    unawaited(_look());
+    if (_file == null) unawaited(_look());
   }
 
   @override

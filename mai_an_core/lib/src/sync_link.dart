@@ -1,4 +1,5 @@
 import 'sync.dart';
+import 'sync_show.dart';
 
 /// Link protocol 3: what two devices say to each other to sync (4.5).
 ///
@@ -229,6 +230,23 @@ class SyncReport {
   /// Something changed here.
   bool get changedHere => pulled > 0;
 
+  /// The round in words, for the user.
+  String get said => switch ((pushed, pulled)) {
+    (0, 0) => 'Already in sync',
+    (0, _) => 'Got ${changesCount(pulled)}',
+    (_, 0) => 'Sent ${changesCount(pushed)}',
+    _ => 'Sent ${changesCount(pushed)}, got $pulled',
+  };
+
+  /// This round and [next], as one.
+  SyncReport then(SyncReport next) => SyncReport(
+    peer: next.peer,
+    peerName: next.peerName,
+    pulled: pulled + next.pulled,
+    pushed: pushed + next.pushed,
+    complete: next.complete,
+  );
+
   @override
   String toString() =>
       'sync with $peerName: $pulled in, $pushed out'
@@ -246,13 +264,16 @@ class SyncProtocolMismatch implements Exception {
 /// One round between [local] and [remote]: [local] pulls what [remote] has
 /// that it has not seen, then pushes what it has that [remote] has not. Each
 /// page is applied (one transaction) before the next is asked for, so a
-/// round that is cut short keeps what it got. [stop] is asked between pages.
+/// round that is cut short keeps what it got. [stop] is asked between pages,
+/// [onStep] hears what goes on, each page before it is applied.
 Future<SyncReport> syncWith(
   SyncStore local,
   SyncStore remote, {
   int page = kSyncDefaultLimit,
   bool Function()? stop,
+  void Function(SyncStep step)? onStep,
 }) async {
+  onStep?.call(const SyncStep.comparing());
   final me = await local.hello();
   final them = await remote.hello(seen: me.vector);
   if (them.protocol != kSyncProtocol) {
@@ -271,6 +292,9 @@ Future<SyncReport> syncWith(
       break;
     }
     final p = await remote.pull(mine, page);
+    if (p.rows.isNotEmpty) {
+      onStep?.call(SyncStep.moving(incoming: true, rows: p.rows.length));
+    }
     final next = await local.accept(p.rows, seen: p.more ? null : p.vector);
     pulled += p.rows.length;
     final moved = !_same(mine, next);
@@ -290,6 +314,9 @@ Future<SyncReport> syncWith(
       break;
     }
     final p = await local.pull(theirs, page);
+    if (p.rows.isNotEmpty) {
+      onStep?.call(SyncStep.moving(incoming: false, rows: p.rows.length));
+    }
     final next = await remote.accept(p.rows, seen: p.more ? null : p.vector);
     pushed += p.rows.length;
     if (!p.more) break;

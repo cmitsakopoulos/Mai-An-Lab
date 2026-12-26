@@ -28,6 +28,7 @@ import 'chat_page.dart';
 import 'friends_orbit.dart';
 import 'hub_activity.dart';
 import 'listening.dart';
+import 'sync_pill.dart';
 
 /// What the Hub's stage shows: the household's devices and how they are
 /// linked, what each of them holds, or the friends.
@@ -78,6 +79,7 @@ class TogetherScreen extends StatefulWidget {
 class TogetherScreenState extends State<TogetherScreen>
     with SingleTickerProviderStateMixin {
   final _network = GlobalKey<HubNetworkState>();
+  final _sync = GlobalKey<SyncPillState>();
   final _streams = ValueNotifier<List<ActiveStream>>(const []);
 
   /// The devices fold into the middle while the friends open out of it;
@@ -346,6 +348,19 @@ class TogetherScreenState extends State<TogetherScreen>
     );
   }
 
+  /// The page pulled down: the devices sync now, then the graph is asked for
+  /// again. The spinner doesn't wait for a long sync: the pill under the
+  /// stage and the arrows on the link go on saying how it goes.
+  Future<void> _refresh() async {
+    final sync = _sync.currentState?.sync();
+    Future<void> all() async {
+      await Future.wait([?sync, ?f?.tick()]);
+      await _network.currentState?.refresh();
+    }
+
+    await all().timeout(const Duration(seconds: 4), onTimeout: () {});
+  }
+
   /// The page is as tall as the screen: the stage takes what the rest
   /// leaves. Only when that is too little does it scroll.
   Widget _body(BuildContext context) {
@@ -380,9 +395,7 @@ class TogetherScreenState extends State<TogetherScreen>
         );
         return RefreshIndicator(
           edgeOffset: top,
-          onRefresh: () async {
-            await Future.wait([?_network.currentState?.refresh(), ?f?.tick()]);
-          },
+          onRefresh: _refresh,
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.only(top: top - lift, bottom: bottom),
@@ -571,7 +584,11 @@ class TogetherScreenState extends State<TogetherScreen>
       ..._listening(s),
       ..._streaming(),
     ];
+    final sync = widget.sync;
     return [
+      // On every view: the middle of the stage stays where it is.
+      if (sync != null && sync.isPaired && sync.enabled)
+        SyncPill(key: _sync, manager: sync),
       AnimatedSize(
         duration: MediaQuery.disableAnimationsOf(context)
             ? Duration.zero

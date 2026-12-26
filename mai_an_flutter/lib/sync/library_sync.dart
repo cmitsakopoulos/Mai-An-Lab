@@ -41,9 +41,29 @@ class LibrarySyncer {
   bool _running = false;
   bool _again = false;
 
-  /// Whether a round is on, for what draws it (the Hub's graph shows this
-  /// phone's sync on its link).
-  final busy = ValueNotifier<bool>(false);
+  /// What the round that is on does, null while none is: what the Hub draws
+  /// on this phone's link and says. A round is mostly over in a blink, so
+  /// this plays it slowly enough to be seen, and ends a moment after it.
+  final step = ValueNotifier<SyncStep?>(null);
+  final _show = SyncShow();
+  Timer? _next;
+
+  void _does(SyncStep? now) {
+    now == null ? _show.end() : _show.add(now, hold: true);
+    _play();
+  }
+
+  void _play() {
+    _next?.cancel();
+    _next = null;
+    step.value = _show.now;
+    if (_show.wait case final w?) _next = Timer(w, _play);
+  }
+
+  /// The round that is on (all that [run] was asked for while it was), for
+  /// whoever wants to know how it goes: what [run] gives.
+  Future<SyncReport?>? get current => _current;
+  Future<SyncReport?>? _current;
 
   /// This phone's id in the catalogue, said when pairing (5.0 C.1) so a
   /// computer replaces its key when it pairs again. Null without a library.
@@ -75,13 +95,25 @@ class LibrarySyncer {
     CompanionClient c, {
     bool Function()? stop,
     FormatProfile? keepFormat,
-  }) async {
+  }) {
     if (_running) {
       _again = true;
-      return null;
+      return Future.value();
     }
+    late final Future<SyncReport?> f;
+    f = _rounds(c, stop, keepFormat).whenComplete(() {
+      if (identical(_current, f)) _current = null;
+    });
+    return _current = f;
+  }
+
+  Future<SyncReport?> _rounds(
+    CompanionClient c,
+    bool Function()? stop,
+    FormatProfile? keepFormat,
+  ) async {
     _running = true;
-    busy.value = true;
+    _does(const SyncStep.comparing());
     SyncReport? report;
     try {
       do {
@@ -90,7 +122,7 @@ class LibrarySyncer {
         if (repo == null || !repo.writable) break;
         final name = await deviceName();
         final fmt = keepFormat ?? this.keepFormat?.call();
-        report = await syncWith(
+        final one = await syncWith(
           _PhoneStore(repo, name, keepFormat: fmt?.wire),
           RemoteStore(
             (op, body) => c.syncCall(op, body),
@@ -98,25 +130,26 @@ class LibrarySyncer {
           ),
           page: page,
           stop: stop,
+          onStep: _does,
         );
-        last = report;
+        last = report = report?.then(one) ?? one;
         lastError = null;
         lastAt = DateTime.now();
-        if (report.changedHere) {
+        if (one.changedHere) {
           try {
             await onChanged?.call();
           } catch (e) {
             debugPrint('library sync: refreshing the screens failed: $e');
           }
         }
-      } while (_again && (report.complete));
+      } while (_again && report.complete);
     } catch (e) {
       lastError = e;
       debugPrint('library sync failed: $e');
       report = null;
     } finally {
       _running = false;
-      busy.value = false;
+      _does(null);
     }
     return report;
   }

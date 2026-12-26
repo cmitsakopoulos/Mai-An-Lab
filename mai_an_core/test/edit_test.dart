@@ -1,5 +1,6 @@
 // The Edit in every menu: songs, albums, artists and playlists put right by
 // hand, here and on every other device, and never undone by what is found.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -483,7 +484,7 @@ void main() {
         ],
         artist: 'Ann',
         album: 'Days',
-      );
+      ).last;
       expect(
         [
           for (final o in found)
@@ -491,8 +492,8 @@ void main() {
         ],
         [
           'Days  /images/cover/bb/1.jpg',
-          'Days 1999 /release-group/g1/front-1200',
           'Nights  /images/cover/aa/1.jpg',
+          'Days 1999 /release-group/g1/front-1200',
         ],
       );
       expect(found.every((o) => isArtHost(Uri.parse(o.url))), isTrue);
@@ -512,16 +513,70 @@ void main() {
         ),
       );
       final away = _Away();
-      expect(await findPictures([d, away], artist: 'Ann'), hasLength(1));
+      expect(await findPictures([d, away], artist: 'Ann').last, hasLength(1));
       await expectLater(
         findPictures([away], artist: 'Ann'),
-        throwsA(isA<SourceUnavailable>()),
+        emitsError(isA<SourceUnavailable>()),
+      );
+    });
+
+    test('the quick one is not held up, and keeps its place', () async {
+      final slow = _Slow('b');
+      final got = <List<String>>[];
+      var over = false;
+      findPictures(
+        [slow, _Slow('a')..go()],
+        artist: 'Ann',
+        album: 'Days',
+      ).listen(
+        (l) => got.add([for (final o in l) o.url]),
+        onDone: () => over = true,
+      );
+      await pumpEventQueue();
+      expect(got, [
+        ['a'],
+      ]);
+      expect(over, isFalse);
+      slow.go();
+      await pumpEventQueue();
+      expect(got.last, ['a', 'b']);
+      expect(over, isTrue);
+    });
+
+    test('one that takes too long is left out', () async {
+      const wait = Duration(milliseconds: 20);
+      final two = [_Slow('b'), _Slow('a')..go()];
+      expect(
+        await findPictures(two, artist: 'Ann', album: 'x', patience: wait).last,
+        hasLength(1),
+      );
+      await expectLater(
+        findPictures([_Slow('b')], artist: 'Ann', patience: wait),
+        emitsError(isA<SourceUnavailable>()),
       );
     });
   });
 }
 
+/// Answers when told to.
+class _Slow implements PictureSource {
+  _Slow(this.name);
+  @override
+  final String name;
+  final _go = Completer<void>();
+  void go() => _go.complete();
+  @override
+  Future<List<PictureOffer>> pictures(String artist) => covers('', artist);
+  @override
+  Future<List<PictureOffer>> covers(String album, String artist) async {
+    await _go.future;
+    return [PictureOffer(name, album)];
+  }
+}
+
 class _Away implements PictureSource {
+  @override
+  String get name => 'away';
   @override
   Future<List<PictureOffer>> pictures(String artist) async =>
       throw const SourceUnavailable('away');

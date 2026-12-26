@@ -1896,6 +1896,43 @@ void main() {
       });
     });
 
+    test('sync now: the computer is really asked, and looked for', () {
+      fakeAsync((async) {
+        String? now(CompanionSyncManager m, [int seconds = 0]) {
+          String? out;
+          m.syncNow().then((s) => out = s);
+          async
+            ..flushMicrotasks()
+            ..elapse(Duration(seconds: seconds));
+          return out;
+        }
+
+        final m = make(async);
+        expect(now(m), 'No computer linked');
+        pair();
+        m.start();
+        async.flushMicrotasks();
+        final before = mac.pings;
+        // Twice at once is one.
+        m.syncNow();
+        expect(now(m), 'Connected to Test Mac');
+        expect(mac.pings, before + 1);
+        // Gone, and back: it is found again for it.
+        mac.up = false;
+        expect(now(m, 9), 'Test Mac didn’t answer');
+        async.elapse(const Duration(seconds: 40));
+        expect(m.isConnected, isFalse);
+        expect(now(m, 9), 'Couldn’t reach Test Mac');
+        mac.up = true;
+        expect(now(m, 9), 'Connected to Test Mac');
+        m.stop();
+        async.flushMicrotasks();
+        expect(now(m), 'Companion sync is off');
+        expect(m.enabled, isFalse, reason: 'the switch is the user’s');
+        async.flushTimers();
+      });
+    });
+
     test('found only by the sweep', () {
       fakeAsync((async) {
         mac.host = '192.168.1.33';

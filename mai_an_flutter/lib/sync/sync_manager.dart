@@ -2590,11 +2590,51 @@ class CompanionSyncManager extends ChangeNotifier {
     _promptPin(name, h, p);
   }
 
-  /// The user asked for a sync: the library both ways, then what waits.
-  void syncNow() {
+  /// The user asked for a sync ("Sync now", or the Hub pulled down): the
+  /// link is woken, the computer really asked, the library goes both ways
+  /// and what waits here is fetched. The computer is told to sync with its
+  /// other devices too. Says how it went, in words.
+  Future<String> syncNow() =>
+      _syncing ??= _syncNow().whenComplete(() => _syncing = null);
+  Future<String>? _syncing;
+
+  /// How long a forced sync looks for a computer that isn't connected.
+  static const _syncLooks = Duration(seconds: 8);
+
+  Future<String> _syncNow() async {
+    if (!isPaired && !isConnected) return 'No computer linked';
+    if (!_enabled) return 'Companion sync is off';
+    final name = _macName();
+    if (isAsleep) await start();
     touch();
-    _poke('library');
+    if (!isConnected) {
+      remote?.askAgain();
+      await probeOnce().timeout(_syncLooks, onTimeout: () {});
+    }
+    final c = client;
+    if (!isConnected || c == null) {
+      return computerSlept != null ? '$name is asleep' : 'Couldn’t reach $name';
+    }
+    if (c.linkBlocked case final why?) return 'Not syncing: $why';
+    final Map<String, Object?> info;
+    final t0 = _clock.elapsed;
+    try {
+      info = await c.ping(timeout: const Duration(seconds: 5));
+      c.rttMs = (_clock.elapsed - t0).inMilliseconds;
+    } catch (e) {
+      debugPrint('sync now: $e');
+      return '$name didn’t answer';
+    }
+    if (!identical(client, c) || info['authorized'] != true) {
+      return 'Couldn’t sync with $name';
+    }
+    // Its other devices: one older than this doesn't know the word.
+    _live?.send(const {'t': 'sync'});
     _poke('transfers');
+    unawaited(_shareWithMac(c, info));
+    if (!_macSyncs) return 'Connected to $name';
+    final r = await librarySync!.current;
+    return r == null ? 'Couldn’t sync with $name' : r.said;
   }
 
   // ── Find Mac and manual connect (user taps) ────────────────────────────────

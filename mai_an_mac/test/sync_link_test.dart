@@ -234,6 +234,52 @@ void main() {
     expect((await phone.sync()).pulled + (await phone.sync()).pushed, 0);
   });
 
+  test(
+    'a sync asked for here brings the phone, and says how it went',
+    () async {
+      expect(await srv.syncEverything(), 'No other device is connected');
+      final phone = Phone();
+      addTearDown(phone.db.close);
+      phone.add('/sdcard/one.mp3', {'title': 'One', 'artist': 'Ann'});
+      final ws = await WebSocket.connect(
+        '${base.replaceFirst('http', 'ws')}/api/v1/live',
+        headers: {
+          'authorization': 'Bearer $token',
+          'x-device-name': 'Pixel%209',
+          'x-link-protocol': '3',
+        },
+      );
+      addTearDown(ws.close);
+      var pokes = 0;
+      ws.listen((d) {
+        final f = jsonDecode('$d') as Map;
+        if (f['t'] != 'poke') return;
+        pokes++;
+        phone.sync();
+      });
+      while (!srv.live.up) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      final ways = <String>{};
+      final sub = srv.changes.stream.listen((_) {
+        for (final f in srv.rounds.flows()) {
+          ways.add(f.rows == null ? 'compare' : '${f.toThem}');
+        }
+      });
+      addTearDown(sub.cancel);
+      final said = await srv.syncEverything();
+      expect(said, matches(r'^(Got|Sent \d+ changes?, got) \d+'));
+      expect(pokes, greaterThan(0));
+      expect(ways, contains('false'));
+      expect(home.catalogue.db.select('SELECT title FROM songs'), hasLength(1));
+      // What came may bring the phone once more for the records it made.
+      await Future<void>.delayed(const Duration(seconds: 2));
+      await srv.syncEverything();
+      expect(await srv.syncEverything(), 'Already in sync');
+      expect(ways, contains('compare'));
+    },
+  );
+
   test('the same recording on both is found once the phone sends it', () async {
     final phone = Phone();
     addTearDown(phone.db.close);

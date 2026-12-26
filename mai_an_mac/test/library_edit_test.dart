@@ -25,6 +25,8 @@ const _online = 'https://a.dzcdn.net/images/cover/ab/1000x1000-0.jpg';
 
 class _Offers implements PictureSource {
   @override
+  String get name => 'shop';
+  @override
   Future<List<PictureOffer>> pictures(String artist) async => [
     PictureOffer(_online, artist),
   ];
@@ -149,6 +151,12 @@ void main() {
 
   test('pictures: found, chosen, for the whole album, taken off', () async {
     expect((await edit.pictures({'artist': 'Ana'})).single['url'], _online);
+    for (final (from, n) in [('shop', 1), ('another', 0)]) {
+      expect(
+        await edit.pictures({'artist': 'Ana', 'from': from}),
+        hasLength(n),
+      );
+    }
     await expectLater(
       edit.pictures({'album': 'Hits', 'artist': 'Ana'}),
       refused('reach'),

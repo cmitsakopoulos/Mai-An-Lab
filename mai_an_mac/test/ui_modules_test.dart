@@ -468,7 +468,8 @@ void main() {
       expect(devJs, contains('netSigOf'));
       expect(phoneJs, contains('chartsDrawnSig'));
       expect(ngJs, contains('ng-sel-ring'));
-      expect(uiCss, contains('ng-relay-pulse'));
+      expect(uiCss, contains('.ng-arrow'));
+      expect(uiCss, contains('.ng-mark'));
       expect(uiCss, contains('.net-workspace'));
     },
   );

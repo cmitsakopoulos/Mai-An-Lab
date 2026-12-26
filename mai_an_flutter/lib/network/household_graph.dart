@@ -1,10 +1,10 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
-import 'package:mai_an_core/catalogue.dart' show EdgeLook, graphCues, withLooks;
+import 'package:mai_an_core/catalogue.dart'
+    show EdgeLook, GraphCue, SyncStep, changesCount, graphCues, withLooks;
 import 'package:mai_an_core/formats.dart'
     show FormatProfile, parseDeviceKeepFormat;
 
@@ -21,7 +21,7 @@ import 'hub_stage.dart';
 /// the computer it is connected to (docs/HUB_REDESIGN.md).
 
 /// What the graph shows (5.3 round 2): how each device is reached, and
-/// what it holds. Sync and activity are drawn on every lens (beads, the
+/// what it holds. Sync and activity are drawn on every lens (arrows, the
 /// amber "behind" badge), so they need none of their own.
 enum GraphLens {
   links('Connections', Icons.hub_outlined),
@@ -38,14 +38,27 @@ enum GraphLens {
 }
 
 class GFlow {
-  GFlow({required this.what, required this.toThem, this.rate, this.label});
+  GFlow({
+    required this.what,
+    required this.toThem,
+    this.rate,
+    this.label,
+    this.rows,
+  });
   final String what;
   final bool toThem;
   final double? rate;
   final String? label;
 
-  /// The library syncing over the link (either way: beads both ways).
+  /// Of the library: how many changes go this way.
+  final int? rows;
+
+  /// The library syncing over the link.
   bool get sync => what == 'sync';
+
+  /// The two compare what they have: nothing goes either way yet. All an
+  /// older computer says of a sync.
+  bool get comparing => sync && rows == null;
 }
 
 class GNode {
@@ -192,6 +205,7 @@ class HouseholdModel {
                     toThem: f['to_them'] == true,
                     rate: d(f['rate']),
                     label: f['label'] as String?,
+                    rows: n(f['rows']),
                   ),
             ],
           ),
@@ -211,10 +225,12 @@ class HouseholdModel {
 
   bool get moving => edges.any((e) => e.flows.isNotEmpty);
 
-  /// The same household with the library syncing on the link to [uid]
-  /// (this phone's own round, which the computer may not report yet).
-  HouseholdModel syncingWith(String uid) {
-    if (edgeTo(uid)?.flows.any((f) => f.sync) ?? true) return this;
+  /// The same household with [step] of a library sync on the link to [uid]:
+  /// this phone's own round, which it knows better than the computer, asked
+  /// only now and then. Null: none is on.
+  HouseholdModel syncingWith(String uid, SyncStep? step) {
+    final e = edgeTo(uid);
+    if (e == null || step == null && !e.flows.any((f) => f.sync)) return this;
     return HouseholdModel(here, nodes, [
       for (final e in edges)
         if (e.b != uid)
@@ -232,8 +248,14 @@ class HouseholdModel {
             look: e.look,
             was: e.was,
             flows: [
-              ...e.flows,
-              GFlow(what: 'sync', toThem: false),
+              for (final f in e.flows)
+                if (!f.sync) f,
+              if (step != null)
+                GFlow(
+                  what: 'sync',
+                  toThem: step.incoming ?? false,
+                  rows: step.comparing ? null : step.rows,
+                ),
             ],
           ),
     ], raw);
@@ -296,7 +318,7 @@ String _ago(DateTime t) {
   return '${d.inDays} d ago';
 }
 
-/// The words under a device: what is happening, else how it is reached
+/// The words under a device: what it does right now, else how it is reached
 /// (Connections); or what it holds (Music).
 String nodeLine(GNode n, GEdge? e, GraphLens lens) {
   switch (lens) {
@@ -307,10 +329,19 @@ String nodeLine(GNode n, GEdge? e, GraphLens lens) {
       ].join('\n');
     case GraphLens.links:
       final f = e?.flows ?? const <GFlow>[];
-      if (f.any((x) => x.sync)) return 'Syncing…';
+      if (f.where((x) => x.sync).firstOrNull case final s?) {
+        return s.comparing
+            ? 'Comparing…'
+            : '${s.toThem ? 'Getting' : 'Sending'}\n${changesCount(s.rows!)}';
+      }
       if (f.isNotEmpty) {
+        final stream = f.where((x) => x.what == 'stream').firstOrNull;
         return [
-          f.any((x) => x.what == 'stream') ? 'Streaming' : 'Sending',
+          stream != null
+              ? 'Streaming'
+              : f.first.toThem
+              ? 'Receiving'
+              : 'Sending',
           rateText(e?.rate),
         ].where((s) => s.isNotEmpty).join('\n');
       }
@@ -455,9 +486,9 @@ class HouseholdGraph extends StatefulWidget {
   /// This phone looks for its computer: it calls out for a moment.
   final bool searching;
 
-  /// This phone's own library sync: while a round is on, beads run on its
-  /// link to the computer.
-  final ValueListenable<bool>? syncing;
+  /// What this phone's own library sync does, null while none is on: it is
+  /// drawn on its link to the computer.
+  final ValueListenable<SyncStep?>? syncing;
 
   /// Set when no computer is linked yet: a place for one, to tap.
   final VoidCallback? onLink;
@@ -473,7 +504,7 @@ class _HouseholdGraphState extends State<HouseholdGraph>
     with SingleTickerProviderStateMixin {
   static const _link = '+link';
 
-  /// The graph's clock: beads and cues are placed by it, so they keep
+  /// The graph's clock: arrows and cues are placed by it, so they keep
   /// their place when the ticker stops and starts.
   double _base = 0, _run = 0;
   final _time = ValueNotifier<double>(0);
@@ -491,10 +522,11 @@ class _HouseholdGraphState extends State<HouseholdGraph>
   /// The device or link whose sheet is open: its link stands out.
   String? _picked;
 
-  /// A sync round shows for a moment at least, however quick it was:
-  /// [_held] until [_hold] runs out.
-  bool _held = false;
-  Timer? _hold;
+  /// Which way changes went in this round, to say at its end who has them.
+  bool _came = false, _went = false;
+
+  /// The model as drawn: with this phone's own sync on its link.
+  late HouseholdModel _shown = widget.model;
 
   double get _now => _base + _run;
 
@@ -507,26 +539,33 @@ class _HouseholdGraphState extends State<HouseholdGraph>
 
   void _onSyncing() {
     if (!mounted) return;
-    if (widget.syncing!.value) {
-      _held = true;
-      _hold?.cancel();
-      _hold = Timer(const Duration(milliseconds: 2500), () {
-        _held = false;
-        if (mounted) setState(_sync);
-      });
+    switch (widget.syncing!.value?.incoming) {
+      case true:
+        _came = true;
+      case false:
+        _went = true;
+      // Over: a ring around whoever has them now.
+      case null when widget.syncing!.value == null:
+        final self = widget.model.nodes.where((n) => !n.here && _isSelf(n));
+        if (!_still && !widget.stale) {
+          for (final uid in [
+            if (_came) ?self.firstOrNull?.uid,
+            if (_went) widget.model.here,
+          ]) {
+            _cues.add(LiveCue(uid, GraphCue.synced, _now));
+          }
+        }
+        _came = _went = false;
+      case null:
     }
     setState(_sync);
   }
 
-  bool get _syncingNow =>
-      !widget.stale && ((widget.syncing?.value ?? false) || _held);
-
-  /// The model as drawn: with this phone's own sync on its link.
-  HouseholdModel get _shown {
+  HouseholdModel _drawn() {
     final m = widget.model;
-    if (!_syncingNow) return m;
+    if (widget.stale || widget.syncing == null) return m;
     final me = m.nodes.where((n) => !n.here && _isSelf(n)).firstOrNull;
-    return me == null ? m : m.syncingWith(me.uid);
+    return me == null ? m : m.syncingWith(me.uid, widget.syncing!.value);
   }
 
   @override
@@ -572,6 +611,7 @@ class _HouseholdGraphState extends State<HouseholdGraph>
   }
 
   void _sync() {
+    _shown = _drawn();
     if (_wants && !_ticker.isActive) {
       _ticker.start();
     } else if (!_wants && _ticker.isActive) {
@@ -589,7 +629,6 @@ class _HouseholdGraphState extends State<HouseholdGraph>
   @override
   void dispose() {
     widget.syncing?.removeListener(_onSyncing);
-    _hold?.cancel();
     _ticker.dispose();
     _time.dispose();
     super.dispose();
@@ -742,8 +781,11 @@ class _HouseholdGraphState extends State<HouseholdGraph>
     _ => context.tones.dim,
   };
 
-  String _flowLine(GFlow f, GNode n) => f.sync
-      ? 'Syncing the library with ${n.name}'
+  String _flowLine(GFlow f, GNode n) => f.comparing
+      ? 'Comparing the library with ${n.name}'
+      : f.sync
+      ? '${changesCount(f.rows!)} '
+            '${f.toThem ? 'going to' : 'coming from'} ${n.name}'
       : '${f.what == 'stream' ? 'Streaming' : 'Sending'}'
             '${f.label != null ? ' “${f.label}”' : ''}'
             ' ${f.toThem ? 'to' : 'from'} ${n.name}'

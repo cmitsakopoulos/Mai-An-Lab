@@ -96,6 +96,29 @@ void main() {
     expect(() => parseAddress(''), throwsA(isA<PeerError>()));
   });
 
+  test('sync now: with every computer, both ways, in words', () async {
+    final mac = await computer('mac');
+    final box = await computer('box');
+    final p = await mac.peers.add('127.0.0.1:${box.port}', box.pin);
+    while (p.running || p.lastSync == null) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    await mac.peers.syncAll();
+    addSong(mac, 'Hyperballad');
+    addSong(box, 'Jóga');
+    // Asked twice at once, it is one round, and both hear how it went.
+    final said = await Future.wait([
+      mac.syncEverything(),
+      mac.syncEverything(),
+    ]);
+    expect(said.first, matches(r'^Sent \d+ changes?, got \d+$'));
+    expect(said.last, said.first);
+    expect(titles(mac), ['Hyperballad', 'Jóga']);
+    expect(titles(box), titles(mac));
+    await box.stop();
+    expect(await mac.syncEverything(), 'Couldn’t reach box');
+  });
+
   test('pair with a PIN, both ways; one catalogue; remove', () async {
     final mac = await computer('mac');
     final box = await computer('box');

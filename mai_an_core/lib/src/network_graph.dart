@@ -69,6 +69,7 @@ class Flow {
     required this.toThem,
     this.bytesPerSecond,
     this.label,
+    this.rows,
   });
 
   final String uid;
@@ -79,11 +80,16 @@ class Flow {
   final double? bytesPerSecond;
   final String? label;
 
+  /// Of a `sync`: how many changes go [toThem] or come from them. None
+  /// while the two only compare what they have.
+  final int? rows;
+
   Map<String, Object?> toJson() => {
     'what': what,
     'to_them': toThem,
     'rate': ?bytesPerSecond,
     'label': ?label,
+    'rows': ?rows,
   };
 }
 

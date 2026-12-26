@@ -90,6 +90,7 @@ void main() {
       flows: [
         Flow(a.uid, what: 'transfer', toThem: true, bytesPerSecond: 1e6),
         Flow(a.uid, what: 'stream', toThem: false, bytesPerSecond: 5e5),
+        Flow(c.uid, what: 'sync', toThem: true, rows: 12),
       ],
       wakeable: {'dev-x'},
       music: musicSpread(b.cat),
@@ -113,6 +114,10 @@ void main() {
     expect(toPixel['relay'], 'euc1');
     expect(toPixel['rate'], 1.5e6);
     expect((toPixel['flows'] as List), hasLength(2));
+    final toServer = edges.firstWhere((e) => (e as Map)['b'] == c.uid) as Map;
+    expect(toServer['flows'], [
+      {'what': 'sync', 'to_them': true, 'rows': 12},
+    ]);
     final toOld = edges.firstWhere((e) => (e as Map)['b'] == 'dev-x') as Map;
     expect(toOld['path'], 'asleep');
     expect(toOld.containsKey('rtt_ms'), isFalse);

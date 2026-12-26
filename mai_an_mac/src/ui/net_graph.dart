@@ -1,14 +1,15 @@
 /// The household as a graph (5.1 N5, `/js/netgraph.js`): draws the model
 /// the Companion serves at `/api/network/graph` (core's `NetworkGraph`) in
 /// one SVG on the Network page. This device in the middle, the others on an
-/// ellipse around it; edges styled by the path in use; particles where
-/// something moves; one of four lenses. The SVG is patched in place, keyed
-/// by device, so a path change restyles its edge instead of redrawing.
+/// ellipse around it; edges styled by the path in use, with its sign on
+/// them; arrows run along an edge the way something moves, and at rest
+/// nothing does. The SVG is patched in place, keyed by device, so a path
+/// change restyles its edge instead of redrawing.
 const uiNetGraphJs = r'''
 import {sv, icon, compact, agoMs, size} from '/js/core.js';
 
-// Round 2 R1: two lenses; what moves (sync, streams, transfers) always
-// moves on its edge.
+// Round 2 R1: two lenses; what moves (sync, streams, transfers) shows in
+// both.
 export const LENSES = [
   ['links', 'Connections'],
   ['music', 'Music'],
@@ -94,46 +95,47 @@ export function graphBox(stage, count) {
   return {w: Math.max(280, step(w)), h: Math.max(200, step(h))};
 }
 
+/// What moves, as one line: which way, and between whom.
+export function flowWords(f, name) {
+  const way = f.to_them ? 'to ' + name : 'from ' + name;
+  if (comparing(f)) return 'Comparing the library with ' + name;
+  if (f.what === 'sync') return changes(f.rows) + (f.to_them ? ' going ' : ' coming ') + way;
+  return (f.what === 'stream' ? 'Streaming ' : 'Sending ') + (f.label ? '“' + f.label + '” ' : '') + way + (f.rate ? ' · ' + rateText(f.rate) : '');
+}
+
+const changes = n => compact(n) + ' change' + (n === 1 ? '' : 's');
+
+/// A sync that moves nothing yet: the two find out what differs.
+const comparing = f => f.what === 'sync' && f.rows == null;
+
+/// The one a link takes its colour from.
+const leading = flows => flows.find(f => !comparing(f)) || flows[0];
+
+/// What the device does now, else how it is.
 function nodeLine(n, e, lens) {
-  if (lens === 'sync') {
-    if (n.here) return 'Holds the newest';
-    if (n.behind == null) return n.synced_at ? 'Synced ' + agoMs(n.synced_at) : 'Not pulled yet';
-    return n.behind === 0 ? 'In sync' : compact(n.behind) + ' change' + (n.behind === 1 ? '' : 's') + ' behind';
-  }
   if (lens === 'music') {
     const parts = [];
     if (n.songs != null) parts.push(compact(n.songs) + ' songs');
     if (n.keep_format) parts.push(keepFormatLabel(n.keep_format));
     return parts.join(' · ');
   }
-  if (lens === 'activity') {
-    const f = (e && e.flows) || [];
-    if (n.here) return '';
-    if (!f.length) return n.state === 'up' ? 'Nothing moving' : '';
-    return f.length === 1 ? (f[0].what === 'stream' ? 'Streaming' : 'Sending') : f.length + ' moving';
-  }
   if (n.here) return 'This ' + (n.role === 'phone' ? 'phone' : 'computer');
-  const fl = (e && e.flows) || [];
-  if (fl.some(f => f.what === 'sync')) return 'Syncing…';
+  const fl = (e && e.flows) || [], sync = fl.find(f => f.what === 'sync');
+  if (sync) return comparing(sync) ? 'Comparing…' : (sync.to_them ? 'Getting ' : 'Sending ') + changes(sync.rows);
   if (fl.some(f => f.what === 'stream')) return 'Streaming';
-  if (fl.length) return 'Sending';
+  if (fl.length) return fl[0].to_them ? 'Receiving' : 'Sending';
   if (n.state === 'up') return 'Online';
   if (n.state === 'asleep') return 'Asleep · can be woken';
   return n.seen ? 'Seen ' + agoMs(n.seen) : 'Not seen yet';
 }
 
 function edgeLabel(e, n, lens) {
-  if (lens === 'sync') return n.behind == null ? '' : n.behind === 0 ? '✓' : compact(n.behind) + ' to send';
   if (lens === 'music') return e.shared == null ? '' : compact(e.shared) + ' shared';
-  if (lens === 'activity') {
-    const f = e.flows || [];
-    return f.length ? [f[0].label, rateText(e.rate)].filter(Boolean).join(' · ') : '';
-  }
   if (e.path === 'asleep' || e.path === 'none') return '';
-  return [e.path === 'cable' ? 'cable' : e.path === 'relay' ? 'relay' : e.path === 'direct' ? 'direct' : '', msText(e.rtt_ms), rateText(e.rate)].filter(Boolean).join(' · ');
+  return [{cable: 'Cable', relay: 'Relay', direct: 'Internet', lan: n.role === 'phone' ? 'Wi-Fi' : 'Same network'}[e.path], msText(e.rtt_ms), rateText(e.rate)].filter(Boolean).join(' · ');
 }
 
-/// Particle pace from bytes a second: a slow trickle to a quick stream.
+/// The arrows' pace from bytes a second: a slow trickle to a quick stream.
 const pace = r => Math.max(0.35, Math.min(2.6, 2.6 - Math.log10(Math.max(1, (r || 1e4) / 1e4)) * 0.75));
 
 // ── Looks and cues (PLAN_5.3_HUB_POLISH H4): core says what an edge is
@@ -197,33 +199,51 @@ function decoUnder(look, G) {
   return [];
 }
 
-/// Over the line: plugs, current, radio arcs, packets.
+/// Over the line: the plugs.
 function decoOver(look, G) {
-  const {a, b, c, ra, rb, len, moving, rate, toThem, d, dBack} = G;
-  const run = toThem ? d : dBack;
-  const ta = Math.min(0.3, (ra + 9) / len), tb = Math.max(0.7, 1 - (rb + 9) / len);
-  const out = [];
-  if (look === 'cable' || look === 'cut') out.push(plug(a, c, b, ta), plug(b, c, a, 1 - tb));
-  if (look === 'cable') {
-    const dur = moving ? pace(rate) * 0.8 : 2.6;
-    const n = moving ? 4 : 1;
+  const {a, b, c, ra, rb, len} = G;
+  if (look !== 'cable' && look !== 'cut') return [];
+  return [plug(a, c, b, Math.min(0.3, (ra + 9) / len)), plug(b, c, a, Math.min(0.3, (rb + 9) / len))];
+}
+
+const curve = (a, c, b) => `M${f1(a[0])} ${f1(a[1])} Q${f1(c[0])} ${f1(c[1])} ${f1(b[0])} ${f1(b[1])}`;
+
+/// What moves on the edge: arrows running the way it goes, one lane for
+/// each way when it goes both; while two only compare, one light there and
+/// back. [still]: the same, standing.
+function drawFlows(flows, G, still) {
+  const {a, b, c, len, ra, rb, rate} = G;
+  const moving = flows.filter(f => !comparing(f));
+  const ways = [true, false].map(way => moving.find(f => !!f.to_them === way)).filter(Boolean);
+  if (!ways.length) {
+    if (!flows.length) return [];
+    const light = () => sv('circle', {class: 'ng-light', r: '4'});
+    if (!still) return [rider(light(), curve(a, c, b), 2.8, 0, {keyPoints: '0;1;0', keyTimes: '0;.5;1', calcMode: 'spline', keySplines: '.4 0 .6 1;.4 0 .6 1'})];
+    return [0.3, 0.7].map(t => { const l = light(), [x, y] = qAt(a, c, b, t); l.setAttribute('cx', f1(x)); l.setAttribute('cy', f1(y)); return l; });
+  }
+  const out = [], n = Math.max(3, Math.min(8, Math.round(len / 34)));
+  for (const f of ways) {
+    const [from, to] = f.to_them ? [a, b] : [b, a];
+    // Each way keeps to its own side of the line, so they pass.
+    const off = ways.length > 1 ? 6 : 0, side = p => [p[0] - (to[1] - from[1]) / len * off, p[1] + (to[0] - from[0]) / len * off];
+    const [p, q, r] = [side(from), side(c), side(to)];
+    const dur = (f.what === 'sync' ? 2.4 : pace(f.rate || rate) * 1.5) * Math.max(0.7, Math.min(1.8, len / 200));
+    // Standing ones only where the devices don't cover them.
+    const [t0, t1] = [(f.to_them ? ra : rb) / len, 1 - (f.to_them ? rb : ra) / len];
     for (let i = 0; i < n; i++) {
-      out.push(rider(sv('circle', {class: 'ng-spark' + (moving ? '' : ' idle'), r: moving ? '2.6' : '2'}), run, dur.toFixed(2), (i * dur / n).toFixed(2)));
-    }
-  } else if (look === 'wifi' && !moving) {
-    for (let i = 0; i < 3; i++) out.push(rider(sv('path', {class: 'ng-arc', d: 'M-2 -6A7 7 0 0 1 -2 6'}), d, '2.1', (i * 0.7).toFixed(2)));
-  } else if (look === 'ethernet' && !moving) {
-    out.push(rider(sv('circle', {class: 'ng-pulse', r: '3'}), d, '3.4', '0'));
-  } else if (look === 'internet' && !moving) {
-    for (let i = 0; i < 3; i++) out.push(rider(sv('rect', {class: 'ng-packet', x: '-3', y: '-2', width: '6', height: '4', rx: '1'}), d, '2.4', (i * 0.8).toFixed(2)));
-  } else if (look === 'relay' && !moving) {
-    for (let i = 0; i < 2; i++) {
-      out.push(rider(sv('rect', {class: 'ng-packet relay', x: '-3', y: '-2', width: '6', height: '4', rx: '1'}), d, '3.2', (i * 1.6).toFixed(2),
-        {keyPoints: '0;0.5;0.5;1', keyTimes: '0;0.4;0.6;1', calcMode: 'linear'}));
+      const head = sv('path', {class: 'ng-arrow ' + f.what, d: 'M-3.5 -5L3 0L-3.5 5'});
+      if (still) {
+        const t = t0 + (t1 - t0) * (i + 0.5) / n, [x, y] = qAt(p, q, r, t);
+        head.setAttribute('transform', `translate(${f1(x)} ${f1(y)}) rotate(${f1(qDeg(p, q, r, t))})`);
+        out.push(head);
+      } else out.push(rider(head, curve(p, q, r), dur.toFixed(2), (i * dur / n).toFixed(2)));
     }
   }
   return out;
 }
+
+/// The sign of each kind of link, beside it.
+const LOOK_ICON = {cable: 'usb', wifi: 'wifi', ethernet: 'lan', internet: 'globe', relay: 'server', asleep: 'bell'};
 
 const played = new Set();
 let primed = false;
@@ -361,12 +381,12 @@ export function drawGraph(host, g, lens, on, opts = {}) {
       return x;
     });
     ge.__e = e; ge.__n = n;
-    const moving = (e.flows || []).length > 0;
+    const flows = e.flows || [], moving = flows.length > 0;
     const isSel = selEdge === e.b;
     const look = lookOf(e, n);
-    ge.setAttribute('class', 'ng-edge p-' + e.path + ' l-' + look + (moving ? ' moving' : '') + (isSel ? ' is-sel' : ''));
+    ge.setAttribute('class', 'ng-edge p-' + e.path + ' l-' + look + (moving ? ' moving f-' + leading(flows).what : '') + (isSel ? ' is-sel' : ''));
     ge.setAttribute('aria-pressed', String(isSel));
-    ge.setAttribute('aria-label', n.name + ': ' + pathWord(e.path, n.role !== 'phone'));
+    ge.setAttribute('aria-label', n.name + ': ' + [pathWord(e.path, n.role !== 'phone'), ...flows.map(f => flowWords(f, n.name))].join('. '));
     // A relayed link bends through its relay.
     const [mx, my] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
@@ -376,16 +396,14 @@ export function drawGraph(host, g, lens, on, opts = {}) {
     const bend = (e.path === 'relay' ? 42 : 0) * out + ((L && L.nodes[e.b] && L.nodes[e.b].bend) || 0) * len;
     const ctl = [mx + nx * bend, my + ny * bend];
     const d = `M${a[0]} ${a[1]} Q${ctl[0]} ${ctl[1]} ${b[0]} ${b[1]}`;
-    const dBack = `M${b[0]} ${b[1]} Q${ctl[0]} ${ctl[1]} ${a[0]} ${a[1]}`;
     const hit = keyed(ge, 'hit', () => sv('path', {class: 'ng-hit'}));
     hit.setAttribute('d', d);
     const under = keyed(ge, 'under', () => sv('g', {class: 'ng-under'}));
     const line = keyed(ge, 'line', () => sv('path', {class: 'ng-line'}));
     line.setAttribute('d', d);
-    const f0 = (e.flows || [])[0];
-    const G = {a, b, c: ctl, d, dBack, len, ra: rOf(byUid.get(e.a)), rb: rOf(n), moving, rate: e.rate, toThem: f0 ? !!f0.to_them : true};
+    const G = {a, b, c: ctl, d, len, ra: rOf(byUid.get(e.a)), rb: rOf(n), rate: e.rate};
     const over = keyed(ge, 'over', () => sv('g', {class: 'ng-over'}));
-    const dsig = [look, d, moving ? pace(e.rate).toFixed(1) : '-', G.toThem, f1(G.ra), f1(G.rb)].join('|');
+    const dsig = [look, d, f1(G.ra), f1(G.rb)].join('|');
     if (over.dataset.sig !== dsig) {
       over.dataset.sig = dsig;
       under.replaceChildren(...decoUnder(look, G));
@@ -393,74 +411,52 @@ export function drawGraph(host, g, lens, on, opts = {}) {
     }
     if (lens === 'music' && e.shared != null) line.style.strokeWidth = (1.5 + 7 * Math.sqrt(e.shared / maxSongs)).toFixed(1);
     else line.style.strokeWidth = '';
-    // Particles: rebuilt only when what moves changes, so they don't jump.
+    // Rebuilt only when what moves changes, so the arrows don't jump.
     const fl = keyed(ge, 'flows', () => sv('g', {class: 'ng-flows'}));
-    const sig = (e.flows || []).map(f => f.what + (f.to_them ? '>' : '<') + pace(f.rate).toFixed(1)).join(',') + '|' + d;
+    const sig = flows.map(f => f.what + (comparing(f) ? '=' : f.to_them ? '>' : '<') + pace(f.rate || e.rate).toFixed(1)).join(',') + '|' + d + '|' + still;
     if (fl.dataset.sig !== sig) {
       fl.dataset.sig = sig;
-      const kids = [];
-      (e.flows || []).slice(0, 3).forEach((f, i) => {
-        if (f.what === 'sync') {
-          // Changes go both ways: green beads each way at once.
-          for (let j = 0; j < 3; j++) {
-            kids.push(rider(sv('circle', {class: 'ng-bead', r: '2.6'}), d, '1.8', (j * 0.6).toFixed(2)));
-            kids.push(rider(sv('circle', {class: 'ng-bead back', r: '2.6'}), dBack, '1.8', (j * 0.6 + 0.3).toFixed(2)));
-          }
-          return;
-        }
-        const pathD = f.to_them ? d : dBack;
-        const durSec = pace(f.rate).toFixed(2) + 's';
-        const delaySec = (-i * 0.35).toFixed(2) + 's';
-        const glow = sv('path', {class: 'ng-flow-glow ' + f.what, d: pathD});
-        glow.style.animationDuration = durSec;
-        glow.style.animationDelay = delaySec;
-        const p = sv('path', {class: 'ng-flow ' + f.what, d: pathD});
-        p.style.animationDuration = durSec;
-        p.style.animationDelay = delaySec;
-        kids.push(glow, p);
-      });
-      fl.replaceChildren(...kids);
+      fl.replaceChildren(...drawFlows(flows, G, still));
     }
-    // Where the label sits: the curve's middle, a little above it.
+    // Beside the line, never on it: the link's sign and its words, clear of
+    // both devices and of the name under the upper one; shorter when there
+    // is little room, else only the sign (the inspector has the words).
     const lx = (a[0] + 2 * ctl[0] + b[0]) / 4, ly = (a[1] + 2 * ctl[1] + b[1]) / 4;
-    const relayName = relayPlace(e.relay);
-    const rPulse = keyed(ge, 'relay-pulse', () => sv('circle', {class: 'ng-relay-pulse', r: '5'}));
-    rPulse.setAttribute('cx', lx); rPulse.setAttribute('cy', ly);
-    rPulse.style.display = e.path === 'relay' ? '' : 'none';
-    const relay = keyed(ge, 'relay', () => sv('circle', {class: 'ng-relay', r: '5'}));
-    relay.setAttribute('cx', lx); relay.setAttribute('cy', ly);
-    relay.style.display = e.path === 'relay' ? '' : 'none';
-    // The link's words go where they are clear of both devices and the name
-    // under the upper one, shorter when there is little room, else nowhere
-    // (the inspector has them).
+    const relayName = relayPlace(e.relay), sign = lens === 'music' ? null : LOOK_ICON[look];
     const words = (crowded && !isSel) ? '' : edgeLabel(e, n, lens);
     const tries = words ? [e.path === 'relay' && lens === 'links' && relayName ? words + ' · ' + relayName : words, words, msText(e.rtt_ms)] : [''];
-    const steep = Math.abs(b[1] - a[1]) > Math.abs(b[0] - a[0]) * 1.2;
-    let ex = lx, ey = ly - (e.path === 'relay' ? 11 : 7), room = len - G.ra - G.rb - 14, anchor = 'middle';
-    if (steep) {
-      const [up, low, ru, rl] = a[1] < b[1] ? [a, b, G.ra, G.rb] : [b, a, G.rb, G.ra];
-      const top = up[1] + ru + 42, bottom = low[1] - rl - 4;
-      ey = (top + bottom) / 2 + 4;
-      const right = lx < vw * 0.6;
-      ex = lx + (right ? 12 : -12);
-      anchor = right ? 'start' : 'end';
-      room = bottom - top < 13 ? 0 : (right ? vw - ex : ex) - 6;
-    }
-    const et = text(ge, 'ng-elabel', ex, ey, tries[0]);
-    et.setAttribute('text-anchor', anchor);
+    const steep = Math.abs(b[1] - a[1]) > Math.abs(b[0] - a[0]) * 1.2, wide0 = sign ? 17 : 0;
+    // Along a steep one they go to the outside, where no other link's are.
+    const [up, low, ru, rl] = a[1] < b[1] ? [a, b, G.ra, G.rb] : [b, a, G.rb, G.ra];
+    const top = up[1] + ru + 42, bottom = low[1] - rl - 4;
+    const dx = b[0] - a[0], right = Math.abs(dx) < 20 ? lx < vw * 0.6 : dx > 0;
+    const y = steep ? Math.max(ly, (top + bottom) / 2) + 4 : ly - (flows.some(f => !comparing(f) && !f.to_them !== !leading(flows).to_them) ? 18 : 14);
+    // Where the link is at that height, not at its middle.
+    const at = steep ? qAt(a, ctl, b, Math.max(0, Math.min(1, (y - 4 - a[1]) / (b[1] - a[1]))))[0] : lx;
+    const edge = at + (right ? 16 : -16);
+    const room = (steep ? (bottom - top < 13 ? 0 : (right ? vw - edge : edge) - 6) : len - G.ra - G.rb - 14) - wide0;
+    const et = text(ge, 'ng-elabel', 0, y, tries[0]);
+    et.setAttribute('text-anchor', steep && !right ? 'end' : 'start');
+    let long = 0;
     for (const s of tries) {
       et.textContent = s;
-      if (!s || et.getComputedTextLength() <= room) break;
-      et.textContent = '';
+      long = s ? et.getComputedTextLength() : 0;
+      if (long <= room) break;
+      et.textContent = ''; long = 0;
     }
-    // A sleeping phone that a push can reach: a small bell.
-    const bell = keyed(ge, 'bell', () => {
-      const s = icon('bell');
-      s.setAttribute('class', 'ng-bell'); s.setAttribute('width', '14'); s.setAttribute('height', '14');
-      return s;
-    });
-    bell.setAttribute('x', lx - 7); bell.setAttribute('y', ly - 7);
-    bell.style.display = e.path === 'asleep' ? '' : 'none';
+    const from = steep ? edge : lx - (wide0 + long - (long ? 0 : 3)) / 2;
+    et.setAttribute('x', steep && !right ? edge - wide0 : from + wide0);
+    const mark = keyed(ge, 'mark', () => sv('g', {class: 'ng-mark'}));
+    if (mark.dataset.look !== (sign || '')) {
+      mark.dataset.look = sign || '';
+      mark.replaceChildren();
+      if (sign) {
+        const s = icon(sign);
+        s.setAttribute('width', '14'); s.setAttribute('height', '14');
+        mark.append(s);
+      }
+    }
+    mark.setAttribute('transform', `translate(${f1(steep && !right ? edge - 14 : from)} ${f1(y - 11)})`);
     // The first time an edge is drawn it grows out from the middle.
     if (ge.__new) {
       ge.__new = false;
@@ -492,8 +488,6 @@ export function drawGraph(host, g, lens, on, opts = {}) {
       x.append(
         sv('circle', {class: 'ng-aura'}),
         sv('circle', {class: 'ng-sel-ring'}),
-        sv('circle', {class: 'ng-ring-bg'}),
-        sv('circle', {class: 'ng-ring', pathLength: '100'}),
         sv('circle', {class: 'ng-dot'}),
       );
       return x;
@@ -504,7 +498,7 @@ export function drawGraph(host, g, lens, on, opts = {}) {
       + (n.here ? ' here' : '')
       + (n.role === 'server' ? ' server' : '')
       + (isSel ? ' is-sel' : '')
-      + (moving || meta.busy ? ' is-busy' : '')
+      + (moving || meta.busy ? ' is-busy' : '') + (moving ? ' f-' + leading(e.flows).what : '')
       + (meta.charging ? ' is-charging' : ''));
     gn.setAttribute('aria-pressed', String(isSel));
     gn.setAttribute('aria-label', n.name + ': ' + nodeLine(n, e, 'links'));
@@ -518,14 +512,11 @@ export function drawGraph(host, g, lens, on, opts = {}) {
         gn.animate([{transform: `translate(${c[0].toFixed(1)}px,${c[1].toFixed(1)}px) scale(.3)`, opacity: 0}, {transform: gn.style.transform, opacity: 1}], {duration: 620, easing: 'cubic-bezier(.22,1,.36,1)'});
       }
     }
-    const [aura, selRing, bg, ring, dot] = gn.children;
+    const [aura, selRing, dot] = gn.children;
     aura.setAttribute('r', (r + 13).toFixed(1));
     selRing.setAttribute('r', (r + 9).toFixed(1));
-    for (const c of [bg, ring]) c.setAttribute('r', (r + 5).toFixed(1));
     dot.setAttribute('r', r.toFixed(1));
-    // Round 2 R2: no rings. Changes not yet seen: a small amber count.
-    ring.style.display = 'none';
-    bg.style.display = 'none';
+    // Changes not yet seen: a small amber count.
     const behind = !n.here && (n.behind || 0) > 0 ? compact(n.behind) : '';
     const bd = keyed(gn, 'behind', () => {
       const x = sv('g', {class: 'ng-behind'});

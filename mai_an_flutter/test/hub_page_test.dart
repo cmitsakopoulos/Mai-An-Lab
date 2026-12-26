@@ -1,6 +1,10 @@
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
@@ -36,7 +40,16 @@ class _Friends extends ChangeNotifier implements PhoneFriends {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
-Map<String, Object?> _net({bool streaming = true}) => {
+Map<String, Object?> _sync(bool toThem, [int? rows]) => {
+  'what': 'sync',
+  'to_them': toThem,
+  'rows': ?rows,
+};
+
+Map<String, Object?> _net({
+  bool streaming = true,
+  List<Map<String, Object?>>? flows,
+}) => {
   'me': {'name': 'Studio Mac', 'role': 'companion'},
   'streams': [
     if (streaming)
@@ -61,9 +74,27 @@ Map<String, Object?> _net({bool streaming = true}) => {
         'state': 'here',
       },
       {'uid': 'pix', 'name': 'Pixel', 'role': 'phone', 'state': 'up'},
+      if (flows != null) ...[
+        {'uid': 'srv', 'name': 'Server', 'role': 'server', 'state': 'up'},
+        {'uid': 'tab', 'name': 'Tablet', 'role': 'phone', 'state': 'up'},
+        {'uid': 'far', 'name': 'Work', 'role': 'companion', 'state': 'up'},
+      ],
     ],
     'edges': [
-      {'a': 'mac', 'b': 'pix', 'path': 'lan'},
+      {'a': 'mac', 'b': 'pix', 'path': 'lan', 'flows': ?flows},
+      if (flows != null) ...[
+        {
+          'a': 'mac',
+          'b': 'srv',
+          'path': 'lan',
+          'rtt_ms': 2,
+          'flows': [
+            {'what': 'sync', 'to_them': true, 'rows': 7},
+          ],
+        },
+        {'a': 'mac', 'b': 'tab', 'path': 'cable'},
+        {'a': 'mac', 'b': 'far', 'path': 'direct', 'rtt_ms': 31},
+      ],
     ],
   },
 };
@@ -72,6 +103,19 @@ void main() {
   late FakeMac mac;
   late CompanionSyncManager m;
   final opened = <SettingsPage>[];
+  final shot = GlobalKey();
+
+  /// SHOT=<folder> and FONTS=<flutter's material fonts> keep a picture.
+  Future<void> save(WidgetTester t, String name) async {
+    final out = Platform.environment['SHOT'];
+    if (out == null) return;
+    await t.runAsync(() async {
+      final o = shot.currentContext!.findRenderObject()!;
+      final img = await (o as RenderRepaintBoundary).toImage(pixelRatio: 2);
+      final png = await img.toByteData(format: ui.ImageByteFormat.png);
+      File('$out/$name.png').writeAsBytesSync(png!.buffer.asUint8List());
+    });
+  }
 
   Future<void> page(WidgetTester t, Size size, {double text = 1}) async {
     t.view.devicePixelRatio = 1;
@@ -105,22 +149,39 @@ void main() {
       sweep: (a, b) async => const [],
       deviceName: () async => 'Pixel',
     );
+    await t.runAsync(() async {
+      if (Platform.environment['FONTS'] case final fonts?) {
+        for (final (family, file) in [
+          ('Roboto', 'Roboto-Regular.ttf'),
+          ('MaterialIcons', 'MaterialIcons-Regular.otf'),
+        ]) {
+          final b = File('$fonts/$file').readAsBytesSync();
+          await (FontLoader(
+            family,
+          )..addFont(Future.value(ByteData.sublistView(b)))).load();
+        }
+      }
+    });
     await t.pumpWidget(
       MaterialApp(
+        debugShowCheckedModeBanner: false,
         navigatorKey: nav,
         theme: Tokens.theme(),
         builder: (c, child) => MediaQuery(
           data: MediaQuery.of(c).copyWith(textScaler: TextScaler.linear(text)),
           child: child!,
         ),
-        home: Scaffold(
-          body: ShellInsets(
-            bottom: 152,
-            child: TogetherScreen(
-              friends: _Friends(),
-              sync: m,
-              onOpenSettings: ([_]) {},
-              onOpenPage: opened.add,
+        home: RepaintBoundary(
+          key: shot,
+          child: Scaffold(
+            body: ShellInsets(
+              bottom: 152,
+              child: TogetherScreen(
+                friends: _Friends(),
+                sync: m,
+                onOpenSettings: ([_]) {},
+                onOpenPage: opened.add,
+              ),
             ),
           ),
         ),
@@ -160,6 +221,49 @@ void main() {
     expect(find.text('This phone'), findsOneWidget);
     await t.tap(find.text('Devices & Sync'));
     expect(opened.last, SettingsPage.companion);
+    await end(t);
+  });
+
+  testWidgets('pulled down, or tapped: the devices really sync', (t) async {
+    await page(t, const Size(412, 915));
+    final before = mac.pings;
+    await t.fling(find.text('This phone'), const Offset(0, 400), 1200);
+    await _settle(t);
+    expect(mac.pings, greaterThan(before));
+    expect(find.text('Connected to Test Mac'), findsOneWidget);
+    await t.pump(const Duration(seconds: 5));
+    await _settle(t);
+    await save(t, 'hub_rest');
+    final again = mac.pings;
+    await t.tap(find.textContaining('Sync now'));
+    await _settle(t);
+    expect(mac.pings, greaterThan(again));
+    expect(find.text('Connected to Test Mac'), findsOneWidget);
+    await end(t);
+  });
+
+  testWidgets('which way things go, and how they are connected', (t) async {
+    await page(t, const Size(412, 915));
+    for (final (name, flows, words) in [
+      ('comparing', [_sync(false)], 'Comparing…'),
+      ('getting', [_sync(true, 3)], 'Getting\n3 changes'),
+      ('sending', [_sync(false, 12)], 'Sending\n12 changes'),
+      (
+        'both',
+        [
+          _sync(false, 12),
+          {'what': 'transfer', 'to_them': true, 'rate': 5e6},
+        ],
+        'Sending\n12 changes',
+      ),
+    ]) {
+      mac.networkInfo = _net(streaming: false, flows: flows);
+      await t.pump(const Duration(seconds: 5));
+      await _settle(t);
+      expect(find.textContaining(words), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await save(t, 'hub_$name');
+    }
     await end(t);
   });
 

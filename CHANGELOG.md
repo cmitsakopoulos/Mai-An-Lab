@@ -41,6 +41,21 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   songs are each one closed line with a count. Open one to see what is in it and
   undo a single thing, an artist's songs, or all of that kind at once.
   *(Untested on devices.)*
+- **Sync now** (phone and Companion). A button on the Hub, or a swipe down on
+  the phone, reaches every device at once: the other computers sync, a sleeping
+  phone is woken, and you are told what was sent and received, or who could not
+  be reached.
+  *(Untested on devices.)*
+- **The Hub shows which way data goes** (phone and Companion). Arrows run along
+  a link in the direction of what moves, one lane each way; a single light going
+  back and forth means two devices are comparing. Each device says what it does
+  ("Getting 3 changes"), and a sign beside each link says how it is connected:
+  cable, Wi-Fi, same network, internet or relay. Links are muted at rest and
+  change hue only while something moves, so an idle Hub no longer animates.
+  *(Untested on devices.)*
+- **"Find one online" is faster** (phone and Companion). Pictures show as each
+  service answers instead of after the slowest one.
+  *(Untested on devices.)*
 - **Edit anything where you see it** (phone and Companion). Hold a song, album,
   artist or playlist, or right-click it on the Companion, and choose Edit.
   A song: title, artists, guests, album, cover, year, genre and track number.
@@ -589,6 +604,10 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Pictures no longer flicker when an artist opens or closes** (phone). Every
+  row below it was thrown away and made again, twice per tap; now the rows stay
+  and only move. Albums and Genres use the same list, so they gain too.
+  *(Untested on devices.)*
 - **The Companion's Metadata page works again**: its right side stayed empty,
   and Edit tags and Change album artwork stayed on "Loading". The Back button
   on To review shows its arrow, Playlists no longer says "synced 20812 d ago"

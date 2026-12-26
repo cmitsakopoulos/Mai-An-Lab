@@ -196,53 +196,69 @@ class PictureOffer {
 
 /// A service that has pictures of artists by name, and covers.
 abstract interface class PictureSource {
+  String get name;
   Future<List<PictureOffer>> pictures(String artist);
   Future<List<PictureOffer>> covers(String album, String artist);
 }
 
 /// Pictures to choose from in the Edit: of the artist called [artist], or with
-/// [album] covers of that. What the [sources] have, the closest first. Throws
-/// [SourceUnavailable] when nobody could be asked.
-Future<List<PictureOffer>> findPictures(
+/// [album] covers of that. Somebody waits for them, so what one of the
+/// [sources] has is given out as soon as it answers, its closest first, and
+/// what the others have is added after it: nothing on screen moves. One that
+/// takes longer than [patience] is left out. Ends with [SourceUnavailable]
+/// when nobody could be asked.
+Stream<List<PictureOffer>> findPictures(
   Iterable<PictureSource> sources, {
   required String artist,
   String? album,
-  int limit = 18,
-}) async {
-  SourceUnavailable? away;
-  final answers = await Future.wait([
-    for (final s in sources)
-      () async {
-        try {
-          return await (album == null
-              ? s.pictures(artist)
-              : s.covers(album, artist));
-        } on SourceUnavailable catch (e) {
-          away = e;
-          return null;
-        }
-      }(),
-  ]);
-  if (answers.every((a) => a == null) && away != null) throw away!;
-  final seen = <String>{};
-  final all = [
-    for (final a in answers)
-      for (final o in a ?? const <PictureOffer>[])
-        if (seen.add(o.url)) o,
-  ];
+  int each = 12,
+  Duration patience = const Duration(seconds: 12),
+}) {
   int far(PictureOffer o) => album == null
       ? (artistAgrees(artist, o.title) ? 0 : 1)
       : (albumAgrees(album, o.title) ? 0 : 2) +
             (artist.isEmpty || artistAgrees(artist, o.by) ? 0 : 1);
-  return [
-    for (final (_, o)
-        in (all.indexed.toList()..sort((a, b) {
-              final c = far(a.$2).compareTo(far(b.$2));
-              return c != 0 ? c : a.$1.compareTo(b.$1);
-            }))
-            .take(limit))
-      o,
-  ];
+  final out = StreamController<List<PictureOffer>>();
+  final found = <PictureOffer>[], seen = <String>{};
+  var answered = false;
+  SourceUnavailable? away;
+
+  Future<void> ask(PictureSource s) async {
+    final List<PictureOffer> got;
+    try {
+      got = await (album == null ? s.pictures(artist) : s.covers(album, artist))
+          .timeout(patience);
+    } on SourceUnavailable catch (e) {
+      away = e;
+      return;
+    } on TimeoutException {
+      away = SourceUnavailable('${s.name} took too long');
+      return;
+    }
+    answered = true;
+    final near = [
+      for (final o in got)
+        if (seen.add(o.url)) o,
+    ].indexed.toList();
+    near.sort((a, b) {
+      final c = far(a.$2).compareTo(far(b.$2));
+      return c != 0 ? c : a.$1.compareTo(b.$1);
+    });
+    found.addAll([for (final (_, o) in near.take(each)) o]);
+    if (!out.isClosed) out.add(List.of(found));
+  }
+
+  out.onListen = () async {
+    try {
+      await Future.wait([for (final s in sources) ask(s)]);
+      if (away case final e? when !answered) out.addError(e);
+    } catch (e, st) {
+      out.addError(e, st);
+    } finally {
+      unawaited(out.close());
+    }
+  };
+  return out.stream;
 }
 
 /// JSON from one service, one request at a time, [gap] apart. A busy answer is

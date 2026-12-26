@@ -100,6 +100,7 @@ class LibraryEdit {
         if (kind == EditKind.artist) 'genres': w.genres,
         if (kind == EditKind.artist) 'countries': _countries(w.countries),
       },
+      'sources': [for (final s in _sources) s.name],
     };
   }
 
@@ -287,17 +288,19 @@ class LibraryEdit {
   }
 
   /// Pictures online to choose from: of the artist `artist`, or with `album`
-  /// covers of that.
+  /// covers of that. The page asks each of the `sources` it was told of on
+  /// its own (`from`), so that a quick one doesn't wait for a slow one.
   Future<List<Map<String, Object?>>> pictures(Map<String, Object?> b) async {
     final album = _text(b['album']), artist = _text(b['artist']);
+    final from = _text(b['from']);
     if (album.isEmpty && artist.isEmpty) return const [];
     try {
       return [
         for (final o in await findPictures(
-          _sources,
+          _sources.where((s) => from.isEmpty || s.name == from),
           artist: artist,
           album: album.isEmpty ? null : album,
-        ))
+        ).fold(const <PictureOffer>[], (_, more) => more))
           {...o.toJson(), 'thumb': smallArtUrl(o.url)},
       ];
     } on SourceUnavailable {

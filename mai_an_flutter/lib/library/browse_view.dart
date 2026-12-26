@@ -257,6 +257,11 @@ class _FoldingRowsState extends State<_FoldingRows>
   /// The fold under way. One from before this list was shown is over.
   Fold? _fold;
 
+  /// Where each row is in the list, by its key, for [_placed] and [_shift].
+  Map<String, int> _places = const {};
+  List<BrowseNode>? _placed;
+  (int, int)? _shift;
+
   /// No row is lower than this.
   static const _least = 48.0;
 
@@ -296,11 +301,29 @@ class _FoldingRowsState extends State<_FoldingRows>
   Widget build(BuildContext context) {
     final rows = widget.rows, fold = _fold;
     final at = fold == null ? -1 : rows.indexWhere((r) => r.key == fold.key);
+    // Rows are found again by who they are, wherever they moved to: they are
+    // kept, with their pictures, not made anew.
+    final (moved, by) = fold == null || at < 0
+        ? (rows.length, 0)
+        : (at + 1 + (fold.open ? fold.rows.length : 0), at + 2);
+    if (!identical(rows, _placed) || (moved, by) != _shift) {
+      _placed = rows;
+      _shift = (moved, by);
+      _places = {
+        for (var i = 0; i < rows.length; i++)
+          if (by == 0 || i <= at)
+            rows[i].key: i
+          else if (i >= moved)
+            rows[i].key: i - moved + by,
+      };
+    }
+    int? place(Key key) => key is ValueKey<String> ? _places[key.value] : null;
     // Unchanged below the opened row, so its place in the list holds.
     if (fold == null || at < 0) {
       return ListView.builder(
         padding: widget.padding,
         itemCount: rows.length,
+        findChildIndexCallback: place,
         itemBuilder: (context, i) => widget.row(rows[i]),
       );
     }
@@ -310,6 +333,7 @@ class _FoldingRowsState extends State<_FoldingRows>
     return ListView.builder(
       padding: widget.padding,
       itemCount: rows.length - skip + 1,
+      findChildIndexCallback: place,
       itemBuilder: (context, i) => i <= at
           ? widget.row(rows[i])
           : i == at + 1

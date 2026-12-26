@@ -51,7 +51,8 @@ class Peer {
   DateTime? lastSync;
   String? lastError;
   SyncReport? last;
-  bool running = false;
+  Future<SyncReport?>? round;
+  bool get running => round != null;
 
   Map<String, Object?> toJson() => {
     'uid': uid,
@@ -102,6 +103,7 @@ class Peers {
     this.onPulled,
     this.onAdded,
     this.onRound,
+    this.onStep,
     this.onChange,
     this.log,
   });
@@ -127,6 +129,9 @@ class Peers {
 
   /// After each good round with a computer (5.2 F11: the household key).
   final Future<void> Function(Peer p)? onRound;
+
+  /// What the round with [p] does now; null when it is over.
+  final void Function(Peer p, SyncStep? step)? onStep;
   final void Function()? onChange;
   final void Function(String)? log;
 
@@ -310,11 +315,14 @@ class Peers {
     await Future.wait([for (final p in List.of(_all)) syncOne(p)]);
   }
 
-  /// One round with [p]; null when one was already running or it failed
+  /// One round with [p], or the one that is running; null when it failed
   /// (see [Peer.lastError]).
-  Future<SyncReport?> syncOne(Peer p) async {
-    if (p.running) return null;
-    p.running = true;
+  Future<SyncReport?> syncOne(Peer p) => p.round ??= _round(p).whenComplete(() {
+    p.round = null;
+    onChange?.call();
+  });
+
+  Future<SyncReport?> _round(Peer p) async {
     onChange?.call();
     try {
       await _pingAnywhere(p);
@@ -322,6 +330,7 @@ class Peers {
       final r = await syncWith(
         EngineStore(e, name: myName(), kind: 'computer'),
         RemoteStore((op, body) => _syncCall(p, op, body)),
+        onStep: (s) => onStep?.call(p, s),
       );
       p
         ..last = r
@@ -340,8 +349,7 @@ class Peers {
       if (was != p.lastError) log?.call('Household: ${p.name}: ${p.lastError}');
       return null;
     } finally {
-      p.running = false;
-      onChange?.call();
+      onStep?.call(p, null);
     }
   }
 

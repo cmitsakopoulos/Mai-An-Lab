@@ -340,6 +340,15 @@ void main() {
         onTimeout: () => fail('the Mac\'s edit did not reach the phone:\n$out'),
       );
       expect(sw.elapsed, lessThan(const Duration(seconds: 12)));
+      // "Sync now" with nothing new, said in words, and played for the Hub
+      // though it is over at once.
+      final steps = <SyncStep?>[];
+      syncer.step.addListener(() => steps.add(syncer.step.value));
+      await _until(() => syncer.step.value == null, reason: 'never over');
+      steps.clear();
+      expect(await m.syncNow(), 'Already in sync', reason: '$out');
+      expect(steps.first!.comparing, isTrue);
+      await _until(() => steps.last == null, reason: 'never over');
       // The old link's copy and the sync ran side by side: still one song.
       expect(mac.select('SELECT uid FROM songs'), hasLength(1));
       expect((await repo.allTracks()), hasLength(1));

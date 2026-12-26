@@ -437,7 +437,7 @@ class HubNetworkState extends State<HubNetwork> {
         stale: stale,
         searching: stale && m.isSearching,
         lens: widget.lens,
-        syncing: m.librarySync?.busy,
+        syncing: m.librarySync?.step,
         show: widget.show,
       );
       return Stack(

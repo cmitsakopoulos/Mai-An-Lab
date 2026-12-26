@@ -6,7 +6,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show DeviceRecord, DeviceRole, FormatProfile, StreamQuality;
+    show DeviceRecord, DeviceRole, FormatProfile, StreamQuality, SyncStep;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/notify.dart';
@@ -605,8 +605,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                 Text(line, style: SettingsStyle.subtitle(context)),
                 if (sync != null && _live)
                   ValueListenableBuilder(
-                    valueListenable: sync.busy,
-                    builder: (context, busy, _) => switch (_syncLine(busy)) {
+                    valueListenable: sync.step,
+                    builder: (context, step, _) => switch (_syncLine(step)) {
                       null => const SizedBox.shrink(),
                       final l => Text(
                         l,
@@ -631,9 +631,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     );
   }
 
-  String? _syncLine(bool busy) {
+  String? _syncLine(SyncStep? step) {
     final sync = m.librarySync!;
-    if (busy) return 'Syncing the library…';
+    if (step != null) return step.said;
     if (sync.lastError != null) {
       return 'The last library sync failed. It tries again by itself.';
     }
@@ -1162,7 +1162,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     if (!mounted) return;
     switch (pick) {
       case 'sync':
-        m.syncNow();
+        _snack(await m.syncNow(), icon: SyncIcon.sync);
       case 'page' when !_openingPage:
         await _openPage();
       case 'test':

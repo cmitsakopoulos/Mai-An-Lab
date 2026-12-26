@@ -1637,12 +1637,12 @@ class UiServer {
       case final p when p.startsWith('/api/party/'):
         return _party(req, p.substring('/api/party/'.length));
       case '/api/household/sync':
-        await server.peers.syncAll();
+        final said = await server.syncEverything();
         return _send(
           req,
           200,
           'application/json',
-          jsonEncode(await _household()),
+          jsonEncode({...await _household(), 'said': said}),
         );
       case '/api/quit':
         // Also when whoever asked is gone before the answer.

@@ -14,11 +14,11 @@ import {
 } from '/js/core.js';
 import {confirmPrompt} from '/js/components.js';
 import {revealItem, installHint} from '/js/core.js';
-import {clearCacheButton, cacheSize, forgetDevice} from '/js/household.js';
+import {clearCacheButton, cacheSize, forgetDevice, syncNow, syncAsked} from '/js/household.js';
 import {renderPhone} from '/js/pages/phone.js';
 import {renderUpdates} from '/js/pages/updates.js';
 import {renderTransfers} from '/js/pages/transfers.js';
-import {drawGraph, graphBox, LENSES, pathWord, msText, rateText, relayPlace, keepFormatLabel} from '/js/netgraph.js';
+import {drawGraph, graphBox, flowWords, LENSES, pathWord, msText, rateText, relayPlace, keepFormatLabel} from '/js/netgraph.js';
 
 // ── Tools tabs ── `#tools/<tab>`: `transfers` (or `received`), `updates`,
 // `diagnostics` (or `reports`, `activity`, `log`, which scroll to their card).
@@ -241,13 +241,33 @@ async function pullEdgeJournal(n) {
   } finally { edgeJrnBusy = false; }
 }
 
+/// The sync rounds as this state has them: fresher than the graph's own.
+const syncFlows = s => (s.household && s.household.syncing) || [];
+
+function withSync(s) {
+  if (!s || !graph) return;
+  const now = syncFlows(s);
+  for (const e of graph.edges) e.flows = [...(e.flows || []).filter(f => f.what !== 'sync'), ...now.filter(f => f.uid === e.b)];
+}
+
+/// "Sync now", wherever it is on this page: the buttons turn meanwhile.
+async function syncAll() {
+  const done = syncNow();
+  const redraw = () => { if (app.S && netOn()) { renderNet(app.S, true); renderInspector(app.S); } };
+  redraw();
+  await done;
+  redraw();
+  pullGraph(true);
+}
+const syncItem = () => ({label: syncAsked() ? 'Syncing…' : 'Sync now', icon: 'refresh', disabled: syncAsked(), run: syncAll});
+
 function netSigOf(s) {
   if (!s) return '';
   const cls = (s.clients || []).map(c => `${c.name}:${c.via}:${c.rtt == null ? '' : Math.round(c.rtt)}:${c.ago < 90 ? 1 : 0}:${c.cache || 0}`).join(',');
   const comps = ((s.household && s.household.computers) || []).map(c => `${c.uid}:${c.role}:${!!c.running}:${c.rtt == null ? '' : Math.round(c.rtt)}:${c.error || ''}:${c.synced || 0}`).join(',');
   const st = (s.streams || []).map(x => `${x.id || x.key || ''}:${x.rate || 0}`).join(',');
   const off = s.offload ? `${!!s.offload.active}:${s.offload.done || 0}:${s.offload.total || 0}` : '';
-  return `${s.role || ''}|${s.songs || 0}|${cls}|${comps}|${st}|${off}|${s.remote ? s.remote.state || '' : ''}`;
+  return `${s.role || ''}|${s.songs || 0}|${cls}|${comps}|${st}|${off}|${syncFlows(s).length ? 1 : 0}|${s.remote ? s.remote.state || '' : ''}`;
 }
 
 // The size the graph is drawn at: asked for with it, and again when the
@@ -322,20 +342,23 @@ function renderGraph(s) {
   if (firstDraw) {
     host.className = 'card net ng-card';
     host.replaceChildren(
-      el('div', {class: 'ng-head'}, el('div', {class: 'ng-lens'}), el('div', {class: 'ng-legend-slot'})),
+      el('div', {class: 'ng-head'},
+        el('div', {class: 'ng-bar'}, el('div', {class: 'ng-lens'}), btn('Sync now', syncAll, 'ghost ng-sync', 'refresh')),
+        el('div', {class: 'ng-legend-slot'})),
       el('div', {class: 'ng-stage'}),
       el('div', {class: 'ng-foot small mute'}));
     graphRenderSig = '';
   }
   const [head, stage, foot] = host.children;
-  syncLensBar(head.firstChild);
+  syncLensBar(head.querySelector('.ng-lens'));
+  const sync = head.querySelector('.ng-sync'), others = graph.nodes.length - 1;
+  sync.classList.toggle('busy', syncAsked());
+  sync.setAttribute('aria-busy', String(syncAsked()));
+  sync.lastChild.textContent = syncAsked() ? 'Syncing…' : 'Sync now';
+  sync.style.display = others ? '' : 'none';
   if (head.lastChild.dataset.lens !== lens) {
     head.lastChild.dataset.lens = lens;
-    head.lastChild.replaceChildren(lens === 'links' ? legend() : el('span', {class: 'small mute'}, {
-      sync: 'The ring fills as a device catches up with every change.',
-      music: 'Edges thicken with songs two devices share.',
-      activity: 'What moves now: streams and transfers.',
-    }[lens] || ''));
+    head.lastChild.replaceChildren(lens === 'links' ? legend() : el('span', {class: 'small mute'}, 'Edges thicken with songs two devices share.'));
   }
   const meta = nodeMetaOf(s);
   const gSig = lens + '|' + selKind + ':' + (selUid || '') + '|' + JSON.stringify(meta) + '|' + JSON.stringify(graph);
@@ -353,8 +376,7 @@ function renderGraph(s) {
     });
   }
   if (firstDraw) requestAnimationFrame(checkGraphSize);
-  const others = graph.nodes.length - 1;
-  const footMsg = others ? 'Click any device or link to inspect and act; right-click for quick actions.' : 'Nothing paired yet. Pair a phone, or add a computer in Settings → Household.';
+  const footMsg = others ? 'Arrows run the way data goes. Click any device or link to inspect and act; right-click for quick actions.' : 'Nothing paired yet. Pair a phone, or add a computer in Settings → Household.';
   if (foot.textContent !== footMsg) foot.textContent = footMsg;
 }
 
@@ -396,7 +418,7 @@ async function edgeMenu(s, e, n, at) {
   if (!e) return;
   const items = [{note: n.name + ': ' + pathWord(e.path, n.role !== 'phone') + (e.rtt_ms != null ? ' · ' + msText(e.rtt_ms) : '')}];
   if (e.relay) items.push({note: 'Relay: ' + relayPlace(e.relay) + ' (' + e.relay + ')'});
-  for (const f of e.flows || []) items.push({note: (f.what === 'stream' ? 'Streaming ' : 'Sending ') + (f.label ? '“' + f.label + '” ' : '') + (f.to_them ? 'to ' + n.name : 'from ' + n.name) + (f.rate ? ' · ' + rateText(f.rate) : '')});
+  for (const f of e.flows || []) items.push({note: flowWords(f, n.name)});
   if (e.shared != null) items.push({note: compact(e.shared) + ' songs on both'});
   try {
     const j = await get('/api/link/journal');
@@ -418,6 +440,7 @@ async function edgeMenu(s, e, n, at) {
 
 export function renderNet(s, fromGraph) {
   if (!fromGraph) pullGraph();
+  withSync(s);
   if (graph && nodeOf(graph.here)) return renderGraph(s);
   $('netMap').className = 'card net';
   const m = s.mac || {};
@@ -468,6 +491,7 @@ function phoneItems(p, n) {
   const known = n && !n.uid.startsWith('phone:');
   const live = p.live && app.live && app.live.name === p.name;
   return [
+    n ? syncItem() : null,
     live ? {label: 'Health', icon: 'battery', run: () => go('hub/health')} : null,
     {label: 'Updates', icon: 'up', run: () => go('tools/updates')},
     {label: 'Transfers', icon: 'arrow', run: () => go('tools/transfers')},
@@ -518,7 +542,7 @@ function computerMenu(anchor, c) { openMenu(anchor, computerItems(c)); }
 
 function computerItems(c, n) {
   return [
-    {label: c.running ? 'Syncing…' : 'Sync now', icon: 'refresh', disabled: c.running, run: () => post('/api/household/sync')},
+    syncItem(),
     c.error ? {note: c.error} : null,
     '-',
     roleItem(c.uid, c.name, c.role),
@@ -548,6 +572,12 @@ export const CORE_SVCS = ['phone', 'beacon', 'usb', 'offload'];
 // ── Refresh on the inspected node ── The phone is asked for a fresh health
 // report (it spins until one lands); this Mac reads its disk again.
 let phoneAsk = 0, phoneAskAt = null, macAsk = false;
+
+function syncBtn() {
+  const b = btn(syncAsked() ? 'Syncing…' : 'Sync now', syncAll, 'ghost', 'refresh');
+  b.disabled = syncAsked();
+  return b;
+}
 
 function refreshBtn(title, busy, run) {
   const b = el('button', {class: 'ghost icon dev-refresh' + (busy ? ' busy' : ''), title, 'aria-label': title, onclick: run}, icon('refresh'));
@@ -709,7 +739,7 @@ function renderInspector(s) {
       !!fillingWords(s, target.phone && target.phone.name),
       target.phone && target.phone.client && target.phone.client.cache,
       target.phone && target.phone.client && target.phone.client.app_version,
-      target.phone?.key?.id, target.node?.hide_seen,
+      target.phone?.key?.id, target.node?.hide_seen, target.node?.synced_at, syncAsked(),
       target.node && [target.node.state, target.node.wakeable, ov ? target.node.songs : null, ov ? target.node.behind : null],
       !!live, live && live.name, !!phoneAsk, up && [up.tone, up.label], s.last_client,
       ov && b && [b.level, !!b.charging], ov && st && [st.free, st.total], ov && ap && ap.version,
@@ -719,7 +749,7 @@ function renderInspector(s) {
       ov && [m.free, m.total, s.ffmpeg, s.services.offload, s.offload && [!!s.offload.active, s.offload.done, s.offload.total], s.stream_cache?.used, s.version, cuOut && cu.latest],
     ] : null,
     target.kind === 'computer' ? [
-      target.computer.name, target.computer.role, target.computer.running, target.computer.error,
+      target.computer.name, target.computer.role, target.computer.running, syncAsked(), target.computer.error,
       target.computer.songs, target.computer.free, target.computer.cache,
       target.node && [target.node.keep_format, target.node.behind],
     ] : null,
@@ -757,9 +787,8 @@ function renderInspector(s) {
     if (e.how) kids.push(el('div', {class: 'small mute', style: 'margin-top:8px'}, e.how));
     if ((e.flows || []).length) {
       kids.push(el('div', {class: 'net-ins-list'},
-        ...(e.flows || []).map(f => item('acc', f.what === 'stream' ? 'play' : 'send',
-          (f.what === 'stream' ? 'Streaming ' : 'Sending ') + (f.label || 'track'),
-          (f.to_them ? 'To ' : 'From ') + n.name + (f.rate ? ' · ' + rateText(f.rate) : '')))));
+        ...e.flows.map(f => item('acc', f.what === 'stream' ? 'play' : f.what === 'sync' ? 'refresh' : 'send',
+          flowWords(f, n.name), ''))));
     }
     if (n.wakeable && n.state !== 'up') {
       kids.push(el('div', {class: 'btns'}, btn('Wake ' + n.name, () => wakeIt(n.name), 'primary', 'bell')));
@@ -800,6 +829,7 @@ function renderInspector(s) {
       if (appV) stats.push(insKv('phone', 'Mai An', ver(appV), null, 'tools/updates', 'Updates'));
       stats.push(insKv('box', 'Stream cache', c && c.cache != null ? cacheSize(c.cache) : 'Unknown', null, null, 'Cache used on phone'));
       if (target.node && target.node.songs != null) {
+        if (target.node.synced_at) stats.push(insKv('refresh', 'Last sync', agoMs(target.node.synced_at)));
         const syncTxt = target.node.behind === 0 ? 'In sync' : target.node.behind > 0 ? compact(target.node.behind) + ' behind' : 'Ready';
         stats.push(insKv('note', 'Catalogue', compact(target.node.songs) + ' songs', null, () => go('library'), syncTxt));
       }
@@ -807,6 +837,7 @@ function renderInspector(s) {
         stats.length ? el('div', {class: 'net-ins-grid'}, stats) : el('div', {class: 'small mute'}, 'Vitals, storage, and version appear here once connected.'),
         el('div', {class: 'btns'},
           target.node && target.node.wakeable && target.node.state !== 'up' ? btn('Wake', () => wakeIt(pName), 'primary', 'bell') : null,
+          target.node ? syncBtn() : null,
           btn('Transfers', () => go('tools/transfers'), 'ghost', 'arrow'),
           !isLive ? btn(s.last_client ? 'Pair / Sync' : 'Pair phone', () => go('settings/sync'), 'ghost', 'plus') : null));
     }
@@ -858,7 +889,7 @@ function renderInspector(s) {
         el('div', {class: 'grow', style: 'min-width:0'},
           el('h2', {class: 'ell'}, c.name),
           el('div', {class: 'small mute ell', id: 'insSub'}, subText)),
-        btn(c.running ? 'Syncing…' : 'Sync now', () => post('/api/household/sync'), 'ghost', 'refresh'),
+        syncBtn(),
         more(computerItems(c, n), 'Computer actions')),
       stats.length ? el('div', {class: 'net-ins-grid'}, stats) : null,
       el('div', {class: 'btns'},

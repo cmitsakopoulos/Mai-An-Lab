@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mai_an_core/catalogue.dart' show EdgeLook, staleGraph;
+import 'package:mai_an_core/catalogue.dart' show EdgeLook, SyncStep, staleGraph;
 import 'package:mai_an_core/formats.dart' show FormatProfile;
 import 'package:mai_an_lab/network/graph_memory.dart';
 import 'package:mai_an_lab/network/household_graph.dart';
@@ -99,9 +99,23 @@ void main() {
     expect(nodeLine(pix, e, GraphLens.links), 'Streaming\n244 kB/s');
     expect(nodeLine(srv, g.edgeTo('srv'), GraphLens.links), 'Seen 3 h ago');
     expect(nodeStatus(srv), 'Seen 3 h ago');
-    final syncing = g.syncingWith('pix');
-    expect(nodeLine(pix, syncing.edgeTo('pix'), GraphLens.links), 'Syncing…');
-    expect(identical(syncing.syncingWith('pix'), syncing), isTrue);
+    // This phone's own sync: which way it goes, and how much.
+    String said(SyncStep? s) =>
+        nodeLine(pix, g.syncingWith('pix', s).edgeTo('pix'), GraphLens.links);
+    expect(said(const SyncStep.comparing()), 'Comparing…');
+    expect(
+      said(const SyncStep.moving(incoming: true, rows: 3)),
+      'Getting\n3 changes',
+    );
+    expect(
+      said(const SyncStep.moving(incoming: false, rows: 1)),
+      'Sending\n1 change',
+    );
+    expect(identical(g.syncingWith('pix', null), g), isTrue);
+    // What the computer still says of a round that is over goes.
+    final late = g.syncingWith('pix', const SyncStep.comparing());
+    expect(late.edgeTo('pix')!.flows, hasLength(2));
+    expect(late.syncingWith('pix', null).edgeTo('pix')!.flows, hasLength(1));
     expect(shortName('A very long computer name'), 'A very long c…');
     expect(shortName('MacBook.local'), 'MacBook');
     expect(GraphLens.parse('sync'), GraphLens.links);
@@ -289,10 +303,10 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets("this phone's own sync shows on its link, a moment at least", (
+  testWidgets("this phone's own sync shows on its link, the way it goes", (
     tester,
   ) async {
-    final busy = ValueNotifier<bool>(false);
+    final step = ValueNotifier<SyncStep?>(null);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -307,7 +321,7 @@ void main() {
                 ],
               })!,
               selfName: 'Pixel 8',
-              syncing: busy,
+              syncing: step,
             ),
           ),
         ),
@@ -316,14 +330,26 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     // Nothing ambient: the clock stands.
     expect(tester.binding.hasScheduledFrame, isFalse);
-    busy.value = true;
+    step.value = const SyncStep.comparing();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(tester.binding.hasScheduledFrame, isTrue, reason: 'beads run');
-    busy.value = false;
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(tester.binding.hasScheduledFrame, isTrue, reason: 'held a moment');
-    await tester.pump(const Duration(seconds: 3));
+    expect(tester.binding.hasScheduledFrame, isTrue, reason: 'it runs');
+    expect(find.textContaining('Comparing…'), findsOneWidget);
+    step.value = const SyncStep.moving(incoming: true, rows: 3);
+    await tester.pump();
+    expect(find.textContaining('Getting\n3 changes'), findsOneWidget);
+    step.value = const SyncStep.moving(incoming: false, rows: 12);
+    await tester.pump();
+    expect(find.textContaining('Sending\n12 changes'), findsOneWidget);
+    step.value = null;
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('changes'), findsNothing);
+    expect(
+      tester.binding.hasScheduledFrame,
+      isTrue,
+      reason: 'the ring at the end',
+    );
+    await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(milliseconds: 100));
     expect(tester.binding.hasScheduledFrame, isFalse);
     expect(tester.takeException(), isNull);

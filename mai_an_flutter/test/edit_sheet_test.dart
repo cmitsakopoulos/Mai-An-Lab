@@ -1,6 +1,7 @@
 // The Edit of a song, an album, an artist and a playlist, from the long press
 // in the Library, on a small phone. SHOT=<folder> and FONTS=<flutter's
 // material fonts> save pictures of it.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -18,6 +19,9 @@ import 'package:mai_an_lab/ui/tokens.dart';
 import 'package:maian_native/maian_native.dart';
 
 class _Shop implements PictureSource {
+  @override
+  String get name => 'shop';
+  Future<void>? slow;
   final asked = <String>[];
   bool away = false;
   @override
@@ -29,6 +33,7 @@ class _Shop implements PictureSource {
 
   Future<List<PictureOffer>> _give(String what, String title) async {
     asked.add(what);
+    await slow;
     if (away) throw const SourceUnavailable('deezer');
     return [
       for (final (i, c) in ['teal', 'plum', 'sand'].indexed)
@@ -338,6 +343,32 @@ void main() {
     expect(picture!.songOnly, isTrue);
     expect(picture.picture!.url, contains('plum'));
     expect(popped, {'picture'});
+  });
+
+  testWidgets('what the quick one has is there while the slow one is asked', (
+    tester,
+  ) async {
+    final slow = Completer<void>();
+    final other = _Shop()..slow = slow.future;
+    LibraryEdits.setUp(
+      sources: () => [other, shop],
+      web: () => ArtWeb(
+        userAgent: 'test',
+        // Plum's picture isn't there: it isn't offered.
+        fetch: (u) async => u.path.contains('plum') ? null : colour['teal'],
+      ),
+    );
+    await open(tester, EditKind.artist, _artist);
+    await tap(tester, find.text('Find one online'));
+    Finder of(String name) =>
+        find.bySemanticsLabel(RegExp('^Picture of $name'));
+    expect(of('Ann'), findsNWidgets(2));
+    expect(of(r'Ann \(plum'), findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    slow.complete();
+    await settle(tester);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(of('Ann'), findsNWidgets(2), reason: 'the same ones');
   });
 
   testWidgets('no service can be reached', (tester) async {

@@ -1024,59 +1024,67 @@ class _OnlineState extends State<_Online> {
   final _small = <String, Future<ArtPicture?>>{};
   bool _busy = false;
   String? _why;
-  int _asked = 0;
+  StreamSubscription<List<PictureOffer>>? _looking;
+
+  /// Offered, but the picture itself couldn't be had.
+  final _broken = <String>{};
 
   bool get _artist => widget.kind == EditKind.artist;
 
   @override
   void initState() {
     super.initState();
-    if (widget.words.isNotEmpty) unawaited(_look());
+    _look();
   }
 
   @override
   void dispose() {
+    _looking?.cancel();
     _web?.close();
     _field.dispose();
     super.dispose();
   }
 
-  Future<void> _look() async {
-    final words = _field.text.trim(), me = ++_asked;
+  void _look() {
+    final words = _field.text.trim();
     if (words.isEmpty) return;
+    _looking?.cancel();
     setState(() {
       _busy = true;
       _why = null;
+      _offers = null;
+      _broken.clear();
     });
-    List<PictureOffer>? found;
-    String? why;
-    try {
-      final sources = LibraryEdits._sources!();
-      found = await findPictures(
-        sources,
-        artist: _artist ? words : widget.artist,
-        album: _artist ? null : words,
-      );
-      if (found.isEmpty) why = 'Nothing found. Try other words.';
-    } on SourceUnavailable {
-      why = 'Couldn’t reach Deezer or MusicBrainz. Try again later.';
-    } catch (e) {
-      why = '$e';
-    }
-    if (!mounted || me != _asked) return;
-    setState(() {
-      _busy = false;
-      _offers = found;
-      _why = why;
-    });
+    // What the quick one has is there at once, the rest comes after it.
+    _looking =
+        findPictures(
+          LibraryEdits._sources!(),
+          artist: _artist ? words : widget.artist,
+          album: _artist ? null : words,
+        ).listen(
+          (found) => setState(() => _offers = found),
+          onError: (Object e) => _why = e is SourceUnavailable
+              ? 'Couldn’t reach Deezer or MusicBrainz. Try again later.'
+              : '$e',
+          onDone: () => setState(() {
+            _busy = false;
+            if (_offers?.isEmpty ?? true) {
+              _why ??= 'Nothing found. Try other words.';
+            }
+          }),
+        );
   }
 
   Future<ArtPicture?> _get(String url) => _small[url] ??= () async {
+    ArtPicture? p;
     try {
-      return await _web?.small(url);
-    } catch (_) {
-      return null;
+      p = await _web?.small(url);
+    } catch (_) {}
+    if (p == null && mounted) {
+      setState(() => _broken.add(url));
+      _small.remove(url)?.ignore();
     }
+    return p;
   }();
 
   Widget _offer(PictureOffer o) => SizedBox(
@@ -1116,15 +1124,7 @@ class _OnlineState extends State<_Online> {
                     borderRadius: BorderRadius.circular(radius - 3),
                     child: p != null
                         ? Image.memory(p.bytes, fit: BoxFit.cover)
-                        : ColoredBox(
-                            color: context.tones.surfaceElevated,
-                            child: got.connectionState == ConnectionState.done
-                                ? Icon(
-                                    Icons.broken_image_outlined,
-                                    color: context.tones.dim,
-                                  )
-                                : null,
-                          ),
+                        : ColoredBox(color: context.tones.surfaceElevated),
                   ),
                 ),
                 Text(
@@ -1150,7 +1150,10 @@ class _OnlineState extends State<_Online> {
 
   @override
   Widget build(BuildContext context) {
-    final offers = _offers ?? const <PictureOffer>[];
+    final offers = [
+      for (final o in _offers ?? const <PictureOffer>[])
+        if (!_broken.contains(o.url)) o,
+    ];
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Column(
@@ -1202,7 +1205,10 @@ class _OnlineState extends State<_Online> {
                         scrollDirection: Axis.horizontal,
                         itemCount: offers.length,
                         separatorBuilder: (_, _) => const SizedBox(width: 6),
-                        itemBuilder: (_, i) => _offer(offers[i]),
+                        itemBuilder: (_, i) => KeyedSubtree(
+                          key: ValueKey(offers[i].url),
+                          child: _offer(offers[i]),
+                        ),
                       ),
                     ),
                   ),

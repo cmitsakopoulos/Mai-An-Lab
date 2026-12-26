@@ -97,9 +97,22 @@ function draw() {
       ...info.others.map(otherRow)] : []);
 }
 
-async function syncNow() {
-  const r = await post('/api/household/sync');
-  if (r._ok) { info = r; draw(); notify('Synced'); }
+let asked = null;
+
+/// Whether a sync asked for on this page is still going on.
+export const syncAsked = () => asked != null;
+
+/// A sync with every device now, and how it went, in words. Asked again
+/// while it runs, it is the same one.
+export function syncNow() {
+  return asked ||= (async () => {
+    try {
+      const r = await post('/api/household/sync');
+      if (r._ok) { notify(r.said); if (info) { info = r; draw(); } }
+    } catch (_) {
+      notify('Couldn’t ask for a sync. Try again.', {kind: 'problem'});
+    } finally { asked = null; }
+  })();
 }
 
 /// Asks, then forgets a device in the whole household: by its key here

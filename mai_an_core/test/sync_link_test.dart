@@ -34,12 +34,18 @@ class Wire {
   });
 }
 
-Future<SyncReport> round(Dev phone, Dev mac, {int page = 500, Wire? wire}) =>
-    syncWith(
-      EngineStore(phone.engine, name: 'Phone', kind: 'phone'),
-      (wire ?? Wire(mac)).store,
-      page: page,
-    );
+Future<SyncReport> round(
+  Dev phone,
+  Dev mac, {
+  int page = 500,
+  Wire? wire,
+  void Function(SyncStep)? onStep,
+}) => syncWith(
+  EngineStore(phone.engine, name: 'Phone', kind: 'phone'),
+  (wire ?? Wire(mac)).store,
+  page: page,
+  onStep: onStep,
+);
 
 void expectSame(List<Dev> devs, {String? why}) {
   final d0 = dump(devs[0]);
@@ -92,6 +98,21 @@ void main() {
       expect((again.pulled, again.pushed), (0, 0));
     },
   );
+
+  test('which way the changes go is told as they go', () async {
+    phone.addSong('/p/one.mp3', {'title': 'One', 'artist': 'Ann'});
+    mac.addSong('/m/two.flac', {'title': 'Two', 'artist': 'Bob'});
+    final steps = <SyncStep>[];
+    final r = await round(phone, mac, onStep: steps.add);
+    expect(steps.map((s) => '$s'), [
+      'comparing',
+      'getting ${r.pulled}',
+      'sending ${r.pushed}',
+    ]);
+    steps.clear();
+    await round(phone, mac, onStep: steps.add);
+    expect(steps.map((s) => '$s'), ['comparing']);
+  });
 
   test('only what there is to say is asked for', () async {
     phone.addSong('/p/one.mp3', {'title': 'One', 'artist': 'Ann'});

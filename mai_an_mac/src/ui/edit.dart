@@ -341,19 +341,28 @@ function pictureBox(kind, data, {id, color, touch, say}) {
       if (!w) return;
       msg.textContent = 'Looking…'; grid.replaceChildren();
       const by = kind === 'song' ? item.album_artist || item.album_by || (item.by || []).join(' ') : kind === 'album' ? item.artist : '';
-      const r = await post('/api/edit/pictures', artist ? {artist: w} : {album: w, artist: by}, {quiet: true}).catch(() => ({}));
-      if (me !== asked) return;
-      const offers = r.offers || [];
-      msg.textContent = r._ok ? (offers.length ? '' : 'Nothing found. Try other words.') : r.error || 'Couldn’t look for pictures';
-      grid.replaceChildren(...offers.map(o => {
-        const src = extCover(o.thumb), under = [o.by, o.year].filter(Boolean).join(' · ');
-        const im = el('img', {src, alt: '', loading: 'lazy', decoding: 'async', onerror: () => b.remove()});
-        const b = el('button', {class: 'tc-opt', type: 'button', title: [o.title, under].filter(Boolean).join(' · '), onclick: () => {
-          for (const x of grid.children) x.classList.toggle('on', x === b);
-          set({url: o.url, src});
-        }}, el('div', {class: 'cover' + (artist ? ' artist' : '')}, im), el('div', {class: 'tiny ell'}, o.title), under ? el('div', {class: 'tiny mute ell'}, under) : null);
-        return b;
+      const seen = new Set();
+      let ok = false, why = '';
+      // Each on its own: what the quick one has is there at once, the rest
+      // comes after it.
+      await Promise.all((data.sources || ['']).map(async from => {
+        const r = await post('/api/edit/pictures', {...(artist ? {artist: w} : {album: w, artist: by}), from}, {quiet: true}).catch(() => ({}));
+        if (me !== asked) return;
+        if (r._ok) ok = true; else why = r.error || why;
+        grid.append(...(r.offers || []).filter(o => !seen.has(o.url) && seen.add(o.url)).map(offer));
+        if (seen.size) msg.textContent = 'Looking for more…';
       }));
+      if (me !== asked) return;
+      msg.textContent = !ok ? why || 'Couldn’t look for pictures' : seen.size ? '' : 'Nothing found. Try other words.';
+    };
+    const offer = o => {
+      const src = extCover(o.thumb), under = [o.by, o.year].filter(Boolean).join(' · ');
+      const im = el('img', {src, alt: '', loading: 'lazy', decoding: 'async', onerror: () => b.remove()});
+      const b = el('button', {class: 'tc-opt', type: 'button', title: [o.title, under].filter(Boolean).join(' · '), onclick: () => {
+        for (const x of grid.children) x.classList.toggle('on', x === b);
+        set({url: o.url, src});
+      }}, el('div', {class: 'cover' + (artist ? ' artist' : '')}, im), el('div', {class: 'tiny ell'}, o.title), under ? el('div', {class: 'tiny mute ell'}, under) : null);
+      return b;
     };
     online.append(el('div', {class: 'row', style: 'gap:8px'}, words, btn('Look', look, '', 'search')), msg, grid);
     if (words.value) look(); else words.focus();

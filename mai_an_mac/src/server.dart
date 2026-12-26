@@ -49,7 +49,9 @@ import 'package:mai_an_core/catalogue.dart'
         buildGraph,
         changesNotSeen,
         musicSpread,
+        SyncReport,
         SyncResponder,
+        SyncStep,
         isInside,
         isPlainName,
         kSyncProtocol,
@@ -110,6 +112,7 @@ import 'net.dart';
 import 'reports.dart';
 import 'rpc.dart';
 import 'shared.dart';
+import 'sync_rounds.dart';
 import 'transfers.dart';
 import 'builder.dart';
 import 'updates.dart';
@@ -315,6 +318,9 @@ class CompanionServer {
 
   void _liveFrame(LivePeer peer, Map<String, Object?> f) {
     switch (f['t']) {
+      // The user asked for a sync on that phone: the other devices too.
+      case 'sync':
+        unawaited(syncEverything(from: peer.device));
       case 'now':
         nowCan = [
           for (final c in (f['can'] is List ? f['can'] as List : const []))
@@ -2596,6 +2602,7 @@ class CompanionServer {
     covers.flush();
     _tick?.cancel();
     _fillingEnd?.cancel();
+    rounds.close();
     await _downloadRunner?.close();
     _pagesEnd?.cancel();
     _endWithPages = null;
@@ -2740,6 +2747,8 @@ class CompanionServer {
     onPulled: (uid) => _syncAccepted(peers.byUid(uid)?.name ?? '', peer: uid),
     onAdded: (uid) => _tookBack(uid, ''),
     onRound: _meetPeerKey,
+    onStep: (p, s) =>
+        s == null ? rounds.end(p.uid) : rounds.show(p.uid, s, hold: true),
     onChange: _changed,
     log: _note,
   );
@@ -3186,9 +3195,74 @@ class CompanionServer {
   /// Each device's vector as it last pulled from here, by catalogue id.
   final _pulled = <String, (Map<String, int>, DateTime)>{};
 
-  /// When sync rows last moved to or from each device, and which way
-  /// (true: to them).
-  final _syncMoved = <String, (DateTime, bool)>{};
+  /// The sync rounds going on, as the graph shows them.
+  late final rounds = SyncRounds(onChange: _changed);
+
+  /// When a sync was last asked for: the devices that come for it are seen
+  /// to compare, not only to bring or take something.
+  DateTime _syncAsked = DateTime(0);
+  bool get _justAsked =>
+      DateTime.now().difference(_syncAsked) < const Duration(seconds: 12);
+
+  /// The user asked for a sync ("Sync now" on the page, or on the phone
+  /// [from]): this computer does a round with each of the others and tells
+  /// the phones to come for theirs, a sleeping one woken for it. Says how it
+  /// went, in words.
+  Future<String> syncEverything({String? from}) async {
+    _syncAsked = DateTime.now();
+    rounds.ask();
+    var got = 0, sent = 0, there = 0;
+    final missed = <String>[];
+    Future<void> phone(String name) async {
+      final r = await rounds.settled(name, max: const Duration(seconds: 10));
+      if (r == null) return missed.add(name);
+      there++;
+      got += r.sent;
+      sent += r.got;
+    }
+
+    Future<void> phones() async {
+      if (live.up) {
+        live.poke('library', except: from);
+      } else if (waker.anyWakeable) {
+        const max = Duration(seconds: 12);
+        // One that just woke comes by itself.
+        if (await phoneBack('a sync was asked for', max: max) == null) {
+          return missed.add('the phone');
+        }
+        _syncAsked = DateTime.now();
+      }
+      await Future.wait([
+        for (final n in {for (final p in live.peers) p.device})
+          if (n != from) phone(n),
+      ]);
+    }
+
+    Future<void> computer(Peer p) async {
+      final r = await peers.syncOne(p);
+      if (r == null) return missed.add(p.name);
+      there++;
+      got += r.pulled;
+      sent += r.pushed;
+    }
+
+    await Future.wait([
+      phones(),
+      for (final p in List.of(peers.all)) computer(p),
+    ]);
+    final gone = missed.isEmpty
+        ? null
+        : 'Couldn’t reach ${missed.join(' or ')}';
+    if (there == 0) return gone ?? 'No other device is connected';
+    final said = SyncReport(
+      peer: '',
+      peerName: '',
+      pulled: got,
+      pushed: sent,
+      complete: true,
+    ).said;
+    return gone == null ? said : '$said. $gone';
+  }
 
   void _notePull(String? uid, String name, Map vector) {
     uid ??= _phoneUid(name);
@@ -3394,17 +3468,8 @@ class CompanionServer {
       _music = musicSpread(cat);
       _musicAt = now;
     }
-    // Round 2 D4: a sync round shows as a sync flow, while it runs (another
-    // computer) or for a few seconds after rows moved (a phone or peer).
-    for (final p in peers.all) {
-      if (p.running) flows.add(Flow(p.uid, what: 'sync', toThem: true));
-    }
-    for (final e in _syncMoved.entries) {
-      if (now.difference(e.value.$1) < const Duration(seconds: 4) &&
-          !flows.any((f) => f.uid == e.key && f.what == 'sync')) {
-        flows.add(Flow(e.key, what: 'sync', toThem: e.value.$2));
-      }
-    }
+    // Round 2 D4: a sync round shows as a sync flow, the way it goes.
+    flows.addAll(rounds.flows());
     for (final flow in flows) {
       busy.add(flow.uid);
     }
@@ -4064,7 +4129,7 @@ class CompanionServer {
     any = peers.remove(uid) || any;
     friends.forgetDevice(uid);
     _pulled.remove(uid);
-    _syncMoved.remove(uid);
+    rounds.forget(uid);
     final ids = {'uid:$uid'};
     // A phone paired by QR code before its key said who it is: by its name,
     // unless another phone has that name too.
@@ -5506,9 +5571,14 @@ class CompanionServer {
     {
       final rows = op == 'pull' ? out['rows'] : body['rows'];
       final uid = peer ?? key?['uid'] as String? ?? _phoneUid(who);
-      if (uid != null && rows is List && rows.isNotEmpty) {
-        _syncMoved[uid] = (DateTime.now(), op == 'pull');
+      final n = rows is List ? rows.length : 0;
+      final pull = op == 'pull';
+      if (uid != null && n > 0) {
+        rounds.show(uid, SyncStep.moving(incoming: !pull, rows: n));
+      } else if (uid != null && op == 'hello' && _justAsked) {
+        rounds.show(uid, const SyncStep.comparing());
       }
+      rounds.came(who, got: pull ? n : 0, sent: pull ? 0 : n);
     }
     if (peer == null) {
       // The phone taking rows in (pull) or handing them here (accept).
@@ -6130,6 +6200,10 @@ class CompanionServer {
       'household': {
         'rev': keys.rev + peers.rev,
         'busy': peers.all.any((p) => p.running),
+        // The sync rounds going on, for the Hub's arrows.
+        'syncing': [
+          for (final f in rounds.flows()) {'uid': f.uid, ...f.toJson()},
+        ],
         // For the Network page (5.0 C2.2): the other computers, and the
         // phones paired with a key of their own.
         'computers': [for (final p in peers.all) p.toPage()],

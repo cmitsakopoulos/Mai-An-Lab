@@ -35,12 +35,24 @@ class LinkColors {
       tones.isLight ? const Color(0xFF8E8B82) : const Color(0xFF7C7C82);
 
   /// What a flow runs in: the library green, a song the accent, a file
-  /// plain.
-  Color flow(GFlow f) => f.sync
-      ? ok
-      : f.what == 'stream'
-      ? accent
-      : tones.text;
+  /// plain; each toned down a little.
+  Color flow(GFlow f) => Color.lerp(
+    f.sync
+        ? ok
+        : f.what == 'stream'
+        ? accent
+        : tones.text,
+    rest,
+    0.22,
+  )!;
+
+  /// The line under it: [t] of the way to a hue next to its own, so it
+  /// pulses in colour.
+  Color pulse(GFlow f, double t) {
+    if (!f.sync && f.what != 'stream') return Color.lerp(flow(f), accent, t)!;
+    final c = HSLColor.fromColor(flow(f));
+    return c.withHue((c.hue + (f.sync ? 75 : -28) * t) % 360).toColor();
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -84,8 +96,9 @@ class _Road {
 
 /// Draws the household's links under the devices. The line says how a
 /// device is reached: a cord is a cable, solid the same network, dots
-/// Wi-Fi, dashes the internet, fine dots through a ring a relay. Nothing
-/// on it moves by itself: only what flows, and what just happened.
+/// Wi-Fi, dashes the internet, fine dots a relay; the mark beside it says
+/// the same. Nothing on it moves by itself: only what flows, as arrows the
+/// way it goes, and what just happened.
 class LinkPainter extends CustomPainter {
   LinkPainter({
     required this.edges,
@@ -205,7 +218,7 @@ class LinkPainter extends CustomPainter {
   ) {
     final fade = math.min(a.alpha, b.alpha);
     if (fade <= 0) return;
-    // Beads run along a link that stands still: it is worked out once.
+    // Arrows run along a link that stands still: it is worked out once.
     var road = _roads[e.b];
     if (road == null || road.a != a || road.b != b || road.mid != mid) {
       road = _roads[e.b] = _Road(a, b, mid);
@@ -230,11 +243,18 @@ class LinkPainter extends CustomPainter {
     } else {
       _look(canvas, e, path, m, tan, fade, now);
     }
-    // Which way things go, and how fast.
-    var lane = 0;
-    for (final f in e.flows.take(3)) {
-      _beads(canvas, m, f, e.rate, lane++, fade, now);
+    // Which way things go, and how fast. Things going both ways keep to a
+    // side each, as on a road.
+    final flows = e.flows.take(3).toList();
+    final both = flows.any((f) => !f.comparing && f.toThem != flows[0].toThem);
+    for (final (lane, f) in flows.indexed) {
+      if (f.comparing) {
+        _glance(canvas, m, f, fade, now);
+      } else {
+        _arrows(canvas, m, f, e.rate, lane, both ? 6 : 0, fade, now);
+      }
     }
+    if (!music) _mark(canvas, e, tan(0.5), mid.at, len, fade);
     _cuesOn(canvas, e, m, tan, fade, now);
   }
 
@@ -258,9 +278,11 @@ class LinkPainter extends CustomPainter {
     final len = m.length;
     final lead = e.flows.firstOrNull;
     final strong = picked == e.b;
-    // A link in use takes the colour of what runs on it.
+    // A link in use takes the colour of what runs on it, and pulses.
     final up = lead != null
-        ? colors.flow(lead).withValues(alpha: 0.5 * fade)
+        ? colors
+              .pulse(lead, still ? 0 : _swing(now / 3.2))
+              .withValues(alpha: 0.6 * fade)
         : strong
         ? colors.accent.withValues(alpha: fade)
         : _quiet(fade);
@@ -284,10 +306,6 @@ class LinkPainter extends CustomPainter {
         _dashed(canvas, m, _line(up, 1.8), 7, 6);
       case EdgeLook.relay:
         _dashed(canvas, m, _line(up, 1.8), 0.1, 4.5);
-        final p = tan(0.5).position;
-        canvas
-          ..drawCircle(p, 6, Paint()..color = colors.tones.bg)
-          ..drawCircle(p, 4.5, _line(up, 1.8));
       case EdgeLook.asleep:
         _dashed(canvas, m, _line(_quiet(0.55 * fade), 1.4), 2, 7);
       case EdgeLook.cut || EdgeLook.lost:
@@ -343,33 +361,129 @@ class LinkPainter extends CustomPainter {
     }
   }
 
-  void _beads(
+  /// Arrow heads running the way [f] goes, [side] from the line's middle on
+  /// their right.
+  void _arrows(
     Canvas canvas,
     PathMetric m,
     GFlow f,
     double? rate,
     int lane,
+    double side,
     double fade,
     double now,
   ) {
     final color = colors.flow(f);
-    // The library goes both ways, a song or a file one.
-    final n = f.sync ? 6 : 4;
-    final pace = f.sync ? 2.2 : flowPace(f.rate ?? rate) * 1.5;
+    final n = (m.length / 30).round().clamp(2, 7);
+    // Seconds for one run along the link; a short one is not a rush.
+    final pace =
+        (f.sync ? 2.4 : flowPace(f.rate ?? rate) * 1.5) *
+        (m.length / 160).clamp(0.6, 1.6);
     for (var i = 0; i < n; i++) {
       final t = still ? (i + 0.5) / n : (now / pace + i / n + lane * 0.11) % 1;
-      final there = f.sync ? i.isEven : f.toThem;
-      final p = m.getTangentForOffset((there ? t : 1 - t) * m.length)?.position;
+      final at = m.getTangentForOffset((f.toThem ? t : 1 - t) * m.length);
+      if (at == null) continue;
+      final alpha = math.min(1.0, math.min(t, 1 - t) * 7) * fade;
+      final way = f.toThem ? at.vector : -at.vector;
+      canvas
+        ..save()
+        ..translate(at.position.dx, at.position.dy)
+        ..rotate(math.atan2(way.dy, way.dx))
+        ..translate(0, side)
+        // A dark edge first: it reads on any line under it.
+        ..drawPath(
+          _head,
+          _line(colors.tones.bg.withValues(alpha: 0.85 * alpha), 6),
+        )
+        ..drawPath(_head, _line(color.withValues(alpha: alpha), 2.6))
+        ..restore();
+    }
+  }
+
+  static final _head = Path()
+    ..moveTo(-3, -4.5)
+    ..lineTo(2.5, 0)
+    ..lineTo(-3, 4.5);
+
+  /// The two compare what they have: one light, there and back.
+  void _glance(Canvas canvas, PathMetric m, GFlow f, double fade, double now) {
+    final color = colors.flow(f);
+    for (final t in still ? const [0.25, 0.75] : [_swing(now / 1.4)]) {
+      final p = m.getTangentForOffset(t * m.length)?.position;
       if (p == null) continue;
-      final ends = math.min(1.0, math.min(t, 1 - t) * 7) * fade;
       canvas
         ..drawCircle(
           p,
-          5.5,
-          Paint()..color = color.withValues(alpha: 0.22 * ends),
+          7,
+          Paint()..color = color.withValues(alpha: 0.25 * fade),
         )
-        ..drawCircle(p, 2.8, Paint()..color = color.withValues(alpha: ends));
+        ..drawCircle(p, 3.4, Paint()..color = color.withValues(alpha: fade));
     }
+  }
+
+  /// From 0 to 1 and back in one turn of [x], slow at the ends.
+  static double _swing(double x) => (1 - math.cos(x * 2 * math.pi)) / 2;
+
+  static final _icons = <(EdgeLook, Color), TextPainter>{};
+
+  /// How the two are connected, beside the link's middle: the cable, Wi-Fi,
+  /// the network, the internet, a relay. On the side away from the stage's
+  /// [middle], so nothing runs through it.
+  void _mark(
+    Canvas canvas,
+    GEdge e,
+    Tangent mid,
+    Offset middle,
+    double len,
+    double fade,
+  ) {
+    if (len < 24 ||
+        !const {
+          EdgeLook.cable,
+          EdgeLook.wifi,
+          EdgeLook.ethernet,
+          EdgeLook.internet,
+          EdgeLook.relay,
+        }.contains(e.look)) {
+      return;
+    }
+    final v = mid.vector;
+    var side = Offset(v.dy, -v.dx);
+    final out = mid.position - middle;
+    final far = side.dx * out.dx + side.dy * out.dy;
+    // One that points at the middle has no outside: above it, or to its left.
+    if (far.abs() > 8
+        ? far < 0
+        : side.dy > 0.2 || (side.dy > -0.2 && side.dx > 0)) {
+      side = -side;
+    }
+    final at = mid.position + side * 17;
+    final lead = e.flows.firstOrNull;
+    final color =
+        (lead != null
+                ? colors.flow(lead)
+                : picked == e.b
+                ? colors.accent
+                : colors.tones.dim)
+            .withValues(alpha: fade);
+    if (_icons.length > 40) _icons.clear();
+    final icon = _icons[(e.look, color)] ??= () {
+      final i = lookIcon(e.look);
+      return TextPainter(
+        textDirection: TextDirection.ltr,
+        text: TextSpan(
+          text: String.fromCharCode(i.codePoint),
+          style: TextStyle(
+            inherit: false,
+            color: color,
+            fontSize: 14,
+            fontFamily: i.fontFamily,
+            package: i.fontPackage,
+          ),
+        ),
+      )..layout();
+    }();
+    icon.paint(canvas, at - Offset(icon.width / 2, icon.height / 2));
   }
 
   void _cuesOn(
