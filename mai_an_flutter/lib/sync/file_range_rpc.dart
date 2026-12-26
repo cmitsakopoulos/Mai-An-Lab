@@ -56,9 +56,14 @@ class FileRangeService {
     this.convert,
   });
 
-  /// [path] converted to [as] (an AAC), its path; throws [RpcException]
-  /// when it can't now. Null: this phone doesn't convert (version 1).
-  final Future<String> Function(String path, FormatProfile as)? convert;
+  /// Calls [open] while the AAC is protected from eviction.
+  /// Null: this phone doesn't convert (version 1).
+  final Future<String> Function(
+    String path,
+    FormatProfile as, {
+    void Function(File)? open,
+  })?
+  convert;
 
   /// Reports each song the computer streams from this phone, for the
   /// link journal (5.3): when it starts, the question asked, how fast the
@@ -185,21 +190,29 @@ class FileRangeService {
         return {'refused': true, 'message': why};
       }
     }
-    var serve = at;
-    if (as != null) {
-      try {
-        serve = await make!(at, as);
-      } catch (e) {
-        if (start == 0) watch?.fail(key, 'not converted: $e', about(at));
-        rethrow;
-      }
-    }
     if (call?.cancelled ?? false) throw _calledOff;
-    // Open a converted copy before another request can evict its path.
-    // The phone's local cache can then drop the name while we read the fd.
-    final raf = as == null ? await File(serve).open() : File(serve).openSync();
+    RandomAccessFile? opened;
     bool Function()? finish;
     try {
+      if (as == null) {
+        opened = await File(at).open();
+      } else {
+        try {
+          await make!(
+            at,
+            as,
+            open: (file) {
+              if (call?.cancelled ?? false) return;
+              opened = file.openSync();
+            },
+          );
+        } catch (e) {
+          if (start == 0) watch?.fail(key, 'not converted: $e', about(at));
+          rethrow;
+        }
+      }
+      if (call?.cancelled ?? false) throw _calledOff;
+      final raf = opened!;
       final total = await raf.length();
       if (start >= total) {
         throw const RpcException(
@@ -270,8 +283,11 @@ class FileRangeService {
         if (as == null && known is String && f['size'] == total) 'sha': known,
       };
     } finally {
-      finish?.call();
-      await raf.close();
+      try {
+        finish?.call();
+      } finally {
+        await opened?.close();
+      }
     }
   }
 }
