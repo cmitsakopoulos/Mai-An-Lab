@@ -456,6 +456,12 @@ computer off; seek in it, also from the lock screen; let the queue run from an
 M4A into it and on to a FLAC, with the equalizer and Punch on; a converted song
 on mobile data, and an ALAC, as before.
 
+## Soulseek Live tools: validate forwarded ports and show cancellable input (SLT1, proposed)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| SLT1 | Check port type, range and reserved values before accepting a forwarded port. Include an optional Unix terminal input example with Escape cancellation. | `mai_an_mac/tool/soulseek_live/check_port_input.py`, `mai_an_mac/tool/soulseek_live/examples/terminal_input.py`, `mai_an_mac/tool/soulseek_live/gateway.py` | macOS | No action |
+
 ## Soulseek: one rule for leaving the app (2026-12-24)
 
 **UNTESTED on devices.** A search on Android checked the VPN, logged in and

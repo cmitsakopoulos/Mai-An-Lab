@@ -8,6 +8,18 @@ import secrets
 import socket
 
 
+def forwarded_port(value):
+    if type(value) is not int or not 1024 <= value <= 65535 or value in (47360, 47380, 47387):
+        raise ValueError("Choose a VPN TCP port from 1024 to 65535, excluding 47360, 47380 and 47387.")
+    return value
+
+
+def parse_port(raw):
+    if not re.fullmatch("[0-9]{1,5}", raw):
+        raise ValueError("Enter the TCP port assigned by your VPN provider.")
+    return forwarded_port(int(raw))
+
+
 async def relay(reader, writer, other_reader, other_writer):
     async def copy(source, dest):
         try:
@@ -28,8 +40,8 @@ async def relay(reader, writer, other_reader, other_writer):
 
 class Gateway:
     def __init__(self, tunnel, port):
-        if (port != 0 and not 1024 <= port <= 65535) or port in (47360, 47380, 47387):
-            raise ValueError("Choose the TCP port assigned by your VPN provider.")
+        if type(port) is not int or port != 0:
+            forwarded_port(port)
         self.tunnel, self.port = tunnel, port
         self.generation = secrets.token_urlsafe(32)
         self.inbound = asyncio.Event()
