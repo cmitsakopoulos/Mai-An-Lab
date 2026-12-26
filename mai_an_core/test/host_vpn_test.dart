@@ -38,6 +38,8 @@ void main() {
           index: iface.index,
           address: '127.0.0.1',
           dns: '127.0.0.1',
+          verifiedDns: '',
+          endpoint: '',
         );
       });
       test(
@@ -265,6 +267,8 @@ void main() {
           index: path.index + 1,
           address: path.address,
           dns: path.dns,
+          verifiedDns: '',
+          endpoint: '',
         );
         final guard = testHostVpnGuard(
           () async => wrong,
@@ -277,6 +281,78 @@ void main() {
         expect(verdict.reason, contains('interface changed'));
         expect(guard.createBoundClient, throwsStateError);
       });
+      test(
+        'the VPN server routed around the VPN is never a destination',
+        () async {
+          final withServer = (
+            name: path.name,
+            index: path.index,
+            address: path.address,
+            dns: path.dns,
+            verifiedDns: '',
+            endpoint: '127.0.0.1',
+          );
+          final guard = testHostVpnGuard(
+            () async => withServer,
+            helper: helper,
+            startMonitor: monitor,
+          );
+          addTearDown(guard.close);
+          expect((await guard.check()).ok, isTrue);
+          // A literal answer needs no DNS; the helper hands it straight back.
+          await expectLater(
+            guard.resolveIPv4('127.0.0.1'),
+            throwsA(predicate((e) => '$e'.contains('routed around the VPN'))),
+          );
+          expect(guard.createBoundClient, throwsStateError);
+        },
+      );
+      test(
+        'a reconnect to another VPN server or losing the tunnel revokes',
+        () async {
+          for (final next in <Future<VpnPath> Function()>[
+            () async => (
+              name: path.name,
+              index: path.index,
+              address: path.address,
+              dns: path.dns,
+              verifiedDns: '',
+              endpoint: '127.0.0.3',
+            ),
+            () async => (
+              name: path.name,
+              index: path.index,
+              address: path.address,
+              dns: path.dns,
+              verifiedDns: '',
+              endpoint: '',
+            ),
+            () async => throw StateError('No active IPv4 VPN interface.'),
+          ]) {
+            var calls = 0;
+            final guard = testHostVpnGuard(
+              () async => ++calls == 1
+                  ? (
+                      name: path.name,
+                      index: path.index,
+                      address: path.address,
+                      dns: path.dns,
+                      verifiedDns: '',
+                      endpoint: '127.0.0.2',
+                    )
+                  : next(),
+              helper: helper,
+              startMonitor: monitor,
+            );
+            expect((await guard.check()).ok, isTrue);
+            final again = await guard.check();
+            expect(again.ok, isFalse);
+            expect(guard.createBoundClient, throwsStateError);
+            expect((await guard.check()).ok, isFalse, reason: 'stays revoked');
+            await guard.close();
+          }
+        },
+      );
       test(
         'network event during the initial snapshot revokes the job',
         () async {
