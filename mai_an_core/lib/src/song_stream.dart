@@ -352,20 +352,25 @@ class SongStream {
     }
   }
 
-  /// Fetches every part not held yet (the next song, ahead).
-  Future<bool> fill({bool Function()? stop}) async {
-    var at = 0;
-    while (at < total) {
-      if (stop?.call() ?? false) return false;
-      final held = _e.heldUntil(at);
-      if (held != null) {
-        at = held;
-        continue;
+  /// Fetches every part not held yet (the next song, ahead). [from]: the
+  /// byte to start at (where the song plays now, a handover lands
+  /// mid-song), then the rest from the top.
+  Future<bool> fill({bool Function()? stop, int from = 0}) async {
+    from = from <= 0 || from >= total ? 0 : from - from % _part;
+    for (final (start, end) in [(from, total), (0, from)]) {
+      var at = start;
+      while (at < end) {
+        if (stop?.call() ?? false) return false;
+        final held = _e.heldUntil(at);
+        if (held != null) {
+          at = held;
+          continue;
+        }
+        final want = math.min(math.min(_part, _e.nextHeld(at) - at), end - at);
+        final got = await _fetch(at, want);
+        await _e.write(at, got.bytes);
+        at += got.bytes.length;
       }
-      final want = math.min(_part, _e.nextHeld(at) - at);
-      final got = await _fetch(at, want);
-      await _e.write(at, got.bytes);
-      at += got.bytes.length;
     }
     return _finishIfWhole();
   }

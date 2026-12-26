@@ -5,7 +5,13 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart'
-    show PartTimedOut, StreamDevice, StreamNotNow, StreamPlan, StreamRefused;
+    show
+        PartTimedOut,
+        SongStream,
+        StreamDevice,
+        StreamNotNow,
+        StreamPlan,
+        StreamRefused;
 import 'package:mai_an_core/metadata_objects.dart';
 import 'package:mai_an_core/tagger.dart';
 import 'package:test/test.dart';
@@ -199,6 +205,7 @@ void main() {
     bool converts = false,
     bool convertFails = false,
     void Function(StreamPlan)? onConverted,
+    Future<void> Function(int start)? beforeRange,
   }) {
     final blobs = RpcBlobStore();
     return MacPlayback(
@@ -221,6 +228,7 @@ void main() {
           return const RpcResult.err('unavailable', 'The battery is low');
         }
         final start = p['start']! as int, length = p['length']! as int;
+        await beforeRange?.call(start);
         if (start == 0 && refuse != null) {
           return RpcResult.ok({'refused': true, 'message': refuse});
         }
@@ -357,6 +365,59 @@ void main() {
       expect(low.first['as'], 'aac_192k');
       expect(low.last.containsKey('as'), isFalse);
       expect(told, isEmpty, reason: 'nothing converted to tell of');
+    },
+  );
+
+  test(
+    'an abandoned range survives a lost phone and reopens once it is back',
+    () async {
+      final pauses = SongStream.retryPauses;
+      SongStream.retryPauses = const [];
+      addTearDown(() => SongStream.retryPauses = pauses);
+      final fail = Completer<void>(), pending = Completer<void>();
+      var online = true;
+      final data = Uint8List(700000)..last = 42;
+      final pb = phoneWith(
+        data,
+        asked: [],
+        live: () => online,
+        beforeRange: (start) async {
+          if (start == 0) return;
+          if (!pending.isCompleted) pending.complete();
+          await fail.future;
+          if (!online) throw StateError('synthetic disconnect');
+        },
+      );
+      Future<String> prepare() async {
+        final response = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'});
+        return Uri.parse(response['url'] as String).queryParameters['k']!;
+      }
+
+      final key = await prepare();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final first = Completer<void>();
+      server.listen((req) async {
+        await pb.serveStream(req, key);
+        if (!first.isCompleted) first.complete();
+      });
+      // The browser starts the song, then seeks away and drops the socket
+      // while the phone is still answering the first range.
+      final http = HttpClient();
+      final request = await http.get('127.0.0.1', server.port, '/');
+      await (await request.close()).first;
+      await pending.future;
+      http.close(force: true);
+      online = false;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      fail.complete();
+      await first.future;
+      // No device left: a plain 503, not a range that promises bytes.
+      expect((await fetch(server, '/', 'bytes=699999-')).$1, 503);
+      // Back online, Play reopens the same song with fresh sources.
+      online = true;
+      expect(await prepare(), key);
+      expect((await fetch(server, '/', 'bytes=699999-')).$3, [42]);
     },
   );
 

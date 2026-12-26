@@ -99,6 +99,10 @@ void main() {
     });
     t = t.add(const Duration(seconds: 9));
     expect((p.toJson()['now'] as Map)['pos'], 5000);
+    // Waiting on the link (`loading`): the position does not run on.
+    p.report({'pos': 1000, 'dur': 5000, 'playing': true, 'loading': true});
+    t = t.add(const Duration(seconds: 2));
+    expect((p.toJson()['now'] as Map)['pos'], 1000);
     p.report({'title': 'Jóga', 'pos': 1000, 'dur': 5000, 'playing': false});
     t = t.add(const Duration(seconds: 2));
     expect((p.toJson()['now'] as Map)['pos'], 1000);

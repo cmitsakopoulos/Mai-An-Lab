@@ -125,7 +125,10 @@ function keepAhead() {
   const key = JSON.stringify(refs);
   if (key === keepSent) return;
   keepSent = key;
-  post('/api/play/keep', {refs, can: canPlay()}).catch(() => {});
+  // Where the song plays now: its copy starts there (a handover lands mid-song).
+  const it = MP.q[MP.i], sec = MP.seekTo ?? (MP.loading || !audio ? 0 : audio.currentTime);
+  const dur = (it && it.dur / 1000) || (audio && isFinite(audio.duration) && audio.duration) || 0;
+  post('/api/play/keep', {refs, can: canPlay(), at: it && it.stream && dur > 0 ? sec / dur : 0}).catch(() => {});
 }
 
 // ── The phone's Plays on (5.0 D2.9) ──
@@ -217,30 +220,50 @@ function graph() {
   audio.addEventListener('ended', () => { if (silent()) return; record(true); advance(1, true); });
   audio.addEventListener('error', () => {
     const it = MP.q[MP.i];
-    if (!it || !audio.getAttribute('src') || silent()) return;
+    if (!it || it.retryAt != null || MP.loading || !audio.getAttribute('src') || silent()) return;
     // A streamed song over a slow link can stall past the player's patience
     // (a big index at the end of an M4A comes first): once, it picks up
     // where it was instead of skipping. The parts already here are kept.
     if (it.stream && it.url && !it.retried) {
       it.retried = true;
-      MP.seekTo = audio.currentTime || null;
+      MP.seekTo = MP.seekTo ?? audio.currentTime;
       audio.src = it.url;
       audio.play().catch(() => changed());
       return;
     }
+    // Missing remote bytes are not the end of the track: it stays chosen
+    // and Play resolves a fresh stream once the device is back.
+    if (it.stream) {
+      it.retryAt = MP.seekTo ?? audio.currentTime;
+      delete it.url;
+      audio.pause();
+      MP.waitSince = 0;
+      const weak = it.from === 'phone' && app.S?.remote?.connected && app.S.remote.weak;
+      notify('“' + (it.title || 'This track') + '” stopped streaming' + (weak ? ': the connection to the phone is weak' : '') + '. Check the connection and press Play to retry.', {kind: 'problem'});
+      changed();
+      return;
+    }
     MP.fails++;
-    notify('“' + (it.title || 'This track') + '” couldn\'t play here' + (it.stream && it.from === 'phone' && app.S?.remote?.connected && app.S.remote.weak ? ': the connection to the phone is weak' : '') + (MP.fails >= 3 ? '; stopped' : ''), {kind: 'problem'});
+    notify('“' + (it.title || 'This track') + '” couldn\'t play here' + (MP.fails >= 3 ? '; stopped' : ''), {kind: 'problem'});
     if (MP.fails < 3) advance(1, true); else { audio.pause(); changed(); }
   });
+  // Unpaused with no data at the playhead: it says so (`loading`, `stalled`)
+  // rather than "playing" while nothing is heard.
+  audio.addEventListener('waiting', () => { if (markWaiting()) changed(); });
+  audio.addEventListener('seeking', () => { if (markWaiting()) changed(); });
+  audio.addEventListener('playing', () => { if (MP.waitSince) { MP.waitSince = 0; changed(); } });
   audio.addEventListener('timeupdate', () => {
     const t = audio.currentTime;
+    if (MP.waitSince && t > MP.lastT && audio.readyState >= 3) { MP.waitSince = 0; changed(); }
     if (!audio.paused && t > MP.lastT && t - MP.lastT < 2) MP.heard += t - MP.lastT;
     MP.lastT = t;
   });
   audio.addEventListener('loadedmetadata', () => {
+    if (silent() || MP.loading) return;
     if (MP.seekTo != null) { audio.currentTime = Math.min(MP.seekTo, audio.duration || MP.seekTo); MP.seekTo = null; }
     changed();
   });
+  audio.addEventListener('pause', () => { MP.waitSince = 0; });
   for (const e of ['play', 'pause', 'seeked']) audio.addEventListener(e, changed);
   audio.addEventListener('seeking', flushPunch);
   try {
@@ -280,6 +303,18 @@ function graph() {
   } catch (_) {
     chain = null; // Plays without EQ.
   }
+}
+
+// Starts the stall clock (once) when it should play but has no data; after
+// 10 s a song that comes from another device says what it waits for.
+function markWaiting() {
+  if (!MP.q[MP.i]?.stream || MP.loading || !audio || audio.paused || silent() || audio.ended || audio.readyState >= 3 || MP.waitSince) return false;
+  const since = MP.waitSince = Date.now(), it = MP.q[MP.i];
+  setTimeout(() => {
+    if (audio.paused || MP.waitSince !== since || MP.q[MP.i] !== it || !it || !it.stream || audio.readyState >= 3) return;
+    notify('Waiting for ' + (it.device || 'the phone') + ': the rest of “' + (it.title || 'this song') + '” isn\'t on this computer yet', {kind: 'problem'});
+  }, 10000);
+  return true;
 }
 
 // ── Sound: the phone's EQ and Punch (2.9c) ──
@@ -380,7 +415,10 @@ async function load(i, play = true, at = null) {
   // A copy chosen on the quality button held for that play only.
   if (it && it.was) { Object.assign(it, it.was); delete it.was; }
   if (it) delete it.retried; // Each play may pick up once after a stall.
+  if (it) delete it.retryAt;
+  keepSent = '';
   MP.lastT = 0;
+  MP.waitSince = 0;
   MP.seekTo = at;
   MP.art = null;
   MP.loading = false;
@@ -393,7 +431,7 @@ async function load(i, play = true, at = null) {
     const ok = await openStream(it, false);
     if (MP.q[MP.i] !== it) return; // Moved on meanwhile.
     MP.loading = false;
-    if (!ok) { changed(); return; }
+    if (!ok) { it.retryAt = at ?? 0; changed(); return; }
   }
   audio.src = it.url;
   flushPunch();
@@ -477,6 +515,9 @@ export async function macEnqueue(op, refs, what) {
 export function macCmd(op, x = {}) {
   unlock();
   const it = MP.q[MP.i];
+  if (it && it.retryAt != null && (op === 'play' || op === 'toggle')) {
+    return load(MP.i, true, it.retryAt);
+  }
   switch (op) {
     case 'toggle': if (!it) break; if (audio.paused) { if (ctx && ctx.state === 'suspended') ctx.resume(); audio.play().catch(() => {}); } else audio.pause(); break;
     case 'play': if (it) audio.play().catch(() => {}); break;
@@ -631,10 +672,15 @@ export function macNow() {
   const it = MP.q[MP.i];
   if (!it) return null;
   const d = audio && isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : it.dur || 0;
+  // Seconds without data at the playhead, while it should be playing (the
+  // browser doesn't always say "waiting" after a seek).
+  markWaiting();
+  const stalled = MP.waitSince && audio && !audio.paused && audio.readyState < 3 ? Math.max(1, Math.round((Date.now() - MP.waitSince) / 1000)) : 0;
   return {
     path: it.ref, title: it.title, artist: it.artist, album: it.album, art: MP.art,
-    pos: audio ? audio.currentTime * 1000 : 0, age: 0, dur: d,
-    playing: !!(audio && !audio.paused), loading: !!MP.loading, device: 'This computer',
+    pos: (it.retryAt ?? MP.seekTo ?? (audio ? audio.currentTime : 0)) * 1000, age: 0, dur: d,
+    playing: !!(audio && !audio.paused), loading: !!MP.loading || stalled > 0, device: 'This computer',
+    stalled,
     shuffle: MP.shuffle, repeat: MP.repeat, autoplay: false, mac: true,
     from: it.from, holder: it.device, format: it.format, location: it.location, lossless: it.lossless,
     copy: it.loc != null ? {loc: it.loc, path: it.path} : null, label: it.label, chosen: !!it.was,

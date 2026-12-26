@@ -194,6 +194,51 @@ void main() {
       expect(s.done, isTrue);
     });
 
+    test('a whole-song copy starts where the song plays, then the rest '
+        'from the top', () async {
+      final file = bytesOf(6000);
+      final asked = <int>[];
+      Future<({Uint8List bytes, int total})> phone(
+        int start,
+        int length,
+      ) async {
+        asked.add(start);
+        final end = (start + length).clamp(0, file.length);
+        return (bytes: Uint8List.sublistView(file, start, end), total: 6000);
+      }
+
+      final s = await SongStream.open(
+        cache,
+        shaOf(file),
+        sha: shaOf(file),
+        sources: [RangeSource('phone', 'iPhone', phone)],
+        chunk: 1000,
+      );
+      // Byte 4300 is in the part at 4000: that comes first.
+      expect(await s.fill(from: 4300), isTrue);
+      expect(asked, [0, 4000, 5000, 1000, 2000, 3000]);
+      expect(await collect(s.read(0, 6000)), file);
+      expect(s.done, isTrue);
+    });
+
+    test('playhead fill honours reduced parts and cancellation', () async {
+      final file = bytesOf(600 << 10);
+      final phone = FakeHolder(file);
+      final stream = await SongStream.open(
+        cache,
+        'paced-fill',
+        sources: [RangeSource('paced', 'Phone', phone.fetch)],
+      );
+      LinkPace.of('paced').gaveUp(128 << 10);
+      expect(
+        await stream.fill(from: 420 << 10, stop: () => phone.asked.length > 1),
+        isFalse,
+      );
+      expect(phone.asked.last, (416 << 10, 32 << 10));
+      expect(await stream.fill(), isTrue);
+      expect(await collect(stream.read(0, stream.total)), file);
+    });
+
     test('5.1 N2: a link that drops for a moment is asked again, not '
         'passed over', () async {
       final file = bytesOf(4000);

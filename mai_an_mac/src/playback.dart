@@ -930,6 +930,7 @@ class MacPlayback {
   }
 
   int _keepRun = 0;
+  double _keepAt = 0;
   List<String> _keepRefs = const [];
   bool _keeping = false;
 
@@ -963,7 +964,10 @@ class MacPlayback {
   /// Fetches [refs] (the page's queue from the song playing on) whole when
   /// only the phone holds them, in order, while it answers. The same list
   /// again carries on; a new one replaces it.
-  void keepAhead(List<String> refs, {Set<String> can = const {}}) {
+  void keepAhead(List<String> refs, {Set<String> can = const {}, double? at}) {
+    // Where the first song plays now (0–1 of it): its copy starts there, so
+    // the part heard next arrives before the phone goes.
+    _keepAt = at == null || !at.isFinite ? 0 : at.clamp(0, 1).toDouble();
     // A phone that keeps answering while locked: nothing to copy, the
     // songs stream as they play (what is kept is let go).
     if (!(phoneSleeps?.call() ?? true)) refs = const [];
@@ -1089,6 +1093,9 @@ class MacPlayback {
           while (await _playerQuiet(run)) {
             whole = await st.fill(
               stop: () => run != _keepRun || _playerWaiting,
+              from: i == 0 && refs.isNotEmpty && songOf(refs.first) == c.songId
+                  ? (st.total * _keepAt).floor()
+                  : 0,
             );
             if (whole) break;
           }
@@ -1231,7 +1238,13 @@ class MacPlayback {
     }
 
     try {
-      final known = _streams.remove(key);
+      var known = _streams.remove(key);
+      // An exhausted stream has no sources left, even after a reconnect:
+      // reopen its cache with the sources resolved now.
+      if (known != null && !known.done && known.from == null) {
+        known.stopReadAhead();
+        known = null;
+      }
       if (known != null) known.onFetched = onFetched;
       SongStream? st = known;
       if (st == null) {
@@ -1326,19 +1339,48 @@ class MacPlayback {
     res.contentLength = end - start + 1;
     if (req.method == 'HEAD') return res.close();
     final before = st.fetched;
+    var sent = 0;
     try {
-      await res.addStream(st.read(start, end + 1));
+      // A seek can abandon the old socket while a range is still pending.
+      // Handing a failing source to addStream can then deliver its error
+      // outside the awaited future, so own the read and keep backpressure.
+      await for (final bytes in st.read(start, end + 1)) {
+        res.add(bytes);
+        sent += bytes.length;
+        await res.flush();
+      }
     } on StreamFailed catch (e) {
       // No device could send the rest: the player says it stopped, the
       // log says why (5.3).
       watch?.fail(key, _why(e));
+      _rangeUnavailable(res, sent);
+    } on IOException {
+      // The page moved on: the browser cancelled this range.
     } catch (_) {
-      // The page moved on.
+      _rangeUnavailable(res, sent);
+    } finally {
+      streamed += st.fetched - before;
+      try {
+        await res.close();
+      } catch (_) {
+        // A short response, or a client that has already gone.
+      }
     }
-    streamed += st.fetched - before;
+  }
+
+  /// Before the first byte a failed range can still say so plainly. After
+  /// it, the advertised length stays and the short close tells the player
+  /// it did not get the whole range.
+  static void _rangeUnavailable(HttpResponse res, int sent) {
+    if (sent != 0) return;
     try {
-      await res.close();
-    } catch (_) {}
+      res.headers.removeAll(HttpHeaders.contentRangeHeader);
+      res
+        ..statusCode = HttpStatus.serviceUnavailable
+        ..contentLength = 0;
+    } on StateError {
+      // Headers already sent.
+    }
   }
 
   /// Bytes to report to the Network page and paired devices. The cache may

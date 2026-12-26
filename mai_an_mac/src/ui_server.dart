@@ -2054,6 +2054,7 @@ class UiServer {
             for (final c in (b['can'] as List?) ?? const [])
               if (c is String) c,
           },
+          at: (b['at'] as num?)?.toDouble(),
         );
         return _send(
           req,

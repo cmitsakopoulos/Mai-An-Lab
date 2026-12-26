@@ -1,0 +1,21 @@
+# 5.3 Companion stream recovery
+
+A seek can cancel an HTTP range while the source is still sending it.
+The Companion flushes each chunk and handles a failed read locally. Before
+any bytes are sent the response can become a 503. A partial response stays
+short. Preparing the song again reopens an exhausted stream with current
+sources and keeps cached bytes.
+
+For a handover the page sends the current fraction of the song. The first
+kept stream starts filling near that playhead and then wraps to the start.
+This is an estimate for variable bit rates. It uses the existing adaptive
+part size and cancellation checks. Other callers of the shared Dart fill
+method, including mobile callers, still start at zero.
+
+The page reports loading while a stream is waiting and stops extrapolating
+the position. After one automatic retry, a further error leaves that track
+selected. Press Play to prepare it again at the saved position or Next to
+skip. Local files retain their previous skip behavior.
+
+The stream, playback, page player and mock audio tests cover these cases.
+Real browser media events and audible handover still need separate checks.
