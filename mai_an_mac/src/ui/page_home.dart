@@ -9,7 +9,7 @@ const uiPageHomeJs = r'''
 import {app} from '/js/state.js';
 import {
   $, post, get, el, icon, agoMs, dur, fill, item, btn, go, badge,
-  qrPair, linked, movingItems, secHead, notify, extCover, openMenu,
+  qrPair, PAIR_BY_PIN, linked, movingItems, secHead, notify, extCover, openMenu,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {coverArt, coverUrl, mosaic} from '/js/covers.js';
@@ -70,7 +70,7 @@ function pairHero(s) {
     el('div', {class: 'phone off'}, icon('phone')),
     el('div', {class: 'grow'},
       el('h2', {}, 'Pair your phone'),
-      el('div', {class: 'lede'}, 'On the phone: Hub → Devices & Sync → Add a computer, then enter'),
+      el('div', {class: 'lede'}, 'On the phone: ' + PAIR_BY_PIN + ', then enter'),
       el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
       el('div', {class: 'small mute'}, 'Or by hand: ', el('span', {class: 'mono'}, s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network')),
       qrPair(s)),

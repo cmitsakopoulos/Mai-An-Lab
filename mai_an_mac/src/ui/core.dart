@@ -283,6 +283,12 @@ export async function copyText(t, msg) {
   notify(msg || 'Copied');
 }
 
+// The way to a new computer in the phone app, by the names it has there
+// (sync_hub.dart). Every page that says how to pair takes it from here.
+const ADD_COMPUTER = 'Hub → Devices & Sync → Add a computer';
+export const PAIR_BY_PIN = ADD_COMPUTER + ' → Find it nearby';
+const PAIR_BY_QR = ADD_COMPUTER + ' → Scan its QR code';
+
 export function qrPair(s) {
   const r = s.remote;
   if (!r || !r.available) return null;
@@ -292,7 +298,7 @@ export function qrPair(s) {
   const min = Math.max(1, Math.ceil((p.expires_at - Date.now()) / 60000));
   return el('div', {class: 'qrpair'}, box, el('div', {class: 'grow'},
     el('div', {class: 't'}, 'Scan with the phone'),
-    el('div', {class: 'small mute'}, 'On the phone: Hub → Devices & Sync → Scan QR code. It works from anywhere, no Wi-Fi needed. The code pairs one phone and expires in ' + min + ' min.'),
+    el('div', {class: 'small mute'}, 'On the phone: ' + PAIR_BY_QR + '. It works from anywhere, no Wi-Fi needed. The code pairs one phone and expires in ' + min + ' min.'),
     el('div', {class: 'btns', style: 'margin-top:10px'}, btn('Cancel', () => post('/api/remote/pair/cancel'), 'ghost'))));
 }
 

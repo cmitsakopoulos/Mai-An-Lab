@@ -7,7 +7,7 @@
 /// (Add your music, Pair your phone, Notifications are off) stay for later.
 const uiPageWelcomeJs = r'''
 import {app} from '/js/state.js';
-import {post, el, icon, btn, qrPair} from '/js/core.js';
+import {post, el, icon, btn, qrPair, PAIR_BY_PIN} from '/js/core.js';
 import {addLocation} from '/js/library_files.js';
 
 const PROJECT = 'https://cmitsakopoulos.github.io/projects/mai-an/';
@@ -150,7 +150,7 @@ const PAGES = {
     return {
       skip: 'Skip',
       content: frame('phone', 'Your phone',
-        'Pair the Mai-An app on your Android phone. On the phone: Hub → Devices & Sync → Add a computer, then enter this PIN.',
+        'Pair the Mai-An app on your phone. On the phone: ' + PAIR_BY_PIN + ', then enter this PIN.',
         el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
         el('div', {class: 'small mute'}, 'Or by hand: ', el('span', {class: 'mono'}, (s.ips || []).length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network')),
         qrPair(s),
