@@ -387,13 +387,20 @@ function record(ended) {
 // streams them, part by part, through its cache (5.0 D2.6) ──
 const asking = new Map();
 
+// A transport failure has no HTTP result. Handle it like an unsuccessful
+// prepare for every caller, including the unattended next-song prefetch.
+async function prepareCopy(body) {
+  try { return await post('/api/play/prepare', body); }
+  catch (_) { return {_ok: false}; }
+}
+
 /// Opens the stream of [it] here; true once it can play. [quiet]: a
 /// prefetch, which says nothing when it can't. The phone decides by its
 /// own Stream songs setting (5.3 H0): it sends or says no, it never asks.
 async function openStream(it, quiet) {
   if (it.url) return true;
   if (!asking.has(it.ref)) {
-    asking.set(it.ref, post('/api/play/prepare', {ref: it.ref, can: canPlay()}).finally(() => asking.delete(it.ref)));
+    asking.set(it.ref, prepareCopy({ref: it.ref, can: canPlay()}).finally(() => asking.delete(it.ref)));
   }
   const r = await asking.get(it.ref);
   if (r.url) { it.url = r.url; return true; }
@@ -428,7 +435,7 @@ async function load(i, play = true, at = null) {
     audio.pause();
     MP.loading = true;
     changed();
-    const ok = await openStream(it, false).catch(() => false);
+    const ok = await openStream(it, false);
     if (MP.q[MP.i] !== it) return; // Moved on meanwhile.
     MP.loading = false;
     if (!ok) { it.retryAt = at ?? 0; changed(); return; }
@@ -645,7 +652,7 @@ function switchSource(it, url) {
 export async function macCopy(c) {
   const it = MP.q[MP.i];
   if (!it) return false;
-  const r = await post('/api/play/prepare', {ref: it.ref, can: canPlay(), loc: c.loc, path: c.path});
+  const r = await prepareCopy({ref: it.ref, can: canPlay(), loc: c.loc, path: c.path});
   if (!r.url) { if (r._ok || !r.error) notify('That copy can\'t play now', {kind: 'problem'}); return false; }
   if (MP.q[MP.i] !== it) return false; // Moved on meanwhile.
   const keys = ['url', 'from', 'device', 'location', 'loc', 'path', 'format', 'lossless', 'label', 'stream'];
@@ -665,7 +672,7 @@ export async function macCopy(c) {
 export async function macReplan() {
   const it = MP.q[MP.i];
   if (!it || !it.stream) return false;
-  const r = await post('/api/play/prepare', {ref: it.ref, can: canPlay()});
+  const r = await prepareCopy({ref: it.ref, can: canPlay()});
   if (!r.url) { if (r._ok || !r.error) notify('It couldn\'t be streamed', {kind: 'problem'}); return false; }
   if (MP.q[MP.i] !== it) return false;
   if (it.was) { Object.assign(it, it.was); delete it.was; }

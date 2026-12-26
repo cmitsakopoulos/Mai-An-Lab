@@ -19,5 +19,11 @@ skip. A seek updates the pending retry. Switching copies or handing back
 to the phone uses the saved position even if the browser has reset its
 clock. Local files retain their previous skip behavior.
 
+If the connection drops while the player prepares the next song, the
+current song keeps playing. The failed request is cleared so that Next
+can try again. A failed copy or quality change leaves the current source
+and saved position intact. If Play fails after a seek, the loading state
+clears and the next attempt starts at the selected time.
+
 The stream, playback, page player and mock audio tests cover these cases.
 Real browser media events and audible handover still need separate checks.

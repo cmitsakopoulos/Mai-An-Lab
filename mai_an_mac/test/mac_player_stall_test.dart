@@ -208,4 +208,83 @@ assert.equal(player.macNow().loading, false);
 el.fire('error');
 assert.equal(player.macNow().path, 'b');
 ''');
+  const stopped = r'''
+await player.fromPhone({op:'play_paths', paths:['a'], at:90});
+await new Promise(r => setTimeout(r, 10));
+el.duration = 180;
+el.fire('loadedmetadata');
+el.fire('error');
+el.fire('loadedmetadata');
+el.fire('error');
+el.currentTime = 0;
+''';
+  check(
+    'handback without resuming keeps the stopped playhead paused',
+    stopped +
+        r'''
+const hand = player.macTakeOver();
+assert.equal(hand.at, 90);
+assert.equal(hand.playing, false);
+assert.equal(hand.current(), true);
+''',
+  );
+  check(
+    'seek survives a rejected prepare and retries at the selected second',
+    stopped +
+        r'''
+await player.fromPhone({op:'seek', ms:45000});
+assert.equal(player.macNow().pos, 45000);
+const post = globalThis.post;
+globalThis.post = async (p,b) => {
+  if (p === '/api/play/prepare') throw new Error('offline');
+  return post(p,b);
+};
+await player.fromPhone({op:'play'});
+assert.equal(player.macNow().loading, false);
+assert.equal(player.macTakeOver().at, 45);
+globalThis.post = post;
+await player.fromPhone({op:'play'});
+el.fire('loadedmetadata');
+assert.equal(el.currentTime, 45);
+''',
+  );
+  check(
+    'failed local copy and replan leave the stopped stream recoverable',
+    stopped +
+        r'''
+const post = globalThis.post;
+globalThis.post = async (p,b) => {
+  if (p === '/api/play/prepare') throw new Error('offline');
+  return post(p,b);
+};
+assert.equal(await player.macCopy({here:true, loc:'here', path:'a'}), false);
+assert.equal(await player.macReplan(), false);
+assert.equal(player.macTakeOver().at, 90);
+globalThis.post = post;
+assert.equal(await player.macCopy({here:true, loc:'here', path:'a'}), true);
+el.fire('loadedmetadata');
+assert.equal(el.paused, true);
+assert.equal(el.currentTime, 90);
+assert.equal(player.macNow().from, 'mac');
+''',
+  );
+  check(
+    'a rejected queue prefetch does not escape or stop the current song',
+    r'''
+const post = globalThis.post;
+let requests = 0;
+globalThis.post = async (p,b) => {
+  if (p === '/api/play/prepare' && b.ref === 'b' && ++requests === 1) throw new Error('offline');
+  return post(p,b);
+};
+await player.fromPhone({op:'play_paths', paths:['a','b']});
+await new Promise(r => setTimeout(r, 20));
+assert.equal(requests, 1);
+assert.equal(player.macNow().playing, true);
+await player.fromPhone({op:'next'});
+await new Promise(r => setTimeout(r, 20));
+assert.equal(requests, 2);
+assert.equal(player.macNow().path, 'b');
+''',
+  );
 }
