@@ -468,7 +468,8 @@ class AudioPlayer {
   Stream<PlayerEvent> get playerEventStream => _playerEventSubject.stream;
 
   /// Mai An: bits per second of the song as stored, over the last two seconds
-  /// heard. 0 while unknown; null where the platform can't tell (iOS).
+  /// heard. 0 while unknown; null where the platform can't tell. On iOS it is
+  /// known for MPEG-4, and for the rest only with precise timing.
   Future<int?> currentBitrate() async {
     final id = _id;
     if (id == null) return null;

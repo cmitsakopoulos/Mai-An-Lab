@@ -17,6 +17,7 @@
 // TODO: Check for and report invalid state transitions.
 // TODO: Apply Apple's guidance on seeking: https://developer.apple.com/library/archive/qa/qa1820/_index.html
 #import "MaianEqualizer.h"
+#import "MaianBitrate.h"
 
 @implementation AudioPlayer {
     NSObject<FlutterPluginRegistrar>* _registrar;
@@ -55,6 +56,9 @@
     NSDictionary<NSString *, NSObject *> *_icyMetadata;
     NSNumber *_errorCode;
     NSString *_errorMessage;
+    // Mai An: where the sound of this item began, when not at its start.
+    __weak AVPlayerItem *_soughtItem;
+    CMTime _soughtTo;
 }
 
 - (instancetype)initWithRegistrar:(NSObject<FlutterPluginRegistrar> *)registrar playerId:(NSString*)idParam loadConfiguration:(NSDictionary *)loadConfiguration useLazyPreparation:(BOOL)useLazyPreparation {
@@ -180,6 +184,8 @@
         } else if ([@"concatenatingMove" isEqualToString:call.method]) {
             [self concatenatingMove:(NSString *)request[@"id"] currentIndex:[request[@"currentIndex"] intValue] newIndex:[request[@"newIndex"] intValue] shuffleOrder:(NSArray<NSNumber *> *)request[@"shuffleOrder"]];
             result(@{});
+        } else if ([@"currentBitrate" isEqualToString:call.method]) {
+            [self currentBitrate:result];
         } else if ([@"setAndroidAudioAttributes" isEqualToString:call.method]) {
             result(@{});
         } else {
@@ -197,6 +203,21 @@
     [MaianEqualizer attachToLocalItem:item];
 #endif
     [_player insertItem:item afterItem:nil];
+}
+
+- (void)currentBitrate:(FlutterResult)result {
+    AVPlayerItem *item = _player.currentItem;
+    if (!item || _processingState != psReady || CMTIME_IS_VALID(_seekPos)) {
+        result(@0);
+        return;
+    }
+    [MaianBitrate bitrateOfItem:item
+                      heardFrom:item == _soughtItem ? _soughtTo : kCMTimeZero
+                     completion:^(int rate) {
+        // Another song, or another place in it, by the time it was counted.
+        BOOL still = item == self->_player.currentItem && !CMTIME_IS_VALID(self->_seekPos);
+        result(@(still ? rate : 0));
+    }];
 }
 
 - (AVQueuePlayer *)player {
@@ -708,6 +729,8 @@
     }
     // Initialise the AVQueuePlayer with items.
     [self enqueueFrom:_index];
+    _soughtItem = _player.currentItem;
+    _soughtTo = CMTIME_IS_VALID(initialPosition) ? initialPosition : kCMTimeZero;
     // Notify each IndexedAudioSource that it's been attached to the player.
     for (int i = 0; i < [_indexedAudioSources count]; i++) {
         [_indexedAudioSources[i] attach:_player initialPos:(i == _index ? initialPosition : kCMTimeInvalid)];
@@ -1252,6 +1275,8 @@
             [self updatePosition];
             [self enqueueFrom:index];
             IndexedAudioSource *source = _indexedAudioSources[_index];
+            _soughtItem = source.playerItem;
+            _soughtTo = position;
             if (abs((int)(1000 * CMTimeGetSeconds(CMTimeSubtract(source.position, position)))) > 100) {
                 [self enterBuffering:@"seek to index"];
                 [self updatePosition];
@@ -1310,6 +1335,8 @@
             [_player pause];
         }
         _seekPos = position;
+        _soughtItem = _player.currentItem;
+        _soughtTo = position;
         //NSLog(@"seek. enter buffering. pos = %d", (int)(1000*CMTimeGetSeconds(_indexedAudioSources[_index].position)));
         // TODO: Move this into a separate method so it can also
         // be used in skip.

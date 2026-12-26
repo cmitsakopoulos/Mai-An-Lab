@@ -107,7 +107,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> Function(String path, FormatProfile? quality)? pickQuality;
 
   /// How many bits per second the song takes at the moment heard; 0 or null
-  /// when that isn't known. Only Android can tell.
+  /// when that isn't known. Android and iOS can tell.
   Future<int?> Function()? liveBitrate;
 
   /// Where songs may play: this phone first, then each Companion.
@@ -160,6 +160,7 @@ class PlayerController extends ChangeNotifier {
           });
     queue.replace(i, row);
     if (from != null) _playingFrom = true;
+    sought(); // The bitrate is of the copy before.
     if (!_needsPush) _op(() => backend.swapSource(i, row));
     _show(row);
     _queueMutated();
@@ -208,6 +209,17 @@ class PlayerController extends ChangeNotifier {
   /// Position, ticked once a second while playing and visible. Separate from
   /// [notifyListeners] so the slider can rebuild alone.
   final ValueNotifier<Duration> position = ValueNotifier(Duration.zero);
+
+  /// Counts the seeks asked for, however short, songs started over and changes
+  /// of copy ([playCurrentFrom]).
+  /// [position] alone can't tell a short one from the player correcting its
+  /// time. Only the iPhone's live bitrate listens.
+  final ValueNotifier<int> seeks = ValueNotifier(0);
+
+  /// A seek was asked for: here, or from the system past this controller.
+  void sought() {
+    if (!_disposed) seeks.value++;
+  }
 
   /// Where playback really is: the player's own position when nothing is
   /// pending ([position] isn't ticked in the background).
@@ -537,6 +549,7 @@ class PlayerController extends ChangeNotifier {
         _push(queue.currentIndex, autoplay: true);
         return;
       }
+      sought();
       _op(() async {
         await backend.seek(Duration.zero);
         await backend.play();
@@ -584,6 +597,7 @@ class PlayerController extends ChangeNotifier {
   /// Clamped half a second short of the end, so a scrub can't complete the
   /// track (which auto-advances: "scrubbing skips the song").
   void seek(Duration target) {
+    sought();
     var t = target < Duration.zero ? Duration.zero : target;
     if (duration > Duration.zero) {
       final max = duration - const Duration(milliseconds: 500);
@@ -1375,7 +1389,10 @@ class PlayerController extends ChangeNotifier {
     final cur = queue.current;
     _show(cur);
     _trackChanged(cur?.path);
-    if (!keepPosition) position.value = Duration.zero;
+    if (!keepPosition) {
+      sought();
+      position.value = Duration.zero;
+    }
     if (cur != null) {
       duration = _secs(cur.duration);
       art = backend.artFor(cur.src);
@@ -1566,6 +1583,7 @@ class PlayerController extends ChangeNotifier {
     _queueSave?.cancel();
     _posLoop?.cancel();
     position.dispose();
+    seeks.dispose();
     _onScreen.dispose();
     _messages.close();
     super.dispose();

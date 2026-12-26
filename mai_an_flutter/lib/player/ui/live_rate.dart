@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../ui/tokens.dart';
@@ -9,14 +10,19 @@ import 'player_transport.dart';
 
 /// How many kbps the song takes right now, when that changes along the way
 /// (FLAC, or a variable bitrate). Null for a constant one, while nothing is
-/// known, and on a computer or an iPhone, which don't tell.
+/// known, and on a computer, which doesn't tell.
 ///
 /// It asks every other second, and only while the song plays and [active].
-/// Paused, the last number stays.
+/// Paused, the last number stays. On an iPhone it goes after a seek and when
+/// the player doesn't know; on Android it stays until the next one.
 class LiveRate extends ValueNotifier<int?> {
-  LiveRate(this.player) : super(null) {
+  LiveRate(this.player) : _at = player.position.value, super(null) {
     _listening = Listenable.merge([player, player.onScreen, ?player.computer])
       ..addListener(_look);
+    if (_clears) {
+      player.position.addListener(_moved);
+      player.seeks.addListener(_forget);
+    }
   }
 
   final PlayerController player;
@@ -25,6 +31,12 @@ class LiveRate extends ValueNotifier<int?> {
   String _path = '';
   int _least = 0, _most = 0;
   bool _active = false, _disposed = false;
+
+  final bool _clears = defaultTargetPlatform == TargetPlatform.iOS;
+  Duration _at;
+
+  /// Counts what makes an answer still on its way one of before (iPhone).
+  int _since = 0;
 
   static const every = Duration(seconds: 2);
 
@@ -47,6 +59,7 @@ class LiveRate extends ValueNotifier<int?> {
       _path = path;
       _least = _most = 0;
       value = null;
+      if (_clears) _since++;
     }
     final run =
         _active &&
@@ -63,10 +76,34 @@ class LiveRate extends ValueNotifier<int?> {
     }
   }
 
+  /// The number on show and any answer on its way are of before.
+  void _forget() {
+    _since++;
+    value = null;
+  }
+
+  /// A seek says so itself ([PlayerController.seeks]). What is left is the song
+  /// starting over by itself, or time that went by unseen. Less than a second
+  /// back is the player correcting its time, as it does while a song loads.
+  void _moved() {
+    final step = player.position.value - _at;
+    _at = player.position.value;
+    if (step <= const Duration(seconds: -1) ||
+        step >= const Duration(seconds: 2)) {
+      _forget();
+    }
+  }
+
   Future<void> _ask(Future<int?> Function() ask) async {
-    final path = _path;
+    // A seek that still waits for the player: it would tell of before.
+    if (_clears && !player.advancing) return;
+    final path = _path, since = _since;
     final kbps = ((await ask() ?? 0) / 1000).round();
-    if (_disposed || path != _path || kbps <= 0) return;
+    if (_disposed || path != _path || since != _since) return;
+    if (kbps <= 0) {
+      if (_clears) value = null;
+      return;
+    }
     _least = _least == 0 ? kbps : math.min(_least, kbps);
     _most = math.max(_most, kbps);
     // A constant bitrate is only ever a rounding off.
@@ -79,6 +116,10 @@ class LiveRate extends ValueNotifier<int?> {
     _disposed = true;
     _timer?.cancel();
     _listening.removeListener(_look);
+    if (_clears) {
+      player.position.removeListener(_moved);
+      player.seeks.removeListener(_forget);
+    }
     super.dispose();
   }
 }

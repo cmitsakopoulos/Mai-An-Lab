@@ -12,6 +12,9 @@ class FakeBackend implements PlaybackBackend {
   final ops = <String>[];
   Duration latency = Duration.zero;
 
+  /// What a [seek] or [swapSource] waits for before it starts.
+  Future<void>? busy;
+
   /// Makes the next splice throw, like Dart's RangeError on a bad edit.
   bool failNextSplice = false;
 
@@ -151,6 +154,7 @@ class FakeBackend implements PlaybackBackend {
 
   @override
   Future<void> swapSource(int index, QueueEntry row) async {
+    if (busy case final wait?) await wait;
     await _lag();
     ops.add('swap_source');
     if (index < 0 || index >= rows.length) throw RangeError('swap');
@@ -221,6 +225,7 @@ class FakeBackend implements PlaybackBackend {
 
   @override
   Future<void> seek(Duration p) async {
+    if (busy case final wait?) await wait;
     ops.add('seek');
     position = p;
     emit();

@@ -1233,11 +1233,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // The database open may have repaired paths in the saved iPhone queue.
   if (iphoneDocuments != null && library.repository == null) await loaded;
   final p = await _startPlayer(dataDir, library, ledger);
-  if (p.backend case final AudioPlayerHandler h) {
-    h.streamSource = (uid, item) => SongAudioSource(streamer, uid, tag: item);
-    h.streamAhead = (uid) => unawaited(streamer.prefetch(uid));
-    p.liveBitrate = h.currentBitrate;
-  }
+  joinStreams(p, streamer);
   // Now playing's quality and plays-on menus (5.0 D2.7).
   p.copyChoices = (path) async {
     final uid = await songOfRow(library.repository, path);
@@ -1441,6 +1437,17 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // only: desktop runs are development until phase 8 (§7). On iOS the copy
   // lands in Files → Mai An → Music.
   if (Platform.isAndroid || Platform.isIOS) unawaited(bundles?.autoExport());
+}
+
+/// Songs streamed from other devices, for the phone's own player. [iphone] is
+/// only given by tests.
+void joinStreams(PlayerController p, SongStreamer streamer, {bool? iphone}) {
+  if (p.backend case final AudioPlayerHandler h) {
+    h.streamSource = (uid, item) => SongAudioSource(streamer, uid, tag: item);
+    h.streamAhead = (uid) => unawaited(streamer.prefetch(uid));
+    if (iphone ?? Platform.isIOS) h.sought = p.sought;
+    p.liveBitrate = h.currentBitrate;
+  }
 }
 
 /// Permissions first, as the Flet extension did (`_requestRuntimePermissions`

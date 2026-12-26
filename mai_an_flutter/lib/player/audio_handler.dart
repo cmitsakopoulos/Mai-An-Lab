@@ -1026,12 +1026,17 @@ class AudioPlayerHandler extends BaseAudioHandler
     _changed();
   }
 
+  /// iPhone only: told as a seek starts, whoever asked for it. The lock screen
+  /// and a headset seek here, past the player controller.
+  void Function()? sought;
+
   @override
   Future<void> seek(Duration position) async {
     final duration = _player.duration;
     if (duration != null && position >= duration) {
       position = duration - const Duration(milliseconds: 500);
     }
+    sought?.call();
     await _player.seek(position);
   }
 
@@ -1059,8 +1064,10 @@ class AudioPlayerHandler extends BaseAudioHandler
   }
 
   @override
-  Future<void> skipToQueueItem(int index) =>
-      _player.seek(Duration.zero, index: index);
+  Future<void> skipToQueueItem(int index) {
+    sought?.call();
+    return _player.seek(Duration.zero, index: index);
+  }
 
   @override
   Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {
@@ -1117,10 +1124,16 @@ class AudioPlayerHandler extends BaseAudioHandler
     return AudioSource.uri(uri, tag: item);
   }
 
-  /// iOS guesses where a seek in an MP3 lands unless asked to work it out,
-  /// and the lyrics would be off from there. Android finds out by itself.
+  /// iOS guesses where a seek lands in a file with no index of its own (MP3,
+  /// FLAC, bare AAC) unless asked to work it out, and the lyrics would be off
+  /// from there. Android finds out by itself.
+  ///
+  /// Never ask that of a stream, not even one whole in the cache: its bytes
+  /// come from Dart, on the thread that then waits for them, and a jump to a
+  /// FLAC could freeze the app (docs/LOG_5.3_FIXES.md, IB3).
   AudioSource _file(String path, MediaItem item) =>
-      path.toLowerCase().endsWith('.mp3')
+      path.toLowerCase().endsWith('.mp3') ||
+          Platform.isIOS && _noIndex.hasMatch(path)
       ? ProgressiveAudioSource(
           Uri.file(path),
           tag: item,
@@ -1131,6 +1144,8 @@ class AudioPlayerHandler extends BaseAudioHandler
           ),
         )
       : AudioSource.file(path, tag: item);
+
+  static final _noIndex = RegExp(r'\.(flac|aac)$', caseSensitive: false);
 
   Future<void> _setPlaylist(
     List<MediaItem> items,

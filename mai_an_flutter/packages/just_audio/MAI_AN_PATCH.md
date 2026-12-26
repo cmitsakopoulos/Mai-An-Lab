@@ -23,7 +23,16 @@ Also on Android, for lyrics that stay on time:
 
 `BitrateRenderer.java` takes the place of Media3's audio renderer and notes the size
 of each piece before decoding. `AudioPlayer.currentBitrate()` in Dart asks for the
-last two seconds heard. iOS answers null.
+last two seconds heard.
+
+On iOS, `MaianBitrate` adds up the same packets with `AVSampleBufferGenerator`.
+It answers 0 (unknown) unless the asset says
+`providesPreciseDurationAndTiming`: without it AVFoundation guesses which bytes
+belong to a time in an MP3, FLAC or bare AAC file, and both the packets and the
+place a seek lands can be seconds off. Only local files ask for it. Don't ask
+for it on a stream: AVPlayer reads everything before the place sought, and the
+proxy's bytes come from Dart, on the main thread that `seek` holds while it
+waits for them (docs/LOG_5.3_FIXES.md, IB3).
 
 On iOS, `AudioPlayer.m` attaches a MediaToolbox processing tap when it queues
 a local file. A Companion `song:` entry uses `SongAudioSource` and just_audio's
@@ -37,3 +46,5 @@ Run `tool/apple_audio/test.sh` from the Flutter app for local rendering.
 With `FLUTTER_ROOT` set, run `tool/apple_audio/test_stream.sh <booted-simulator-uuid>`
 for live playback. The fixture withholds the middle third of the song while
 the test measures processed PCM and seeks into the final third.
+`tool/apple_audio/test_bitrate.sh` checks the live bitrate and the clock after
+a seek on a Mac, with no simulator.
