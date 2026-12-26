@@ -456,6 +456,12 @@ computer off; seek in it, also from the lock screen; let the queue run from an
 M4A into it and on to a FLAC, with the equalizer and Punch on; a converted song
 on mobile data, and an ALAC, as before.
 
+## Companion tests: wait for the idle session to clear its scratch folder (ST1, proposed)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| ST1 | Wait for the fake engine’s temporary folder to disappear before test teardown removes its parent. No production code changes. | `mai_an_mac/test/host_soulseek_engine_test.dart` | macOS, Linux | No action |
+
 ## Soulseek: one rule for leaving the app (2026-12-24)
 
 **UNTESTED on devices.** A search on Android checked the VPN, logged in and

@@ -343,6 +343,7 @@ void main() {
     MacSoulseek mac({
       Duration idle = const Duration(minutes: 5),
       bool moves = false,
+      void Function(Directory)? onScratch,
     }) {
       alerts = [];
       final m = MacSoulseek(
@@ -361,7 +362,8 @@ void main() {
         identity: () async =>
             const EngineIdentity(installed: true, trusted: true),
         newGuard: guard,
-        launch: (_) async {
+        launch: (scratch) async {
+          onScratch?.call(scratch);
           final link = FakeLink(
             onDownload: (link, args) {
               if (!moves) return;
@@ -446,11 +448,18 @@ void main() {
     });
 
     test('idle: logged out with its own quiet reason', () async {
-      final m = mac(idle: const Duration(milliseconds: 30));
+      late Directory scratch;
+      final m = mac(
+        idle: const Duration(milliseconds: 30),
+        onScratch: (dir) => scratch = dir,
+      );
       await login(m);
       await m.session.goOnline(resume: true);
       m.touch();
       await pumpUntil(() => m.session.phase == SoulseekPhase.offline);
+      // The session goes offline before the idle callback deletes its folder.
+      // Let that deletion finish before tearDown removes the temporary root.
+      await pumpUntil(() => !scratch.existsSync());
       expect(m.session.lastOffline, OfflineReason.idle);
       expect(alerts, isEmpty);
       expect(links.single.closed, isTrue);
