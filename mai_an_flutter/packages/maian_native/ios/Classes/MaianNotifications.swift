@@ -144,12 +144,15 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
 
   /// The screen a job's card opens: ProgressNotifications.kt `navigateTargetFor`.
   static func defaultTarget(job: String) -> String {
+    if job.hasPrefix("soulseek") { return "soulseek" }
+    if job.hasPrefix("household-") { return "downloads" }
     switch job {
-    case "download": return "downloads"
-    case "sync": return "sync"
-    case "dsp": return "audio"
+    case "download", "receive": return "downloads"
+    case "sync", "send", "backup": return "sync"
+    case "offload", "dsp": return "audio"
     case "metadata": return "workbench"
-    default: return "home"
+    case "update", "update-engine": return "update"
+    default: return "library"
     }
   }
 

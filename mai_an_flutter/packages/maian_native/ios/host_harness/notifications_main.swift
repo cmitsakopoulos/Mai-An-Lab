@@ -122,6 +122,31 @@ struct NotificationsHarnessMain {
     check(soundOpts.contains(.sound), "F16: willPresent includes .sound for sound-bearing card")
     check(!silentOpts.contains(.sound), "F16: willPresent omits .sound for silent card")
 
+    // MARK: - N2: finished job notifications open the matching page
+
+    let expectedTargets: [(String, String)] = [
+      ("backup", "sync"),
+      ("offload", "audio"),
+      ("household-job-1", "downloads"),
+      ("soulseek-filing", "soulseek"),
+      ("soulseek-file-9", "soulseek"),
+      ("download", "downloads"),
+      ("receive", "downloads"),
+      ("sync", "sync"),
+      ("send", "sync"),
+      ("dsp", "audio"),
+      ("metadata", "workbench"),
+      ("update", "update"),
+      ("update-engine", "update"),
+      ("library-conversion", "library"),
+    ]
+    for (job, target) in expectedTargets {
+      check(
+        MaianNotifications.defaultTarget(job: job) == target,
+        "N2: \(job) -> \(target)"
+      )
+    }
+
     print("\(checks - failures)/\(checks) checks passed")
     exit(failures == 0 ? 0 : 1)
   }

@@ -151,7 +151,8 @@ class AppShellState extends State<AppShell> {
     // main.py "library": library.py's "n tracks not analysed yet" card opens
     // the Library; its Analyse button ("library:analyse") also starts the
     // on-phone analysis.
-    // iOS notifications tap through to 'home' (MaianNotifications.defaultTarget).
+    // Kept for audio_handler.dart and legacy notifications; finished-job cards
+    // open their own screens (MaianNotifications.defaultTarget).
     if (defaultTargetPlatform == TargetPlatform.iOS) {
       widget.router?.register(
         'home',

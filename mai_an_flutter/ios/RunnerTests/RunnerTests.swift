@@ -444,10 +444,19 @@ final class RunnerTests: XCTestCase {
   func testJobCardsOpenTheSameScreensAsAndroid() {
     // ProgressNotifications.kt navigateTargetFor.
     XCTAssertEqual(MaianNotifications.defaultTarget(job: "download"), "downloads")
+    XCTAssertEqual(MaianNotifications.defaultTarget(job: "receive"), "downloads")
+    XCTAssertEqual(MaianNotifications.defaultTarget(job: "household-abc"), "downloads")
     XCTAssertEqual(MaianNotifications.defaultTarget(job: "sync"), "sync")
+    XCTAssertEqual(MaianNotifications.defaultTarget(job: "send"), "sync")
+    XCTAssertEqual(MaianNotifications.defaultTarget(job: "backup"), "sync")
     XCTAssertEqual(MaianNotifications.defaultTarget(job: "dsp"), "audio")
+    XCTAssertEqual(MaianNotifications.defaultTarget(job: "offload"), "audio")
     XCTAssertEqual(MaianNotifications.defaultTarget(job: "metadata"), "workbench")
-    XCTAssertEqual(MaianNotifications.defaultTarget(job: "analysis"), "home")
+    XCTAssertEqual(MaianNotifications.defaultTarget(job: "soulseek-filing"), "soulseek")
+    XCTAssertEqual(MaianNotifications.defaultTarget(job: "update"), "update")
+    XCTAssertEqual(MaianNotifications.defaultTarget(job: "update-engine"), "update")
+    XCTAssertEqual(MaianNotifications.defaultTarget(job: "library-conversion"), "library")
+    XCTAssertEqual(MaianNotifications.defaultTarget(job: "analysis"), "library")
   }
 
   func testTapBeforeDartListensWaitsForIt() {
