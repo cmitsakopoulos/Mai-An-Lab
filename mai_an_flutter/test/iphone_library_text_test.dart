@@ -47,7 +47,10 @@ void main() {
         expect(artist.bottom, lessThanOrEqualTo(row.bottom));
         if (text <= 1.35) expect(row.height, MediaRow.height);
       },
-      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      variant: const TargetPlatformVariant({
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+      }),
     );
   }
 

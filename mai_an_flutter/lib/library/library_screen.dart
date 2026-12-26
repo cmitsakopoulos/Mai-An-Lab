@@ -235,10 +235,43 @@ class _LibraryScreenState extends State<LibraryScreen> {
         builder: (context, _) {
           final hPad = Tokens.pagePad(context);
           final showViewBar = browse.views.length >= 2;
+          // On a short, wide phone the two bars stacked above the selection
+          // and player can leave less than a song between them.
+          final size = MediaQuery.sizeOf(context);
+          final beside = _picking && size.width >= 640 && size.height < 480;
+          final search = GlassSearchBar(
+            controller: _search,
+            hintText: 'Search artists, albums, tracks…',
+            grouped: true,
+            margin: beside
+                ? const EdgeInsets.symmetric(horizontal: 8)
+                : EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
+            onChanged: controller.setQuery,
+            onClear: () {
+              _search.clear();
+              controller.setQuery('');
+            },
+          );
+          final views = Padding(
+            padding: beside
+                ? EdgeInsets.zero
+                : EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
+            child: ViewBar(
+              views: browse.views,
+              selected: browse.view,
+              onSelect: browse.setView,
+              grouped: true,
+            ),
+          );
           return PageHeader(
             title: 'Library',
             caption: _caption(),
             actions: [
+              if (beside) ...[
+                Expanded(flex: 2, child: search),
+                if (showViewBar)
+                  SizedBox(width: 48.0 * browse.views.length, child: views),
+              ],
               if (browse.view == LibraryView.playlists && controller.canWrite)
                 HeaderAction(
                   icon: Icons.add_rounded,
@@ -268,27 +301,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
             ],
             bottom: [
-              GlassSearchBar(
-                controller: _search,
-                hintText: 'Search artists, albums, tracks…',
-                grouped: true,
-                margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
-                onChanged: controller.setQuery,
-                onClear: () {
-                  _search.clear();
-                  controller.setQuery('');
-                },
-              ),
-              if (showViewBar)
-                Padding(
-                  padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
-                  child: ViewBar(
-                    views: browse.views,
-                    selected: browse.view,
-                    onSelect: browse.setView,
-                    grouped: true,
-                  ),
-                ),
+              if (!beside) ...[search, if (showViewBar) views],
               // Always there, folded to nothing between scans: a scan
               // redraws the banner only (PLAN_SCAN_UI.md S1).
               ScanBanner(state: controller.scanState),
@@ -322,7 +335,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget _body(BuildContext context) {
     final shellBottom = ShellInsets.bottomOf(context);
     final topChromeHeight = HeaderInsets.topOf(context);
-    final listBottomPad = shellBottom + (_picking ? 72.0 : 0.0) + 16.0;
+    var listBottomPad = shellBottom + (_picking ? 72.0 : 0.0) + 16.0;
+    if (_picking && MediaQuery.sizeOf(context).height < 480) {
+      // At the largest text size even one row can be taller than the gap.
+      // Keep its title and centre tappable between the two fixed bars.
+      final half = TrackRow.heightOf(context) / 2;
+      final space = MediaQuery.sizeOf(context).height - topChromeHeight;
+      listBottomPad = math.min(
+        listBottomPad,
+        math.max(0.0, space - half - math.min(half, kMinInteractiveDimension)),
+      );
+    }
 
     final content = switch (controller.state) {
       LoadState.loading => const Center(child: CircularProgressIndicator()),

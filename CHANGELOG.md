@@ -609,6 +609,10 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **The last song is easier to select with the phone on its side.** Search
+  and the view buttons share the Library title bar while selecting on a short,
+  wide screen. On Android the song rows also grow to fit large text.
+  *(Untested on devices.)*
 - **Pictures no longer flicker when an artist opens or closes** (phone). Every
   row below it was thrown away and made again, twice per tap; now the rows stay
   and only move. Albums and Genres use the same list, so they gain too.

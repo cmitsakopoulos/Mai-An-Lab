@@ -15,6 +15,18 @@ Companion (`mai_an_mac`) needs anything more. A row says when it does.
 | CW1 | The welcome page says “your phone” so the pairing instructions include iPhones. The PIN and steps are unchanged. | `mai_an_mac/src/ui/page_welcome.dart`, `test/ui_modules_test.dart` | macOS, Linux | No action |
 | CW2 | The pairing steps name what the phone shows: Add a computer → Find it nearby (PIN) or Scan its QR code. Said once, in `core.dart`; a test holds them to the phone's own labels. | `mai_an_mac/src/ui/core.dart`, `page_welcome.dart`, `page_home.dart`, `page_settings.dart`, `test/ui_modules_test.dart` | macOS, Linux | No action |
 
+## Library selection and large text (2026-12-26)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| LS1 | While selecting on a short, wide screen, search and the view switcher share the Library title row. Limit the trailing space so the last song takes a tap at the end of the list even with the mini player open. | `mai_an_flutter/lib/library/library_screen.dart`, `test/iphone_shell_sides_test.dart` | Android, iOS | Shared Dart |
+| LS2 | Library rows stay 64 high at ordinary sizes and grow for large text. Scale the title and subtitle independently for Android's nonlinear text scaling. | `mai_an_flutter/lib/ui/media_row.dart`, `lib/library/track_row.dart`, `test/iphone_library_text_test.dart` | Android, iOS | Shared Dart |
+
+The synthetic shell has 48 songs, selection and the mini player at 874 × 402.
+The test taps the final title and row centre at maximum scroll at 1×, 2× and
+3.12×. At 3.12× the two lines together are taller than the available gap.
+Untested on devices.
+
 ## iPhone small parity fixes on Build 84 (N3, N2, N5, N4, S14, T1, L1, U2, 2026-12-26, local)
 
 **UNTESTED on an iPhone or a simulator, and the app was not built here.** iOS

@@ -12,6 +12,7 @@ import 'package:mai_an_lab/core/haptics.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/browse_controller.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
+import 'package:mai_an_lab/library/track_row.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/ui/art_hero.dart';
 import 'package:mai_an_lab/player/ui/mini_player.dart';
@@ -34,7 +35,12 @@ const _setup = [
 const _side = Size(874, 402);
 const _insets = FakeViewPadding(left: 62, right: 62, bottom: 20);
 
-Future<void> _shell(WidgetTester tester, Size size, FakeViewPadding pad) async {
+Future<void> _shell(
+  WidgetTester tester,
+  Size size,
+  FakeViewPadding pad, {
+  int extraTracks = 0,
+}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
   tester.view.padding = pad;
@@ -46,7 +52,15 @@ Future<void> _shell(WidgetTester tester, Size size, FakeViewPadding pad) async {
     final repo = await LibraryRepository.open(
       path,
       writable: true,
-      fletSeed: [for (final s in _setup) (s, const [])],
+      fletSeed: [
+        for (final s in _setup) (s, const []),
+        for (var i = 3; i <= extraTracks + 2; i++)
+          (
+            'INSERT INTO tracks (album_id, title, track_num, path, added_date, duration) '
+                "VALUES (1, 'Song $i', $i, '/m/$i.flac', $i, 200)",
+            const [],
+          ),
+      ],
     );
     await repo.close();
   });
@@ -104,6 +118,46 @@ Rect _title(WidgetTester tester, String title) {
 }
 
 void main() {
+  for (final scale in [1.0, 2.0, 3.12]) {
+    testWidgets(
+      'with the mini player and selection, the last track takes a tap at the end at $scale',
+      (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        await _shell(tester, _side, _insets, extraTracks: 46);
+        final shell = tester.state<AppShellState>(find.byType(AppShell));
+        final tracks = shell.widget.library.rows;
+        expect(tracks, hasLength(48));
+        expect(find.byType(MiniPlayer), findsOneWidget);
+        shell.selection.enable(tracks.first);
+        await tester.pumpAndSettle();
+        final scroll = Scrollable.of(
+          tester.element(find.byType(TrackRow).first),
+        ).position;
+        scroll.jumpTo(scroll.maxScrollExtent);
+        await tester.pumpAndSettle();
+        expect(scroll.pixels, scroll.maxScrollExtent);
+        final last = find.text(tracks.last.title);
+        expect(last.hitTestable(), findsOneWidget);
+        await tester.tap(last);
+        await tester.pumpAndSettle();
+        expect(shell.selection.tracks, [tracks.first, tracks.last]);
+        expect(scroll.pixels, scroll.maxScrollExtent);
+
+        final row = find.byType(TrackRow).last;
+        expect(row.hitTestable(), findsOneWidget);
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(shell.selection.tracks, [tracks.first]);
+        expect(scroll.pixels, scroll.maxScrollExtent);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+      }),
+    );
+  }
+
   testWidgets(
     'on its side, pages and dock keep clear of the island',
     (tester) async {

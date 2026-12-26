@@ -37,7 +37,7 @@ class MediaRow extends StatelessWidget {
     this.look = RowLook.library,
   });
 
-  /// library.py ROW_H. An iPhone's rows grow with large text: [heightFor].
+  /// library.py ROW_H. Library rows grow with large text: [heightFor].
   static const height = 64.0;
 
   /// Search row base height (grows with system text scale so 16 px titles
@@ -49,9 +49,9 @@ class MediaRow extends StatelessWidget {
     RowLook look = RowLook.library,
   }) {
     if (look == RowLook.library) {
-      if (Theme.of(context).platform != TargetPlatform.iOS) return height;
-      // An iPhone's text goes past 3x: both lines at their full height.
-      final lines = MediaQuery.textScalerOf(context).scale(14 + 12) * 1.43;
+      // Android can scale each font size differently.
+      final scaler = MediaQuery.textScalerOf(context);
+      final lines = (scaler.scale(14) + scaler.scale(12)) * 1.43;
       return math.max(height, lines + 6);
     }
     final scale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.0);
