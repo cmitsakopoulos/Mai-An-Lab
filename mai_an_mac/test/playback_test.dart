@@ -71,7 +71,17 @@ void main() {
       ],
     });
   });
-  tearDown(() => tmp.deleteSync(recursive: true));
+  // A play notes in the background when it was: that may still be writing.
+  tearDown(() async {
+    for (var tries = 1; ; tries++) {
+      try {
+        return tmp.deleteSync(recursive: true);
+      } on FileSystemException {
+        if (tries == 20) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+  });
 
   Future<void> scanned() async {
     for (final ext in ['flac', 'm4a']) {

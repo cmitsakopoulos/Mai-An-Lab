@@ -617,6 +617,13 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   could discard the AAC copy it had just made before Companion received
   the first part of the song. It now keeps the four most recently used
   copies even when their file times match.
+- **A streamed song that is whole here plays without the other device**
+  (Companion and phone). For a moment after a song started, the Companion
+  could say the phone isn't reachable, and an app stopped at that moment
+  fetched the whole song again. Clearing streamed songs no longer leaves an
+  empty one behind.
+- **Pick a photo** on Android says so when a picture can't be read, as on
+  iPhone. Nothing happened before. *(Untested on devices.)*
 - **Pictures no longer flicker when an artist opens or closes** (phone). Every
   row below it was thrown away and made again, twice per tap; now the rows stay
   and only move. Albums and Genres use the same list, so they gain too.

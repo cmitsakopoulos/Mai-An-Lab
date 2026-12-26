@@ -512,6 +512,49 @@ void main() {
     },
   );
 
+  // The Companion's player reads the index itself, whenever it needs to know
+  // whether a song is whole here.
+  test(
+    'a song that is whole reads as whole while its index is saved',
+    () async {
+      final song = await cache.open('song', total: 3);
+      await song.write(0, [1, 2, 3]);
+      expect(await song.finish(), isTrue);
+      final index = File('${cache.dir.path}/song.json');
+      var saving = true, reads = 0;
+      final saves = () async {
+        for (var i = 0; i < 200; i++) {
+          await song.touch();
+        }
+        saving = false;
+      }();
+      while (saving) {
+        final text = index.readAsStringSync();
+        expect(text, contains('"done":true'), reason: 'read ${reads + 1}');
+        reads++;
+        await Future<void>.delayed(Duration.zero);
+      }
+      await saves;
+      expect(reads, greaterThan(100));
+      final left = cache.dir.listSync().map((f) => f.uri.pathSegments.last);
+      expect(left, unorderedEquals(['song.json', 'song.data']));
+    },
+  );
+
+  test('a song cleared just after it started does not come back', () async {
+    for (var i = 0; i < 50; i++) {
+      final song = await cache.open('song', total: 3);
+      await song.write(0, [1, 2, 3]);
+      expect(await song.finish(), isTrue);
+      final started = song.touch();
+      if (i.isOdd) await Future<void>.delayed(Duration.zero);
+      expect(await cache.clear(), 3);
+      final late = song.touch();
+      await (started, late).wait;
+      expect(cache.dir.listSync(), isEmpty, reason: 'time ${i + 1}');
+    }
+  });
+
   test('playback and prefetch share a newly created cache entry', () async {
     final handles = await Future.wait([
       cache.open('fresh', total: 4),

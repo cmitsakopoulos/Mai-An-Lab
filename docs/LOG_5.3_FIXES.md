@@ -8,6 +8,16 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Streamed songs: the index is never half written (Q2.8, P1, 2026-12-26)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| Q2.8 | A cached song's index is written beside the old one and renamed over it. It was rewritten in place: the Companion's player, reading it then, said "Pixel isn't reachable" about a song it had whole, and an app stopped then lost the song, since an index that can't be read is thrown away. Clearing waits for a save under way, and a late "played now" no longer brings a cleared song's index back. | `mai_an_core/lib/src/stream_cache.dart`, `test/stream_test.dart` | Android, iOS, macOS, Linux | Shared Dart |
+| Q2.8 | The playback tests' clean-up allows for that background save. This and the row above were the two chance failures in `playback_test.dart` on GitHub (#12, #23). | `mai_an_mac/test/playback_test.dart` | macOS, Linux | No action |
+| P1 | Android passes on why no picture came, as iPhone does since #8. | `packages/maian_native/lib/maian_native.dart`, `FletAudioServicePlugin.kt`, `test/edit_sheet_test.dart` | Android | No action |
+
+Untested on devices.
+
 ## Library counts without reading every file (LA2, 2026-12-26)
 
 | ID | Change | Files | Platforms | iOS |

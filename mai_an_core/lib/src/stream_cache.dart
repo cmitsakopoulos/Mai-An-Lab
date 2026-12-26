@@ -59,7 +59,7 @@ class StreamCache {
   ) async {
     final have = await find(key);
     if (have != null && have.total == total && have.sha == sha) return have;
-    if (have != null) await have._wipe();
+    if (have != null) await have.wipe();
     await dir.create(recursive: true);
     final e = CacheEntry._(this, key, total: total, sha: sha, ext: ext);
     e.played = _now();
@@ -158,7 +158,7 @@ class StreamCache {
       if (busy.contains(e.key)) continue;
       used -= e.held;
       freed += e.held;
-      await e._wipe();
+      await e.wipe();
     }
     return freed;
   }
@@ -169,7 +169,7 @@ class StreamCache {
     for (final e in await entries()) {
       if (busy.contains(e.key)) continue;
       freed += e.held;
-      await e._wipe();
+      await e.wipe();
     }
     return freed;
   }
@@ -224,7 +224,7 @@ class StreamCache {
 
   Future<void> _delete(String key) async {
     _open.remove(key);
-    for (final ext in const ['json', 'data']) {
+    for (final ext in const ['json', 'json.part', 'data']) {
       final f = File('${dir.path}/$key.$ext');
       if (await f.exists()) await f.delete();
     }
@@ -289,6 +289,9 @@ class CacheEntry {
   File get data => File('${_cache.dir.path}/$key.data');
   File get _index => File('${_cache.dir.path}/$key.json');
 
+  /// The next index while it is written. Not `.json`: a scan leaves it out.
+  File get _nextIndex => File('${_cache.dir.path}/$key.json.part');
+
   /// Bytes held.
   int get held => _have.fold(0, (n, p) => n + p.$2 - p.$1);
 
@@ -345,6 +348,8 @@ class CacheEntry {
 
   /// Marks it as played now (the trim order).
   Future<void> touch() => _locked(() async {
+    // Cleared while this waited: saving would bring its index back.
+    if (!identical(_cache._open[key], this)) return;
     played = _cache._now();
     await _save();
   });
@@ -384,18 +389,28 @@ class CacheEntry {
       ..addAll(merged);
   }
 
-  Future<void> _save() => _index.writeAsString(
-    jsonEncode({
-      'total': total,
-      'sha': ?sha,
-      'ext': ext,
-      'played': played,
-      'done': done,
-      'have': [
-        for (final (a, b) in _have) [a, b],
-      ],
-    }),
-  );
+  /// Written beside the index and then put in its place, so whoever reads it
+  /// meanwhile, or after the app was stopped halfway, finds a whole one. An
+  /// index that can't be read costs the song: [StreamCache.find] drops it.
+  Future<void> _save() async {
+    final next = _nextIndex;
+    await next.writeAsString(
+      jsonEncode({
+        'total': total,
+        'sha': ?sha,
+        'ext': ext,
+        'played': played,
+        'done': done,
+        'have': [
+          for (final (a, b) in _have) [a, b],
+        ],
+      }),
+    );
+    await next.rename(_index.path);
+  }
+
+  /// Throws it away, once what is being written is.
+  Future<void> wipe() => _locked(_wipe);
 
   Future<void> _wipe() async {
     _have.clear();

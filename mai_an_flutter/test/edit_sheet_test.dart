@@ -291,10 +291,7 @@ void main() {
       await tap(tester, pick);
       expect(canSave(tester), isFalse);
       await tap(tester, pick);
-      expect(
-        find.text('Unreadable.'),
-        platform == TargetPlatform.iOS ? findsOneWidget : findsNothing,
-      );
+      expect(find.text('Unreadable.'), findsOneWidget);
       expect(canSave(tester), isFalse);
       await tap(tester, pick);
       expect(find.text('Unreadable.'), findsNothing);

@@ -385,7 +385,7 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             }
         }
         picking = null
-        result.error("no_picker", "No app here can pick a picture", null)
+        result.error("no_picker", "No app here can pick a picture.", null)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
@@ -406,7 +406,7 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             }
             mainHandler.post {
                 if (out != null) pick.result.success(out)
-                else pick.result.error("unreadable", "This picture can't be read", null)
+                else pick.result.error("unreadable", "This picture can’t be read.", null)
             }
         }
         return true

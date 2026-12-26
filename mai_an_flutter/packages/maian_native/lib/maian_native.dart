@@ -349,7 +349,7 @@ abstract final class MaianNative {
     if (pictureOf case final pick?) return pick();
     if (!picksPictures) return null;
     // Unlike optional services, Edit distinguishes an unreadable photo from
-    // cancellation. Keep Android's existing null fallback on channel errors.
+    // cancellation, so why no picture came is passed on.
     try {
       return await _channel.invokeMethod<Uint8List>('pickPicture', {
         if (_picturePlatform == TargetPlatform.iOS && requestId != null)
@@ -358,14 +358,10 @@ abstract final class MaianNative {
         'maxBytes': maxBytes,
       });
     } on MissingPluginException {
-      if (_picturePlatform == TargetPlatform.android) return null;
       throw PlatformException(
         code: 'no_picker',
-        message: 'Couldn’t open Photos.',
+        message: 'Couldn’t open your photos.',
       );
-    } on PlatformException {
-      if (_picturePlatform == TargetPlatform.android) return null;
-      rethrow;
     }
   }
 
