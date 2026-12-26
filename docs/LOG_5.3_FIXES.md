@@ -693,6 +693,12 @@ conversion with the screen locked or the app in the background; Low Power
 Mode refusal; the Mac's player starting and seeking in the converted AAC;
 the metered/relay matrix in section 3 of the handoff with an iPhone.
 
+## Flutter tools: reproduce connection and quality layouts with synthetic data (IQ4, proposed)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| IQ4 | Add three optional capture tools for the Connection sheet, stream picker and quality settings. Each defaults to a fresh temporary output folder. | `mai_an_flutter/tool/ios_info_capture.dart`, `mai_an_flutter/tool/quality_ux_capture.dart`, `mai_an_flutter/tool/streaming_settings_capture.dart` | iOS, Android tooling | Phone review |
+
 ## iPhone: connection and streaming quality wording (IQ1–IQ3, 2026-12-22)
 
 iOS line (Raul), on top of `85956ba`. Wording only, behind the existing
