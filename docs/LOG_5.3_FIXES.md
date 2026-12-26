@@ -8,6 +8,12 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Companion pairing instructions (CW1, 2026-12-26)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| CW1 | The welcome page says “your phone” so the pairing instructions include iPhones. The PIN and steps are unchanged. | `mai_an_mac/src/ui/page_welcome.dart`, `test/ui_modules_test.dart` | macOS, Linux | No action |
+
 ## iPhone small parity fixes on Build 84 (N3, N2, N5, N4, S14, T1, L1, U2, 2026-12-26, local)
 
 **UNTESTED on an iPhone or a simulator, and the app was not built here.** iOS
