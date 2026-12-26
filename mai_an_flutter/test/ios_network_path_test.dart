@@ -162,6 +162,7 @@ class _Phone {
       clientFactory: (h, p, t, n) => FakeCompanionClient(mac, h, p, t),
       listenerFactory: (f) => FakeListener(f, []),
       localIp: () async => '192.0.2.2',
+      hotspotIp: (_) async => null,
       sweep: (_, _) async => const [],
       deviceName: () async => 'iPhone',
       clock: _Clock(async),
