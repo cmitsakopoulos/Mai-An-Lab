@@ -1,20 +1,15 @@
 /// A song's page (`/js/song.js`, Library 4.0 step 2.10b), as a side sheet:
 /// every field, every file with its technical facts, how it's been
-/// listened to, and its history with undo. A song the phone holds is
-/// edited on the phone (its tag editor, through the link); a song this Mac
-/// holds is edited here, and its files follow where tags are written.
+/// listened to, and its history with undo. Changing it is the Edit's
+/// (`/js/edit.js`).
 const uiSongSheetJs = r'''
 import {app} from '/js/state.js';
 import {el, icon, get, post, notify, btn, agoMs, day, mmss, dur, size} from '/js/core.js';
 import {coverArt} from '/js/covers.js';
 import {openSheet, confirmPrompt} from '/js/components.js';
-import {rpcCan} from '/js/rpc.js';
+import {openEdit, fieldName} from '/js/edit.js';
 
-const LABELS = {
-  title: 'Title', artist: 'Artist', album_artist: 'Album artist', album: 'Album', track_no: 'Track', disc_no: 'Disc',
-  year: 'Year', genre: 'Genre', composer: 'Composer', isrc: 'ISRC', lyrics: 'Lyrics', mb_recording: 'MusicBrainz recording',
-};
-const EDITABLE = ['title', 'artist', 'album_artist', 'album', 'track_no', 'disc_no', 'year', 'genre', 'composer', 'isrc'];
+const SHOWN = ['title', 'artist', 'album_artist', 'album', 'track_no', 'disc_no', 'year', 'genre', 'composer', 'isrc', 'lyrics', 'mb_recording'];
 const SOURCES = {you: 'You chose it', autoplay: 'Autoplay', playlist: 'A playlist', jarvis: 'Jarvis', station: 'A station', unknown: 'Not recorded'};
 
 let sheet = null;
@@ -26,7 +21,7 @@ export async function openSong(ref) {
   await load(ref);
 }
 
-async function load(ref, editing = false) {
+async function load(ref) {
   const s = sheet;
   const r = await fetch('/api/song?ref=' + encodeURIComponent(ref));
   if (s !== sheet) return;
@@ -37,25 +32,22 @@ async function load(ref, editing = false) {
   s.setSubtitle([f.artist, f.album].filter(Boolean).join(' · '));
   s.setBody([
     head(d),
-    editing ? form(d, ref) : fields(d),
-    editing ? null : lookUp(d),
+    fields(d),
+    lookUp(d),
     section('Files', d.files.length === 1 ? 'One copy' : d.files.length + ' copies', d.files.map(fileRow)),
     listening(d.plays),
     history(d, ref),
   ]);
-  s.setActions(editing ? [] : [
+  s.setActions([
     btn('Play', () => app.playPaths([d.ref], 0, '“' + (f.title || 'it') + '”'), 'primary', 'play'),
-    btn('Edit', () => load(ref, true), 'ghost', 'file'),
+    btn('Edit…', () => { s.close(); openEdit('song', {ref: d.ref || ref}); }, 'ghost', 'file'),
   ]);
 }
 
 function head(d) {
-  const note = 'Edit it here: the change reaches your other devices at the next sync.';
   return el('div', {class: 'song-head'},
     coverArt(d.phonePath || d.ref || '', {seed: d.fields.album || d.fields.title || '', size: 96, round: 10}),
-    el('div', {},
-      el('div', {class: 'small mute'}, note),
-      d.duration ? el('div', {class: 'small mute num'}, mmss(d.duration)) : null));
+    d.duration ? el('div', {class: 'small mute num'}, mmss(d.duration)) : null);
 }
 
 function section(title, sub, body) {
@@ -63,8 +55,8 @@ function section(title, sub, body) {
 }
 
 function fields(d) {
-  const rows = Object.entries(LABELS).filter(([k]) => d.fields[k] != null && d.fields[k] !== '').map(([k, label]) =>
-    [el('dt', {}, label), el('dd', {class: k === 'lyrics' ? 'lyrics' : ''}, String(d.fields[k]))]).flat();
+  const rows = SHOWN.filter(k => d.fields[k] != null && d.fields[k] !== '').map(k =>
+    [el('dt', {}, fieldName(k)), el('dd', {class: k === 'lyrics' ? 'lyrics' : ''}, String(d.fields[k]))]).flat();
   const sl = d.songLyrics;
   if (sl && (sl.status === 'synced' || sl.status === 'plain' || sl.status === 'instrumental')) {
     const lbl = sl.status === 'synced' ? 'Timed lyrics (SQL)' : sl.status === 'instrumental' ? 'Lyrics (SQL)' : 'Lyrics (SQL)';
@@ -72,29 +64,6 @@ function fields(d) {
     if (val) rows.push(el('dt', {}, lbl), el('dd', {class: 'lyrics'}, val));
   }
   return section('Details', null, el('dl', {class: 'song-dl'}, ...rows));
-}
-
-function form(d, ref) {
-  const inputs = {};
-  const rows = EDITABLE.map(k => {
-    const v = d.fields[k] ?? '';
-    inputs[k] = el('input', {value: String(v), type: 'text', inputmode: k.endsWith('_no') ? 'numeric' : null});
-    return [el('dt', {}, LABELS[k]), el('dd', {}, inputs[k])];
-  }).flat();
-  const save = async () => {
-    const changes = {};
-    for (const k of EDITABLE) {
-      const now = inputs[k].value.trim(), was = d.fields[k] == null ? '' : String(d.fields[k]);
-      if (now !== was) changes[k] = now;
-    }
-    if (!Object.keys(changes).length) return load(ref);
-    const r = await post('/api/song/edit', {id: d.id, changes});
-    if (!r._ok) return;
-    notify('Saved. Its files follow where tags are written.');
-    load(ref);
-  };
-  return section('Details', 'Editing', [el('dl', {class: 'song-dl edit'}, ...rows),
-    el('div', {class: 'row', style: 'gap:8px;margin-top:10px'}, btn('Save', save, 'primary'), btn('Cancel', () => load(ref), 'ghost'))]);
 }
 
 function fileRow(f) {
@@ -144,7 +113,8 @@ function listening(p) {
 
 function history(d, ref) {
   if (!d.history.length) return section('History', null, el('p', {class: 'small mute'}, 'No changes yet.'));
-  const say = v => v == null || v === '' ? '(empty)' : String(v);
+  // A cover goes by a long code.
+  const say = (k, v) => k === 'artwork' ? (v ? 'a cover' : 'none') : k === 'alone' ? (v ? 'yes' : 'no') : v == null || v === '' ? '(empty)' : String(v);
   return section('History', null, d.history.map(h => el('div', {class: 'song-rev'},
     el('div', {class: 'row', style: 'gap:8px'},
       el('b', {class: 'small'}, h.author === 'mac' ? 'Edited here' : h.author === 'undo' ? 'Undone' : h.author === 'auto' ? 'Found online' : h.author === 'picked' ? 'Found online, picked by you' : 'By ' + h.author),
@@ -155,10 +125,10 @@ function history(d, ref) {
         if (!ok) return;
         const r = await post('/api/song/undo', {id: d.id, rev: h.rev});
         if (!r._ok) return;
-        notify(r.skipped && r.skipped.length ? 'Undone, except ' + r.skipped.map(k => LABELS[k] || k).join(', ') + ' (changed again since)' : 'Undone');
+        notify(r.skipped && r.skipped.length ? 'Undone, except ' + r.skipped.map(fieldName).join(', ') + ' (changed again since)' : 'Undone');
         load(ref);
       }, 'ghost small')),
-    ...Object.entries(h.changes).map(([k, [a, b]]) => el('div', {class: 'tiny'}, el('span', {class: 'mute'}, (LABELS[k] || k) + ': '), say(a) + ' → ' + say(b))))));
+    ...Object.entries(h.changes).map(([k, [a, b]]) => el('div', {class: 'tiny'}, el('span', {class: 'mute'}, fieldName(k) + ': '), say(k, a) + ' → ' + say(k, b))))));
 }
 // ── Look it up (4.1, step 3.3) ──
 

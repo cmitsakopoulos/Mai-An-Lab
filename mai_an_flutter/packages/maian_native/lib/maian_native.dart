@@ -317,6 +317,26 @@ abstract final class MaianNative {
     };
   }
 
+  /// Whether [pickPicture] works here.
+  static bool get picksPictures => pictureOf != null || _android;
+
+  /// In place of the phone's photo picker.
+  @visibleForTesting
+  static Future<Uint8List?> Function()? pictureOf;
+
+  /// Lets the user pick one of the pictures on this phone: a square JPEG of
+  /// at most [maxPx] and [maxBytes], or null when they picked none. Throws a
+  /// [PlatformException] when it can't be read.
+  static Future<Uint8List?> pickPicture({
+    required int maxPx,
+    required int maxBytes,
+  }) async => pictureOf != null
+      ? await pictureOf!()
+      : await _invoke<Uint8List>('pickPicture', {
+          'maxPx': maxPx,
+          'maxBytes': maxBytes,
+        });
+
   /// Dates a cover in the app's cache to now, so that clearing old ones out
   /// leaves it: the screens keep its path for as long as the app runs.
   @visibleForTesting

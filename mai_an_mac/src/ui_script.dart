@@ -2,6 +2,7 @@ import 'ui/app.dart';
 import 'ui/components.dart';
 import 'ui/core.dart';
 import 'ui/download_jobs.dart';
+import 'ui/edit.dart';
 import 'ui/mac_player.dart';
 import 'ui/morph.dart';
 import 'ui/net_graph.dart';
@@ -50,6 +51,7 @@ final Map<String, String> uiModules = Map.unmodifiable({
   '/js/download_jobs.js': uiDownloadJobsJs,
   '/js/components.js': uiComponentsJs,
   '/js/covers.js': uiCoversJs,
+  '/js/edit.js': uiEditJs,
   '/js/library_files.js': uiLibraryFilesJs,
   '/js/mcp.js': uiMcpJs,
   '/js/page_access.js': uiPageAccessJs,

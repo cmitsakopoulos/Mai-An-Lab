@@ -2,33 +2,40 @@ import 'dart:async';
 import 'dart:math' show max;
 
 import 'package:flutter/material.dart';
-import 'package:mai_an_core/song_match.dart' show kShownFields;
+import 'package:mai_an_core/catalogue.dart' show Entities;
+import 'package:mai_an_core/song_match.dart'
+    show EditKind, countryLabel, kShownFields;
 
 import '../core/notify.dart';
-import '../core/py_text.dart';
+import '../library/edit_sheet.dart';
+import '../library/library_controller.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../library/library_pictures.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/app_switch.dart';
-import '../ui/glass_search_bar.dart';
 import '../ui/page_header.dart';
 import '../ui/reveal.dart';
 import '../ui/tokens.dart';
-import 'artist_editor.dart';
 import 'song_facts.dart';
 import 'song_facts_view.dart';
 import 'workbench_controller.dart';
 
 /// Settings → Metadata, one page from top to bottom: what is being looked up
-/// now, what was found (with Undo), what needs a look because nobody was sure
-/// of it, and the artists to edit by hand. Nothing is looked up unless it is
-/// switched on, and nothing unsure is used unless it is tapped.
+/// now, what was found (with Undo) and what needs a look because nobody was
+/// sure of it. Editing by hand is a long press in the Library. Nothing is looked
+/// up unless it is switched on, and nothing unsure is used unless it is tapped.
 class MetadataPage extends StatefulWidget {
-  const MetadataPage({super.key, required this.controller, this.facts});
+  const MetadataPage({
+    super.key,
+    required this.controller,
+    required this.library,
+    this.facts,
+  });
 
   final WorkbenchController controller;
+  final LibraryController library;
 
-  /// Filling in what songs lack (5.3); null leaves only editing by hand.
+  /// Filling in what songs lack (5.3); null leaves only the doubts.
   final SongFacts? facts;
 
   @override
@@ -41,14 +48,8 @@ const _few = 5;
 class _MetadataPageState extends State<MetadataPage> {
   WorkbenchController get c => widget.controller;
   SongFacts? get facts => widget.facts;
-  late final _search = TextEditingController(text: c.search);
-  final _subs = <StreamSubscription<Object?>>[];
-  final _hand = GlobalKey();
+  StreamSubscription<Object?>? _said;
   Timer? _peek;
-
-  /// Opened for an artist or genre (the Library's edit buttons): straight to
-  /// editing by hand, once it is there.
-  late bool _toHand = c.search.isNotEmpty;
 
   /// Groups shown whole, by name, and each group's rows: they unfold and
   /// fold as they come and go.
@@ -71,13 +72,8 @@ class _MetadataPageState extends State<MetadataPage> {
   void initState() {
     super.initState();
     c.addListener(_changed);
-    _subs
-      ..add(c.snacks.listen(_snack))
-      ..add(c.openEditor.listen(_edit));
+    _said = c.snacks.listen(_snack);
     c.reload().ignore();
-    if (c.takeWaitingEditor() case final row?) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _edit(row));
-    }
     if (facts case final f?) {
       f.addListener(_factsChanged);
       f.refresh().ignore();
@@ -90,45 +86,24 @@ class _MetadataPageState extends State<MetadataPage> {
     _peek?.cancel();
     facts?.removeListener(_factsChanged);
     c.removeListener(_changed);
-    c.search = '';
-    for (final s in _subs) {
-      s.cancel();
-    }
-    _search.dispose();
+    _said?.cancel();
     super.dispose();
   }
 
-  void _edit(Map<String, Object?> row) {
-    if (mounted) showArtistEditor(context, c, row).ignore();
+  /// The Edit of the artist called [name], as in the Library.
+  Future<void> _edit(Object? name) async {
+    final saved = await editItem(
+      context,
+      widget.library,
+      EditKind.artist,
+      uid: Entities.artistUid(Entities.keyOf('$name')),
+      say: (text) => _snack((text, WbTone.info)),
+    );
+    if (saved) await c.reload();
   }
 
   void _changed() {
-    if (!mounted) return;
-    if (_search.text != c.search) _search.text = c.search;
-    setState(() {});
-    if (!_toHand || !c.loaded) return;
-    _toHand = false;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final at = _hand.currentContext;
-      if (at == null || !at.mounted) return;
-      Scrollable.of(at).position.moveTo(
-        _handOffset(at),
-        duration: _still ? Duration.zero : Tokens.motionSlow,
-        curve: Tokens.curveIn,
-      );
-    });
-  }
-
-  /// Where the page has "Edit by hand" just below its header.
-  double _handOffset(BuildContext at) {
-    final p = Scrollable.of(at).position;
-    final box = at.findRenderObject()! as RenderBox;
-    final view = p.context.storageContext.findRenderObject()! as RenderBox;
-    final y = box.localToGlobal(Offset.zero, ancestor: view).dy;
-    return (p.pixels + y - HeaderInsets.topOf(context)).clamp(
-      0,
-      p.maxScrollExtent,
-    );
+    if (mounted) setState(() {});
   }
 
   void _factsChanged() {
@@ -169,7 +144,6 @@ class _MetadataPageState extends State<MetadataPage> {
       padding: EdgeInsets.symmetric(horizontal: pad),
       sliver: SliverList(delegate: SliverChildListDelegate(rows)),
     );
-    final searching = pyStrip(c.search).isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -184,29 +158,20 @@ class _MetadataPageState extends State<MetadataPage> {
                 ..._found(v, box, list),
               ],
               ..._look(v, box, list),
-              box(_handHead(), key: const ValueKey('hand')),
-              if (!c.loaded)
-                box(
-                  const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(child: CircularProgressIndicator()),
+              box(
+                Padding(
+                  padding: const EdgeInsets.only(top: 28),
+                  child: Text(
+                    'To change something yourself, hold the song, album, '
+                    'artist or playlist in your Library and tap Edit.',
+                    style: TextStyle(color: context.tones.dim, fontSize: 13),
                   ),
-                )
-              else
-                _artists(pad),
-              SliverToBoxAdapter(
-                child: SizedBox(
-                  // Room below, so the search field stays where it is while
-                  // the list under it gets short.
-                  height: searching
-                      ? max(100, MediaQuery.sizeOf(context).height * 0.6)
-                      : 100,
                 ),
               ),
+              const SliverToBoxAdapter(child: SizedBox(height: 100)),
             ],
           ),
         ),
-        Reveal(child: c.selected.isEmpty ? null : _tray()),
       ],
     );
   }
@@ -763,7 +728,8 @@ class _MetadataPageState extends State<MetadataPage> {
   ) {
     final offers = v?.offers ?? const [];
     final doubts = c.reviewRows, files = c.suggestionRows();
-    if (offers.isEmpty && doubts.isEmpty && files.isEmpty) {
+    final unknown = c.unknownRows();
+    if (offers.isEmpty && doubts.isEmpty && files.isEmpty && unknown.isEmpty) {
       _rows.remove('offers');
       return const [];
     }
@@ -779,21 +745,7 @@ class _MetadataPageState extends State<MetadataPage> {
       ],
       if (doubts.isNotEmpty) ...[
         box(_part(countOf(doubts.length, 'artist'))),
-        list(
-          _group('doubts', [
-            for (final g in doubts)
-              _Row(
-                key: ValueKey(g['artist_name']),
-                title: '${g['artist_name']}',
-                sub: '${((g['review'] as List).first as Map)['text']}',
-                onTap: () => _edit(g),
-                end: Icon(
-                  Icons.chevron_right_rounded,
-                  color: context.tones.dim,
-                ),
-              ),
-          ]),
-        ),
+        list(_group('doubts', [for (final g in doubts) _doubt(g)])),
       ],
       if (files.isNotEmpty) ...[
         box(
@@ -816,7 +768,7 @@ class _MetadataPageState extends State<MetadataPage> {
                 key: ValueKey(g['artist_name']),
                 title: '${g['artist_name']}',
                 sub: c.suggestionOf(g).join(', '),
-                onTap: () => _edit(g),
+                onTap: () => _edit(g['artist_name']).ignore(),
                 end: TextButton(
                   onPressed: () => c.accept(['${g['artist_name']}']).ignore(),
                   child: const Text('Use'),
@@ -825,8 +777,92 @@ class _MetadataPageState extends State<MetadataPage> {
           ]),
         ),
       ],
+      if (unknown.isNotEmpty) ...[
+        box(
+          _part(
+            'Artists without a genre or country: Auto-Play can’t place them',
+          ),
+        ),
+        list(
+          _group('unknown', [
+            for (final g in unknown)
+              _Row(
+                key: ValueKey(g['artist_name']),
+                title: '${g['artist_name']}',
+                sub: countOf((g['track_count'] as num?)?.toInt() ?? 0, 'song'),
+                onTap: () => _edit(g['artist_name']).ignore(),
+                end: Icon(
+                  Icons.chevron_right_rounded,
+                  color: context.tones.dim,
+                ),
+              ),
+          ]),
+        ),
+      ],
     ];
   }
+
+  /// An artist somebody should look at: each doubt with its answers.
+  Widget _doubt(Map<String, Object?> g) {
+    final name = '${g['artist_name']}';
+    return Padding(
+      key: ValueKey(name),
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _Row(
+            title: name,
+            onTap: () => _edit(name).ignore(),
+            end: Icon(Icons.chevron_right_rounded, color: context.tones.dim),
+          ),
+          for (final r in (g['review'] as List).cast<Map<String, Object?>>())
+            _answers(name, r),
+        ],
+      ),
+    );
+  }
+
+  Widget _answers(String name, Map<String, Object?> r) {
+    final same = r['kind'] == 'dup';
+    final to = '${r['suggest_country'] ?? ''}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '${r['text']}',
+          style: TextStyle(color: context.tones.dim, fontSize: 13),
+        ),
+        Wrap(
+          spacing: 8,
+          children: [
+            if (same)
+              TextButton(
+                style: _flat,
+                onPressed: () =>
+                    c.merge('${r['alias']}', '${r['canonical']}').ignore(),
+                child: const Text('Yes, make them one'),
+              )
+            else if (to.isNotEmpty)
+              TextButton(
+                style: _flat,
+                onPressed: () => c.applyFixes([name]).ignore(),
+                child: Text('Use ${countryLabel(to)}'),
+              ),
+            TextButton(
+              style: _flat,
+              onPressed: () => c.answerReview(name, r).ignore(),
+              child: Text(same ? 'No, two artists' : 'It’s right as it is'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  static final _flat = TextButton.styleFrom(
+    padding: const EdgeInsets.only(right: 12),
+  );
 
   Widget _offer(Map<String, Object?> o) {
     final uid = '${o['uid']}';
@@ -963,192 +999,6 @@ class _MetadataPageState extends State<MetadataPage> {
     // The row keeps saying it while it folds; a failure offers it again.
     if (ok) await Future<void>.delayed(Tokens.motionSong);
     if (mounted) setState(() => _taken.remove(key));
-  }
-
-  // ── by hand ───────────────────────────────────────────────────────────────
-
-  Widget _handHead() {
-    final cov = c.coverage;
-    final artists = (cov['artists'] as int?) ?? 0;
-    final missing = (cov['blocking'] as int?) ?? 0;
-    final least = c.sort == 'least';
-    return Column(
-      key: _hand,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _head(
-          'Edit by hand',
-          note:
-              '${!c.loaded || artists == 0
-                  ? ''
-                  : missing == 0
-                  ? 'Every artist has a genre or a country. '
-                  : missing == 1
-                  ? 'One of $artists artists has no genre or country, so '
-                        'Auto-Play can’t place it. '
-                  : '$missing of $artists artists have no genre or country, '
-                        'so Auto-Play can’t place them. '}'
-              'Tap an artist to edit it, hold to pick several. To edit a '
-              'song, hold it in the Library.',
-        ),
-        const SizedBox(height: 6),
-        GlassSearchBar(
-          controller: _search,
-          hintText: 'Find an artist or genre',
-          elevated: false,
-          height: 44,
-          onChanged: c.setSearch,
-        ),
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton.icon(
-            onPressed: () => c.setSort(least ? 'most' : 'least'),
-            icon: const Icon(Icons.swap_vert_rounded, size: 18),
-            label: Text(least ? 'Least known first' : 'Best known first'),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _artists(double pad) {
-    final rows = c.visible();
-    if (rows.isEmpty) {
-      return SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            pyStrip(c.search).isEmpty
-                ? 'Your library is empty.'
-                : 'No artist or genre by that name.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: context.tones.dim, fontSize: 14),
-          ),
-        ),
-      );
-    }
-    final picking = c.selected.isNotEmpty;
-    return SliverPadding(
-      // A picked row's colour reaches past its text ([_Row.pickable]).
-      padding: EdgeInsets.symmetric(horizontal: pad - 8),
-      sliver: SliverList.builder(
-        itemCount: rows.length,
-        itemBuilder: (context, i) => _artist(rows[i], picking: picking),
-      ),
-    );
-  }
-
-  Widget _artist(Map<String, Object?> g, {required bool picking}) {
-    final name = '${g['artist_name']}';
-    final genres = genreNames(g['genres']).take(3).join(', ');
-    final country = (g['country'] as String?) ?? '';
-    final n = (g['track_count'] as num?)?.toInt() ?? 0;
-    final by = switch (g['source']) {
-      'manual' => 'set by you',
-      'auto' => 'found online',
-      _ => '',
-    };
-    final facts = [
-      if (genres.isNotEmpty) genres,
-      if (country.isNotEmpty) countryLabel(country),
-    ].join(' · ');
-    final selected = c.selected.contains(name);
-    void toggle() => c.toggleSelect(name, !selected);
-    return _Row(
-      title: name,
-      sub: facts.isEmpty ? 'No genre or country' : facts,
-      subColor: facts.isEmpty ? context.warning : null,
-      extra: [countOf(n, 'song'), if (by.isNotEmpty) by].join(' · '),
-      selected: selected,
-      onTap: picking ? toggle : () => _edit(g),
-      onLongPress: toggle,
-      pickable: true,
-      end: picking
-          ? Checkbox(value: selected, onChanged: (_) => toggle())
-          : Icon(Icons.chevron_right_rounded, color: context.tones.dim),
-    );
-  }
-
-  /// What can be done with the picked artists.
-  Widget _tray() {
-    final names = c.selected.toList()..sort(pyStrCompare);
-    final flagged = [
-      for (final x in names)
-        if (c.reviewByName.containsKey(x)) x,
-    ];
-    final fixable = [
-      for (final x in flagged)
-        if (c.fixOf(x) != null) x,
-    ];
-    final waiting = {for (final g in c.suggestionRows()) g['artist_name']};
-    final fromFiles = [
-      for (final x in names)
-        if (waiting.contains(x)) x,
-    ];
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 8, 14, 10),
-      decoration: BoxDecoration(
-        color: context.tones.bg,
-        border: Border(top: BorderSide(color: context.tones.borderSubtle)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${names.length} picked',
-                    style: TextStyle(
-                      color: context.tones.text,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                TextButton(
-                  onPressed: c.clearSelection,
-                  child: const Text('Clear'),
-                ),
-              ],
-            ),
-            Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                if (fromFiles.isNotEmpty)
-                  WbGhostButton(
-                    'Use the files’ genres · ${fromFiles.length}',
-                    icon: Icons.done_all_rounded,
-                    onTap: () => c.accept(fromFiles).ignore(),
-                  ),
-                if (fixable.isNotEmpty)
-                  WbGhostButton(
-                    'Correct the country · ${fixable.length}',
-                    icon: Icons.public_rounded,
-                    onTap: () => c.applyFixes(fixable).ignore(),
-                  ),
-                if (flagged.isNotEmpty)
-                  WbGhostButton(
-                    'Looks right · ${flagged.length}',
-                    icon: Icons.check_rounded,
-                    onTap: () => c.looksRight(flagged).ignore(),
-                  ),
-                WbFilledButton(
-                  'Edit genres…',
-                  icon: Icons.edit_rounded,
-                  onTap: () => showGenrePicker(context, c, names).ignore(),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }
 
@@ -1538,35 +1388,27 @@ class _Row extends StatelessWidget {
     super.key,
     required this.title,
     this.sub = '',
-    this.subColor,
     this.extra = '',
     this.end,
     this.onTap,
-    this.onLongPress,
-    this.selected = false,
     this.tight = false,
-    this.pickable = false,
   });
 
   final String title, sub, extra;
-  final Color? subColor;
   final Widget? end;
-  final VoidCallback? onTap, onLongPress;
-  final bool selected, tight, pickable;
+  final VoidCallback? onTap;
+  final bool tight;
 
   @override
   Widget build(BuildContext context) {
-    Widget line(String text, [Color? color]) => Text(
+    Widget line(String text) => Text(
       text,
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(color: color ?? context.tones.dim, fontSize: 12.5),
+      style: TextStyle(color: context.tones.dim, fontSize: 12.5),
     );
     final body = Padding(
-      padding: EdgeInsets.symmetric(
-        vertical: tight ? 0 : 7,
-        horizontal: pickable ? 8 : 0,
-      ),
+      padding: EdgeInsets.symmetric(vertical: tight ? 0 : 7),
       child: Row(
         children: [
           Expanded(
@@ -1583,7 +1425,7 @@ class _Row extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                if (sub.isNotEmpty) line(sub, subColor),
+                if (sub.isNotEmpty) line(sub),
                 if (extra.isNotEmpty) line(extra),
               ],
             ),
@@ -1594,12 +1436,10 @@ class _Row extends StatelessWidget {
     );
     if (onTap == null) return body;
     return Material(
-      color: selected
-          ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.12)
-          : Colors.transparent,
+      color: Colors.transparent,
       borderRadius: BorderRadius.circular(Tokens.radiusControl),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(onTap: onTap, onLongPress: onLongPress, child: body),
+      child: InkWell(onTap: onTap, child: body),
     );
   }
 }

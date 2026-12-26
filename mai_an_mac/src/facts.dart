@@ -46,7 +46,6 @@ class FactsService {
       art: art ?? () => ArtWeb(userAgent: agent),
       next: (n) async => songsToFill(_cat.db, limit: n, fresh: !_onMains()),
       apply: (p) async => _own(() => applyFill(_cat, p)),
-      lend: () async => _own(() => lendToJoint(_cat)),
       review: () async => reviewing,
       matcher: matcher ?? () => SongMatcher.standard(userAgent: agent),
       allowed: () async => on && instead == null,
@@ -273,9 +272,8 @@ class FactsService {
     };
   }
 
-  /// The files' covers of these songs were edited.
-  void coversChanged(Iterable<int> songs) {
-    fileCoversChanged(_cat, songs);
+  /// A picture was taken off by hand: the file's own cover comes back.
+  void pictureOff() {
     if (_started && wanted) filler.schedule(const Duration(seconds: 2));
   }
 

@@ -98,14 +98,6 @@ void main() {
       expect(artistAgrees('Ann', ''), isFalse);
     });
 
-    test('where a credit by several comes apart', () {
-      expect(namesBefore('Ann & The Bobs, Cy'), ['Ann & The Bobs', 'Ann']);
-      expect(namesBefore('Migos/Lil Uzi Vert'), ['Migos']);
-      expect(namesBefore('Ann feat. Bo'), ['Ann']);
-      expect(namesBefore('AC/DC'), isEmpty);
-      expect(namesBefore('Ann'), isEmpty);
-    });
-
     test('titles and albums', () {
       expect(titleAgreement('XO TOUR Llif3', 'XO Tour Llif3'), 2);
       expect(titleAgreement('Somebody to Love', 'Somebody to Lov'), 1);
@@ -117,6 +109,7 @@ void main() {
       expect(titleAgreement('Rich N***a Song', 'Rich Man Song'), 0);
       expect(titleAgreement('*** Song', 'Any Song'), 0);
       expect(albumAgrees('In Utero', 'In Utero (Deluxe Edition)'), isTrue);
+      expect(albumAgrees('Unplugged', 'Unplugged (Live)'), isTrue);
       expect(albumAgrees('Days', 'Days (Part Two)'), isFalse);
       expect(albumAgrees('Oplo', 'Oplo 2'), isFalse);
       expect(albumAgrees('', ''), isFalse);
@@ -257,6 +250,32 @@ void main() {
       expect(_field(f, 'year')!.action, FieldAction.hold);
     });
 
+    test('a shop and people agree on the song, whatever the album', () {
+      final cs = [
+        _c(album: 'A Single', albumDate: '2020-01-01', trackNo: 1),
+        _c(
+          witness: Witness.community,
+          album: 'A Soundtrack',
+          firstDate: '2023-01-01',
+          trackNo: 9,
+        ),
+      ];
+      final f = _judge(_q, cs);
+      expect(f.verdict, Verdict.sure);
+      // Nothing of the wrong album is filled in.
+      expect(f.fields.where((x) => x.action == FieldAction.fill), isEmpty);
+      expect(f.covers, isEmpty);
+      // Two shops are one witness; a length that is off is no proof.
+      expect(_judge(_q, [cs.first]).verdict, Verdict.unsure);
+      expect(
+        _judge(_q, [
+          cs.first,
+          _c(witness: Witness.community, album: 'B', seconds: 206),
+        ]).verdict,
+        Verdict.unsure,
+      );
+    });
+
     test('a field emptied on purpose stays empty', () {
       const q = SongQuery(
         id: 1,
@@ -305,8 +324,6 @@ void main() {
         for (final x in f.fields) x.field: [x.action.name, x.value],
       }, fixture['fields']);
       expect(f.covers, ['https://img/cover/cd/1.jpg']);
-      // The song is by two artists: Ann's picture isn't theirs.
-      expect(f.artistPicture, isNull);
       expect(db.select('SELECT total_changes() AS n').first['n'], before);
     });
 
@@ -331,17 +348,20 @@ void main() {
               artist: 'Ann',
               album: 'Days',
               seconds: 200,
+              artists: [
+                ArtistWant('a:ann', ['Ann'], picture: true),
+              ],
             ),
           ]).single;
 
       final real = await found('cd', 'ab');
       expect(real.covers, isNotEmpty);
-      expect(real.artistPicture, isNotNull);
+      expect(real.artists['a:ann']!.picture, isNotNull);
       for (final hash in ['', none]) {
         final f = await found(hash, hash);
         expect(f.verdict, real.verdict);
         expect(f.covers, isEmpty, reason: hash);
-        expect(f.artistPicture, isNull, reason: hash);
+        expect(f.artists['a:ann']!.picture, isNull, reason: hash);
       }
     });
 

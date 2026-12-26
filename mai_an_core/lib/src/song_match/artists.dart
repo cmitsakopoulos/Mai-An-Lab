@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../entities.dart';
-import 'names.dart';
 import 'sources.dart';
 
 /// What is known about artists (5.3): genres and a country, in the library's
@@ -19,7 +18,6 @@ class ArtistAnswer {
     this.facts, {
     this.known = false,
     this.later = false,
-    this.own = true,
   });
 
   final String uid;
@@ -30,81 +28,28 @@ class ArtistAnswer {
 
   /// It couldn't be asked: tried again in a few hours.
   final bool later;
-
-  /// False when [facts] are those of the lead of a joint name.
-  final bool own;
 }
 
-/// The library's artists by name, to tell who leads a joint one.
-class ArtistBook {
-  ArtistBook(Database db) {
-    for (final r in db.select(
-      'SELECT a.*, EXISTS (SELECT 1 FROM song_artists s '
-      'WHERE s.artist_id = a.id) OR EXISTS (SELECT 1 FROM albums b '
-      'WHERE b.artist_id = a.id) AS used FROM artists a',
-    )) {
-      _byKey['${r['fold']}'] = _byId[r['id'] as int] = r;
-    }
-    for (final r in db.select(
-      'SELECT alias_key, artist_id FROM artist_aliases',
-    )) {
-      if (_byId[r['artist_id']] case final a?) _byKey['${r['alias_key']}'] = a;
-    }
-  }
-  final _byId = <int, Row>{}, _byKey = <String, Row>{};
-
-  /// Those with a song or an album.
-  Iterable<Row> get used => _byId.values.where((a) => a['used'] == 1);
-
-  /// Whether [name] is what [a] is called, or an alias of it.
-  bool isCalled(Row a, String name) =>
-      _byKey[Entities.keyOf(name)]?['id'] == a['id'];
-
-  /// Who leads "Ann & The Bobs, Cy": the artist of the library called "Ann &
-  /// The Bobs", else "Ann", with songs or albums and, with [has], that. Null
-  /// for a name in one piece, or when nobody of them is there.
-  Row? lead(String name, {bool Function(Row a)? has}) {
-    final self = _byKey[Entities.keyOf(name)];
-    for (final n in namesBefore(name)) {
-      final a = _byKey[Entities.keyOf(n)];
-      if (a == null || a['used'] != 1 || a['id'] == self?['id']) continue;
-      if (has == null || has(a)) return a;
-    }
-    return null;
-  }
-}
-
-/// Gives artists with a joint name ("Ann & Bo") the genres and country of
-/// their lead, where they have none. Returns which got some, by uid.
-Set<String> lendFacts(Database db, ArtistBook book) {
-  final emptied = emptiedArtistFacts(db);
-  final out = <String>{};
-  for (final a in book.used) {
-    final uid = a['uid'] as String, name = '${a['name']}';
-    if (namesBefore(name).isEmpty) continue;
-    final fills = <String, Object?>{};
-    for (final f in const ['genres', 'country']) {
-      if (!artistBlank(a[f]) || emptied.contains('$uid|$f')) continue;
-      final from = book.lead(name, has: (l) => !artistBlank(l[f]));
-      if (from == null) continue;
-      fills[f] = from[f];
-      if (f == 'country' && !artistBlank(from['area'])) {
-        fills['area'] = from['area'];
-      }
-    }
-    if (fills.isEmpty) continue;
-    db.execute(
-      'UPDATE artists SET ${fills.keys.map((f) => '$f = ?').join(', ')}, '
-      'found = ? WHERE uid = ?',
-      [...fills.values, _list(_found(a['found'])..addAll(fills.keys)), uid],
-    );
-    out.add(uid);
-  }
-  return out;
-}
+/// The artist `ar` has songs: the row of a joint name that came apart hasn't.
+const kHasSongs =
+    'EXISTS (SELECT 1 FROM song_artists sa '
+    "WHERE sa.artist_id = ar.id AND sa.role = 'main')";
 
 /// The key of an artist's facts in `art_lookups`, beside the artist's picture.
 String artistFactsKey(String uid) => 'f:$uid';
+
+/// The names in an artist's `genres`, JSON.
+List<String> artistGenres(Object? json) {
+  if (json is! String || json.isEmpty) return const [];
+  try {
+    return [
+      for (final g in jsonDecode(json) as List)
+        if (g is Map) '${g['name']}',
+    ];
+  } catch (_) {
+    return const [];
+  }
+}
 
 bool artistBlank(Object? v) => v == null || v == '' || v == '[]';
 
@@ -124,50 +69,15 @@ Set<String> emptiedArtistFacts(Database db) =>
           '${r['key']}|${r['field']}',
       };
 
-/// Artist [a] (as it was) now says [now] of its genres or country: joint names
-/// that had these from it ([lendFacts]) say the same.
-void _lentFollow(Database db, Row a, Map<String, Object?> now) {
-  if (now.isEmpty) return;
-  final book = ArtistBook(db);
-  for (final to in book.used) {
-    final name = '${to['name']}', found = _found(to['found']);
-    if (found.isEmpty || namesBefore(name).isEmpty) continue;
-    final set = <String, Object?>{
-      for (final MapEntry(key: f, value: v) in now.entries)
-        if (found.contains(f) &&
-            to[f] == a[f] &&
-            to[f] != v &&
-            book.lead(name, has: (l) => !artistBlank(l[f]))?['id'] == a['id'])
-          f: v,
-    };
-    if (set.isEmpty) continue;
-    if (set.containsKey('country')) set['area'] = null;
-    db.execute(
-      'UPDATE artists SET ${set.keys.map((f) => '$f = ?').join(', ')}, '
-      'found = ? WHERE id = ?',
-      [
-        ...set.values,
-        _list(
-          found..removeAll({
-            for (final e in set.entries)
-              if (artistBlank(e.value)) e.key,
-          }),
-        ),
-        to['id'],
-      ],
-    );
-  }
-}
-
 /// Writes [facts] where the artist [uid] has nothing. Returns whether genres
-/// or a country came with it. Without its id when they aren't its [own].
-bool fillArtist(Database db, String uid, ArtistFacts facts, {bool own = true}) {
+/// or a country came with it.
+bool fillArtist(Database db, String uid, ArtistFacts facts) {
   final a = db.select('SELECT * FROM artists WHERE uid = ?', [uid]).firstOrNull;
   if (a == null) return false;
   final emptied = emptiedArtistFacts(db);
   final fills = <String, String>{
     for (final (f, v) in [
-      ('mbid', own ? facts.id : null),
+      ('mbid', facts.id),
       ('country', facts.country),
       ('area', facts.area),
       (
@@ -238,10 +148,6 @@ bool setArtist(
       : jsonEncode([
           for (final n in names) {'name': n, 'count': 1},
         ]);
-  _lentFollow(db, a, {
-    if (genres != null) 'genres': says,
-    if (country != null) 'country': cc.isEmpty ? null : cc,
-  });
   db.execute(
     'UPDATE artists SET genres = ?, country = ?, area = ?, found = ? '
     'WHERE id = ?',
@@ -260,21 +166,18 @@ bool setArtist(
 /// `{uid, artist, genres: [name], country}`.
 List<Map<String, Object?>> foundArtists(Database db, {int limit = 100}) => [
   for (final r in db.select(
-    'SELECT a.uid, a.name, a.genres, a.country, a.found FROM artists a '
-    "LEFT JOIN sync_log l ON l.entity = 'artist' AND l.key = a.uid "
-    "AND l.field = 'found' WHERE a.found IS NOT NULL "
-    "AND (a.found LIKE '%genres%' OR a.found LIKE '%country%') "
-    'ORDER BY l.clock DESC, a.id DESC LIMIT ?',
+    'SELECT ar.uid, ar.name, ar.genres, ar.country, ar.found FROM artists ar '
+    "LEFT JOIN sync_log l ON l.entity = 'artist' AND l.key = ar.uid "
+    "AND l.field = 'found' WHERE $kHasSongs "
+    "AND (ar.found LIKE '%genres%' OR ar.found LIKE '%country%') "
+    'ORDER BY l.clock DESC, ar.id DESC LIMIT ?',
     [limit],
   ))
     {
       'uid': r['uid'],
       'artist': r['name'],
       if (_found(r['found']).contains('genres'))
-        'genres': [
-          for (final g in jsonDecode('${r['genres'] ?? '[]'}') as List)
-            if (g is Map) '${g['name']}',
-        ],
+        'genres': artistGenres(r['genres']),
       if (_found(r['found']).contains('country')) 'country': r['country'],
     },
 ];
@@ -282,30 +185,17 @@ List<Map<String, Object?>> foundArtists(Database db, {int limit = 100}) => [
 int foundArtistCount(Database db) =>
     db
             .select(
-              "SELECT COUNT(*) FROM artists WHERE found LIKE '%genres%' "
-              "OR found LIKE '%country%'",
+              'SELECT COUNT(*) FROM artists ar WHERE $kHasSongs AND '
+              "(found LIKE '%genres%' OR found LIKE '%country%')",
             )
             .first
             .columnAt(0)
         as int;
 
-/// Takes back what was found of artist [uid], or of all: it stays empty. What
-/// it lent to joint names ([lendFacts]) goes with it. Returns how many artists
-/// changed.
+/// Takes back what was found of artist [uid], or of all: it stays empty.
+/// Returns how many artists changed.
 int undoArtists(Database db, {String? uid}) {
   var n = 0;
-  if (uid != null) {
-    final a = db.select('SELECT * FROM artists WHERE uid = ?', [
-      uid,
-    ]).firstOrNull;
-    if (a != null) {
-      final had = _found(a['found']);
-      _lentFollow(db, a, {
-        for (final f in const ['genres', 'country'])
-          if (had.contains(f)) f: null,
-      });
-    }
-  }
   for (final r in db.select(
     'SELECT id, found FROM artists WHERE found IS NOT NULL '
     '${uid == null ? '' : 'AND uid = ?'}',

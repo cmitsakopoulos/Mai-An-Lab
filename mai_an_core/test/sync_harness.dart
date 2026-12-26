@@ -188,6 +188,7 @@ Map<String, Object?> dump(Dev d) {
       'SELECT al.*, ar.fold AS afold FROM albums al JOIN artists ar ON ar.id = al.artist_id',
     ))
       '${r['afold']}|${r['fold']}': {
+        'title': r['title'],
         'year': r['year'],
         'genre': r['genre'],
         for (final f in albumSyncFields) f: r[f],

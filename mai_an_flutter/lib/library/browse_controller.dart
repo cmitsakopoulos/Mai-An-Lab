@@ -302,8 +302,12 @@ class BrowseController extends ChangeNotifier {
   }
 
   /// An album's tracks in disc order (`get_tracks_by_album`).
-  Future<List<Track>> albumTracks(AlbumRow a) async =>
-      await library.repository?.tracksByAlbum(a.title, a.artist) ?? const [];
+  Future<List<Track>> albumTracks(AlbumRow a) async => [
+    ...?(await library.repository?.tracksByAlbum(
+      a.title,
+      a.artist,
+    ))?.where(a.has),
+  ];
 
   /// A genre's tracks, newest first (`get_tracks_by_genre`): what its play
   /// button queues.
@@ -497,7 +501,7 @@ class BrowseController extends ChangeNotifier {
         final tracks = await albumTracks(album);
         // The album's songs this phone lacks sit among its tracks, in order,
         // grey; what plays is only the files here.
-        final shown = [...tracks, ...library.greyOfAlbum(album.id)];
+        final shown = [...tracks, ...library.greyOfAlbum(album)];
         if (shown.length > tracks.length) {
           int no(Track t) => t.trackNum ?? 1 << 30;
           // Stable: files here before a grey song of the same number.
@@ -586,8 +590,8 @@ class BrowseController extends ChangeNotifier {
   Future<String?> addToPlaylist(int id, List<String> paths) =>
       _playlistWrite((r) => r.addTracksToPlaylist(id, paths));
 
-  Future<String?> updatePlaylist(int id, {String? name, String? color}) =>
-      _playlistWrite((r) => r.updatePlaylist(id, name: name, color: color));
+  /// A playlist was changed in its Edit.
+  Future<void> playlistEdited() => _playlistsChanged();
 
   Future<String?> deletePlaylist(int id) =>
       _playlistWrite((r) => r.deletePlaylist(id));

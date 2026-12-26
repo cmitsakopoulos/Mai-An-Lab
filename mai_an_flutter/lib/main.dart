@@ -6,7 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mai_an_core/soulseek/notifier.dart' show soulseekLog;
 import 'package:mai_an_core/friends.dart' show PresetKind, sendablePresets;
-import 'package:mai_an_core/song_match.dart' show ArtWeb;
+import 'package:mai_an_core/song_match.dart'
+    show ArtWeb, DeezerSource, MusicBrainzSource, PictureSource;
 import 'package:maian_native/maian_native.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -39,10 +40,10 @@ import 'downloads/download_queue.dart';
 import 'library/browse_controller.dart';
 import 'library/playlist_undo.dart';
 import 'library/library_controller.dart';
+import 'library/edit_sheet.dart';
 import 'library/library_pictures.dart';
-import 'library/playlist_cover.dart' show coverFileFor, forgetCoverArt;
+import 'library/playlist_cover.dart' show coverFileFor;
 import 'library/song_cover.dart' show SongCovers;
-import 'library/track_menu.dart' show sidecarCover;
 import 'metadata/metadata_service.dart';
 import 'metadata/song_facts.dart';
 import 'metadata/workbench_controller.dart';
@@ -120,7 +121,6 @@ import 'sync/maintenance_rpc.dart';
 import 'sync/file_range_rpc.dart';
 import 'sync/dsp_rpc.dart';
 import 'sync/catalogue_rpc.dart';
-import 'sync/metadata_rpc.dart';
 import 'sync/now_share.dart';
 import 'sync/queue_share.dart';
 import 'sync/reachability.dart';
@@ -323,7 +323,6 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       ? WorkbenchController(
           repository: () => library.repository,
           service: metadata,
-          prefs: syncPrefs,
         )
       : null;
   // Soulseek (docs/SOULSEEK_INVESTIGATION.md): offline until the user
@@ -751,38 +750,6 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
         });
       }
     };
-  // MusicBrainz covers for the Mac's tag editor (4.2.0), rate-limited.
-  final coverFetcher = ReleaseFetcher();
-  Future<void> Function(List<String> paths)? coversEdited;
-  RemoteMetadataService(
-    repository: () => library.repository,
-    metadata: metadata,
-    workbench: workbench,
-    reloadLibrary: library.reload,
-    downloadBlob: (handle) {
-      final client = sync.client;
-      if (client == null) {
-        throw const RpcException(
-          RpcException.unavailable,
-          'Phone is not connected to the computer',
-        );
-      }
-      return client.downloadRpcBlob(handle);
-    },
-    folderCover: sidecarCover,
-    // New or removed artwork from the Mac (4.2.0): every cache that holds
-    // the old picture lets it go.
-    coversChanged: (paths) {
-      forgetCoverArt();
-      final b = player.value?.backend;
-      if (b is AudioPlayerHandler) b.forgetArt(paths);
-      unawaited(coversEdited?.call([...paths]));
-      PaintingBinding.instance.imageCache
-        ..clear()
-        ..clearLiveImages();
-    },
-    coverOptions: coverFetcher.coverCandidates,
-  ).registerRpc(sync.rpc);
   // The phone's review list on the Mac (4.0 step 2.8); a settle is followed
   // by a quiet scan, whose projection pass rewrites the files behind.
   RemoteCatalogueService(
@@ -1146,6 +1113,16 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
         )
       : null;
   if (songFacts != null) {
+    // Kept, so that MusicBrainz is asked no faster than it wants.
+    final pictures = <PictureSource>[
+      DeezerSource(userAgent: factsAgent),
+      MusicBrainzSource(userAgent: factsAgent),
+    ];
+    LibraryEdits.setUp(
+      sources: () => pictures,
+      web: () => ArtWeb(userAgent: factsAgent),
+      factsChanged: () => metadata.refreshWalkModels().ignore(),
+    );
     LibraryPictures.setUp(
       repository: () => library.repository,
       web: () => ArtWeb(userAgent: factsAgent),
@@ -1169,7 +1146,6 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
         b.libraryCoversChanged();
       }
     });
-    coversEdited = songFacts.coversEdited;
     library.onIndexed = songFacts.schedule;
   }
   settingsDeps = SettingsDeps(

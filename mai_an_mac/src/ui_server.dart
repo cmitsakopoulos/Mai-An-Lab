@@ -14,7 +14,6 @@ import 'package:mai_an_core/catalogue.dart'
         isInside,
         isPlainName,
         musicHere,
-        projectSongsArtwork,
         songIdForRef,
         storedLyrics;
 import 'package:mai_an_core/party.dart';
@@ -29,9 +28,9 @@ import 'package:sqlite3/sqlite3.dart' show SqliteException;
 import 'home.dart';
 import 'folder_browser.dart';
 import 'layout_here.dart' show LibraryLayout;
+import 'library_edit.dart' show EditRefused, LibraryEdit;
 import 'library_link.dart';
 import 'library_where.dart';
-import 'cover_search.dart';
 import 'os/os.dart';
 import 'page_access.dart';
 import 'peers.dart';
@@ -1083,16 +1082,6 @@ class UiServer {
           'application/json',
           jsonEncode({'covers': server.picturesFor(names)}),
         );
-      // A cover was edited on these tracks: ask the phone again next time.
-      case '/api/covers/forget':
-        final b = await _body(req);
-        final raw = b['paths'];
-        if (raw is! List) return _bad(req, 'Missing paths');
-        server.covers.forget([
-          for (final p in raw.take(2000))
-            if (p is String && p.isNotEmpty) p,
-        ]);
-        return _ok(req);
       case '/api/rotate-pin':
         server.rotatePin();
         return _ok(req);
@@ -1921,36 +1910,24 @@ class UiServer {
           'application/json',
           jsonEncode(server.facts.act(await _body(req))),
         );
-      case '/api/song/edit':
       case '/api/song/undo':
         final b = await _body(req);
-        final id = b['id'];
+        final id = b['id'], rev = b['rev'];
         if (id is! int) return _bad(req, 'Which song?');
-        final edit = path == '/api/song/edit';
-        final changes = b['changes'], rev = b['rev'];
-        if (edit && changes is! Map) return _bad(req, 'What changed?');
-        if (!edit && rev is! int) return _bad(req, 'Which change?');
-        final Map<String, Object?> out;
+        if (rev is! int) return _bad(req, 'Which change?');
         try {
-          if (edit) {
-            out = {
-              'rev': server.songPage.edit(
-                id,
-                (changes as Map).cast<String, Object?>(),
-              ),
-            };
-          } else {
-            final r = server.songPage.undo(id, rev as int);
-            out = {'rev': r.rev, 'skipped': r.skipped};
-          }
+          final r = server.songPage.undo(id, rev);
           // The files follow (only where tags are written).
           server.locations.projectSoon(after: const Duration(seconds: 1));
-        } on ArgumentError catch (e) {
-          return _bad(req, '${e.message}: ${e.invalidValue}');
+          return _send(
+            req,
+            200,
+            'application/json',
+            jsonEncode({'rev': r.rev, 'skipped': r.skipped}),
+          );
         } on StateError catch (e) {
           return _bad(req, e.message);
         }
-        return _send(req, 200, 'application/json', jsonEncode(out));
       case '/api/meta/song/batch':
         final b = await _body(req);
         final rawIds = b['ids'];
@@ -1959,9 +1936,12 @@ class UiServer {
           return _bad(req, 'Missing ids or changes');
         }
         final ids = [
-          for (final x in rawIds.take(500))
+          for (final x in rawIds)
             if (x is int) x,
         ];
+        if (ids.length > LibraryEdit.maxSongs) {
+          return _bad(req, 'That is too many songs at once');
+        }
         if (ids.isEmpty) return _bad(req, 'Select at least one song');
         final Map<String, Object?> out;
         try {
@@ -1980,91 +1960,25 @@ class UiServer {
           return _bad(req, e.message);
         }
         return _send(req, 200, 'application/json', jsonEncode(out));
-      case '/api/meta/covers/search':
+      // The Edit (5.3; library_edit.dart): what is there, the pictures online
+      // to choose from, and saving.
+      case '/api/edit':
+      case '/api/edit/pictures':
+      case '/api/edit/save':
         final b = await _body(req);
-        final album = '${b['album'] ?? ''}'.trim();
-        final artist = '${b['artist'] ?? ''}'.trim();
-        if (album.isEmpty) return _bad(req, 'Fill in an album name first');
         try {
-          final opts = await server.coverSearch.options(
-            album: album,
-            artist: artist,
-          );
           return _send(
             req,
             200,
             'application/json',
-            jsonEncode({'options': opts}),
+            jsonEncode(switch (path) {
+              '/api/edit' => server.edit.read(b),
+              '/api/edit/save' => await server.edit.save(b),
+              _ => {'offers': await server.edit.pictures(b)},
+            }),
           );
-        } on CoverSearchError catch (e) {
+        } on EditRefused catch (e) {
           return _bad(req, e.message);
-        }
-      case '/api/meta/artwork':
-        final b = await _body(req);
-        final rawIds = b['songIds'];
-        if (rawIds is! List) return _bad(req, 'Missing songIds');
-        final songIds = [
-          for (final x in rawIds.take(500))
-            if (x is int) x,
-        ];
-        if (songIds.isEmpty) return _bad(req, 'Select at least one song');
-        final remove = b['remove'] == true;
-        final handle = b['blobHandle'] as String?;
-        String? artKey;
-        File? tmpCover;
-        try {
-          if (!remove) {
-            final blob = handle == null ? null : server.blobs.get(handle);
-            if (blob == null) return _bad(req, 'Missing cover image blob');
-            artKey = await server.storeArtBytes(blob.bytes);
-            if (artKey == null) return _bad(req, 'Image must be JPEG or PNG');
-            server.home.tmp.createSync(recursive: true);
-            tmpCover = File(
-              '${server.home.tmp.path}/cov_${DateTime.now().microsecondsSinceEpoch}.jpg',
-            )..writeAsBytesSync(blob.bytes);
-          }
-          final proj = projectSongsArtwork(
-            server.home.catalogue,
-            songIds,
-            coverPath: tmpCover?.path,
-            removeCover: remove,
-          );
-          server.facts.coversChanged(songIds);
-          final ph = List.filled(songIds.length, '?').join(',');
-          final phonePaths = <String>[
-            for (final r in server.home.catalogue.db.select(
-              "SELECT f.path FROM files f JOIN locations l ON l.id = f.location_id "
-              "WHERE f.song_id IN ($ph) AND l.kind = 'phone'",
-              songIds,
-            ))
-              if (r['path'] is String && (r['path'] as String).isNotEmpty)
-                r['path'] as String,
-          ];
-          final refs = [...phonePaths, for (final id in songIds) 'song:$id'];
-          if (remove) {
-            server.covers.forget(refs);
-          } else if (artKey != null) {
-            server.covers.remember(refs, artKey);
-          }
-          return _ok(req, {
-            'key': artKey,
-            'written': proj.written,
-            'unsupported': proj.unsupported,
-            'failed': proj.failed.length,
-            if (proj.failed.isNotEmpty)
-              'errors': proj.failed.entries
-                  .take(10)
-                  .map((e) => '${e.key}: ${e.value}')
-                  .toList(),
-            'phonePaths': phonePaths,
-            'refs': refs,
-          });
-        } finally {
-          if (tmpCover != null && tmpCover.existsSync()) {
-            try {
-              tmpCover.deleteSync();
-            } catch (_) {}
-          }
         }
       case '/api/road':
         // Where everything on the drawer's road sits, by the phone's own
@@ -2205,7 +2119,6 @@ class UiServer {
           settled = server.locations.settle(
             ids.cast<int>(),
             accept: b['accept'] as bool,
-            appliedThere: b['applied_there'] == true,
           );
         } on StateError catch (e) {
           return _bad(req, e.message);

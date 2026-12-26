@@ -9,6 +9,7 @@ import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmAction, hasOpenOverlay} from '/js/components.js';
 import {openSong} from '/js/song.js';
 import {sendToFriend} from '/js/friends.js';
+import {openEdit} from '/js/edit.js';
 import {mountLyrics, showLyrics, tickLyrics} from '/js/lyrics.js';
 import {mountRoad, showRoad, tickRoad, freshRoutes} from '/js/road.js';
 import {
@@ -145,12 +146,11 @@ function miniMenu(b) {
   const n = app.NP;
   if (!n) return [];
   const mac = isMac();
-  const phonePath = !mac && n.path && !macOnly(n.path);
   return [
     {label: 'Song details…', icon: 'info', disabled: !n.path, run: () => openSong(n.path)},
     {label: 'Add to a playlist…', icon: 'addpl', disabled: !n.path, run: () => app.addToPlaylist(b, [n.path], '“' + (n.title || 'It') + '”')},
     n.path && app.S?.friends?.can_send ? {label: 'Send to a friend…', icon: 'send', run: () => sendToFriend(n.path, '“' + (n.title || 'It') + '”', npPos())} : null,
-    phonePath ? {label: 'Edit tags…', icon: 'file', disabled: !rpcCan(app.S, 'meta.apply'), run: () => app.openTrackTagEditor([n.path])} : null,
+    {label: 'Edit…', icon: 'file', disabled: !n.path, run: () => openEdit('song', {ref: n.path})},
     !mac && rpcCan(app.S, 'dsp.state') ? {label: 'Sound: EQ and Punch…', icon: 'sliders', run: () => go('audio')} : null,
     '-',
     {note: 'Space plays or pauses · ← → jump 10 s · ⇧← ⇧→ skip'},

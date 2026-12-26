@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/py_text.dart';
 import '../data/library_repository.dart';
 import '../ui/tokens.dart';
-import 'browse_view.dart' show playlistAccent, playlistColor;
+import 'browse_view.dart' show playlistAccent;
 import 'smart_playlists.dart';
 import '../ui/frost.dart';
 
@@ -150,117 +150,6 @@ class _NameDialogState extends State<_NameDialog> {
             onPressed: _busy ? null : _submit,
             child: Text(widget.confirmLabel),
           ),
-      ],
-    );
-  }
-}
-
-/// dialogs.py `PlaylistEditorDialog`: name and accent colour. [onSave] gets
-/// the name as typed (Flet doesn't strip it; an empty one is left alone)
-/// and the colour picked, which starts at the playlist's own or the default
-/// orange.
-Future<void> showPlaylistEditor(
-  BuildContext context, {
-  required PlaylistRow playlist,
-  required void Function(String name, String color) onSave,
-}) => showDialog<void>(
-  context: context,
-  builder: (dialog) => _EditorDialog(playlist: playlist, onSave: onSave),
-);
-
-class _EditorDialog extends StatefulWidget {
-  const _EditorDialog({required this.playlist, required this.onSave});
-  final PlaylistRow playlist;
-  final void Function(String name, String color) onSave;
-
-  @override
-  State<_EditorDialog> createState() => _EditorDialogState();
-}
-
-class _EditorDialogState extends State<_EditorDialog> {
-  late final _name = TextEditingController(text: widget.playlist.displayName);
-  late String _color = widget.playlist.color ?? kPlaylistColorHex;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final playlistAccent = CategoryPalette.of(context).playlist;
-    return AlertDialog(
-      backgroundColor: context.tones.surface,
-      title: const Text('Customize Playlist'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextField(
-            controller: _name,
-            decoration: InputDecoration(
-              labelText: 'Playlist Name',
-              fillColor: context.tones.surface,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(Tokens.radiusControl),
-                borderSide: BorderSide(color: context.tones.border),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(Tokens.radiusControl),
-                borderSide: BorderSide(color: playlistAccent),
-              ),
-            ),
-          ),
-          const SizedBox(height: 15),
-          Text(
-            'Accent Color',
-            style: TextStyle(color: context.tones.dim, fontSize: 12),
-          ),
-          const SizedBox(height: 15),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              for (final c in kPlaylistColors)
-                GestureDetector(
-                  onTap: () => setState(() => _color = c),
-                  child: Container(
-                    key: ValueKey('color $c'),
-                    width: 24,
-                    height: 24,
-                    decoration: BoxDecoration(
-                      color: playlistColor(c),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        width: 2,
-                        color: c == _color
-                            ? context.tones.text
-                            : Colors.transparent,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: playlistAccent,
-            foregroundColor: context.tones.bg,
-          ),
-          onPressed: () {
-            Navigator.pop(context);
-            widget.onSave(_name.text, _color);
-          },
-          child: const Text('Save'),
-        ),
       ],
     );
   }

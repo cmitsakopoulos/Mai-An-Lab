@@ -14,6 +14,7 @@ import 'package:mai_an_core/catalogue.dart' show DeviceCan;
 import 'package:mai_an_core/song_match.dart';
 import 'package:mai_an_lab/core/app_config.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/library/library_pictures.dart';
 import 'package:mai_an_lab/library/song_cover.dart';
 import 'package:mai_an_lab/metadata/metadata_page.dart';
@@ -21,7 +22,6 @@ import 'package:mai_an_lab/metadata/metadata_service.dart';
 import 'package:mai_an_lab/metadata/song_facts.dart';
 import 'package:mai_an_lab/metadata/song_facts_view.dart' show foundLine;
 import 'package:mai_an_lab/metadata/workbench_controller.dart';
-import 'package:mai_an_lab/player/queue_store.dart' show Prefs;
 import 'package:mai_an_lab/ui/tokens.dart';
 
 // 64x64 of one colour each.
@@ -248,14 +248,53 @@ void main() {
       );
     });
 
-    test('an edited cover is read again', () async {
+    test('what the user chose comes before the file\'s own', () async {
+      final one = '${dir.path}/1.flac', two = '${dir.path}/2.flac';
+      final uid = (await repo.songUidAt(one))!;
+      Future<void> choose(EditKind kind, String uid, PictureChange p) async {
+        expect(await repo.applyEdit(kind, uid, const {}, picture: p), isTrue);
+        await LibraryPictures.refresh();
+      }
+
+      await LibraryPictures.refresh();
+      final album =
+          '${(await repo.readEdit(EditKind.song, uid: uid))!['album_uid']}';
+      await choose(EditKind.album, album, PictureChange(ArtPicture(_orange)));
+      expect(await coverOf(one), _hash(_orange));
+      expect(await coverOf(two), isNull);
+      expect(SongCovers.alone, isEmpty);
+      // Only this song's.
+      await choose(
+        EditKind.song,
+        uid,
+        PictureChange(ArtPicture(_teal), songOnly: true),
+      );
+      expect(await coverOf(one), _hash(_teal));
+      expect(SongCovers.alone, {one, 'song:$uid'});
+      // Looking things up later leaves them be.
       await facts.filler.run();
-      read.clear();
-      await facts.filler.run();
-      expect(read, isEmpty);
-      await facts.coversEdited(['${dir.path}/1.flac']);
-      await facts.filler.run();
-      expect(read, ['${dir.path}/1.flac']);
+      expect(await coverOf(one), _hash(_teal));
+    });
+
+    test('a playlist\'s cover', () async {
+      final id = await repo.createPlaylist('Mix');
+      final uid = '${(await repo.readEdit(EditKind.playlist, id: id))!['uid']}';
+      await repo.applyEdit(
+        EditKind.playlist,
+        uid,
+        const {},
+        picture: PictureChange(ArtPicture(_red)),
+      );
+      await LibraryPictures.refresh();
+      expect(LibraryPictures.playlists.value, {id: _hash(_red)});
+      await repo.applyEdit(
+        EditKind.playlist,
+        uid,
+        const {},
+        picture: const PictureChange(null),
+      );
+      await LibraryPictures.refresh();
+      expect(LibraryPictures.playlists.value, isEmpty);
     });
 
     test('a hash that isn\'t one names no file', () async {
@@ -296,11 +335,8 @@ void main() {
       repository: () => repo,
       reloadLibrary: () async {},
     );
-    final wb = WorkbenchController(
-      repository: () => repo,
-      service: svc,
-      prefs: Prefs(dir.path),
-    );
+    final wb = WorkbenchController(repository: () => repo, service: svc);
+    final lib = LibraryController(() async => repo);
     await tester.pumpWidget(
       RepaintBoundary(
         key: shot,
@@ -308,7 +344,7 @@ void main() {
           debugShowCheckedModeBanner: false,
           theme: Tokens.theme(),
           home: Scaffold(
-            body: MetadataPage(controller: wb, facts: facts),
+            body: MetadataPage(controller: wb, library: lib, facts: facts),
           ),
         ),
       ),
@@ -336,6 +372,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     wb.dispose();
+    lib.dispose();
     svc.dispose();
     await tester.runAsync(shut);
   });

@@ -1,6 +1,7 @@
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/db_worker.dart';
+import 'library_compat.dart';
 
 /// The Search tab's landing cards: `db_manager.get_most_played`,
 /// `get_most_played_artists`, `get_most_played_genres` and
@@ -59,7 +60,7 @@ DbJob<List<MostPlayedTrack>> mostPlayedJob(int limit) =>
     (db) => [
       for (final r in db.select(
         '''
-        SELECT t.path, t.title, ar.name AS artist, pc.count
+        SELECT t.path, t.title, $shownArtist AS artist, pc.count
         FROM play_counts pc
         JOIN tracks t ON t.path = pc.track_path
         JOIN albums al ON t.album_id = al.id
@@ -86,8 +87,8 @@ DbJob<List<MostPlayedGroup>> mostPlayedArtistsJob(int limit) =>
                COUNT(DISTINCT pc.track_path) AS tracks_played
         FROM play_counts pc
         JOIN tracks t   ON t.path = pc.track_path
-        JOIN albums al  ON al.id  = t.album_id
-        JOIN artists ar ON ar.id  = al.artist_id
+        JOIN track_artists x ON x.track_id = t.id AND x.role = 'main'
+        JOIN artists ar ON ar.id  = x.artist_id
         WHERE pc.count > 0
         GROUP BY ar.id
         ORDER BY plays DESC, MAX(pc.last_played) DESC

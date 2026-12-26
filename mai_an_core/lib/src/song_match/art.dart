@@ -6,24 +6,25 @@ import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../catalogue.dart';
+import '../credits.dart';
 import '../entities.dart';
 import '../household.dart' show DeviceCan, DeviceRecord;
 import 'artists.dart';
-import 'names.dart';
-import 'sources.dart' show ArtistNames, SourceUnavailable;
+import 'sources.dart' show ArtistWant, SourceUnavailable;
 
 /// Covers and artists' pictures in the library (5.3), the same on the phone
 /// and the Companion. A small copy of each is kept in `artwork` and synced,
 /// so every device shows them, offline too. Albums and artists point at it.
 /// Nothing here writes to a music file, and only what has no picture gets one:
-/// a cover that is there is never replaced by one found online.
+/// a cover that is there is never replaced by one found online, and one that
+/// a person chose stays whatever the files or the shops show.
 
 /// The longer side of a small copy, and the most bytes it may have.
 const kThumbPx = 250;
 const kThumbMaxBytes = 40000;
 
-/// `artwork.origin`: the file's own, or found online.
-const kArtFile = 'file', kArtWeb = 'web';
+/// `artwork.origin`: the file's own, found online, or chosen by a person.
+const kArtFile = 'file', kArtWeb = 'web', kArtChosen = 'chosen';
 
 /// A small copy of a picture: a JPEG.
 class ArtPicture {
@@ -354,50 +355,27 @@ class CoverKeeper {
 
 // ── What to look up online ──
 
-/// What a song's lookup should also bring: a cover for its album, a picture
-/// of its artist, and the artist's genres and country, by uid. Of a song by
-/// several, that is the lead's where the library has them on their own, else
-/// that of the joint name.
+/// What a song's lookup should also bring: a cover for its album, pictures of
+/// those it is by, their genres and countries, and how a joint name in its
+/// credit comes apart.
 class ArtWants {
   const ArtWants({
     this.cover,
-    this.picture,
-    this.facts,
-    this.pictureAs,
-    this.factsAs,
+    this.artists = const [],
+    this.joint = const [],
     this.open = const {},
   });
-  final String? cover, picture, facts;
-  final ArtistNames? pictureAs, factsAs;
+  final String? cover;
+  final List<ArtistWant> artists;
+  final List<String> joint;
 
   /// Everything the song could bring something for, whether or not it is
   /// that one's turn: an answer to one of these is still of use.
   final Set<String> open;
 }
 
-/// Once: joint names were looked up as if they were one artist, and led to
-/// nothing.
-void _retryJoint(Database db) {
-  const key = 'joint_artists_retried';
-  if (db.select('SELECT 1 FROM catalogue_meta WHERE key = ?', [
-    key,
-  ]).isNotEmpty) {
-    return;
-  }
-  _tx(db, () {
-    for (final r in db.select(
-      'SELECT l.uid, a.name FROM art_lookups l JOIN artists a '
-      "ON l.uid IN (a.uid, 'f:' || a.uid)",
-    )) {
-      if (namesBefore('${r['name']}').isEmpty) continue;
-      db.execute('DELETE FROM art_lookups WHERE uid = ?', [r['uid']]);
-    }
-    db.execute('INSERT INTO catalogue_meta (key, value) VALUES (?, ?)', [
-      key,
-      '1',
-    ]);
-  });
-}
+/// The key of a joint name in `art_lookups`.
+String jointKey(String name) => 'n:${Entities.keyOf(name)}';
 
 /// The covers and pictures emptied on purpose, here or on another device.
 Set<String> _emptiedArt(Database db) => {
@@ -410,26 +388,6 @@ Set<String> _emptiedArt(Database db) => {
       r['key'] as String,
 };
 
-/// Gives artists with a joint name ("Ann & Bo") the picture, genres and
-/// country the library has of their lead, where they have none: nobody is
-/// asked. Taken back like anything found. Returns how many artists got some.
-int lendToJoint(Catalogue cat) {
-  final db = cat.db;
-  return _tx(db, () {
-    final book = ArtistBook(db), emptied = _emptiedArt(db);
-    final got = lendFacts(db, book);
-    for (final a in book.used) {
-      final uid = a['uid'] as String;
-      if (a['picture'] != null || emptied.contains(uid)) continue;
-      final from = book.lead('${a['name']}', has: (l) => l['picture'] != null);
-      if (from == null) continue;
-      _point(db, uid, from['picture'] as String);
-      got.add(uid);
-    }
-    return got.length;
-  });
-}
-
 /// How long an album or artist without a picture is left alone after so many
 /// of its songs were tried.
 const _rest = Duration(days: 60), _busy = Duration(hours: 6);
@@ -438,12 +396,12 @@ const _songTries = 3;
 /// How long a cover is left to the device that has the files.
 const _filesFirst = Duration(days: 2);
 
-/// The songs whose album lacks a cover, or whose artist lacks a picture or
-/// genres and a country, and which may be looked up now. With [song], for that one, whether or not it
+/// The songs whose album lacks a cover, who are by an artist without a picture
+/// or genres and a country, or whose credit nobody could take apart yet, and
+/// which may be looked up now. With [song], for that one, whether or not it
 /// was looked up already.
 Map<int, ArtWants> artWants(Database db, {DateTime? now, int? song}) {
   _ensureTables(db);
-  if (song == null) _retryJoint(db);
   final t = _secs(now ?? DateTime.now());
   final looked = song != null
       ? const <String, Row>{}
@@ -476,85 +434,76 @@ Map<int, ArtWants> artWants(Database db, {DateTime? now, int? song}) {
     return false;
   }
 
-  ArtistBook? book;
+  final aliases = <int, List<String>>{}, canonical = <String, String>{};
+  for (final r in db.select(
+    'SELECT l.*, a.name FROM artist_aliases l '
+    'JOIN artists a ON a.id = l.artist_id',
+  )) {
+    (aliases[r['artist_id'] as int] ??= []).add('${r['alias']}');
+    canonical['${r['alias_key']}'] = '${r['name']}';
+  }
+  final settled = {
+    for (final r in db.select(
+      'SELECT fold FROM artists WHERE parts IS NOT NULL',
+    ))
+      '${r['fold']}',
+  };
+  final by = <int, List<Row>>{};
+  for (final r in db.select(
+    'SELECT sa.song_id, ar.* FROM song_artists sa '
+    "JOIN artists ar ON ar.id = sa.artist_id WHERE sa.role = 'main' "
+    '${song == null ? '' : 'AND sa.song_id = ? '}'
+    'ORDER BY sa.song_id, sa.position',
+    [?song],
+  )) {
+    if (r['fold'] != _noArtist) (by[r['song_id'] as int] ??= []).add(r);
+  }
   final out = <int, ArtWants>{};
   for (final r in db.select(
-    'SELECT s.id, s.artist, al.uid AS album, al.fold AS al_fold, al.artwork, '
-    'ar.uid AS ar_uid, ar.fold AS ar_fold, ar.name AS ar_name, ar.picture, '
-    'ar.genres, ar.country '
-    'FROM songs s LEFT JOIN albums al ON al.id = s.album_id '
-    "LEFT JOIN song_artists sa ON sa.song_id = s.id AND sa.role = 'main' "
-    'AND sa.position = 0 LEFT JOIN artists ar ON ar.id = sa.artist_id '
+    'SELECT s.id, s.title, s.artist, al.uid AS album, al.fold AS al_fold, '
+    'al.artwork FROM songs s LEFT JOIN albums al ON al.id = s.album_id '
     '${song == null ? '' : 'WHERE s.id = ?'}',
     [?song],
   )) {
     final cover = _isAlbum(r['al_fold']) && r['artwork'] == null
         ? r['album'] as String?
         : null;
-    // Who a picture or facts could be of, the likeliest first.
-    final whom = <(String uid, ArtistNames as, Object? picture, bool blank)>[];
-    var known = false;
-    if (r['ar_fold'] != null && r['ar_fold'] != _noArtist) {
-      final name = '${r['ar_name']}', credit = '${r['artist'] ?? ''}'.trim();
-      bool blank(Row a, Object? uid) => const [
+    final open = {?cover}, artists = <ArtistWant>[];
+    for (final a in by[r['id']] ?? const <Row>[]) {
+      final uid = a['uid'] as String, facts = artistFactsKey(uid);
+      final noPicture = a['picture'] == null && !emptied.contains(uid);
+      final noFacts = const [
         'genres',
         'country',
       ].any((f) => artistBlank(a[f]) && !emptiedFacts.contains('$uid|$f'));
-      final joint = namesBefore(name).isNotEmpty;
-      final lead = joint ? (book ??= ArtistBook(db)).lead(name) : null;
-      if (lead != null) {
-        known = !artistBlank(lead['genres']) || !artistBlank(lead['country']);
-        whom.add((
-          lead['uid'] as String,
-          ArtistNames([
-            for (final n in {'${lead['name']}', ...namesBefore(name)})
-              if (book!.isCalled(lead, n)) n,
-          ]),
-          lead['picture'],
-          blank(lead, lead['uid']),
-        ));
-      }
-      final first = joint ? leadArtist(name) : null;
-      whom.add((
-        r['ar_uid'] as String,
-        ArtistNames([
-          for (final n in {name, if (credit.isNotEmpty) credit})
-            // "Ann feat. Bo" is no name of its own.
-            if (first == null || Catalogue.fold(n) != Catalogue.fold(first)) n,
-          // Where the library has the lead, theirs is lent, not looked up
-          // again under this name.
-        ], lead: lead == null ? first : null),
-        r['picture'],
-        blank(r, r['ar_uid']),
-      ));
+      if (noPicture) open.add(uid);
+      if (noFacts) open.add(facts);
+      final w = ArtistWant(
+        uid,
+        ['${a['name']}', ...?aliases[a['id']]],
+        picture: noPicture && may(uid),
+        facts: noFacts && may(facts),
+      );
+      if (w.picture || w.facts) artists.add(w);
     }
-    // A joint name waits for nothing more once its lead has it ([lendToJoint]).
-    final pictures = whom.any((w) => w.$1 != r['ar_uid'] && w.$3 != null)
-        ? const <(String, ArtistNames, Object?, bool)>[]
-        : [...whom.where((w) => w.$3 == null)];
-    final facts = whom.any((w) => w.$1 != r['ar_uid'] && !w.$4)
-        ? const <(String, ArtistNames, Object?, bool)>[]
-        : [
-            for (final (i, w) in whom.indexed)
-              // The lead is known, only not all of it: nobody knows more.
-              if (w.$4 && (i == 0 || !known)) w,
-          ];
-    final picture = pictures.where((w) => may(w.$1)).firstOrNull;
-    final about = facts.where((w) => may(artistFactsKey(w.$1))).firstOrNull;
+    final credit = readCredit('${r['artist'] ?? ''}', '${r['title'] ?? ''}');
+    final joint = <String>{};
+    for (final written in [credit.by, ...credit.guests]) {
+      final n = canonical[Entities.keyOf(written)] ?? written;
+      if (!isJoint(n) || settled.contains(Entities.keyOf(n))) continue;
+      open.add(jointKey(n));
+      if (may(jointKey(n))) joint.add(n);
+    }
     final w = ArtWants(
       cover: may(cover) ? cover : null,
-      picture: picture?.$1,
-      pictureAs: picture?.$2,
-      facts: about?.$1,
-      factsAs: about?.$2,
-      open: {
-        ?cover,
-        for (final w in pictures)
-          if (!emptied.contains(w.$1)) w.$1,
-        for (final w in facts) artistFactsKey(w.$1),
-      },
+      artists: artists,
+      joint: joint.toList(),
+      open: open,
     );
-    if (w.cover != null || w.picture != null || w.facts != null) {
+    if (song != null ||
+        w.cover != null ||
+        artists.isNotEmpty ||
+        joint.isNotEmpty) {
       out[r['id'] as int] = w;
     }
   }
@@ -675,7 +624,7 @@ void _tried(
 bool applyArtist(Database db, ArtWants wants, ArtistAnswer a, {DateTime? now}) {
   if (!wants.open.contains(artistFactsKey(a.uid))) return false;
   final facts = a.facts;
-  final filled = facts != null && fillArtist(db, a.uid, facts, own: a.own);
+  final filled = facts != null && fillArtist(db, a.uid, facts);
   // Even where not all is known: nobody else would know more.
   _tried(
     db,
@@ -685,6 +634,33 @@ bool applyArtist(Database db, ArtWants wants, ArtistAnswer a, {DateTime? now}) {
     all: a.known && !a.later,
   );
   return filled;
+}
+
+/// Keeps how the joint names in [parts] come apart, as far as [wants] still
+/// asks; null where nobody could say ([later]: somebody wasn't there). Returns
+/// how many are settled.
+int applyParts(
+  Catalogue cat,
+  ArtWants wants,
+  Map<String, List<String>?> parts, {
+  bool later = false,
+  DateTime? now,
+}) {
+  var n = 0;
+  for (final MapEntry(key: name, value: names) in parts.entries) {
+    if (!wants.open.contains(jointKey(name))) continue;
+    if (names == null) {
+      _tried(
+        cat.db,
+        jointKey(name),
+        _secs(now ?? DateTime.now()),
+        later: later,
+      );
+    } else if (cat.entities.setParts(name, names, found: true)) {
+      n++;
+    }
+  }
+  return n;
 }
 
 /// Puts what was found where there is nothing. [wants] is what the song still
@@ -729,16 +705,21 @@ T _tx<T>(Database db, T Function() body) {
   }
 }
 
-/// Where [uid]'s picture is said: an artist, an album, or a song.
-(String table, String column) _where(String uid) => uid.startsWith('a:')
-    ? ('artists', 'picture')
-    : uid.startsWith('b:')
-    ? ('albums', 'artwork')
-    : ('songs', 'artwork');
+/// Where [uid]'s picture is said: an artist, an album, a playlist ([playlistArt])
+/// or a song.
+(String table, String column, String uid) _where(String uid) => switch (uid) {
+  _ when uid.startsWith('a:') => ('artists', 'picture', uid),
+  _ when uid.startsWith('b:') => ('albums', 'artwork', uid),
+  _ when uid.startsWith('p:') => ('playlists', 'artwork', uid.substring(2)),
+  _ => ('songs', 'artwork', uid),
+};
 
-/// What [uid] shows now; null when it isn't there any more.
-({String? hash, String? origin})? _artOf(Database db, String uid) {
-  final (table, col) = _where(uid);
+/// What the pictures' functions call the playlist [uid].
+String playlistArt(String uid) => 'p:$uid';
+
+/// What [of] shows now; null when it isn't there any more.
+({String? hash, String? origin})? _artOf(Database db, String of) {
+  final (table, col, uid) = _where(of);
   final r = db.select(
     'SELECT x.$col AS hash, aw.origin FROM $table x '
     'LEFT JOIN artwork aw ON aw.hash = x.$col WHERE x.uid = ?',
@@ -749,8 +730,8 @@ T _tx<T>(Database db, T Function() body) {
       : (hash: r['hash'] as String?, origin: r['origin'] as String?);
 }
 
-void _point(Database db, String uid, String? hash) {
-  final (table, col) = _where(uid);
+void _point(Database db, String of, String? hash) {
+  final (table, col, uid) = _where(of);
   db.execute('UPDATE $table SET $col = ? WHERE uid = ?', [hash, uid]);
 }
 
@@ -759,42 +740,71 @@ void _put(Database db, ArtPicture p, String origin) => db.execute(
   "VALUES (?, 'image/jpeg', ?, ?, ?, ?, ?, ?) ON CONFLICT (hash) DO UPDATE SET "
   'type = excluded.type, size = excluded.size, width = excluded.width, '
   'height = excluded.height, thumb = excluded.thumb, '
-  'origin = excluded.origin, url = excluded.url WHERE artwork.thumb IS NULL',
+  'origin = excluded.origin, url = excluded.url WHERE artwork.thumb IS NULL '
+  "OR (excluded.origin = '$kArtChosen' AND artwork.origin != '$kArtChosen')",
   [p.hash, p.bytes.length, p.width, p.height, p.bytes, origin, p.url],
 );
+
+/// The picture a person chose for [uid]: an artist, an album, a song or a
+/// playlist ([playlistArt]). Null takes away what it shows; a file's own cover
+/// comes back by itself. An album's is every song's on it. False when [uid]
+/// isn't there or [p] can't be kept.
+bool choosePicture(Catalogue cat, String uid, ArtPicture? p) {
+  final db = cat.db;
+  if (p != null && !p.fits) return false;
+  _ensureTables(db);
+  return _tx(db, () {
+    final was = _artOf(db, uid);
+    if (was == null) return false;
+    if (p != null) _put(db, p, kArtChosen);
+    if (was.hash != p?.hash) _point(db, uid, p?.hash);
+    if (p == null) db.execute('DELETE FROM art_files WHERE uid = ?', [uid]);
+    final own = uid.startsWith('b:')
+        ? db.select(
+            'SELECT artwork FROM songs WHERE artwork IS NOT NULL AND '
+            'album_id = (SELECT id FROM albums WHERE uid = ?)',
+            [uid],
+          )
+        : const <Row>[];
+    if (own.isNotEmpty) {
+      db.execute(
+        'UPDATE songs SET artwork = NULL WHERE artwork IS NOT NULL AND '
+        'album_id = (SELECT id FROM albums WHERE uid = ?)',
+        [uid],
+      );
+    }
+    for (final h in {was.hash, for (final r in own) r['artwork'] as String}) {
+      if (h != null && h != p?.hash) _drop(db, h);
+    }
+    return true;
+  });
+}
+
+/// What [uid] shows, and whether a person chose it.
+({String hash, bool chosen, String? url})? pictureOf(Database db, String uid) {
+  final a = _artOf(db, uid);
+  return a?.hash == null
+      ? null
+      : (
+          hash: a!.hash!,
+          chosen: a.origin == kArtChosen,
+          url:
+              db.select('SELECT url FROM artwork WHERE hash = ?', [
+                    a.hash,
+                  ]).firstOrNull?['url']
+                  as String?,
+        );
+}
 
 /// Lets go of the picture [hash], everywhere, once nothing shows it.
 void _drop(Database db, String hash) => db.execute(
   'UPDATE artwork SET thumb = NULL WHERE hash = ? AND thumb IS NOT NULL '
   'AND NOT EXISTS (SELECT 1 FROM albums x WHERE x.artwork = artwork.hash) '
   'AND NOT EXISTS (SELECT 1 FROM songs x WHERE x.artwork = artwork.hash) '
-  'AND NOT EXISTS (SELECT 1 FROM artists x WHERE x.picture = artwork.hash)',
+  'AND NOT EXISTS (SELECT 1 FROM artists x WHERE x.picture = artwork.hash) '
+  'AND NOT EXISTS (SELECT 1 FROM playlists x WHERE x.artwork = artwork.hash)',
   [hash],
 );
-
-/// The covers of the files of these songs (ids) were edited: what the
-/// library kept of them is read again by the next pass.
-void fileCoversChanged(Catalogue cat, Iterable<int> songs) {
-  final db = cat.db;
-  _ensureTables(db);
-  _tx(db, () {
-    for (final id in songs) {
-      final r = db.select(
-        'SELECT s.uid AS song, al.uid AS album, al.fold FROM songs s '
-        'LEFT JOIN albums al ON al.id = s.album_id WHERE s.id = ?',
-        [id],
-      ).firstOrNull;
-      if (r == null) continue;
-      final uid = (_isAlbum(r['fold']) ? r['album'] : r['song']) as String;
-      db.execute('DELETE FROM art_files WHERE uid = ?', [uid]);
-      final has = _artOf(db, uid);
-      if (has?.hash case final h? when has!.origin == kArtFile) {
-        _point(db, uid, null);
-        _drop(db, h);
-      }
-    }
-  });
-}
 
 // ── Showing and taking back ──
 
@@ -850,7 +860,7 @@ const _found =
     'UNION ALL SELECT ar.uid, NULL, ar.name, aw.hash, l.clock '
     'FROM artists ar JOIN artwork aw ON aw.hash = ar.picture '
     "LEFT JOIN sync_log l ON l.entity = 'artist' AND l.key = ar.uid "
-    "AND l.field = 'picture' WHERE aw.origin IS NOT NULL";
+    "AND l.field = 'picture' WHERE aw.origin != '$kArtChosen' AND $kHasSongs";
 
 /// The covers and pictures found online that the library shows, newest
 /// first: `{uid, title, artist, hash}`, an artist's without a title.
@@ -877,8 +887,7 @@ List<Map<String, Object?>> foundArt(Database db, {int limit = 100}) =>
   return (covers: covers, pictures: (r['n'] as int) - covers);
 }
 
-/// Takes back pictures found online: of the album or artist [uid] (and what
-/// was lent of it to joint names), or all. They aren't looked up again; a
+/// Takes back pictures found online: of the album or artist [uid], or all. They aren't looked up again; a
 /// file's own cover comes back by itself. Returns how many.
 int undoArt(Catalogue cat, {String? uid}) {
   final db = cat.db;
@@ -890,19 +899,6 @@ int undoArt(Catalogue cat, {String? uid}) {
       'SELECT uid, hash FROM ($_found) ${uid == null ? '' : 'WHERE uid = ?'}',
       [?uid],
     );
-    if (uid != null && uid.startsWith('a:') && gone.isNotEmpty) {
-      final book = ArtistBook(db);
-      for (final a in book.used) {
-        if (a['picture'] == gone.first['hash'] &&
-            book.lead(
-                  '${a['name']}',
-                  has: (l) => l['picture'] != null,
-                )?['uid'] ==
-                uid) {
-          _point(db, a['uid'] as String, null);
-        }
-      }
-    }
     for (final r in gone) {
       _point(db, r['uid'] as String, null);
       _drop(db, r['hash'] as String);

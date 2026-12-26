@@ -70,6 +70,7 @@ void _addColumns(Database db, String table, List<String> cols) {
 /// 5.3: which of a song's facts were found online ([Catalogue.foundFields]).
 void _addFound(Database db) => _addColumns(db, 'songs', [
   for (final f in Catalogue.foundFields) 'found_$f',
+  'alone', // by nobody else on its album (Entities)
 ]);
 
 /// Runs [body] in one transaction with foreign keys set aside (they are put
@@ -208,10 +209,11 @@ void _createNew(Database db) {
       thumb  BLOB                             -- a small copy, synced
     )''');
   // 5.3: where a cover came from (`file` or `web`), the page of a larger one,
-  // artists' pictures, and which of an artist's facts were found online
-  // (song_match/artists.dart); the rest a person set.
+  // artists' pictures, which of an artist's facts were found online
+  // (song_match/artists.dart; the rest a person set), and how a joint name
+  // comes apart (credits.dart).
   _addColumns(db, 'artwork', const ['origin', 'url']);
-  _addColumns(db, 'artists', const ['picture', 'found']);
+  _addColumns(db, 'artists', const ['picture', 'found', 'parts']);
   db.execute('''
     CREATE TABLE IF NOT EXISTS albums (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -276,6 +278,7 @@ void _createNew(Database db) {
       position    REAL NOT NULL               -- fractional: a move or an
                                               -- insert is one entry's change
     )''');
+  _addColumns(db, 'playlists', const ['artwork']); // 5.3: a cover chosen
   db.execute(
     'CREATE INDEX IF NOT EXISTS idx_pe_playlist '
     'ON playlist_entries(playlist_id, position)',

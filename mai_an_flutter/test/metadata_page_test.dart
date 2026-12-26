@@ -1,8 +1,6 @@
 // Settings → Metadata on a small phone: what is looked up now, what was
-// found, what needs a look and is used only when tapped, and the artists to
-// edit by hand. SHOT=<folder> and FONTS=<flutter's material fonts> save
+// found, and what needs a look and is used only when tapped. SHOT=<folder> and FONTS=<flutter's material fonts> save
 // pictures of it.
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -11,15 +9,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/library/library_pictures.dart';
-import 'package:mai_an_lab/library/song_details.dart';
-import 'package:mai_an_lab/data/catalogue_sync.dart' show SongDetails;
-import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/metadata/metadata_page.dart';
 import 'package:mai_an_lab/metadata/metadata_service.dart';
 import 'package:mai_an_lab/metadata/song_facts.dart';
 import 'package:mai_an_lab/metadata/workbench_controller.dart';
-import 'package:mai_an_lab/player/queue_store.dart' show Prefs;
 import 'package:mai_an_lab/ui/tokens.dart';
 
 /// Shows what it is given, and keeps what it is told.
@@ -57,9 +52,9 @@ class _Facts extends SongFacts {
 }
 
 class _Hand extends WorkbenchController {
-  _Hand(MetadataService service, Prefs prefs)
-    : super(repository: () => null, service: service, prefs: prefs);
-  final accepted = <String>[];
+  _Hand(MetadataService service)
+    : super(repository: () => null, service: service);
+  final accepted = <String>[], answered = <String>[];
   @override
   Future<void> reload() async {
     await null;
@@ -69,27 +64,15 @@ class _Hand extends WorkbenchController {
 
   @override
   Future<void> accept(List<String> names) async => accepted.addAll(names);
-}
-
-class _Repo implements LibraryRepository {
-  Map<String, Object?>? saved;
   @override
-  Future<SongDetails?> songDetails(String uid) async => (
-    uid: uid,
-    title: 'Come As You Are',
-    artist: 'Nirvana',
-    album: 'Nevermind',
-    fields: {'year': '1991', 'genre': '', 'track_no': '3'},
-    found: {'year'},
-  );
+  Future<void> applyFixes(List<String> names) async =>
+      answered.add('fix ${names.single}');
   @override
-  Future<bool> editSongDetails(String uid, Map<String, Object?> c) async {
-    saved = c;
-    return true;
-  }
-
+  Future<void> answerReview(String name, Map<String, Object?> r) async =>
+      answered.add('right $name ${r['kind']}');
   @override
-  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+  Future<void> merge(String alias, String canonical) async =>
+      answered.add('merge $alias, $canonical');
 }
 
 Map<String, Object?> _song(int i, String title, String artist) => {
@@ -211,13 +194,15 @@ void main() {
   late _Facts facts;
   late _Hand hand;
   late MetadataService svc;
+  late LibraryController lib;
   final shot = GlobalKey();
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('metadata_page');
     svc = MetadataService(repository: () => null, reloadLibrary: () async {});
     facts = _Facts();
-    hand = _Hand(svc, Prefs(dir.path));
+    hand = _Hand(svc);
+    lib = LibraryController(() async => throw StateError('no library'));
     Map<String, Object?> artist(
       String name,
       int n, {
@@ -255,9 +240,7 @@ void main() {
       artist('Sigur Ros', 1, genres: ['post-rock']),
     ];
     hand
-      ..everyone = rows
       ..allGaps = [rows[3], rows[4]]
-      ..coverage = {'artists': 6, 'placeable': 5, 'blocking': 1}
       ..reviewRows = [
         {
           ...rows[5],
@@ -270,11 +253,18 @@ void main() {
             },
           ],
         },
+        {
+          ...rows[1],
+          'review': [
+            {
+              'kind': 'audit',
+              'rule': 'script',
+              'text': 'Most titles are in Greek, yet the country is US',
+              'suggest_country': 'GR',
+            },
+          ],
+        },
       ];
-    hand.reviewByName = {
-      'Sigur Ros': (hand.reviewRows.single['review']! as List)
-          .cast<Map<String, Object?>>(),
-    };
   });
   tearDown(() {
     LibraryPictures.reset();
@@ -322,7 +312,7 @@ void main() {
             child: child!,
           ),
           home: Scaffold(
-            body: MetadataPage(controller: hand, facts: facts),
+            body: MetadataPage(controller: hand, library: lib, facts: facts),
           ),
         ),
       ),
@@ -355,12 +345,13 @@ void main() {
     facts.dispose();
     hand.dispose();
     svc.dispose();
+    lib.dispose();
   }
 
   Future<void> scrollTo(WidgetTester tester, Finder f) => tester
       .scrollUntilVisible(f, 250, scrollable: find.byType(Scrollable).first);
 
-  testWidgets('now, found, needs a look, by hand: one page', (tester) async {
+  testWidgets('now, found, needs a look: one page', (tester) async {
     facts.show(_state());
     await open(tester);
     await settle(tester);
@@ -428,12 +419,31 @@ void main() {
     await settle(tester);
     await scrollTo(tester, find.text('Another song 12'));
     await scrollTo(tester, find.text('Needs a look'));
-    await scrollTo(tester, find.text('Edit by hand'));
     await settle(tester);
     await save(tester, 'look');
+    // Every doubt has its answers next to it.
+    Future<void> tap(String text) async {
+      await scrollTo(tester, find.text(text));
+      await tester.ensureVisible(find.text(text));
+      await settle(tester);
+      await tester.tap(find.text(text));
+      await settle(tester);
+    }
+
+    await tap('Yes, make them one');
+    await tap('No, two artists');
+    await tap('Use Greece');
+    await save(tester, 'doubts');
+    await tap('It’s right as it is');
+    expect(hand.answered, [
+      'merge Sigur Ros, Sigur Rós',
+      'right Sigur Ros dup',
+      'fix Portishead',
+      'right Portishead audit',
+    ]);
     await scrollTo(tester, find.text('Moose'));
     await settle(tester);
-    await save(tester, 'hand');
+    await save(tester, 'unknown');
     await close(tester);
   });
 
@@ -557,7 +567,7 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('off: it says what it would do, and by hand still works', (
+  testWidgets('off: it says what it would do, and doubts still show', (
     tester,
   ) async {
     facts.show({'on': false, 'songs': 1238, 'waiting': 680});
@@ -569,12 +579,6 @@ void main() {
     await scrollTo(tester, find.text('Use'));
     await tester.tap(find.text('Use'));
     expect(hand.accepted, ['Kanye West']);
-    await scrollTo(tester, find.text('Moose'));
-    await tester.longPress(find.text('Moose'));
-    await settle(tester);
-    expect(find.text('1 picked'), findsOneWidget);
-    expect(find.text('Edit genres…'), findsOneWidget);
-    await save(tester, 'picked');
     await close(tester);
   });
 
@@ -592,59 +596,5 @@ void main() {
       {'go': true},
     ]);
     await close(tester);
-  });
-
-  testWidgets('from the Library it opens at the artist', (tester) async {
-    facts.show(_state());
-    hand.search = 'Moose';
-    await open(tester, still: true);
-    await settle(tester);
-    expect(tester.getTopLeft(find.text('Edit by hand')).dy, lessThan(120));
-    expect(tester.getTopLeft(find.text('Moose').last).dy, lessThan(500));
-    await close(tester);
-  });
-
-  testWidgets('a song by hand: what was found says so', (tester) async {
-    tester.view.physicalSize = const Size(360 * 2, 780 * 2);
-    tester.view.devicePixelRatio = 2;
-    addTearDown(tester.view.reset);
-    final repo = _Repo();
-    bool? changed;
-    await tester.pumpWidget(
-      RepaintBoundary(
-        key: shot,
-        child: MaterialApp(
-          debugShowCheckedModeBanner: false,
-          theme: Tokens.theme(),
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () async =>
-                  changed = await showSongDetails(context, repo, 'u1'),
-              child: const Text('open'),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('open'));
-    await tester.pumpAndSettle();
-    expect(find.text('Found online. Not in your music file'), findsOneWidget);
-    await save(tester, 'song');
-    await tester.enterText(find.byType(TextField).at(1), 'Grunge');
-    await tester.enterText(find.byType(TextField).first, '91');
-    await tester.pump();
-    expect(find.text('A year has four digits'), findsOneWidget);
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    expect(changed, isNull);
-    await tester.enterText(find.byType(TextField).first, '');
-    await tester.pump();
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    expect(changed, isTrue);
-    expect(jsonEncode(repo.saved), '{"year":"","genre":"Grunge"}');
-    facts.dispose();
-    hand.dispose();
-    svc.dispose();
   });
 }

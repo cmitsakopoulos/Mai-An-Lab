@@ -263,7 +263,6 @@ class SongFacts extends ChangeNotifier {
       next: (n) async =>
           await repository()?.songsToFill(n, since: _since) ?? const [],
       apply: (p) => repository()!.applyFill(p),
-      lend: () async => await repository()?.lendToJoint() ?? 0,
       // One sync round for all of it.
       onEnd: () => repository()?.tellChanges(),
       matcher: matcher ?? () => SongMatcher.standard(userAgent: userAgent),
@@ -439,18 +438,6 @@ class SongFacts extends ChangeNotifier {
 
   void _picturesMoved() {
     if (!_disposed) unawaited(LibraryPictures.refresh());
-  }
-
-  /// The covers of the files at [paths] were edited.
-  Future<void> coversEdited(List<String> paths) async {
-    final repo = repository();
-    if (repo == null || !repo.writable || paths.isEmpty) return;
-    try {
-      await repo.fileCoversChanged(paths);
-      schedule(const Duration(seconds: 2));
-    } catch (e) {
-      debugPrint('Missing details: $e');
-    }
   }
 
   Future<bool> _allowed() async {

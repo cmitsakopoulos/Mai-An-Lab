@@ -3,6 +3,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../core/db_worker.dart';
 import 'catalogue_sync.dart' show phoneLocation;
+import 'library_compat.dart';
 import 'library_repository.dart';
 
 /// Every song this phone has no file of (4.5), as grey rows of the Library:
@@ -55,7 +56,15 @@ List<Track> _grey(Database db, {int? playlist, String? uid}) {
       LEFT JOIN devices d ON d.uid = l.device
       WHERE f.location_id NOT IN (SELECT id FROM me))
     SELECT s.id AS sid, s.uid, s.title, s.track_no, s.duration, s.album_id,
-           s.created, al.artist_id, ar.name AS artist, al.title AS album,
+           s.created, COALESCE($ownArtist, ar.name) AS artist,
+           (SELECT group_concat(x.artist_id) FROM song_artists x
+            WHERE x.song_id = s.id AND x.role IN ('main', 'featured'))
+             AS artist_ids,
+           (SELECT group_concat(a.name, ' · ') FROM song_artists x
+            JOIN artists a ON a.id = x.artist_id
+            WHERE x.song_id = s.id AND x.role IN ('main', 'featured'))
+             AS names,
+           al.title AS album,
            b.codec, b.bitrate, b.size, b.fdur, b.added, b.loc, b.lkind,
            b.online, b.device
     ${playlist == null ? 'FROM songs s' : 'FROM playlist_entries e JOIN songs s ON s.id = e.song_id'}
@@ -103,7 +112,8 @@ Track greyTrackFromRow(Row r) {
     trackNum: r['track_no'] as int?,
     addedDate: ((r['added'] as num?) ?? (r['created'] as num?))?.toDouble(),
     albumId: r['album_id'] as int?,
-    artistId: r['artist_id'] as int?,
+    artistIds: artistIdsOf(r['artist_ids']),
+    names: r['names'] as String? ?? '',
     bitrate: r['bitrate'] as num?,
     songUid: r['uid'] as String,
     onPhone: false,

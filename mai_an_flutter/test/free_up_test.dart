@@ -21,7 +21,7 @@ void main() {
     first = File('${dir.path}/1.flac')..writeAsStringSync('one' * 100);
     second = File('${dir.path}/2.flac')..writeAsStringSync('two' * 200);
     final db = sqlite3.open(path);
-    createLibrarySchema(db);
+    createLibrarySchema(db, credits: false);
     db.execute('''
       INSERT INTO artists (id, name, album_count, track_count) VALUES
         (1, 'Artist', 1, 2);

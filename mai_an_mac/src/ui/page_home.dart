@@ -9,13 +9,16 @@ const uiPageHomeJs = r'''
 import {app} from '/js/state.js';
 import {
   $, post, get, el, icon, agoMs, dur, fill, item, btn, go, badge,
-  qrPair, linked, movingItems, secHead, notify, extCover,
+  qrPair, linked, movingItems, secHead, notify, extCover, openMenu,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {coverArt, coverUrl, mosaic} from '/js/covers.js';
 import {renderListening} from '/js/pages/listening.js';
 import {morphKids, morphFill} from '/js/morph.js';
 import {addLocation} from '/js/library_files.js';
+import {openEdit} from '/js/edit.js';
+import {openSong} from '/js/song.js';
+import {plMenu} from '/js/pages/playlists.js';
 import {loadFacts, foundText, openFacts, lookupTime, factsNow, factsMark, factsBar} from '/js/pages/metadata.js';
 
 const HM = {
@@ -246,10 +249,17 @@ function shelf(id, title, desc, tiles, ...actions) {
 }
 
 /// A shelf tile: cover, two lines, and a play button over the cover.
-function tile(cover, title, sub, {open, play, hint, note, key} = {}) {
+/// The right-click menu of a song's tile, or of its album's.
+const songMenu = (ref, album) => [
+  album ? null : {label: 'Song details…', icon: 'info', run: () => openSong(ref)},
+  {label: album ? 'Edit album…' : 'Edit…', icon: 'file', run: () => openEdit(album ? 'album' : 'song', {ref})},
+];
+
+function tile(cover, title, sub, {open, play, hint, note, key, menu} = {}) {
   const t = el('div', {class: 'stile', 'data-key': key || null, title: hint || title, role: open ? 'button' : null, tabindex: open ? '0' : null,
     onclick: open ? e => { if (!e.target.closest('.stile-play')) open(); } : null,
-    onkeydown: open ? e => { if (e.key === 'Enter') open(); } : null},
+    onkeydown: open ? e => { if (e.key === 'Enter') open(); } : null,
+    oncontextmenu: menu ? e => { e.preventDefault(); openMenu(e.currentTarget, menu, {x: e.clientX, y: e.clientY}); } : null},
     el('div', {class: 'stile-art'}, cover,
       play ? el('button', {class: 'stile-play', title: 'Play', 'aria-label': 'Play ' + title, onclick: e => { e.stopPropagation(); play(); }}, icon('play')) : null),
     el('b', {class: 'ell'}, title),
@@ -305,12 +315,12 @@ async function playPlaylist(id, name) {
 function drawPlaylists(s) {
   const L = s.library;
   const pls = L.known ? L.playlists.filter(p => !p.deleting) : [];
-  const sig = [canPlay(), pls.map(p => [p.id, p.name, p.color, p.count, (p.art || []).map(t => t.p).join(';')].join(':')).join(',')].join('|');
+  const sig = [canPlay(), pls.map(p => [p.id, p.name, p.color, p.count, p.cover, (p.art || []).map(t => t.p).join(';')].join(':')).join(',')].join('|');
   if (!changed('mine', sig)) return;
   const tiles = pls.map(p => tile(
-    mosaic(p.art || [], {color: p.color || '#FF9F0A', glyph: p.smart ? 'spark' : 'note'}),
+    mosaic(p.art || [], {color: p.color || '#FF9F0A', glyph: p.smart ? 'spark' : 'note', cover: p.cover}),
     p.name, p.count + ' track' + (p.count === 1 ? '' : 's') + (p.seconds ? ' · ' + dur(p.seconds) : ''),
-    {key: 'pl:' + p.id, open: () => go('library/playlists/' + p.id), play: canPlay() && p.count && !p.new ? () => playPlaylist(p.id, p.name) : null}));
+    {key: 'pl:' + p.id, menu: plMenu(p, () => go('library/playlists/' + p.id)), open: () => go('library/playlists/' + p.id), play: canPlay() && p.count && !p.new ? () => playPlaylist(p.id, p.name) : null}));
   shelf('sec-mine', 'Your playlists', null, tiles, btn('All playlists', () => go('library/playlists'), 'ghost', 'arrow'));
 }
 
@@ -320,11 +330,11 @@ function albumsOf(rows, max) {
   for (const t of rows) {
     if (!t || !t.p || t.missing) continue;
     const named = t.al && t.al !== 'Unknown';
-    const k = named ? (t.a || '') + '\u0000' + t.al : t.p;
+    const k = named ? (t.aa || t.a || '') + '\u0000' + t.al : t.p;
     let g = out.get(k);
     if (!g) {
       if (out.size >= max) continue;
-      g = {al: named ? t.al : (t.t || t.p.split('/').pop()), a: t.a || '', paths: [], p: t.p, single: !named, ad: t.ad};
+      g = {al: named ? t.al : (t.t || t.p.split('/').pop()), a: (named && t.aa) || t.a || '', paths: [], p: t.p, single: !named, ad: t.ad};
       out.set(k, g);
     }
     g.paths.push(t.p);
@@ -340,7 +350,7 @@ function drawAdded(s) {
   if (!changed('added', sig)) return;
   const albums = albumsOf(rows, 16);
   const tiles = albums.map(g => tile(coverArt(g.p, {seed: g.al}), g.al, [g.a, g.ad ? agoMs(g.ad * 1000) : null].filter(Boolean).join(' · '),
-    {key: 'al:' + g.a + '\u0000' + g.al, open: () => { if (g.single) app.setFilter('artist', g.a); else app.setFilter('album', g.al); },
+    {key: 'al:' + g.a + '\u0000' + g.al, menu: songMenu(g.p, !g.single), open: () => { if (g.single) app.setFilter('artist', g.a); else app.setFilter('album', g.al); },
       play: canPlay() ? () => app.playPaths(g.paths, 0, '“' + g.al + '”') : null,
       hint: g.single ? g.al : 'Show “' + g.al + '” in the Library'}));
   shelf('sec-added', 'Recently added', null, tiles, btn('Library', () => go('library'), 'ghost', 'arrow'));
@@ -358,7 +368,7 @@ function drawPlayed(s) {
   if (!changed('played', sig)) return;
   const paths = picks.map(r => r.p);
   const tiles = picks.map((r, i) => tile(coverArt(r.p, {seed: r.al || r.t || ''}), r.t || r.p.split('/').pop(), [r.a, agoMs(r.at)].filter(Boolean).join(' · '),
-    {key: 'p:' + r.p, open: canPlay() ? () => app.playPaths(paths, i, 'recently played') : () => app.setFilter('artist', r.a),
+    {key: 'p:' + r.p, menu: songMenu(r.p), open: canPlay() ? () => app.playPaths(paths, i, 'recently played') : () => app.setFilter('artist', r.a),
       play: canPlay() ? () => app.playPaths([r.p], 0, '“' + (r.t || 'Track') + '”') : null,
       hint: canPlay() ? 'Play from here' : r.t}));
   shelf('sec-played', 'Recently played', null, tiles, btn('History', () => go('library/recent'), 'ghost', 'clock'));

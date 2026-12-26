@@ -163,7 +163,7 @@ Future<LocalMatches> loadLocalMatches(
     if (words.every(key.contains)) {
       matchedTracks.add(t);
       if (t.albumId != null) matchedAlbumIds.add(t.albumId!);
-      if (t.artistId != null) matchedArtistIds.add(t.artistId!);
+      matchedArtistIds.addAll(t.artistIds);
     }
   }
 

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/song_match.dart' show EditKind;
 import 'package:mai_an_lab/ui/tokens.dart';
 import 'package:mai_an_lab/core/app_config.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
@@ -194,6 +195,7 @@ void main() {
   test(
     'playlists: create, add, reorder, sort, remove, undo, rename, delete',
     () async {
+      withoutCredits(path);
       final lib = LibraryController(
         () => LibraryRepository.open(path, writable: true),
       );
@@ -276,10 +278,17 @@ void main() {
       }
       expect((b.rows.first as PlaylistNode).playlist.present, 0);
 
+      final r = lib.repository!;
+      final list = (await r.readEdit(EditKind.playlist, id: id))!;
+      expect((list['name'], list['songs']), ('Mix', 0));
       expect(
-        await b.updatePlaylist(id, name: 'Road', color: '#FF5555'),
-        isNull,
+        await r.applyEdit(EditKind.playlist, '${list['uid']}', {
+          'name': 'Road',
+          'color': '#FF5555',
+        }),
+        isTrue,
       );
+      await b.playlistEdited();
       expect(labels(b).first, 'p:Road');
       expect((b.rows.first as PlaylistNode).playlist.color, '#FF5555');
 
@@ -298,6 +307,7 @@ void main() {
   );
 
   test('smart playlists: live rules refill, plain again on request', () async {
+    withoutCredits(path);
     final lib = LibraryController(
       () => LibraryRepository.open(path, writable: true),
     );

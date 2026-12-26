@@ -32,7 +32,7 @@ const kShownFields = {'track_no', 'year', 'genre'};
 
 /// Raised when the matcher learns to tell songs it couldn't before: those it
 /// left open with a gap people see are asked about once more.
-const kMatchRules = 1;
+const kMatchRules = 2;
 
 /// How long a song is left alone after it was looked up with this result, for
 /// a source that was away the [fails]th time in a row: that costs as much as
@@ -58,16 +58,20 @@ class FillPlan {
     this.fills = const {},
     this.offers = const {},
     this.art = const [],
-    this.artist,
+    this.artists = const [],
+    this.parts = const {},
+    this.away = false,
   });
 
   factory FillPlan.of(
     SongFinding f, {
     List<ArtAnswer> art = const [],
-    ArtistAnswer? artist,
+    List<ArtistAnswer> artists = const [],
   }) => FillPlan(
     art: art,
-    artist: artist,
+    artists: artists,
+    parts: {for (final n in f.query.joint) n: f.parts[n]},
+    away: f.unavailable.isNotEmpty,
     id: f.query.id,
     key: lookupKey(f.query),
     verdict: f.verdict,
@@ -91,8 +95,15 @@ class FillPlan {
   /// Pictures looked for on the way.
   final List<ArtAnswer> art;
 
-  /// The song's artist, when that was asked too.
-  final ArtistAnswer? artist;
+  /// Those the song is by, where that was asked too.
+  final List<ArtistAnswer> artists;
+
+  /// The acts that joint names stand for ([SongFinding.parts]); null where
+  /// nobody said.
+  final Map<String, List<String>?> parts;
+
+  /// Some source couldn't be asked.
+  final bool away;
 }
 
 /// What a lookup's answer hangs on: when one of these changes, the song is
@@ -158,8 +169,9 @@ Set<String> _lacks(SongQuery q) => {
 }.difference(q.locked);
 
 /// The songs to look up now: those that lack something and weren't looked up
-/// lately, and one for each album without a cover and artist without a
-/// picture or genres and a country (unless [art] is false). First those with
+/// lately, and one for each album without a cover, artist without a picture or
+/// genres and a country, and joint name nobody took apart yet (unless [art] is
+/// false). First those with
 /// a gap people see, then those that only lack an id (none of these without
 /// [ids]); newest first. With [fresh], only those never looked up as they are
 /// now: the rest can wait for a better moment. With [since], only songs added
@@ -225,25 +237,26 @@ List<SongQuery> songsToFill(
   final out = <SongQuery>[], unseen = <SongQuery>[];
   for (final q in songsToMatch(db, all: true).reversed) {
     final w = wants[q.id];
-    final cover = turn(w?.cover), picture = turn(w?.picture);
-    final facts = turn(w?.facts == null ? null : artistFactsKey(w!.facts!));
+    // Each is counted, whichever of them it is for.
+    final asks = [
+      if (w != null) ...[
+        turn(w.cover),
+        for (final a in w.artists) ...[
+          turn(a.picture ? a.uid : null),
+          turn(a.facts ? artistFactsKey(a.uid) : null),
+        ],
+        for (final n in w.joint) turn(jointKey(n)),
+      ],
+    ].contains(true);
     final lacks = _lacks(q).difference(_passed(looked[q.id]?['passed']));
-    if (!cover && !picture && !facts && !(lacks.isNotEmpty && due(q))) {
-      continue;
-    }
-    final seen = cover || picture || facts || lacks.any(kShownFields.contains);
+    if (!asks && !(lacks.isNotEmpty && due(q))) continue;
+    final seen = asks || lacks.any(kShownFields.contains);
     if (!seen && !ids || fresh && !isNew(q)) continue;
     if (added != null && !added.contains(q.id)) continue;
     (seen ? out : unseen).add(
       w == null
           ? q
-          : q.wanting(
-              cover: w.cover,
-              picture: w.picture,
-              facts: w.facts,
-              pictureAs: w.pictureAs,
-              factsAs: w.factsAs,
-            ),
+          : q.wanting(cover: w.cover, artists: w.artists, joint: w.joint),
     );
     if (out.length == limit) return out;
   }
@@ -254,7 +267,7 @@ List<SongQuery> songsToFill(
 /// Does what [p] says to its song, unless the song changed since it was
 /// asked about (it is looked up again then). Checked again here, field by
 /// field: only what is still blank, and not emptied on purpose, is filled.
-/// Returns how many fields and pictures were filled.
+/// Returns how many things were filled in.
 int applyFill(Catalogue cat, FillPlan p, {DateTime? now}) {
   final db = cat.db;
   _ensureLookups(db);
@@ -283,12 +296,14 @@ int applyFill(Catalogue cat, FillPlan p, {DateTime? now}) {
     };
     if (fills.isNotEmpty) cat.fillSong(p.id, fills, author: kFillAuthor);
     var got = 0;
-    final artist = p.artist;
-    if (p.art.isNotEmpty || artist != null) {
+    if (p.art.isNotEmpty || p.artists.isNotEmpty || p.parts.isNotEmpty) {
       final wants =
           artWants(db, now: now, song: p.id)[p.id] ?? const ArtWants();
       got = applyArt(db, wants, p.art, now: now);
-      if (artist != null && applyArtist(db, wants, artist, now: now)) got++;
+      for (final a in p.artists) {
+        if (applyArtist(db, wants, a, now: now)) got++;
+      }
+      got += applyParts(cat, wants, p.parts, later: p.away, now: now);
     }
     db.execute(
       'INSERT INTO song_lookups (uid, key, verdict, at, offers, rules, fails) '

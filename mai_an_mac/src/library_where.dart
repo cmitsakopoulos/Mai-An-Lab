@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:mai_an_core/catalogue.dart';
 
+import 'library_link.dart' show creditFields;
+
 /// Where each song is (Library 4.0 step 2.10): every copy of it, on the
 /// phone and in this Mac's folders and drives, for the Library's Where
 /// column, its filters and its quality sort. Rebuilt from `catalogue.db`
@@ -106,6 +108,7 @@ class LibraryWhere {
       for (final e in _copies.entries)
         if (!e.value.any((c) => c['k'] == 'phone')) e.key,
     ];
+    final credits = macOnlyIds.isEmpty ? null : _cat.entities.credits();
     for (var i = 0; i < macOnlyIds.length; i += 500) {
       final ids = macOnlyIds.sublist(i, (i + 500).clamp(0, macOnlyIds.length));
       for (final s in db.select(
@@ -118,7 +121,7 @@ class LibraryWhere {
         _macOnly.add({
           'p': 'song:${s['id']}',
           't': s['title'],
-          'a': s['artist'],
+          ...creditFields(credits![s['id']], '${s['artist'] ?? ''}'),
           'al': s['album'],
           'g': s['genre'],
           'y': s['year'],

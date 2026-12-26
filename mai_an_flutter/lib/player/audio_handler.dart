@@ -6,9 +6,11 @@ import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/widgets.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:mai_an_core/song_match.dart' show kArtChosen;
 import 'package:maian_native/maian_native.dart';
 
 import '../library/library_pictures.dart';
+import '../library/song_cover.dart' show SongCovers;
 import '../stream/stream_path.dart';
 import 'dsp.dart';
 import 'ios_audio_activation.dart';
@@ -583,17 +585,9 @@ class AudioPlayerHandler extends BaseAudioHandler
   final Map<String, Future<void>> _artPending = {};
   final Map<String, String?> _sidecarByFolder = {};
 
-  /// The artwork of [paths] changed on disk (the Mac's tag editor, 4.2.0):
-  /// forget what was cached for them and resolve the playing item's again.
-  /// The native cache notices the newer file by itself. All of them without
-  /// [paths], for when that cache was cleared.
-  void forgetArt([Iterable<String>? paths]) {
-    final gone = paths?.toSet();
-    _artById.removeWhere(
-      (src, _) =>
-          gone == null ||
-          gone.contains(src.startsWith('file://') ? srcToPath(src) : src),
-    );
+  /// The cache of covers was cleared: the playing item's is resolved again.
+  void forgetArt() {
+    _artById.clear();
     final cur = mediaItem.value;
     if (cur != null && !_artById.containsKey(cur.id)) _ensureArt(cur);
   }
@@ -658,7 +652,10 @@ class AudioPlayerHandler extends BaseAudioHandler
     // Album-level key so one decode serves every track on the album; the file
     // itself when the album is unknown (singles folders etc.).
     final key =
-        (album.isEmpty || album == 'Unknown Album' || album == 'Flet Music')
+        (SongCovers.alone.contains(path) ||
+            album.isEmpty ||
+            album == 'Unknown Album' ||
+            album == 'Flet Music')
         ? path
         : '${item.artist ?? ''}\u0000$album';
     void show(String? file) {
@@ -673,7 +670,8 @@ class AudioPlayerHandler extends BaseAudioHandler
 
     return _artPending[src] = () async {
       String? out;
-      if (path.isNotEmpty) {
+      final kept = await LibraryPictures.coverOf(path.isEmpty ? src : path);
+      if (path.isNotEmpty && kept?.origin != kArtChosen) {
         final sidecar = await _sidecarFor(path);
         final resolved = await MaianNative.resolveArtwork(
           path: path,
@@ -683,10 +681,7 @@ class AudioPlayerHandler extends BaseAudioHandler
         // iOS: the folder's cover when the file's own can't be read.
         out = resolved ?? (Platform.isIOS ? sidecar : null);
       }
-      final kept = out != null
-          ? null
-          : await LibraryPictures.coverOf(path.isEmpty ? src : path);
-      if (kept != null) {
+      if (out == null && kept != null) {
         out = await LibraryPictures.whole(kept, fetch: false);
         if (out == null) {
           out = await LibraryPictures.file(kept.hash);

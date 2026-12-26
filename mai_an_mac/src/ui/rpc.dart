@@ -61,18 +61,6 @@ export function rpcBlobUrl(handle) {
   return '/api/rpc/blob?handle=' + encodeURIComponent(handle);
 }
 
-/// Stage a binary payload on the Mac and get `{handle, bytes, content_type}`.
-export async function uploadRpcBlob(body, contentType = 'application/octet-stream') {
-  const r = await fetch('/api/rpc/blob', {
-    method: 'POST',
-    headers: {...H, 'content-type': contentType},
-    body,
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.ok) throw new RpcError('internal', j.error || ('Upload failed (HTTP ' + r.status + ')'), {status: r.status});
-  return j;
-}
-
 /// Multiplexed SSE event stream (`/api/events`): carries state snapshots on
 /// `message` and streamed RPC `event {sub, data}` frames on `event: rpc`.
 export function createEventStream({onState, onDisconnect, onPlayer, reconnectMs = 2000} = {}) {

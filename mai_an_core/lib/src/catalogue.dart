@@ -93,6 +93,7 @@ class Catalogue {
     'lyrics',
     'artwork',
     'mb_recording',
+    'alone', // not by the others on its album ([Entities.creditNames])
   ];
 
   static const _intFields = {'track_no', 'disc_no'};
@@ -515,11 +516,13 @@ class Catalogue {
   /// The fields whose change moves a song between albums or artists, or
   /// changes what its album shows.
   static const _linkFields = {
+    'title', // names guests
     'artist',
     'album_artist',
     'album',
     'year',
     'genre',
+    'alone',
   };
 
   /// Groups song [id] under its album and artist again (schema 2), after one
@@ -702,7 +705,10 @@ class Catalogue {
           [id, ...diff.keys],
         );
       }
-      if (diff.keys.any(_linkFields.contains)) _link(id);
+      if (diff.keys.any(_linkFields.contains)) {
+        _link(id);
+        if (normalised) entities.showAsWritten(id);
+      }
       // Nothing a file shows changed: files that were current still are.
       if (diff.keys.every((k) => _sameTag(s, after, k))) {
         db.execute(
@@ -716,7 +722,7 @@ class Catalogue {
   }
 
   /// Fields no file's tags are written from (see trackFromSong).
-  static const _notInFiles = {'mb_recording', 'artwork'};
+  static const _notInFiles = {'mb_recording', 'artwork', 'alone'};
 
   /// The song's history, newest first: `[{rev, at, author, changes: {field:
   /// [before, after]}}]`.

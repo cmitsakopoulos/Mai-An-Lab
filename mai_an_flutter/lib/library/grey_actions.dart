@@ -215,6 +215,7 @@ Future<void> showGreySheet(
   String? playsOn,
   VoidCallback? playNext,
   VoidCallback? convert,
+  VoidCallback? edit,
 }) async {
   final danger = context.status(const Color(0xFFFF4444));
   final why = cannotGet(t);
@@ -307,6 +308,13 @@ Future<void> showGreySheet(
               enabled: select != null,
               onTap: select == null ? null : () => Navigator.pop(sheet, select),
             ),
+            if (edit != null)
+              MenuRow(
+                icon: Icons.edit_rounded,
+                title: 'Edit',
+                subtitle: 'Title, artists, album, cover and more',
+                onTap: () => Navigator.pop(sheet, edit),
+              ),
             if (delete != null)
               ListTile(
                 leading: Icon(Icons.delete_outline_rounded, color: danger),
@@ -328,15 +336,16 @@ Future<void> showGreySheet(
   picked?.call();
 }
 
-/// An album, an artist or a playlist with songs this phone lacks: how many,
-/// what they weigh, and Keep on this phone. [songs] are the grey rows;
-/// [keep] runs after the sheet has closed.
+/// An artist or a playlist: Edit, and with songs this phone lacks how many,
+/// what they weigh, and Keep on this phone. [songs] are the grey rows; each
+/// action runs after the sheet has closed.
 Future<void> showGreyGroupSheet(
   BuildContext context, {
   required String title,
   required List<Track> songs,
   required VoidCallback? keep,
   VoidCallback? convert,
+  VoidCallback? edit,
 }) async {
   final can = [
     for (final t in songs)
@@ -357,11 +366,13 @@ Future<void> showGreyGroupSheet(
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
             ),
-            subtitle: Text(
-              '${songs.length} not on this phone'
-              '${left > 0 ? ' · $left can not come now' : ''}',
-              style: TextStyle(color: sheet.tones.dim, fontSize: 12),
-            ),
+            subtitle: songs.isEmpty
+                ? null
+                : Text(
+                    '${songs.length} not on this phone'
+                    '${left > 0 ? ' · $left can not come now' : ''}',
+                    style: TextStyle(color: sheet.tones.dim, fontSize: 12),
+                  ),
           ),
           Divider(height: 1, color: sheet.tones.borderSubtle),
           if (convert != null)
@@ -370,18 +381,29 @@ Future<void> showGreyGroupSheet(
               title: 'Convert…',
               onTap: () => Navigator.pop(sheet, convert),
             ),
-          ListTile(
-            leading: Icon(Icons.download_rounded, color: sheet.palette.accent),
-            title: Text(
-              can.isEmpty
-                  ? 'Nothing can come now'
-                  : 'Keep ${songsLabel(can)} on this phone',
+          if (songs.isNotEmpty)
+            ListTile(
+              leading: Icon(
+                Icons.download_rounded,
+                color: sheet.palette.accent,
+              ),
+              title: Text(
+                can.isEmpty
+                    ? 'Nothing can come now'
+                    : 'Keep ${songsLabel(can)} on this phone',
+              ),
+              enabled: keep != null && can.isNotEmpty,
+              onTap: keep == null || can.isEmpty
+                  ? null
+                  : () => Navigator.pop(sheet, keep),
             ),
-            enabled: keep != null && can.isNotEmpty,
-            onTap: keep == null || can.isEmpty
-                ? null
-                : () => Navigator.pop(sheet, keep),
-          ),
+          if (edit != null)
+            MenuRow(
+              icon: Icons.edit_rounded,
+              title: 'Edit',
+              subtitle: 'Name, picture, genres and country',
+              onTap: () => Navigator.pop(sheet, edit),
+            ),
         ],
       ),
     ),

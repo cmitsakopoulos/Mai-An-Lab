@@ -7,6 +7,47 @@ import 'home.dart';
 import 'library_where.dart';
 import 'store.dart';
 
+/// What a row of the catalogue says of whom its song is by: `a` as it is
+/// written, `by` the acts and `ft` the guests where that says more, and `aa`
+/// the album's artist where that is another.
+Map<String, Object?> creditFields(
+  ({List<String> by, List<String> guests})? c,
+  String written, [
+  Object? album,
+]) {
+  final by = c?.by ?? const [], a = by.length == 1 ? by.single : written;
+  return {
+    'a': a,
+    if (by.length > 1) 'by': by,
+    if (c != null && c.guests.isNotEmpty) 'ft': c.guests,
+    if (album is String && album.isNotEmpty && album != a) 'aa': album,
+  };
+}
+
+/// The acts row [t]'s song is by, its guests, and its album's artist.
+List<String> byOf(Map<String, Object?> t) =>
+    t['by'] as List<String>? ?? ['${t['a'] ?? ''}'.trim()];
+List<String> guestsOf(Map<String, Object?> t) =>
+    t['ft'] as List<String>? ?? const [];
+String albumArtist(Map<String, Object?> t) => '${t['aa'] ?? t['a'] ?? ''}';
+
+/// Whether [artist] is on row [t]'s song, or their album has it.
+bool isOn(Map<String, Object?> t, String artist) =>
+    t['a'] == artist ||
+    t['aa'] == artist ||
+    byOf(t).contains(artist) ||
+    guestsOf(t).contains(artist);
+
+/// What a search finds row [t] by.
+String rowText(Map<String, Object?> t) => [
+  t['t'],
+  t['a'],
+  ...byOf(t),
+  ...guestsOf(t),
+  t['aa'],
+  t['al'],
+].nonNulls.join(' ');
+
 /// The Mac's view of the one library (4.5): what the Library, Playlists,
 /// Listening and search pages read, and the edits made on them.
 ///
@@ -113,6 +154,7 @@ class LibraryLink {
     for (final r in db.select('SELECT DISTINCT song_id FROM files')) {
       _hasFile.add(r['song_id'] as int);
     }
+    final credits = _cat.entities.credits();
     // One row per song: its first file at a phone. Another file of it at
     // the phone resolves to the same song.
     for (final r in db.select(
@@ -141,7 +183,6 @@ class LibraryLink {
       final row = <String, Object?>{
         'p': path,
         't': text(r['title'], null),
-        'a': text(r['ar'], r['artist']),
         'al': text(r['alt'], r['album']),
         'd': ((r['fd'] ?? r['duration']) as num?)?.round() ?? 0,
         'f': text(r['codec'], null),
@@ -149,9 +190,10 @@ class LibraryLink {
         'y': text(r['year'], r['aly']),
         'ad': (r['added'] as num?)?.round() ?? 0,
         'br': (r['bitrate'] as num?)?.round() ?? 0,
+        ...creditFields(credits[id], text(r['artist'], r['ar']), r['ar']),
       };
       _rows[path] = row;
-      _hay[path] = '${row['t']} ${row['a']} ${row['al']} $path'.toLowerCase();
+      _hay[path] = '${rowText(row)} $path'.toLowerCase();
     }
     _playlists = _readPlaylists(db);
     _listens =
@@ -185,8 +227,10 @@ class LibraryLink {
     final out = <Map<String, Object?>>[];
     final byId = <int, Map<String, Object?>>{};
     for (final r in db.select(
-      'SELECT id, uid, name, color, created, smart FROM playlists '
-      'ORDER BY name COLLATE NOCASE, id',
+      'SELECT p.id, p.uid, p.name, p.color, p.created, p.smart, '
+      'aw.hash AS cover FROM playlists p LEFT JOIN artwork aw '
+      'ON aw.hash = p.artwork AND aw.thumb IS NOT NULL '
+      'ORDER BY p.name COLLATE NOCASE, p.id',
     )) {
       final p = <String, Object?>{
         'id': r['id'],
@@ -195,6 +239,7 @@ class LibraryLink {
         'color': _color(r['color']),
         'created': r['created'],
         'smart': _smart(r['smart']),
+        'cover': ?r['cover'], // chosen by hand
         'missing': 0,
         'paths': <String>[],
       };
@@ -280,6 +325,7 @@ class LibraryLink {
             'created': p['created'],
             'count': (p['paths'] as List).length,
             'seconds': _seconds(p['paths'] as List),
+            'cover': ?p['cover'],
             'art': _artTracks(p['paths'] as List),
             'new': p['new'] == true,
             'deleting': p['deleting'] == true,
@@ -339,9 +385,11 @@ class LibraryLink {
       final t = _rowOf(p as String);
       if (t == null) continue;
       final al = '${t['al'] ?? ''}';
-      final k = al.isEmpty || al == 'Unknown' ? p : '${t['a']}\u0000$al';
+      final k = al.isEmpty || al == 'Unknown'
+          ? p
+          : '${albumArtist(t)}\u0000$al';
       if (!seen.add(k)) continue;
-      out.add({'p': p, 'a': t['a'], 'al': t['al']});
+      out.add({'p': p, 'a': t['a'], 'aa': ?t['aa'], 'al': t['al']});
       if (out.length >= max) break;
     }
     return out;
@@ -429,8 +477,7 @@ class LibraryLink {
         ..removeWhere((w) => w.isEmpty);
       rows = rows.followedBy(
         where.macOnlyRows().where((t) {
-          final hay = '${t['t'] ?? ''} ${t['a'] ?? ''} ${t['al'] ?? ''}'
-              .toLowerCase();
+          final hay = rowText(t).toLowerCase();
           return words.every(hay.contains);
         }),
       );
@@ -438,7 +485,7 @@ class LibraryLink {
     if (where != null && filter != null) {
       rows = rows.where((t) => where.passes(t['p']! as String, filter));
     }
-    if (artist != null) rows = rows.where((t) => t['a'] == artist);
+    if (artist != null) rows = rows.where((t) => isOn(t, artist));
     if (album != null) rows = rows.where((t) => t['al'] == album);
     if (genre != null) {
       final want = genre.toLowerCase();
@@ -547,13 +594,13 @@ class LibraryLink {
         final p = '${t['p'] ?? ''}';
         final sec = (t['d'] as num?)?.round() ?? 0;
         final pl = playsByPath[p] ?? 0;
-        final ar = '${t['a'] ?? ''}'.trim();
+        final by = byOf(t);
         final al = '${t['al'] ?? ''}'.trim();
         for (final part in raw.split(RegExp(r'[,;/]'))) {
           final n = part.trim();
           if (n.isEmpty || !seen.add(n.toLowerCase())) continue;
           final g = out.putIfAbsent(n.toLowerCase(), () => _GroupAcc(n));
-          g.add(p: p, seconds: sec, plays: pl, artist: ar, album: al);
+          g.add(p: p, seconds: sec, plays: pl, artists: by, album: al);
         }
       }
       return [for (final g in out.values) g.toJson(withCounts: true)]..sort(
@@ -564,21 +611,35 @@ class LibraryLink {
     }
 
     final isAlbum = by == 'album';
-    final key = isAlbum ? 'al' : 'a';
     final out = <String, _GroupAcc>{};
-    for (final t in rows) {
-      final n = '${t[key] ?? ''}';
-      if (n.isEmpty) continue;
-      final g = out.putIfAbsent(n, () => _GroupAcc(n));
+    void add(Map<String, Object?> t, String n, {bool guest = false}) {
+      if (n.isEmpty) return;
+      final g = guest ? out[n] : out.putIfAbsent(n, () => _GroupAcc(n));
+      if (g == null) return;
       final p = '${t['p'] ?? ''}';
       g.add(
         p: p,
         seconds: (t['d'] as num?)?.round() ?? 0,
         plays: playsByPath[p] ?? 0,
-        artist: '${t['a'] ?? ''}'.trim(),
+        artists: [(isAlbum ? albumArtist(t) : n).trim()],
         album: '${t['al'] ?? ''}'.trim(),
         year: '${t['y'] ?? ''}'.trim(),
       );
+    }
+
+    for (final t in rows) {
+      for (final n in isAlbum ? ['${t['al'] ?? ''}'] : byOf(t)) {
+        add(t, n);
+      }
+    }
+    // Songs someone is a guest on are theirs too, but only guests have no
+    // tile.
+    if (!isAlbum) {
+      for (final t in rows) {
+        for (final n in guestsOf(t)) {
+          add(t, n, guest: true);
+        }
+      }
     }
     return [for (final g in out.values) g.toJson(isAlbum: isAlbum)]..sort(
       (a, b) =>
@@ -616,9 +677,8 @@ class LibraryLink {
       if (al.isNotEmpty && albums.putIfAbsent(al, () => p) == p) {
         addCover(albumCovers, p);
       }
-      final ar = '${t['a'] ?? ''}'.trim();
-      if (ar.isNotEmpty && artists.add(ar)) {
-        addCover(artistCovers, p);
+      for (final ar in byOf(t)) {
+        if (ar.isNotEmpty && artists.add(ar)) addCover(artistCovers, p);
       }
       final rawG = '${t['g'] ?? ''}';
       if (rawG.isNotEmpty) {
@@ -650,7 +710,9 @@ class LibraryLink {
         'count': trackCount,
         'seconds': trackSecs,
         'plays': trackPlays,
-        'lossless_pct': trackCount > 0 ? (lossless * 100 / trackCount).round() : 0,
+        'lossless_pct': trackCount > 0
+            ? (lossless * 100 / trackCount).round()
+            : 0,
         'covers': trackCovers,
       },
       'genres': {
@@ -769,8 +831,10 @@ class LibraryLink {
       if (!listen && secs == 0) continue;
       bump(tracks, path, secs, listen);
       if (t == null) continue;
-      final a = '${t['a'] ?? ''}';
-      if (a.isNotEmpty) bump(artists, a, secs, listen);
+      for (final a in byOf(t)) {
+        if (a.isNotEmpty) bump(artists, a, secs, listen);
+      }
+      final a = albumArtist(t);
       final al = '${t['al'] ?? ''}';
       if (al.isNotEmpty && al != 'Unknown') {
         final v = albums.putIfAbsent('$a\u0000$al', () => [al, a, path, 0, 0]);
@@ -1519,18 +1583,17 @@ class _GroupAcc {
     required String p,
     required int seconds,
     required int plays,
-    required String artist,
+    required List<String> artists,
     required String album,
     String year = '',
   }) {
     count++;
     this.seconds += seconds;
     this.plays += plays;
-    if (artist.isNotEmpty) {
-      _artists.add(artist);
-      this.artist = this.artist == null || this.artist == artist
-          ? artist
-          : 'Various artists';
+    for (final a in artists) {
+      if (a.isEmpty) continue;
+      _artists.add(a);
+      artist = artist == null || artist == a ? a : 'Various artists';
     }
     if (album.isNotEmpty) _albums.add(album);
     if (this.year.isEmpty && year.isNotEmpty) this.year = year;
@@ -1539,7 +1602,10 @@ class _GroupAcc {
     }
   }
 
-  Map<String, Object?> toJson({bool isAlbum = false, bool withCounts = false}) => {
+  Map<String, Object?> toJson({
+    bool isAlbum = false,
+    bool withCounts = false,
+  }) => {
     'name': name,
     'count': count,
     'seconds': seconds,

@@ -31,11 +31,12 @@ export function notify(body, {kind = 'confirm', title = '', route = ''} = {}) {
   }).catch(() => {});
 }
 
-export async function post(p, body) {
+/// [quiet]: the caller shows the error itself.
+export async function post(p, body, {quiet = false} = {}) {
   const r = await fetch(p, {method: 'POST', headers: {...H, 'content-type': 'application/json'}, body: JSON.stringify(body || {})});
   signedOut(r);
   const j = await r.json().catch(() => ({}));
-  if (!r.ok && j.error) notify(j.error, {kind: 'problem'});
+  if (!r.ok && j.error && !quiet) notify(j.error, {kind: 'problem'});
   return {...j, _ok: r.ok};
 }
 

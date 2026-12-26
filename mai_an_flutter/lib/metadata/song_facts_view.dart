@@ -125,6 +125,7 @@ String lookResult(LookLine l) {
     if (l.got['cover'] == true) 'cover',
     if (l.got['picture'] == true) 'artist picture',
     if (l.got['artist'] == true) 'the artist’s genres or country',
+    if (l.got['names'] == true) 'who it is by',
   ].where((s) => s.isNotEmpty).join(' · ');
   return switch (l.result) {
     'found' =>

@@ -710,10 +710,8 @@ class MacLocations {
 
   /// Settles proposals [ids]: [accept] applies each to its song (and so to
   /// every file); otherwise the file that made it is rewritten from the
-  /// song (when its location takes tags). [appliedThere] (the page already
-  /// set it through the phone's tag editor; sync brings the change back)
-  /// just closes it. Returns how many were settled.
-  int settle(List<int> ids, {required bool accept, bool appliedThere = false}) {
+  /// song (when its location takes tags). Returns how many were settled.
+  int settle(List<int> ids, {required bool accept}) {
     var n = 0;
     try {
       for (final id in ids) {
@@ -724,8 +722,6 @@ class MacLocations {
         if (p.isEmpty) continue;
         if (!accept) {
           _cat.rejectProposal(id);
-        } else if (appliedThere) {
-          _cat.closeProposal(id, 'accepted');
         } else {
           _cat.acceptProposal(id, author: 'mac');
         }

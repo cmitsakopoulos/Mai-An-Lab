@@ -1,6 +1,7 @@
 package com.flet.flet_audio_service
 
 import android.app.NotificationManager
+import android.app.Activity
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -12,6 +13,8 @@ import android.os.Environment
 import android.os.StatFs
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.media.AudioFormat
 import android.media.MediaCodec
@@ -19,6 +22,8 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.Handler
 import android.os.Looper
+import android.net.Uri
+import android.provider.MediaStore
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.ServiceCompat
@@ -40,7 +45,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
-    ActivityAware, PluginRegistry.NewIntentListener {
+    ActivityAware, PluginRegistry.NewIntentListener, PluginRegistry.ActivityResultListener {
 
     companion object {
         private const val TAG = "FletAudioServiceDsp"
@@ -148,6 +153,7 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         activityBinding = binding
         binding.addOnNewIntentListener(this)
+        binding.addActivityResultListener(this)
         consumeNavigateExtra(binding.activity.intent)
     }
 
@@ -158,6 +164,7 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
 
     override fun onDetachedFromActivity() {
         activityBinding?.removeOnNewIntentListener(this)
+        activityBinding?.removeActivityResultListener(this)
         activityBinding = null
     }
 
@@ -338,9 +345,106 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 }
                 mainHandler.post { result.success(out) }
             }
+        } else if (call.method == "pickPicture") {
+            pickPicture(
+                call.argument<Int>("maxPx") ?: 500, call.argument<Int>("maxBytes") ?: 40000, result)
         } else {
             result.notImplemented()
         }
+    }
+
+    // ── A picture of the user's own ───────────────────────────────────────
+
+    private class PicturePick(val maxPx: Int, val maxBytes: Int, val result: MethodChannel.Result)
+
+    private var picking: PicturePick? = null
+    private val pickRequest = 0x5061
+
+    /**
+     * Opens the phone's photo picker, which needs no permission. Answers the
+     * chosen picture as a square JPEG of at most [maxPx] and [maxBytes], or
+     * null when none was chosen.
+     */
+    private fun pickPicture(maxPx: Int, maxBytes: Int, result: MethodChannel.Result) {
+        val activity = activityBinding?.activity
+        if (activity == null || picking != null) {
+            result.success(null)
+            return
+        }
+        val files = Intent(Intent.ACTION_GET_CONTENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+        val photos =
+            if (Build.VERSION.SDK_INT >= 33) Intent(MediaStore.ACTION_PICK_IMAGES) else files
+        picking = PicturePick(maxPx, maxBytes, result)
+        for (intent in listOf(photos, files)) {
+            try {
+                activity.startActivityForResult(intent, pickRequest)
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "no picker for ${intent.action}", e)
+            }
+        }
+        picking = null
+        result.error("no_picker", "No app here can pick a picture", null)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode != pickRequest) return false
+        val pick = picking ?: return true
+        picking = null
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            pick.result.success(null)
+            return true
+        }
+        artExecutor.submit {
+            val out = try {
+                squarePicture(uri, pick.maxPx, pick.maxBytes)
+            } catch (t: Throwable) {
+                Log.w(TAG, "can't read the picked picture", t)
+                null
+            }
+            mainHandler.post {
+                if (out != null) pick.result.success(out)
+                else pick.result.error("unreadable", "This picture can't be read", null)
+            }
+        }
+        return true
+    }
+
+    /** The middle square of the picture at [uri], the right way up. */
+    private fun squarePicture(uri: Uri, maxPx: Int, maxBytes: Int): ByteArray? {
+        val resolver = appContext?.contentResolver ?: return null
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+        val turn = if (Build.VERSION.SDK_INT < 24) 0f else try {
+            when (ExifInterface(bytes.inputStream()).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        } catch (e: Exception) {
+            0f // not a JPEG
+        }
+        val bmp = decodeScaled(bytes, null, maxPx * 3) ?: return null
+        // A picture with a lot in it needs more bytes: smaller, then coarser.
+        for (px in intArrayOf(maxPx, maxPx * 4 / 5, maxPx * 3 / 5, maxPx / 2)) {
+            val side = min(bmp.width, bmp.height)
+            val to = min(px, side)
+            val fit = Matrix().apply {
+                postScale(to.toFloat() / side, to.toFloat() / side)
+                postRotate(turn)
+            }
+            val square = Bitmap.createBitmap(
+                bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, fit, true)
+            for (quality in intArrayOf(88, 80, 70)) {
+                val out = ByteArrayOutputStream()
+                square.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                if (out.size() <= maxBytes) return out.toByteArray()
+            }
+        }
+        return null
     }
 
     /**

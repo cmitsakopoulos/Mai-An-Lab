@@ -11,10 +11,13 @@ import 'package:mai_an_core/song_match.dart'
     show
         ArtPicture,
         CoverCheck,
+        EditKind,
         FillPlan,
         LibraryArt,
+        PictureChange,
         SongQuery,
         foundArtistCount;
+import 'package:mai_an_core/song_match.dart' as core show EditWords, editWords;
 import 'package:mai_an_core/party.dart' as party;
 import 'package:mai_an_core/party.dart' show PartySong;
 import 'package:mai_an_core/download_jobs.dart' as remote;
@@ -41,6 +44,7 @@ import 'playlists.dart';
 import 'maintenance.dart';
 import 'metadata_queries.dart';
 import '../metadata/metadata_audit.dart';
+import 'library_compat.dart';
 import 'network_queries.dart';
 import 'release_queries.dart';
 import 'scan_writes.dart';
@@ -67,7 +71,8 @@ class Track {
     this.trackNum,
     this.addedDate,
     this.albumId,
-    this.artistId,
+    this.artistIds = const [],
+    this.names = '',
     this.bitrate,
     this.songUid,
     this.onPhone = true,
@@ -88,11 +93,14 @@ class Track {
   /// Unix seconds (Python `time.time()`), null for rows that predate the column.
   final double? addedDate;
 
-  /// `albums.id` and `artists.id` (via the album), for the library tabs'
-  /// search: an album or artist matches when one of its tracks does. Null
-  /// for rows built from a queue file.
+  /// `albums.id`, and `artists.id` of everyone the song is by or with, for
+  /// the library tabs: an album or artist matches a search when one of its
+  /// tracks does. Missing on rows built from a queue file.
   final int? albumId;
-  final int? artistId;
+  final List<int> artistIds;
+
+  /// Their names, for the search: the song's artist may leave some out.
+  final String names;
 
   /// kbit/s, as tinytag reports it (the scan stores it); null when unknown.
   final num? bitrate;
@@ -308,11 +316,10 @@ class LibraryRepository {
   Future<List<SongQuery>> songsToFill(int limit, {DateTime? since}) =>
       _writeR(songsToFillJob(limit, since: since));
 
-  /// This, [lendToJoint] and [keepFileCover] are told to [companionChanges]
+  /// This and [keepFileCover] are told to [companionChanges]
   /// by [tellChanges] only: a pass makes hundreds of them.
   Future<int> applyFill(FillPlan plan) =>
       _writeR(applyFillJob(plan), quiet: true);
-  Future<int> lendToJoint() => _writeR(lendToJointJob, quiet: true);
   void tellChanges() => _db.tell();
   Future<int?> undoAsked(Map<String, Object?> body) =>
       _writeR(undoAskedJob(body));
@@ -321,12 +328,22 @@ class LibraryRepository {
   Future<bool> leaveOffer(String uid, String field) =>
       _writeR(leaveOfferJob(uid, field));
 
-  /// Song [uid]'s details as its editor shows them; null when it is gone.
-  Future<SongDetails?> songDetails(String uid) => _writeR(songDetailsJob(uid));
+  /// What the Edit of a row shows; null when there is nothing to edit.
+  Future<Map<String, Object?>?> readEdit(
+    EditKind kind, {
+    int? id,
+    String? uid,
+  }) => _writeR(readEditJob(kind, id: id, uid: uid), quiet: true);
 
-  /// The user's own words on song [uid].
-  Future<bool> editSongDetails(String uid, Map<String, Object?> changes) =>
-      _writeR(editSongDetailsJob(uid, changes));
+  Future<core.EditWords> editWords() => _db.run(core.editWords);
+
+  /// The user's own word on it.
+  Future<bool> applyEdit(
+    EditKind kind,
+    String uid,
+    Map<String, Object?> changes, {
+    PictureChange? picture,
+  }) => _writeR(applyEditJob(kind, uid, changes, picture));
   Future<Map<String, Object?>> factsStatus() => _writeR(factsStatusJob);
   Future<({int looked, int songs, bool computer})> factsAsk() =>
       _writeR(factsAskJob);
@@ -337,13 +354,10 @@ class LibraryRepository {
   Future<bool> keepFileCover(CoverCheck c, ArtPicture? p) =>
       _writeR(keepFileCoverJob(c, p), quiet: true);
   Future<void> allCoversChecked() => _writeR(allCoversCheckedJob);
-  Future<void> fileCoversChanged(List<String> paths) =>
-      _writeR(fileCoversChangedJob(paths));
   Future<LibraryArt?> libraryCover(String path) =>
       _db.run(libraryCoverJob(path));
   Future<Uint8List?> artThumb(String hash) => _db.run(artThumbJob(hash));
-  Future<({Map<int, String> artists, String covers})> libraryArt() =>
-      _db.run(libraryArtJob);
+  Future<LibraryArtNow> libraryArt() => _db.run(libraryArtJob);
 
   Future<void> endBulkImport() => _write(endBulkImportJob);
   Future<void> pruneOrphans() => _write(pruneOrphansJob);
@@ -546,8 +560,8 @@ class LibraryRepository {
     final r = db.select(
       '''
       SELECT t.id, t.path, t.title, t.duration, t.format, t.track_num,
-             t.added_date, t.album_id, al.artist_id, t.bitrate,
-             ar.name AS artist, al.title AS album
+             t.added_date, t.album_id, $credited, t.bitrate,
+             $shownArtist AS artist, al.title AS album
       FROM files f JOIN songs s ON s.id = f.song_id
       JOIN tracks t ON t.path = f.path
       JOIN albums al ON t.album_id = al.id
@@ -774,9 +788,12 @@ class LibraryRepository {
   Future<Set<(String, String)>> ownedSearchTracks() => _db.run(
     (db) => {
       for (final row in db.select(
-        'SELECT t.title, ar.name AS artist FROM tracks t '
+        'SELECT t.title, $shownArtist AS artist FROM tracks t '
         'JOIN albums al ON t.album_id = al.id '
-        'JOIN artists ar ON al.artist_id = ar.id',
+        'JOIN artists ar ON al.artist_id = ar.id '
+        'UNION SELECT t.title, a.name FROM tracks t '
+        "JOIN track_artists x ON x.track_id = t.id AND x.role = 'main' "
+        'JOIN artists a ON a.id = x.artist_id',
       ))
         (
           '${row['title']}'.trim().toLowerCase(),
@@ -904,13 +921,6 @@ class LibraryRepository {
 
   // Artist metadata (phase 7: metadata_queries.dart, metadata_audit.dart).
 
-  Future<void> setManualArtistEnrichment(
-    String artistName, {
-    String? country,
-    List<String>? genres,
-  }) => _write(
-    setManualArtistEnrichmentJob(artistName, country: country, genres: genres),
-  );
   Future<int> setArtistsGenres(
     List<String> names,
     List<String> genres, {
@@ -924,27 +934,16 @@ class LibraryRepository {
 
   /// How many artists have genres or a country found online.
   Future<int> foundArtists() => _db.run(foundArtistCount);
-  Future<List<Map<String, Object?>>> genreVocabulary([int limit = 60]) =>
-      _db.run(genreVocabularyJob(limit));
-  Future<List<Map<String, Object?>>> libraryCountries() =>
-      _db.run(libraryCountriesJob);
   Future<Map<String, Object?>?> artistWorkbenchItem(String name) =>
       _db.run(artistWorkbenchItemJob(name));
-  Future<List<String>> aliasesOf(String canonical) =>
-      _db.run(artistAliasesForJob(canonical));
   Future<void> rejectAliasPair(String a, String b) =>
       _write(rejectAliasPairJob(a, b));
-  Future<void> mergeArtists(String alias, String canonical) =>
-      _write(mergeArtistsJob(alias, canonical));
-  Future<void> separateArtist(String alias) => _write(separateArtistJob(alias));
   Future<void> dismissAuditFlag(String artist, String rule, String value) =>
       _write(dismissAuditFlagJob(artist, rule, value));
   Future<Map<String, List<Map<String, Object?>>>> auditFlags() =>
       _db.run(auditFlagsJob);
   Future<List<Map<String, Object?>>> duplicateArtists() =>
       _db.run(duplicateArtistsJob);
-  Future<List<String>> albumTitles(String artist, [int limit = 3]) =>
-      _db.run(albumTitlesJob(artist, limit));
 
   /// `metadata_enrich._do_refresh_walk_models`: the album genres
   /// normalised against the enrichment, then the NPMI genre model rebuilt.
@@ -1013,8 +1012,8 @@ class LibraryRepository {
 List<Track> _selectAllTracks(Database db) => [
   for (final r in db.select('''
     SELECT t.id, t.path, t.title, t.duration, t.format, t.track_num,
-           t.added_date, t.album_id, al.artist_id, t.bitrate,
-           ar.name  AS artist,
+           t.added_date, t.album_id, $credited, t.bitrate,
+           $shownArtist AS artist,
            al.title AS album
     FROM tracks t
     JOIN albums  al ON t.album_id = al.id
@@ -1022,6 +1021,13 @@ List<Track> _selectAllTracks(Database db) => [
     ORDER BY t.id
   '''))
     trackFromRow(r),
+];
+
+/// The ids in [credited], read.
+List<int> artistIdsOf(Object? s) => [
+  if (s is String)
+    for (final id in s.split(',')) ?int.tryParse(id),
+  if (s is int) s,
 ];
 
 /// A track row with the columns of [_selectAllTracks]. The fallbacks are
@@ -1038,7 +1044,8 @@ Track trackFromRow(Row r) => Track(
   trackNum: r['track_num'] as int?,
   addedDate: (r['added_date'] as num?)?.toDouble(),
   albumId: r['album_id'] as int?,
-  artistId: r['artist_id'] as int?,
+  artistIds: artistIdsOf(r['artist_ids']),
+  names: r['names'] as String? ?? '',
   bitrate: r['bitrate'] as num?,
 );
 
@@ -1065,7 +1072,7 @@ StationData _selectStationData(Database db) {
   final rows = db.select('''
             SELECT pc.track_path AS path, pc.pca_coords, pc.cluster_id, pc.bpm, pc.energy,
                    t.title, t.duration,
-                   ar.name  AS artist,
+                   $shownArtist AS artist,
                    al.title AS album,
                    al.genre AS genre
             FROM play_counts pc
@@ -1097,7 +1104,7 @@ StationData _selectStationData(Database db) {
              e.country AS country, e.genres AS genres, e.source AS source
       FROM tracks t
       JOIN albums al ON al.id = t.album_id
-      JOIN artists ar ON ar.id = al.artist_id
+      JOIN artists ar ON ar.id = $leadArtist
       LEFT JOIN artist_enrichment e ON e.artist_name = ar.name
       ORDER BY t.id
     ''')) {
@@ -1148,7 +1155,7 @@ Map<String, Track> _selectTracksBrief(Database db, List<String> paths) {
     );
     final rows = db.select('''
       SELECT t.id, t.path, t.title, t.duration, t.format, t.track_num,
-             t.added_date, ar.name AS artist, al.title AS album
+             t.added_date, $shownArtist AS artist, al.title AS album
       FROM tracks t
       LEFT JOIN albums  al ON al.id = t.album_id
       LEFT JOIN artists ar ON ar.id = al.artist_id

@@ -168,6 +168,7 @@ const songSyncFields = [
   'lyrics',
   'artwork',
   'mb_recording',
+  'alone',
   'duration',
 ];
 
@@ -196,6 +197,7 @@ const artistSyncFields = [
   'genres',
   'picture',
   'found',
+  'parts',
 ];
 const albumSyncFields = ['genre_bucket', 'mb_release', 'artwork'];
 
@@ -232,7 +234,7 @@ const deviceSyncFields = [
   'keep_format',
 ];
 
-const playlistSyncFields = ['name', 'color', 'smart', 'created'];
+const playlistSyncFields = ['name', 'color', 'smart', 'created', 'artwork'];
 
 /// A song's analysis, kept whole: one change, so a song never has the scalars
 /// of one analysis and the timbre of another.

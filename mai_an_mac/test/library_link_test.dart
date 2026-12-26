@@ -73,6 +73,52 @@ void main() {
     );
   });
 
+  test('a song is everyone’s who is on it', () {
+    seedPhone(home, {
+      'tracks': [
+        {'p': '/m/d.flac', 't': 'Duo (feat. Cy)', 'a': 'Ana & Ben', 'al': 'X'},
+      ],
+    });
+    final cat = home.catalogue;
+    final id = cat.db
+        .select("SELECT id FROM songs WHERE title LIKE 'Duo%'")
+        .first['id'];
+    cat.db.execute("UPDATE songs SET album_artist = 'Various' WHERE id = ?", [
+      id,
+    ]);
+    cat.entities.linkAll();
+    final row = lib.search('duo').single;
+    expect(
+      [row['a'], row['by'], row['ft'], row['aa']],
+      [
+        'Ana & Ben',
+        ['Ana', 'Ben'],
+        ['Cy'],
+        'Various',
+      ],
+    );
+    List<Object?> of(String artist) => [
+      for (final t in lib.browse(artist: artist)['rows'] as List)
+        (t as Map)['t'],
+    ];
+    expect(of('Ana'), ['Alpha', 'Duo (feat. Cy)']);
+    expect(of('Cy'), ['Duo (feat. Cy)']);
+    // Who is only a guest has no tile, a joint name neither.
+    expect(
+      [
+        for (final g in lib.groups('artist')) [g['name'], g['count']],
+      ],
+      [
+        ['Ana', 2],
+        ['Ben', 2],
+      ],
+    );
+    expect(
+      lib.groups('album').firstWhere((g) => g['name'] == 'X')['artist'],
+      'Various',
+    );
+  });
+
   test('plain playlist edits are made in the catalogue and logged', () {
     final before = logged('playlist%');
     final made = lib.enqueue({

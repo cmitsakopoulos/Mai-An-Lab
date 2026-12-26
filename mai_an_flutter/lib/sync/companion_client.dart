@@ -1026,34 +1026,6 @@ class CompanionClient {
     }
   }
 
-  /// Link protocol 2: fetch a large RPC payload staged by the Mac by [handle].
-  Future<List<int>> downloadRpcBlob(String handle) async {
-    _gate('/api/v1/rpc/blob');
-    final http = HttpClient()..connectionTimeout = _transferConnect;
-    try {
-      final req = await http.getUrl(
-        Uri.parse(
-          '$baseUrl/api/v1/rpc/blob?handle=${Uri.encodeQueryComponent(handle)}',
-        ),
-      );
-      headers().forEach(req.headers.set);
-      final resp = await req.close().timeout(_transferRead);
-      final buf = BytesBuilder(copy: false);
-      await for (final chunk in resp.timeout(_transferRead)) {
-        buf.add(chunk);
-      }
-      if (resp.statusCode != 200) {
-        _check(
-          _Reply(resp.statusCode, buf.takeBytes()),
-          'RPC payload download',
-        );
-      }
-      return buf.takeBytes();
-    } finally {
-      http.close(force: true);
-    }
-  }
-
   /// A part of one of the computer's own files (5.0 D2.4's
   /// `GET /api/v1/file`), named by hash [sha] or by location id [loc] and
   /// [path]: `[start, start + length)`, cut at the end of the file, with

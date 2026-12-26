@@ -1,6 +1,7 @@
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/db_worker.dart';
+import 'library_compat.dart';
 import 'library_repository.dart';
 
 /// The Albums, Artists and Genres tabs' queries: `db_manager.get_all_albums`,
@@ -20,6 +21,7 @@ class AlbumRow {
     required this.title,
     required this.artist,
     required this.trackCount,
+    this.only,
   });
 
   final int id;
@@ -29,6 +31,13 @@ class AlbumRow {
   final String? title;
   final String? artist;
   final int? trackCount;
+
+  /// Listed under an artist whose album it isn't (`artists.id`): only their
+  /// songs on it are meant.
+  final int? only;
+
+  /// Whether song [t] of the album is meant by this row.
+  bool has(Track t) => only == null || t.artistIds.contains(only);
 
   /// library.py `_album_row`: `album or "Unknown Album"`,
   /// `artist or "Unknown Artist"`.
@@ -103,6 +112,7 @@ AlbumRow _album(Row r) => AlbumRow(
   title: r['album'] as String?,
   artist: r['artist'] as String?,
   trackCount: r['track_count'] as int?,
+  only: r['only_artist'] as int?,
 );
 
 ArtistRow _artist(Row r) => ArtistRow(
@@ -120,10 +130,10 @@ DbJob<List<AlbumRow>> allAlbumsJob(String sortMode) {
   ];
 }
 
-/// `get_all_artists(sort_mode=…)`. An artist counts once any song is
-/// credited to it, here or not (4.5: a song this phone lacks is in the
-/// library too); a library without songs (an override database) lists those
-/// with albums here, as before.
+/// `get_all_artists(sort_mode=…)`: everyone a song is by, here or not (4.5: a
+/// song this phone lacks is in the library too). Who is only a guest has no
+/// row; a library without songs (an override database) lists those with albums
+/// here.
 DbJob<List<ArtistRow>> allArtistsJob(String sortMode) {
   final order = _artistOrder[sortMode] ?? 'name COLLATE NOCASE ASC';
   return (db) {
@@ -131,8 +141,8 @@ DbJob<List<ArtistRow>> allArtistsJob(String sortMode) {
         .select("SELECT 1 FROM sqlite_master WHERE name = 'songs'")
         .isNotEmpty;
     final any = songs
-        ? 'OR EXISTS (SELECT 1 FROM albums al JOIN songs s '
-              'ON s.album_id = al.id WHERE al.artist_id = artists.id) '
+        ? 'OR EXISTS (SELECT 1 FROM song_artists x '
+              "WHERE x.artist_id = artists.id AND x.role = 'main') "
         : '';
     return [
       for (final r in db.select(
@@ -150,15 +160,15 @@ DbJob<List<GenreRow>> allGenresJob(String sortMode) {
   final order = _genreOrder[sortMode] ?? 'name COLLATE NOCASE ASC';
   return (db) => [
     for (final r in db.select('''
-      WITH RECURSIVE split_genres(album_id, artist_id, genre_token, rest, track_count) AS (
-          SELECT id, artist_id,
+      WITH RECURSIVE split_genres(album_id, genre_token, rest, track_count) AS (
+          SELECT id,
                  TRIM(SUBSTR(COALESCE(NULLIF(genre_bucket, ''), genre, 'Other'), 1, INSTR(COALESCE(NULLIF(genre_bucket, ''), genre, 'Other') || ',', ',') - 1)) AS genre_token,
                  SUBSTR(COALESCE(NULLIF(genre_bucket, ''), genre, 'Other') || ',', INSTR(COALESCE(NULLIF(genre_bucket, ''), genre, 'Other') || ',', ',') + 1) AS rest,
                  track_count
           FROM albums
           WHERE (genre_bucket IS NOT NULL AND genre_bucket != '') OR (genre IS NOT NULL AND genre != '')
           UNION ALL
-          SELECT album_id, artist_id,
+          SELECT album_id,
                  TRIM(SUBSTR(rest, 1, INSTR(rest, ',') - 1)) AS genre_token,
                  SUBSTR(rest, INSTR(rest, ',') + 1) AS rest,
                  track_count
@@ -166,7 +176,10 @@ DbJob<List<GenreRow>> allGenresJob(String sortMode) {
           WHERE rest != ''
       )
       SELECT genre_token AS name,
-             COUNT(DISTINCT artist_id) AS artist_count,
+             (SELECT COUNT(DISTINCT x.artist_id) FROM split_genres g
+              JOIN album_artists x ON x.album_id = g.album_id
+              WHERE g.genre_token = split_genres.genre_token
+                AND x.role = 'main') AS artist_count,
              COUNT(DISTINCT album_id) AS album_count,
              SUM(track_count) AS track_count
       FROM split_genres
@@ -190,9 +203,13 @@ DbJob<List<ArtistRow>> artistsByGenreJob(String genre) =>
         '''
         SELECT ar.id, ar.name,
                COUNT(DISTINCT al.id) AS album_count,
-               SUM(al.track_count) AS track_count
-        FROM artists ar
-        JOIN albums al ON al.artist_id = ar.id
+               COUNT(DISTINCT t.id) AS track_count
+        FROM albums al
+        JOIN album_artists aa ON aa.album_id = al.id AND aa.role = 'main'
+        JOIN artists ar ON ar.id = aa.artist_id
+        LEFT JOIN tracks t ON t.album_id = al.id AND EXISTS (
+          SELECT 1 FROM track_artists x
+          WHERE x.track_id = t.id AND x.artist_id = ar.id)
         WHERE (',' || COALESCE(al.genre_bucket, al.genre, '') || ',') LIKE ?
            OR (al.genre LIKE ?)
         GROUP BY ar.id, ar.name
@@ -203,9 +220,10 @@ DbJob<List<ArtistRow>> artistsByGenreJob(String genre) =>
         _artist(r),
     ];
 
-/// `get_albums_by_artist(artist, genre=…)`.
+/// `get_albums_by_artist(artist, genre=…)`: those they are on. In somebody
+/// else's only their own songs count ([AlbumRow.only]).
 DbJob<List<AlbumRow>> albumsByArtistJob(String? artist, String? genre) {
-  final params = <Object?>[artist];
+  final params = <Object?>[artist, artist];
   var genreClause = '';
   if (genre != null && genre.isNotEmpty) {
     genreClause =
@@ -214,18 +232,29 @@ DbJob<List<AlbumRow>> albumsByArtistJob(String? artist, String? genre) {
     params.addAll(['%,$genre,%', '%$genre%']);
   }
   return (db) => [
-    for (final r in db.select(
-      '$_albumBase WHERE ar.name = ? $genreClause ORDER BY al.title ASC',
-      params,
-    ))
+    for (final r in db.select('''
+      SELECT al.id, al.title AS album, al.year, al.genre, ar.name AS artist,
+             CASE WHEN ar.id = me.id THEN al.track_count
+                  ELSE (SELECT COUNT(DISTINCT t.id) FROM tracks t
+                        JOIN track_artists x ON x.track_id = t.id
+                        WHERE t.album_id = al.id AND x.artist_id = me.id)
+             END AS track_count,
+             CASE WHEN ar.id <> me.id THEN me.id END AS only_artist
+      FROM albums al JOIN artists ar ON al.artist_id = ar.id
+      JOIN artists me ON me.name = ?
+      WHERE (al.artist_id = me.id OR al.id IN (
+        SELECT aa.album_id FROM album_artists aa
+        JOIN artists a ON a.id = aa.artist_id WHERE a.name = ?))
+        $genreClause ORDER BY al.title ASC''', params))
       _album(r),
   ];
 }
 
-const _trackColumns = '''
+const _trackColumns =
+    '''
   SELECT t.id, t.path, t.title, t.duration, t.format, t.track_num,
-         t.added_date, t.album_id, al.artist_id, t.bitrate,
-         al.title AS album, ar.name AS artist
+         t.added_date, t.album_id, $credited, t.bitrate,
+         al.title AS album, $shownArtist AS artist
   FROM tracks t JOIN albums al ON t.album_id = al.id JOIN artists ar ON al.artist_id = ar.id
 ''';
 

@@ -1,13 +1,15 @@
-/// Metadata Workbench & Track Tag Editor module (`/js/pages/metadata.js`, Phase B5).
+/// Metadata (`/js/pages/metadata.js`): the automatic lookup and what it found,
+/// the songs and albums with their Edit (`/js/edit.js`) beside them, and the
+/// lyrics.
 const uiPageMetadataJs = r'''
 import {app} from '/js/state.js';
 import {
-  $, el, icon, fill, badge, btn, empty, notice, notify, nTracks, pctOf, extCover, fieldError, getMenuOpen,
-  get, post, compact, mmss, agoMs, openMenu, popper, pillMenu, setPill, pick,
+  $, el, icon, fill, badge, btn, empty, notice, notify, nTracks, pctOf, getMenuOpen,
+  get, post, compact, mmss, agoMs, pillMenu, setPill, pick,
 } from '/js/core.js';
-import {rpcCall, rpcCan, uploadRpcBlob} from '/js/rpc.js';
-import {confirmAction, confirmPrompt, openSheet, hasOpenOverlay} from '/js/components.js';
-import {coverArt, coverUrl, placeholder, forgetAllCovers, forgetCovers} from '/js/covers.js';
+import {confirmPrompt, openSheet, hasOpenOverlay} from '/js/components.js';
+import {coverArt, coverUrl, placeholder, forgetAllCovers} from '/js/covers.js';
+import {editForm, fieldName} from '/js/edit.js';
 import {canPlay} from '/js/macplayer.js';
 import {morphKids} from '/js/morph.js';
 
@@ -23,458 +25,12 @@ function mlFilters() {
   const c = (ML.data && ML.data.counts) || {};
   return [['all', 'All', null], ['no_lyrics', 'Missing', c.lyricsMissing], ['plain_lyrics', 'Plain', c.lyricsPlain], ['synced_lyrics', 'Synced', c.lyricsSynced], ['instrumental', 'Instrumental', c.lyricsInstrumental]];
 }
-function mbFilters() {
-  const c = (MB.data && MB.data.counts) || {};
-  return [['all', 'All', c.all], ['review', 'Review', c.review], ['gaps', 'Gaps', c.gaps], ['suggestions', 'Suggestions', c.suggestions]];
-}
 function filterLabel(list, k) {
   const f = list.find(x => x[0] === k) || list[0];
   return 'Show: ' + f[1] + (f[0] !== 'all' && f[2] != null ? ' · ' + compact(f[2]) : '');
 }
 
-const MB = {
-  view: 'tracks', // 'tracks' | 'lyrics' | 'artists'
-  filter: 'all', // 'all' | 'review' | 'gaps' | 'suggestions'
-  sort: 'least', // 'least' | 'most'
-  q: '',
-  offset: 0,
-  limit: 100,
-  data: null,
-  loading: false,
-  error: null,
-  lastLive: false,
-  sel: new Set(),
-  activeName: null,
-  inspectSingle: false,
-};
-
-let searchTimer = null;
-
-// ── Cover art in the tag editor (4.2.0) ──
-
-const COVER_MAX = 1200;
-
-/// Makes an image the user picked, dropped, pasted or found into a JPEG of at
-/// most 1200 px a side, here on the Mac. A JPEG already that small goes as is.
-async function prepareCover(blob) {
-  if (!blob || !/^image\//.test(blob.type || '')) throw new Error('That isn’t an image');
-  let bmp;
-  try { bmp = await createImageBitmap(blob); } catch (_) { throw new Error('Couldn’t read that image'); }
-  const w = bmp.width, h = bmp.height;
-  if (!w || !h) { bmp.close(); throw new Error('Couldn’t read that image'); }
-  if (blob.type === 'image/jpeg' && Math.max(w, h) <= COVER_MAX && blob.size <= 1500000) {
-    bmp.close();
-    return {blob, w, h};
-  }
-  const k = Math.min(1, COVER_MAX / Math.max(w, h));
-  const cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
-  const c = document.createElement('canvas');
-  c.width = cw; c.height = ch;
-  const g = c.getContext('2d');
-  // Transparent PNGs get a white background, as JPEG has no transparency.
-  g.fillStyle = '#fff'; g.fillRect(0, 0, cw, ch);
-  g.imageSmoothingQuality = 'high';
-  g.drawImage(bmp, 0, 0, cw, ch);
-  bmp.close();
-  const out = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.9));
-  if (!out) throw new Error('Couldn’t convert that image');
-  return {blob: out, w: cw, h: ch};
-}
-
-/// The cover part of the tag editor: what the tracks have now, and the
-/// change (a new image, or none) the user has lined up.
-function coverSection(tracks, {single, names, alwaysAllowCover = false, onPasteCheck = null}) {
-  const canCover = alwaysAllowCover || rpcCan(app.S, 'meta.cover_options');
-  const st = {mode: 'keep', blob: null, w: 0, h: 0, from: '', url: null};
-  const first = tracks[0];
-  const seed = (first.album || '') + ' ' + (first.artist || '');
-  const art = el('div', {class: 'tc-art'});
-  const line = el('div', {class: 'x'});
-  const note = el('div', {class: 'tiny mute tc-note', hidden: true});
-  const input = el('input', {type: 'file', accept: 'image/*', hidden: true});
-  const finder = el('div', {class: 'tc-find', hidden: true});
-  const keepBtn = btn('Keep current', () => set('keep'), 'ghost', 'undo');
-  const removeBtn = btn('Remove', () => set('remove'), 'ghost', 'trash');
-  if (!canCover) Object.assign(removeBtn, {disabled: true, title: 'Update Mai An on the phone to remove covers'});
-  const findBtn = btn('Find online…', () => {
-    finder.hidden = !finder.hidden;
-    if (!finder.hidden) findCovers(finder, names(), useUrl);
-  }, 'ghost', 'search');
-  if (!canCover) Object.assign(findBtn, {disabled: true, title: 'Update Mai An on the phone to find covers'});
-
-  const folderNote = tracks.some(t => t.folderCover)
-    ? (single ? 'This folder' : 'A folder') + ' also has a cover image file, which the phone shows when a track has no cover of its own.'
-    : '';
-
-  function draw() {
-    if (st.url) { URL.revokeObjectURL(st.url); st.url = null; }
-    let tile;
-    if (st.mode === 'new') {
-      st.url = URL.createObjectURL(st.blob);
-      tile = el('div', {class: 'cover'}, el('img', {src: st.url, alt: ''}));
-      line.replaceChildren(el('b', {}, 'New: '), st.w + '×' + st.h + (st.from ? ' · ' + st.from : ''),
-        Math.max(st.w, st.h) < 500 ? el('span', {class: 'tc-warn'}, ' · small, may look soft') : '');
-    } else if (st.mode === 'remove') {
-      tile = el('div', {class: 'cover'}, placeholder(seed, {glyph: 'x'}));
-      line.textContent = single ? 'The embedded cover will be removed.' : 'Embedded covers will be removed from ' + nTracks(tracks.length) + '.';
-    } else {
-      tile = coverArt(first.coverRef || first.path || '', {seed, lazy: false});
-      line.textContent = single ? 'Drop, paste, choose, or search online to replace.'
-        : 'First track’s cover. Drop or paste to apply to all ' + nTracks(tracks.length) + '.';
-    }
-    art.replaceChildren(tile);
-    keepBtn.hidden = st.mode === 'keep';
-    removeBtn.hidden = st.mode === 'remove';
-    note.textContent = st.mode === 'remove' && folderNote ? folderNote : '';
-    note.hidden = !note.textContent;
-  }
-  function set(mode) { st.mode = mode; if (mode !== 'new') st.blob = null; draw(); }
-
-  async function useBlob(blob, from) {
-    try {
-      const c = await prepareCover(blob);
-      Object.assign(st, {mode: 'new', blob: c.blob, w: c.w, h: c.h, from});
-      draw();
-    } catch (e) {
-      notify(e.message || 'Couldn’t use that image', {kind: 'problem'});
-    }
-  }
-  async function useUrl(urls, from) {
-    for (const u of urls) {
-      try {
-        const r = await fetch(extCover(u));
-        if (!r.ok) continue;
-        const b = await r.blob();
-        if (!/^image\//.test(b.type)) continue;
-        await useBlob(b, from);
-        return true;
-      } catch (_) {}
-    }
-    notify('Couldn’t fetch that cover through the phone', {kind: 'problem'});
-    return false;
-  }
-
-  input.addEventListener('change', () => {
-    const f = input.files && input.files[0];
-    input.value = '';
-    if (f) useBlob(f, f.name);
-  });
-
-  const node = el('div', {class: 'tc'},
-    el('div', {class: 'tc-row'},
-      art,
-      el('div', {class: 'grow stack-s'},
-        el('div', {class: 't'}, 'Cover art'),
-        line,
-        note,
-        el('div', {class: 'btns'}, input, btn('Choose…', () => input.click(), 'ghost', 'folder'), findBtn, removeBtn, keepBtn),
-      ),
-    ),
-    finder,
-  );
-  node.addEventListener('dragover', e => {
-    if (![...(e.dataTransfer && e.dataTransfer.types || [])].includes('Files')) return;
-    e.preventDefault(); e.stopPropagation();
-    node.classList.add('drop');
-  });
-  node.addEventListener('dragleave', e => { if (!node.contains(e.relatedTarget)) node.classList.remove('drop'); });
-  node.addEventListener('drop', e => {
-    e.preventDefault(); e.stopPropagation();
-    node.classList.remove('drop');
-    const f = [...(e.dataTransfer.files || [])].find(f => /^image\//.test(f.type));
-    if (f) useBlob(f, f.name); else notify('Drop an image file', {kind: 'problem'});
-  });
-  const onPaste = e => {
-    if (onPasteCheck && !onPasteCheck()) return;
-    const items = [...((e.clipboardData && e.clipboardData.items) || [])];
-    const it = items.find(i => i.kind === 'file' && /^image\//.test(i.type));
-    if (!it) return;
-    // Text fields keep their own paste unless an image is on the clipboard.
-    e.preventDefault();
-    const f = it.getAsFile();
-    if (f) useBlob(f, 'pasted image');
-  };
-  document.addEventListener('paste', onPaste);
-  draw();
-  return {
-    node,
-    st,
-    dispose() {
-      document.removeEventListener('paste', onPaste);
-      if (st.url) URL.revokeObjectURL(st.url);
-    },
-  };
-}
-
-/// Cover choices for [album] by [artist] from MusicBrainz / Cover Art
-/// Archive (Qobuz and Deezer were removed in 5.3).
-async function findCovers(box, {album, artist}, use) {
-  box.replaceChildren();
-  if (!album) {
-    box.append(el('div', {class: 'tiny mute'}, 'Fill in the album name to look for covers.'));
-    return;
-  }
-  const section = name => {
-    const msg = el('div', {class: 'tiny mute'}, 'Looking…');
-    const grid = el('div', {class: 'tc-grid'});
-    box.append(el('div', {class: 'tc-src'}, el('div', {class: 'tiny strong'}, name), msg, grid));
-    return {msg, grid};
-  };
-  const tile = (grid, thumb, fulls, title, sub, from) => {
-    const im = el('img', {src: extCover(thumb), alt: '', loading: 'lazy', decoding: 'async'});
-    const b = el('button', {class: 'tc-opt', type: 'button', title: [title, sub].filter(Boolean).join(' · ')},
-      el('div', {class: 'cover'}, im),
-      el('div', {class: 'tiny ell'}, title || ''),
-      el('div', {class: 'tiny mute ell'}, sub || ''));
-    im.addEventListener('error', () => b.remove());
-    b.addEventListener('click', async () => {
-      for (const o of grid.parentNode.parentNode.querySelectorAll('.tc-opt.on')) o.classList.remove('on');
-      b.classList.add('on', 'busy');
-      const ok = await use(fulls, from);
-      b.classList.remove('busy');
-      if (!ok) b.classList.remove('on');
-    });
-    grid.append(b);
-  };
-  const mb = section('MusicBrainz · Cover Art Archive');
-  const jobs = [(async () => {
-    try {
-      let opts = [];
-      const macRes = await post('/api/meta/covers/search', {album, artist}).catch(() => null);
-      if (macRes && macRes._ok && Array.isArray(macRes.options) && macRes.options.length) {
-        opts = macRes.options;
-      } else if (rpcCan(app.S, 'meta.cover_options')) {
-        const r = await rpcCall('meta.cover_options', {album, artist}, {timeoutMs: 25000});
-        opts = (r && r.options) || [];
-      }
-      mb.msg.textContent = opts.length ? '' : 'Nothing found.';
-      for (const o of opts) {
-        tile(mb.grid, o.thumb, [o.full, o.thumb], o.title, [o.artist, o.year, o.type].filter(Boolean).join(' · '), 'MusicBrainz');
-      }
-    } catch (e) {
-      mb.msg.textContent = e.message || 'MusicBrainz couldn’t be reached.';
-    }
-  })()];
-  await Promise.all(jobs);
-}
-
-// ── Track Tag Editor Sheet (called from Library single or batch selection) ──
-/// [artworkOnly] shows just the cover part (Library's "Change album artwork…").
-export async function openTrackTagEditor(paths, {artworkOnly = false} = {}) {
-  if (!paths || !paths.length) return;
-  if (!rpcCan(app.S, 'meta.track_tags') || !rpcCan(app.S, 'meta.apply')) {
-    notify('Connect the phone (with Mai An updated) to edit track tags', {kind: 'problem'});
-    return;
-  }
-  const single = paths.length === 1;
-  let cover = null;
-  const sheet = openSheet({
-    title: artworkOnly ? 'Change album artwork' : single ? 'Edit track tags' : 'Batch edit ' + nTracks(paths.length),
-    subtitle: artworkOnly ? 'The cover is written into ' + (single ? 'the audio file' : 'each of the ' + nTracks(paths.length)) + ' on the phone.'
-      : 'Tags are written directly to the audio files on the phone.',
-    width: 'min(560px, 95vw)',
-    body: el('div', {class: 'empty'}, icon('file'), el('b', {}, 'Loading tags from the phone…')),
-    onClose: () => { if (cover) cover.dispose(); },
-  });
-
-  let loaded;
-  try {
-    loaded = await rpcCall('meta.track_tags', {paths: paths.slice(0, 200)}, {timeoutMs: 12000});
-  } catch (e) {
-    sheet.setBody(notice('bad', 'alert', e.message || 'Could not load tags from the phone'));
-    sheet.setActions([btn('Close', () => sheet.close(), 'ghost')]);
-    return;
-  }
-
-  const tracks = (loaded && loaded.tracks) || [];
-  let baseRev = loaded.rev;
-  if (!tracks.length) {
-    sheet.setBody(notice('warn', 'alert', 'None of the selected tracks were found in the phone library.'));
-    sheet.setActions([btn('Close', () => sheet.close(), 'ghost')]);
-    return;
-  }
-
-  const common = key => {
-    const first = tracks[0][key] ?? '';
-    return tracks.every(t => String(t[key] ?? '') === String(first)) ? String(first) : '';
-  };
-
-  const fields = {};
-  const makeInput = (key, label, {type = 'text', placeholder = '', disabled = false} = {}) => {
-    const val = single ? String(tracks[0][key] ?? '') : common(key);
-    const ph = !single && val === '' ? 'Mixed values — leave blank to keep existing' : placeholder;
-    const inp = el('input', {
-      type,
-      value: val,
-      placeholder: ph,
-      disabled,
-      'aria-label': label,
-    });
-    fields[key] = {input: inp, initial: val};
-    return el('div', {class: 'tag-field'},
-      el('label', {class: 'small strong'}, label),
-      inp,
-    );
-  };
-
-  const fieldVal = (k, fallback) => {
-    const f = fields[k];
-    const v = f ? f.input.value.trim() : '';
-    return v || fallback;
-  };
-  cover = coverSection(tracks, {
-    single,
-    names: () => ({
-      album: fieldVal('album', common('album')),
-      artist: fieldVal('albumartist', '') || fieldVal('artist', common('albumartist') || common('artist')),
-    }),
-  });
-
-  const nonWritable = tracks.filter(t => !t.tagWritable);
-  const conflictBox = el('div', {style: 'margin-top:12px'});
-
-  const form = artworkOnly ? el('div', {class: 'stack'},
-    el('div', {class: 'small'}, el('b', {}, common('album') || 'Album'), common('albumartist') || common('artist') ? ' · ' + (common('albumartist') || common('artist')) : ''),
-    cover.node,
-    conflictBox,
-  ) : el('div', {class: 'stack'},
-    single ? el('div', {class: 'tiny mute mono ell', title: tracks[0].path}, tracks[0].path) : null,
-    nonWritable.length ? notice('warn', 'alert',
-      nonWritable.length === tracks.length
-        ? 'File format is not directly tag-writable or missing on disk; changes will update the library database.'
-        : nonWritable.length + ' of ' + tracks.length + ' tracks are not directly tag-writable on disk and will only update the library database.') : null,
-    single ? makeInput('title', 'Title') : null,
-    makeInput('artist', 'Artist'),
-    makeInput('albumartist', 'Album artist'),
-    makeInput('album', 'Album'),
-    makeInput('genre', 'Genre', {placeholder: 'e.g. Electronic, Ambient'}),
-    el('div', {class: 'grid g3'},
-      makeInput('year', 'Year', {placeholder: 'YYYY'}),
-      single ? makeInput('tracknumber', 'Track #', {type: 'text', placeholder: '1'}) : null,
-      single ? makeInput('discnumber', 'Disc #', {type: 'text', placeholder: '1'}) : null,
-    ),
-    cover.node,
-    conflictBox,
-  );
-
-  sheet.setBody(form);
-
-  const saveBtn = btn('Apply to phone', async () => {
-    const patch = {};
-    for (const [k, f] of Object.entries(fields)) {
-      const v = f.input.value.trim();
-      if (single) {
-        if (v !== f.initial.trim()) patch[k] = v;
-      } else {
-        if (v !== '' && v !== f.initial.trim()) patch[k] = v;
-      }
-    }
-    const cv = cover.st;
-    const coverChange = cv.mode === 'new' || cv.mode === 'remove';
-    if (!Object.keys(patch).length && !coverChange) {
-      notify('No changes to apply');
-      return;
-    }
-
-    const ok = await confirmAction('metadata.apply_batch', {
-      vars: {count: String(tracks.length)},
-      fallback: {
-        title: 'Write metadata to audio files?',
-        message: 'Writes edits for ' + nTracks(tracks.length) + ' to the audio files on the phone and updates the library.',
-        confirm: 'Apply',
-        cancel: 'Cancel',
-      },
-    });
-    if (!ok) return;
-
-    saveBtn.disabled = true;
-    conflictBox.replaceChildren();
-    try {
-      if (cv.mode === 'new') {
-        const up = await uploadRpcBlob(cv.blob, cv.blob.type || 'image/jpeg');
-        patch.coverBlob = up.handle;
-      } else if (cv.mode === 'remove') {
-        patch.coverRemove = true;
-      }
-      const edits = tracks.map(t => ({
-        path: t.path,
-        set: {...patch},
-        expected: {
-          title: t.title,
-          artist: t.artist,
-          albumartist: t.albumartist,
-          album: t.album,
-          year: t.year,
-          genre: t.genre,
-          tracknumber: t.tracknumber,
-        },
-      }));
-      // Rewriting each file to embed a cover takes a while on big albums.
-      const timeoutMs = coverChange ? Math.min(300000, 60000 + 4000 * tracks.length) : 60000;
-      const res = await rpcCall('meta.apply', {edits, baseRev}, {timeoutMs});
-      baseRev = res.rev;
-      const conflicts = res.conflicts || [];
-      const errors = res.errors || [];
-      const applied = res.applied || [];
-      if (coverChange) forgetCovers(res.covers || applied);
-      if (conflicts.length || errors.length) {
-        renderConflicts(conflictBox, conflicts, errors, () => {
-          sheet.close();
-          openTrackTagEditor(paths);
-        });
-        if (applied.length) {
-          notify('Applied to ' + nTracks(applied.length) + ' · ' + conflicts.length + ' conflict(s) skipped', {kind: 'problem'});
-        } else {
-          notify('Conflicts found — nothing was overwritten', {kind: 'problem'});
-        }
-      } else {
-        notify((artworkOnly ? 'Changed the cover of ' : 'Updated tags for ') + nTracks(applied.length));
-        sheet.close();
-      }
-    } catch (e) {
-      if (e.code === 'conflict') {
-        const d = e.details || {};
-        renderConflicts(conflictBox, d.conflicts || [], [], () => {
-          sheet.close();
-          openTrackTagEditor(paths);
-        }, 'Metadata changed on the phone since you opened this editor. Reload to review.');
-        notify('Metadata changed on the phone', {kind: 'problem'});
-      } else {
-        notify(e.message || 'Could not write tags', {kind: 'problem'});
-      }
-    } finally {
-      saveBtn.disabled = false;
-    }
-  }, 'primary', 'check');
-
-  sheet.setActions([
-    btn('Cancel', () => sheet.close(), 'ghost'),
-    saveBtn,
-  ]);
-}
-
-function renderConflicts(box, conflicts, errors, onReload, bannerText) {
-  const kids = [];
-  if (bannerText) {
-    kids.push(notice('warn', 'alert', bannerText, btn('Reload from phone', onReload, 'ghost', 'refresh')));
-  }
-  for (const c of conflicts) {
-    const fieldLines = (c.fields || []).map(f =>
-      el('div', {class: 'tiny'}, el('b', {}, f.field + ': '), 'The computer saw “' + (f.expected ?? '') + '”, phone now has “' + (f.actual ?? '') + '”'));
-    kids.push(notice('warn', 'alert', el('div', {},
-      el('b', {}, c.title || c.path),
-      el('div', {class: 'tiny mute'}, c.reason || 'Conflict — not overwritten'),
-      ...fieldLines,
-    )));
-  }
-  for (const er of errors) {
-    kids.push(notice('bad', 'alert', el('div', {}, el('b', {}, er.path), el('div', {class: 'tiny'}, er.error))));
-  }
-  if (!bannerText && conflicts.length) {
-    kids.push(el('div', {class: 'btns', style: 'margin-top:8px'}, btn('Reload tags from phone', onReload, 'ghost', 'refresh')));
-  }
-  box.replaceChildren(...kids);
-}
+const MB = {view: 'tracks'}; // 'tracks' | 'lyrics'
 
 const MT = {
   mode: 'albums', // 'albums' | 'tracks'
@@ -491,13 +47,13 @@ const MT = {
   anchorIdx: null,
   activeKey: null, // album key or String(song.id)
   drillTrackId: null, // inside album mode, optional single track drill-down
-  songCache: new Map(), // songId -> /api/song detail
-  mbCache: new Map(), // songId -> MusicBrainz lookup
 };
 
 let mtSearchTimer = null;
-let activeTrackCover = null;
+let activeForm = null; // the Edit beside the list
 let activeTrackSave = null;
+let inspReq = 0;
+const SAVE_KEY = /mac/i.test(navigator.platform || '') ? '⌘S' : 'Ctrl+S';
 
 function renderTracksStudio(s) {
   const c = s && s.catalogue ? s.catalogue.rev : 0;
@@ -801,7 +357,7 @@ function drawTracksStudio({forceInsp = false} = {}) {
     ], {aria: 'Show and sort'});
     fill('metaHeadRight',
       viewPill,
-      refreshBtn(() => { MT.songCache.clear(); MT.dirtyReload = true; loadMetaSongs({silent: true}); }),
+      refreshBtn(() => { MT.dirtyReload = true; loadMetaSongs({silent: true}); }),
     );
   }
 
@@ -917,7 +473,7 @@ function drawTracksStudio({forceInsp = false} = {}) {
       morphKids(bb, MT.selIds.size > 0 ? [
         el('div', {class: 'notice acc', style: 'margin:0 0 10px;align-items:center;padding:8px 12px'},
           icon('check'),
-          el('div', {class: 'grow'}, el('b', {}, nTracks(MT.selIds.size) + ' selected for batch tag & artwork edit')),
+          el('div', {class: 'grow'}, el('b', {}, nTracks(MT.selIds.size) + ' selected')),
           btn('Clear', () => { MT.selIds.clear(); drawTracksStudio({forceInsp: true}); }, 'ghost small'),
         ),
       ] : []);
@@ -975,13 +531,13 @@ function drawTracksStudio({forceInsp = false} = {}) {
     el('div', {class: 'meta-list-head'}, filterSeg, qInput),
     el('div', {id: 'metaTracksBatch'}, MT.selIds.size > 0 ? el('div', {class: 'notice acc', style: 'margin:0 0 10px;align-items:center;padding:8px 12px'},
       icon('check'),
-      el('div', {class: 'grow'}, el('b', {}, nTracks(MT.selIds.size) + ' selected for batch tag & artwork edit')),
+      el('div', {class: 'grow'}, el('b', {}, nTracks(MT.selIds.size) + ' selected')),
       btn('Clear', () => { MT.selIds.clear(); drawTracksStudio({forceInsp: true}); }, 'ghost small'),
     ) : null),
     table,
     el('div', {class: 'more-row', id: 'metaTracksPag', hidden: !pagKids.length}, ...pagKids),
   );
-  const insp = el('aside', {id: 'metaInsp', class: 'card meta-insp', 'aria-label': 'Tag and artwork inspector'});
+  const insp = el('aside', {id: 'metaInsp', class: 'card meta-insp', 'aria-label': 'Edit'});
 
   fill('metaBody', el('div', {class: 'meta-split', id: 'metaTracksSplit', 'data-mode': MT.mode}, leftCard, insp));
   drawTracksInspector();
@@ -1018,293 +574,124 @@ function stepTrackItem(delta) {
   }
 }
 
-async function applyArtworkToSongs(songIds, coverState) {
-  let blobHandle = null;
-  const remove = coverState.mode === 'remove';
-  if (coverState.mode === 'new') {
-    const up = await uploadRpcBlob(coverState.blob, coverState.blob.type || 'image/jpeg');
-    blobHandle = up.handle;
-  }
-  const res = await post('/api/meta/artwork', {songIds, blobHandle, remove});
-  if (!res._ok) return {ok: false};
-  if (res.refs && res.refs.length) await forgetCovers(res.refs);
-  const msgParts = [];
-  if (res.written) msgParts.push(res.written + ' file' + (res.written === 1 ? '' : 's') + ' updated on this computer');
-  const pPaths = res.phonePaths || [];
-  if (pPaths.length && rpcCan(app.S, 'meta.track_tags') && rpcCan(app.S, 'meta.apply')) {
-    try {
-      const tags = await rpcCall('meta.track_tags', {paths: pPaths.slice(0, 200)}, {timeoutMs: 15000});
-      const edits = (tags.tracks || []).map(t => ({
-        path: t.path,
-        set: remove ? {coverRemove: true} : {coverBlob: blobHandle},
-        expected: {title: t.title, artist: t.artist, album: t.album},
-      }));
-      if (edits.length) {
-        const timeoutMs = Math.min(300000, 60000 + 4000 * edits.length);
-        const applied = await rpcCall('meta.apply', {edits, baseRev: tags.rev}, {timeoutMs});
-        if (applied.covers) await forgetCovers(applied.covers);
-        msgParts.push((applied.applied || []).length + ' synced to phone');
-      }
-    } catch (e) {
-      notify('Computer cover saved; phone sync skipped: ' + (e.message || 'offline'), {kind: 'problem'});
-    }
-  } else if (pPaths.length && !res.written) {
-    msgParts.push('connect phone to write artwork to phone files');
-  }
-  return {ok: true, summary: msgParts.join(' · ') || 'Artwork updated'};
-}
-
-function drawTracksInspector() {
+/// The Edit of what the list has picked: the ticked songs together, or the
+/// album or song the row stands for (a track of it, once clicked).
+async function drawTracksInspector() {
   cleanupInspectors();
-  activeTrackSave = null;
-  const box = $('metaInsp');
+  const box = $('metaInsp'), me = ++inspReq;
   if (!box || !MT.data) return;
   const rows = MT.data.rows || [];
   const rk = r => MT.mode === 'albums' ? r.key : String(r.id);
-
-  // Determine active tracks being edited: either checked batch selection or focused row (or drilled track inside album)
-  let songs = [];
-  let titleText = '';
-  let subText = '';
-  let albumRef = null;
-  if (MT.selIds.size > 0) {
-    const map = new Map();
-    for (const r of rows) {
-      for (const t of (MT.mode === 'albums' ? (r.tracks || []) : [r])) {
-        if (MT.selIds.has(t.id)) map.set(t.id, t);
-      }
-    }
-    songs = [...map.values()];
-    titleText = nTracks(songs.length) + ' selected';
-    subText = 'Batch edit across selected songs';
-  } else {
-    const active = rows.find(r => rk(r) === MT.activeKey) || rows[0];
-    if (!active) {
-      box.replaceChildren(empty('disc', 'Nothing selected', 'Pick an album or track from the catalogue to edit tags and artwork.'));
-      return;
-    }
-    MT.activeKey = rk(active);
-    if (MT.mode === 'albums') {
-      albumRef = active;
-      const drill = MT.drillTrackId ? (active.tracks || []).find(t => t.id === MT.drillTrackId) : null;
-      if (drill) {
-        songs = [drill];
-        titleText = drill.title || 'Untitled';
-        subText = [drill.artist, drill.album].filter(Boolean).join(' · ');
-      } else {
-        songs = active.tracks || [];
-        titleText = active.album || 'Untitled album';
-        subText = [active.artist, nTracks(songs.length)].filter(Boolean).join(' · ');
-      }
-    } else {
-      songs = [active];
-      titleText = active.title || 'Untitled';
-      subText = [active.artist, active.album].filter(Boolean).join(' · ');
-    }
-  }
-  if (!songs.length) {
-    box.replaceChildren(empty('disc', 'No tracks loaded'));
+  const active = rows.find(r => rk(r) === MT.activeKey) || rows[0];
+  const many = MT.selIds.size > 0;
+  if (!many && !active) {
+    box.replaceChildren(empty('disc', 'Nothing selected', 'Pick an album or a song from the list to edit it.'));
     return;
   }
-
-  const single = songs.length === 1;
-  const first = songs[0];
+  let kind, q, title, sub, album = null, song = null;
+  if (many) {
+    // In the list's order, those on other pages after them.
+    const shown = rows.flatMap(r => MT.mode === 'albums' ? r.songIds || [] : [r.id]).filter(id => MT.selIds.has(id));
+    kind = 'songs';
+    q = {refs: [...new Set([...shown, ...MT.selIds])].map(id => 'song:' + id)};
+    title = nTracks(MT.selIds.size) + ' selected'; sub = 'Blank fields stay as they are';
+  } else {
+    MT.activeKey = rk(active);
+    if (MT.mode === 'albums') album = active;
+    song = album ? (album.tracks || []).find(t => t.id === MT.drillTrackId) || (album.trackCount === 1 ? album.tracks[0] : null) : active;
+    if (song) {
+      kind = 'song'; q = {ref: 'song:' + song.id};
+      title = song.title || 'Untitled'; sub = [song.artist, song.album].filter(Boolean).join(' · ');
+    } else {
+      kind = 'album'; q = {uid: album.key};
+      title = album.album || 'Untitled album'; sub = [album.artist, nTracks(album.trackCount || 0)].filter(Boolean).join(' · ');
+    }
+  }
+  const data = await post('/api/edit', {kind, ...q}, {quiet: true}).catch(() => ({error: 'Mai An on the computer didn’t answer'}));
+  if (me !== inspReq || !box.isConnected) return;
   const idx = rows.findIndex(r => rk(r) === MT.activeKey);
-  const common = key => {
-    const v0 = songs[0][key] ?? '';
-    return songs.every(s => String(s[key] ?? '') === String(v0)) ? String(v0) : '';
-  };
-
-  const fields = {};
-  const makeField = (key, label, {placeholder = '', type = 'text', inputmode = null} = {}) => {
-    const val = single ? String(first[key] ?? '') : common(key);
-    const ph = !single && val === '' ? 'Mixed — leave blank to keep' : placeholder;
-    const inp = el('input', {type, value: val, placeholder: ph, inputmode, 'aria-label': label});
-    fields[key] = {input: inp, initial: val};
-    return el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, label), inp);
-  };
-
-  let renumber = false;
-  let startTrack = 1;
-  let renumberBox = null;
-  if (!single) {
-    const chk = el('input', {type: 'checkbox', onchange: e => { renumber = e.target.checked; numInp.disabled = !renumber; }});
-    const numInp = el('input', {type: 'number', value: '1', min: '1', style: 'width:72px', disabled: true, oninput: e => { startTrack = Math.max(1, parseInt(e.target.value, 10) || 1); }});
-    renumberBox = el('div', {class: 'row', style: 'gap:8px;align-items:center;flex-wrap:wrap'},
-      el('label', {class: 'row', style: 'gap:6px;cursor:pointer'}, chk, el('span', {class: 'small'}, 'Renumber tracks sequentially from')),
-      numInp,
-    );
-  }
-
-  const fieldVal = (k, fb) => {
-    const f = fields[k];
-    const v = f ? f.input.value.trim() : '';
-    return v || fb;
-  };
-  const cover = coverSection(
-    songs.map(s => ({path: s.phonePath || '', coverRef: s.coverRef || ('song:' + s.id), album: s.album, artist: s.artist, folderCover: false})),
-    {
-      single,
-      alwaysAllowCover: true,
-      onPasteCheck: () => onMeta() && MB.view === 'tracks',
-      names: () => ({
-        album: fieldVal('album', common('album')),
-        artist: fieldVal('album_artist', '') || fieldVal('artist', common('album_artist') || common('artist')),
-      }),
-    },
+  const head = el('div', {class: 'meta-insp-head'},
+    el('div', {class: 'grow', style: 'min-width:0'},
+      album && MT.drillTrackId
+        ? el('div', {style: 'margin-bottom:4px'}, btn('← Back to ' + (album.album || 'album'), () => { MT.drillTrackId = null; drawTracksInspector(); }, 'ghost small'))
+        : null,
+      el('h3', {class: 'ell', title}, title),
+      el('div', {class: 'tiny mute ell'}, sub),
+    ),
+    many ? null : el('div', {class: 'row', style: 'gap:4px;flex:none'},
+      Object.assign(btn('', () => stepTrackItem(-1), 'ghost icon small', 'up'), {disabled: idx <= 0, title: 'Previous (↑)'}),
+      Object.assign(btn('', () => stepTrackItem(1), 'ghost icon small', 'down'), {disabled: idx < 0 || idx >= rows.length - 1, title: 'Next (↓)'}),
+    ),
   );
-  activeTrackCover = cover;
-
-  const extraBox = el('div', {class: 'stack'});
-  if (single) {
-    const cached = MT.songCache.get(first.id);
-    const drawExtra = d => {
-      if (!d) return;
-      const kids = [];
-      if (d.files && d.files.length) {
-        kids.push(el('div', {class: 'meta-sec'},
-          el('div', {class: 'meta-sec-h'}, el('h4', {}, 'Copies (' + d.files.length + ')')),
-          ...d.files.map(f => el('div', {class: 'tiny row', style: 'gap:6px;flex-wrap:wrap'},
-            icon(f.kind === 'phone' ? 'phone' : 'mac'),
-            el('b', {}, f.location),
-            el('span', {class: 'mute'}, [f.codec, f.bit_depth ? f.bit_depth + '-bit' : null, f.sample_rate ? (f.sample_rate / 1000) + 'kHz' : null].filter(Boolean).join(' · ')),
-            f.stale ? badge('Waiting to write', 'warn') : null,
-          )),
-        ));
-      }
-      if (d.history && d.history.length) {
-        kids.push(el('div', {class: 'meta-sec'},
-          el('div', {class: 'meta-sec-h'}, el('h4', {}, 'Recent edits')),
-          ...d.history.slice(0, 4).map(h => el('div', {class: 'row', style: 'gap:6px;align-items:center'},
-            el('span', {class: 'tiny grow ell'}, agoMs(h.at * 1000) + ' · ' + Object.keys(h.changes || {}).join(', ')),
-            btn('Undo', async () => {
-              const r = await post('/api/song/undo', {id: first.id, rev: h.rev});
-              if (!r._ok) return;
-              notify('Undone');
-              MT.songCache.delete(first.id);
-              MT.dirtyReload = true;
-              await loadMetaSongs({silent: true});
-            }, 'ghost small', 'undo'),
-          )),
-        ));
-      }
-      extraBox.replaceChildren(...kids);
-    };
-    if (cached) drawExtra(cached);
-    else {
-      get('/api/song?ref=' + encodeURIComponent('song:' + first.id)).then(d => {
-        if (d && d.id) {
-          MT.songCache.set(first.id, d);
-          if (onMeta() && MB.view === 'tracks' && $('metaInsp') && box.isConnected) drawExtra(d);
-        }
-      }).catch(() => {});
-    }
+  if (!data._ok) {
+    box.replaceChildren(head, empty('alert', data.error || 'It can’t be edited right now', ''));
+    return;
   }
-
-  const saveAll = async () => {
-    const changes = {};
-    for (const [k, f] of Object.entries(fields)) {
-      const v = f.input.value.trim();
-      if (single) {
-        if (v !== f.initial.trim()) changes[k] = v;
-      } else {
-        if (v !== '' && v !== f.initial.trim()) changes[k] = v;
-      }
-    }
-    const cv = cover.st;
-    const coverChanged = cv.mode === 'new' || cv.mode === 'remove';
-    const hasTagEdit = Object.keys(changes).length > 0 || renumber;
-    if (!hasTagEdit && !coverChanged) {
-      notify('No changes to save');
-      return;
-    }
-
-    const ids = songs.map(s => s.id);
-    if (hasTagEdit) {
-      if (single) {
-        const r = await post('/api/song/edit', {id: first.id, changes});
-        if (!r._ok) return;
-      } else {
-        const r = await post('/api/meta/song/batch', {ids, changes, renumber, startTrack});
-        if (!r._ok) return;
-      }
-      for (const id of ids) MT.songCache.delete(id);
-    }
-
-    let artMsg = '';
-    if (coverChanged) {
-      const ar = await applyArtworkToSongs(ids, cv);
-      if (!ar.ok) return;
-      artMsg = ar.summary;
-    }
-
-    notify([hasTagEdit ? 'Saved ' + nTracks(ids.length) : null, artMsg].filter(Boolean).join(' · '));
+  const save = btn('Save', () => activeTrackSave && activeTrackSave(), 'primary small', 'check');
+  const form = activeForm = editForm(kind, data, {onState: ok => { save.disabled = !ok; }});
+  activeTrackSave = async () => {
+    const r = await form.save();
+    if (!r) return;
+    // A new name or artist can make it another album.
+    if (kind === 'album' && MT.activeKey === data.item.uid) MT.activeKey = r.uid;
     MT.dirtyReload = true;
     await loadMetaSongs({silent: true});
   };
-  activeTrackSave = saveAll;
+  const more = song ? el('div', {class: 'stack'}) : null;
+  if (song) songMore(more, song.id);
+  box.replaceChildren(...[head, form.node, album && !song ? albumTracks(album) : null, more,
+    el('div', {class: 'meta-insp-foot'}, el('span', {class: 'tiny mute'}, SAVE_KEY + ' saves'), save)].filter(Boolean));
+}
 
-  const head = el('div', {class: 'meta-insp-head'},
-    el('div', {class: 'grow', style: 'min-width:0'},
-      albumRef && MT.drillTrackId
-        ? el('div', {style: 'margin-bottom:4px'}, btn('← Back to ' + (albumRef.album || 'album'), () => { MT.drillTrackId = null; drawTracksInspector(); }, 'ghost small'))
-        : null,
-      el('h3', {class: 'ell', title: titleText}, titleText),
-      el('div', {class: 'tiny mute ell'}, subText),
-    ),
-    !MT.selIds.size ? el('div', {class: 'row', style: 'gap:4px;flex:none'},
-      Object.assign(btn('', () => stepTrackItem(-1), 'ghost icon small', 'up'), {disabled: idx <= 0, title: 'Previous (↑)'}),
-      Object.assign(btn('', () => stepTrackItem(1), 'ghost icon small', 'down'), {disabled: idx < 0 || idx >= rows.length - 1, title: 'Next (↓)'}),
-    ) : null,
-  );
+/// An album's songs, each to be edited by itself.
+function albumTracks(album) {
+  const songs = album.tracks || [];
+  return el('div', {class: 'meta-sec'},
+    el('div', {class: 'meta-sec-h'}, el('h4', {}, 'Songs on it (' + songs.length + ')'), el('span', {class: 'tiny mute'}, 'Click one to edit it')),
+    el('div', {class: 'meta-lrc-box', style: 'max-height:170px'},
+      ...songs.map(t => el('button', {
+        class: 'row between',
+        type: 'button',
+        style: 'border:0;background:none;padding:4px 6px;border-radius:6px;text-align:left;width:100%',
+        onclick: () => { MT.drillTrackId = t.id; drawTracksInspector(); },
+      },
+        el('span', {class: 'small ell grow'}, (t.track_no ? t.track_no + '. ' : '') + (t.title || 'Untitled')),
+        el('span', {class: 'tiny mute num'}, t.duration ? mmss(t.duration) : ''),
+      ))));
+}
 
-  const albumTrackList = albumRef && !MT.drillTrackId && !MT.selIds.size && songs.length > 1
-    ? el('div', {class: 'meta-sec'},
-        el('div', {class: 'meta-sec-h'}, el('h4', {}, 'Tracks on album (' + songs.length + ')'), el('span', {class: 'tiny mute'}, 'Click a track to inspect')),
-        el('div', {class: 'meta-lrc-box', style: 'max-height:170px'},
-          ...songs.map(t => el('button', {
-            class: 'row between',
-            type: 'button',
-            style: 'border:0;background:none;padding:4px 6px;border-radius:6px;text-align:left;width:100%',
-            onclick: () => { MT.drillTrackId = t.id; drawTracksInspector(); },
-          },
-            el('span', {class: 'small ell grow'}, (t.track_no ? t.track_no + '. ' : '') + (t.title || 'Untitled')),
-            el('span', {class: 'tiny mute num'}, t.duration ? mmss(t.duration) : ''),
-          )),
-        ),
-      )
-    : null;
-
-  box.replaceChildren(
-    head,
-    cover.node,
-    single ? makeField('title', 'Title') : null,
-    el('div', {class: 'meta-grid2'},
-      makeField('artist', 'Artist'),
-      makeField('album_artist', 'Album artist'),
-    ),
-    makeField('album', 'Album'),
-    el('div', {class: 'meta-grid2'},
-      makeField('genre', 'Genre', {placeholder: 'e.g. Electronic, Ambient'}),
-      makeField('year', 'Year', {placeholder: 'YYYY'}),
-    ),
-    single
-      ? el('div', {class: 'meta-grid2'},
-          makeField('track_no', 'Track #', {inputmode: 'numeric', placeholder: '1'}),
-          makeField('disc_no', 'Disc #', {inputmode: 'numeric', placeholder: '1'}),
-        )
-      : renumberBox,
-    el('div', {class: 'meta-grid2'},
-      makeField('composer', 'Composer'),
-      makeField('isrc', 'ISRC'),
-    ),
-    albumTrackList,
-    extraBox,
-    el('div', {class: 'meta-insp-foot'},
-      el('span', {class: 'tiny mute'}, '⌘S to save · Drop or paste cover'),
-      btn(single ? 'Save track' : 'Apply to ' + nTracks(songs.length), saveAll, 'primary small', 'check'),
-    ),
-  );
+/// Where a song's files are, and what was last changed, with Undo.
+async function songMore(box, id) {
+  const d = await get('/api/song?ref=' + encodeURIComponent('song:' + id)).catch(() => null);
+  if (!d || !d.id) return;
+  const kids = [];
+  if (d.files && d.files.length) {
+    kids.push(el('div', {class: 'meta-sec'},
+      el('div', {class: 'meta-sec-h'}, el('h4', {}, 'Copies (' + d.files.length + ')')),
+      ...d.files.map(f => el('div', {class: 'tiny row', style: 'gap:6px;flex-wrap:wrap'},
+        icon(f.kind === 'phone' ? 'phone' : 'mac'),
+        el('b', {}, f.location),
+        el('span', {class: 'mute'}, [f.codec, f.bit_depth ? f.bit_depth + '-bit' : null, f.sample_rate ? (f.sample_rate / 1000) + 'kHz' : null].filter(Boolean).join(' · ')),
+        f.stale ? badge('Waiting to write', 'warn') : null,
+      )),
+    ));
+  }
+  if (d.history && d.history.length) {
+    kids.push(el('div', {class: 'meta-sec'},
+      el('div', {class: 'meta-sec-h'}, el('h4', {}, 'Recent changes')),
+      ...d.history.slice(0, 4).map(h => el('div', {class: 'row', style: 'gap:6px;align-items:center'},
+        el('span', {class: 'tiny grow ell'}, agoMs(h.at * 1000) + ' · ' + Object.keys(h.changes || {}).map(fieldName).join(', ')),
+        btn('Undo', async () => {
+          const r = await post('/api/song/undo', {id, rev: h.rev});
+          if (!r._ok) return;
+          notify('Undone');
+          MT.dirtyReload = true;
+          await loadMetaSongs({silent: true});
+        }, 'ghost small', 'undo'),
+      )),
+    ));
+  }
+  box.replaceChildren(...kids);
 }
 
 // ── SQL Timed Lyrics Studio (Phase 3: stored in song_lyrics, synced offline) ──
@@ -1983,11 +1370,13 @@ function syncMetaViewTabs() {
   for (const b of bar.children) b.classList.toggle('on', b.dataset.mv === MB.view);
 }
 
+function dropForm() {
+  if (activeForm) activeForm.dispose();
+  activeForm = activeTrackSave = null;
+}
+
 function cleanupInspectors() {
-  if (activeTrackCover) {
-    activeTrackCover.dispose();
-    activeTrackCover = null;
-  }
+  dropForm();
   if (activeLyricsStop) {
     activeLyricsStop();
     activeLyricsStop = null;
@@ -2003,477 +1392,8 @@ export function renderMetadata(s) {
     renderTracksStudio(s);
     return;
   }
-  if (MB.view === 'lyrics') {
-    if (activeTrackCover) { activeTrackCover.dispose(); activeTrackCover = null; }
-    renderLyricsStudio(s);
-    return;
-  }
-  cleanupInspectors();
-
-  const canWb = rpcCan(s, 'meta.workbench');
-  if (canWb && !MB.lastLive) {
-    MB.data = null;
-    MB.error = null;
-  }
-  MB.lastLive = canWb;
-
-  if (!canWb) {
-    fill('metaKpis');
-    fill('metaHeadRight');
-    const why = app.live
-      ? app.live.name + ' needs an update to expose the Artist Workbench over the live link.'
-      : 'Connect the phone (or switch to Albums & Tracks / Lyrics) to audit artists and edit their genres and countries.';
-    fill('metaBody', el('div', {class: 'card'}, empty('spark', 'Artist workbench is offline', why)));
-    return;
-  }
-
-  if (!MB.data && !MB.loading && !MB.error) {
-    loadWorkbench();
-    return;
-  }
-  const ae = document.activeElement;
-  if (ae && $('metaBody').contains(ae) && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)) {
-    return;
-  }
-  if (!$('metaBody').children.length) drawWorkbench();
-}
-
-async function loadWorkbench({refresh = false, silent = false} = {}) {
-  if (MB.loading) return;
-  MB.loading = true;
-  MB.error = null;
-  if (!silent && !MB.data) {
-    fill('metaBody', el('div', {class: 'card'}, empty('spark', 'Loading Metadata Workbench…', 'Auditing artist genres, countries, and review items on the phone.')));
-  }
-  try {
-    MB.data = await rpcCall('meta.workbench', {
-      filter: MB.filter,
-      sort: MB.sort,
-      q: MB.q,
-      offset: MB.offset,
-      limit: MB.limit,
-      refresh,
-    }, {timeoutMs: 25000});
-    const visibleNames = new Set((MB.data.artists || []).map(a => a.artist_name));
-    for (const n of [...MB.sel]) if (!visibleNames.has(n)) MB.sel.delete(n);
-  } catch (e) {
-    // The phone left or changed how it connects mid-read: no error, it's
-    // read again once it's back.
-    if (e.code !== 'offline') MB.error = e.message || 'Could not load Metadata Workbench';
-  } finally {
-    MB.loading = false;
-    if (onMeta() && MB.view === 'artists') drawWorkbench();
-  }
-}
-
-async function runArtistAction(params, msg) {
-  try {
-    await rpcCall('meta.artist_action', params, {timeoutMs: 15000});
-    if (msg) notify(msg);
-    MB.sel.clear();
-    MB.dirtyReload = true;
-    await loadWorkbench({refresh: true, silent: true});
-    return true;
-  } catch (e) {
-    notify(e.message || 'Metadata action failed', {kind: 'problem'});
-    return false;
-  }
-}
-
-let activeArtistSave = null;
-
-function setArtistFilter(k) {
-  if (MB.filter === k) return;
-  MB.filter = k;
-  MB.offset = 0;
-  MB.sel.clear();
-  MB.inspectSingle = false;
-  loadWorkbench({silent: true});
-}
-
-function drawWorkbench({forceInsp = false} = {}) {
-  if (MB.error) {
-    fill('metaKpis');
-    fill('metaHeadRight');
-    fill('metaBody', el('div', {class: 'card'}, empty('alert', 'Could not load Metadata Workbench', MB.error),
-      el('div', {class: 'btns', style: 'justify-content:center;margin-top:10px'}, btn('Try again', () => loadWorkbench({refresh: true}), 'primary', 'refresh'))));
-    return;
-  }
-  const d = MB.data;
-  if (!d) return;
-
-  const counts = d.counts || {};
-  const cov = d.coverage || {};
-  const totalArtists = counts.all ?? cov.total_artists ?? cov.total ?? 0;
-  const enriched = cov.placeable ?? cov.complete ?? cov.enriched ?? Math.max(0, totalArtists - (counts.gaps || 0));
-  const pct = totalArtists ? Math.round((enriched / totalArtists) * 100) : 0;
-
-  morphKids($('metaKpis'),
-    el('span', {class: 'meta-kpi'}, el('b', {}, String(totalArtists)), ' artists · ' + pct + '% complete'),
-  );
-
-  const headSig = 'art';
-  const hr = $('metaHeadRight');
-  if (hr && hr.dataset.sig !== headSig) {
-    hr.dataset.sig = headSig;
-    fill('metaHeadRight',
-      refreshBtn(() => { MB.dirtyReload = true; loadWorkbench({refresh: true}); }),
-    );
-  }
-
-  const artists = d.artists || [];
-  const prevActive = MB.activeName;
-  if (artists.length && (!MB.activeName || !artists.some(a => a.artist_name === MB.activeName))) {
-    MB.activeName = artists[0].artist_name;
-  } else if (!artists.length) {
-    MB.activeName = null;
-  }
-
-  const selNames = [...MB.sel];
-  const allChecked = artists.length > 0 && artists.every(a => MB.sel.has(a.artist_name));
-  const rowNodes = artists.length ? artists.map(a => {
-    const name = a.artist_name;
-    const checked = MB.sel.has(name);
-    const active = name === MB.activeName;
-    const flags = a.review || [];
-    const sug = a.suggestion;
-    const statusKids = [];
-    if (flags.length) {
-      statusKids.push(badge(flags[0].kind === 'dup' ? 'Duplicate' : 'Audit flag', 'warn'));
-      statusKids.push(el('div', {class: 'tiny mute ell'}, flags[0].text || ''));
-    } else if (sug) {
-      statusKids.push(badge('From files', 'blue'));
-      statusKids.push(el('div', {class: 'tiny mute ell'}, (sug.genres || []).join(', ') + (sug.country ? ' · ' + sug.country : '')));
-    } else if (a.source === 'manual') {
-      statusKids.push(badge('Manual', 'ok'));
-    } else if (a.genres && a.genres.length) {
-      statusKids.push(badge(a.source === 'auto' ? 'Found online' : 'Set'));
-    } else {
-      statusKids.push(badge('Missing', 'bad'));
-    }
-    return el('tr', {
-      class: [checked ? 'sel' : '', active ? 'active' : ''].filter(Boolean).join(' '),
-      'data-key': 'ar:' + name,
-      'data-artist': name,
-      onclick: e => {
-        if (e.target.closest('input,button')) return;
-        MB.activeName = name;
-        MB.inspectSingle = true;
-        paintActiveArtistRow();
-        drawArtistInspector();
-      },
-    },
-      el('td', {}, el('input', {
-        type: 'checkbox',
-        checked: checked ? true : null,
-        'aria-label': 'Select ' + name,
-        onchange: e => {
-          if (e.target.checked) { MB.sel.add(name); MB.inspectSingle = false; }
-          else MB.sel.delete(name);
-          drawWorkbench({forceInsp: true});
-        },
-      })),
-      el('td', {}, el('b', {class: 'ell'}, name)),
-      el('td', {}, a.genres && a.genres.length
-        ? el('span', {class: 'small'}, a.genres.slice(0, 3).join(', '))
-        : el('span', {class: 'small faint'}, a.source_genres && a.source_genres.length ? 'Files: ' + a.source_genres.slice(0, 2).join(', ') : '—')),
-      el('td', {class: 'small'}, a.country || '—'),
-      el('td', {}, ...statusKids),
-      el('td', {class: 'num', style: 'text-align:right'}, String(a.track_count || 0)),
-    );
-  }) : [el('tr', {'data-key': 'ar-empty'}, el('td', {colspan: 6}, empty('search', 'No artists in this view', 'Try another filter or search term.')))];
-
-  const total = d.total || 0;
-  const pagKids = total > MB.limit ? [
-    Object.assign(btn('Previous', () => { MB.offset = Math.max(0, MB.offset - MB.limit); loadWorkbench({silent: true}); }, 'ghost'), {disabled: MB.offset <= 0}),
-    el('span', {class: 'tiny mute num'}, (MB.offset + 1) + '–' + Math.min(total, MB.offset + artists.length) + ' of ' + total),
-    Object.assign(btn('Next', () => { if (MB.offset + MB.limit < total) { MB.offset += MB.limit; loadWorkbench({silent: true}); } }, 'ghost'), {disabled: MB.offset + MB.limit >= total}),
-  ] : [];
-
-  const filterPill = () => pillMenu(filterLabel(mbFilters(), MB.filter),
-    () => mbFilters().map(([k, l, n]) => pick(l, MB.filter === k, () => setArtistFilter(k), n)),
-    {id: 'metaArtFilters', aria: 'Show'});
-
-  if ($('metaArtistsSplit')) {
-    setPill($('metaArtFilters'), filterLabel(mbFilters(), MB.filter));
-    const ab = $('metaArtBatch');
-    if (ab) {
-      morphKids(ab, selNames.length ? [
-        el('div', {class: 'notice acc', style: 'margin:0 0 10px;align-items:center;padding:8px 12px'},
-          icon('check'),
-          el('div', {class: 'grow'}, el('b', {}, selNames.length + ' selected')),
-          el('div', {class: 'btns'},
-            btn('Accept', () => runArtistAction({action: 'accept', artists: selNames}, 'Accepted suggestions'), 'small'),
-            btn('Fix', () => runArtistAction({action: 'apply_fixes', artists: selNames}, 'Applied audit fixes'), 'small'),
-            btn('Looks right', () => runArtistAction({action: 'looks_right', artists: selNames}, 'Marked looks right'), 'small'),
-            btn('Clear', () => { MB.sel.clear(); MB.inspectSingle = false; drawWorkbench({forceInsp: true}); }, 'ghost small'),
-          ),
-        ),
-      ] : []);
-    }
-    const allChk = $('metaArtAllChk');
-    if (allChk) allChk.checked = allChecked;
-    morphKids($('metaArtistRows'), ...rowNodes);
-    const pg = $('metaArtPag');
-    if (pg) { pg.hidden = !pagKids.length; morphKids(pg, ...pagKids); }
-    if (forceInsp || MB.dirtyReload || prevActive !== MB.activeName) {
-      MB.dirtyReload = false;
-      drawArtistInspector();
-    }
-    return;
-  }
-
-  MB.dirtyReload = false;
-  const wasQFocused = document.activeElement && document.activeElement.id === 'metaQ';
-  const selStart = wasQFocused ? document.activeElement.selectionStart : null;
-  const selEnd = wasQFocused ? document.activeElement.selectionEnd : null;
-
-  const qInput = el('input', {
-    id: 'metaQ',
-    type: 'search',
-    value: MB.q,
-    placeholder: 'Search artist or genre…',
-    style: 'max-width:250px',
-    oninput: e => {
-      clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => { MB.q = e.target.value; MB.offset = 0; loadWorkbench({silent: true}); }, 200);
-    },
-  });
-
-  const sortBtn = btn(MB.sort === 'least' ? 'Least sure' : 'Most sure', () => {
-    MB.sort = MB.sort === 'least' ? 'most' : 'least';
-    MB.offset = 0;
-    loadWorkbench({silent: true});
-  }, 'ghost', 'sort');
-
-  const table = el('table', {class: 'tracks meta-table'},
-    el('thead', {}, el('tr', {},
-      el('th', {style: 'width:32px'}, el('input', {
-        id: 'metaArtAllChk',
-        type: 'checkbox',
-        checked: allChecked ? true : null,
-        'aria-label': 'Select all visible artists',
-        onchange: e => {
-          if (e.target.checked) artists.forEach(a => MB.sel.add(a.artist_name));
-          else { MB.sel.clear(); MB.inspectSingle = false; }
-          drawWorkbench({forceInsp: true});
-        },
-      })),
-      el('th', {}, 'Artist'),
-      el('th', {}, 'Genres'),
-      el('th', {style: 'width:58px'}, 'CC'),
-      el('th', {}, 'Status'),
-      el('th', {style: 'width:58px;text-align:right'}, 'Tracks'),
-    )),
-    el('tbody', {id: 'metaArtistRows'}, ...rowNodes),
-  );
-
-  const leftCard = el('div', {class: 'card meta-list-card'},
-    el('div', {class: 'meta-list-head'}, filterPill(), qInput, el('span', {class: 'grow'}), sortBtn),
-    el('div', {id: 'metaArtBatch'}),
-    table,
-    el('div', {class: 'more-row', id: 'metaArtPag', hidden: !pagKids.length}, ...pagKids),
-  );
-  const insp = el('aside', {id: 'metaInsp', class: 'card meta-insp', 'aria-label': 'Artist inspector'});
-
-  fill('metaBody',
-    el('div', {class: 'meta-split', id: 'metaArtistsSplit'}, leftCard, insp),
-  );
-  if (selNames.length) drawWorkbench({forceInsp: true});
-  else drawArtistInspector();
-
-  if (wasQFocused) {
-    qInput.focus();
-    if (selStart != null && selEnd != null) {
-      try { qInput.setSelectionRange(selStart, selEnd); } catch (_) {}
-    }
-  }
-}
-
-function paintActiveArtistRow() {
-  const tb = $('metaArtistRows');
-  if (!tb) return;
-  for (const tr of tb.children) {
-    tr.classList.toggle('active', tr.dataset.artist === MB.activeName);
-  }
-}
-
-function stepArtist(delta) {
-  const list = (MB.data && MB.data.artists) || [];
-  if (!list.length) return;
-  const idx = list.findIndex(a => a.artist_name === MB.activeName);
-  const next = idx < 0 ? 0 : Math.max(0, Math.min(list.length - 1, idx + delta));
-  if (list[next]) {
-    MB.activeName = list[next].artist_name;
-    MB.inspectSingle = true;
-    paintActiveArtistRow();
-    const row = $('metaArtistRows')?.children[next];
-    if (row) row.scrollIntoView({block: 'nearest'});
-    drawArtistInspector();
-  }
-}
-
-function drawArtistInspector() {
-  const box = $('metaInsp');
-  if (!box) return;
-  activeArtistSave = null;
-  const d = MB.data;
-  if (!d) return;
-  const selNames = [...MB.sel];
-  if (selNames.length > 1 && !MB.inspectSingle) {
-    drawBatchArtistInspector(box, selNames, d);
-    return;
-  }
-  const artists = d.artists || [];
-  const artist = artists.find(a => a.artist_name === MB.activeName) || artists[0];
-  if (!artist) {
-    box.replaceChildren(empty('user', 'No artist selected', 'Pick an artist from the list to see and edit its genres and country.'));
-    return;
-  }
-  MB.activeName = artist.artist_name;
-  const name = artist.artist_name;
-  const idx = artists.indexOf(artist);
-  const countries = d.countries || {};
-  const genreInput = el('input', {
-    type: 'text',
-    value: (artist.genres || []).join(', '),
-    placeholder: 'Comma-separated genres (e.g. electronic, ambient)',
-  });
-  const countrySel = el('select', {class: 'dsp-select', style: 'width:100%'},
-    el('option', {value: ''}, '— None —'),
-    ...Object.entries(countries).sort((a, b) => a[1].localeCompare(b[1])).map(([cc, label]) =>
-      el('option', {value: cc, selected: cc === (artist.country || '').toUpperCase() ? true : null}, label + ' (' + cc + ')'),
-    ),
-  );
-
-  const chipWrap = el('div', {class: 'meta-chips'});
-  const syncChips = () => {
-    const cur = new Set(genreInput.value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
-    for (const b of chipWrap.children) {
-      b.classList.toggle('on', cur.has((b.dataset.g || '').toLowerCase()));
-    }
-  };
-  const toggleGenre = g => {
-    const cur = genreInput.value.split(',').map(s => s.trim()).filter(Boolean);
-    const has = cur.some(x => x.toLowerCase() === g.toLowerCase());
-    const next = has ? cur.filter(x => x.toLowerCase() !== g.toLowerCase()) : [...cur, g];
-    genreInput.value = next.join(', ');
-    syncChips();
-  };
-  genreInput.addEventListener('input', syncChips);
-
-  const reviewKids = [];
-  for (const r of (artist.review || [])) {
-    const acts = [];
-    if (r.kind === 'dup' && r.canonical) {
-      acts.push(btn('Merge into ' + r.canonical, () => runArtistAction({action: 'merge', alias: name, canonical: r.canonical}, 'Merged into ' + r.canonical), 'primary small'));
-      acts.push(btn('Separate alias', () => runArtistAction({action: 'separate', alias: name, canonical: r.canonical}, 'Kept ' + name + ' separate'), 'ghost small'));
-    }
-    if (r.kind === 'audit' && r.suggest_country) {
-      acts.push(btn('Apply fix', () => runArtistAction({action: 'apply_fixes', artists: [name]}, 'Applied audit fix'), 'primary small'));
-    }
-    acts.push(btn('Looks right', () => runArtistAction({action: 'looks_right', artists: [name]}, 'Kept as is'), 'ghost small'));
-    reviewKids.push(notice('warn', 'alert', el('div', {class: 'stack-s'}, el('b', {}, r.text || 'Needs review'), el('div', {class: 'btns'}, ...acts))));
-  }
-  const quickGenres = [...new Set([
-    ...(artist.source_genres || []),
-    ...(d.recentGenres || []),
-    ...((d.vocab || []).slice(0, 14).map(v => v.name)),
-  ])].filter(Boolean).slice(0, 18);
-  chipWrap.replaceChildren(...quickGenres.map(g => el('button', {
-    class: 'pill', type: 'button', 'data-g': g, onclick: () => toggleGenre(g),
-  }, g)));
-  syncChips();
-
-  const saveArtist = async () => {
-    const genres = genreInput.value.split(',').map(s => s.trim()).filter(Boolean);
-    await runArtistAction({action: 'save_artist', artist: name, genres, country: countrySel.value}, 'Saved ' + name);
-  };
-  activeArtistSave = saveArtist;
-
-  const head = el('div', {class: 'meta-insp-head'},
-    el('div', {class: 'grow', style: 'min-width:0'},
-      el('h3', {class: 'ell', title: name}, name),
-      el('div', {class: 'tiny mute'}, nTracks(artist.track_count || 0) + (artist.source ? ' · ' + (artist.source === 'auto' ? 'found online' : 'set by you') : '')),
-    ),
-    el('div', {class: 'row', style: 'gap:4px;flex:none'},
-      selNames.length > 1 ? btn('Batch (' + selNames.length + ')', () => { MB.inspectSingle = false; drawArtistInspector(); }, 'ghost small') : null,
-      Object.assign(btn('', () => stepArtist(-1), 'ghost icon small', 'up'), {disabled: idx <= 0, title: 'Previous artist (↑)'}),
-      Object.assign(btn('', () => stepArtist(1), 'ghost icon small', 'down'), {disabled: idx < 0 || idx >= artists.length - 1, title: 'Next artist (↓)'}),
-    ),
-  );
-
-  box.replaceChildren(
-    head,
-    ...reviewKids,
-    el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Genres'), genreInput),
-    quickGenres.length ? chipWrap : null,
-    el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Country'), countrySel),
-    el('div', {class: 'meta-insp-foot'},
-      el('span', {class: 'tiny mute'}, '⌘S to save · ↑↓ to step'),
-      el('div', {class: 'row', style: 'gap:8px'},
-        btn('Save artist', saveArtist, 'primary small', 'check'),
-      ),
-    ),
-  );
-}
-
-function drawBatchArtistInspector(box, names, wbData) {
-  let replace = false;
-  const genreInput = el('input', {type: 'text', placeholder: 'Comma-separated genres'});
-  const countries = wbData.countries || {};
-  const countrySel = el('select', {class: 'dsp-select', style: 'width:100%'},
-    el('option', {value: ''}, '— Leave country unchanged —'),
-    ...Object.entries(countries).sort((a, b) => a[1].localeCompare(b[1])).map(([cc, label]) =>
-      el('option', {value: cc}, label + ' (' + cc + ')'),
-    ),
-  );
-  const modeSeg = el('div', {class: 'seg'},
-    el('button', {class: 'on', onclick: () => { replace = false; modeSeg.children[0].classList.add('on'); modeSeg.children[1].classList.remove('on'); }}, 'Add to existing'),
-    el('button', {onclick: () => { replace = true; modeSeg.children[1].classList.add('on'); modeSeg.children[0].classList.remove('on'); }}, 'Replace genres'),
-  );
-
-  const applyBatch = async () => {
-    const genres = genreInput.value.split(',').map(s => s.trim()).filter(Boolean);
-    const country = countrySel.value || null;
-    if (!genres.length && !country && !replace) {
-      fieldError(genreInput, 'Enter genres or pick a country');
-      return;
-    }
-    await runArtistAction({
-      action: 'save_genres',
-      artists: names,
-      genres,
-      replace,
-      country,
-    }, 'Updated ' + names.length + ' artists');
-  };
-  activeArtistSave = applyBatch;
-
-  box.replaceChildren(
-    el('div', {class: 'meta-insp-head'},
-      el('div', {class: 'grow', style: 'min-width:0'},
-        el('h3', {}, names.length + ' artists selected'),
-        el('div', {class: 'tiny mute ell'}, names.slice(0, 5).join(', ') + (names.length > 5 ? '…' : '')),
-      ),
-      btn('Inspect one', () => { MB.inspectSingle = true; drawArtistInspector(); }, 'ghost small'),
-    ),
-    el('div', {class: 'btns'},
-      btn('Accept suggestions', () => runArtistAction({action: 'accept', artists: names}, 'Accepted suggestions'), 'small'),
-      btn('Apply fixes', () => runArtistAction({action: 'apply_fixes', artists: names}, 'Applied audit fixes'), 'small'),
-      btn('Looks right', () => runArtistAction({action: 'looks_right', artists: names}, 'Marked looks right'), 'small'),
-    ),
-    el('div', {class: 'meta-sec'},
-      el('div', {class: 'meta-sec-h'}, el('h4', {}, 'Batch edit genres & country')),
-      el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Mode'), modeSeg),
-      el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Genres'), genreInput),
-      el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Country (optional)'), countrySel),
-    ),
-    el('div', {class: 'meta-insp-foot'},
-      btn('Clear selection', () => { MB.sel.clear(); MB.inspectSingle = false; drawWorkbench(); }, 'ghost small'),
-      btn('Apply to ' + names.length + ' artists', applyBatch, 'primary small', 'check'),
-    ),
-  );
+  dropForm();
+  renderLyricsStudio(s);
 }
 
 export function initMetadata() {
@@ -2497,10 +1417,7 @@ export function initMetadata() {
   window.addEventListener('keydown', e => {
     if (!onMeta() || getMenuOpen() || hasOpenOverlay()) return;
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
-      if (MB.view === 'artists' && activeArtistSave) {
-        e.preventDefault();
-        activeArtistSave();
-      } else if (MB.view === 'tracks' && activeTrackSave) {
+      if (MB.view === 'tracks' && activeTrackSave) {
         e.preventDefault();
         activeTrackSave();
       } else if (MB.view === 'lyrics' && activeLyricsSave) {
@@ -2515,10 +1432,7 @@ export function initMetadata() {
       activeTapStep();
       return;
     }
-    if (MB.view === 'artists' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-      e.preventDefault();
-      stepArtist(e.key === 'ArrowDown' ? 1 : -1);
-    } else if (MB.view === 'tracks' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    if (MB.view === 'tracks' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
       stepTrackItem(e.key === 'ArrowDown' ? 1 : -1);
     } else if (MB.view === 'lyrics' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {

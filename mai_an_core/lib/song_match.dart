@@ -2,6 +2,9 @@
 /// and on the Companion.
 library;
 
+export 'src/countries.dart';
+export 'src/credits.dart' show isJoint, namesWritten;
+export 'src/edit.dart';
 export 'src/song_match/art.dart';
 export 'src/song_match/artists.dart';
 export 'src/song_match/engine.dart';

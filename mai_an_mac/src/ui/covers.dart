@@ -75,23 +75,21 @@ const cached = albums.cached;
 /// can't say right now).
 export function coverKey(path) { return albums.lookup(path); }
 
-/// The covers of [paths] were just edited: tell the Mac to ask the phone
-/// again, and swap the new cover into every tile on screen that shows one.
-export async function forgetCovers(paths) {
-  const set = new Set(paths || []);
-  if (!set.size) return;
-  for (const p of set) known.delete(p);
-  try {
-    await fetch('/api/covers/forget', {method: 'POST', headers: H, body: JSON.stringify({paths: [...set]})});
-  } catch (_) {}
-  for (const box of document.querySelectorAll('.cover[data-cp]')) {
-    const p = box.dataset.cp;
-    if (!set.has(p)) continue;
-    coverKey(p).then(key => {
-      for (const i of box.querySelectorAll(':scope > img')) i.remove();
-      if (key) box.append(img(key));
-    });
-  }
+// What a tile shows: the picture [key], or its placeholder alone.
+function put(box, key) {
+  for (const i of box.querySelectorAll(':scope > img')) i.remove();
+  if (key) box.append(img(key));
+}
+
+/// The songs [refs] and the artists [names] were just edited: every tile on
+/// screen that shows one asks for its picture again.
+export function picturesChanged(refs, names) {
+  const songs = new Set(refs || []), acts = new Set((names || []).filter(Boolean));
+  for (const p of songs) known.delete(p);
+  for (const n of acts) artists.known.delete(n);
+  for (const box of document.querySelectorAll('.cover[data-cp]')) if (songs.has(box.dataset.cp)) coverKey(box.dataset.cp).then(k => put(box, k));
+  for (const box of document.querySelectorAll('.cover[data-an]')) if (acts.has(box.dataset.an)) artists.lookup(box.dataset.an).then(k => put(box, k));
+  for (const box of document.querySelectorAll('.cover.mosaic')) if (box._again && box._of.some(p => songs.has(p))) box._again();
 }
 
 function hash(s) {
@@ -147,7 +145,7 @@ export function coverArt(path, {seed = '', size = null, cls = '', round = null, 
   if (path) box.dataset.cp = path;
   // /js/morph.js keeps a picture box for the same song as it is.
   box.dataset.pic = 'c:' + path + '|' + seed;
-  const show = key => { if (key) box.append(img(key)); };
+  const show = key => put(box, key);
   const c = cached(path);
   if (c !== undefined) show(c);
   else if (path && !lazy) coverKey(path).then(show);
@@ -166,7 +164,8 @@ export function artistArt(name, {size = null, cls = '', lazy = true} = {}) {
   box.append(placeholder(name || '?', {glyph: name ? null : 'user'}));
   box.dataset.pic = 'a:' + (name || '') + '|' + !!(app.S && app.S.artist_art);
   if (!(app.S && app.S.artist_art)) return box;
-  const show = key => { if (key) box.append(img(key)); };
+  if (name) box.dataset.an = name;
+  const show = key => put(box, key);
   const c = name ? artists.cached(name) : null;
   if (c !== undefined) show(c);
   else if (!lazy) artists.lookup(name).then(show);
@@ -176,31 +175,36 @@ export function artistArt(name, {size = null, cls = '', lazy = true} = {}) {
 
 /// A playlist's cover, like the phone's: up to four of its albums in a 2×2
 /// grid (one fills it), or the playlist's colour and [glyph] when none has art.
-export function mosaic(tracks = [], {color = '#FF9F0A', size = null, cls = '', glyph = 'note'} = {}) {
+/// A [cover] chosen for it (its key) fills it instead.
+export function mosaic(tracks = [], {color = '#FF9F0A', size = null, cls = '', glyph = 'note', cover = null} = {}) {
   const box = el('div', {class: 'cover mosaic' + (cls ? ' ' + cls : '')});
   if (size) box.style.cssText = `width:${size}px;height:${size}px`;
   const ph = el('div', {class: 'cover-ph tint', style: `--tint:${color}`}, icon(glyph));
   box.append(ph);
+  if (cover) { box.append(el('div', {class: 'cover-grid'}, img(cover))); return box; }
   // One track per album, the first dozen albums: enough to find four covers.
   const byAlbum = new Map();
   for (const t of tracks) {
     if (!t || !t.p || t.missing) continue;
-    const k = t.al && t.al !== 'Unknown' ? (t.a || '') + '\u0000' + t.al : t.p;
+    const k = t.al && t.al !== 'Unknown' ? (t.aa || t.a || '') + '\u0000' + t.al : t.p;
     if (!byAlbum.has(k)) byAlbum.set(k, t.p);
     if (byAlbum.size >= 12) break;
   }
   const paths = [...byAlbum.values()];
   if (!paths.length) return box;
   const draw = keys => {
+    for (const g of box.querySelectorAll(':scope > .cover-grid')) g.remove();
     const got = [...new Set(keys.filter(Boolean))];
     if (!got.length) return;
     const grid = el('div', {class: 'cover-grid' + (got.length >= 4 ? ' four' : '')},
       (got.length >= 4 ? got.slice(0, 4) : got.slice(0, 1)).map(k => img(k)));
     box.append(grid);
   };
+  box._of = paths;
+  box._again = () => Promise.all(paths.map(coverKey)).then(draw);
   const sync = paths.map(cached);
   if (sync.every(k => k !== undefined)) draw(sync);
-  else whenSeen(box, () => Promise.all(paths.map(coverKey)).then(draw));
+  else whenSeen(box, box._again);
   return box;
 }
 ''';

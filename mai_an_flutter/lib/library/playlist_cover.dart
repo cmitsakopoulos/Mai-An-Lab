@@ -4,9 +4,10 @@ import 'package:flutter/material.dart';
 
 import '../data/library_repository.dart';
 import '../ui/tokens.dart';
+import 'library_pictures.dart';
 import 'song_cover.dart';
 
-/// A playlist's cover: the art of up to four of its albums in a 2×2 grid
+/// A playlist's cover: the one the user chose, else the art of up to four of its albums in a 2×2 grid
 /// (one album fills it), or the playlist icon on its colour when none has
 /// art. Art comes from the native resolver the player uses (embedded art,
 /// then the folder's cover file), cached per album.
@@ -17,7 +18,11 @@ class PlaylistCover extends StatelessWidget {
     required this.accent,
     required this.size,
     this.icon = CategoryIcons.playlist,
+    this.id,
   });
+
+  /// The playlist, whose chosen cover comes before all of this.
+  final int? id;
 
   final List<Track> tracks;
   final Color accent;
@@ -25,7 +30,15 @@ class PlaylistCover extends StatelessWidget {
   final IconData icon;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: LibraryPictures.playlists,
+    builder: (context, chosen, _) => switch (chosen[id]) {
+      final hash? => LibraryPicture(hash, size: size),
+      null => _songs(context),
+    },
+  );
+
+  Widget _songs(BuildContext context) {
     final radius = BorderRadius.circular(Tokens.tileRadius(size));
     return Container(
       width: size,

@@ -66,7 +66,7 @@ List<String> queryWords(String raw) => fold(
 
 /// Text a track is searched by: title, artist and album, as FTS indexes them.
 String searchKey(Track t) =>
-    fold('${t.title}\u0000${t.artist}\u0000${t.album}');
+    fold('${t.title}\u0000${t.artist}\u0000${t.album}\u0000${t.names}');
 
 /// Port of `DBManager._kmer_similarity`: 1.0 for equal, 0.8–1.0 for a
 /// substring, else the Dice coefficient over character bigrams.

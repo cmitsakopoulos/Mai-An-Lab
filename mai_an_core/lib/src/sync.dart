@@ -315,6 +315,54 @@ class SyncEngine implements SyncHooks {
       }
     }
     cat.sync = e;
+    if (state('edits_read') == null) {
+      // 5.3: likewise a playlist's cover, and songs by one act of their album.
+      db.execute('SAVEPOINT sync_edits');
+      try {
+        e.quiet(() {
+          for (final r in db.select(
+            'SELECT DISTINCT entity, key FROM sync_log WHERE '
+            "(entity = 'playlist' AND field = 'artwork') "
+            "OR (entity = 'song' AND field = 'alone')",
+          )) {
+            final key = r['key'] as String;
+            e._readable(
+              () => r['entity'] == 'song'
+                  ? e._song(e._merges().of(key), e._merges())
+                  : e._playlist(key),
+            );
+          }
+        });
+        init('edits_read', 1);
+        db.execute('RELEASE sync_edits');
+      } catch (_) {
+        db.execute('ROLLBACK TO sync_edits');
+        db.execute('RELEASE sync_edits');
+        rethrow;
+      }
+    }
+    if (state('credits_read') == null) {
+      // 5.3: a song is by everyone its credit names (credits.dart), and an
+      // older build may have relayed how joint names come apart.
+      db.execute('SAVEPOINT sync_credits');
+      try {
+        e.quiet(() {
+          for (final r in db.select(
+            "SELECT DISTINCT key FROM sync_log WHERE entity = 'artist' "
+            "AND field = 'parts'",
+          )) {
+            e._readable(() => e._facts('artist', r['key'] as String));
+          }
+        });
+        cat.entities.linkAll();
+        init('credits_read', 1);
+        db.execute('RELEASE sync_credits');
+      } catch (_) {
+        db.execute('ROLLBACK TO sync_credits');
+        db.execute('RELEASE sync_credits');
+        rethrow;
+      }
+    }
     if (deviceName != null) {
       // What this device is called, said once and again if it changes.
       db.execute(
@@ -777,9 +825,19 @@ class SyncEngine implements SyncHooks {
   void _facts(String kind, String uid) {
     final table = kind == 'artist' ? 'artists' : 'albums';
     final fields = kind == 'artist' ? artistSyncFields : albumSyncFields;
-    final row = db.select('SELECT * FROM $table WHERE uid = ?', [uid]);
-    if (row.isEmpty) return;
     final c = _cells(kind, uid);
+    var row = db.select('SELECT * FROM $table WHERE uid = ?', [uid]);
+    if (row.isEmpty) {
+      // How a joint name comes apart is kept even where no song has it yet.
+      if (kind != 'artist' || c['parts']?.value == null) return;
+      final key = uid.substring(2);
+      db.execute('INSERT INTO artists (uid, name, fold) VALUES (?, ?, ?)', [
+        uid,
+        key,
+        key,
+      ]);
+      row = db.select('SELECT * FROM $table WHERE uid = ?', [uid]);
+    }
     final sets = <String>[], args = <Object?>[];
     for (final f in fields) {
       final value = c[f]?.value;
@@ -795,6 +853,9 @@ class SyncEngine implements SyncHooks {
       ...args,
       row.first['id'],
     ]);
+    if (sets.contains('parts = ?')) {
+      cat.entities.relinkNamed(row.first['fold'] as String);
+    }
   }
 
   /// A cover a song or album names is there as a row, so the key holds; its
@@ -1309,17 +1370,19 @@ class SyncEngine implements SyncHooks {
     }
     final f = _fieldsOf(c, playlistSyncFields);
     if (f == null) return;
+    if (f['artwork'] case final String hash) _artworkStub(hash);
+    final says = [for (final k in playlistSyncFields) f[k]];
     if (id.isEmpty) {
       db.execute(
-        'INSERT INTO playlists (uid, name, color, smart, created) '
-        'VALUES (?, ?, ?, ?, ?)',
-        [uid, f['name'], f['color'], f['smart'], f['created']],
+        'INSERT INTO playlists (uid, ${playlistSyncFields.join(', ')}) '
+        'VALUES (?${', ?' * says.length})',
+        [uid, ...says],
       );
     } else {
       db.execute(
-        'UPDATE playlists SET name = ?, color = ?, smart = ?, created = ? '
-        'WHERE id = ?',
-        [f['name'], f['color'], f['smart'], f['created'], id.first['id']],
+        'UPDATE playlists SET '
+        '${playlistSyncFields.map((k) => '$k = ?').join(', ')} WHERE id = ?',
+        [...says, id.first['id']],
       );
     }
   }

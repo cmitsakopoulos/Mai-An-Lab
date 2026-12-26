@@ -2,9 +2,9 @@ import 'dart:convert';
 
 import 'package:sqlite3/sqlite3.dart';
 
-import '../core/db_worker.dart';
 import '../core/py_text.dart';
 import '../core/py_values.dart';
+import '../data/library_compat.dart' show hasSongs;
 import '../data/metadata_queries.dart'
     show aliasRejections, auditDismissals, genreName;
 import '../stations/credit_keys.dart';
@@ -57,7 +57,9 @@ Map<String, List<Map<String, Object?>>> auditFlagsJob(Database db) {
   final fileGenres = <String, Set<String>>{};
   for (final r in db.select(
     'SELECT ar.name, al.title, al.genre, t.title FROM tracks t '
-    'JOIN albums al ON al.id = t.album_id JOIN artists ar ON ar.id = al.artist_id '
+    'JOIN albums al ON al.id = t.album_id '
+    "JOIN track_artists x ON x.track_id = t.id AND x.role = 'main' "
+    'JOIN artists ar ON ar.id = x.artist_id '
     'JOIN artist_enrichment e ON e.artist_name = ar.name '
     "WHERE e.country IS NOT NULL AND e.country <> ''",
   )) {
@@ -283,7 +285,9 @@ String _collapseRuns(String w) {
 /// with more tracks is proposed to keep. Rejected pairs never return.
 List<Map<String, Object?>> duplicateArtistsJob(Database db) {
   final rows = [
-    for (final r in db.select('SELECT name, track_count FROM artists'))
+    for (final r in db.select(
+      'SELECT name, track_count FROM artists a WHERE $hasSongs',
+    ))
       if (pyTruthy(r.columnAt(0)))
         (r.columnAt(0) as String, (r.columnAt(1) as num?)?.toInt() ?? 0),
   ];
@@ -326,14 +330,3 @@ List<Map<String, Object?>> duplicateArtistsJob(Database db) {
     });
   return [for (final i in idx) out[i]];
 }
-
-/// `album_titles`: a few of an artist's album titles, biggest first.
-DbJob<List<String>> albumTitlesJob(String artist, [int limit = 3]) =>
-    (db) => [
-      for (final r in db.select(
-        'SELECT al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id '
-        'WHERE ar.name = ? ORDER BY al.track_count DESC LIMIT ?',
-        [artist, limit],
-      ))
-        r.columnAt(0) as String,
-    ];

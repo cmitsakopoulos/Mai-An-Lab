@@ -15,7 +15,7 @@ import {renderWelcome} from '/js/pages/welcome.js';
 import {renderSystem, renderReportsSeen, initDevices, updateState, CORE_SVCS, SYS_TAB} from '/js/pages/devices.js';
 import {initPhone} from '/js/pages/phone.js';
 import {renderLibrary, setFilter, libSearch, paintNowRow, libPlayFrom, initLibrary} from '/js/pages/library.js';
-import {renderMetadata, openTrackTagEditor, initMetadata} from '/js/pages/metadata.js';
+import {renderMetadata, initMetadata} from '/js/pages/metadata.js';
 import {renderLibraryFiles} from '/js/library_files.js';
 import {initListening} from '/js/pages/listening.js';
 import {addToPlaylist, newPlaylistPop, smartPop, op, initPlaylists} from '/js/pages/playlists.js';
@@ -475,7 +475,7 @@ function stopped() {
 // Register cross-module hooks.
 Object.assign(app, {
   render, showPage, setFilter, libSearch, paintNowRow, libPlayFrom,
-  renderMetadata, openTrackTagEditor, searchOnline, searchSource,
+  renderMetadata, searchOnline, searchSource,
   addToPlaylist, newPlaylistPop, smartPop, op,
   queueWhy, queueItems, playFromItem, playPaths, enqueue, canDo, startRadio,
   drawNP, openQueue, closeQueue, chooseApk, handleFiles, nowCmd, paintToolsBadge,

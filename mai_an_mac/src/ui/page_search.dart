@@ -12,6 +12,7 @@ import {
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {closeOmni} from '/js/omni.js';
+import {openEdit} from '/js/edit.js';
 import {recentSearches, rememberSearch, completionFor, matchingRecent, ghostText, recentRow} from '/js/suggest.js';
 import {confirmAction, confirmPrompt, openSheet} from '/js/components.js';
 import {addressedActive, addressedJobs, withTakeOver} from '/js/download_jobs.js';
@@ -1452,7 +1453,7 @@ function drawSearch(s) {
           more(b => [
             ...app.queueItems([t.p], '“' + (t.t || 'It') + '”'),
             {label: 'Add to playlist…', icon: 'addpl', run: () => app.addToPlaylist(b, [t.p], '“' + (t.t || 'It') + '”')},
-            {label: 'Edit tags…', icon: 'file', disabled: !rpcCan(app.S, 'meta.apply'), run: () => app.openTrackTagEditor([t.p])},
+            {label: 'Edit…', icon: 'file', run: () => openEdit('song', {ref: t.p})},
           ], 'More for ' + (t.t || 'track'))),
       )),
     ));

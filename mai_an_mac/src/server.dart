@@ -11,7 +11,7 @@ import 'package:mai_an_core/formats.dart' show effectiveDownloadFormat;
 import 'package:mai_an_core/party.dart';
 import 'package:mai_an_core/hub_lines.dart';
 import 'package:mai_an_core/song_match.dart'
-    show artThumb, coverOfSong, pictureOfArtist;
+    show artThumb, coverOfSong, kArtChosen, pictureOfArtist;
 import 'package:mai_an_core/catalogue.dart'
     show
         DeviceCan,
@@ -115,7 +115,7 @@ import 'builder.dart';
 import 'updates.dart';
 import 'usb_link.dart';
 import 'backup.dart';
-import 'cover_search.dart';
+import 'library_edit.dart';
 import 'lyrics_service.dart';
 import 'matching.dart';
 import 'mcp.dart';
@@ -434,7 +434,10 @@ class CompanionServer {
       final kept = song.isEmpty
           ? null
           : coverOfSong(db, song.first['uid'] as String);
-      final key = covers.known(ref) ?? kept?.hash;
+      // One chosen by hand goes before what the phone once said.
+      final key = kept?.origin == kArtChosen
+          ? kept!.hash
+          : covers.known(ref) ?? kept?.hash;
       if (key == null) {
         ask.add(ref);
       } else {
@@ -589,7 +592,6 @@ class CompanionServer {
         }
       }
     }
-    got ??= await coverSearch.image(url);
     if (got == null) return null;
     return _keepCover(url, got);
   }
@@ -960,8 +962,20 @@ class CompanionServer {
   /// Other apps (4.1, step 3.1): the MCP server and its key.
   late final McpKey mcpKey = McpKey(home.mcpKeyFile);
 
-  /// Covers to choose from by hand, in the tag editor.
-  late final CoverSearch coverSearch = CoverSearch(version: appVersion);
+  /// The Edit in the page's right-click menus (5.3).
+  LibraryEdit get edit => _edit ??= LibraryEdit(
+    home.catalogue,
+    songOf: playback.songOf,
+    version: appVersion,
+    onSaved: (refs) {
+      covers.forget(refs);
+      locations.changed(); // the files follow, where tags are written
+    },
+    onPictureOff: () {
+      if (_factsHere) facts.pictureOff();
+    },
+  );
+  LibraryEdit? _edit;
 
   /// Lyrics (5.1): looked up here for every device, kept in the catalogue.
   late final LyricsService lyrics = LyricsService(
@@ -1974,9 +1988,6 @@ class CompanionServer {
       'library.duplicates',
       'catalogue.inbox',
       'catalogue.review',
-      'meta.workbench',
-      'meta.cover_options',
-      'meta.track_tags',
       'stations.roadmap',
       'player.routes',
     };
@@ -2595,6 +2606,7 @@ class CompanionServer {
     await _netWatch?.close();
     if (_soulseekMade) await _soulseek.close();
     if (_factsHere) facts.close();
+    _edit?.close();
     linkWatch.stop();
     _unwatch?.cancel();
     updates.stop();
@@ -4442,13 +4454,6 @@ class CompanionServer {
     renameFileRetrying(tmp, out.path);
     if (++_artUploads % 25 == 1) _pruneArt();
     return null;
-  }
-
-  /// Stores image bytes in the cover cache and returns its content key, or null.
-  Future<String?> storeArtBytes(List<int> data) async {
-    final key = sha256.convert(data).toString().substring(0, 32);
-    final err = await _writeArtFile(key, data);
-    return err == null ? key : null;
   }
 
   /// The playing track's cover (v3): stored by key, shrunk for the page.

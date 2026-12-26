@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:mai_an_core/song_match.dart' show EditKind;
 import 'package:maian_native/maian_native.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -18,8 +19,10 @@ import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart' show playlistAccent;
+import 'edit_sheet.dart';
 import 'library_dialogs.dart';
 import 'm3u.dart';
+import 'playlist_cover.dart';
 import 'playlist_page.dart';
 import 'playlist_sheets.dart';
 import 'smart_playlists.dart';
@@ -37,8 +40,7 @@ class PlaylistActions {
     Future<String?> Function()? documentsDir,
     Future<bool> Function(String path)? shareFile,
   }) : documentsDir = documentsDir ?? (Platform.isIOS ? _documents : null),
-       shareFile =
-           shareFile ?? (Platform.isIOS ? MaianNative.shareFile : null);
+       shareFile = shareFile ?? (Platform.isIOS ? MaianNative.shareFile : null);
 
   /// iPhone: the app's Documents (Files → On My iPhone → Mai An), where
   /// exported playlists go in a Playlists folder. Null on Android.
@@ -403,12 +405,7 @@ class PlaylistActions {
                   'Shuffle',
                   on: p.present > 0,
                 ),
-                item(
-                  'edit',
-                  Icons.edit_outlined,
-                  'Name and colour',
-                  on: writable,
-                ),
+                item('edit', Icons.edit_outlined, 'Edit', on: writable),
                 item('dup', Icons.copy_rounded, 'Duplicate', on: writable),
                 if (canShare(PhoneFriends.active))
                   item(
@@ -443,7 +440,7 @@ class PlaylistActions {
       case 'shuffle':
         await play(context, p, shuffle: true);
       case 'edit':
-        edit(context, p);
+        await edit(context, p);
       case 'dup':
         await duplicate(context, p);
       case 'share':
@@ -462,16 +459,24 @@ class PlaylistActions {
     await sharePlaylist(context, f, p.id, p.displayName);
   }
 
-  void edit(BuildContext context, PlaylistRow p) {
-    final say = _sayer(context);
-    showPlaylistEditor(
+  Future<void> edit(BuildContext context, PlaylistRow p) async {
+    final smart = SmartRule.decode(p.rule);
+    final saved = await editItem(
       context,
-      playlist: p,
-      onSave: (name, color) async {
-        final err = await browse.updatePlaylist(p.id, name: name, color: color);
-        if (err != null) say('Could not save: $err');
-      },
+      browse.library,
+      EditKind.playlist,
+      id: p.id,
+      cover: (double size) => PlaylistCover(
+        tracks: browse.covers[p.id] ?? const [],
+        accent: playlistAccent(context, p.color),
+        size: size,
+        icon: smart == null
+            ? CategoryIcons.playlist
+            : Icons.auto_awesome_rounded,
+      ),
+      say: _sayer(context),
     );
+    if (saved) await browse.playlistEdited();
   }
 
   /// Returns the copy's id.

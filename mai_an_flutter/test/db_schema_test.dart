@@ -79,7 +79,7 @@ void main() {
         )
         ..close();
       final ro = await LibraryRepository.open(path);
-      expect(await ro.allTracks(), hasLength(2));
+      expect(await ro.totalTracks(), 2);
       await ro.close();
       final before = sqlite3.open(path, mode: OpenMode.readOnly);
       expect(before.select('PRAGMA user_version').first.values.first, 0);

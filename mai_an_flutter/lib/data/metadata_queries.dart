@@ -6,12 +6,11 @@ import 'package:mai_an_core/song_match.dart'
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/db_worker.dart';
-import '../core/py_json.dart';
 import '../core/py_text.dart';
 import '../core/py_values.dart';
 import '../stations/genre_taxonomy.dart';
 import 'assistant_queries.dart' show artistEnrichmentJob, cleanSourceTags;
-import 'catalogue_sync.dart' show catalogueOf;
+import 'library_compat.dart';
 
 /// Phase 7a: the artist-metadata writes and reads of `db_manager.py` behind
 /// the metadata audit, artist aliases and the workbench — as DB isolate jobs.
@@ -46,19 +45,6 @@ void _transaction(Database db, void Function() body) {
 }
 
 // ── an artist's genres and country ──────────────────────────────────────────
-
-/// The user's own answer for one artist: nothing found online replaces it.
-DbJob<bool> setManualArtistEnrichmentJob(
-  String artistName, {
-  String? country,
-  List<String>? genres,
-}) =>
-    (db) => setArtist(
-      db,
-      artistName,
-      genres: genres ?? const [],
-      country: country ?? '',
-    );
 
 const _artistFacts = ['mbid', 'country', 'area', 'genres'];
 
@@ -186,55 +172,6 @@ DbJob<int> bulkTagArtistsJob(
 
 // ── reads ───────────────────────────────────────────────────────────────────
 
-/// `get_genre_vocabulary`: the library's genre tokens, most-attested first,
-/// as `[{'name', 'artists'}]`.
-DbJob<List<Map<String, Object?>>> genreVocabularyJob([int limit = 60]) => (db) {
-  final counts = <String, int>{};
-  final display = <String, String>{};
-  for (final r in db.select(
-    'SELECT genres FROM artist_enrichment '
-    "WHERE genres IS NOT NULL AND genres <> '' AND genres <> '[]'",
-  )) {
-    final Object? parsed;
-    try {
-      final raw = r.columnAt(0);
-      parsed = jsonDecode(raw is String && raw.isNotEmpty ? raw : '[]');
-    } catch (_) {
-      continue;
-    }
-    if (parsed is! List) continue;
-    final seen = <String>{};
-    for (final g in parsed) {
-      final name = pyStrip(genreName(g) ?? '');
-      if (name.isEmpty) continue;
-      final key = pyLower(name);
-      if (!seen.add(key)) continue;
-      counts[key] = (counts[key] ?? 0) + 1;
-      display.putIfAbsent(key, () => name);
-    }
-  }
-  final ordered = counts.entries.toList()
-    ..sort((a, b) {
-      final c = b.value.compareTo(a.value);
-      return c != 0 ? c : pyStrCompare(a.key, b.key);
-    });
-  return [
-    for (final e in ordered.take(limit))
-      {'name': display[e.key], 'artists': e.value},
-  ];
-};
-
-/// `get_library_countries`: `[{'code', 'artists'}]`, most-used first.
-List<Map<String, Object?>> libraryCountriesJob(Database db) => [
-  for (final r in db.select(
-    'SELECT country, COUNT(*) FROM artist_enrichment '
-    "WHERE country IS NOT NULL AND country <> '' "
-    'GROUP BY country ORDER BY COUNT(*) DESC',
-  ))
-    if (pyTruthy(r.columnAt(0)))
-      {'code': r.columnAt(0), 'artists': r.columnAt(1)},
-];
-
 /// `GAP_*` severities.
 const kGapBlocking = 0, kGapSuggested = 1, kGapThin = 2, kGapNone = 3;
 
@@ -246,7 +183,8 @@ DbJob<Map<String, Object?>?> artistWorkbenchItemJob(String name) => (db) {
     'e.country AS country, e.genres AS genres, e.source AS source, '
     'e.status AS status, e.provenance AS provenance, '
     "(SELECT group_concat(al.genre, '|') FROM albums al "
-    "   WHERE al.artist_id = a.id AND al.genre IS NOT NULL AND al.genre <> '' "
+    "   WHERE al.id IN (SELECT x.album_id FROM album_artists x "
+    "WHERE x.artist_id = a.id AND x.role = 'main') AND al.genre IS NOT NULL AND al.genre <> '' "
     ') AS raw_file_genres '
     'FROM artists a LEFT JOIN artist_enrichment e ON e.artist_name = a.name '
     'WHERE a.name = ?',
@@ -318,85 +256,6 @@ DbJob<void> dismissAuditFlagJob(String artist, String rule, String value) =>
       [artist, rule, value],
     );
 
-// ── artist aliases: merge & separate ────────────────────────────────────────
-
-/// `merge_artists`: fold [alias] into [canonical], library-only. Throws a
-/// [PyValueError] for two names that aren't two library artists.
-DbJob<void> mergeArtistsJob(String alias0, String canonical0) => (db) {
-  if (alias0.isEmpty ||
-      canonical0.isEmpty ||
-      pyCasefold(alias0) == pyCasefold(canonical0)) {
-    throw PyValueError('Pick two different artists to merge.');
-  }
-  _transaction(db, () {
-    final ids = <String, (int, String)>{};
-    for (final n in [alias0, canonical0]) {
-      final rows = db.select('SELECT id, name FROM artists WHERE name = ?', [
-        n,
-      ]);
-      if (rows.isEmpty) {
-        throw PyValueError("No artist named '$n' in the library.");
-      }
-      ids[n] = (
-        rows.first.columnAt(0) as int,
-        rows.first.columnAt(1) as String,
-      );
-    }
-    final (aId, alias) = ids[alias0]!;
-    final (_, canonical) = ids[canonical0]!;
-
-    final row = db.select('SELECT * FROM artists WHERE id = ?', [aId]).first;
-    final snapshot = _artistFacts.every((f) => artistBlank(row[f]))
-        ? null
-        : {
-            for (final f in [..._artistFacts, 'found']) f: row[f],
-          };
-
-    // Its songs and albums move to the canonical artist; the songs keep
-    // the artist their own tags say, which is how a merge is undone.
-    catalogueOf(db).entities.setAlias(alias, canonical);
-
-    if (snapshot != null) _giveArtist(db, canonical, snapshot);
-    for (final table in const ['artist_releases', 'metadata_audit_dismissed']) {
-      db.execute('DELETE FROM $table WHERE artist_name = ?', [alias]);
-    }
-    db.execute('UPDATE artist_aliases SET enrichment = ? WHERE alias_key = ?', [
-      snapshot == null ? null : pyJsonDumps(snapshot),
-      Entities.keyOf(alias),
-    ]);
-  });
-};
-
-/// `separate_artist`: undo a merge — the tracks tagged [alias0] go back to
-/// an artist of that name with what was known of it, and the pair is never
-/// suggested again.
-DbJob<void> separateArtistJob(String alias0) => (db) {
-  final rows = db.select(
-    'SELECT l.alias, a.name AS canonical, l.enrichment FROM artist_aliases l '
-    'JOIN artists a ON a.id = l.artist_id WHERE l.alias = ?',
-    [alias0],
-  );
-  if (rows.isEmpty) {
-    throw PyValueError("'$alias0' isn't merged into another artist.");
-  }
-  final alias = rows.first.columnAt(0) as String;
-  final canonical = rows.first.columnAt(1) as String;
-  final snapshot = rows.first.columnAt(2) as String?;
-  _transaction(db, () {
-    // The alias is its own artist again: the songs whose tags name it are
-    // linked afresh, and an artist of that name is made for them.
-    catalogueOf(db).entities.removeAlias(alias);
-
-    final snap = pyTruthy(snapshot) ? jsonDecode(snapshot!) : null;
-    if (snap is Map) _giveArtist(db, alias, Map<String, Object?>.from(snap));
-    final (a, b) = _sortedPair(alias, canonical);
-    db.execute(
-      'INSERT OR IGNORE INTO artist_alias_rejections (a, b) VALUES (?, ?)',
-      [a, b],
-    );
-  });
-};
-
 // ── album genre normalisation (fix_and_normalize_track_genres) ──────────────
 
 const _placeholder = {
@@ -449,7 +308,7 @@ Map<String, Object?> fixAndNormalizeTrackGenresJob(Database db) {
       'al.genre_bucket AS current_bucket, ar.name AS artist_name, '
       'e.genres AS api_genres, e.status AS api_status, e.source AS api_source '
       'FROM albums al '
-      'JOIN artists ar ON ar.id = al.artist_id '
+      'JOIN artists ar ON ar.id = $albumLead '
       'LEFT JOIN artist_enrichment e ON e.artist_name = ar.name',
     ))
       _rowMap(r),

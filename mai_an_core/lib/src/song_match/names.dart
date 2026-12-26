@@ -1,4 +1,5 @@
 import '../catalogue.dart' show Catalogue;
+import '../credits.dart';
 
 /// Song names as services know them. Files carry what shops and rippers put
 /// in them ("Better Things Explicit", "Migos/Lil Uzi Vert"); a search with
@@ -84,56 +85,18 @@ Set<String> takesOf(String title, {String album = '', String note = ''}) {
   return out;
 }
 
-final _joins = RegExp(
-  r'\s*[;,]\s*|\s+/\s*|\s*/\s+|\s+(?:&|\+|x|×|·|vs\.?|feat\.?|ft\.?|featuring)\s+',
-  caseSensitive: false,
-);
-
 /// The names in an artist credit, the lead first. Only a guess ("Tyler, The
 /// Creator" comes apart too), so the whole credit is always tried as well.
 List<String> creditedArtists(String artist) {
-  final out = <String>[];
-  for (final p in artist.split(_joins)) {
-    // "Migos/Lil Uzi Vert" is two artists, "AC/DC" is one.
-    final halves = p.split('/').map((h) => h.trim()).toList();
-    final apart = halves.length > 1 && halves.any((h) => h.length > 3);
-    for (final h in apart ? halves : [p.trim()]) {
-      if (h.isNotEmpty && !out.contains(h)) out.add(h);
-    }
-  }
-  return out.isEmpty ? [artist.trim()] : out;
+  final c = readCredit(artist, '');
+  final out = <String>{
+    for (final s in [c.by, ...c.guests])
+      for (final p in namePieces(s)) s.substring(p.from, p.to).trim(),
+  };
+  return out.isEmpty ? [artist.trim()] : out.toList();
 }
 
 String leadArtist(String artist) => creditedArtists(artist).first;
-
-/// What a credit by several says before each place it comes apart, the longest
-/// first: "Ann & The Bobs, Cy" is "Ann & The Bobs", or "Ann". Empty for a
-/// credit in one piece.
-List<String> namesBefore(String artist) {
-  final cuts = <int>[];
-  void slashes(int from, int to) {
-    final p = artist.substring(from, to);
-    // As in [creditedArtists]: "AC/DC" is one.
-    if (!p.contains('/') || !p.split('/').any((h) => h.trim().length > 3)) {
-      return;
-    }
-    for (final m in '/'.allMatches(p)) {
-      cuts.add(from + m.start);
-    }
-  }
-
-  var from = 0;
-  for (final m in _joins.allMatches(artist)) {
-    slashes(from, m.start);
-    cuts.add(m.start);
-    from = m.end;
-  }
-  slashes(from, artist.length);
-  return {
-    for (final c in cuts.reversed)
-      if (artist.substring(0, c).trim() case final n when n.isNotEmpty) n,
-  }.toList();
-}
 
 final _notWord = RegExp(r'[^\p{L}\p{N}*]+', unicode: true);
 
@@ -212,10 +175,11 @@ bool artistAgrees(String ours, String theirs) {
 
 final _edition = RegExp(
   r'\b(deluxe|expanded|remaster(ed)?|anniversary|edition|version|explicit|'
-  r'super|bonus tracks?|ep|single|disc \d+|cd ?\d+)\b|\b\d+(st|nd|rd|th)\b',
+  r'super|bonus tracks?|ep|single|live|disc \d+|cd ?\d+)\b|\b\d+(st|nd|rd|th)\b',
 );
 
-/// Whether two album names are the same album, whatever the edition.
+/// Whether two album names are the same album, whatever the edition. That one
+/// is a concert is for [takesOf] to say.
 bool albumAgrees(String a, String b) {
   final fa = Catalogue.fold(a), fb = Catalogue.fold(b);
   if (fa.isEmpty || fb.isEmpty) return false;

@@ -11,6 +11,7 @@ import '../stations/genre_npmi.dart';
 import '../sync/companion_client.dart' show FeatureRow;
 import 'catalogue_sync.dart' show phoneLocation;
 import 'feature_store.dart' show storeFeatures;
+import 'library_compat.dart';
 
 /// The similarity graph's builders and their bookkeeping, as db_manager and
 /// track_graph.py run them: `build_acoustic_edges` (the coordinates, then
@@ -34,7 +35,7 @@ List<FeatureInput> tracksWithFeatures(Database db, int featuresVersion) => [
                    COALESCE(pc.spectral_contrast, 0) AS spectral_contrast,
                    COALESCE(pc.key_index, 0)         AS key_index,
                    t.title, t.duration,
-                   ar.name  AS artist,
+                   $shownArtist AS artist,
                    al.title AS album,
                    al.genre AS genre
             FROM play_counts pc

@@ -2,12 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/song_match.dart' show EditKind;
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/player/queue_entry.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
 import 'package:mai_an_lab/scan/library_scanner.dart';
-import 'package:mai_an_lab/sync/metadata_rpc.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
@@ -40,20 +40,11 @@ void main() {
   );
 
   Future<void> editGenre(LibraryRepository repo, String path) async {
-    final meta = RemoteMetadataService(repository: () => repo);
-    final read = await meta.trackTags({
-      'paths': [path],
-    });
-    final edited = await meta.applyTrackEdits({
-      'baseRev': read['rev'],
-      'edits': [
-        {
-          'path': path,
-          'set': {'genre': 'Field Recording'},
-        },
-      ],
-    });
-    expect(edited['applied'], [path]);
+    final uid = (await repo.songUidAt(path))!;
+    expect(
+      await repo.applyEdit(EditKind.song, uid, {'genre': 'Field Recording'}),
+      isTrue,
+    );
   }
 
   test(

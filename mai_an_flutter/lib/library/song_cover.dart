@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:mai_an_core/song_match.dart' show kArtChosen;
 import 'package:maian_native/maian_native.dart';
 
 import '../player/queue_entry.dart';
@@ -9,9 +10,10 @@ import '../ui/tokens.dart';
 import 'library_pictures.dart';
 import 'track_menu.dart' show sidecarCover;
 
-/// Finds the cover files of songs, whether or not they are playing: embedded
-/// art, then the folder's cover file, as the player does, then the small one
-/// the library keeps (a streamed song has only that). Kept per album.
+/// Finds the cover files of songs, whether or not they are playing: one the
+/// user chose, then embedded art and the folder's cover file, as the player
+/// does, then the small one the library keeps (a streamed song has only
+/// that). Kept per album.
 abstract final class SongCovers {
   static final Map<String, String?> _found = {};
   static final Map<String, Future<String?>> _pending = {};
@@ -23,8 +25,12 @@ abstract final class SongCovers {
   @visibleForTesting
   static Future<String?> Function(String path)? resolver;
 
+  /// The songs (their paths) with a cover that isn't their album's.
+  static Set<String> alone = const {};
+
   static String keyOf(String path, String artist, String album) =>
-      const {'', 'Unknown', 'Unknown Album', 'Flet Music'}.contains(album)
+      alone.contains(path) ||
+          const {'', 'Unknown', 'Unknown Album', 'Flet Music'}.contains(album)
       ? path
       : '$artist\u0000$album';
 
@@ -49,10 +55,10 @@ abstract final class SongCovers {
 
   static Future<String?> _resolve(String key, String path) async {
     if (resolver case final find?) return find(path);
-    final own = await _ownCover(key, path);
-    if (own != null) return own;
     final kept = await LibraryPictures.coverOf(path);
-    return kept == null ? null : await LibraryPictures.file(kept.hash);
+    final own = kept?.origin == kArtChosen ? null : await _ownCover(key, path);
+    if (own != null || kept == null) return own;
+    return LibraryPictures.file(kept.hash);
   }
 
   /// The file's own cover, or its folder's.

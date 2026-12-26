@@ -114,7 +114,7 @@ Map<String, Map<String, Object?>> Function(Database) trackMetadataByPathsJob(
              -- the file's own tags: the album shows what most songs say
              COALESCE(NULLIF(s.year, ''), al.year) AS year,
              COALESCE(NULLIF(s.genre, ''), al.genre) AS genre,
-             ar.name AS artist
+             $shownArtist AS artist
       FROM tracks t
       JOIN files f ON f.id = t.id
       JOIN songs s ON s.id = f.song_id

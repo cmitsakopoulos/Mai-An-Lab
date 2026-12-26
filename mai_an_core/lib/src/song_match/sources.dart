@@ -4,13 +4,18 @@ import 'dart:io';
 
 import 'names.dart';
 
-/// Under which names a source's artist is the one of the library that is
-/// looked for: its [own], or else that of the [lead], who then stands in for
-/// a joint name ("Ann & Bo") without being it.
-class ArtistNames {
-  const ArtistNames(this.own, {this.lead});
-  final List<String> own;
-  final String? lead;
+/// An artist of the library a song's lookup should bring a [picture] of, or
+/// [facts] (genres and a country; artists.dart), and what they are called.
+class ArtistWant {
+  const ArtistWant(
+    this.uid,
+    this.names, {
+    this.picture = false,
+    this.facts = false,
+  });
+  final String uid;
+  final List<String> names;
+  final bool picture, facts;
 }
 
 /// What the library knows of a song before anyone is asked.
@@ -28,10 +33,8 @@ class SongQuery {
     this.mbRecording,
     this.locked = const {},
     this.coverFor,
-    this.pictureFor,
-    this.factsFor,
-    this.pictureAs,
-    this.factsAs,
+    this.artists = const [],
+    this.joint = const [],
   });
 
   final int id;
@@ -43,22 +46,20 @@ class SongQuery {
   /// Fields someone emptied on purpose: they stay empty.
   final Set<String> locked;
 
-  /// The album that lacks a cover and the artist that lacks a picture, by
-  /// uid, when this song's lookup should bring them too (art.dart).
-  final String? coverFor, pictureFor;
+  /// The album that lacks a cover, by uid, when this song's lookup should
+  /// bring it too (art.dart).
+  final String? coverFor;
 
-  /// The artist whose genres and country aren't known, by uid (artists.dart).
-  final String? factsFor;
+  /// The song's artists of whom something is missing.
+  final List<ArtistWant> artists;
 
-  /// What [pictureFor] and [factsFor] are called; null for the song's [artist].
-  final ArtistNames? pictureAs, factsAs;
+  /// The names in its credit that may be several people's, while nobody knows (credits.dart).
+  final List<String> joint;
 
   SongQuery wanting({
     String? cover,
-    String? picture,
-    String? facts,
-    ArtistNames? pictureAs,
-    ArtistNames? factsAs,
+    List<ArtistWant> artists = const [],
+    List<String> joint = const [],
   }) => SongQuery(
     id: id,
     title: title,
@@ -72,16 +73,18 @@ class SongQuery {
     mbRecording: mbRecording,
     locked: locked,
     coverFor: cover,
-    pictureFor: picture,
-    factsFor: facts,
-    pictureAs: pictureAs,
-    factsAs: factsAs,
+    artists: artists,
+    joint: joint,
   );
 }
 
 /// Who stands behind what a source says. Shops all repeat what the label sent
 /// them, so two shops agreeing is one witness, not two.
 enum Witness { label, community }
+
+/// One of those a song is by, as a source has them: its [id] where that is
+/// MusicBrainz's, and a [picture] where there is one.
+typedef Act = ({String id, String name, String? picture});
 
 /// A song as a source knows it.
 class Candidate {
@@ -113,9 +116,10 @@ class Candidate {
   /// The likeliest first.
   final List<String> genres;
 
-  /// Whom the song is by, the lead first; and what all editions of the album
-  /// have in common. By MusicBrainz's ids.
-  final List<({String id, String name})> credits;
+  /// Whom the song is by, guests too, the lead first: each as one act.
+  final List<Act> credits;
+
+  /// What all editions of the album have in common, by MusicBrainz's id.
   final String? albumGroup;
   final double? seconds;
   final Set<String> isrcs;
@@ -175,6 +179,71 @@ typedef WebFetch =
       Uri uri,
       Map<String, String> headers,
     );
+
+/// A picture somebody can choose by hand: the address of the whole one, and
+/// what it is of.
+class PictureOffer {
+  const PictureOffer(this.url, this.title, {this.by = '', this.year = ''});
+  final String url, title, by, year;
+
+  Map<String, Object?> toJson() => {
+    'url': url,
+    'title': title,
+    if (by.isNotEmpty) 'by': by,
+    if (year.isNotEmpty) 'year': year,
+  };
+}
+
+/// A service that has pictures of artists by name, and covers.
+abstract interface class PictureSource {
+  Future<List<PictureOffer>> pictures(String artist);
+  Future<List<PictureOffer>> covers(String album, String artist);
+}
+
+/// Pictures to choose from in the Edit: of the artist called [artist], or with
+/// [album] covers of that. What the [sources] have, the closest first. Throws
+/// [SourceUnavailable] when nobody could be asked.
+Future<List<PictureOffer>> findPictures(
+  Iterable<PictureSource> sources, {
+  required String artist,
+  String? album,
+  int limit = 18,
+}) async {
+  SourceUnavailable? away;
+  final answers = await Future.wait([
+    for (final s in sources)
+      () async {
+        try {
+          return await (album == null
+              ? s.pictures(artist)
+              : s.covers(album, artist));
+        } on SourceUnavailable catch (e) {
+          away = e;
+          return null;
+        }
+      }(),
+  ]);
+  if (answers.every((a) => a == null) && away != null) throw away!;
+  final seen = <String>{};
+  final all = [
+    for (final a in answers)
+      for (final o in a ?? const <PictureOffer>[])
+        if (seen.add(o.url)) o,
+  ];
+  int far(PictureOffer o) => album == null
+      ? (artistAgrees(artist, o.title) ? 0 : 1)
+      : (albumAgrees(album, o.title) ? 0 : 2) +
+            (artist.isEmpty || artistAgrees(artist, o.by) ? 0 : 1);
+  return [
+    for (final (_, o)
+        in (all.indexed.toList()..sort((a, b) {
+              final c = far(a.$2).compareTo(far(b.$2));
+              return c != 0 ? c : a.$1.compareTo(b.$1);
+            }))
+            .take(limit))
+      o,
+  ];
+}
 
 /// JSON from one service, one request at a time, [gap] apart. A busy answer is
 /// tried again [retries] times; after [patience] questions in a row that got
@@ -320,7 +389,7 @@ String? _date(Object? v) {
 }
 
 /// Deezer's public catalogue (`api.deezer.com`): no account and no audio.
-class DeezerSource implements SongSource {
+class DeezerSource implements SongSource, PictureSource {
   DeezerSource({required String userAgent, WebFetch? fetch, Duration? gap})
     : _web = PacedJson(
         name: 'Deezer',
@@ -351,15 +420,38 @@ class DeezerSource implements SongSource {
     return _m(j).containsKey('error') ? const {} : _m(j);
   }
 
+  /// Without a picture it sends a grey figure, whose address has no hash
+  /// (".../cover//1000x1000...") or the hash of nothing.
+  static String? _image(Object? v) {
+    final s = _s(v);
+    return s.isEmpty || _noPicture.hasMatch(s) ? null : s;
+  }
+
+  @override
+  Future<List<PictureOffer>> pictures(String name) async {
+    final r = await _get('search/artist', {'q': name, 'limit': '12'});
+    return [
+      for (final a in _l(r['data']))
+        if (_image(a['picture_xl']) case final url?)
+          PictureOffer(url, _s(a['name'])),
+    ];
+  }
+
+  @override
+  Future<List<PictureOffer>> covers(String album, String artist) async {
+    final r = await _get('search/album', {
+      'q': '$artist $album'.trim(),
+      'limit': '15',
+    });
+    return [
+      for (final a in _l(r['data']))
+        if (_image(a['cover_xl']) case final url?)
+          PictureOffer(url, _s(a['title']), by: _s(_m(a['artist'])['name'])),
+    ];
+  }
+
   Candidate _of(Map t) {
     final album = _m(t['album']), artist = _m(t['artist']);
-    // Without a picture it sends a grey figure, whose address has no hash
-    // (".../cover//1000x1000...") or the hash of nothing.
-    String? image(Object? v) {
-      final s = _s(v);
-      return s.isEmpty || _noPicture.hasMatch(s) ? null : s;
-    }
-
     final isrc = _s(t['isrc']).toUpperCase();
     return Candidate(
       source: name,
@@ -373,8 +465,13 @@ class DeezerSource implements SongSource {
       isrcs: {if (isrc.isNotEmpty) isrc},
       trackNo: _i(t['track_position']),
       albumDate: _date(album['release_date']),
-      cover: image(album['cover_xl']),
-      artistPicture: image(artist['picture_xl']),
+      cover: _image(album['cover_xl']),
+      artistPicture: _image(artist['picture_xl']),
+      credits: [
+        for (final c in _l(t['contributors']))
+          if (_s(c['name']) case final n when n.isNotEmpty)
+            (id: '', name: n, picture: _image(c['picture_xl'])),
+      ],
     );
   }
 
@@ -413,7 +510,8 @@ class DeezerSource implements SongSource {
 
   @override
   Future<Candidate> complete(Candidate c, SongQuery q) async {
-    final t = c.isrcs.isEmpty || c.trackNo == null
+    // Only the song by itself names all it is by.
+    final t = c.isrcs.isEmpty || c.trackNo == null || c.credits.isEmpty
         ? await _get('track/${c.id}')
         : const {};
     final full = t['id'] == null ? c : _of(t);
@@ -435,6 +533,7 @@ class DeezerSource implements SongSource {
       genres: _names(_m(al['genres'])['data']),
       cover: full.cover ?? c.cover,
       artistPicture: full.artistPicture ?? c.artistPicture,
+      credits: full.credits,
     );
   }
 
@@ -444,7 +543,7 @@ class DeezerSource implements SongSource {
 
 /// MusicBrainz: kept by people, so a second witness beside the shops. One
 /// request a second, by its rules, with a [userAgent] that says who asks.
-class MusicBrainzSource implements SongSource, ArtistSource {
+class MusicBrainzSource implements SongSource, ArtistSource, PictureSource {
   MusicBrainzSource({required String userAgent, WebFetch? fetch, Duration? gap})
     : _web = PacedJson(
         name: 'MusicBrainz',
@@ -539,7 +638,7 @@ class MusicBrainzSource implements SongSource, ArtistSource {
       albumGroup: group.isEmpty ? null : group,
       credits: [
         for (final c in credits)
-          (id: _s(_m(c['artist'])['id']), name: _s(c['name'])),
+          (id: _s(_m(c['artist'])['id']), name: _s(c['name']), picture: null),
       ],
       genres: _names(r['tags']),
       note: _s(r['disambiguation']),
@@ -580,6 +679,45 @@ class MusicBrainzSource implements SongSource, ArtistSource {
       cover: c.cover,
       note: c.note,
     );
+  }
+
+  /// It has no pictures of artists.
+  @override
+  Future<List<PictureOffer>> pictures(String artist) async => const [];
+
+  @override
+  Future<List<PictureOffer>> covers(String album, String artist) async {
+    final r = _m(
+      await _web.get(
+        Uri.parse('$_base/release').replace(
+          queryParameters: {
+            'query': [
+              'release:${_phrase(album)}',
+              if (artist.isNotEmpty) 'artist:${_phrase(artist)}',
+            ].join(' AND '),
+            'limit': '30',
+            'fmt': 'json',
+          },
+        ),
+      ),
+    );
+    final seen = <String>{};
+    return [
+      for (final x in _l(r['releases']))
+        if (_s(_m(x['release-group'])['id']) case final group
+            when group.isNotEmpty)
+          if (seen.add(group))
+            PictureOffer(
+              // Whichever edition of the album has one.
+              'https://coverartarchive.org/release-group/$group/front-1200',
+              _s(x['title']),
+              by: [
+                for (final c in _l(x['artist-credit']))
+                  '${_s(c['name'])}${c['joinphrase'] ?? ''}',
+              ].join(),
+              year: _date(x['date'])?.substring(0, 4) ?? '',
+            ),
+    ].take(8).toList();
   }
 
   Future<Map> _about(String path) async => _m(

@@ -597,18 +597,6 @@ class AppShellState extends State<AppShell> {
     unawaited(widget.library.scan());
   }
 
-  /// main.py `open_artist_metadata_editor` / `open_genre_metadata_workbench`.
-  void _openWorkbench({String? artist, String? genre}) {
-    final deps = widget.settings!;
-    final w = deps.workbench!;
-    openSettings(context, deps, initial: SettingsPage.metadata);
-    if (artist != null) {
-      w.focusArtist(artist).ignore();
-    } else {
-      w.filterGenre(genre ?? '').ignore();
-    }
-  }
-
   /// main.py `_on_notification_navigate`, "sync": Settings → Companion &
   /// Sync, and for "transfers" (the background card) the dialog for what
   /// the Mac sent.
@@ -946,12 +934,6 @@ class AppShellState extends State<AppShell> {
                   onRedownloadTrack: widget.searchController == null
                       ? null
                       : _redownloadTrack,
-                  onEditArtist: widget.settings?.workbench == null
-                      ? null
-                      : (name) => _openWorkbench(artist: name),
-                  onCurateGenre: widget.settings?.workbench == null
-                      ? null
-                      : (name) => _openWorkbench(genre: name),
                 ),
               ),
             ],

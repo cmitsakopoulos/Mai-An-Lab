@@ -200,7 +200,7 @@ void main() {
       await repo.factsAsk();
       expect(told, 1);
       final uid = (await repo.factsStatus())['recent'] as List;
-      await repo.editSongDetails('${(uid.first as Map)['uid']}', {
+      await repo.applyEdit(EditKind.song, '${(uid.first as Map)['uid']}', {
         'genre': 'Laiko',
       });
       await repo.factsAsk();
@@ -346,19 +346,21 @@ void main() {
       final o = f.view!.offers.single;
       expect(offerWhy(o), 'Only Deezer says so');
       final uid = '${o['uid']}';
-      expect((await repo.songDetails(uid))!.fields['genre'], '');
+      Future<Map<String, Object?>> song() async =>
+          (await repo.readEdit(EditKind.song, uid: uid))!;
+      expect((await song())['genre'], '');
       await f.act({'use': uid, 'field': 'genre', 'value': 'Pop'});
       expect(f.view!.offers, isEmpty);
-      final d = (await repo.songDetails(uid))!;
-      expect((d.fields['genre'], d.fields['year']), ('Pop', '1997'));
-      expect(d.found, {'genre', 'year'});
+      final d = await song();
+      expect((d['genre'], d['year']), ('Pop', '1997'));
+      expect(d['found'], containsAll(['genre', 'year']));
       // Typed over, it is the user's own; emptied, it stays empty.
-      await repo.editSongDetails(uid, {'genre': 'Soul', 'year': ''});
-      final e = (await repo.songDetails(uid))!;
-      expect((e.fields['genre'], e.fields['year']), ('Soul', ''));
-      expect(e.found, isEmpty);
+      await repo.applyEdit(EditKind.song, uid, {'genre': 'Soul', 'year': ''});
+      final e = await song();
+      expect((e['genre'], e['year']), ('Soul', ''));
+      expect(e['found'], isNot(anyOf(contains('genre'), contains('year'))));
       await f.filler.run();
-      expect((await repo.songDetails(uid))!.fields['year'], '');
+      expect((await song())['year'], '');
     });
 
     test('in words: what came of a song, and why it needs a look', () {

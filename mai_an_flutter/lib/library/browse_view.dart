@@ -35,8 +35,6 @@ class BrowseList extends StatelessWidget {
     required this.onPlayGenre,
     required this.selection,
     required this.playlists,
-    this.onEditArtist,
-    this.onCurateGenre,
     this.topPadding = 0,
     this.bottomPadding = 20,
   });
@@ -49,7 +47,7 @@ class BrowseList extends StatelessWidget {
   final void Function(Track track) onTrackMenu;
   final void Function(AlbumRow album) onAlbumMenu;
 
-  /// A long press on an artist that has songs this phone lacks.
+  /// A long press on an artist.
   final void Function(ArtistRow artist) onArtistMenu;
 
   /// A song this phone lacks, tapped: where it is, Download.
@@ -59,13 +57,6 @@ class BrowseList extends StatelessWidget {
 
   /// Opening, playing and making playlists.
   final PlaylistActions playlists;
-
-  /// `open_artist_metadata_editor`: the workbench focused on one artist.
-  final void Function(String artist)? onEditArtist;
-
-  /// `open_genre_metadata_workbench`: the workbench filtered to a genre
-  /// ("" from the empty Genres view: the whole workbench).
-  final void Function(String genre)? onCurateGenre;
 
   final double topPadding;
   final double bottomPadding;
@@ -110,7 +101,6 @@ class BrowseList extends StatelessWidget {
                       'or bring one in from an M3U file.',
                   actionIcon: Icons.add_rounded,
                   actionLabel: 'New playlist',
-                  filled: true,
                   onAction: playlists.canWrite
                       ? () => playlists.createMenu(context)
                       : null,
@@ -145,12 +135,8 @@ class BrowseList extends StatelessWidget {
                       accent: palette.genre,
                       title: 'No genres found.',
                       body:
-                          'Enrich artist tags in Settings to classify genres.',
-                      actionIcon: Icons.tune_rounded,
-                      actionLabel: 'METADATA WORKBENCH',
-                      onAction: onCurateGenre == null
-                          ? null
-                          : () => onCurateGenre!(''),
+                          'Hold an artist and tap Edit to give it one, or let '
+                          'Settings → Metadata look genres up.',
                     ),
                   ],
                 );
@@ -208,29 +194,21 @@ class BrowseList extends StatelessWidget {
           expanded: controller.isExpanded(n),
           onTap: () => controller.toggle(n),
           onPlay: () => onPlayGenre(genre),
-          onCurate: onCurateGenre == null
-              ? null
-              : () => onCurateGenre!(genre.name),
         ),
         ArtistNode(:final artist) => _ArtistTile(
           key: ValueKey(n.key),
           artist: artist,
           grey: controller.library.greyOfArtist(artist.id).length,
           greyAlbums: controller.library.greyOnlyAlbums(artist.id),
-          onLongPress: controller.library.greyOfArtist(artist.id).isEmpty
-              ? null
-              : () => onArtistMenu(artist),
+          onLongPress: () => onArtistMenu(artist),
           depth: n.depth,
           expanded: controller.isExpanded(n),
           onTap: () => controller.toggle(n),
-          onEdit: onEditArtist == null || artist.name == null
-              ? null
-              : () => onEditArtist!(artist.name!),
         ),
         AlbumNode(:final album) => _AlbumTile(
           key: ValueKey(n.key),
           album: album,
-          grey: controller.library.greyOfAlbum(album.id).length,
+          grey: controller.library.greyOfAlbum(album).length,
           depth: n.depth,
           expanded: controller.isExpanded(n),
           onTap: () => controller.toggle(n),
@@ -366,14 +344,12 @@ class _GenreTile extends StatelessWidget {
     required this.expanded,
     required this.onTap,
     required this.onPlay,
-    this.onCurate,
   });
 
   final GenreRow genre;
   final bool expanded;
   final VoidCallback onTap;
   final VoidCallback onPlay;
-  final VoidCallback? onCurate;
 
   @override
   Widget build(BuildContext context) {
@@ -400,13 +376,6 @@ class _GenreTile extends StatelessWidget {
           tooltip: 'Play ${genre.name}',
           onPressed: onPlay,
         ),
-        if (onCurate != null)
-          IconButton(
-            icon: const Icon(Icons.tune_rounded, size: 18),
-            color: context.tones.dim.withValues(alpha: 0.6),
-            tooltip: 'Curate ${genre.name} in Workbench',
-            onPressed: onCurate,
-          ),
       ],
       onTap: onTap,
     );
@@ -420,8 +389,7 @@ class _ArtistTile extends StatelessWidget {
     required this.depth,
     required this.expanded,
     required this.onTap,
-    this.onEdit,
-    this.onLongPress,
+    required this.onLongPress,
     this.grey = 0,
     this.greyAlbums = 0,
   });
@@ -431,11 +399,10 @@ class _ArtistTile extends StatelessWidget {
   /// Songs of the artist this phone has no file of, and the albums that are
   /// only such songs.
   final int grey, greyAlbums;
-  final VoidCallback? onLongPress;
+  final VoidCallback onLongPress;
   final int depth;
   final bool expanded;
   final VoidCallback onTap;
-  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -466,15 +433,7 @@ class _ArtistTile extends StatelessWidget {
       ),
       expanded: expanded,
       tint: 0.07,
-      trailing: [
-        if (onEdit != null)
-          IconButton(
-            icon: const Icon(Icons.edit_outlined, size: 20),
-            color: context.tones.dim.withValues(alpha: 0.6),
-            tooltip: 'Fix artist info',
-            onPressed: onEdit,
-          ),
-      ],
+      trailing: const [],
       onTap: onTap,
       onLongPress: onLongPress,
     );
@@ -585,6 +544,7 @@ class _PlaylistTile extends StatelessWidget {
                   clipBehavior: Clip.none,
                   children: [
                     PlaylistCover(
+                      id: playlist.id,
                       tracks: cover,
                       accent: accent,
                       size: 88,
@@ -672,25 +632,22 @@ class _PlaylistTile extends StatelessWidget {
 }
 
 /// library.py's `_empty_label` inside a browse view: "No playlists yet."
-/// (CREATE PLAYLIST) or "No genres found." (METADATA WORKBENCH, when the
-/// workbench is available).
+/// (CREATE PLAYLIST) or "No genres found."
 class _EmptyBrowse extends StatelessWidget {
   const _EmptyBrowse({
     required this.icon,
     required this.accent,
     required this.title,
     required this.body,
-    required this.actionIcon,
-    required this.actionLabel,
-    required this.onAction,
-    this.filled = false,
+    this.actionIcon,
+    this.actionLabel = '',
+    this.onAction,
   });
-  final bool filled;
   final IconData icon;
   final Color accent;
   final String title;
   final String body;
-  final IconData actionIcon;
+  final IconData? actionIcon;
   final String actionLabel;
   final VoidCallback? onAction;
 
@@ -715,16 +672,7 @@ class _EmptyBrowse extends StatelessWidget {
           textAlign: TextAlign.center,
           style: TextStyle(color: context.tones.dim, fontSize: 14),
         ),
-        if (onAction != null && !filled) ...[
-          const SizedBox(height: 22),
-          TextButton.icon(
-            onPressed: onAction,
-            style: TextButton.styleFrom(foregroundColor: accent),
-            icon: Icon(actionIcon, size: 16),
-            label: Text(actionLabel, style: const TextStyle(fontSize: 13)),
-          ),
-        ],
-        if (onAction != null && filled) ...[
+        if (onAction != null) ...[
           const SizedBox(height: 22),
           FilledButton.icon(
             onPressed: onAction,

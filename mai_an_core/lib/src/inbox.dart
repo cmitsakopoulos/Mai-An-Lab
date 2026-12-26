@@ -51,32 +51,9 @@ List<Map<String, Object?>> reviewList(Catalogue cat) {
   return out;
 }
 
-/// The phone's tag editor (`meta.apply`) names for song fields it can
-/// set; a proposal on the phone's song for another field can't be
-/// accepted from here.
-const kEditorFields = {
-  'title': 'title',
-  'artist': 'artist',
-  'album_artist': 'albumartist',
-  'album': 'album',
-  'year': 'year',
-  'genre': 'genre',
-  'track_no': 'tracknumber',
-  'disc_no': 'discnumber',
-};
-
 /// Open proposals: a file says something other than its song. Each with
 /// the song's value beside it and the file that said it.
-///
-/// On the phone ([phoneLocation]) a song is changed through its tag editor,
-/// so each comes with the phone file to edit (`phone_path`, preferring the
-/// file that made the proposal) and the editor's name for the field
-/// (`phone_field`, null when it can't set it).
-List<Map<String, Object?>> proposalList(
-  Catalogue cat, {
-  int limit = 300,
-  int? phoneLocation,
-}) {
+List<Map<String, Object?>> proposalList(Catalogue cat, {int limit = 300}) {
   final out = <Map<String, Object?>>[];
   final songs = <int, Map<String, Object?>?>{};
   for (final p in cat.openProposals(limit: limit)) {
@@ -93,16 +70,6 @@ List<Map<String, Object?>> proposalList(
       );
       if (f.isNotEmpty) file = {...f.first};
     }
-    final viaPhone = phoneLocation != null;
-    String? phonePath;
-    if (viaPhone) {
-      final f = cat.db.select(
-        'SELECT f.path FROM files f WHERE f.song_id = ? AND f.location_id = ? '
-        'ORDER BY f.id = ? DESC, f.id LIMIT 1',
-        [sid, phoneLocation, p['file_id']],
-      );
-      if (f.isNotEmpty) phonePath = f.first['path'] as String;
-    }
     out.add({
       'id': p['id'],
       'at': p['at'],
@@ -117,10 +84,6 @@ List<Map<String, Object?>> proposalList(
         'album': s['album'],
       },
       'file': ?file,
-      if (viaPhone) ...{
-        'phone_path': phonePath,
-        'phone_field': kEditorFields[field],
-      },
     });
   }
   return out;

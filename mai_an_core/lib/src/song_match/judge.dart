@@ -1,4 +1,5 @@
 import '../catalogue.dart' show Catalogue;
+import '../credits.dart';
 import 'names.dart';
 import 'sources.dart';
 
@@ -156,9 +157,8 @@ class SongFinding {
     required this.best,
     required this.unavailable,
     this.covers = const [],
-    this.artistPicture,
-    this.artistId,
-    this.artistOwn = true,
+    this.artists = const {},
+    this.parts = const {},
   });
   final SongQuery query;
   final Verdict verdict;
@@ -172,15 +172,14 @@ class SongFinding {
 
   /// Where the album's cover may be, the likeliest first.
   final List<String> covers;
-  final String? artistPicture;
 
-  /// MusicBrainz's id of the song's artist, once the song is proven: a song
-  /// tells namesakes apart, a name doesn't.
-  final String? artistId;
+  /// Of the artists asked for ([SongQuery.artists]), by uid: MusicBrainz's id,
+  /// once the song is proven (a song tells namesakes apart, a name doesn't),
+  /// and where a picture is.
+  final Map<String, ({String? id, String? picture})> artists;
 
-  /// False when [artistId] is only the lead of a joint name
-  /// ([ArtistNames.lead]).
-  final bool artistOwn;
+  /// The acts each of [SongQuery.joint] stands for, where a source says.
+  final Map<String, List<String>> parts;
 
   Map<String, Object?> toJson() => {
     'song': query.id,
@@ -204,19 +203,32 @@ class SongFinding {
     },
     if (unavailable.isNotEmpty) 'unavailable': unavailable,
     if (covers.isNotEmpty) 'covers': covers,
-    'artistPicture': ?artistPicture,
-    'artistId': ?artistId,
+    if (artists.isNotEmpty)
+      'artists': {
+        for (final e in artists.entries)
+          e.key: {'id': ?e.value.id, 'picture': ?e.value.picture},
+      },
+    if (parts.isNotEmpty) 'parts': parts,
   };
 }
 
 /// Whether [best] settles the song: witnesses of different kinds fit, and one
-/// of them exactly; or a source has the file's own ISRC beside its title,
-/// artist and length (the file is then the second witness).
+/// of them exactly, or a shop and people both by title, artist and length (on
+/// another album, that is: what belongs to an album stays open then, see
+/// [judge]); or a source has the file's own ISRC beside its title, artist and
+/// length (the file is then the second witness).
 Verdict verdictOf(Map<String, Graded> best, {required bool allAnswered}) {
   final good = best.values.where((g) => g.fit.index >= Fit.good.index);
   final exact = good.where((g) => g.fit == Fit.exact);
   final kinds = {for (final g in good) g.candidate.witness};
   if (exact.isNotEmpty && (kinds.length > 1 || exact.any((g) => g.sameIsrc))) {
+    return Verdict.sure;
+  }
+  if ({
+        for (final g in good)
+          if (g.title == 2 && g.proven) g.candidate.witness,
+      }.length >
+      1) {
     return Verdict.sure;
   }
   if (!allAnswered) return Verdict.later;
@@ -388,33 +400,6 @@ SongFinding judge(
     }
   }
 
-  /// What [at] gives for the first of these names it knows.
-  (T, bool)? named<T extends Object>(
-    ArtistNames? as,
-    T? Function(String name) at,
-  ) {
-    for (final n in as?.own ?? [q.artist]) {
-      if (at(Catalogue.fold(n)) case final v?) return (v, true);
-    }
-    final lead = as?.lead;
-    final v = lead == null ? null : at(Catalogue.fold(lead));
-    return v == null ? null : (v, false);
-  }
-
-  // A song tells namesakes apart, so its first artist is who is meant.
-  final by = people?.candidate.credits.firstOrNull;
-  final id = !sure || by == null || by.id.isEmpty
-      ? null
-      : named(
-          q.factsAs,
-          (n) =>
-              n == Catalogue.fold(by.name) ||
-                  (people!.candidate.credits.length == 1 &&
-                      n == Catalogue.fold(people.candidate.artist))
-              ? by.id
-              : null,
-        );
-
   final trusted = sure || verdict == Verdict.oneWitness;
   return SongFinding(
     query: q,
@@ -428,18 +413,65 @@ SongFinding judge(
           for (final g in onAlbum)
             if (g.candidate.witness == w) ?g.candidate.cover,
     ],
-    // The picture is the song's artist's only when the names are the same.
-    artistPicture: trusted
-        ? named(
-            q.pictureAs,
-            (n) => good
-                .where((g) => Catalogue.fold(g.candidate.artist) == n)
-                .map((g) => g.candidate.artistPicture)
-                .nonNulls
-                .firstOrNull,
-          )?.$1
-        : null,
-    artistId: id?.$1,
-    artistOwn: id?.$2 ?? true,
+    artists: {
+      for (final w in q.artists)
+        w.uid: _actOf(w, good, people: sure ? people : null, trusted: trusted),
+    },
+    parts: {for (final n in q.joint) n: ?_partsBy(n, good)},
   );
+}
+
+/// Who [w] is to the sources: the act they name the same way. One proven song
+/// is enough to know whose id it is.
+({String? id, String? picture}) _actOf(
+  ArtistWant w,
+  List<Graded> good, {
+  required Graded? people,
+  required bool trusted,
+}) {
+  final names = {for (final n in w.names) Catalogue.fold(n)}..remove('');
+  bool called(String n) => names.contains(Catalogue.fold(n));
+  final by = people?.candidate.credits ?? const [];
+  return (
+    id: by
+        .where(
+          (a) =>
+              a.id.isNotEmpty &&
+              (called(a.name) ||
+                  by.length == 1 && called(people!.candidate.artist)),
+        )
+        .firstOrNull
+        ?.id,
+    picture: !trusted
+        ? null
+        : good
+              .expand(
+                (g) => [
+                  for (final a in g.candidate.credits)
+                    if (called(a.name)) a.picture,
+                  if (called(g.candidate.artist)) g.candidate.artistPicture,
+                ],
+              )
+              .nonNulls
+              .firstOrNull,
+  );
+}
+
+/// The acts that joint [name] stands for, by those who know the song: people
+/// before shops, then both together. Null when they don't have all of it.
+List<String>? _partsBy(String name, List<Graded> good) {
+  Set<String> acts(Witness? w) => {
+    for (final g in good)
+      if (w == null || g.candidate.witness == w)
+        for (final a in g.candidate.credits) Catalogue.fold(a.name),
+  }..remove('');
+  for (final w in [Witness.community, Witness.label, null]) {
+    final known = acts(w);
+    final parts = partsOf(name, (n) => known.contains(Catalogue.fold(n)));
+    if (parts != null &&
+        parts.every((n) => known.contains(Catalogue.fold(n)))) {
+      return parts;
+    }
+  }
+  return null;
 }

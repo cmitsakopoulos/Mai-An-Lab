@@ -8,6 +8,7 @@ import '../core/py_re.dart';
 import '../core/py_text.dart';
 import '../stream/stream_path.dart';
 import 'catalogue_sync.dart' show phoneLocation;
+import 'library_compat.dart';
 
 /// Database queries for `AssistantRunner` and `llm_tools.execute_tool`
 /// (phase 5, stages c2 and d):
@@ -74,12 +75,12 @@ DbJob<List<Map<String, Object?>>> searchTracksSimpleJob(
       final rows = db.select(
         '''
         SELECT t.path, t.title, t.duration,
-               ar.name AS artist, al.title AS album
+               $shownArtist AS artist, al.title AS album
         FROM tracks t
         LEFT JOIN albums  al ON al.id     = t.album_id
         LEFT JOIN artists ar ON ar.id     = al.artist_id
-        WHERE (t.title LIKE ? COLLATE NOCASE AND ar.name LIKE ? COLLATE NOCASE)
-           OR (t.title LIKE ? COLLATE NOCASE AND ar.name LIKE ? COLLATE NOCASE)
+        WHERE (t.title LIKE ? COLLATE NOCASE AND $shownArtist LIKE ? COLLATE NOCASE)
+           OR (t.title LIKE ? COLLATE NOCASE AND $shownArtist LIKE ? COLLATE NOCASE)
         ORDER BY t.added_date DESC
         LIMIT ?
         ''',
@@ -102,7 +103,7 @@ DbJob<List<Map<String, Object?>>> searchTracksSimpleJob(
     final params = <Object?>[];
     for (final w in words) {
       clauses.add(
-        '(t.title LIKE ? COLLATE NOCASE OR ar.name LIKE ? COLLATE NOCASE '
+        '(t.title LIKE ? COLLATE NOCASE OR $shownArtist LIKE ? COLLATE NOCASE '
         'OR al.title LIKE ? COLLATE NOCASE)',
       );
       final likeW = '%$w%';
@@ -112,7 +113,7 @@ DbJob<List<Map<String, Object?>>> searchTracksSimpleJob(
     params.addAll([exactLike, exactLike, limit]);
     final rows = db.select('''
       SELECT t.path, t.title, t.duration,
-             ar.name AS artist, al.title AS album
+             $shownArtist AS artist, al.title AS album
       FROM tracks t
       LEFT JOIN albums  al ON al.id     = t.album_id
       LEFT JOIN artists ar ON ar.id     = al.artist_id
@@ -120,7 +121,7 @@ DbJob<List<Map<String, Object?>>> searchTracksSimpleJob(
       ORDER BY
           CASE
               WHEN t.title LIKE ? COLLATE NOCASE THEN 0
-              WHEN ar.name LIKE ? COLLATE NOCASE THEN 1
+              WHEN $shownArtist LIKE ? COLLATE NOCASE THEN 1
               ELSE 2
           END,
           t.added_date DESC
@@ -134,17 +135,17 @@ DbJob<List<Map<String, Object?>>> searchTracksSimpleJob(
   final rows = db.select(
     '''
     SELECT t.path, t.title, t.duration,
-           ar.name AS artist, al.title AS album
+           $shownArtist AS artist, al.title AS album
     FROM tracks t
     LEFT JOIN albums  al ON al.id     = t.album_id
     LEFT JOIN artists ar ON ar.id     = al.artist_id
     WHERE t.title  LIKE ? COLLATE NOCASE
-       OR ar.name  LIKE ? COLLATE NOCASE
+       OR $shownArtist LIKE ? COLLATE NOCASE
        OR al.title LIKE ? COLLATE NOCASE
     ORDER BY
         CASE
             WHEN t.title  LIKE ? COLLATE NOCASE THEN 0
-            WHEN ar.name  LIKE ? COLLATE NOCASE THEN 1
+            WHEN $shownArtist LIKE ? COLLATE NOCASE THEN 1
             ELSE 2
         END,
         t.added_date DESC
@@ -165,8 +166,9 @@ int totalTracksJob(Database db) {
 DbJob<List<Map<String, Object?>>> allTracksRawJob([String searchQuery = '']) =>
     (db) {
       const order = 't.added_date DESC';
-      const base = '''
-        SELECT t.*, al.title AS album, ar.name AS artist, al.year, al.genre
+      const base =
+          '''
+        SELECT t.*, al.title AS album, $shownArtist AS artist, al.year, al.genre
         FROM tracks t
         JOIN albums al ON t.album_id = al.id
         JOIN artists ar ON al.artist_id = ar.id
@@ -187,7 +189,7 @@ DbJob<List<Map<String, Object?>>> allTracksRawJob([String searchQuery = '']) =>
         } catch (_) {}
       }
       final likeRows = db.select(
-        '$base WHERE t.title LIKE ? OR al.title LIKE ? OR ar.name LIKE ? '
+        '$base WHERE t.title LIKE ? OR al.title LIKE ? OR $shownArtist LIKE ? '
         'ORDER BY $order',
         [likeQ, likeQ, likeQ],
       );
@@ -221,7 +223,7 @@ DbJob<Map<String, Object?>?> trackFullJob(String path) => (db) {
   final rows = db.select(
     '''
     SELECT t.path, t.title, t.duration, t.format, t.bpm, t.energy, t.brightness,
-           ar.name AS artist, al.title AS album, al.year, al.genre,
+           $shownArtist AS artist, al.title AS album, al.year, al.genre,
            pc.timbre
     FROM tracks t
     LEFT JOIN albums      al ON al.id          = t.album_id
@@ -241,7 +243,7 @@ DbJob<List<Map<String, Object?>>> mostPlayedFullJob(int limit) =>
     (db) => [
       for (final r in db.select(
         '''
-        SELECT t.*, al.title AS album, ar.name AS artist, pc.count
+        SELECT t.*, al.title AS album, $shownArtist AS artist, pc.count
         FROM play_counts pc
         JOIN tracks t ON t.path = pc.track_path
         JOIN albums al ON t.album_id = al.id
@@ -357,9 +359,8 @@ DbJob<List<Map<String, Object?>>> allArtistsRawJob([String query = '']) =>
           if (hit.isNotEmpty) {
             ftsSubq =
                 'OR id IN (SELECT DISTINCT ar2.id FROM artists ar2 '
-                'JOIN albums al2 ON al2.artist_id = ar2.id '
-                'JOIN tracks t2 ON t2.album_id = al2.id '
-                'WHERE t2.id IN (SELECT rowid FROM fts_search '
+                'JOIN track_artists x2 ON x2.artist_id = ar2.id '
+                'WHERE x2.track_id IN (SELECT rowid FROM fts_search '
                 'WHERE fts_search MATCH ?))';
             params.add('$safeQ*');
           }
@@ -454,7 +455,10 @@ DbJob<List<Map<String, Object?>>> albumsByArtistRawJob(String artistName) =>
         SELECT al.id, al.title AS album, al.year, al.genre, ar.name AS artist, al.track_count,
                (SELECT MAX(added_date) FROM tracks WHERE album_id = al.id) AS latest_added
         FROM albums al JOIN artists ar ON al.artist_id = ar.id
-        WHERE ar.name = ? ORDER BY al.title ASC
+        WHERE ar.name = ?1 OR al.id IN (
+          SELECT x.album_id FROM album_artists x
+          JOIN artists a ON a.id = x.artist_id WHERE a.name = ?1)
+        ORDER BY al.title ASC
         ''',
         [artistName],
       ))
@@ -469,9 +473,12 @@ DbJob<List<Map<String, Object?>>> tracksByAlbumRawJob(
     (db) => [
       for (final r in db.select(
         '''
-        SELECT t.*, al.title AS album, ar.name AS artist, al.year, al.genre
+        SELECT t.*, al.title AS album, $shownArtist AS artist, al.year, al.genre
         FROM tracks t JOIN albums al ON t.album_id = al.id JOIN artists ar ON al.artist_id = ar.id
-        WHERE al.title = ? AND ar.name = ? ORDER BY t.track_num ASC
+        WHERE al.title = ?1 AND (ar.name = ?2 OR EXISTS (
+          SELECT 1 FROM track_artists x JOIN artists a ON a.id = x.artist_id
+          WHERE x.track_id = t.id AND a.name = ?2))
+        ORDER BY t.track_num ASC
         ''',
         [albumTitle, artistName],
       ))
@@ -522,7 +529,7 @@ DbJob<List<Map<String, Object?>>> tracksInPlaylistRawJob(int playlistId) =>
     (db) => [
       for (final r in db.select(
         '''
-        SELECT t.*, al.title AS album, ar.name AS artist, al.year, al.genre
+        SELECT t.*, al.title AS album, $shownArtist AS artist, al.year, al.genre
         FROM playlist_tracks pt
         JOIN tracks t  ON t.path    = pt.track_path
         JOIN albums al ON al.id     = t.album_id
@@ -540,7 +547,7 @@ DbJob<List<Map<String, Object?>>> recentTracksRawJob(int limit) =>
     (db) => [
       for (final r in db.select(
         '''
-        SELECT t.path, t.title, ar.name AS artist, al.title AS album, al.genre,
+        SELECT t.path, t.title, $shownArtist AS artist, al.title AS album, al.genre,
                MAX(ph.played_at) AS last_played
         FROM playback_history ph
         JOIN tracks t   ON t.path = ph.track_path
@@ -562,8 +569,8 @@ DbJob<String?> firstTrackPathByArtistJob(String name) => (db) {
     '''
     SELECT t.path
     FROM tracks t
-    JOIN albums al ON al.id = t.album_id
-    JOIN artists ar ON ar.id = al.artist_id
+    JOIN track_artists x ON x.track_id = t.id
+    JOIN artists ar ON ar.id = x.artist_id
     WHERE ar.name = ? COLLATE NOCASE
     ORDER BY t.id
     LIMIT 1
@@ -636,7 +643,9 @@ DbJob<Map<String, Object?>?> artistEnrichmentJob(String name) => (db) {
 /// `db_manager.get_artist_source_genres(artist_name)`.
 DbJob<List<String>> artistSourceGenresJob(String artistName) => (db) {
   final rows = db.select(
-    'SELECT al.genre FROM albums al JOIN artists ar ON ar.id = al.artist_id '
+    'SELECT al.genre FROM albums al '
+    "JOIN album_artists x ON x.album_id = al.id AND x.role = 'main' "
+    'JOIN artists ar ON ar.id = x.artist_id '
     "WHERE ar.name = ? AND al.genre IS NOT NULL AND al.genre <> ''",
     [artistName],
   );
@@ -659,10 +668,12 @@ DbJob<List<Map<String, Object?>>> metadataGapArtistsJob(
     'e.country AS country, e.genres AS genres, e.source AS source, '
     'e.status AS status, e.provenance AS provenance, e.score AS score, '
     "(SELECT group_concat(al.genre, '|') FROM albums al "
-    "   WHERE al.artist_id = a.id AND al.genre IS NOT NULL AND al.genre <> '' "
+    "   WHERE al.id IN (SELECT x.album_id FROM album_artists x "
+    "WHERE x.artist_id = a.id AND x.role = 'main') AND al.genre IS NOT NULL AND al.genre <> '' "
     ') AS raw_file_genres '
     'FROM artists a LEFT JOIN artist_enrichment e ON e.artist_name = a.name '
-    '${everything ? '' : "WHERE (e.artist_name IS NULL OR e.genres IS NULL OR e.genres = '' OR e.genres = '[]' "
+    'WHERE $hasSongs '
+    '${everything ? '' : "AND (e.artist_name IS NULL OR e.genres IS NULL OR e.genres = '' OR e.genres = '[]' "
               "       OR e.country IS NULL OR e.country = '') "
               "  AND (e.source IS NULL OR e.source <> 'manual') "}'
     'ORDER BY a.track_count DESC',
@@ -715,7 +726,7 @@ DbJob<Map<String, Object?>> metadataCoverageJob([
   final total = scalar('SELECT COUNT(*) FROM tracks');
   const base =
       'FROM tracks t JOIN albums al ON al.id=t.album_id '
-      'JOIN artists ar ON ar.id=al.artist_id '
+      'JOIN artists ar ON ar.id=$leadArtist '
       'LEFT JOIN artist_enrichment e ON e.artist_name=ar.name ';
   const hasG = "e.genres IS NOT NULL AND e.genres<>'' AND e.genres<>'[]'";
   const hasC = "e.country IS NOT NULL AND e.country<>''";

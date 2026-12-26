@@ -3,6 +3,7 @@ import 'package:sqlite3/sqlite3.dart';
 import '../core/db_worker.dart';
 import '../core/py_text.dart';
 import 'catalogue_sync.dart';
+import 'library_compat.dart';
 import 'library_repository.dart';
 
 /// db_manager's playlist methods (`get_all_playlists`,
@@ -93,8 +94,8 @@ DbJob<List<Track>> tracksInPlaylistJob(int playlistId) =>
       for (final r in db.select(
         '''
             SELECT t.id, t.path, t.title, t.duration, t.format, t.track_num,
-                   t.added_date, t.bitrate, t.album_id, al.artist_id,
-                   al.title AS album, ar.name AS artist
+                   t.added_date, t.bitrate, t.album_id,
+                   al.title AS album, $shownArtist AS artist
             FROM playlist_tracks pt
             JOIN tracks t  ON t.path    = pt.track_path
             JOIN albums al ON al.id     = t.album_id
@@ -445,7 +446,7 @@ DbJob<Map<int, List<Track>>> playlistCoverTracksJob({int perPlaylist = 4}) =>
       for (final r in db.select('''
             SELECT pt.playlist_id AS pid, t.id, t.path, t.title, t.duration,
                    t.format, t.track_num, t.added_date, t.bitrate, t.album_id,
-                   al.artist_id, al.title AS album, ar.name AS artist
+                   al.title AS album, $shownArtist AS artist
             FROM playlist_tracks pt
             JOIN tracks t  ON t.path = pt.track_path
             JOIN albums al ON al.id  = t.album_id

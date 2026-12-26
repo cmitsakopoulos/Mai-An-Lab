@@ -299,20 +299,68 @@ void main() {
   });
 
   test(
-    'Metadata Studio exposes Albums & Tracks, Lyrics, and Artists split-pane shell',
+    'Metadata has Albums & Tracks and Lyrics, and edits with the one Edit',
     () {
       expect(uiHtml, contains('id="metaViews"'));
       expect(uiHtml, contains('data-mv="tracks"'));
       expect(uiHtml, contains('data-mv="lyrics"'));
-      expect(uiHtml, contains('data-mv="artists"'));
       expect(uiHtml, contains('id="metaKpis"'));
       final metaJs = uiModules['/js/pages/metadata.js']!;
       expect(metaJs, contains('/api/meta/songs'));
-      expect(metaJs, contains('/api/meta/artwork'));
-      expect(metaJs, contains('/api/meta/covers/search'));
+      expect(metaJs, contains("editForm(kind, data"));
       expect(metaJs, contains('Tap-to-Sync'));
     },
   );
+
+  test('one Edit, and nothing asks for the editors before it', () {
+    for (final page in ['library', 'playlists', 'home', 'search']) {
+      expect(uiModules['/js/pages/$page.js'], contains('openEdit('));
+    }
+    expect(uiModules['/js/player.js'], contains('openEdit('));
+    expect(uiModules['/js/song.js'], contains('openEdit('));
+    for (final MapEntry(key: name, value: js) in uiModules.entries) {
+      for (final gone in [
+        '/api/song/edit',
+        '/api/meta/artwork',
+        '/api/meta/covers/search',
+        '/api/covers/forget',
+        'openTrackTagEditor',
+        "'meta.",
+      ]) {
+        expect(js, isNot(contains(gone)), reason: '$name: $gone');
+      }
+    }
+  });
+
+  test('every name a module takes from another is one it gives', () {
+    // `node --check` reads each module by itself and does not see this.
+    final given = {
+      for (final MapEntry(key: path, value: js) in uiModules.entries)
+        path: {
+          for (final m in RegExp(
+            r'^export (?:async )?(?:function\*?|const|let|class) ([\w$]+)',
+            multiLine: true,
+          ).allMatches(js))
+            m[1]!,
+          for (final m in RegExp(
+            r'^export \{([^}]*)\}',
+            multiLine: true,
+          ).allMatches(js))
+            for (final n in m[1]!.split(',')) n.split(' as ').last.trim(),
+        },
+    };
+    for (final MapEntry(key: path, value: js) in uiModules.entries) {
+      for (final m in RegExp(
+        r"^import \{([^}]*)\} from '([^']+)'",
+        multiLine: true,
+      ).allMatches(js)) {
+        for (final n in m[1]!.split(',').map((n) => n.split(' as ').first)) {
+          if (n.trim().isEmpty) continue;
+          expect(given[m[2]], contains(n.trim()), reason: '$path: ${m[2]}');
+        }
+      }
+    }
+  });
 
   test(
     'Library context menu organizes secondary actions into cascading submenus',
@@ -321,7 +369,7 @@ void main() {
       final libJs = uiModules['/js/pages/library.js']!;
       expect(coreJs, contains('openSubMenu'));
       expect(libJs, contains("'Playlists'"));
-      expect(libJs, contains("'Tags & artwork'"));
+      expect(libJs, contains("openEdit('song', {ref: t.p})"));
       expect(libJs, contains("'Go to & Radio'"));
       expect(libJs, contains("'Files & Convert'"));
       expect(libJs, contains("'Delete'"));

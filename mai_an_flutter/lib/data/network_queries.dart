@@ -4,6 +4,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../core/db_worker.dart';
 import 'catalogue_sync.dart' show phoneLocation;
+import 'library_compat.dart';
 
 /// The Acoustic Network view's queries: db_manager's `has_pca_coords`,
 /// `get_neighbors`, `get_tracks_pca_coords_for_paths`, library.py's "any
@@ -84,7 +85,7 @@ DbJob<List<NeighborRow>> neighborsJob(String path, int k, {String? edgeKind}) =>
       final sql = hasKind
           ? '''
                 SELECT n.neighbor_path AS path, n.weight, n.edge_kind,
-                       t.title, ar.name AS artist, al.title AS album
+                       t.title, $shownArtist AS artist, al.title AS album
                 FROM track_neighbors n
                 LEFT JOIN tracks  t  ON t.path     = n.neighbor_path
                 LEFT JOIN albums  al ON al.id      = t.album_id
@@ -95,7 +96,7 @@ DbJob<List<NeighborRow>> neighborsJob(String path, int k, {String? edgeKind}) =>
             '''
           : '''
                 SELECT n.neighbor_path AS path, n.weight, n.edge_kind,
-                       t.title, ar.name AS artist, al.title AS album
+                       t.title, $shownArtist AS artist, al.title AS album
                 FROM track_neighbors n
                 LEFT JOIN tracks  t  ON t.path     = n.neighbor_path
                 LEFT JOIN albums  al ON al.id      = t.album_id
@@ -125,7 +126,7 @@ List<NetworkTrackRow> allPcaCoordsJob(Database db) {
             SELECT pc.track_path AS path, pc.pca_coords, pc.cluster_id,
                    pc.count AS play_count,
                    t.title, t.duration,
-                   ar.name  AS artist,
+                   $shownArtist AS artist,
                    al.title AS album,
                    al.genre AS genre
             FROM play_counts pc
@@ -167,15 +168,14 @@ List<double>? _floats(Object? blob) {
 DbJob<int> buildMetadataEdgesJob([int k = kMetadataEdgesPerTrack]) => (db) {
   final byArtist = <int, List<String>>{};
   for (final r in db.select('''
-        SELECT ar.id AS artist_id, t.path, t.added_date
+        SELECT x.artist_id, t.path, t.added_date
         FROM tracks t
-        JOIN albums  al ON al.id = t.album_id
-        JOIN artists ar ON ar.id = al.artist_id
-        ORDER BY ar.id, t.added_date DESC, t.path
+        JOIN track_artists x ON x.track_id = t.id AND x.role = 'main'
+        ORDER BY x.artist_id, t.added_date DESC, t.path
     ''')) {
     (byArtist[r['artist_id'] as int] ??= []).add(r['path'] as String);
   }
-  final edges = <(String, String)>[];
+  final edges = <(String, String)>{};
   for (final paths in byArtist.values) {
     if (paths.length < 2) continue;
     for (final src in paths) {

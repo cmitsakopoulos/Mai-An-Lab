@@ -9,6 +9,7 @@ import {
 import {confirmAction, openSheet} from '/js/components.js';
 import {mosaic} from '/js/covers.js';
 import {sharePlaylist} from '/js/friends.js';
+import {openEdit} from '/js/edit.js';
 
 let plSel = null, plData = null, plKey = '', plSearch = '', plResults = [], plDrag = null;
 let plPicked = new Set(), plAnchor = null, plUndo = null, plSub = '';
@@ -136,7 +137,7 @@ function drawPlaylistGrid(L) {
     return String(a.name || '').localeCompare(String(b.name || ''));
   });
   if ($('plTileCount')) $('plTileCount').textContent = list.length + ' playlist' + (list.length === 1 ? '' : 's');
-  const sig = JSON.stringify([plTileSort, plTileQ, app.canDo('play_paths'), list.map(p => [p.id, p.name, p.color, p.count, p.seconds, p.waiting, p.deleting, !!(p.smart)])]);
+  const sig = JSON.stringify([plTileSort, plTileQ, app.canDo('play_paths'), list.map(p => [p.id, p.name, p.color, p.count, p.seconds, p.waiting, p.deleting, !!(p.smart), p.cover, (p.art || []).map(t => t.p)])]);
   if (sig === plGridSig) return;
   plGridSig = sig;
   const grid = $('plGrid');
@@ -161,7 +162,7 @@ function drawPlaylistGrid(L) {
       app.playPaths(paths, 0, '“' + p.name + '”');
     };
     const art = el('div', {class: 'lib-tile-art'},
-      mosaic(p.art || [], {color: p.color || '#FF9F0A', glyph: p.smart ? 'spark' : 'note'}),
+      mosaic(p.art || [], {color: p.color || '#FF9F0A', glyph: p.smart ? 'spark' : 'note', cover: p.cover}),
       p.smart ? el('span', {class: 'lib-tile-badge'}, SMART[p.smart.kind] || 'Smart') : null,
       canPlay && p.count && !p.new && !p.deleting
         ? el('button', {type: 'button', class: 'lib-tile-play', title: 'Play ' + p.name, 'aria-label': 'Play ' + p.name, onclick: play}, icon('play'))
@@ -174,6 +175,7 @@ function drawPlaylistGrid(L) {
     const card = el('div', {
       class: 'lib-tile anim', tabindex: '0', role: 'button',
       onclick: open,
+      oncontextmenu: e => { e.preventDefault(); openMenu(card, plMenu(p, open), {x: e.clientX, y: e.clientY}); },
       onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } },
     }, art, el('div', {class: 'lib-tile-body'},
       el('div', {},
@@ -185,6 +187,27 @@ function drawPlaylistGrid(L) {
   }));
 }
 
+const editItem = p => ({label: 'Edit…', icon: 'file', run: () => openEdit('playlist', {id: p.id})});
+const deleteItem = p => ({label: 'Delete playlist…', icon: 'trash', danger: true, run: async () => {
+  const ok = await confirmAction('playlist.delete', {
+    vars: {name: p.name},
+    fallback: {title: 'Delete playlist?', message: 'Delete "' + p.name + '" from the phone? The tracks stay in the library.', confirm: 'Delete', cancel: 'Cancel', danger: true},
+  });
+  if (ok) op({op: 'delete', playlist: p.id});
+}});
+
+/// A playlist card's right-click menu. One the phone has yet to make has
+/// nothing to edit.
+export function plMenu(p, open) {
+  const ro = p.new || p.deleting;
+  return [
+    {label: 'Open', icon: 'list', run: open},
+    ...(ro ? [] : [editItem(p),
+      {label: 'Duplicate', icon: 'copy', run: () => op({op: 'duplicate', playlist: p.id}, 'Duplicating')},
+      '-', deleteItem(p)]),
+  ];
+}
+
 function drawPlaylist() {
   const p = plData; if (!p) return;
   const ro = p.new || p.deleting, sm = p.smart, fixed = ro || isLive(sm);
@@ -194,7 +217,7 @@ function drawPlaylist() {
   name.addEventListener('blur', () => { if (!ro) commit(); });
   // The phone's cover: up to four album covers, or the colour when none has art.
   // The colour stays editable from the swatch in the corner.
-  const cover = mosaic(p.tracks || [], {color: p.color || '#FF9F0A', cls: 'pl-cover', glyph: sm ? 'spark' : 'note'});
+  const cover = mosaic(p.tracks || [], {color: p.color || '#FF9F0A', cls: 'pl-cover', glyph: sm ? 'spark' : 'note', cover: p.cover});
   if (!ro) {
     const ci = el('input', {type: 'color', value: (p.color || '#FF9F0A').toLowerCase(), title: 'Change the colour'});
     ci.addEventListener('change', e => op({op: 'color', playlist: p.id, color: e.target.value.toUpperCase()}));
@@ -215,18 +238,13 @@ function drawPlaylist() {
       more(b => [...app.queueItems(tracks.filter(t => !t.missing).map(t => t.p), 'the playlist'),
         fixed || tracks.length < 2 ? null : {label: 'Sort by…', icon: 'sort', run: () => openMenu(b, sortItems(p))},
         '-',
+        ro ? null : editItem(p),
         {label: 'Duplicate', icon: 'copy', disabled: ro, run: () => op({op: 'duplicate', playlist: p.id}, 'Duplicating')},
         {label: 'Copy into a new playlist…', icon: 'addpl', disabled: !tracks.length, run: () => newPlaylistPop(b, tracks.filter(t => !t.missing).map(t => t.p))},
         {label: 'Export as M3U', icon: 'file', disabled: !tracks.some(t => !t.missing), run: () => exportM3u(p)},
         !ro && app.S?.friends?.can_send ? {label: 'Share with friends…', icon: 'send', run: () => sharePlaylist(p.id, p.name)} : null,
         p.missing && !ro ? {label: 'Remove ' + p.missing + ' missing song' + (p.missing === 1 ? '' : 's'), icon: 'x', run: () => op({op: 'remove_missing', playlist: p.id}, 'Removing missing songs')} : null, '-',
-        ro ? null : {label: 'Delete playlist…', icon: 'trash', danger: true, run: async () => {
-          const ok = await confirmAction('playlist.delete', {
-            vars: {name: p.name},
-            fallback: {title: 'Delete playlist?', message: 'Delete "' + p.name + '" from the phone? The tracks stay in the library.', confirm: 'Delete', cancel: 'Cancel', danger: true},
-          });
-          if (ok) op({op: 'delete', playlist: p.id});
-        }}], 'Playlist actions')));
+        ro ? null : deleteItem(p)], 'Playlist actions')));
   let body;
   const trackPaths = new Set(tracks.map(t => t.p));
   for (const x of [...plPicked]) if (!trackPaths.has(x)) plPicked.delete(x);

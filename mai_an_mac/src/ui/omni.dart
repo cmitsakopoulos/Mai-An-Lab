@@ -64,12 +64,12 @@ async function music(q, n) {
   if (n !== seq) return null;
   const tracks = (r && r.tracks) || [];
   const f = fold(q);
-  const artists = [...new Set(tracks.map(t => t.a).filter(a => a && fold(a).includes(f)))].slice(0, 3);
+  const artists = [...new Set(tracks.flatMap(t => [...(t.by || [t.a]), ...(t.ft || [])]).filter(a => a && fold(a).includes(f)))].slice(0, 3);
   const albums = [...new Map(tracks.filter(t => t.al && fold(t.al).includes(f)).map(t => [t.al, t])).values()].slice(0, 3);
   const canPlay = app.canDo && app.canDo('play_paths');
   return [
     ...artists.map(a => ({...row('Artist', 'user', a, 'Show in Library', () => app.setFilter('artist', a), a), art: a})),
-    ...albums.map(t => row('Album', 'disc', t.al, t.a || '', () => app.setFilter('album', t.al), t.al)),
+    ...albums.map(t => row('Album', 'disc', t.al, t.aa || t.a || '', () => app.setFilter('album', t.al), t.al)),
     ...tracks.slice(0, 6).map(t => row('Song', 'note', t.t || t.p.split('/').pop(),
       [t.a, t.al, t.d ? mmss(t.d) : null].filter(Boolean).join(' · '),
       canPlay ? () => app.playPaths([t.p], 0, '“' + (t.t || 'Track') + '”') : () => app.libSearch(t.t || q), t.t)),

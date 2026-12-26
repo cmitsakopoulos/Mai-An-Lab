@@ -7,11 +7,11 @@ import 'package:mai_an_lab/assistant/adapters.dart';
 import 'package:mai_an_lab/assistant/metadata_tools.dart';
 import 'package:mai_an_lab/assistant/runner.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/metadata/metadata_service.dart';
 import 'package:mai_an_lab/metadata/workbench_controller.dart';
 import 'package:mai_an_lab/metadata/metadata_page.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
-import 'package:mai_an_lab/player/queue_store.dart';
 
 import 'phase7a_test.dart' as p7a;
 
@@ -127,23 +127,16 @@ void main() {
     late LibraryRepository repo;
     late WorkbenchController wb;
     late MetadataService svc;
-    late Prefs prefs;
     final snacks = <String>[];
 
     setUp(() async {
       repo = await p7a.fixtureRepo(tmp, 'wb');
-      prefs = Prefs(tmp.path);
-      await prefs.load();
       svc = MetadataService(
         repository: () => repo,
         reloadLibrary: () async {},
         refreshDebounce: const Duration(milliseconds: 10),
       );
-      wb = WorkbenchController(
-        repository: () => repo,
-        service: svc,
-        prefs: prefs,
-      );
+      wb = WorkbenchController(repository: () => repo, service: svc);
       snacks.clear();
       wb.snacks.listen((s) => snacks.add(s.$1));
     });
@@ -153,47 +146,47 @@ void main() {
       await repo.close();
     });
 
-    test('reload: everyone in confidence order, suggestions waiting', () async {
+    Set<Object?> names(List<Map<String, Object?>> rows) => {
+      for (final g in rows) g['artist_name'],
+    };
+
+    test('reload: suggestions wait, and artists nothing is known of', () async {
       await wb.reload();
       expect(wb.loaded, isTrue);
-      expect(wb.everyone, isNotEmpty);
-      // Least sure first; "most" flips it.
-      final least = [for (final g in wb.visible()) wb.sureTier(g)];
-      expect(least, [...least]..sort());
-      wb.setSort('most');
-      final most = [for (final g in wb.visible()) wb.sureTier(g)];
-      expect(most, [...most]..sort((a, b) => b.compareTo(a)));
       // The files' own genres are suggested where nothing is known.
-      final names = {for (final g in wb.suggestionRows()) g['artist_name']};
-      expect(names, containsAll(['Kanye West', 'Sigur Rós']));
-      expect(names, isNot(contains('Kasabian')));
+      final suggested = names(wb.suggestionRows());
+      expect(suggested, containsAll(['Kanye West', 'Sigur Rós']));
+      expect(suggested, isNot(contains('Kasabian')));
+      final unknown = names(wb.unknownRows());
+      expect(unknown, isNotEmpty);
+      expect(unknown.intersection(suggested), isEmpty);
     });
 
-    test('search matches names and genres', () async {
-      await wb.filterGenre('alexiou');
-      expect({
-        for (final g in wb.visible()) g['artist_name'],
-      }, containsAll(['Haris Alexiou']));
-      wb.setSearch('zzz-nothing');
-      expect(wb.visible(), isEmpty);
+    test('a doubt is answered once', () async {
+      await wb.reload();
+      Iterable<(String, Map<String, Object?>)> doubts(String kind) => [
+        for (final MapEntry(:key, :value) in wb.reviewByName.entries)
+          for (final r in value)
+            if (r['kind'] == kind) (key, r),
+      ];
+      // Right as it is.
+      final (name, wrong) = doubts('audit').first;
+      await wb.answerReview(name, wrong);
+      expect(
+        doubts(
+          'audit',
+        ).where((d) => d.$1 == name && d.$2['rule'] == wrong['rule']),
+        isEmpty,
+      );
+      // One artist under two names.
+      final (alias, dup) = doubts('dup').first;
+      final to = '${dup['canonical']}';
+      await wb.merge('${dup['alias']}', to);
+      expect(doubts('dup').where((d) => d.$1 == alias), isEmpty);
+      expect(await p7a.aliasesOf(repo, to), contains(dup['alias']));
+      await pumpEventQueue();
+      expect(snacks.first, startsWith('Merged into $to.'));
     });
-
-    test(
-      'focusArtist: the editor opens, even before the page listens',
-      () async {
-        await wb.focusArtist('Moose');
-        final waiting = wb.takeWaitingEditor();
-        expect(waiting?['artist_name'], 'Moose');
-        expect(wb.takeWaitingEditor(), isNull);
-        final opened = <Object?>[];
-        final sub = wb.openEditor.listen((r) => opened.add(r['artist_name']));
-        await wb.focusArtist('Kasabian');
-        await pumpEventQueue();
-        await sub.cancel();
-        expect(opened, ['Kasabian']);
-        expect(wb.takeWaitingEditor(), isNull);
-      },
-    );
 
     test('concurrent reloads share one pass', () async {
       final a = wb.reload();
@@ -202,7 +195,7 @@ void main() {
       await a;
     });
 
-    test('accept, save genres, recent genres', () async {
+    test('accept', () async {
       await wb.reload();
       await wb.accept(['Kanye West']);
       await pumpEventQueue();
@@ -210,58 +203,33 @@ void main() {
       expect((await repo.artistEnrichment('Kanye West'))?['genres'], [
         {'name': 'hip-hop', 'count': 1},
       ]);
-      await wb.saveGenres(['Kasabian', 'Slipknot'], ['rock'], replace: true);
-      await pumpEventQueue();
-      expect(snacks, contains('2 artists → rock'));
-      expect(wb.recentGenres(), ['rock']);
-      wb.rememberGenres(['indie', 'rock']);
-      expect(wb.recentGenres(), ['indie', 'rock']);
       await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(snacks, contains('Auto-Play updated.'));
-      final rows = await repo.debugSelect(
-        "SELECT artist_name, genres, source FROM artist_enrichment "
-        "WHERE artist_name IN ('Kasabian', 'Slipknot') ORDER BY artist_name",
-      );
-      for (final r in rows) {
-        expect(
-          [
-            for (final g in jsonDecode(r[1]! as String) as List)
-              (g as Map)['name'],
-          ],
-          ['rock'],
-        );
-      }
     });
   });
 
-  testWidgets('The Metadata page lays out on a phone, focused editor opens', (
-    tester,
-  ) async {
+  testWidgets('The Metadata page lays out on a phone', (tester) async {
     tester.view.physicalSize = const Size(360 * 3, 760 * 3);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     final repo = (await tester.runAsync(() => p7a.fixtureRepo(tmp, 'page')))!;
-    final prefs = Prefs(tmp.path);
     final svc = MetadataService(
       repository: () => repo,
       reloadLibrary: () async {},
     );
-    final wb = WorkbenchController(
-      repository: () => repo,
-      service: svc,
-      prefs: prefs,
-    );
-    // The Library's edit button: focus first, then the page opens.
-    await tester.runAsync(() => wb.focusArtist('Moose'));
+    final wb = WorkbenchController(repository: () => repo, service: svc);
+    final lib = LibraryController(() async => repo);
     await tester.pumpWidget(
       MaterialApp(
         theme: Tokens.theme(),
-        home: Scaffold(body: MetadataPage(controller: wb)),
+        home: Scaffold(
+          body: MetadataPage(controller: wb, library: lib),
+        ),
       ),
     );
-    for (var i = 0; i < 6; i++) {
+    for (var i = 0; i < 12; i++) {
       await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
       );
       await tester.pump(const Duration(milliseconds: 300));
     }
@@ -269,9 +237,11 @@ void main() {
     // Looking things up is the matcher's (song_facts.dart), not this page's.
     expect(find.textContaining('MusicBrainz'), findsNothing);
     expect(find.textContaining('Research'), findsNothing);
-    expect(find.text('Moose'), findsWidgets);
+    expect(wb.reviewRows, isNotEmpty);
+    expect(find.text('Needs a look'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     wb.dispose();
+    lib.dispose();
     svc.dispose();
     await tester.runAsync(repo.close);
   });

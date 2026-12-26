@@ -7,12 +7,12 @@ import 'package:mai_an_core/song_match.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/db_worker.dart';
-import '../stream/stream_path.dart' show streamedSong;
+import '../stream/stream_path.dart' show streamPath, streamedSong;
 import 'library_compat.dart';
 import 'library_sync_jobs.dart' show songUidAtJob;
 import 'library_schema.dart'
     show createLookupTables, migrateLibrary, recountPlays;
-import 'metadata_queries.dart' show moveArtistFacts;
+import 'metadata_queries.dart' show moveArtistFacts, rejectAliasPairJob;
 import 'scan_writes.dart';
 
 /// The phone's writes to the song catalogue (mai_an_core), in the phone's
@@ -125,13 +125,9 @@ LibraryOpened openLibraryJob(Database db, String dbPath) {
   compactCatalogue(db);
   createLookupTables(db);
   moveArtistFacts(db);
-  final hadCompat = db
-      .select(
-        "SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = 'tracks'",
-      )
-      .isNotEmpty;
+  final current = libraryCompatIsCurrent(db);
   installLibraryCompat(db);
-  if (adopted != null || !hadCompat) rebuildLibraryCompat(db);
+  if (adopted != null || !current) rebuildLibraryCompat(db);
   return (adopted: adopted);
 }
 
@@ -347,10 +343,7 @@ void catalogueProjectedJob(Database db, List<Projected> done) =>
 Map<String, Object?> catalogueInboxJob(Database db) {
   try {
     final cat = catalogueOf(db);
-    return {
-      'reviews': reviewList(cat),
-      'proposals': proposalList(cat, phoneLocation: phoneLocation(db)),
-    };
+    return {'reviews': reviewList(cat), 'proposals': proposalList(cat)};
   } on SqliteException {
     return {'reviews': const [], 'proposals': const []};
   }
@@ -462,9 +455,6 @@ DbJob<List<SongQuery>> songsToFillJob(int limit, {DateTime? since}) =>
 DbJob<int> applyFillJob(FillPlan plan) =>
     (db) => applyFill(catalogueOf(db), plan);
 
-/// Joint names take what the library has of their lead.
-int lendToJointJob(Database db) => lendToJoint(catalogueOf(db));
-
 /// Takes back of what was filled in what [body] asks (core `undoAsked`).
 DbJob<int?> undoAskedJob(Map<String, Object?> body) =>
     (db) => undoAsked(catalogueOf(db), body);
@@ -491,51 +481,50 @@ DbJob<bool> takeOfferJob(String uid, String field, Object? value) =>
 DbJob<bool> leaveOfferJob(String uid, String field) =>
     (db) => leaveOffer(db, uid, field);
 
-/// What the song editor shows: the facts, and which of them were found
-/// online.
-typedef SongDetails = ({
-  String uid,
-  String title,
-  String artist,
-  String album,
-  Map<String, String> fields,
-  Set<String> found,
-});
+// ── The Edit of a song, album, artist or playlist (5.3; core `edit.dart`) ──
 
-/// The facts of a song that can be edited on the phone.
-const kEditableFacts = ['year', 'genre', 'track_no'];
-
-DbJob<SongDetails?> songDetailsJob(String uid) => (db) {
-  final cat = catalogueOf(db);
-  final id = cat.songIdByUid(uid);
-  final s = id == null ? null : cat.song(id);
-  if (s == null) return null;
-  return (
-    uid: uid,
-    title: '${s['title'] ?? ''}',
-    artist: '${s['artist'] ?? ''}',
-    album: '${s['album'] ?? ''}',
-    fields: {for (final f in kEditableFacts) f: '${s[f] ?? ''}'},
-    found: {
-      for (final f in kEditableFacts)
-        if ('${s[f] ?? ''}'.isNotEmpty && Catalogue.leavesTag(s, f)) f,
-    },
-  );
+const _editTables = {
+  EditKind.song: 'songs',
+  EditKind.album: 'albums',
+  EditKind.artist: 'artists',
+  EditKind.playlist: 'playlists',
 };
 
-/// Changes the facts [changes] names; '' empties one. False when the song is
-/// gone.
-DbJob<bool> editSongDetailsJob(String uid, Map<String, Object?> changes) =>
-    (db) {
-      final cat = catalogueOf(db);
-      final id = cat.songIdByUid(uid);
-      if (id == null) return false;
-      cat.editSong(id, {
-        for (final e in changes.entries)
-          if (kEditableFacts.contains(e.key)) e.key: e.value,
-      }, author: 'phone');
-      return true;
-    };
+/// What the Edit of row [id], or of the one called [uid], shows ([Edits.read]);
+/// null when there is nothing to edit.
+DbJob<Map<String, Object?>?> readEditJob(
+  EditKind kind, {
+  int? id,
+  String? uid,
+}) => (db) {
+  final edits = Edits(catalogueOf(db));
+  final of =
+      uid ??
+      db.select('SELECT uid FROM ${_editTables[kind]} WHERE id = ?', [
+            id,
+          ]).firstOrNull?['uid']
+          as String?;
+  return of == null ? null : edits.read(kind, of);
+};
+
+/// Does what the person changed; false when it isn't there any more.
+DbJob<bool> applyEditJob(
+  EditKind kind,
+  String uid,
+  Map<String, Object?> changes,
+  PictureChange? picture,
+) => (db) {
+  final edits = Edits(catalogueOf(db), author: 'phone');
+  final name = edits.read(kind, uid)?['name'];
+  final now = edits.apply(kind, uid, changes, picture: picture);
+  if (changes['part'] case final List<Object?> apart) {
+    // Somebody else: not offered as the same one again.
+    for (final a in apart) {
+      rejectAliasPairJob('$a', '$name')(db);
+    }
+  }
+  return now != null;
+};
 
 /// How many songs were looked up here, how many there are, and whether the
 /// household has a computer, which then does the asking.
@@ -557,17 +546,6 @@ DbJob<bool> keepFileCoverJob(CoverCheck c, ArtPicture? p) =>
 
 void allCoversCheckedJob(Database db) => allCoversChecked(db);
 
-/// The covers of the files at [paths] were edited.
-DbJob<void> fileCoversChangedJob(List<String> paths) => (db) {
-  final cat = catalogueOf(db);
-  fileCoversChanged(cat, [
-    for (final p in paths)
-      if (songUidAtJob(db, p) case final uid?)
-        for (final r in db.select('SELECT id FROM songs WHERE uid = ?', [uid]))
-          r['id'] as int,
-  ]);
-};
-
 /// The library's cover of the row at [path] (a file here, or a streamed
 /// song), or null.
 DbJob<LibraryArt?> libraryCoverJob(String path) => (db) {
@@ -578,25 +556,44 @@ DbJob<LibraryArt?> libraryCoverJob(String path) => (db) {
 DbJob<Uint8List?> artThumbJob(String hash) =>
     (db) => artThumb(db, hash);
 
-/// The artists' pictures (artist → hash), and a mark that changes with the
-/// covers.
-({Map<int, String> artists, String covers}) libraryArtJob(Database db) {
-  final n = db
+/// The pictures there are (row → hash) of artists and of playlists, the songs
+/// with a cover of their own (their paths here), and a mark that changes with
+/// the covers.
+typedef LibraryArtNow = ({
+  Map<int, String> artists,
+  Map<int, String> playlists,
+  Set<String> alone,
+  String covers,
+});
+
+LibraryArtNow libraryArtJob(Database db) {
+  Map<int, String> of(String table, String column) => {
+    for (final r in db.select(
+      'SELECT x.id, aw.hash FROM $table x '
+      'JOIN artwork aw ON aw.hash = x.$column WHERE aw.thumb IS NOT NULL',
+    ))
+      r['id'] as int: r['hash'] as String,
+  };
+  // Another picture in place of one that was there counts too.
+  String mark(String table) => db
       .select(
-        'SELECT COUNT(*), MAX(rowid) FROM artwork WHERE thumb IS NOT NULL',
+        'SELECT COUNT(*) AS n, TOTAL(1.0 * x.id * aw.rowid) AS sum '
+        'FROM $table x JOIN artwork aw ON aw.hash = x.artwork '
+        'WHERE aw.thumb IS NOT NULL',
       )
-      .first;
-  final a = db
-      .select('SELECT COUNT(*) FROM albums WHERE artwork IS NOT NULL')
-      .first;
+      .first
+      .values
+      .join('/');
   return (
-    artists: {
+    artists: of('artists', 'picture'),
+    playlists: of('playlists', 'artwork'),
+    alone: {
       for (final r in db.select(
-        'SELECT ar.id, aw.hash FROM artists ar '
-        'JOIN artwork aw ON aw.hash = ar.picture WHERE aw.thumb IS NOT NULL',
-      ))
-        r['id'] as int: r['hash'] as String,
+        'SELECT s.uid, f.path FROM songs s LEFT JOIN files f '
+        'ON f.song_id = s.id AND f.location_id = ? WHERE s.artwork IS NOT NULL',
+        [phoneLocation(db)],
+      )) ...[streamPath(r['uid'] as String), ?(r['path'] as String?)],
     },
-    covers: '${n.columnAt(0)}:${n.columnAt(1)}:${a.columnAt(0)}',
+    covers: '${mark('albums')}:${mark('songs')}',
   );
 }

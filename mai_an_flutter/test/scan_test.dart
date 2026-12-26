@@ -40,9 +40,13 @@ Map<String, Object?> readers(Database db) {
       'WHERE al.track_count > 0 ORDER BY ar.name, al.title',
     ),
     'artists': q(
-      // (Artists with no album are performers on someone else's.)
-      'SELECT name, album_count, track_count FROM artists '
-      'WHERE album_count > 0 ORDER BY name',
+      // (5.3: artists are those the songs are by. The golden has whose the
+      // albums are, so only that they are counted right is compared.)
+      'SELECT a.name, COUNT(DISTINCT t.album_id), COUNT(DISTINCT t.id) '
+      'FROM artists a JOIN track_artists x ON x.artist_id = a.id '
+      'JOIN tracks t ON t.id = x.track_id WHERE a.album_count > 0 '
+      'GROUP BY a.id HAVING COUNT(DISTINCT t.album_id) <> a.album_count '
+      'OR COUNT(DISTINCT t.id) <> a.track_count',
     ),
   };
 }
@@ -98,10 +102,7 @@ Map<String, Object?> readersOfGolden(Map<String, dynamic> g) {
           a['track_count'],
         ],
     ]),
-    ...sorted('artists', [
-      for (final a in artists.values)
-        [a['name'], a['album_count'], a['track_count']],
-    ], (a, b) => (a[0] as String).compareTo(b[0] as String)),
+    'artists': const <Object?>[],
   };
 }
 

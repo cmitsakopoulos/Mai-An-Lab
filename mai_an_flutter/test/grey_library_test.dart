@@ -117,6 +117,12 @@ void main() {
             "FROM albums al WHERE al.uid = 'al-two'",
         const [],
       ),
+      (
+        'INSERT INTO song_artists (song_id, artist_id, role) SELECT s.id, '
+            "al.artist_id, 'main' FROM songs s JOIN albums al "
+            "ON al.id = s.album_id WHERE s.uid IN ('u-flac', 'u-arch', 'u-bea')",
+        const [],
+      ),
       for (final (uid, loc, size) in [
         ('u-flac', 'l-music', 31000000),
         ('u-arch', 'l-arch', 20000000),

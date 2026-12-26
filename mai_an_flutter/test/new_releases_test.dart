@@ -368,8 +368,9 @@ void main() {
         cooperativeDelay: Duration.zero,
         clock: () => today,
       );
-      expect(lookedUp..sort(), ['Burial', 'Mad Clip']);
-      expect(written1, 2);
+      // Those of a joint name that came apart too, not the joint name.
+      expect(lookedUp..sort(), ['Billy Sio', 'Burial', 'Mad Clip']);
+      expect(written1, 3);
 
       lookedUp.clear();
       final written2 = await refreshNewReleases(

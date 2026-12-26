@@ -64,7 +64,7 @@ Future<void> main(List<String> args) async {
   }
   print(
     '  covers ${of((f) => f.covers.isNotEmpty)}, '
-    'artist pictures ${of((f) => f.artistPicture != null)}',
+    'artist pictures ${of((f) => f.artists.values.any((a) => a.picture != null))}',
   );
   final report = opt('report');
   if (report != null) {

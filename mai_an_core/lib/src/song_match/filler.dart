@@ -20,7 +20,8 @@ class SongLook {
   String result = '';
 
   /// What was filled in: the fields people see with their values, and
-  /// `cover`, `picture` and `artist` (its genres or country) as true.
+  /// `cover`, `picture`, `artist` (genres or a country) and `names` (whose a
+  /// joint name is) as true.
   Map<String, Object> got = const {};
 
   /// Fields that wait for a person ([factOffers]).
@@ -52,7 +53,6 @@ class FactFiller {
     this.onChange,
     this.onLive,
     this.before,
-    this.lend,
     this.art,
     this.pause = const Duration(minutes: 2),
     this.look = const Duration(minutes: 15),
@@ -68,10 +68,6 @@ class FactFiller {
   /// Done first in every pass, whether or not looking up is allowed: the
   /// files' own covers ([CoverKeeper.run]).
   final Future<void> Function()? before;
-
-  /// Has joint names take what their lead has ([lendToJoint]): before anything
-  /// is looked up, and after a pass that brought something.
-  final Future<int> Function()? lend;
 
   /// Fetches the pictures the matcher finds; without it none are.
   final ArtWeb Function()? art;
@@ -134,11 +130,17 @@ class FactFiller {
       for (final a in plan.art)
         if (a.picture != null)
           a.uid == l.song.coverFor ? 'cover' : 'picture': true,
-      if (plan.artist?.facts != null) 'artist': true,
+      if (plan.artists.any((a) => a.facts != null)) 'artist': true,
+      if (plan.parts.values.any((p) => p != null)) 'names': true,
     };
     final ids = plan.fills.keys.where((f) => !kShownFields.contains(f)).length;
     // Something wasn't used after all: said without saying what.
-    final all = n == got.length + ids;
+    final all =
+        n ==
+        plan.fills.length +
+            plan.art.where((a) => a.picture != null).length +
+            plan.artists.where((a) => a.facts != null).length +
+            plan.parts.values.nonNulls.length;
     l.got = all ? got : const {};
     l.result = n > ids
         ? 'found'
@@ -164,7 +166,7 @@ class FactFiller {
   /// `review` (waits for someone to look at the first results).
   String state = 'idle';
 
-  /// This session: songs looked up; songs filled in and joint names lent to.
+  /// This session: songs looked up; songs filled in.
   int done = 0, filled = 0;
   String? now;
 
@@ -221,9 +223,7 @@ class FactFiller {
     _again = _stopped = false;
     var wait = look;
     try {
-      final before = filled;
       final end = await _pass();
-      if (filled > before && !_off && await allowed()) await _lend();
       if (end == 'waiting') {
         wait = pause * (1 << _pauses.clamp(0, 4));
         if (wait > const Duration(minutes: 30)) {
@@ -243,13 +243,6 @@ class FactFiller {
     }
   }
 
-  Future<void> _lend() async {
-    final n = await lend?.call() ?? 0;
-    if (n == 0) return;
-    filled += n;
-    if (!_closed) onChange?.call();
-  }
-
   bool get _off => _closed || _stopped;
 
   /// The [state] it ends in.
@@ -257,7 +250,6 @@ class FactFiller {
     await before?.call();
     if (_off || !await allowed()) return 'idle';
     if (await review?.call() ?? false) return 'review';
-    await _lend();
     final tried = <int>{};
     // Albums and artists settled in this pass: their other songs in the same
     // batch still ask.
@@ -290,7 +282,7 @@ class FactFiller {
             art: art == null
                 ? const []
                 : await _artOf(f, _fetching = web ??= art!(), settled),
-            artist: await _artistOf(f, m, settled),
+            artists: await _artistsOf(f, m, settled),
           );
           // Switched off while these were fetched: nothing more is changed.
           if (_off || !await allowed()) return 'idle';
@@ -318,30 +310,30 @@ class FactFiller {
     }
   }
 
-  /// What is known about the artist of [f], where that is wanted and the song
-  /// says who it is.
-  static Future<ArtistAnswer?> _artistOf(
+  /// What is known about the artists of [f], where that is wanted and the song
+  /// says who they are.
+  static Future<List<ArtistAnswer>> _artistsOf(
     SongFinding f,
     SongMatcher m,
     Set<String> settled,
   ) async {
-    final uid = f.query.factsFor;
-    if (uid == null || settled.contains(artistFactsKey(uid))) return null;
-    final id = f.artistId;
-    if (id == null) {
-      return ArtistAnswer(uid, null, later: f.unavailable.isNotEmpty);
+    final out = <ArtistAnswer>[];
+    for (final w in f.query.artists) {
+      final uid = w.uid;
+      if (!w.facts || settled.contains(artistFactsKey(uid))) continue;
+      final id = f.artists[uid]?.id;
+      if (id == null) {
+        out.add(ArtistAnswer(uid, null, later: f.unavailable.isNotEmpty));
+        continue;
+      }
+      settled.add(artistFactsKey(uid));
+      try {
+        out.add(ArtistAnswer(uid, await m.artist(id), known: true));
+      } on SourceUnavailable {
+        out.add(ArtistAnswer(uid, null, later: true));
+      }
     }
-    settled.add(artistFactsKey(uid));
-    try {
-      return ArtistAnswer(
-        uid,
-        await m.artist(id),
-        known: true,
-        own: f.artistOwn,
-      );
-    } on SourceUnavailable {
-      return ArtistAnswer(uid, null, later: true);
-    }
+    return out;
   }
 
   /// The pictures [f] leads to, fetched.
@@ -353,7 +345,8 @@ class FactFiller {
     final out = <ArtAnswer>[];
     for (final (uid, urls) in [
       (f.query.coverFor, f.covers),
-      (f.query.pictureFor, [?f.artistPicture]),
+      for (final w in f.query.artists)
+        if (w.picture) (w.uid, [?f.artists[w.uid]?.picture]),
     ]) {
       if (uid == null || settled.contains(uid)) continue;
       ArtPicture? p;

@@ -18,7 +18,7 @@ void main() {
     path = '${dir.path}/library.db';
     final song = File('${dir.path}/1.flac')..writeAsStringSync('0123456789');
     final db = sqlite3.open(path);
-    createLibrarySchema(db);
+    createLibrarySchema(db, credits: false);
     db.execute('''
       INSERT INTO artists (id, name, album_count, track_count) VALUES
         (1, 'Björk', 1, 1);

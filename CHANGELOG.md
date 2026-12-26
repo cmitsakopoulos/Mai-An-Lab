@@ -34,16 +34,23 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   it is looked up, and which services know it. Below is what was found, with
   Undo. Then comes "Needs a look": songs that only one service knows, or that
   the services disagree on, each with what they say. Tap a value to use it, or
-  leave it blank; nothing there is used by itself. At the end you edit artists
-  by hand, one or several at once. Songs looked up before this are looked up
-  once more if something is still missing.
+  leave it blank; nothing there is used by itself. Songs looked up before this
+  are looked up once more if something is still missing.
   *(Untested on devices.)*
 - **What was found is folded away** (phone and Companion): pictures, artists and
   songs are each one closed line with a count. Open one to see what is in it and
   undo a single thing, an artist's songs, or all of that kind at once.
   *(Untested on devices.)*
-- **Edit a song's year, genre and track number on the phone**: hold a song,
-  then Edit details. It also says what was found online.
+- **Edit anything where you see it** (phone and Companion). Hold a song, album,
+  artist or playlist, or right-click it on the Companion, and choose Edit.
+  A song: title, artists, guests, album, cover, year, genre and track number.
+  An album: name, artist, year and cover, for all its songs. An artist: name,
+  picture, genres and country. A playlist: name, colour and cover. Pictures
+  are found online or are your own. The Companion also edits several selected
+  songs together. Your edits always win over what was looked up and reach all
+  your devices. What you type goes into your music files too; pictures you
+  choose stay in the library. This replaces the artist editor and the
+  Companion's tag editor.
   *(Untested on devices.)*
 - **Artists' genres and countries come with it** (phone and Companion). They
   are found through a matched song, not the name alone, kept once in the
@@ -51,12 +58,12 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   you set yourself always stays. What the phone knew of artists moves into the
   library on first start; matches that were never confirmed are left behind.
   *(Untested on devices.)*
-- **Songs by several artists are looked up properly** (phone and Companion).
-  "Migos & Pop Smoke" now takes the picture, genres and country your library
-  has of Migos, without asking the internet. If it has none, the song is used
-  to find them. A band that is really called "Emerson, Lake & Palmer" keeps
-  its own. What you set or undo for the first artist goes for the joint name
-  too, unless you set that one yourself.
+- **Songs by several artists belong to each of them** (phone and Companion).
+  "Migos & Pop Smoke" is now two artists, each with their own page, picture,
+  genres and country, and guests in a title such as "(feat. Not3s)" count too.
+  A band that is really called "Emerson, Lake & Palmer" stays one. If a name is
+  split wrongly, or should be, change it under "One act or several?" in the
+  artist's Edit.
   *(Untested on devices.)*
 - **More songs are recognised** (phone and Companion): the same song on the
   same album when its length is a few seconds off, songs with an ISRC but no

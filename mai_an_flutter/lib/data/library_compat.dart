@@ -12,7 +12,8 @@ import 'package:sqlite3/sqlite3.dart';
 ///   analyses belong to the song and show against the file's path.
 /// - **`artists.album_count`, `artists.track_count`, `albums.track_count`**
 ///   are kept by triggers that recount what they cover, so a recount is
-///   always right however a row came to change.
+///   always right however a row came to change. An artist's are of the songs
+///   they are on, for those with a song of their own here; a guest has 0.
 /// - **The search index** (`fts_search`, rowid = the file's id) is kept by
 ///   triggers on files, songs, albums and artists.
 ///
@@ -30,6 +31,45 @@ const _loc =
 String _pathOf(String song) =>
     '(SELECT f.path FROM files f WHERE f.song_id = $song '
     'AND f.location_id = $_loc ORDER BY f.id LIMIT 1)';
+
+/// The artists (`a`) songs are by: not the guests, nor a joint name that came
+/// apart.
+const hasSongs =
+    "a.id IN (SELECT artist_id FROM album_artists WHERE role = 'main')";
+
+/// The artist of song `s` as it is shown: an alias by the name it stands for.
+const ownArtist =
+    'COALESCE((SELECT a.name FROM artist_aliases l '
+    'JOIN artists a ON a.id = l.artist_id '
+    'WHERE l.alias = TRIM(s.artist) COLLATE NOCASE), '
+    "NULLIF(TRIM(s.artist), ''))";
+
+/// What a song of `tracks` (t) shows as its artist: its own, not that of its
+/// album (`artists` ar, all a library without songs has).
+const shownArtist = 'COALESCE(t.artist, ar.name)';
+
+/// Everyone credited on a song of `tracks` (t): their ids and names, as text.
+const credited =
+    '(SELECT group_concat(x.artist_id) FROM track_artists x '
+    'WHERE x.track_id = t.id) AS artist_ids, '
+    "(SELECT group_concat(a.name, ' · ') FROM track_artists x "
+    'JOIN artists a ON a.id = x.artist_id WHERE x.track_id = t.id) AS names';
+
+/// The artist a song of `tracks` (t) is by first: whose genres and country
+/// count for it.
+const leadArtist =
+    "COALESCE((SELECT x.artist_id FROM track_artists x "
+    "WHERE x.track_id = t.id AND x.role = 'main' AND x.position = 0), "
+    'al.artist_id)';
+
+/// Whose album `albums` al is, for what is known of artists: its own artist
+/// when they are on it, else whom most of its songs are by first.
+const albumLead =
+    'COALESCE((SELECT x.artist_id FROM tracks t '
+    "JOIN track_artists x ON x.track_id = t.id AND x.role = 'main' "
+    'WHERE t.album_id = al.id GROUP BY x.artist_id '
+    'ORDER BY x.artist_id = al.artist_id DESC, COUNT(*) DESC, '
+    'MIN(x.position), x.artist_id LIMIT 1), al.artist_id)';
 
 final _views = <String, String>{
   // What is known of artists, from the library's own `artists`. `source` is
@@ -59,7 +99,8 @@ final _views = <String, String>{
           FROM artists)
     WHERE has_genres OR has_country OR mbid > ''
   ''',
-  'tracks': '''
+  'tracks':
+      '''
     CREATE VIEW tracks AS
     SELECT f.id AS id,
            s.album_id AS album_id,
@@ -73,6 +114,7 @@ final _views = <String, String>{
            COALESCE(sf.bpm, 0.0) AS bpm,
            COALESCE(sf.energy, 0.0) AS energy,
            COALESCE(sf.brightness, 0.0) AS brightness,
+           $ownArtist AS artist,
            CASE WHEN s.artist IS NOT NULL AND TRIM(s.artist) <> ''
                 AND EXISTS (SELECT 1 FROM artist_aliases l
                             WHERE l.alias = TRIM(s.artist) COLLATE NOCASE)
@@ -83,6 +125,18 @@ final _views = <String, String>{
     LEFT JOIN artists ar ON ar.id = al.artist_id
     LEFT JOIN song_features sf ON sf.song_id = s.id
     WHERE f.location_id = $_loc''',
+  // Who the songs here are by and with, by file.
+  'track_artists': '''
+    CREATE VIEW track_artists AS
+    SELECT f.id AS track_id, x.artist_id, x.role, x.position
+    FROM files f JOIN song_artists x ON x.song_id = f.song_id
+    WHERE f.location_id = $_loc AND x.role IN ('main', 'featured')''',
+  // Who is on an album's songs, here or not.
+  'album_artists': '''
+    CREATE VIEW album_artists AS
+    SELECT DISTINCT s.album_id, x.artist_id, x.role
+    FROM songs s JOIN song_artists x ON x.song_id = s.id
+    WHERE x.role IN ('main', 'featured')''',
   'play_counts':
       '''
     CREATE VIEW play_counts AS
@@ -152,36 +206,61 @@ final _views = <String, String>{
     WHERE ${_pathOf('p.song_id')} IS NOT NULL''',
 };
 
-/// The track-count recount of album [a] (an SQL expression for its id) and
-/// the album and track counts of its artist.
+/// The track-count recount of album [a] (an SQL expression for its id).
 String _recountAlbum(String a) =>
     '''
   UPDATE albums SET track_count = (
     SELECT COUNT(*) FROM files f JOIN songs s ON s.id = f.song_id
     WHERE s.album_id = albums.id AND f.location_id = $_loc)
-  WHERE id = $a;
-  UPDATE artists SET
-    track_count = (SELECT COALESCE(SUM(track_count), 0) FROM albums
-                   WHERE artist_id = artists.id),
-    album_count = (SELECT COUNT(*) FROM albums
-                   WHERE artist_id = artists.id AND track_count > 0)
-  WHERE id = (SELECT artist_id FROM albums WHERE id = $a);''';
-
-String _recountArtist(String a) => '''
-  UPDATE artists SET
-    track_count = (SELECT COALESCE(SUM(track_count), 0) FROM albums
-                   WHERE artist_id = artists.id),
-    album_count = (SELECT COUNT(*) FROM albums
-                   WHERE artist_id = artists.id AND track_count > 0)
   WHERE id = $a;''';
+
+/// The counts of the artists of [where].
+String _recountArtists(String where) {
+  String here(String what, [String and = '']) =>
+      '(SELECT $what FROM song_artists x JOIN files f ON f.song_id = x.song_id '
+      'JOIN songs s ON s.id = x.song_id WHERE x.artist_id = artists.id '
+      "AND x.role IN ('main', 'featured') AND f.location_id = $_loc $and)";
+  final own = "EXISTS ${here('1', "AND x.role = 'main'")}";
+  return '''
+  UPDATE artists SET
+    track_count = CASE WHEN $own THEN ${here('COUNT(DISTINCT f.id)')} ELSE 0 END,
+    album_count = CASE WHEN $own THEN ${here('COUNT(DISTINCT s.album_id)')} ELSE 0 END
+  WHERE $where;''';
+}
+
+/// The counts of everyone on song [s] (an SQL expression for its id).
+String _recountOn(String s) => _recountArtists(
+  'id IN (SELECT artist_id FROM song_artists '
+  'WHERE song_id = $s)',
+);
+
+/// Everyone a search finds song [s] by: those on it and its album's artist.
+String _ftsArtist(String s) =>
+    "(SELECT group_concat(n, ' · ') FROM ("
+    'SELECT a.name AS n FROM song_artists x JOIN artists a '
+    'ON a.id = x.artist_id WHERE x.song_id = $s.id '
+    "AND x.role IN ('main', 'featured') UNION SELECT a.name FROM albums b "
+    'JOIN artists a ON a.id = b.artist_id WHERE b.id = $s.album_id))';
+
+/// The search rows of the songs of [where] (`songs` s) written again.
+String _refreshFts(String where) =>
+    '''
+  UPDATE fts_search SET
+    title = (SELECT s.title FROM files f JOIN songs s ON s.id = f.song_id
+             WHERE f.id = fts_search.rowid),
+    album = (SELECT b.title FROM files f JOIN songs s ON s.id = f.song_id
+             JOIN albums b ON b.id = s.album_id WHERE f.id = fts_search.rowid),
+    artist = (SELECT ${_ftsArtist('s')} FROM files f
+              JOIN songs s ON s.id = f.song_id WHERE f.id = fts_search.rowid)
+  WHERE rowid IN (SELECT f.id FROM files f JOIN songs s ON s.id = f.song_id
+                  WHERE $where AND f.location_id = $_loc);''';
 
 /// The search row of file [f] (an SQL expression for its id).
 String _ftsRow(String f) =>
     '''
-  SELECT $f, s.title, al.title, ar.name FROM files f2
+  SELECT $f, s.title, al.title, ${_ftsArtist('s')} FROM files f2
   JOIN songs s ON s.id = f2.song_id
   LEFT JOIN albums al ON al.id = s.album_id
-  LEFT JOIN artists ar ON ar.id = al.artist_id
   WHERE f2.id = $f''';
 
 final _triggers = <String, String>{
@@ -191,12 +270,14 @@ final _triggers = <String, String>{
     CREATE TRIGGER trg_cx_files_ai AFTER INSERT ON files
     BEGIN
       ${_recountAlbum('(SELECT album_id FROM songs WHERE id = NEW.song_id)')}
+      ${_recountOn('NEW.song_id')}
     END''',
   'trg_cx_files_ad':
       '''
     CREATE TRIGGER trg_cx_files_ad AFTER DELETE ON files
     BEGIN
       ${_recountAlbum('(SELECT album_id FROM songs WHERE id = OLD.song_id)')}
+      ${_recountOn('OLD.song_id')}
     END''',
   'trg_cx_files_au':
       '''
@@ -204,6 +285,8 @@ final _triggers = <String, String>{
     BEGIN
       ${_recountAlbum('(SELECT album_id FROM songs WHERE id = OLD.song_id)')}
       ${_recountAlbum('(SELECT album_id FROM songs WHERE id = NEW.song_id)')}
+      ${_recountOn('OLD.song_id')}
+      ${_recountOn('NEW.song_id')}
     END''',
   'trg_cx_songs_au':
       '''
@@ -212,6 +295,7 @@ final _triggers = <String, String>{
     BEGIN
       ${_recountAlbum('OLD.album_id')}
       ${_recountAlbum('NEW.album_id')}
+      ${_recountOn('NEW.id')}
     END''',
   'trg_cx_songs_ad':
       '''
@@ -219,25 +303,23 @@ final _triggers = <String, String>{
     BEGIN
       ${_recountAlbum('OLD.album_id')}
     END''',
-  'trg_cx_albums_ai':
+  'trg_cx_credits_ai':
       '''
-    CREATE TRIGGER trg_cx_albums_ai AFTER INSERT ON albums
+    CREATE TRIGGER trg_cx_credits_ai AFTER INSERT ON song_artists
     BEGIN
-      ${_recountArtist('NEW.artist_id')}
+      ${_recountArtists('id = NEW.artist_id')}
     END''',
-  'trg_cx_albums_ad':
+  'trg_cx_credits_ad':
       '''
-    CREATE TRIGGER trg_cx_albums_ad AFTER DELETE ON albums
+    CREATE TRIGGER trg_cx_credits_ad AFTER DELETE ON song_artists
     BEGIN
-      ${_recountArtist('OLD.artist_id')}
+      ${_recountArtists('id = OLD.artist_id')}
     END''',
-  'trg_cx_albums_au':
+  'trg_cx_credits_au':
       '''
-    CREATE TRIGGER trg_cx_albums_au AFTER UPDATE OF artist_id ON albums
-    WHEN OLD.artist_id IS NOT NEW.artist_id
+    CREATE TRIGGER trg_cx_credits_au AFTER UPDATE ON song_artists
     BEGIN
-      ${_recountArtist('OLD.artist_id')}
-      ${_recountArtist('NEW.artist_id')}
+      ${_recountArtists('id IN (OLD.artist_id, NEW.artist_id)')}
     END''',
   // ── the search index ──
   'trg_fx_files_ai':
@@ -257,32 +339,33 @@ final _triggers = <String, String>{
       '''
     CREATE TRIGGER trg_fx_songs_au AFTER UPDATE OF title, album_id ON songs
     BEGIN
-      UPDATE fts_search SET
-        title = NEW.title,
-        album = (SELECT title FROM albums WHERE id = NEW.album_id),
-        artist = (SELECT ar.name FROM albums al JOIN artists ar
-                  ON ar.id = al.artist_id WHERE al.id = NEW.album_id)
-      WHERE rowid IN (SELECT id FROM files WHERE song_id = NEW.id
-                      AND location_id = $_loc);
+      ${_refreshFts('s.id = NEW.id')}
+    END''',
+  'trg_fx_credits_ai':
+      '''
+    CREATE TRIGGER trg_fx_credits_ai AFTER INSERT ON song_artists
+    BEGIN
+      ${_refreshFts('s.id = NEW.song_id')}
+    END''',
+  'trg_fx_credits_ad':
+      '''
+    CREATE TRIGGER trg_fx_credits_ad AFTER DELETE ON song_artists
+    BEGIN
+      ${_refreshFts('s.id = OLD.song_id')}
     END''',
   'trg_fx_albums_au':
       '''
     CREATE TRIGGER trg_fx_albums_au AFTER UPDATE OF title, artist_id ON albums
     BEGIN
-      UPDATE fts_search SET
-        album = NEW.title,
-        artist = (SELECT name FROM artists WHERE id = NEW.artist_id)
-      WHERE rowid IN (SELECT f.id FROM files f JOIN songs s ON s.id = f.song_id
-                      WHERE s.album_id = NEW.id AND f.location_id = $_loc);
+      ${_refreshFts('s.album_id = NEW.id')}
     END''',
   'trg_fx_artists_au':
       '''
     CREATE TRIGGER trg_fx_artists_au AFTER UPDATE OF name ON artists
     BEGIN
-      UPDATE fts_search SET artist = NEW.name
-      WHERE rowid IN (SELECT f.id FROM files f JOIN songs s ON s.id = f.song_id
-                      JOIN albums al ON al.id = s.album_id
-                      WHERE al.artist_id = NEW.id AND f.location_id = $_loc);
+      ${_refreshFts('(s.id IN (SELECT song_id FROM song_artists '
+      'WHERE artist_id = NEW.id) OR s.album_id IN '
+      '(SELECT id FROM albums WHERE artist_id = NEW.id))')}
     END''',
 };
 
@@ -323,17 +406,35 @@ void installLibraryCompat(Database db) {
     db.execute('DROP VIEW IF EXISTS $name');
     db.execute(_views[name]!);
   }
-  for (final name in _triggers.keys) {
-    db.execute('DROP TRIGGER IF EXISTS $name');
-    db.execute(_triggers[name]!);
-  }
+  suspendLibraryCompatTriggers(db);
+  _triggers.values.forEach(db.execute);
+}
+
+/// Whether every view and trigger is as this version makes it, so the counts
+/// and search index they kept are right. Not after another version, newer or
+/// older, had the library.
+bool libraryCompatIsCurrent(Database db) {
+  final there = {
+    for (final r in db.select(
+      "SELECT name, sql FROM sqlite_master WHERE type IN ('view', 'trigger')",
+    ))
+      r['name']: r['sql'],
+  };
+  return {
+    ..._views,
+    ..._triggers,
+  }.entries.every((e) => there[e.key] == e.value.trim());
 }
 
 /// Takes the triggers away for a bulk write ([installLibraryCompat] and
 /// [rebuildLibraryCompat] put back and recount what they kept).
 void suspendLibraryCompatTriggers(Database db) {
-  for (final name in _triggers.keys) {
-    db.execute('DROP TRIGGER IF EXISTS $name');
+  // By name: those of an earlier version too.
+  for (final r in db.select(
+    "SELECT name FROM sqlite_master WHERE type = 'trigger' "
+    "AND (name LIKE 'trg!_cx!_%' ESCAPE '!' OR name LIKE 'trg!_fx!_%' ESCAPE '!')",
+  )) {
+    db.execute('DROP TRIGGER ${r['name']}');
   }
 }
 
@@ -345,18 +446,12 @@ void rebuildLibraryCompat(Database db) {
     'JOIN songs s ON s.id = f.song_id WHERE s.album_id = albums.id '
     'AND f.location_id = $_loc)',
   );
-  db.execute(
-    'UPDATE artists SET '
-    'track_count = (SELECT COALESCE(SUM(track_count), 0) FROM albums '
-    'WHERE artist_id = artists.id), '
-    'album_count = (SELECT COUNT(*) FROM albums '
-    'WHERE artist_id = artists.id AND track_count > 0)',
-  );
+  db.execute(_recountArtists('1'));
   db.execute('DELETE FROM fts_search');
   db.execute(
     'INSERT INTO fts_search(rowid, title, album, artist) '
-    'SELECT t.id, t.title, al.title, ar.name FROM tracks t '
-    'JOIN albums al ON al.id = t.album_id '
-    'JOIN artists ar ON ar.id = al.artist_id',
+    'SELECT f.id, s.title, al.title, ${_ftsArtist('s')} FROM files f '
+    'JOIN songs s ON s.id = f.song_id JOIN albums al ON al.id = s.album_id '
+    'WHERE f.location_id = $_loc',
   );
 }

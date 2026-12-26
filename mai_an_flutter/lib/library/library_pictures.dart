@@ -22,6 +22,9 @@ abstract final class LibraryPictures {
 
   /// The artists that have a picture (their id → its hash). Lists follow it.
   static final artists = ValueNotifier<Map<int, String>>(const {});
+
+  /// The playlists with a cover the user chose, the same way.
+  static final playlists = ValueNotifier<Map<int, String>>(const {});
   static String? _covers;
 
   static Future<String> _cache() async =>
@@ -46,6 +49,8 @@ abstract final class LibraryPictures {
     _folder = _cache;
     _web = null;
     artists.value = const {};
+    playlists.value = const {};
+    SongCovers.alone = const {};
     _covers = null;
     _at.clear();
   }
@@ -58,6 +63,10 @@ abstract final class LibraryPictures {
     try {
       final now = await repo.libraryArt();
       if (!mapEquals(now.artists, artists.value)) artists.value = now.artists;
+      if (!mapEquals(now.playlists, playlists.value)) {
+        playlists.value = now.playlists;
+      }
+      SongCovers.alone = now.alone;
       final before = _covers;
       _covers = now.covers;
       if (before != null && before != now.covers) SongCovers.forget();

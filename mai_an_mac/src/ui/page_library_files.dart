@@ -257,8 +257,7 @@ function reviewRow(r) {
 
 function propRow(p) {
   const key = (p.onPhone ? 'pp' : 'p') + p.id, b = busy.has(key);
-  const viaEditor = p.onPhone && p.phone_field;
-  const accept = btn('Use it', () => settle(p, true, viaEditor), 'primary' + (b ? ' busy' : ''));
+  const accept = btn('Use it', () => settle(p, true), 'primary' + (b ? ' busy' : ''));
   // A tool's suggestion (4.1, MCP) names the tool; a file's, the file.
   const tool = !p.file && String(p.source || '').startsWith('mcp:') ? p.source.slice(4) : null;
   const looked = !p.file ? {musicbrainz: 'MusicBrainz', lrclib: 'LRCLIB', auto: 'MusicBrainz and Deezer'}[p.source] : null;
@@ -273,23 +272,14 @@ function propRow(p) {
         el('b', {class: 'inline'}, short(p.value))),
       el('small', {class: 'x'}, (tool ? 'Suggested by ' + tool + ' (Other apps)' : looked ? 'Found on ' + looked : 'From ' + from))),
     el('div', {class: 'end'}, accept,
-      btn('Keep the library\'s', () => settle(p, false, viaEditor), 'ghost')));
+      btn('Keep the library\'s', () => settle(p, false), 'ghost')));
 }
 
-async function settle(p, accept, viaEditor) {
+async function settle(p, accept) {
   const key = (p.onPhone ? 'pp' : 'p') + p.id;
   busy.add(key); draw();
   try {
-    if (accept && viaEditor) {
-      // The phone holds this song's truth: its tag editor changes the file
-      // and its library together (and closes the proposal there).
-      const t = await rpcCall('meta.track_tags', {paths: [p.phone_path]}, {timeoutMs: 12000});
-      const r = await rpcCall('meta.apply', {baseRev: t.rev, edits: [{path: p.phone_path, set: {[p.phone_field]: p.value}}]}, {timeoutMs: 20000});
-      if (r && r.conflicts && r.conflicts.length) throw new Error(r.conflicts[0].reason || 'Changed on the phone meanwhile');
-      if (r && r.errors && r.errors.length) throw new Error(r.errors[0].error || 'The phone couldn\'t write it');
-      if (!p.onPhone) await post('/api/catalogue/proposal', {ids: [p.id], accept: true, applied_there: true});
-      notify('Changed on the phone');
-    } else if (p.onPhone) {
+    if (p.onPhone) {
       await rpcCall('catalogue.settle', {ids: [p.id], accept}, {timeoutMs: 20000});
     } else {
       await post('/api/catalogue/proposal', {ids: [p.id], accept});

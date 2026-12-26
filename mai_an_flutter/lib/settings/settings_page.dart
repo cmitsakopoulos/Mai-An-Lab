@@ -316,7 +316,11 @@ class _SettingsSubpageState extends State<SettingsSubpage> {
       SettingsPage.audio => AudioDspGroup(deps: d),
       SettingsPage.haptics => HapticsGroup(deps: d),
       SettingsPage.metadata => switch (d.workbench) {
-        final w? => MetadataPage(controller: w, facts: d.songFacts),
+        final w? => MetadataPage(
+          controller: w,
+          library: d.library,
+          facts: d.songFacts,
+        ),
         null => const Center(child: Dim('The library is read-only.')),
       },
       SettingsPage.permissions => const PermissionsGroup(),

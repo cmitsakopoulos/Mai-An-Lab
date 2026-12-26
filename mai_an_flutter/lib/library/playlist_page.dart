@@ -701,7 +701,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                item('edit', Icons.edit_outlined, 'Name and colour', on: w),
+                item('edit', Icons.edit_outlined, 'Edit', on: w),
                 if (_editable) ...[
                   item('addsongs', Icons.playlist_add_rounded, 'Add songs…'),
                   if (rule != null && !rule.live)
@@ -1044,6 +1044,7 @@ class _Header extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               PlaylistCover(
+                id: playlist.id,
                 tracks: cover,
                 accent: accent,
                 size: 184,

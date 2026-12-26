@@ -193,6 +193,14 @@ class SongPage {
     };
   }
 
+  static const _albums =
+      'LEFT JOIN albums al ON al.id = s.album_id '
+      'LEFT JOIN artists ar ON ar.id = al.artist_id';
+
+  static Map<String, Object?> _shown(Map<String, Object?> t) => {...t}
+    ..remove('_albKey')
+    ..remove('_albBy');
+
   /// Catalogue-backed browser for the desktop Metadata Studio (`mode`:
   /// `'tracks'` or `'albums'`). Works whether the phone is live or offline.
   Map<String, Object?> browse({
@@ -211,9 +219,10 @@ class SongPage {
         .isNotEmpty;
     final songRows = db.select(
       hasLrcTable
-          ? 'SELECT s.*, sl.status AS sl_status, sl.source AS sl_source, sl.fetched AS sl_fetched '
-                'FROM songs s LEFT JOIN song_lyrics sl ON sl.song_id = s.id'
-          : 'SELECT s.*, NULL AS sl_status, NULL AS sl_source, NULL AS sl_fetched FROM songs s',
+          ? 'SELECT s.*, al.uid AS album_uid, ar.name AS album_by, sl.status AS sl_status, sl.source AS sl_source, sl.fetched AS sl_fetched '
+                'FROM songs s $_albums LEFT JOIN song_lyrics sl ON sl.song_id = s.id'
+          : 'SELECT s.*, al.uid AS album_uid, ar.name AS album_by, NULL AS sl_status, NULL AS sl_source, NULL AS sl_fetched '
+                'FROM songs s $_albums',
     );
     final fileAgg = <int, _FileSummary>{};
     for (final r in db.select(
@@ -282,11 +291,8 @@ class SongPage {
       final artist = '${s['artist'] ?? ''}';
       final albumArtist = '${s['album_artist'] ?? ''}';
       final album = '${s['album'] ?? ''}';
-      final keyArtist = albumArtist.trim().isNotEmpty ? albumArtist.trim() : artist.trim();
-      final albKey = album.trim().isEmpty
-          ? 'single:$sid'
-          : '${album.trim().toLowerCase()}\u0000${keyArtist.toLowerCase()}';
-      if (album.trim().isNotEmpty) albumKeys.add(albKey);
+      final albKey = album.trim().isEmpty ? '' : '${s['album_uid'] ?? ''}';
+      if (albKey.isNotEmpty) albumKeys.add(albKey);
 
       final keep = switch (filter) {
         'missing_genre' => genre.isEmpty,
@@ -332,6 +338,7 @@ class SongPage {
         'lyricsStatus': lrcStatus,
         'lyricsSource': s['sl_source'] ?? (tagLrc.isNotEmpty ? 'tags' : ''),
         '_albKey': albKey,
+        '_albBy': s['album_by'],
       });
     }
 
@@ -359,7 +366,7 @@ class SongPage {
     if (mode == 'albums') {
       final grouped = <String, List<Map<String, Object?>>>{};
       for (final t in tracks) {
-        if ('${t['album']}'.trim().isEmpty) continue;
+        if (t['_albKey'] == '') continue;
         grouped.putIfAbsent(t['_albKey']! as String, () => []).add(t);
       }
       final albums = <Map<String, Object?>>[];
@@ -382,7 +389,7 @@ class SongPage {
         albums.add({
           'key': e.key,
           'album': first['album'],
-          'artist': '${first['album_artist']}'.isNotEmpty ? first['album_artist'] : first['artist'],
+          'artist': first['_albBy'] ?? first['artist'],
           'year': years.length == 1 ? years.first : (years.isEmpty ? '' : 'Mixed'),
           'genre': genres.length == 1 ? genres.first : (genres.isEmpty ? '' : 'Mixed'),
           'trackCount': list.length,
@@ -393,7 +400,7 @@ class SongPage {
           'macWritable': list.any((x) => x['macWritable'] == true),
           'stale': list.any((x) => x['stale'] == true),
           'missing': list.where((x) => '${x['genre']}'.isEmpty || '${x['year']}'.isEmpty).length,
-          'tracks': [for (final x in list) {...x}..remove('_albKey')],
+          'tracks': [for (final x in list) _shown(x)],
         });
       }
       albums.sort((a, b) {
@@ -443,7 +450,7 @@ class SongPage {
       'mode': 'tracks',
       'counts': counts,
       'total': tracks.length,
-      'rows': [for (final t in tracks.sublist(start, end)) {...t}..remove('_albKey')],
+      'rows': [for (final t in tracks.sublist(start, end)) _shown(t)],
     };
   }
 

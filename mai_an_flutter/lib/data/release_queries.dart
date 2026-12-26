@@ -5,6 +5,7 @@ import 'package:sqlite3/sqlite3.dart';
 import '../core/db_worker.dart';
 import '../core/py_json.dart';
 import '../core/py_text.dart';
+import 'library_compat.dart';
 
 /// Database reads and writes for New From Your Artists (`artist_releases`,
 /// `release_sync_log`, owned-title lookups) and Search ownership badges
@@ -169,8 +170,9 @@ DbJob<(List<String>, List<String>)> artistOwnedTitlesJob(String artistName) =>
     (db) {
       final albums = [
         for (final r in db.select(
-          'SELECT al.title FROM albums al '
-          'JOIN artists ar ON ar.id = al.artist_id '
+          'SELECT DISTINCT al.title FROM albums al '
+          "JOIN album_artists x ON x.album_id = al.id AND x.role = 'main' "
+          'JOIN artists ar ON ar.id = x.artist_id '
           'WHERE ar.name = ? COLLATE NOCASE',
           [artistName],
         ))
@@ -179,8 +181,8 @@ DbJob<(List<String>, List<String>)> artistOwnedTitlesJob(String artistName) =>
       final tracks = [
         for (final r in db.select(
           'SELECT t.title FROM tracks t '
-          'JOIN albums al ON al.id = t.album_id '
-          'JOIN artists ar ON ar.id = al.artist_id '
+          'JOIN track_artists x ON x.track_id = t.id '
+          'JOIN artists ar ON ar.id = x.artist_id '
           'WHERE ar.name = ? COLLATE NOCASE',
           [artistName],
         ))
@@ -195,13 +197,14 @@ Map<String, Set<String>> allOwnedArtistTitlesJob(Database db) {
   final rows = db.select('''
     SELECT ar.name, al.title
     FROM albums al
-    JOIN artists ar ON ar.id = al.artist_id
+    JOIN album_artists x ON x.album_id = al.id AND x.role = 'main'
+    JOIN artists ar ON ar.id = x.artist_id
     WHERE ar.name IS NOT NULL AND al.title IS NOT NULL
     UNION
     SELECT ar.name, t.title
     FROM tracks t
-    JOIN albums al ON al.id = t.album_id
-    JOIN artists ar ON ar.id = al.artist_id
+    JOIN track_artists x ON x.track_id = t.id
+    JOIN artists ar ON ar.id = x.artist_id
     WHERE ar.name IS NOT NULL AND t.title IS NOT NULL
   ''');
   final out = <String, Set<String>>{};
@@ -304,7 +307,10 @@ DbJob<bool> hasTrackByMetaJob(String title, String artist) =>
       'SELECT t.id FROM tracks t '
       'JOIN albums al ON t.album_id = al.id '
       'JOIN artists ar ON al.artist_id = ar.id '
-      'WHERE t.title = ? COLLATE NOCASE AND ar.name = ? COLLATE NOCASE '
+      'WHERE t.title = ?1 COLLATE NOCASE '
+      'AND ($shownArtist = ?2 COLLATE NOCASE OR EXISTS ('
+      'SELECT 1 FROM track_artists x JOIN artists a ON a.id = x.artist_id '
+      'WHERE x.track_id = t.id AND a.name = ?2 COLLATE NOCASE)) '
       'LIMIT 1',
       [title, artist],
     ).isNotEmpty;
@@ -315,7 +321,10 @@ DbJob<int> albumOwnedCountJob(String title, String artist) => (db) {
     'SELECT COUNT(t.id) AS n FROM albums al '
     'JOIN artists ar ON al.artist_id = ar.id '
     'JOIN tracks t ON t.album_id = al.id '
-    'WHERE al.title = ? COLLATE NOCASE AND ar.name = ? COLLATE NOCASE',
+    'WHERE al.title = ?1 COLLATE NOCASE '
+    'AND (ar.name = ?2 COLLATE NOCASE OR EXISTS ('
+    'SELECT 1 FROM track_artists x JOIN artists a ON a.id = x.artist_id '
+    'WHERE x.track_id = t.id AND a.name = ?2 COLLATE NOCASE))',
     [title, artist],
   );
   return rows.isEmpty ? 0 : (rows.first['n'] as int?) ?? 0;
@@ -325,8 +334,8 @@ DbJob<int> albumOwnedCountJob(String title, String artist) => (db) {
 DbJob<int> artistOwnedCountJob(String name) => (db) {
   final rows = db.select(
     'SELECT COUNT(t.id) AS n FROM artists ar '
-    'JOIN albums al ON al.artist_id = ar.id '
-    'JOIN tracks t ON t.album_id = al.id '
+    'JOIN track_artists x ON x.artist_id = ar.id '
+    'JOIN tracks t ON t.id = x.track_id '
     'WHERE ar.name = ? COLLATE NOCASE',
     [name],
   );

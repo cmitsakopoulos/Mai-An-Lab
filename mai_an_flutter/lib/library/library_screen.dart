@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:mai_an_core/song_match.dart' show EditKind;
 
 import '../core/haptics.dart';
 import '../core/notify.dart';
@@ -12,6 +13,7 @@ import '../data/library_repository.dart';
 import '../player/player_controller.dart';
 import '../player/ui/mini_player.dart';
 import '../settings/settings_search.dart';
+import '../stream/stream_path.dart' show streamPath;
 import '../sync/send.dart';
 import '../sync/sync_manager.dart';
 import '../ui/reveal.dart';
@@ -26,7 +28,8 @@ import 'scan_banner.dart';
 import 'library_dialogs.dart';
 import 'playlist_actions.dart';
 import 'selection.dart';
-import 'song_details.dart';
+import 'song_cover.dart';
+import 'edit_sheet.dart';
 import 'track_menu.dart';
 import '../settings/friend_cards_ui.dart' show cardFriends, sendToFriend;
 import '../settings/friend_playlists_ui.dart' show addToShared, canAddShared;
@@ -51,8 +54,6 @@ class LibraryScreen extends StatefulWidget {
     this.onOpenSettings,
     this.sync,
     this.onRedownloadTrack,
-    this.onEditArtist,
-    this.onCurateGenre,
   });
 
   final LibraryController controller;
@@ -80,12 +81,6 @@ class LibraryScreen extends StatefulWidget {
   /// Long-press → Redownload (Different Quality): opens Search tab on Tracks
   /// with `"<title> <artist>"`.
   final ValueChanged<Track>? onRedownloadTrack;
-
-  /// main.py `open_artist_metadata_editor` / `open_genre_metadata_workbench`:
-  /// Settings → Metadata, on an artist or filtered to a genre. Null (no
-  /// writable library) leaves the buttons out.
-  final ValueChanged<String>? onEditArtist;
-  final ValueChanged<String>? onCurateGenre;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -352,8 +347,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       onPlayGenre: _playGenre,
                       selection: selection,
                       playlists: playlists,
-                      onEditArtist: widget.onEditArtist,
-                      onCurateGenre: widget.onCurateGenre,
                       topPadding: topChromeHeight,
                       bottomPadding: listBottomPad,
                     ),
@@ -572,7 +565,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final player = widget.player.value;
     final sync = widget.sync;
     final target = _keepTarget;
-    final grey = controller.greyOfAlbum(a.id);
+    final grey = controller.greyOfAlbum(a);
     showFrostedSheet<void>(
       context: context,
       showDragHandle: true,
@@ -664,13 +657,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   if (mounted) _convert([...tracks, ...grey]);
                 },
               ),
+            if (controller.canWrite)
+              ListTile(
+                leading: const Icon(Icons.edit_rounded),
+                title: const Text('Edit'),
+                onTap: () async {
+                  Navigator.pop(sheet);
+                  final like =
+                      (await browse.albumTracks(a)).firstOrNull ??
+                      grey.firstOrNull;
+                  if (!mounted) return;
+                  await _edit(EditKind.album, id: a.id, like: like);
+                },
+              ),
           ],
         ),
       ),
     );
   }
 
-  /// An artist with songs this phone lacks: Keep them on this phone.
+  /// An artist: Edit, and Keep on this phone for the songs it lacks.
   void _artistMenu(ArtistRow a) {
     widget.haptics.trigger('long_press');
     final grey = controller.greyOfArtist(a.id);
@@ -681,6 +687,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       keep: () => _keepGrey(grey),
       convert: _canConvert
           ? () => _convert([...controller.localOfArtist(a.id), ...grey])
+          : null,
+      edit: controller.canWrite && a.name != null
+          ? () => _edit(EditKind.artist, id: a.id)
           : null,
     );
   }
@@ -709,6 +718,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       playNext: _streamAction(t, next: true),
       convert: _canConvert && widget.sync?.isConnected == true
           ? () => _convert([t])
+          : null,
+      edit: controller.canWrite && t.songUid != null
+          ? () => _edit(EditKind.song, uid: t.songUid, like: t)
           : null,
     );
   }
@@ -740,19 +752,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
     };
   }
 
-  /// The song's year, genre and track number, by hand.
-  Future<void> _editDetails(Track t) async {
-    final repo = controller.repository;
-    if (repo == null) return;
-    try {
-      final uid = t.songUid ?? await repo.songUidAt(t.path);
-      if (uid == null || !mounted) return;
-      if (!await showSongDetails(context, repo, uid)) return;
-      _snack('Saved ${t.title}');
-      await controller.reload();
-    } catch (e) {
-      _snack('Couldn’t save: $e');
-    }
+  /// The Edit of a row, which looks like the song [like] where the library
+  /// itself has no picture of it.
+  Future<void> _edit(EditKind kind, {int? id, String? uid, Track? like}) =>
+      editItem(
+        context,
+        controller,
+        kind,
+        id: id,
+        uid: uid,
+        cover: like == null
+            ? null
+            : (size) => SongCover(
+                path: like.path.isEmpty
+                    ? streamPath(like.songUid ?? '')
+                    : like.path,
+                artist: like.artist,
+                album: like.album,
+                size: size,
+              ),
+        say: _snack,
+      );
+
+  Future<void> _editSong(Track t) async {
+    final uid = t.songUid ?? await controller.repository?.songUidAt(t.path);
+    if (uid != null && mounted) await _edit(EditKind.song, uid: uid, like: t);
   }
 
   /// Delete from library for a song this phone has no file of.
@@ -818,7 +842,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       kept: widget.sync?.keepHere.isKept(t.songUid) ?? false,
       keep: _keepAction(t),
       convert: _canConvert ? () => _convert([t]) : null,
-      editDetails: writable ? () => _editDetails(t) : null,
+      edit: writable ? () => _editSong(t) : null,
       sendToFriend: switch (widget.sync?.friends) {
         final f? when cardFriends(f).isNotEmpty => () => sendToFriend(
           context,

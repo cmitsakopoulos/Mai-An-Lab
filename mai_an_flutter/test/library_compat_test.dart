@@ -2,6 +2,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/adopt.dart';
 import 'package:mai_an_core/catalogue.dart';
+import 'package:mai_an_lab/data/browse_queries.dart';
 import 'package:mai_an_lab/data/library_compat.dart';
 import 'package:mai_an_lab/data/library_schema.dart';
 import 'package:mai_an_lab/data/metadata_queries.dart' show moveArtistFacts;
@@ -290,6 +291,60 @@ void main() {
       },
     );
 
+    test('a song is on the page of everyone on it', () {
+      Object? of(String artist, String what) => db.select(
+        'SELECT $what AS v FROM artists WHERE name = ?',
+        [artist],
+      ).firstOrNull?['v'];
+      Map<String, int?> pages(String artist) => {
+        for (final a in albumsByArtistJob(artist, null)(db))
+          '${a.title}': a.trackCount,
+      };
+      final had = of('Aphex Twin', 'track_count')! as int;
+      for (final (n, title, artist, album) in [
+        (1, 'Duet (feat. Cy)', 'Aphex Twin & Bo', 'Bo'),
+        (2, 'Alone', 'Bo', 'Bo'),
+      ]) {
+        db.execute(
+          'INSERT INTO songs (uid, title, artist, album_artist, album, created, '
+          "updated) VALUES (?, ?, ?, ?, 'Two', 1, 1)",
+          ['duo$n', title, artist, album],
+        );
+        final id = db.lastInsertRowId;
+        db.execute(
+          'INSERT INTO files (location_id, path, song_id, added) '
+          'VALUES (?, ?, ?, 1)',
+          [loc, '/m/duo$n.flac', id],
+        );
+        cat.entities.link(id);
+      }
+      expect(pages('Aphex Twin')['Two'], 1);
+      expect(pages('Bo'), {'Two': 2});
+      expect(pages('Cy'), {'Two': 1});
+      expect(of('Aphex Twin', 'track_count'), had + 1);
+      expect(of('Bo', 'track_count'), 2);
+      // A guest has a page, and no row of their own; a joint name neither.
+      final rows = [for (final a in allArtistsJob('name')(db)) a.name];
+      expect(rows, containsAll(['Aphex Twin', 'Bo']));
+      expect(rows, isNot(contains('Cy')));
+      expect(rows, isNot(contains('Aphex Twin & Bo')));
+      // On somebody else's album only their own songs are meant.
+      final under = albumsByArtistJob('Aphex Twin', null)(
+        db,
+      ).firstWhere((a) => a.title == 'Two');
+      final songs = tracksByAlbumJob(under.title, under.artist)(db);
+      expect(songs, hasLength(2));
+      expect(songs.where(under.has).single.artist, 'Aphex Twin & Bo');
+      final live = counts();
+      rebuildLibraryCompat(db);
+      expect(counts(), live, reason: 'counts match a recount');
+      // One act after all: said once, and the pages follow.
+      cat.entities.setParts('Aphex Twin & Bo', ['Aphex Twin & Bo']);
+      expect(pages('Aphex Twin'), isNot(contains('Two')));
+      expect(of('Aphex Twin', 'track_count'), had);
+      expect(of('Aphex Twin & Bo', 'track_count'), 1);
+    });
+
     test('a song deleted with its file rows still lowers the counts', () {
       final s = cat.fileAt(loc, '/m/syro/01.flac')!.songId;
       db.execute('DELETE FROM songs WHERE id = ?', [s]); // the files go with it
@@ -347,6 +402,21 @@ void main() {
         ],
       );
     });
+  });
+
+  test('after another version had the library, it is not current', () {
+    adopt();
+    installLibraryCompat(db);
+    expect(libraryCompatIsCurrent(db), isTrue);
+    // An older one puts back its own, and leaves what it does not know.
+    db.execute('DROP TRIGGER trg_cx_files_ai');
+    db.execute(
+      'CREATE TRIGGER trg_cx_files_ai AFTER INSERT ON files '
+      'BEGIN SELECT 1; END',
+    );
+    expect(libraryCompatIsCurrent(db), isFalse);
+    installLibraryCompat(db);
+    expect(libraryCompatIsCurrent(db), isTrue);
   });
 
   test('installing twice changes nothing', () {

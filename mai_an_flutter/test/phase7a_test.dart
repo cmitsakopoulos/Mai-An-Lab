@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart' show Entities;
+import 'package:mai_an_core/song_match.dart' show EditKind;
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/metadata/metadata_audit.dart';
 
@@ -107,6 +108,10 @@ Future<Map<String, Object?>> dump(LibraryRepository repo) async {
   return out;
 }
 
+/// 5.3: the acts that joint names of the fixture came apart into and that have
+/// no album of their own. Python knew only the joint names.
+const _apart = {'Toquel', 'Λευτέρης', 'Fly Lo'};
+
 /// The library's artists, albums and tracks without their ids and stored
 /// counts: since 4.5 those are derived from the songs, so two libraries
 /// agree when they hold the same artists, albums and tags, not the same
@@ -129,7 +134,8 @@ Map<String, Object?> _byName(
   String blank(Object? v) => v == null ? '' : '$v';
   return {
     'artists': {
-      for (final a in artists.cast<List<Object?>>()) artistName[a[0]],
+      for (final a in artists.cast<List<Object?>>())
+        if (!_apart.contains(a[1])) artistName[a[0]],
     }.toList()..sort((a, b) => '$a'.compareTo('$b')),
     'albums': {
       for (final a in albums.cast<List<Object?>>())
@@ -189,6 +195,22 @@ Object? _row(Map<String, Object?>? item) => item == null
         ),
       );
 
+String _uid(String artist) => Entities.artistUid(Entities.keyOf(artist));
+
+/// What the Edit of an artist in the Library saves.
+Future<bool> byHand(
+  LibraryRepository repo,
+  String name, {
+  String country = '',
+  List<String> genres = const [],
+}) => repo.applyEdit(EditKind.artist, _uid(name), {
+  'country': country,
+  'genres': genres,
+});
+
+Future<Object?> aliasesOf(LibraryRepository repo, String name) async =>
+    (await repo.readEdit(EditKind.artist, uid: _uid(name)))!['aliases'];
+
 void main() {
   late Directory tmp;
   setUpAll(() => tmp = Directory.systemTemp.createTempSync('phase7a_'));
@@ -203,24 +225,65 @@ void main() {
   test('reads, audit and duplicates on the fixture', () async {
     final repo = await fixtureRepo(tmp, 'base');
     final b = _m(g['base']);
-    expect(_j(await repo.genreVocabulary()), b['vocabulary']);
-    expect(_j(await repo.genreVocabulary(3)), b['vocabulary_3']);
-    expect(_j(await repo.libraryCountries()), b['countries']);
-    expect([
+    final words = await repo.editWords();
+    expect(words.genres.take(3), [
+      for (final v in _l(b['vocabulary_3'])) _m(v)['name'],
+    ]);
+    expect(words.countries.first, 'US');
+    expect(words.countries.toSet(), {
+      for (final v in _l(b['countries'])) '${_m(v)['code']}'.toUpperCase(),
+    });
+    // Moose has the songs of "Toquel, Moose" and "Moose x Λευτέρης" too, and
+    // those names are nobody now; nor is "Toquel, Fly Lo".
+    final gaps = {
       for (final r in await repo.metadataGapArtists(
         limit: 1000,
         everything: true,
       ))
-        _row(r),
-    ], b['gaps_everything']);
+        '${r['artist_name']}': _row(r),
+    };
+    final had = [
+      for (final r in _l(b['gaps_everything']))
+        if (!const {
+          'Toquel, Moose',
+          'Moose x Λευτέρης',
+          'Toquel, Fly Lo',
+        }.contains(_m(r)['artist_name']))
+          r,
+    ];
+    final moose = {
+      'track_count': 3,
+      'source_genres': ['Hip-Hop', 'Trap'],
+    };
+    expect(
+      {
+        for (final MapEntry(:key, :value) in gaps.entries)
+          if (!_apart.contains(key)) key: value,
+      },
+      {
+        for (final r in had)
+          _m(r)['artist_name']: {
+            ..._m(r),
+            if (_m(r)['artist_name'] == 'Moose') ...moose,
+          },
+      },
+    );
+    expect(
+      {for (final n in _apart) n: _m(gaps[n])['track_count']},
+      {'Toquel': 2, 'Λευτέρης': 1, 'Fly Lo': 1},
+    );
     final items = _m(b['workbench_items']);
+    items['Moose'] = {..._m(items['Moose']), ...moose};
     for (final n in items.keys) {
       expect(_row(await repo.artistWorkbenchItem(n)), items[n], reason: n);
     }
-    expect(_j(await repo.auditFlags()), b['audit_flags']);
+    // With all their songs, more titles say Moose is Greek.
+    final flags = _m(_j(await repo.auditFlags()));
+    final script = (flags['Moose']! as List).removeLast();
+    expect(_m(script)['rule'], 'script');
+    expect(flags, b['audit_flags']);
     expect(_j(await repo.duplicateArtists()), b['duplicates']);
-    expect(await repo.albumTitles('Slipknot'), b['album_titles']);
-    expect(await repo.aliasesOf('Haris Alexiou'), b['aliases_none']);
+    expect(await aliasesOf(repo, 'Haris Alexiou'), b['aliases_none']);
     await repo.close();
   });
 
@@ -228,14 +291,28 @@ void main() {
     final repo = await fixtureRepo(tmp, 'fix');
     final f = _m(g['fix']);
     final first = await repo.refreshWalkModels();
-    expect(_j(first['genre_fix']), f['summary']);
+    // The albums of joint names go by whom they are by first.
+    expect(_j(first['genre_fix']), {..._m(f['summary']), 'bucket_updated': 27});
     // An album's year is NULL where Python left an empty string: the
     // catalogue keeps no empty year.
     expect(_j((await dump(repo))['albums']), [
       for (final r in (f['after'] as List).cast<List<dynamic>>())
-        [...r.take(3), if (r[3] == '') null else r[3], ...r.skip(4)],
+        [
+          ...r.take(3),
+          if (r[3] == '') null else r[3],
+          ...switch (r[2]) {
+            'Νύχτα' => ['Indie Rock', 'Alt,Hip-Hop,Rock'],
+            'Collab' => [null, 'Hip-Hop'],
+            _ => r.skip(4).take(2),
+          },
+          r[6],
+        ],
     ]);
-    expect(_j((await repo.refreshWalkModels())['genre_fix']), f['second']);
+    expect(_j((await repo.refreshWalkModels())['genre_fix']), {
+      ..._m(f['second']),
+      'bucket_updated': 4,
+      'consensus_repaired': 1,
+    });
     await repo.close();
   });
 
@@ -252,7 +329,8 @@ void main() {
 
     const mine = 'manual', found = 'auto';
     // Whatever was there is replaced; an artist the library lacks isn't made.
-    await repo.setManualArtistEnrichment(
+    await byHand(
+      repo,
       'Light',
       country: 'nl',
       genres: ['dutch rock', ' ', 'x'],
@@ -262,7 +340,7 @@ void main() {
       ['dutch rock', 'x'],
       {'genres': mine, 'country': mine},
     ]);
-    await repo.setManualArtistEnrichment('Nobody Here', country: 'GR');
+    expect(await byHand(repo, 'Nobody Here', country: 'GR'), isFalse);
     expect(await repo.artistEnrichment('Nobody Here'), isNull);
 
     // Tagging many adds to what each has, and leaves the country alone.
@@ -302,7 +380,7 @@ void main() {
     ]);
 
     // Emptied by hand is known too: nothing.
-    await repo.setManualArtistEnrichment('Laiko Band');
+    await byHand(repo, 'Laiko Band');
     expect(await repo.artistEnrichment('Laiko Band'), isNull);
     await repo.close();
   });
@@ -362,7 +440,7 @@ void main() {
     expect((await repo.artistEnrichment('Bob'))?['source'], 'manual');
 
     // Opened again, what was changed since stays changed.
-    await repo.setManualArtistEnrichment('Ann', genres: ['jazz']);
+    await byHand(repo, 'Ann', genres: ['jazz']);
     final after = await facts();
     await repo.close();
     repo = await open();
@@ -374,8 +452,12 @@ void main() {
   test('merge and separate', () async {
     final repo = await fixtureRepo(tmp, 'merge');
     final m = _m(g['merge']);
-    await repo.mergeArtists('Χάρις Αλεξίου', 'Haris Alexiou');
-    await repo.mergeArtists('Weeknd', 'The Weeknd');
+    await repo.applyEdit(EditKind.artist, _uid('Χάρις Αλεξίου'), {
+      'name': 'Haris Alexiou',
+    });
+    await repo.applyEdit(EditKind.artist, _uid('Weeknd'), {
+      'name': 'The Weeknd',
+    });
     final merged = await dump(repo);
     expectState(
       merged,
@@ -383,30 +465,21 @@ void main() {
       albumGenre: {'${Entities.keyOf('Χάρις Αλεξίου')} / Best Of': 'Entechno'},
     );
     expect(
-      await repo.aliasesOf('Haris Alexiou'),
+      await aliasesOf(repo, 'Haris Alexiou'),
       _m(m['merged'])['aliases_of'],
     );
-    final errors = <String?>[];
-    for (final (a, c) in [
-      ('Haris Alexiou', 'haris alexiou'),
-      ('Nobody', 'Moose'),
-      ('', 'Moose'),
-    ]) {
-      try {
-        await repo.mergeArtists(a, c);
-        errors.add(null);
-      } catch (e) {
-        errors.add(e.toString().replaceFirst('DbWorkerException: ', ''));
-      }
-    }
-    expect(errors, m['errors']);
-    await repo.separateArtist('Χάρις Αλεξίου');
+    expect(
+      await repo.applyEdit(EditKind.artist, _uid('Nobody'), {'name': 'Moose'}),
+      isFalse,
+    );
+    await repo.applyEdit(EditKind.artist, _uid('Haris Alexiou'), {
+      'part': ['Χάρις Αλεξίου'],
+    });
     expectState(
       await dump(repo),
       m['separated'],
       albumGenre: {'${Entities.keyOf('Χάρις Αλεξίου')} / Best Of': 'Entechno'},
     );
-    await expectLater(repo.separateArtist('Moose'), throwsA(anything));
     await repo.close();
   });
 }

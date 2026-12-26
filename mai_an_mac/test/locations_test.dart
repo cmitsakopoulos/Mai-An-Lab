@@ -325,7 +325,6 @@ void main() {
     expect(pop['field'], 'genre');
     expect(pop['current'], 'Ambient'); // the fixture's
     expect((pop['file'] as Map)['path'], 'Mine/Army of Me.flac');
-    expect(pop.containsKey('phone_path'), isFalse);
     expect(locs.list()['proposals'], ps.length);
 
     final rev0 = locs.rev;

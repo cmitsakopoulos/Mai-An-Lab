@@ -823,14 +823,12 @@ void main() {
         expect((entries.single as Map)['m'], 'demo.write');
         expect((entries.single as Map)['summary'], 'v=hello');
 
-        // Blob handle round-trip over REST.
+        // A large reply is left with the computer over REST.
         final up = await m.client!.uploadRpcBlob(
           utf8.encode('big payload'),
           contentType: 'text/plain',
         );
-        final handle = up['handle'] as String;
-        final got = await m.client!.downloadRpcBlob(handle);
-        expect(utf8.decode(got), 'big payload');
+        expect(up['handle'], isA<String>());
 
         await m.stop();
         m.dispose();

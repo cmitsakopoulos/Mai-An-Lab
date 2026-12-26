@@ -26,7 +26,7 @@ typedef TrackMenuActions = ({
 /// The long-press menu: the track card, a row of quick buttons (Select,
 /// Play Next, Queue, Radio, Playlist), then two groups that fold open,
 /// Share (to a computer or a friend) and On this phone (keep, convert,
-/// redownload, remove), and Delete from library on its own at the end. A
+/// redownload, remove), Edit, and Delete from library on its own at the end. A
 /// group with one entry shows it as a plain row. Each action runs after
 /// the sheet has closed.
 Future<void> showTrackMenu(
@@ -41,7 +41,7 @@ Future<void> showTrackMenu(
   VoidCallback? convert,
   VoidCallback? sendToFriend,
   VoidCallback? addToShared,
-  VoidCallback? editDetails,
+  VoidCallback? edit,
 }) async {
   final picked = await showFrostedSheet<VoidCallback>(
     context: context,
@@ -145,13 +145,13 @@ Future<void> showTrackMenu(
                 here,
                 summary: kept ? 'Kept here' : null,
               ),
-              if (editDetails != null)
-                _MenuGroup(Icons.edit_rounded, 'Edit details…', [
+              if (edit != null)
+                _MenuGroup(Icons.edit_rounded, 'Edit', [
                   _MenuEntry(
                     Icons.edit_rounded,
-                    'Edit details…',
-                    editDetails,
-                    subtitle: 'Year, genre and track number',
+                    'Edit',
+                    edit,
+                    subtitle: 'Title, artists, album, cover and more',
                   ),
                 ]),
             ],

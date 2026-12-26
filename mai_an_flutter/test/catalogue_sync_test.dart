@@ -156,8 +156,12 @@ void main() {
     expect(reviews, hasLength(1));
     final props = (box['proposals']! as List).cast<Map<String, Object?>>();
     final pop = props.singleWhere((p) => p['value'] == 'Pop');
-    expect(pop['phone_path'], third, reason: 'the file that said it');
-    expect(pop['phone_field'], 'genre');
+    expect(pop['field'], 'genre');
+    expect(
+      (pop['file']! as Map)['path'],
+      third,
+      reason: 'the one that said it',
+    );
 
     // Keep the song's genre: the file is rewritten by the next scan.
     expect(

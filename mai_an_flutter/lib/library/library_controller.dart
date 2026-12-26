@@ -12,6 +12,7 @@ import '../analysis/library_analysis.dart';
 import '../core/db_worker.dart';
 import '../core/finite_job.dart';
 import '../core/progress_notify.dart';
+import '../data/browse_queries.dart' show AlbumRow;
 import '../data/library_repository.dart';
 import '../data/play_ledger.dart';
 import '../player/autoplay.dart';
@@ -199,18 +200,18 @@ class LibraryController extends ChangeNotifier
   int get greyRows => rows.length - visible.length;
 
   /// The grey songs of an album or an artist, as the Library lists them.
-  List<Track> greyOfAlbum(int albumId) => [
+  List<Track> greyOfAlbum(AlbumRow a) => [
     for (final t in _grey)
-      if (t.albumId == albumId) t,
+      if (t.albumId == a.id && a.has(t)) t,
   ];
   List<Track> greyOfArtist(int artistId) => [
     for (final t in _grey)
-      if (t.artistId == artistId) t,
+      if (t.artistIds.contains(artistId)) t,
   ];
 
   List<Track> localOfArtist(int artistId) => [
     for (final (track, _) in _sorted)
-      if (track.artistId == artistId) track,
+      if (track.artistIds.contains(artistId)) track,
   ];
 
   /// Albums of an artist that have songs but none here: they are not in the
@@ -218,11 +219,11 @@ class LibraryController extends ChangeNotifier
   int greyOnlyAlbums(int artistId) {
     final here = {
       for (final (t, _) in _sorted)
-        if (t.artistId == artistId && t.albumId != null) t.albumId,
+        if (t.artistIds.contains(artistId) && t.albumId != null) t.albumId,
     };
     return {
       for (final t in _grey)
-        if (t.artistId == artistId && t.albumId != null) t.albumId,
+        if (t.artistIds.contains(artistId) && t.albumId != null) t.albumId,
     }.difference(here).length;
   }
 
@@ -282,10 +283,8 @@ class LibraryController extends ChangeNotifier
   Set<int> idsWithMatchingTracks(List<String> words, {bool byArtist = false}) {
     final out = <int>{};
     for (final (t, key) in _everything) {
-      final id = byArtist ? t.artistId : t.albumId;
-      if (id != null && !out.contains(id) && words.every(key.contains)) {
-        out.add(id);
-      }
+      final ids = byArtist ? t.artistIds : [?t.albumId];
+      if (!out.containsAll(ids) && words.every(key.contains)) out.addAll(ids);
     }
     return out;
   }
