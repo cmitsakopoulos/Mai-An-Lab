@@ -101,6 +101,7 @@ import 'settings/maintenance_jobs.dart';
 import 'settings/settings_page.dart';
 import 'sync/app_sync_host.dart';
 import 'sync/app_update.dart';
+import 'sync/iphone_update.dart';
 import 'sync/update_check.dart';
 import 'sync/art_rpc.dart';
 import 'sync/assistant_rpc.dart';
@@ -1073,6 +1074,17 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       };
     }
   }
+  IPhoneUpdateChecker? iphoneUpdates;
+  if (Platform.isIOS) {
+    final checker = IPhoneUpdateChecker(
+      pref: syncHost.pref,
+      savePref: syncHost.savePref,
+      enabled: () => settings.config.checkUpdates,
+    );
+    checker.onAvailable = syncHost.showIPhoneUpdatePrompt;
+    checker.start();
+    iphoneUpdates = checker;
+  }
   downloadHost.sync = sync;
   final bundles = writable
       ? StateBundles(
@@ -1164,6 +1176,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     iphoneSharing: iphoneSharing,
     iphoneSoulseekMusic: iphoneMusic,
     iphoneSoulseek: soulseek.isIPhone ? soulseek : null,
+    iphoneUpdates: iphoneUpdates,
     dataDir: dataDir,
     config: settings,
     library: library,

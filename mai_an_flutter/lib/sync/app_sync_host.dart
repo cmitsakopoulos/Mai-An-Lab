@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import '../core/progress_notify.dart';
 import '../library/library_controller.dart';
 import '../player/queue_store.dart' show Prefs;
+import '../settings/updates_page.dart' show IPhoneUpdateDialog;
 import '../ui/tokens.dart';
 import 'app_update.dart';
 import 'app_update_view.dart';
+import 'iphone_update.dart';
 import 'sync_dialogs.dart';
 import 'sync_manager.dart';
 
@@ -141,6 +143,25 @@ class AppSyncHost implements SyncHost {
     if (_routes.containsKey(updater)) return;
     cancelAlert('app_update');
     _show(updater, AppUpdateDialog(updater: updater), () {});
+  }
+
+  /// A newer iPhone build on GitHub: show a dialog when on screen, or post
+  /// a notification that opens Updates when in the background.
+  void showIPhoneUpdatePrompt(IPhoneUpdateChecker checker) {
+    if (inBackground) {
+      postAlert(
+        'app_update',
+        iphoneUpdateTitle(checker),
+        'A new iPhone build is on GitHub. Tap to view.',
+        navigateTo: 'update',
+        action: ('Releases', 'update:open'),
+        icon: 'sync',
+      );
+      return;
+    }
+    if (_routes.containsKey(checker)) return;
+    cancelAlert('app_update');
+    _show(checker, IPhoneUpdateDialog(checker: checker), () {});
   }
 
   /// A heavy job on a relayed or metered path: what it moves, and go or

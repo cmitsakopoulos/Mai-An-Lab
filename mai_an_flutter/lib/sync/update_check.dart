@@ -43,6 +43,8 @@ class UpdateChecker extends ChangeNotifier {
 
   static const lastCheckPref = 'update_check_at';
   static const interval = Duration(hours: 23);
+  static const defaultFirstAfter = Duration(seconds: 20);
+  static const pollEvery = Duration(hours: 1);
 
   /// When GitHub last answered.
   DateTime? get lastCheck =>
@@ -79,15 +81,12 @@ class UpdateChecker extends ChangeNotifier {
   Timer? _timer;
 
   /// Check now if a day has passed, then look again every hour.
-  void start({Duration firstAfter = const Duration(seconds: 20)}) {
+  void start({Duration firstAfter = defaultFirstAfter}) {
     app.githubCost = engine?.githubCost = () => cost;
     _timer?.cancel();
     _timer = Timer(firstAfter, () {
       unawaited(checkIfDue());
-      _timer = Timer.periodic(
-        const Duration(hours: 1),
-        (_) => unawaited(checkIfDue()),
-      );
+      _timer = Timer.periodic(pollEvery, (_) => unawaited(checkIfDue()));
     });
   }
 

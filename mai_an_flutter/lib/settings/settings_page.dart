@@ -26,6 +26,7 @@ import 'settings_search.dart';
 import 'sync_hub.dart';
 import 'updates_page.dart';
 import '../sync/app_update.dart' show AppUpdater;
+import '../sync/iphone_update.dart' show IPhoneUpdateChecker, iphoneUpdateTitle;
 import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
 import '../soulseek/soulseek_shares.dart';
@@ -54,6 +55,7 @@ class SettingsDeps {
     this.iphoneSharing,
     this.iphoneSoulseek,
     this.iphoneSoulseekMusic,
+    this.iphoneUpdates,
   });
 
   final String dataDir;
@@ -81,6 +83,7 @@ class SettingsDeps {
   final IPhoneSharing? iphoneSharing;
   final SoulseekSession? iphoneSoulseek;
   final String? iphoneSoulseekMusic;
+  final IPhoneUpdateChecker? iphoneUpdates;
 }
 
 IPhoneCompanionRoute companionSelectorRoute(
@@ -249,6 +252,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             widget.deps.soulseekShares != null,
         hasWorkbench: widget.deps.workbench != null,
         updater: widget.deps.sync?.updateChecker?.app,
+        iphoneUpdates: widget.deps.iphoneUpdates,
         highlight: widget.highlight,
       ),
     ),
@@ -318,7 +322,7 @@ class _SettingsSubpageState extends State<SettingsSubpage> {
       SettingsPage.permissions => const PermissionsGroup(),
       SettingsPage.advanced => AdvancedGroup(deps: d),
       SettingsPage.updates when defaultTargetPlatform == TargetPlatform.iOS =>
-        const IPhoneUpdatesGroup(),
+        IPhoneUpdatesGroup(checker: d.iphoneUpdates, config: d.config),
       SettingsPage.updates => switch (d.sync?.updateChecker) {
         final c? => UpdatesGroup(checker: c, config: d.config),
         null => const Center(child: Dim('Updates install on Android.')),
@@ -470,10 +474,14 @@ class _Hub extends StatelessWidget {
     this.hasWorkbench = false,
     this.highlight,
     this.updater,
+    this.iphoneUpdates,
   });
 
   /// This app's updates (Android): the Updates page and the reminder card.
   final AppUpdater? updater;
+
+  /// Newer iPhone builds on GitHub: the Updates page and reminder card.
+  final IPhoneUpdateChecker? iphoneUpdates;
 
   final TextEditingController search;
   final ValueChanged<SettingsPage> onOpen;
@@ -517,7 +525,6 @@ class _Hub extends StatelessWidget {
   static const _hiddenIosRows = {
     'account.download_device',
     'account.soulseek',
-    'updates.check',
     'updates.engine',
     'companion.reachable',
   };
@@ -548,7 +555,9 @@ class _Hub extends StatelessWidget {
               ),
               title: e.title,
               subtitle: _ios && e.page == SettingsPage.updates
-                  ? 'iPhone builds on GitHub'
+                  ? (iphoneUpdates?.available == true
+                        ? iphoneUpdateTitle(iphoneUpdates!)
+                        : 'iPhone builds on GitHub')
                   : searching
                   ? '[${e.category}] ${e.subtitle}'
                   : e.subtitle,
@@ -561,7 +570,7 @@ class _Hub extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([search, ?updater]),
+    listenable: Listenable.merge([search, ?updater, ?iphoneUpdates]),
     builder: (context, _) => _build(context),
   );
 
@@ -576,6 +585,13 @@ class _Hub extends StatelessWidget {
         children.add(
           UpdateReminderCard(
             updater: u,
+            onOpen: () => onOpen(SettingsPage.updates),
+          ),
+        );
+      } else if (iphoneUpdates case final u? when u.deferred) {
+        children.add(
+          IPhoneUpdateReminderCard(
+            checker: u,
             onOpen: () => onOpen(SettingsPage.updates),
           ),
         );

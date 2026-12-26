@@ -39,6 +39,7 @@ import 'search/search_controller.dart';
 import 'search/search_history.dart';
 import 'search/search_screen.dart';
 import 'settings/settings_page.dart';
+import 'settings/updates_page.dart' show openIPhoneReleases;
 import 'soulseek/soulseek_ui.dart';
 import 'ui/activity_pill.dart';
 import 'ui/source_capsule.dart';
@@ -177,6 +178,8 @@ class AppShellState extends State<AppShell> {
     }
     if (widget.settings?.sync != null) {
       widget.router?.register('sync', _openSync);
+      widget.router?.register('update', _openUpdate);
+    } else if (widget.settings?.iphoneUpdates != null) {
       widget.router?.register('update', _openUpdate);
     }
     if (widget.settings != null) {
@@ -630,6 +633,14 @@ class AppShellState extends State<AppShell> {
     WidgetsBinding.instance
       ..addPostFrameCallback((_) {
         if (!mounted) return;
+        if (defaultTargetPlatform == TargetPlatform.iOS) {
+          if (action == 'open') {
+            unawaited(openIPhoneReleases());
+            return;
+          }
+          openSettings(context, deps, initial: SettingsPage.updates);
+          return;
+        }
         openSettings(context, deps, initial: SettingsPage.updates);
         if (action != 'install') return;
         final app = deps.sync!.updater;
@@ -738,6 +749,8 @@ class AppShellState extends State<AppShell> {
       widget.router
         ?..unregister('sync')
         ..unregister('update');
+    } else if (widget.settings?.iphoneUpdates != null) {
+      widget.router?.unregister('update');
     }
     if (widget.settings != null) {
       widget.router?.unregister('audio');
