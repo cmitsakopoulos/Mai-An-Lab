@@ -470,6 +470,12 @@ session) were iPhone only, so Android had none.
 | SL1 | **One answer to "is the app on the screen"** (`AppVisibility`), taken from the states themselves and used by Soulseek, the player, sync, friends and Jarvis alike. It replaces two lists of calls, one in `onShow` and a shorter one in `onResume`. | `mai_an_flutter/lib/core/app_visibility.dart`, `lib/main.dart` | phones | shared Dart, same behaviour |
 | SL2 | **One place decides what leaving does** (`_leave`). What the user chose to keep running (Stay online, Keep Mac session, Continue over VPN) is one check. On Android the session ends after 30 s out of sight (`leaveGrace`), or once moving files finish; a login under way goes on. The VPN going ends it at once, as before. | `mai_an_core/lib/soulseek/session.dart`, `soulseek_ui.dart`, `mai_an_mac/src/ui/page_search.dart` | Android | same rule, no 30 s: iOS suspends the app before that |
 
+## iPhone Direct: share the search pressure and session trial cases (IT2, proposed)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| IT2 | Describe offline simulator cases for repeated searches, incomplete results, queue recovery and the session journal using synthetic peers. | `docs/proposals/IPHONE_DIRECT_TRIALS.md` | iOS | Phone review |
+
 ## Finding each other faster, on less battery (2026-12-24)
 
 **UNTESTED on devices.** The phone tried one route at a time and one computer
