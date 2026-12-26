@@ -314,8 +314,11 @@ class ProgressNotifier {
   @visibleForTesting
   bool get cancelRegistered => identical(_registry[job], this);
 
-  Map<String, Object?> _lookMap({int? eta, bool paused = false}) =>
-      lookMapOf(look, phase: _phase, eta: eta, paused: paused);
+  Map<String, Object?> _lookMap({
+    int? eta,
+    bool paused = false,
+    bool keep = false,
+  }) => lookMapOf(look, phase: _phase, eta: eta, paused: paused, keep: keep);
 
   /// While a computer has woken the phone, its jobs show on the wake card
   /// instead of a card of their own (L4): this says which. Null: none.
@@ -382,6 +385,7 @@ class ProgressNotifier {
     NotifyAction? action,
     int? eta,
     bool paused = false,
+    bool keep = false,
   }) {
     if (!done) posted = true;
     if (!done && asksPermission && appInForeground && !_askedPermission) {
@@ -437,7 +441,7 @@ class ProgressNotifier {
       _folded = false;
       _native = true;
     }
-    final lookMap = _lookMap(eta: eta, paused: paused);
+    final lookMap = _lookMap(eta: eta, paused: paused, keep: keep);
     // Fire and forget: a notification is never worth failing the job over.
     Future<void> post() => _bridge
         .showProgress(
@@ -546,7 +550,12 @@ class ProgressNotifier {
   /// run has ended. The summary shows whether the app is open or not: it
   /// is the only place a job's outcome is said. [title] replaces the
   /// card's title ("Mai An 5.3.1 is ready").
-  void finish([String content = '', NotifyAction? action, String? title]) {
+  void finish([
+    String content = '',
+    NotifyAction? action,
+    String? title,
+    bool keep = false,
+  ]) {
     if (posted) {
       _post(
         content,
@@ -555,6 +564,7 @@ class ProgressNotifier {
         done: true,
         action: content.isEmpty ? null : action,
         titleOverride: title,
+        keep: keep,
       );
     }
     if (identical(_registry[job], this)) _registry.remove(job);
@@ -567,6 +577,7 @@ Map<String, Object?> lookMapOf(
   int phase = 0,
   int? eta,
   bool paused = false,
+  bool keep = false,
 }) => {
   if (l.kind.isNotEmpty) 'kind': l.kind,
   if (l.from != ProgressEnd.none) 'from': l.from.name,
@@ -576,6 +587,7 @@ Map<String, Object?> lookMapOf(
   if (l.live && ProgressNotifier.liveAllowed && !paused) 'live': true,
   if (eta != null && eta > 0) 'eta': eta,
   if (paused) 'paused': true,
+  if (keep) 'keep': true,
 };
 
 /// A running job as it shows now: what the wake card folds in (L4) and the

@@ -270,7 +270,7 @@ class ConvertCopies {
     } finally {
       final result = '$converted of ${songs.length} converted.';
       final summary = failure == null ? result : '$result $failure';
-      notifier.finish(summary);
+      notifier.finish(summary, null, null, failure != null);
       say(summary);
       if (converted > 0) {
         await library.reload();

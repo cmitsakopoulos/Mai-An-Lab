@@ -495,6 +495,97 @@ final class RunnerTests: XCTestCase {
     XCTAssertNil(take(), "a cold-start tap is routed once")
   }
 
+  func testOldFinishedJobSummariesClearOnOpenWhileAlertsAndFriendsStay() {
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    let old = now.addingTimeInterval(-30)
+    let fresh = now.addingTimeInterval(-3)
+
+    // Old plain finished-job summary clears on open.
+    XCTAssertTrue(MaianNotifications.shouldDiscardOnOpen(
+      id: MaianNotifications.progressId("sync"),
+      info: [MaianNotifications.navigateKey: "sync", MaianNotifications.actionTargetKey: "",
+             MaianNotifications.summaryExpiresKey: now.addingTimeInterval(-18).timeIntervalSince1970],
+      deliveredAt: old, now: now))
+    // Legacy plain finished-job summary without summaryExpiresKey also clears when old.
+    XCTAssertTrue(MaianNotifications.shouldDiscardOnOpen(
+      id: MaianNotifications.progressId("backup"),
+      info: [MaianNotifications.navigateKey: "sync", MaianNotifications.actionTargetKey: ""],
+      deliveredAt: old, now: now))
+    // Fresh plain finished-job summary stays until its 12 s window passes.
+    XCTAssertFalse(MaianNotifications.shouldDiscardOnOpen(
+      id: MaianNotifications.progressId("sync"),
+      info: [MaianNotifications.navigateKey: "sync", MaianNotifications.actionTargetKey: "",
+             MaianNotifications.summaryExpiresKey: now.addingTimeInterval(9).timeIntervalSince1970],
+      deliveredAt: fresh, now: now))
+    // Finished-job card with an action button (e.g. Retry) stays.
+    XCTAssertFalse(MaianNotifications.shouldDiscardOnOpen(
+      id: MaianNotifications.progressId("download"),
+      info: [MaianNotifications.navigateKey: "downloads", MaianNotifications.actionTargetKey: "downloads:retry"],
+      deliveredAt: old, now: now))
+    // Friend messages and alerts that need attention are never cleared on open.
+    XCTAssertFalse(MaianNotifications.shouldDiscardOnOpen(
+      id: MaianNotifications.alertId("friend:abc"),
+      info: [MaianNotifications.navigateKey: "together:chat:abc", MaianNotifications.replyKey: "abc"],
+      deliveredAt: old, now: now))
+    XCTAssertFalse(MaianNotifications.shouldDiscardOnOpen(
+      id: MaianNotifications.alertId("problem:Sync"),
+      info: [MaianNotifications.navigateKey: "app"],
+      deliveredAt: old, now: now))
+    XCTAssertFalse(MaianNotifications.shouldDiscardOnOpen(
+      id: MaianNotifications.alertId("scan"),
+      info: [MaianNotifications.navigateKey: "library", MaianNotifications.actionTargetKey: "library:analyse"],
+      deliveredAt: old, now: now))
+    // Tapping an old plain finished-job summary before the app opened still navigates.
+    XCTAssertEqual(MaianNotifications.target(
+      action: UNNotificationDefaultActionIdentifier,
+      info: [MaianNotifications.navigateKey: "sync",
+             MaianNotifications.summaryExpiresKey: now.addingTimeInterval(-18).timeIntervalSince1970]),
+      "sync")
+    // F2: failure/paused job summaries marked with keepKey never clear on open.
+    XCTAssertFalse(MaianNotifications.shouldDiscardOnOpen(
+      id: MaianNotifications.progressId("backup"),
+      info: [MaianNotifications.navigateKey: "sync", MaianNotifications.actionTargetKey: "",
+             MaianNotifications.keepKey: true],
+      deliveredAt: old, now: now))
+    // F9: stale snapshot is skipped when a newer notification shares the ID.
+    XCTAssertFalse(MaianNotifications.shouldDiscardSnapshot(
+      id: MaianNotifications.alertId("confirm"),
+      info: ["maian.expires": now.addingTimeInterval(-5).timeIntervalSince1970, MaianNotifications.seqKey: 1],
+      deliveredAt: old, latestSeq: 2, now: now))
+    XCTAssertTrue(MaianNotifications.shouldDiscardSnapshot(
+      id: MaianNotifications.alertId("confirm"),
+      info: ["maian.expires": now.addingTimeInterval(-5).timeIntervalSince1970, MaianNotifications.seqKey: 2],
+      deliveredAt: old, latestSeq: 2, now: now))
+  }
+
+  func testShowProgressNotificationKeepAndSummaryExpiryWiring() {
+    let n = MaianNotifications()
+    var added: [UNNotificationRequest] = []
+    n.categoriesLoader = { done in done([]) }
+    n.categoriesSetter = { _ in }
+    n.requestAdder = { req, done in
+      added.append(req)
+      done(nil)
+    }
+
+    func send(_ args: [String: Any]) {
+      let exp = expectation(description: "progress")
+      XCTAssertTrue(n.handle(FlutterMethodCall(methodName: "showProgressNotification", arguments: args)) { _ in
+        exp.fulfill()
+      })
+      wait(for: [exp], timeout: 2)
+    }
+
+    send(["job": "sync", "title": "Sync", "content": "Done", "done": true])
+    XCTAssertNotNil(added.last?.content.userInfo[MaianNotifications.summaryExpiresKey])
+    XCTAssertNil(added.last?.content.userInfo["maian.expires"])
+    XCTAssertNil(added.last?.content.userInfo[MaianNotifications.keepKey])
+
+    send(["job": "backup", "title": "Backup", "content": "Backup failed", "done": true, "look": ["keep": true]])
+    XCTAssertEqual(added.last?.content.userInfo[MaianNotifications.keepKey] as? Bool, true)
+    XCTAssertNil(added.last?.content.userInfo[MaianNotifications.summaryExpiresKey])
+  }
+
   func testBodyActionDismissAndExpiredConfirmation() {
     let payload = [MaianNotifications.navigateKey: "sync", MaianNotifications.actionTargetKey: "playlist-undo:one"]
     XCTAssertEqual(MaianNotifications.target(action: UNNotificationDefaultActionIdentifier, info: payload), "sync")

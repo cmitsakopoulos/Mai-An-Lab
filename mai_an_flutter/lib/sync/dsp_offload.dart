@@ -311,8 +311,11 @@ class DspOffload extends ChangeNotifier {
           _finish(result);
         } finally {
           // Always finish: an unfinished notifier keeps the native task
-          // service (and its wakelock) alive.
-          notifier.finish(summary);
+          // service (and its wakelock) alive. Keep failures and interrupted
+          // summaries visible until dismissed.
+          final needsAttention =
+              result.end != OffloadEnd.done || result.failed > 0;
+          notifier.finish(summary, null, null, needsAttention);
         }
       });
     } finally {

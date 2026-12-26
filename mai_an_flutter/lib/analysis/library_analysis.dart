@@ -259,7 +259,7 @@ class DspAnalysis extends ChangeNotifier {
           if (notifier == null) {
             say('DSP analysis failed: ${err(e)}', DspNoticeKind.error);
           }
-          notifier?.finish('Analysis failed: ${err(e)}');
+          notifier?.finish('Analysis failed: ${err(e)}', null, null, true);
           return null;
         }
         if (_cancelled) {
@@ -270,6 +270,9 @@ class DspAnalysis extends ChangeNotifier {
                 ? "Analysis paused: Android's background time limit was "
                       'reached. Start it again later to continue.'
                 : 'Analysis cancelled.',
+            null,
+            null,
+            paused != null || timedOut,
           );
           if (timedOut) {}
           return result;
@@ -299,14 +302,14 @@ class DspAnalysis extends ChangeNotifier {
         graphOk = false;
         debugPrint('DSP compute: graph rebuild failed: $e');
         if (entry != DspEntry.library) {
-          notifier?.finish('Graph rebuild failed: ${err(e)}');
+          notifier?.finish('Graph rebuild failed: ${err(e)}', null, null, true);
           return result;
         }
       }
       if (_cancelled) {
         final message =
             '${paused ?? 'Analysis cancelled.'} Run Analyse to finish the acoustic map.';
-        notifier?.finish(message);
+        notifier?.finish(message, null, null, paused != null);
         if (notifier == null) say(message);
         return result;
       }
@@ -319,6 +322,9 @@ class DspAnalysis extends ChangeNotifier {
                     'are ready.'
               : 'Analysed ${result.total} tracks$suffix; graph rebuild '
                     'failed.',
+          null,
+          null,
+          !graphOk || result.failed > 0,
         );
         if (result.total > 0) {}
       } else {

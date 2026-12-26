@@ -49,6 +49,7 @@ class BackupUpload {
     )..stage('Packing your library state…', phase: 0);
     stage?.call('Creating snapshot bundle...');
     var summary = '';
+    var failed = false;
     try {
       return await manager.activity(() async {
         try {
@@ -67,10 +68,11 @@ class BackupUpload {
           }
           return saved;
         } catch (e) {
+          failed = true;
           summary = 'Backup to $mac failed: $e';
           rethrow;
         } finally {
-          notifier.finish(summary);
+          notifier.finish(summary, null, null, failed);
         }
       });
     } finally {

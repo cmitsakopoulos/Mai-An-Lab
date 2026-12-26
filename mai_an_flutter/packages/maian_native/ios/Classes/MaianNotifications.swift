@@ -22,7 +22,13 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
   static let navigateAction = "maian.navigate"
   static let replyKey = "maian.replyTo"
   static let replyAction = "maian.reply"
+  static let summaryExpiresKey = "maian.summaryExpires"
+  static let keepKey = "maian.keep"
   static let seqKey = "maian.seq"
+  /// Plain finished-job summaries expire after 12 s (matching Android's
+  /// ProgressNotifications.SUMMARY_TIMEOUT_MS) and are cleared on foreground
+  /// open. Cards with an action button or `keep` stay until acted on or dismissed.
+  static let summaryTimeoutMs = 12_000
   /// Replies typed while Dart wasn't listening, as Android keeps them.
   static let pendingRepliesKey = "maian.pendingReplies"
 
@@ -99,12 +105,23 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
           withCategories { self.remove(id) }
           result(nil)
         } else {
+          let actionLabel = args["actionLabel"] as? String ?? ""
+          let actionTarget = args["actionTarget"] as? String ?? ""
+          let hasAction = !actionLabel.isEmpty && !actionTarget.isEmpty
+          let look = args["look"] as? [String: Any]
+          let keep = look?["keep"] as? Bool == true
+          let keepCard = hasAction || keep
           // A tap opens the job's screen; the button its own target.
+          // Plain success summaries clear on foreground open after 12 s;
+          // cards with an action button or failure/paused flag stay.
           post(
             id: id, title: args["title"] as? String ?? "", body: body,
             navigate: Self.defaultTarget(job: args["job"] as? String ?? ""),
-            actionLabel: args["actionLabel"] as? String ?? "",
-            actionTarget: args["actionTarget"] as? String ?? "", sound: false, result: result)
+            actionLabel: actionLabel,
+            actionTarget: actionTarget, sound: false,
+            summaryTimeoutMs: keepCard ? 0 : Self.summaryTimeoutMs,
+            keep: keepCard,
+            result: result)
         }
       } else { result(nil) }
     case "cancelAlertNotification":
@@ -226,7 +243,8 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
 
   private func post(
     id: String, title: String, body: String, navigate: String,
-    actionLabel: String, actionTarget: String, sound: Bool, timeoutMs: Int = 0, replyTo: String = "",
+    actionLabel: String, actionTarget: String, sound: Bool, timeoutMs: Int = 0,
+    summaryTimeoutMs: Int = 0, keep: Bool = false, replyTo: String = "",
     result: @escaping FlutterResult
   ) {
     let (req, category) = Self.request(
@@ -241,18 +259,23 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
       self.nextSeq += 1
       let seq = self.nextSeq
       self.latestSeq[id] = seq
-      let expires = Date().addingTimeInterval(Double(timeoutMs) / 1000)
-
-      func submit(_ quiet: Bool) {
+      let submit: (Bool) -> Void = { suppressSound in
         var request = req
         if let content = req.content.mutableCopy() as? UNMutableNotificationContent {
           content.userInfo[Self.seqKey] = seq
-          if quiet { content.sound = nil }
+          if suppressSound { content.sound = nil }
+          if keep { content.userInfo[Self.keepKey] = true }
           if timeoutMs > 0 {
+            let expires = Date().addingTimeInterval(Double(timeoutMs) / 1000)
             content.userInfo["maian.expires"] = expires.timeIntervalSince1970
             let work = DispatchWorkItem { [weak self = self] in self?.remove(id) }
             self.expiryTimers[id] = work
             self.centerQueue.asyncAfter(deadline: .now() + Double(timeoutMs) / 1000, execute: work)
+          } else if summaryTimeoutMs > 0 {
+            // Plain finished-job summaries stay visible until the app returns
+            // to the foreground (no background timer deletes unread cards).
+            let expires = Date().addingTimeInterval(Double(summaryTimeoutMs) / 1000)
+            content.userInfo[Self.summaryExpiresKey] = expires.timeIntervalSince1970
           }
           request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
         }
@@ -265,7 +288,6 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
           }
         }
       }
-
       // Match Android's setOnlyAlertOnce(true) on CHANNEL_FRIENDS: replacing an
       // already-delivered unread card from the same friend updates quietly.
       if sound && id.hasPrefix("alert.friend:") {
@@ -303,15 +325,63 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
     }
   }
 
-  public func discardExpired() {
+  /// Whether a delivered notification should be cleared when the app opens.
+  /// Removes expired confirmations and old plain finished-job summaries, while
+  /// never clearing friend messages or alerts/summaries that still need attention.
+  static func shouldDiscardOnOpen(
+    id: String,
+    info: [AnyHashable: Any],
+    deliveredAt: Date,
+    now: Date = Date()
+  ) -> Bool {
+    if info[keepKey] as? Bool == true { return false }
+    let nowTs = now.timeIntervalSince1970
+    if let expires = info["maian.expires"] as? Double {
+      return expires <= nowTs
+    }
+    if let summaryExpires = info[summaryExpiresKey] as? Double {
+      return summaryExpires <= nowTs
+    }
+    // Legacy plain finished-job summaries delivered before summaryExpiresKey.
+    if id.hasPrefix("progress.") {
+      let actionTarget = info[actionTargetKey] as? String ?? ""
+      if actionTarget.isEmpty {
+        return now.timeIntervalSince(deliveredAt) >= Double(summaryTimeoutMs) / 1000
+      }
+    }
+    return false
+  }
+
+  /// Guards `discardExpired` against deleting a fresher notification posted
+  /// under the same identifier while `getDeliveredNotifications` was in flight.
+  static func shouldDiscardSnapshot(
+    id: String,
+    info: [AnyHashable: Any],
+    deliveredAt: Date,
+    latestSeq: Int?,
+    now: Date = Date()
+  ) -> Bool {
+    if let latest = latestSeq, (info[seqKey] as? Int) != latest {
+      return false
+    }
+    return shouldDiscardOnOpen(id: id, info: info, deliveredAt: deliveredAt, now: now)
+  }
+
+  public func discardExpired(now: Date = Date()) {
     let center = UNUserNotificationCenter.current()
     center.getDeliveredNotifications { notifications in
       self.centerQueue.async {
         let ids = notifications.compactMap { n -> String? in
           let id = n.request.identifier
-          guard self.expiryTimers[id] == nil,
-                let expires = n.request.content.userInfo["maian.expires"] as? Double,
-                expires <= Date().timeIntervalSince1970 else { return nil }
+          guard Self.shouldDiscardSnapshot(
+            id: id,
+            info: n.request.content.userInfo,
+            deliveredAt: n.date,
+            latestSeq: self.latestSeq[id],
+            now: now
+          ) else { return nil }
+          self.expiryTimers.removeValue(forKey: id)?.cancel()
+          self.latestSeq.removeValue(forKey: id)
           return id
         }
         if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }

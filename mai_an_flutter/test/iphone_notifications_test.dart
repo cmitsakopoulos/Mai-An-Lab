@@ -1,7 +1,7 @@
-// Dart contract guard for N3 (friend alerts use the 'friend' channel and
-// respect notify.off / notify.muted). Native iOS sound, burst silence, and
-// willPresent wiring are verified in host_harness/notifications_main.swift
-// and ios/RunnerTests/RunnerTests.swift.
+// Dart-side contract tests for N3 (friend alert channel + mute/switch gating)
+// and F2/N4 (ProgressNotifier.finish passes look['keep'] for failure/paused
+// summaries so iOS never auto-expires them). Native N3/N2/N4/N5 wiring is
+// exercised by host_harness/test_notifications.sh and RunnerTests.swift.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maian_native/maian_native.dart';
 import 'package:mai_an_lab/core/notify.dart';
@@ -10,6 +10,7 @@ import 'package:mai_an_lab/sync/friends_phone.dart';
 
 class _RecordingBridge implements NotificationBridge {
   final alerts = <Map<String, Object?>>[];
+  final progress = <Map<String, Object?>>[];
 
   @override
   Stream<NotificationAction> get actions => const Stream.empty();
@@ -26,7 +27,12 @@ class _RecordingBridge implements NotificationBridge {
     String? actionLabel,
     String? actionTarget,
     Map<String, Object?> look = const {},
-  }) async {}
+  }) async => this.progress.add({
+    'job': job,
+    'content': content,
+    'done': done,
+    'look': look,
+  });
 
   @override
   Future<void> showAlert({
@@ -53,7 +59,7 @@ void main() {
   tearDown(() => Notices.bridge = null);
 
   test(
-    'N3: friend alerts use friend channel while confirm/problem/done do not',
+    'N3 contract: friend alerts use friend channel while confirm/problem/done do not',
     () {
       notify('Ana', 'hello', kind: NoticeKind.friend, key: 'friend:ana');
       notify('Library', 'Saved', kind: NoticeKind.confirm);
@@ -68,18 +74,37 @@ void main() {
     },
   );
 
-  test('N3: friend switches and muted friends gate friend notices', () {
-    final state = <String, Object?>{
-      'notify': {
-        'off': ['listen', 'playlist'],
-        'muted': ['bob'],
-      },
-    };
-    expect(PhoneFriends.wants(state, 'message', 'ana'), isTrue);
-    expect(PhoneFriends.wants(state, 'message', 'bob'), isFalse);
-    expect(PhoneFriends.wants(state, 'song', 'bob'), isFalse);
-    expect(PhoneFriends.wants(state, 'listen', 'ana'), isFalse);
-    expect(PhoneFriends.wants(state, 'playlist'), isFalse);
-    expect(PhoneFriends.wants(state, 'request'), isTrue);
+  test(
+    'N3 contract: friend switches and muted friends gate friend notices',
+    () {
+      final state = <String, Object?>{
+        'notify': {
+          'off': ['listen', 'playlist'],
+          'muted': ['bob'],
+        },
+      };
+      expect(PhoneFriends.wants(state, 'message', 'ana'), isTrue);
+      expect(PhoneFriends.wants(state, 'message', 'bob'), isFalse);
+      expect(PhoneFriends.wants(state, 'song', 'bob'), isFalse);
+      expect(PhoneFriends.wants(state, 'listen', 'ana'), isFalse);
+      expect(PhoneFriends.wants(state, 'playlist'), isFalse);
+      expect(PhoneFriends.wants(state, 'request'), isTrue);
+    },
+  );
+
+  test('F2: ProgressNotifier.finish marks kept failure summaries in look', () {
+    final plain = ProgressNotifier('backup', 'Backup', bridge: bridge)
+      ..stage('Uploading…');
+    plain.finish('Backup saved');
+    final plainDone = bridge.progress.last;
+    expect(plainDone['done'], isTrue);
+    expect((plainDone['look'] as Map)['keep'], isNull);
+
+    final failed = ProgressNotifier('backup', 'Backup', bridge: bridge)
+      ..stage('Uploading…');
+    failed.finish('Backup failed: offline', null, null, true);
+    final failedDone = bridge.progress.last;
+    expect(failedDone['done'], isTrue);
+    expect((failedDone['look'] as Map)['keep'], isTrue);
   });
 }

@@ -322,7 +322,7 @@ class HouseholdDownloads extends ChangeNotifier {
     ];
     for (final job in latest.where((j) => j.requestedBy == me)) {
       if (job.phase.terminal) {
-        _cards.remove(job.uid)?.finish(line(job));
+        _cards.remove(job.uid)?.finish(line(job), null, null, !job.saved);
         continue;
       }
       final card = _cards.putIfAbsent(
