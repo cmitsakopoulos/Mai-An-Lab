@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart'
     show FormatProfile, LinkPace, StreamWatch;
 import 'package:mai_an_lab/convert/transcoder.dart';
+import 'package:mai_an_lab/core/db_worker.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/stream/stream_converter.dart';
@@ -15,6 +16,29 @@ import 'package:mai_an_lab/sync/rpc.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'fixtures.dart';
+
+Future<String> _lookup(DbWorker db, String path) => db.run(
+  (sql) => sql.select('SELECT ? AS path', [path]).single['path'] as String,
+);
+
+// Observe the actual handles without relying on /dev/fd or deletion semantics.
+class _TrackedFile extends Fake implements File {
+  _TrackedFile(this.file, this.handles);
+  final File file;
+  final List<RandomAccessFile> handles;
+
+  @override
+  RandomAccessFile openSync({FileMode mode = FileMode.read}) {
+    final handle = file.openSync(mode: mode);
+    handles.add(handle);
+    return handle;
+  }
+}
+
+class _Call extends Fake implements RpcContext {
+  @override
+  bool cancelled = false;
+}
 
 void main() {
   late Directory dir;
@@ -361,23 +385,32 @@ void main() {
     late TranscodeBatteryStatus? power;
     late bool fails;
 
-    StreamConverter converter() => StreamConverter(
-      dir: Directory('${dir.path}/conv'),
-      keep: 2,
-      battery: () async => power,
-      toAac: (src, dst, kbps) async {
-        made.add((src, kbps));
-        if (fails) {
-          return const TranscodeOutcome.failure(reason: 'no encoder');
-        }
-        File(dst).writeAsStringSync('aac$kbps');
-        return const TranscodeOutcome.success(
-          outputPath: '',
-          durationMs: 1,
-          inputDurationMs: 1,
+    final stamp = DateTime.utc(2024);
+
+    StreamConverter converter({int keep = 2, Completer<void>? gate}) =>
+        StreamConverter(
+          dir: Directory('${dir.path}/conv'),
+          keep: keep,
+          battery: () async => power,
+          toAac: (src, dst, kbps) async {
+            made.add((src, kbps));
+            if (fails) {
+              return const TranscodeOutcome.failure(reason: 'no encoder');
+            }
+            File(dst)
+              ..writeAsStringSync('aac$kbps')
+              ..setLastModifiedSync(stamp);
+            if (gate != null) {
+              if (made.length == 2) gate.complete();
+              await gate.future;
+            }
+            return const TranscodeOutcome.success(
+              outputPath: '',
+              durationMs: 1,
+              inputDurationMs: 1,
+            );
+          },
         );
-      },
-    );
 
     setUp(() {
       made = [];
@@ -510,15 +543,265 @@ void main() {
       );
     });
 
-    test('keeps the newest few', () async {
+    test('keeps the newest few even when timestamps tie', () async {
       final conv = converter();
-      for (final kbps in ['aac_320k', 'aac_256k', 'aac_192k']) {
-        await conv.convert(song.path, FormatProfile.tryParse(kbps)!);
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+      final paths = <String>[];
+      for (final tier in [
+        FormatProfile.high,
+        FormatProfile.aac256,
+        FormatProfile.aac192,
+      ]) {
+        paths.add(await conv.convert(song.path, tier));
       }
-      final left = Directory('${dir.path}/conv').listSync().map((e) => e.path);
-      expect(left, hasLength(2));
-      expect(left.any((p) => p.endsWith('-320.m4a')), isFalse);
+      expect(
+        conv.dir.listSync().map((e) => e.path),
+        unorderedEquals(paths.skip(1)),
+      );
     });
+
+    test('a cache must have room for the returned copy', () {
+      expect(() => converter(keep: 0), throwsRangeError);
+      expect(() => converter(keep: -1), throwsRangeError);
+    });
+
+    test('overlapping ranges can share one cache slot', () async {
+      // Release both encodes together. The third request shares the first.
+      final conv = converter(keep: 1, gate: Completer<void>());
+      final svc = service(conv: conv);
+      final parts = await Future.wait([
+        for (final tier in [192, 256, 192])
+          svc.range({
+            'sha': 'aa',
+            'start': 0,
+            'length': 6,
+            'as': 'aac_${tier}k',
+          }),
+      ]);
+      expect(parts.map((p) => p['handle']), ['aac192', 'aac256', 'aac192']);
+      expect(made.map((m) => m.$2), unorderedEquals([192, 256]));
+      expect(conv.dir.listSync(), hasLength(1));
+      expect(song.readAsStringSync(), '0123456789');
+    });
+
+    test(
+      'AAC handles close on completion, upload failure and cancellation',
+      () async {
+        final conv = converter();
+        final handles = <RandomAccessFile>[];
+        final call = _Call();
+        var failUpload = false;
+        var cancelAfterOpen = false;
+        final svc = FileRangeService(
+          find: ({sha, loc, path}) async => {'path': song.path},
+          convert: (path, tier, {open}) => conv.convert(
+            path,
+            tier,
+            open: (copy) {
+              open!(_TrackedFile(copy, handles));
+              if (cancelAfterOpen) call.cancelled = true;
+            },
+          ),
+          upload: () => (bytes, _) async {
+            if (failUpload) throw StateError('upload failed');
+            return String.fromCharCodes(bytes);
+          },
+        );
+        final request = {
+          'sha': 'aa',
+          'as': 'aac_256k',
+          'start': 3,
+          'length': 3,
+        };
+        expect((await svc.range(request))['handle'], '256');
+        failUpload = true;
+        await expectLater(svc.range(request), throwsStateError);
+        failUpload = false;
+        cancelAfterOpen = true;
+        await expectLater(
+          svc.range(request, call),
+          throwsA(
+            isA<RpcException>().having(
+              (e) => e.code,
+              'code',
+              RpcException.cancelled,
+            ),
+          ),
+        );
+        expect(handles, hasLength(3));
+        for (final handle in handles) {
+          expect(handle.lengthSync, throwsA(isA<FileSystemException>()));
+        }
+        expect(made, [(song.path, 256)]);
+      },
+    );
+
+    test(
+      'a failed open does not fail another range sharing the encode',
+      () async {
+        final conv = converter();
+        final failed = conv.convert(
+          song.path,
+          FormatProfile.aac256,
+          open: (_) =>
+              throw const FileSystemException('synthetic open failure'),
+        );
+        final other = service(
+          conv: conv,
+        ).range({'sha': 'aa', 'as': 'aac_256k', 'start': 3, 'length': 3});
+        await expectLater(failed, throwsA(isA<FileSystemException>()));
+        expect((await other)['handle'], '256');
+        expect(made, [(song.path, 256)]);
+      },
+    );
+
+    for (final keep in [1, 4]) {
+      for (final separate in [false, true]) {
+        final mode = separate ? 'separate DbWorker' : 'coordinated';
+        test('hits stay readable with $mode lookups, keep=$keep', () async {
+          final db = await DbWorker.open(':memory:', readOnly: false);
+          addTearDown(db.close);
+          final songs = [
+            for (var i = 0; i <= keep; i++)
+              File('${dir.path}/song$i.wav')..writeAsStringSync('song$i'),
+          ];
+          final ready = Completer<void>(), publish = Completer<void>();
+          final conv = StreamConverter(
+            dir: Directory('${dir.path}/conv'),
+            keep: keep,
+            toAac: (src, dst, kbps) async {
+              made.add((src, kbps));
+              File(dst)
+                ..writeAsStringSync('aac-${File(src).readAsStringSync()}')
+                ..setLastModifiedSync(stamp);
+              if (src == songs.last.path) {
+                ready.complete();
+                await publish.future;
+              }
+              return const TranscodeOutcome.success(
+                outputPath: '',
+                durationMs: 1,
+                inputDurationMs: 1,
+              );
+            },
+          );
+          final waiting = [
+            for (var i = 0; i < keep; i++) Completer<Map<String, Object?>>(),
+          ];
+          final rpc = RpcRegistry();
+          var hot = false;
+          FileRangeService(
+            find: ({sha, loc, path}) async {
+              final i = int.parse(sha!);
+              final at = await _lookup(db, songs[i].path);
+              if (hot && i == keep - 1) {
+                // Release all lookups together or let each worker reply through.
+                if (!separate) {
+                  for (var j = 0; j < keep; j++) {
+                    waiting[j].complete({'path': songs[j].path});
+                  }
+                }
+                publish.complete();
+              }
+              if (hot && !separate) return waiting[i].future;
+              return {'path': at};
+            },
+            convert: conv.convert,
+            upload: () =>
+                (bytes, _) async => String.fromCharCodes(bytes),
+          ).registerRpc(rpc);
+          expect(rpc.can['file.range'], 2);
+          Future<void> read(int i) async {
+            final reply = Completer<Map<String, Object?>>();
+            rpc.handleCall({
+              'id': '$i',
+              'm': 'file.range',
+              'p': {'sha': '$i', 'start': 4, 'length': 8, 'as': 'aac_256k'},
+            }, reply.complete);
+            final result = await reply.future;
+            expect(result['ok'], isTrue, reason: '${result['err']}');
+            expect(result['data'], {
+              'handle': 'song$i',
+              'start': 4,
+              'length': 5,
+              'total': 9,
+            });
+          }
+
+          for (var i = 0; i < keep; i++) {
+            await read(i);
+          }
+          final cold = read(keep);
+          await ready.future;
+          hot = true;
+          await Future.wait([cold, for (var i = 0; i < keep; i++) read(i)]);
+          expect(rpc.inFlightCount, 0);
+          expect(made, [for (final f in songs) (f.path, 256)]);
+          expect(
+            conv.dir.listSync().map((e) => File(e.path).readAsStringSync()),
+            unorderedEquals([for (var i = 1; i <= keep; i++) 'aac-song$i']),
+          );
+          for (var i = 0; i <= keep; i++) {
+            expect(songs[i].readAsStringSync(), 'song$i');
+          }
+        });
+      }
+    }
+
+    test(
+      'after restart, file time then path break ties among old copies',
+      () async {
+        final first = converter(keep: 3);
+        final old = [
+          await first.convert(song.path, FormatProfile.aac192),
+          await first.convert(song.path, FormatProfile.aac256),
+        ]..sort();
+        final newer = await first.convert(song.path, FormatProfile.high);
+        File(newer).setLastModifiedSync(DateTime.utc(2025));
+        final next = converter(keep: 3);
+        final other = File('${dir.path}/other.m4a')
+          ..writeAsStringSync('original');
+        final added = await next.convert(other.path, FormatProfile.aac192);
+        expect(
+          next.dir.listSync().map((e) => e.path),
+          unorderedEquals([old.last, newer, added]),
+        );
+        expect(other.readAsStringSync(), 'original');
+      },
+    );
+
+    test(
+      'a hit refreshes recency and a new AAC is readable across ranges',
+      () async {
+        final conv = converter();
+        final first = await conv.convert(song.path, FormatProfile.high);
+        final second = await conv.convert(song.path, FormatProfile.aac256);
+        expect(await conv.convert(song.path, FormatProfile.high), first);
+        // A coarse filesystem cannot distinguish the hit. The next encoder
+        // output even predates both copies, as after a clock change.
+        for (final path in [first, second]) {
+          File(path).setLastModifiedSync(DateTime.utc(2025));
+        }
+        final svc = service(conv: conv);
+        for (final start in [0, 3, 0]) {
+          final part = await svc.range({
+            'sha': 'aa',
+            'start': start,
+            'length': 3,
+            'as': 'aac_192k',
+          });
+          expect(part, {
+            'handle': start == 0 ? 'aac' : '192',
+            'start': start,
+            'length': 3,
+            'total': 6,
+          });
+        }
+        expect(File(first).readAsStringSync(), 'aac320');
+        expect(File(second).existsSync(), isFalse);
+        expect(conv.dir.listSync(), hasLength(2));
+        expect(made.map((m) => m.$2), [320, 256, 192]);
+        expect(song.readAsStringSync(), '0123456789');
+      },
+    );
   });
 }

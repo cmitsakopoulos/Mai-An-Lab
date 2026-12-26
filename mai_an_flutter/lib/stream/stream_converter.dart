@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,6 +7,8 @@ import 'package:mai_an_core/catalogue.dart' show FormatProfile;
 
 import '../convert/transcoder.dart';
 import '../sync/rpc.dart';
+
+typedef _Request = ({Completer<String> result, void Function(File)? open});
 
 /// The phone's smaller copies for the computer's player (5.3 stream
 /// quality): one of its own files converted whole to AAC 320, 256 or 192,
@@ -19,7 +22,9 @@ class StreamConverter {
     required this.toAac,
     this.battery,
     this.keep = 4,
-  });
+  }) {
+    if (keep < 1) throw RangeError.range(keep, 1, null, 'keep');
+  }
 
   final Directory dir;
 
@@ -31,10 +36,26 @@ class StreamConverter {
   final Future<TranscodeBatteryStatus?> Function()? battery;
   final int keep;
 
-  final _making = <String, Future<String>>{};
+  final _making = <String, List<_Request>>{};
 
-  /// The path of [path] converted to [as].
-  Future<String> convert(String path, FormatProfile as) async {
+  // File times can tie even across several requests. Remember actual use
+  // in insertion order, including hits, for at most [keep] distinct copies.
+  final _recent = <String>{};
+
+  void _touch(String path) {
+    _recent.remove(path);
+    _recent.add(path);
+    if (_recent.length > keep) _recent.remove(_recent.first);
+  }
+
+  /// The path of [path] converted to [as]. A later request can evict it.
+  /// For a range, [open] takes its own handle synchronously while the
+  /// cache still protects this copy, on both hits and publication.
+  Future<String> convert(
+    String path,
+    FormatProfile as, {
+    void Function(File)? open,
+  }) async {
     final kbps = switch (as) {
       FormatProfile.high ||
       FormatProfile.aac256 ||
@@ -55,15 +76,42 @@ class StreamConverter {
     final out = File('${dir.path}/$name-$kbps.m4a');
     if (out.existsSync()) {
       out.setLastModifiedSync(DateTime.now());
+      _touch(out.path);
+      open?.call(out);
       return out.path;
     }
-    final k = out.path;
-    return _making[k] ??= _make(path, out, kbps).whenComplete(() {
-      _making.remove(k);
-    });
+    final requests = _making.putIfAbsent(out.path, () => []);
+    final result = Completer<String>();
+    requests.add((result: result, open: open));
+    if (requests.length == 1) unawaited(_make(path, out, kbps));
+    return result.future;
   }
 
-  Future<String> _make(String path, File out, int kbps) async {
+  Future<void> _make(String path, File out, int kbps) async {
+    try {
+      final part = await _encode(path, out, kbps);
+      part.renameSync(out.path);
+      _touch(out.path);
+      _trim();
+    } catch (e, stack) {
+      for (final request in _making.remove(out.path)!) {
+        request.result.completeError(e, stack);
+      }
+      return;
+    }
+    // Share one encode, never a seek position. Open every waiting range
+    // before yielding to another trim. One failed open affects only its RPC.
+    for (final request in _making.remove(out.path)!) {
+      try {
+        request.open?.call(out);
+        request.result.complete(out.path);
+      } catch (e, stack) {
+        request.result.completeError(e, stack);
+      }
+    }
+  }
+
+  Future<File> _encode(String path, File out, int kbps) async {
     final b = await battery?.call();
     if (b != null && b.isLow && !b.plugged) {
       throw const RpcException(
@@ -83,23 +131,29 @@ class StreamConverter {
         r.reason ?? 'The phone couldn\'t convert it',
       );
     }
-    await File(part).rename(out.path);
-    _trim();
-    return out.path;
+    return File(part);
   }
+
+  // Only our completed copies can be evicted, never an arbitrary M4A.
+  static final _copyName = RegExp(r'^[0-9a-f]{20}-[0-9]+\.m4a$');
 
   /// Keeps the newest [keep] copies. The bridges stage each conversion
   /// beside its output as a hidden `.<name>.<job>.part.m4a`: one may be in
   /// flight now, so those are neither counted nor removed here.
   void _trim() {
     final all = [
-      for (final e in dir.listSync())
-        if (e is File &&
-            e.path.endsWith('.m4a') &&
-            !e.uri.pathSegments.last.startsWith('.'))
-          e,
-    ]..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
-    for (final f in all.skip(keep)) {
+      for (final e in dir.listSync(followLinks: false))
+        if (e is File && _copyName.hasMatch(e.uri.pathSegments.last)) e,
+    ];
+    if (all.length <= keep) return;
+    // Never evict the copy we're returning. For copies from a previous
+    // run we only have timestamps, with the path breaking ties.
+    final older = all.where((f) => !_recent.contains(f.path)).toList()
+      ..sort((a, b) {
+        final byTime = a.lastModifiedSync().compareTo(b.lastModifiedSync());
+        return byTime != 0 ? byTime : a.path.compareTo(b.path);
+      });
+    for (final f in older.take(all.length - keep)) {
       try {
         f.deleteSync();
       } catch (_) {}
