@@ -1103,6 +1103,12 @@ Tests updated: `friends_page_p1_test.dart` (Add a friend row, TTL pill),
 Checks run: analyze clean (2 old infos); full `flutter test` passes (1,675).
 Not yet seen on a Pixel.
 
+## iPhone tests: share the Hub, Friends and Settings smoke fixtures (IT1, proposed)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| IT1 | Exercise Hub and Settings with synthetic data, a fake platform and optional simulator captures in a temporary directory. | `mai_an_flutter/integration_test/iphone_53_catchup_smoke_test.dart`, `mai_an_flutter/test/iphone_hub_53_catchup_test.dart` | iOS | Phone review |
+
 ## Round 5: Phone Hub (R1–R6, 2026-12-19)
 
 The phone Hub becomes three blocks: friend activity on top, the network
