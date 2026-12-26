@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'analysis/library_analysis.dart';
 import 'assistant/assistant_controller.dart';
 import 'core/haptics.dart';
+import 'core/notification_health.dart';
 import 'core/notification_router.dart';
 import 'core/notify.dart';
 import 'data/library_repository.dart';
@@ -87,6 +88,7 @@ class AppShell extends StatefulWidget {
     this.searchHistory,
     this.onboarding,
     this.askMusicAccess = false,
+    this.setAppBadge,
   });
 
   final LibraryController library;
@@ -120,6 +122,10 @@ class AppShell extends StatefulWidget {
 
   /// Android: explain and ask for all-files access when it's missing.
   final bool askMusicAccess;
+
+  /// iOS: overrides [MaianNative.setBadgeCount] in tests.
+  @visibleForTesting
+  final Future<bool> Function(int count)? setAppBadge;
 
   @override
   State<AppShell> createState() => AppShellState();
@@ -217,6 +223,12 @@ class AppShellState extends State<AppShell> {
         ..onFollowEnd = (() => widget.player.value?.unfollow())
         ..onListenNote = (t) =>
             notify('Listening along', t, navigateTo: 'together');
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        f.addListener(_syncFriendBadge);
+        AppNotifications.instance.addListener(_retryFriendBadge);
+        _badgeLifecycle = AppLifecycleListener(onResume: _retryFriendBadge);
+        _syncFriendBadge();
+      }
       // Replies typed on message notifications: now, and any kept from
       // before the app was running.
       _replies = MaianNative.notificationActions.listen((a) {
@@ -269,6 +281,27 @@ class AppShellState extends State<AppShell> {
   }
 
   FriendLinkInbox? _friendLinks;
+  int? _lastBadgeCount;
+  int _badgeSyncSeq = 0;
+  AppLifecycleListener? _badgeLifecycle;
+
+  void _retryFriendBadge() => _syncFriendBadge(force: true);
+
+  void _syncFriendBadge({bool force = false}) {
+    final f = widget.settings?.sync?.friends;
+    if (f == null) return;
+    final count = PhoneFriends.badgeCountForState(f.state);
+    if (count == null) return;
+    if (!force && count == _lastBadgeCount) return;
+    final seq = ++_badgeSyncSeq;
+    unawaited(
+      (widget.setAppBadge ?? MaianNative.setBadgeCount)(count).then((ok) {
+        if (mounted && ok && seq == _badgeSyncSeq) {
+          _lastBadgeCount = count;
+        }
+      }),
+    );
+  }
 
   final _together = GlobalKey<TogetherScreenState>();
   StreamSubscription<NotificationAction>? _replies;
@@ -666,6 +699,10 @@ class AppShellState extends State<AppShell> {
     widget.router?.unregister('home');
     widget.router?.unregister('soulseek');
     if (widget.settings?.sync?.friends case final f?) {
+      f.removeListener(_syncFriendBadge);
+      AppNotifications.instance.removeListener(_retryFriendBadge);
+      _badgeLifecycle?.dispose();
+      _badgeLifecycle = null;
       widget.router
         ?..unregister('friends')
         ..unregister('together');

@@ -231,6 +231,22 @@ abstract final class MaianNative {
   static Future<String?> requestNotificationPermission() =>
       _ios ? _invokeMobile('requestNotificationPermission') : Future.value();
 
+  /// iOS: sets the app icon badge count (0 clears it). Returns true when the
+  /// OS accepted the update; false off iOS or when the update failed (for
+  /// example before notification permission is granted).
+  static Future<bool> setBadgeCount(int count) async {
+    if (!_ios) return false;
+    try {
+      await _channel.invokeMethod<Object?>('setBadgeCount', {
+        'count': count < 0 ? 0 : count,
+      });
+      return true;
+    } catch (e) {
+      debugPrint('MaianNative.setBadgeCount failed: $e');
+      return false;
+    }
+  }
+
   /// iOS: `{notifications, microphone, camera, localNetwork}`, each
   /// `granted`, `denied`, `restricted`, `provisional` or `notDetermined`.
   /// Reading the local network status asks for it the first time

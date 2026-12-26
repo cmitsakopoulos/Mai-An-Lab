@@ -417,6 +417,23 @@ class PhoneFriends extends ChangeNotifier {
   static bool wants(Map<String, Object?> s, String kind, [String? friend]) =>
       _wants(s, kind, friend);
 
+  /// The iPhone app icon badge count for [s] (N5): excludes muted friends and
+  /// switched-off alert categories when `alert_unread` is present, clears to
+  /// `0` when friends becomes unavailable/signed out, and returns `null`
+  /// while friends is still starting so an earlier badge isn't overwritten.
+  static int? badgeCountForState(Map<String, Object?> s) {
+    if (s['starting'] == true) return null;
+    if (s['available'] == false) return 0;
+    if (s.containsKey('alert_unread')) {
+      final raw = (s['alert_unread'] as num?)?.toInt() ?? 0;
+      return raw < 0 ? 0 : raw;
+    }
+    if (!s.containsKey('chat_unread')) return null;
+    if (!_wants(s, 'message') && !_wants(s, 'song')) return 0;
+    final raw = (s['chat_unread'] as num?)?.toInt() ?? 0;
+    return raw < 0 ? 0 : raw;
+  }
+
   static bool _wants(Map<String, Object?> s, String kind, [String? friend]) {
     final n = s['notify'];
     if (n is! Map) return true;
@@ -700,6 +717,24 @@ Future<Map<String, Object?>> Function(Database) _stopJob() => (db) async {
 /// Sent instead of a state: the player is wanted.
 const _wake = 'player';
 
+/// Unread incoming chat items that would alert the user (not from a muted
+/// friend and not in a switched-off alert category). Used for the iPhone app
+/// icon badge (N5) so muted friends and quiet categories do not light up the
+/// badge.
+@visibleForTesting
+int alertableUnreadOf(
+  Iterable<FriendMessageRecord> incoming,
+  Map<String, Object?> state,
+) {
+  var n = 0;
+  for (final m in incoming) {
+    if (m.read || m.outgoing || !kChatTypes.contains(m.type)) continue;
+    final kind = m.type == FriendType.songCard ? 'song' : 'message';
+    if (PhoneFriends.wants(state, kind, m.friend)) n++;
+  }
+  return n;
+}
+
 final _held = Expando<_WorkerFriends>('friends');
 
 class _WorkerFriends {
@@ -718,7 +753,14 @@ class _WorkerFriends {
 
   /// What the pages show. A phone makes the household key when it names the
   /// household, so it can always sign.
-  Map<String, Object?> shown() => {...rt.toJson(), 'can_sign': true};
+  Map<String, Object?> shown() {
+    final j = rt.toJson();
+    return {
+      ...j,
+      'can_sign': true,
+      'alert_unread': alertableUnreadOf(rt.store.messages(outgoing: false), j),
+    };
+  }
 
   /// Something changed: a burst of changes is told once.
   void changed() => _soon ??= Timer(const Duration(milliseconds: 30), () {

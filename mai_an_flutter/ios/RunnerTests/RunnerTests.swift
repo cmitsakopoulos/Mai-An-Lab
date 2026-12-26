@@ -459,6 +459,25 @@ final class RunnerTests: XCTestCase {
     XCTAssertEqual(MaianNotifications.defaultTarget(job: "analysis"), "library")
   }
 
+  func testSetBadgeCountClampsAndClears() {
+    let n = MaianNotifications()
+    var recorded: [Int] = []
+    n.badgeSetter = { count, result in
+      recorded.append(count)
+      result(nil)
+    }
+    for (arg, expected) in [(3, 3), (0, 0), (-5, 0)] {
+      let exp = expectation(description: "badge \(arg)")
+      let handled = n.handle(FlutterMethodCall(methodName: "setBadgeCount", arguments: ["count": arg])) { _ in
+        exp.fulfill()
+      }
+      XCTAssertTrue(handled)
+      wait(for: [exp], timeout: 1)
+      XCTAssertEqual(recorded.last, expected)
+    }
+    XCTAssertEqual(recorded, [3, 0, 0])
+  }
+
   func testTapBeforeDartListensWaitsForIt() {
     let n = MaianNotifications()
     n.deliver("downloads")

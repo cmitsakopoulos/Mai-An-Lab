@@ -147,6 +147,25 @@ struct NotificationsHarnessMain {
       )
     }
 
+    // MARK: - N5: setBadgeCount sets unread count, clamps negatives, and clears on 0
+
+    do {
+      let n = MaianNotifications()
+      var badges: [Int] = []
+      n.badgeSetter = { count, result in
+        badges.append(count)
+        result(nil)
+      }
+      for raw in [4, 0, -2] {
+        var replied = false
+        let handled = n.handle(FlutterMethodCall(methodName: "setBadgeCount", arguments: ["count": raw])) { _ in
+          replied = true
+        }
+        check(handled && replied, "N5: setBadgeCount(\(raw)) handled")
+      }
+      check(badges == [4, 0, 0], "N5: badge sequence \(badges) == [4, 0, 0]")
+    }
+
     print("\(checks - failures)/\(checks) checks passed")
     exit(failures == 0 ? 0 : 1)
   }

@@ -52,6 +52,17 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
   var requestAdder: (UNNotificationRequest, @escaping (Error?) -> Void) -> Void = { req, done in
     UNUserNotificationCenter.current().add(req, withCompletionHandler: done)
   }
+  var badgeSetter: (Int, @escaping FlutterResult) -> Void = { count, result in
+    UNUserNotificationCenter.current().setBadgeCount(count) { error in
+      DispatchQueue.main.async {
+        if let error {
+          result(FlutterError(code: "BADGE", message: error.localizedDescription, details: nil))
+        } else {
+          result(nil)
+        }
+      }
+    }
+  }
 
   /// Installs [shared] as the delegate unless the app chose another one.
   public static func install() {
@@ -119,6 +130,8 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
         if opened { result(nil) }
         else { result(FlutterError(code: "SETTINGS", message: "Could not open notification settings.", details: nil)) }
       }
+    case "setBadgeCount":
+      badgeSetter(Self.badgeCount(from: args["count"]), result)
     case "notificationPermission":
       Self.status { result($0) }
     case "requestNotificationPermission":
@@ -140,6 +153,10 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
   /// Alerts and Friends channels); confirmations, problems and jobs stay silent.
   static func shouldPlaySound(args: [String: Any]) -> Bool {
     args["urgent"] as? Bool == true || (args["channel"] as? String) == "friend"
+  }
+
+  static func badgeCount(from raw: Any?) -> Int {
+    max(0, (raw as? NSNumber)?.intValue ?? 0)
   }
 
   /// The screen a job's card opens: ProgressNotifications.kt `navigateTargetFor`.
