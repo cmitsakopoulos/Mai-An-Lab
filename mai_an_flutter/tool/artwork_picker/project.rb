@@ -2,14 +2,16 @@
 require 'xcodeproj'
 require 'zlib'
 
-# One 900 x 600 magenta PNG. No input files or real photos.
+# Two 900 x 600 PNGs. No input files or real photos.
 def chunk(type, data)
   [data.bytesize].pack('N') + type + data + [Zlib.crc32(type + data)].pack('N')
 end
-rows = ("\0".b + "\xff\0\xff".b * 900) * 600
-File.binwrite('Synthetic.png', "\x89PNG\r\n\x1a\n".b +
-  chunk('IHDR', [900, 600, 8, 2, 0, 0, 0].pack('NNCCCCC')) +
-  chunk('IDAT', Zlib.deflate(rows)) + chunk('IEND', ''))
+{ 'Magenta' => "\xff\0\xff".b, 'Cyan' => "\0\xff\xff".b }.each do |name, rgb|
+  rows = ("\0".b + rgb * 900) * 600
+  File.binwrite("#{name}.png", "\x89PNG\r\n\x1a\n".b +
+    chunk('IHDR', [900, 600, 8, 2, 0, 0, 0].pack('NNCCCCC')) +
+    chunk('IDAT', Zlib.deflate(rows)) + chunk('IEND', ''))
+end
 
 project = Xcodeproj::Project.new('PhotoChecks.xcodeproj')
 target = project.new_target(:ui_test_bundle, 'PhotoChecks', :ios, '17.0')

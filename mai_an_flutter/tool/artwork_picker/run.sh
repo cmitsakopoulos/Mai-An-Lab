@@ -1,10 +1,9 @@
 #!/bin/sh
 # Run from a checkout on a Mac with Flutter, CocoaPods (xcodeproj
 # gem), Xcode and an iOS simulator runtime. Only the newly created device
-# receives the test app and synthetic image.
+# receives the test app and synthetic images.
 set -eu
 cd "$(dirname "$0")/../.."
-here="$PWD/tool/artwork_picker"
 work=$(mktemp -d "${TMPDIR:-/tmp}/artwork-ui.XXXXXX")
 device=
 cleanup() {
@@ -15,6 +14,9 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
+# Build both the app and the UI test from the same committed revision.
+git -C .. archive HEAD mai_an_flutter mai_an_core | tar -xf - -C "$work"
+here="$work/mai_an_flutter/tool/artwork_picker"
 cp "$here/ArtworkUITests.swift" "$work/"
 (
   cd "$work"
@@ -23,9 +25,6 @@ cp "$here/ArtworkUITests.swift" "$work/"
   fi
   ruby "$here/project.rb"
 )
-# Build in a disposable source tree to leave the app entry point, Podfile.lock
-# and any existing developer configuration alone. Tests run against HEAD.
-git -C .. archive HEAD mai_an_flutter mai_an_core | tar -xf - -C "$work"
 (
   cd "$work/mai_an_flutter"
   flutter pub get --offline
@@ -33,11 +32,13 @@ git -C .. archive HEAD mai_an_flutter mai_an_core | tar -xf - -C "$work"
     --no-pub --no-codesign -t tool/artwork_picker/main.dart
 )
 cd "$work"
+xcodebuild -project PhotoChecks.xcodeproj -scheme PhotoChecks -jobs 1 \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath Derived \
+  CODE_SIGNING_ALLOWED=NO ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES build-for-testing
 device=$(xcrun simctl create ArtworkFixture com.apple.CoreSimulator.SimDeviceType.iPhone-16)
 xcrun simctl boot "$device"
 xcrun simctl bootstatus "$device"
-xcrun simctl addmedia "$device" Synthetic.png
+xcrun simctl addmedia "$device" Magenta.png Cyan.png
 xcrun simctl install "$device" mai_an_flutter/build/ios/iphonesimulator/Runner.app
-xcodebuild -project PhotoChecks.xcodeproj -scheme PhotoChecks -jobs 2 \
-  -destination "platform=iOS Simulator,id=$device" -derivedDataPath Derived \
-  -parallel-testing-enabled NO test
+xcodebuild test-without-building -xctestrun Derived/Build/Products/*.xctestrun \
+  -destination "platform=iOS Simulator,id=$device" -jobs 1 -parallel-testing-enabled NO

@@ -39,10 +39,13 @@ cancellation, late callbacks, timeout and an unreadable provider.
 Run `tool/artwork_picker/run.sh` from `mai_an_flutter` with Xcode, an iOS
 simulator runtime, Flutter dependencies cached and CocoaPods installed. It
 builds the committed source in a temporary directory, creates an iPhone 16
-simulator and injects a synthetic image. XCUITest uses the real Photos UI and
-Flutter Edit sheet, cancels a second pick, swipes away a third, saves and
-checks the JPEG read back from a temporary library. The script removes the
-simulator on exit. Physical iPhone and live iCloud tests remain open.
+simulator and injects magenta and cyan images. The fixture uses the app’s
+local artwork lookup and keeps its own playlist across launches. XCUITest
+checks the cover pixels after picking, canceling, swiping away Photos,
+saving and reopening Edit, then terminates and relaunches Runner and checks
+the pixels again. The second image replaces the first on that same playlist.
+The script removes the simulator on exit. Physical iPhone and live iCloud
+tests remain open.
 
 ## Companion pairing instructions (CW1, 2026-12-26)
 
