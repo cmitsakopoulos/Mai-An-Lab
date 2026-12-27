@@ -443,6 +443,7 @@ void main() {
               ),
           ],
           yours: picked != StreamQuality.optimised,
+          auto: 'Optimised',
           setting: 'Optimised',
         ))
         ..pickQuality = (f) async => picked = f;

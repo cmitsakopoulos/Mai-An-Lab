@@ -97,6 +97,8 @@ export const ICON = {
   info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M12 11v5|M12 8h.01',
   list: 'M3 6h12|M3 12h12|M3 18h8|M19 15V6l3 1.5|M19 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M12 7v5l3 2',
+  auto: 'M20.5 12a8.5 8.5 0 0 1-15.3 5.2|M3.5 12A8.5 8.5 0 0 1 18.8 6.8|M19.5 3v4h-4|M4.5 21v-4h4|M9.5 15 12 8.5l2.5 6.5|M10.3 13h3.4',
+  eq: 'M4 10v4|M8 6v12|M12 3v18|M16 7v10|M20 10v4',
   wave: 'M3 12h3l3-7 4 14 3-7h5',
   plus: 'M12 5v14|M5 12h14',
   people: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2|M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8|M22 21v-2a4 4 0 0 0-3-3.87|M16 3.13a4 4 0 0 1 0 7.75',
@@ -393,11 +395,27 @@ function openSubMenu(parentBtn, items, focusFirst = false) {
   }
 }
 
+/// Choices side by side: an icon over a name and a few words, or beside them
+/// when [compact]. The one in use is framed and ticked; one that can't be
+/// picked says why in place of its words.
+function tileRow({tiles, compact, title}) {
+  return el('div', {class: 'tiles' + (compact ? ' compact' : ''), role: 'group', 'aria-label': title || null}, ...tiles.map(t => el('button', {
+    class: 'mi mtile' + (t.on ? ' on' : ''),
+    role: 'menuitemradio',
+    type: 'button',
+    'aria-checked': String(!!t.on),
+    disabled: !!t.why,
+    title: t.why || t.label,
+    onclick: () => { closeMenu(true); if (!t.on) t.run(); },
+  }, icon(t.icon), el('span', {}, el('b', {}, t.label), t.why || t.sub ? el('small', {}, t.why || (compact ? t.sub : t.sub.replace(' · ', '\n'))) : null), t.on ? icon('check') : null)));
+}
+
 function populateMenu(pop, items, isSub = false) {
   for (const it of cleanMenuItems(items)) {
     if (it === '-') { pop.append(el('div', {class: 'sep', role: 'separator'})); continue; }
     if (it.note) { pop.append(el('div', {class: 'note'}, it.note)); continue; }
-    if (it.head) { pop.append(el('div', {class: 'head'}, el('small', {}, it.head), el('b', {}, it.label), it.sub || it.live ? el('span', {class: it.live ? 'live' : null}, it.sub || '') : null)); continue; }
+    if (it.head) { pop.append(el('div', {class: 'head'}, el('small', {}, it.head), it.label ? el('b', {}, it.label) : null, it.sub || it.live ? el('span', {class: it.live ? 'live' : null}, it.sub || '') : null)); continue; }
+    if (it.tiles) { pop.append(tileRow(it)); continue; }
     if (it.children) {
       const chev = icon('chev');
       chev.classList.add('sub-chev');
@@ -444,7 +462,7 @@ export function openMenu(anchor, items, at) {
   const pop = el('div', {class: 'menu-pop', role: 'menu'});
   populateMenu(pop, typeof items === 'function' ? items(anchor) : items, false);
   showPop(pop, anchor, false, at);
-  const first = pop.querySelector('.mi:not(:disabled)'); if (first) first.focus();
+  const first = pop.querySelector('.mtile.on') || pop.querySelector('.mi:not(:disabled)'); if (first) first.focus();
 }
 
 export function openPicker(anchor, opts) {
@@ -555,7 +573,10 @@ document.addEventListener('keydown', e => {
   const activePop = subMenu && subMenu.pop.contains(document.activeElement) ? subMenu.pop : menuOpen.pop;
   const all = [...activePop.querySelectorAll('.mi:not(:disabled)')]; if (!all.length) return;
   const i = all.indexOf(document.activeElement);
-  const to = {ArrowDown: (i + 1) % all.length, ArrowUp: (i - 1 + all.length) % all.length, Home: 0, End: all.length - 1}[e.key];
+  // Tiles are side by side: Left and Right go along them too.
+  const tile = document.activeElement && document.activeElement.classList.contains('mtile');
+  const key = tile ? {ArrowRight: 'ArrowDown', ArrowLeft: 'ArrowUp'}[e.key] || e.key : e.key;
+  const to = {ArrowDown: (i + 1) % all.length, ArrowUp: (i - 1 + all.length) % all.length, Home: 0, End: all.length - 1}[key];
   if (to != null) { e.preventDefault(); e.stopImmediatePropagation(); all[to].focus(); }
 }, true);
 window.addEventListener('resize', () => closeMenu());

@@ -632,14 +632,55 @@ String streamAs(FormatProfile f) =>
     f == FormatProfile.aac256 ? 'aac256' : f.wire;
 
 /// The player's streaming quality list (5.3): Original and Optimised, the
-/// one in use [chosen]; [yours] when the player's pick holds, [setting]
-/// in words what the app would use here by itself, and why.
+/// one in use [chosen]; [yours] when the player's pick holds. [auto] is what
+/// the app would use here by itself, [setting] that with why.
 typedef QualityMenu = ({
   List<({FormatProfile quality, String title, String? detail, bool chosen})>
   picks,
   bool yours,
+  String auto,
   String setting,
 });
+
+/// The menu as it goes between the phone and a computer's page.
+extension QualityMenuJson on QualityMenu {
+  Map<String, Object?> toJson() => {
+    'yours': yours,
+    'auto': auto,
+    'setting': setting,
+    'picks': [
+      for (final e in picks)
+        {
+          'value': e.quality.wire,
+          'title': e.title,
+          'detail': e.detail,
+          'chosen': e.chosen,
+        },
+    ],
+  };
+
+  /// What [toJson] wrote; null for anything else.
+  static QualityMenu? read(Object? v) {
+    if (v is! Map) return null;
+    String text(Object? v) => v is String ? v : '';
+    return (
+      picks: [
+        for (final e in v['picks'] as List? ?? const [])
+          if (e is Map)
+            if (StreamQuality.pickOf(e['value']) case final f?)
+              (
+                quality: f,
+                title: text(e['title']),
+                detail: e['detail'] as String?,
+                chosen: e['chosen'] == true,
+              ),
+      ],
+      yours: v['yours'] == true,
+      auto: text(v['auto']),
+      setting: text(v['setting']),
+    );
+  }
+}
 
 /// What the person chose for streaming (5.3 stream quality), the same on
 /// the phone and the computer. There are two qualities: Original, the file
@@ -722,28 +763,29 @@ class StreamQuality {
         (
           quality: FormatProfile.original,
           title: words(null),
-          detail: [
-            'The file as it is',
-            if (copy != null) copy.label,
-            if (copy?.size case final n?) megabytes(n),
-          ].join(' · '),
+          detail: copy == null
+              ? null
+              : [
+                  copy.label,
+                  if (copy.size case final n?) megabytes(n),
+                ].join(' · '),
           chosen: !pinned && now == null,
         ),
         (
           quality: optimised,
           title: words(optimised),
           detail: small
-              ? 'This one is small already, so it plays as it is'
+              ? 'Small already'
               : [
-                  'Starts sooner',
                   sends.transferLabel,
                   if (copy?.duration case final d? when d > 0)
-                    'about ${megabytes((d * 256000 / 8).round())}',
+                    '~${megabytes((d * 256000 / 8).round())}',
                 ].join(' · '),
           chosen: !pinned && now != null,
         ),
       ],
       yours: pick != null,
+      auto: words(set),
       setting: '${words(set)}: ${_because(relayed: relayed, metered: metered)}',
     );
   }

@@ -580,6 +580,26 @@ button.more[aria-expanded=true]{color:var(--ink);background:var(--card2);opacity
 .menu-pop .mi.two.on>svg:first-child{color:var(--accent)}
 .menu-pop .note{padding:6px 10px 4px;font-size:11.5px;color:var(--mute);line-height:1.4}
 
+/* Choices side by side: the player's quality and Plays on. */
+.menu-pop:has(.tiles){width:340px;max-width:calc(100vw - 16px);padding:8px}
+.menu-pop:has(.tiles) .head{border:0;margin:0;padding:4px 6px 8px}
+.menu-pop:has(.tiles) .note{padding:7px 6px 3px}
+.menu-pop .tiles{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(96px,1fr);gap:6px;overflow-x:auto}
+.menu-pop .tiles.compact{grid-auto-columns:minmax(148px,1fr)}
+.menu-pop .mtile{position:relative;flex-direction:column;justify-content:flex-start;gap:5px;min-width:0;padding:11px 6px 9px;border-radius:10px;
+  border:1.5px solid transparent;background:var(--card2);text-align:center;transition:background .15s,border-color .15s}
+.menu-pop .mtile>svg:first-child{width:22px;height:22px;color:var(--ink);opacity:.82}
+.menu-pop .mtile>span{min-width:0;max-width:100%}
+.menu-pop .mtile b{display:block;font-size:12.5px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.menu-pop .mtile.mi small{max-width:none;font-weight:450;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:pre-line;font-size:11px;line-height:1.3;color:var(--mute)}
+.menu-pop .mtile:hover:not(:disabled),.menu-pop .mtile:focus-visible{background:var(--card3)}
+.menu-pop .mtile:focus-visible{border-color:var(--ink)}
+.menu-pop .mtile.on,.menu-pop .mtile.on:hover{background:var(--accent-soft);border-color:var(--accent)}
+.menu-pop .mtile.on>svg:first-child{color:var(--accent);opacity:1}
+.menu-pop .mtile>svg:last-child:not(:first-child){position:absolute;top:6px;right:6px;width:12px;height:12px;stroke-width:3;color:var(--accent)}
+.menu-pop .compact .mtile{flex-direction:row;align-items:center;gap:9px;padding:8px 10px;text-align:left}
+.menu-pop .compact .mtile>svg:first-child{width:19px;height:19px}
+
 /* the phone's queue (v3 step 4) */
 .qd{position:fixed;top:0;right:0;bottom:0;z-index:40;width:min(400px,94vw);display:flex;flex-direction:column;
   background:var(--card);border-left:1px solid var(--line2);

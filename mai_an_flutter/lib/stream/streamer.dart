@@ -216,12 +216,11 @@ class SongStreamer extends ChangeNotifier {
 
   /// Picks the quality in the player (5.3): kept for the songs that
   /// follow, until it is picked again, the setting changes, or the phone
-  /// moves between a metered network and an unmetered one. Null, or what
-  /// the setting gives here: back to the setting.
+  /// moves between a metered network and an unmetered one. Null: back to
+  /// the setting.
   Future<void> pickQuality(FormatProfile? f) async {
-    final back = f == null || f == (settingNow ?? FormatProfile.original);
-    await _savePref(StreamQuality.pickPref, back ? '' : f.wire);
-    await _savePref(_pickMeteredPref, back ? '' : '${_net.metered}');
+    await _savePref(StreamQuality.pickPref, f?.wire ?? '');
+    await _savePref(_pickMeteredPref, f == null ? '' : '${_net.metered}');
     notifyListeners();
   }
 

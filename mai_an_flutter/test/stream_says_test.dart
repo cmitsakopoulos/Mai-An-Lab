@@ -9,6 +9,7 @@ import 'package:mai_an_core/catalogue.dart'
     show
         CopyChoice,
         FormatProfile,
+        QualityMenuJson,
         SongCopy,
         StreamQuality,
         StreamStage,
@@ -133,6 +134,21 @@ void main() {
       home: home,
     ),
   );
+
+  /// The one tile of [group] that is in use.
+  String? ticked([int group = 0]) => find
+      .descendant(
+        of: find
+            .ancestor(
+              of: find.byIcon(Icons.check_circle_rounded),
+              matching: find.byType(InkWell),
+            )
+            .at(group),
+        matching: find.byType(Text),
+      )
+      .evaluate()
+      .map((e) => (e.widget as Text).data)
+      .firstOrNull;
 
   Slider bar(WidgetTester tester) => tester.widget(find.byType(Slider));
 
@@ -324,14 +340,18 @@ void main() {
 
     await open();
     await _shot(tester, 'menu');
-    expect(find.text('Playing now'), findsOneWidget);
     expect(find.text('Optimised · Opus 256'), findsOneWidget);
     expect(find.text('From Studio Mac'), findsOneWidget);
-    expect(find.textContaining('FLAC 24/96'), findsOneWidget);
-    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    expect(find.text('FLAC 24/96\n112 MB'), findsOneWidget);
+    expect(ticked(), 'Auto');
+    // Side by side, and low.
+    expect(
+      tester.getCenter(find.text('Auto')).dy,
+      tester.getCenter(find.text('Original')).dy,
+    );
+    expect(tester.getSize(find.byType(BottomSheet)).height, lessThan(240));
     // One copy: nothing to choose there.
-    expect(find.text('Play this song from'), findsNothing);
-    expect(find.text('Let the app choose'), findsNothing);
+    expect(find.textContaining('Play it from'), findsNothing);
     await tester.tap(find.text('Original'));
     await tester.pumpAndSettle();
     expect(picked, [FormatProfile.original]);
@@ -340,7 +360,8 @@ void main() {
     await open();
     await _shot(tester, 'menu_yours');
     expect(find.text('Original · FLAC 24/96'), findsOneWidget);
-    await tester.tap(find.text('Let the app choose'));
+    expect(ticked(), 'Original');
+    await tester.tap(find.text('Auto'));
     await tester.pumpAndSettle();
     expect(picked, [FormatProfile.original, null]);
     await tester.pumpWidget(const SizedBox());
@@ -360,7 +381,7 @@ void main() {
         'loc': kind,
         'path': '/x.flac',
         'title': 'FLAC 24/96',
-        'detail': '112 MB · $device',
+        'size': 112000000,
         'device_name': device,
         'kind': kind,
         'here': kind == 'folder',
@@ -371,21 +392,7 @@ void main() {
           copy('folder', 'Studio Mac', !phones),
           if (phones) copy('phone', 'Pixel', true),
         ],
-        'quality': phones
-            ? {
-                'yours': q.yours,
-                'setting': q.setting,
-                'picks': [
-                  for (final e in q.picks)
-                    {
-                      'value': e.quality.wire,
-                      'title': e.title,
-                      'detail': e.detail,
-                      'chosen': e.chosen,
-                    },
-                ],
-              }
-            : null,
+        'quality': phones ? q.toJson() : null,
       };
     }
 
@@ -442,10 +449,10 @@ void main() {
 
     await open();
     await _shot(tester, 'there');
-    expect(find.text('Playing on Studio Mac'), findsNWidgets(2));
     expect(find.text('Original · FLAC 24/96'), findsOneWidget);
-    expect(find.text('From this phone'), findsOneWidget);
-    expect(find.text('Play this song from'), findsOneWidget);
+    expect(find.text('Playing on Studio Mac, from this phone'), findsOneWidget);
+    expect((ticked(), ticked(1)), ('Auto', 'Pixel'));
+    expect(tester.getSize(find.byType(BottomSheet)).height, lessThan(330));
     await tester.tap(find.text('Optimised'));
     await hear();
     expect(sent, [
@@ -457,15 +464,16 @@ void main() {
 
     await open();
     await _shot(tester, 'there_yours');
-    expect(find.textContaining('Your choice for Studio Mac'), findsOneWidget);
-    await tester.tap(find.text('Let the app choose'));
+    expect(ticked(), 'Optimised');
+    expect(find.textContaining('For the next songs too'), findsOneWidget);
+    await tester.tap(find.text('Auto'));
     await hear();
     expect(sent.last, {'op': 'quality', 'quality': null});
     expect(find.byIcon(Icons.tune_rounded), findsNothing);
 
     // Another copy, for this play.
     await open();
-    await tester.tap(find.text('112 MB · Studio Mac'));
+    await tester.tap(find.text('Studio Mac'));
     await hear();
     expect(sent.last, {'op': 'copy', 'loc': 'folder', 'path': '/x.flac'});
 
@@ -489,7 +497,7 @@ void main() {
     await hear();
     await open();
     await _shot(tester, 'there_own');
-    expect(find.text('From Studio Mac'), findsOneWidget);
+    expect(find.text('Playing on Studio Mac'), findsNWidgets(2));
     expect(find.textContaining('the only copy'), findsOneWidget);
     expect(find.text('Optimised'), findsNothing);
     await tester.tapAt(const Offset(200, 20));

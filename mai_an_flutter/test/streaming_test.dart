@@ -896,9 +896,11 @@ void main() {
     expect(st.qualityMenu(uid: 'u1').picks.where((e) => e.chosen), isEmpty);
     st.unpin();
 
-    // Picking what the setting gives is going back to it.
+    // Picking what the setting gives is a pick too; null goes back to it.
     await st.pickQuality(StreamQuality.optimised);
-    expect(st.quality.pick, isNull);
+    expect(st.quality.pick, StreamQuality.optimised);
+    await st.pickQuality(null);
+    expect((st.quality.pick, st.qualityMenu().auto), (null, 'Optimised'));
     await st.pickQuality(FormatProfile.original);
 
     // Another metered network keeps it; Wi-Fi ends it, with a notice.

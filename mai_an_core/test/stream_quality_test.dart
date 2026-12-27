@@ -287,8 +287,8 @@ void main() {
       final song = copy(9, bitDepth: 24, sampleRate: 96000, size: 112000000);
       var m = dflt.menu(relayed: false, metered: false, copy: song);
       expect([for (final e in m.picks) e.title], ['Original', 'Optimised']);
-      expect(m.picks[0].detail, 'The file as it is · FLAC 24/96 · 112 MB');
-      expect(m.picks[1].detail, 'Starts sooner · Opus 256 · about 6 MB');
+      expect(m.picks[0].detail, 'FLAC 24/96 · 112 MB');
+      expect(m.picks[1].detail, 'Opus 256 · ~6 MB');
       expect((ticked(m), m.yours), ('Original', false));
       m = dflt.menu(relayed: true, metered: false);
       expect(ticked(m), 'Optimised');
@@ -303,7 +303,7 @@ void main() {
       expect(ticked(m), isNull);
       // A file that is small already says so.
       m = dflt.menu(relayed: true, metered: false, copy: aac320);
-      expect(m.picks[1].detail, contains('small already'));
+      expect(m.picks[1].detail, 'Small already');
       // What an iPhone gets for it.
       m = dflt.menu(
         relayed: true,

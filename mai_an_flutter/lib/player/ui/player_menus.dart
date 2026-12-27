@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show CopyChoice, FormatProfile, QualityMenu, StreamQuality;
+    show CopyChoice, FormatProfile, QualityMenu, StreamQuality, sizeLabel;
 
 import '../../library/playlist_actions.dart';
 import '../../settings/friend_cards_ui.dart' show cardFriends, sendToFriend;
@@ -10,6 +10,7 @@ import '../../stream/stream_path.dart' show streamedSong;
 import '../../sync/friends_phone.dart' show PhoneFriends;
 import '../../ui/choice_menu.dart';
 import '../../ui/frost.dart';
+import '../../ui/tile_menu.dart';
 import '../../ui/tokens.dart';
 import '../computer_remote.dart';
 import '../player_controller.dart';
@@ -160,40 +161,70 @@ class _QualityButtonState extends State<QualityButton> {
     _menuUp = true;
   });
 
-  List<ChoiceEntry> _qualities(
-    QualityMenu? q,
-    VoidCallback? Function(FormatProfile? f) choose,
-  ) => [
-    if (q != null) ...[
-      for (final e in q.picks)
+  /// Auto, Original and Optimised side by side; [choose] picks one, null
+  /// being Auto. [until]: how long a pick holds.
+  static TileGroup _qualities(
+    QualityMenu q,
+    VoidCallback? Function(FormatProfile? f) choose, {
+    required String until,
+  }) {
+    final picked = q.picks.any((e) => e.chosen);
+    return TileGroup(
+      [
         ChoiceEntry(
-          title: e.title,
-          detail: e.detail,
-          icon: e.quality == FormatProfile.original
-              ? Icons.graphic_eq_rounded
-              : Icons.bolt_rounded,
-          chosen: e.chosen,
-          onChoose: choose(e.quality),
-        ),
-      if (q.yours)
-        ChoiceEntry(
-          title: 'Let the app choose',
-          detail: q.setting,
-          icon: Icons.settings_backup_restore_rounded,
+          title: 'Auto',
+          detail: q.auto.isEmpty ? null : 'Now ${q.auto}',
+          icon: Icons.auto_mode_rounded,
+          chosen: picked && !q.yours,
           onChoose: choose(null),
         ),
-    ],
-  ];
+        for (final e in q.picks)
+          ChoiceEntry(
+            title: e.title,
+            detail: e.detail,
+            icon: e.quality == FormatProfile.original
+                ? Icons.graphic_eq_rounded
+                : Icons.bolt_rounded,
+            chosen: e.chosen && q.yours,
+            onChoose: choose(e.quality),
+          ),
+      ],
+      note: picked && q.yours
+          ? 'For the next songs too, $until.'
+          : '${q.setting}.',
+    );
+  }
 
-  static const _copiesTitle = 'Play this song from';
-  static const _copiesNote = 'For this play only.';
+  /// The devices that have the song, side by side.
+  static TileGroup _copies(List<ChoiceEntry> tiles) => TileGroup(
+    tiles,
+    title: 'Play it from, this time',
+    compact: tiles.length < 3,
+  );
+
+  static ChoiceEntry _copy({
+    required String device,
+    required bool phone,
+    required String label,
+    required int? size,
+    required bool chosen,
+    required String? why,
+    required VoidCallback? onChoose,
+  }) => ChoiceEntry(
+    title: device,
+    detail: [label, if (size != null && size > 0) sizeLabel(size)].join(' · '),
+    icon: phone ? Icons.smartphone_rounded : Icons.computer_rounded,
+    chosen: chosen,
+    why: why,
+    onChoose: onChoose,
+  );
 
   /// The menu for the song the computer plays: the same choices, made there.
   Future<void> _openThere(ComputerRemote computer) async {
     final song = computer.now?['path'];
     final found = await computer.choices();
     if (!mounted || found == null || !computer.active) return;
-    final n = computer.now, q = found.quality, name = computer.on;
+    final n = computer.now, q = found.quality, name = computer.on ?? '';
     // The next song started while the computer was asked.
     if (n?['path'] != song) return;
     final streams = n?['from'] == 'phone' || n?['from'] == 'computer';
@@ -202,55 +233,50 @@ class _QualityButtonState extends State<QualityButton> {
       (n?['format'] as String?)?.toUpperCase(),
     ].whereType<String>().where((s) => s.isNotEmpty).firstOrNull;
     final holder = n?['holder'];
+    final from = !streams
+        ? null
+        : holder == computer.phoneName
+        ? 'from this phone'
+        : holder is String && holder.isNotEmpty
+        ? 'from $holder'
+        : null;
     final copies = found.copies;
-    final others = copies.length > 1 || copies.where((c) => c.chosen).isEmpty;
+    final others = copies.length > 1 || !copies.any((c) => c.chosen);
     _shows();
-    await showChoiceMenu(
+    await showTileMenu(
       context,
       live: _says,
       liveText: () => computer.active && computer.now?['path'] == song
           ? _says.value.full
           : null,
-      head: (
-        over: 'Playing on $name',
-        title: [
-          if (n?['optimised'] == true) 'Optimised' else if (streams) 'Original',
-          ?label,
-        ].join(' · '),
-        detail: !streams
-            ? 'From $name'
-            : holder == computer.phoneName
-            ? 'From this phone'
-            : holder is String && holder.isNotEmpty
-            ? 'From $holder'
-            : null,
-      ),
-      lead: _qualities(
-        q,
-        (f) =>
-            () => unawaited(computer.pickQuality(f)),
-      ),
-      leadNote: q != null
-          ? q.yours
-                ? 'Your choice for $name, for the next songs too, until the '
-                      'network changes.'
-                : 'Chosen for you. ${q.setting}.'
-          : others
-          ? null
-          : 'The song\'s own file, and the only copy.',
-      title: _copiesTitle,
-      note: _copiesNote,
-      entries: [
+      title: [
+        if (n?['optimised'] == true) 'Optimised' else if (streams) 'Original',
+        ?label,
+      ].join(' · '),
+      detail: ['Playing on $name', ?from].join(', '),
+      groups: [
+        if (q != null)
+          _qualities(
+            q,
+            (f) =>
+                () => unawaited(computer.pickQuality(f)),
+            until: 'until the network changes',
+          ),
         if (others)
-          for (final c in copies)
-            ChoiceEntry(
-              title: c.title,
-              detail: c.detail,
-              icon: c.phone ? Icons.smartphone_rounded : Icons.computer_rounded,
-              chosen: c.chosen,
-              why: c.why,
-              onChoose: () => unawaited(computer.pickCopy(c)),
-            ),
+          _copies([
+            for (final c in copies)
+              _copy(
+                device: c.here ? name : c.device,
+                phone: c.phone,
+                label: c.title,
+                size: c.size,
+                chosen: c.chosen,
+                why: c.why,
+                onChoose: () => unawaited(computer.pickCopy(c)),
+              ),
+          ])
+        else if (q == null)
+          const TileGroup([], note: 'It is the only copy of the song.'),
       ],
     );
   }
@@ -259,63 +285,71 @@ class _QualityButtonState extends State<QualityButton> {
     final p = widget.player, path = p.currentPath;
     final menus = await _load(again: true);
     if (!mounted) return;
-    final q = menus.quality;
-    final pick = p.pickQuality;
+    final q = menus.quality, pick = p.pickQuality, copies = menus.copies;
     VoidCallback? choose(FormatProfile? f) => pick == null
         ? null
         : () async {
             await pick(path, f);
             if (mounted) setState(() => _menus = null);
           };
-    final now = menus.copies.where((c) => c.chosen).firstOrNull;
+    final now = copies.where((c) => c.chosen).firstOrNull;
     final as = p.streamsAs?.call(path);
+    // One copy, already playing, is no choice.
+    final others = copies.length > 1 || now == null;
     _shows();
-    await showChoiceMenu(
+    await showTileMenu(
       context,
       live: _says,
       // Not the next song's, when that starts with the menu open.
       liveText: () => p.currentPath == path ? _says.value.full : null,
-      head: now == null
+      title: now == null
+          ? 'Quality'
+          : as != null
+          ? 'Optimised · $as'
+          : now.copy.here || q == null
+          ? now.title
+          : 'Original · ${now.title}',
+      detail: now == null
           ? null
-          : (
-              over: 'Playing now',
-              title: as != null
-                  ? 'Optimised · $as'
-                  : now.copy.here || q == null
-                  ? now.title
-                  : 'Original · ${now.title}',
-              detail: now.copy.here
-                  ? 'From this phone'
-                  : 'From ${now.copy.deviceName}',
-            ),
-      lead: _qualities(q, choose),
-      leadNote: q == null
-          ? null
-          : q.yours
-          ? 'Your choice, for the next songs too, until you change networks '
-                'between Wi-Fi and mobile data.'
-          : 'Chosen for you. ${q.setting}.',
-      title: _copiesTitle,
-      note: _copiesNote,
-      entries: [
-        // One copy, already playing, is no choice.
-        if (menus.copies.length > 1 || now == null)
-          for (final c in menus.copies)
-            ChoiceEntry(
-              title: c.title,
-              detail: c.detail,
-              icon: c.copy.here
-                  ? Icons.smartphone_rounded
-                  : Icons.computer_rounded,
-              chosen: c.chosen,
-              why: c.why,
-              onChoose: p.chooseCopy == null
-                  ? null
-                  : () async {
-                      await p.chooseCopy!(path, c);
-                      if (mounted) setState(() => _menus = null);
-                    },
-            ),
+          : now.copy.here
+          ? 'From this phone'
+          : 'From ${now.copy.deviceName}',
+      groups: [
+        if (q != null)
+          _qualities(
+            q,
+            choose,
+            until: 'until you change between Wi-Fi and mobile data',
+          ),
+        if (others && copies.isNotEmpty)
+          _copies([
+            for (final c in copies)
+              _copy(
+                device: c.copy.here
+                    ? 'This phone'
+                    : c.copy.deviceName.isEmpty
+                    ? 'Elsewhere'
+                    : c.copy.deviceName,
+                phone: c.copy.here,
+                label: c.title,
+                size: c.copy.size,
+                chosen: c.chosen,
+                why: c.why,
+                onChoose: p.chooseCopy == null
+                    ? null
+                    : () async {
+                        await p.chooseCopy!(path, c);
+                        if (mounted) setState(() => _menus = null);
+                      },
+              ),
+          ])
+        else if (q == null)
+          TileGroup(
+            const [],
+            note: now == null
+                ? 'Nothing to choose from'
+                : 'It is the only copy of the song.',
+          ),
       ],
     );
   }
@@ -526,33 +560,33 @@ Future<void> openPlaysOn(BuildContext context, PlayerController player) async {
   if (!context.mounted) return;
   final on = player.computer?.on;
   final says = StreamSays(player)..active = true;
-  await showChoiceMenu(
+  await showTileMenu(
     context,
     title: 'Plays on',
     live: says,
     liveText: () => says.value.full,
-    entries: [
-      for (final x in _placesOf(player))
-        ChoiceEntry(
-          title: x.name,
-          // One line: where it plays now, why it can't, or what a tap does.
-          detail: _isOn(x, on)
-              ? (PlayerTransport(player).playing
-                    ? 'Playing now'
-                    : 'Songs play here')
-              : x.why == null
-              ? x.detail
-              : null,
-          icon: x.here ? Icons.smartphone_rounded : Icons.computer_rounded,
-          chosen: _isOn(x, on),
-          why: x.why,
-          onChoose: player.playOn == null
-              ? null
-              : () async {
-                  final err = await player.playOn!(x);
-                  if (err != null) player.say(err);
-                },
-        ),
+    groups: [
+      TileGroup([
+        for (final x in _placesOf(player))
+          ChoiceEntry(
+            title: x.name,
+            // Where it plays now, why it can't, or what a tap does.
+            detail: _isOn(x, on)
+                ? (PlayerTransport(player).playing
+                      ? 'Playing now'
+                      : 'Songs play here')
+                : x.detail,
+            icon: x.here ? Icons.smartphone_rounded : Icons.computer_rounded,
+            chosen: _isOn(x, on),
+            why: x.why,
+            onChoose: player.playOn == null
+                ? null
+                : () async {
+                    final err = await player.playOn!(x);
+                    if (err != null) player.say(err);
+                  },
+          ),
+      ]),
     ],
   );
   says.dispose();

@@ -9,6 +9,7 @@ import 'package:mai_an_core/catalogue.dart'
         CopyChoice,
         FormatProfile,
         QualityMenu,
+        QualityMenuJson,
         StreamQuality,
         StreamStage,
         StreamStatus;
@@ -424,22 +425,7 @@ class NowShare {
         handler: (p, _) async => {
           'path': player.nowPlaying?.path,
           'copies': [for (final c in await list()) c.toJson()],
-          'quality': switch (await qualityMenu?.call()) {
-            final q? => {
-              'yours': q.yours,
-              'setting': q.setting,
-              'picks': [
-                for (final e in q.picks)
-                  {
-                    'value': e.quality.wire,
-                    'title': e.title,
-                    'detail': e.detail,
-                    'chosen': e.chosen,
-                  },
-              ],
-            },
-            null => null,
-          },
+          'quality': (await qualityMenu?.call())?.toJson(),
         },
       ),
       RpcMethod(

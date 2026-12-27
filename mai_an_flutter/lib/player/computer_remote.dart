@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show DeviceRecord, DeviceRole, FormatProfile, QualityMenu, StreamQuality;
+    show DeviceRecord, DeviceRole, FormatProfile, QualityMenu, QualityMenuJson;
 
 import '../stream/stream_path.dart' show streamPath, streamedSong;
 import '../sync/companion_client.dart' show ComputerPlayerRefused;
@@ -28,7 +28,7 @@ typedef ComputerCopy = ({
   String loc,
   String path,
   String title,
-  String detail,
+  int? size,
   String device,
   bool here,
   bool phone,
@@ -261,7 +261,6 @@ class ComputerRemote extends ChangeNotifier {
 
   static ComputerChoices _readChoices(Map<String, Object?> r) {
     String text(Object? v) => v is String ? v : '';
-    final q = r['quality'];
     return (
       copies: [
         for (final c in r['copies'] as List? ?? const [])
@@ -270,7 +269,7 @@ class ComputerRemote extends ChangeNotifier {
               loc: text(c['loc']),
               path: text(c['path']),
               title: text(c['title']),
-              detail: text(c['detail']),
+              size: (c['size'] as num?)?.toInt(),
               device: text(c['device_name']),
               here: c['here'] == true,
               phone: c['kind'] == 'phone',
@@ -278,23 +277,7 @@ class ComputerRemote extends ChangeNotifier {
               why: c['why'] as String?,
             ),
       ],
-      quality: q is! Map
-          ? null
-          : (
-              picks: [
-                for (final e in q['picks'] as List? ?? const [])
-                  if (e is Map)
-                    if (StreamQuality.pickOf(e['value']) case final f?)
-                      (
-                        quality: f,
-                        title: text(e['title']),
-                        detail: e['detail'] as String?,
-                        chosen: e['chosen'] == true,
-                      ),
-              ],
-              yours: q['yours'] == true,
-              setting: text(q['setting']),
-            ),
+      quality: QualityMenuJson.read(r['quality']),
     );
   }
 

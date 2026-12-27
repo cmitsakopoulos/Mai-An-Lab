@@ -297,7 +297,8 @@ void main() {
     final (p2, m2) = await postUi(macUi.port, '/api/play/quality', {
       'quality': 'original',
     });
-    expect((p2, m2['yours']), (200, false), reason: 'the setting here');
+    // Also what the setting gives here: it was picked.
+    expect((p2, m2['yours'], m2['auto']), (200, true, 'Original'));
     await postUi(macUi.port, '/api/play/quality', {'quality': 'flac_16'});
     expect(mac.streamQuality.pick, StreamQuality.optimised);
     final (p3, _) = await postUi(macUi.port, '/api/play/quality', {

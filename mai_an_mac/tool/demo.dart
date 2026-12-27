@@ -596,10 +596,18 @@ Future<void> _livePhone(
         'copies': [
           {
             'title': 'FLAC 24/96',
-            'detail': '112 MB · Studio Mac',
+            'size': 112000000,
             'device_name': 'Studio Mac',
             'chosen': true,
           },
+          if (i == 2)
+            {
+              'title': 'MP3 320',
+              'size': 9000000,
+              'here': true,
+              'kind': 'phone',
+              'chosen': false,
+            },
         ],
         if (i == 1 || i == 2)
           'quality': {
@@ -607,17 +615,18 @@ Future<void> _livePhone(
               {
                 'value': 'original',
                 'title': 'Original',
-                'detail': 'The file as it is · FLAC 24/96 · 112 MB',
+                'detail': 'FLAC 24/96 · 112 MB',
                 'chosen': !small,
               },
               {
                 'value': 'opus_256k',
                 'title': 'Optimised',
-                'detail': 'Starts sooner · Opus 256 · about 7 MB',
+                'detail': 'Opus 256 · ~7 MB',
                 'chosen': small,
               },
             ],
             'yours': picked.isNotEmpty,
+            'auto': 'Optimised',
             'setting': 'Optimised: this network is metered',
           },
       };

@@ -30,6 +30,7 @@ import 'package:mai_an_core/catalogue.dart'
         StreamActivity,
         StreamDevice,
         StreamPlan,
+        QualityMenuJson,
         StreamQuality,
         StreamStatus,
         StreamWatch,
@@ -1374,26 +1375,15 @@ class CompanionServer {
   /// [ref]: the song it is about.
   Map<String, Object?> streamQualityMenu({bool pinned = false, String? ref}) {
     final n = phoneNet;
-    final q = streamQuality.menu(
-      relayed: n.relayed,
-      metered: n.metered,
-      pinned: pinned,
-      copy: ref == null ? null : playback.phoneCopy(ref),
-      sends: _phoneMakes() ?? StreamQuality.optimised,
-    );
-    return {
-      'yours': q.yours,
-      'setting': q.setting,
-      'picks': [
-        for (final e in q.picks)
-          {
-            'value': e.quality.wire,
-            'title': e.title,
-            'detail': e.detail,
-            'chosen': e.chosen,
-          },
-      ],
-    };
+    return streamQuality
+        .menu(
+          relayed: n.relayed,
+          metered: n.metered,
+          pinned: pinned,
+          copy: ref == null ? null : playback.phoneCopy(ref),
+          sends: _phoneMakes() ?? StreamQuality.optimised,
+        )
+        .toJson();
   }
 
   /// What the page's player can play the song [ref] in: its copies, and the
@@ -1447,18 +1437,11 @@ class CompanionServer {
     };
   }
 
-  /// The page player's pick (5.3), kept for the songs that follow; null,
-  /// or what the setting gives, goes back to the setting.
+  /// The page player's pick (5.3), kept for the songs that follow; null
+  /// goes back to the setting.
   void setStreamPick(FormatProfile? f) {
-    final n = phoneNet;
-    final set =
-        StreamQuality.read(
-          (k) => k == StreamQuality.pickPref ? null : settings.get(k),
-        ).capFor(relayed: n.relayed, metered: n.metered) ??
-        FormatProfile.original;
-    final keep = f != null && f != set;
-    settings.set(StreamQuality.pickPref, keep ? f.wire : '');
-    settings.set(_pickMeteredPref, keep ? '${n.metered}' : '');
+    settings.set(StreamQuality.pickPref, f?.wire ?? '');
+    settings.set(_pickMeteredPref, f == null ? '' : '${phoneNet.metered}');
   }
 
   /// Sets the switch, which clears the player's pick.

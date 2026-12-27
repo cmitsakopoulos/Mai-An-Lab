@@ -3,7 +3,7 @@ const uiPlayerJs = r'''
 import {app} from '/js/state.js';
 import {
   $, post, get, el, icon, clock, nTracks, fill, empty, notice, more, popper,
-  getMenuOpen, closeMenu, linked, notify, go, badge, btn, openMenu,
+  getMenuOpen, closeMenu, linked, notify, go, badge, btn, openMenu, size,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmAction, hasOpenOverlay} from '/js/components.js';
@@ -191,13 +191,12 @@ function fromSays(n) {
 function outputItems() {
   const n = app.NP, mac = isMac(), can = phoneCan('play_paths');
   const on = n && n.path ? (n.playing ? 'Playing now' : 'Paused here') : 'Songs play here', other = n && n.path ? 'Move the music here' : 'Play songs here';
-  const row = (label, sub, ico, chosen, to) => ({label, sub: chosen ? on : sub || other, icon: ico, on: chosen, tick: true, disabled: !chosen && !!sub, run: () => switchOutput(to)});
+  const tile = (label, why, ico, chosen, to) => ({label, sub: chosen ? on : other, why: chosen ? null : why, icon: ico, on: chosen, run: () => switchOutput(to)});
   return [
-    {note: 'Plays on'},
-    row('This computer', onServer() ? 'Nothing plays on the server' : '', 'mac', mac, 'mac'),
-    row(phoneName(), can ? '' : queueWhyPhone() || 'Update Mai An on it to play from here', 'phone', !mac, 'phone'),
+    tile('This computer', onServer() ? 'Nothing plays on the server' : '', 'mac', mac, 'mac'),
+    tile(phoneName(), can ? '' : queueWhyPhone() || 'Update Mai An on it to play from here', 'phone', !mac, 'phone'),
     // The household's other Companions (5.0 D2.7); a server never plays.
-    ...otherCompanions().map(d => row(d.name || 'A computer', 'Not possible from here yet', 'mac', false)),
+    ...otherCompanions().map(d => tile(d.name || 'A computer', 'Not possible from here yet', 'mac', false)),
   ];
 }
 
@@ -224,7 +223,7 @@ async function openQuality(b, n) {
     }
   } catch (e) { notify('The copies couldn\'t be listed: ' + (e.message || e), {kind: 'problem'}); return; }
   if (!list.length && !quality) { notify('No copy of it is known'); return; }
-  const where = c => c.here ? (n.mac ? 'this computer' : 'the phone') : (c.device_name || 'another device');
+  const where = c => c.here ? (n.mac ? 'this computer' : phoneName(n.device)) : (c.device_name || 'another device');
   const pick = async c => {
     if (n.mac) {
       if (await macCopy(c)) notify('Playing ' + c.title + ' from ' + where(c));
@@ -247,27 +246,28 @@ async function openQuality(b, n) {
       notify(value == null ? 'The app chooses the quality again' : title + ' now, and for the next songs');
     } catch (e) { notify(e.message || String(e), {kind: 'problem'}); }
   };
-  const others = list.length > 1 || list.some(c => !c.chosen);
+  const others = list.length > 1 || list.some(c => !c.chosen), ticked = !!quality && quality.picks.some(e => e.chosen);
   if (!app.NP || app.NP.path !== n.path) return; // The next one plays meanwhile.
   menuSong = n.path;
   openMenu(b, [
     {head: 'Playing now', label: qualitySays(n), sub: howSays(n), live: true},
     ...(quality ? [
-      ...quality.picks.map(e => ({
-        label: e.title, sub: e.detail || null, icon: e.value === 'original' ? 'wave' : 'bolt', on: e.chosen, tick: true,
-        run: e.chosen ? () => {} : () => stream(e.value, e.title),
-      })),
-      quality.yours ? {label: 'Let the app choose', sub: quality.setting, icon: 'refresh', run: () => stream(null)} : null,
-      {note: quality.yours ? 'Your choice, for the next songs too, until the network changes.' : 'Chosen for you. ' + quality.setting + '.'},
+      {title: 'Streaming quality', tiles: [
+        {label: 'Auto', sub: quality.auto ? 'Now ' + quality.auto : null, icon: 'auto', on: ticked && !quality.yours, run: () => stream(null)},
+        ...quality.picks.map(e => ({
+          label: e.title, sub: e.detail, icon: e.value === 'original' ? 'eq' : 'bolt',
+          on: e.chosen && quality.yours, run: () => stream(e.value, e.title),
+        })),
+      ]},
+      {note: ticked && quality.yours ? 'For the next songs too, until the network changes.' : quality.setting + '.'},
     ] : []),
     ...(others ? [
-      '-',
-      {note: 'Play this song from'},
-      ...list.map(c => ({
-        label: where(c).charAt(0).toUpperCase() + where(c).slice(1), sub: [c.title, c.detail, c.why].filter(Boolean).join(' · '), disabled: !!c.why, title: c.why || null,
-        icon: c.kind === 'phone' ? 'phone' : 'mac', on: !!c.chosen, tick: true, run: () => c.chosen ? null : pick(c),
-      })),
-    ] : streamed(n) || quality ? [] : [{note: 'The only copy of it.'}]),
+      {note: 'Play it from, this time'},
+      {title: 'Play it from', compact: list.length < 3, tiles: list.map(c => ({
+        label: where(c).charAt(0).toUpperCase() + where(c).slice(1), sub: c.size > 0 ? c.title + ' · ' + size(c.size).replace('.0 ', ' ') : c.title, why: c.why || null,
+        icon: c.kind === 'phone' || (c.here && !n.mac) ? 'phone' : 'mac', on: !!c.chosen, run: () => pick(c),
+      }))},
+    ] : quality ? [] : [{note: 'It is the only copy of the song.'}]),
   ]);
 }
 
@@ -888,7 +888,8 @@ export function initPlayer() {
   toggle($('miniOn'), b => {
     const n = app.NP;
     menuSong = n && n.path;
-    openMenu(b, [n && n.stream && n.stream.words ? {head: 'Plays on', label: n.mac ? 'This computer' : n.device || 'The phone', sub: howSays(n), live: true} : null, ...outputItems()].filter(Boolean));
+    const live = !!(n && n.stream && n.stream.words);
+    openMenu(b, [{head: 'Plays on', sub: live ? howSays(n) : '', live}, {tiles: outputItems(), title: 'Plays on'}]);
   });
   toggle($('miniQual'), b => app.NP && openQuality(b, app.NP));
   $('miniGo').addEventListener('click', e => streamOptimised(e.currentTarget));
