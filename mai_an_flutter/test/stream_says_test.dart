@@ -452,7 +452,8 @@ void main() {
     expect(find.text('Original · FLAC 24/96'), findsOneWidget);
     expect(find.text('Playing on Studio Mac, from this phone'), findsOneWidget);
     expect((ticked(), ticked(1)), ('Auto', 'Pixel'));
-    expect(tester.getSize(find.byType(BottomSheet)).height, lessThan(330));
+    // About 300 with the app's font; the tests' own is wider and wraps.
+    expect(tester.getSize(find.byType(BottomSheet)).height, lessThan(360));
     await tester.tap(find.text('Optimised'));
     await hear();
     expect(sent, [
