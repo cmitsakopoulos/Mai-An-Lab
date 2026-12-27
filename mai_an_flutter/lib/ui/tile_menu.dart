@@ -120,7 +120,7 @@ class _GroupState extends State<_Group> {
       1.0,
       2.0,
     );
-    final least = (g.compact ? 150.0 : 100.0) * scale;
+    final least = (g.compact ? 118.0 : 78.0) * scale;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -206,8 +206,13 @@ class _Tile extends StatelessWidget {
         ),
         if (e.why ?? e.detail case final String line)
           Text(
-            // Over a narrow tile's two lines, not broken anywhere.
-            compact ? line : line.replaceFirst(' · ', '\n'),
+            // Over a narrow tile's two lines; "112 MB" is never broken.
+            compact
+                ? line
+                      .split(' · ')
+                      .map((s) => s.replaceAll(' ', '\u00a0'))
+                      .join(' · ')
+                : line.replaceFirst(' · ', '\n'),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             textAlign: compact ? TextAlign.start : TextAlign.center,

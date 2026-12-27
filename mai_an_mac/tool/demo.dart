@@ -625,7 +625,8 @@ Future<void> _livePhone(
                 'chosen': small,
               },
             ],
-            'yours': picked.isNotEmpty,
+            // The third song plays as the original: a pick of one's own.
+            'yours': picked.isNotEmpty || i == 2,
             'auto': 'Optimised',
             'setting': 'Optimised: this network is metered',
           },
