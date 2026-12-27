@@ -358,7 +358,7 @@ class AppBuilder {
       File('$project/android/app/src/main/jniLibs/arm64-v8a/libmaian_p2p.so');
 
   /// Whether the link library must be built again: its source (src/,
-  /// Cargo.toml, Cargo.lock) is newer than the packed copy, or there is
+  /// opus_copy/, Cargo.toml, Cargo.lock) is newer than the packed copy, or there is
   /// none. Null when this project has no link library next to it.
   static bool? rustStale(String project) {
     final d = rustDir(project);
@@ -366,10 +366,13 @@ class AppBuilder {
     final lib = rustLib(project);
     if (!lib.existsSync()) return true;
     final built = lib.lastModifiedSync();
+    final opus = Directory('${d.path}/opus_copy/src');
     final sources = <FileSystemEntity>[
       File('${d.path}/Cargo.toml'),
       File('${d.path}/Cargo.lock'),
+      File('${d.path}/opus_copy/Cargo.toml'),
       ...Directory('${d.path}/src').listSync(recursive: true),
+      if (opus.existsSync()) ...opus.listSync(recursive: true),
     ];
     for (final f in sources) {
       if (f is File && f.existsSync() && f.lastModifiedSync().isAfter(built)) {

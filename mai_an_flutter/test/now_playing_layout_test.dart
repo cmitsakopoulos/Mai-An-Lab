@@ -177,7 +177,7 @@ void main() {
         playing,
         find.byIcon(Icons.skip_next_rounded),
         find.byIcon(Icons.lyrics_outlined),
-        find.byIcon(Icons.speaker_group_outlined),
+        find.byIcon(Icons.smartphone_rounded),
         find.byIcon(Icons.queue_music_rounded),
       ]) {
         await reveal(tester, f);

@@ -16,7 +16,7 @@ import {rpcCall, rpcCan} from '/js/rpc.js';
 import {EQ_FILTERS, EQ_Q, filterGains} from '/js/sound.js';
 
 const OUT_KEY = 'maian.output', SOUND_KEY = 'maian.mac_sound';
-const MP = {q: [], base: [], i: -1, repeat: 'none', shuffle: false, rev: 0, fails: 0, started: 0, heard: 0, lastT: 0, source: 'you', art: null, seekTo: null, back: null, loading: false, want: false, turn: 0};
+const MP = {q: [], base: [], i: -1, repeat: 'none', shuffle: false, rev: 0, fails: 0, started: 0, heard: 0, lastT: 0, source: 'you', art: null, seekTo: null, back: null, loading: false, want: false, turn: 0, turning: null};
 let audio = null, ctx = null, chain = null, onChange = () => {};
 // A 0-sample WAV, played inside the click: WebKit then lets the song start
 // after the Mac (or the phone) answers.
@@ -53,7 +53,7 @@ async function askStream() {
   SS.busy = true;
   const n = macNow();
   try {
-    const s = await get('/api/play/status?' + new URLSearchParams({ref: it.ref, at: String(n.pos / 1000), waiting: n.loading ? '1' : ''}));
+    const s = await get('/api/play/status?' + new URLSearchParams({ref: it.ref, at: String(n.pos / 1000), waiting: n.loading || MP.turning ? '1' : ''}));
     if (MP.q[MP.i] === it) {
       const now = s && s.stage ? s : null;
       const said = (SS.was && SS.was.words) !== (now && now.words) || (SS.was && SS.was.easier) !== (now && now.easier);
@@ -66,8 +66,8 @@ async function askStream() {
   if (!streams(cur)) return;
   // All of it here, or paused with nothing to wait for: the next change asks.
   const s = SS.ref === cur.ref ? SS.was : null;
-  if (cur === it && !MP.loading && (audio.paused || (s && s.until >= 0.999 && !s.words))) return;
-  if (!SS.timer) SS.timer = setTimeout(askStream, MP.loading ? 400 : 1000);
+  if (cur === it && !MP.loading && !MP.turning && (audio.paused || (s && s.until >= 0.999 && !s.words))) return;
+  if (!SS.timer) SS.timer = setTimeout(askStream, MP.loading || MP.turning ? 400 : 1000);
 }
 
 // ── Friends: now playing and listening along (F4) ──
@@ -394,6 +394,9 @@ const asking = new Map();
 // The streams asked for and not let go of yet, by reference.
 const opened = new Set();
 
+// Counts the qualities picked: what was asked for before one isn't it.
+let picked = 0;
+
 /// Opens the stream of [it] here: `{}` once it can play, else what the
 /// computer answered. The phone decides by its own Stream songs setting
 /// (5.3 H0): it sends or says no, it never asks.
@@ -406,7 +409,8 @@ async function openStream(it) {
     const done = () => { if (asking.get(it.ref) === ask) asking.delete(it.ref); };
     ask.then(done, done);
   }
-  const r = await asking.get(it.ref);
+  const at = picked, r = await asking.get(it.ref);
+  if (at !== picked) return {error: 'Another quality was picked'};
   if (r.url) { it.url = r.url; says(it, r); return {}; }
   return r;
 }
@@ -428,9 +432,10 @@ function letGo() {
 }
 
 /// The next song, once this one plays: again when the queue changed, or a
-/// while after it couldn't.
+/// while after it couldn't. Not while the one playing changes quality: that
+/// comes first.
 function prefetchNext() {
-  if (!audio || audio.paused || MP.loading || silent() || audio.readyState < 3) return;
+  if (!audio || audio.paused || MP.loading || MP.turning || silent() || audio.readyState < 3) return;
   letGo();
   const nx = MP.q[MP.i + 1];
   if (!nx || nx.url || !nx.stream || asking.has(nx.ref) || Date.now() - (nx.asked || 0) < 30000) return;
@@ -475,6 +480,7 @@ async function load(i, play = true, at = null, again = false) {
   if (!again) MP.art = null;
   MP.loading = false;
   MP.want = play;
+  MP.turning = null;
   letGo();
   if (!it) { audio.pause(); audio.removeAttribute('src'); audio.load(); changed(); return; }
   coverKey(it.ref).then(k => { if (MP.q[MP.i] === it) { MP.art = k; changed(); } });
@@ -681,7 +687,7 @@ export function stopMac() {
   audio.removeAttribute('src');
   audio.load();
   MP.q = []; MP.base = []; MP.i = -1; MP.handed = false; MP.back = null;
-  MP.turn++; MP.loading = false; MP.want = false; MP.seekTo = null;
+  MP.turn++; MP.loading = false; MP.want = false; MP.seekTo = null; MP.turning = null;
   letGo();
   changed();
 }
@@ -691,19 +697,72 @@ export function stopMac() {
 export async function macCopy(c) {
   const it = MP.q[MP.i];
   if (!it) return false;
-  const r = await post('/api/play/prepare', {ref: it.ref, can: canPlay(), loc: c.loc, path: c.path});
-  if (!r.url) { if (r._ok || !r.error) notify('That copy can\'t play now', {kind: 'problem'}); return false; }
-  if (MP.q[MP.i] !== it) return false; // Moved on meanwhile.
   const keys = ['url', 'from', 'device', 'location', 'loc', 'path', 'format', 'lossless', 'label', 'stream', 'optimised'];
-  if (!it.was) it.was = Object.fromEntries(keys.map(k => [k, it[k]]));
   const remote = c.here !== true;
-  Object.assign(it, {
-    url: r.url, from: remote ? (c.kind === 'phone' ? 'phone' : 'computer') : 'mac',
-    device: remote ? c.device_name : undefined, location: remote ? undefined : c.location,
-    loc: c.loc, path: c.path, format: r.format || c.format, lossless: r.lossless, label: r.label || c.title, optimised: false, stream: remote,
+  return turnTo(it, {loc: c.loc, path: c.path}, 'That copy can\'t play now', r => {
+    if (!it.was) it.was = Object.fromEntries(keys.map(k => [k, it[k]]));
+    Object.assign(it, {
+      from: remote ? (c.kind === 'phone' ? 'phone' : 'computer') : 'mac',
+      device: remote ? c.device_name : undefined, location: remote ? undefined : c.location,
+      loc: c.loc, path: c.path, format: r.format || c.format, lossless: r.lossless, label: r.label || c.title, optimised: false, stream: remote,
+    });
   });
-  playFrom(r.url);
-  return true;
+}
+
+/// The song [it] goes over to another stream of it, asked for with [body].
+/// What plays goes on until the new one has this second: no silence. [take]
+/// notes what it is. False when it didn't come ([wrong] is said) or the
+/// listener moved on.
+async function turnTo(it, body, wrong, take) {
+  const mine = MP.turning = {}, on = () => MP.turning === mine && MP.q[MP.i] === it;
+  changed();
+  try {
+    const r = await post('/api/play/prepare', {ref: it.ref, can: canPlay(), ...body});
+    if (!on()) return false;
+    if (!r.url) { if (r._ok || !r.error) notify(wrong, {kind: 'problem'}); return false; }
+    await ready(r.url, on);
+    if (!on()) return false;
+    take(r);
+    it.url = r.url;
+    MP.turning = null;
+    playFrom(r.url);
+    return true;
+  } finally {
+    if (MP.turning === mine) { MP.turning = null; changed(); }
+  }
+}
+
+/// Waits until [url] has the seconds that play next, in an element that is
+/// never heard. Not longer than [READY_MS], nor when nothing plays that a
+/// wait would keep going.
+const READY_MS = 20000, READY_AHEAD = 2;
+async function ready(url, on) {
+  const sounds = () => on() && !silent() && !audio.paused && audio.readyState >= 3;
+  if (!sounds()) return;
+  const a = new Audio(), until = Date.now() + READY_MS;
+  a.muted = true;
+  a.preload = 'auto';
+  a.src = url;
+  let at = null;
+  while (sounds() && !a.error && Date.now() < until) {
+    if (a.readyState >= 1) {
+      const now = audio.currentTime;
+      // From here on; again when the listener moved along the song.
+      if (at == null || Math.abs(now - at) > 1.5) a.currentTime = now;
+      else if (!a.seeking && a.readyState >= 3 && has(a, now)) break;
+      at = now;
+    }
+    await new Promise(done => setTimeout(done, 100));
+  }
+  a.removeAttribute('src');
+  a.load();
+}
+
+/// Whether [a] holds second [s] and the next few.
+function has(a, s) {
+  const end = Math.min(s + READY_AHEAD, (a.duration || Infinity) - 0.1);
+  for (let k = 0; k < a.buffered.length; k++) if (a.buffered.start(k) <= s && a.buffered.end(k) >= end) return true;
+  return false;
 }
 
 /// The song playing goes on from [url], at the same second.
@@ -720,26 +779,33 @@ function playFrom(url) {
 }
 
 /// Plays the song playing again as streaming now plans it, from the same
-/// second (5.3: a streaming quality picked). A copy chosen for this play
-/// is let go.
+/// second (5.3: a streaming quality picked), and so the songs after it. A
+/// copy chosen for this play is let go.
 export async function macReplan() {
   const it = MP.q[MP.i];
-  if (!it || !it.stream) return false;
-  if (!it.url) {
-    // Not here yet: what was asked for goes, so it doesn't hold this back.
+  if (!it) return false;
+  // What is already open of the songs to come is in the quality before.
+  picked++;
+  const old = MP.q.filter(x => x !== it && x.stream && (x.url || x.asked) && x.ref !== it.ref);
+  for (const x of old) { x.url = null; x.asked = 0; asking.delete(x.ref); opened.delete(x.ref); }
+  if (old.length) post('/api/play/drop', {refs: old.map(x => x.ref)}).catch(() => {});
+  if (!it.stream) return false;
+  const stuck = it.url && !silent() && !audio.paused && audio.readyState < 3;
+  if (!it.url || stuck) {
+    // Nothing plays: what was asked for goes, so it doesn't hold this back.
+    const on = MP.loading ? MP.want : true, at = MP.seekTo ?? (stuck ? audio.currentTime : null);
+    if (it.was) { Object.assign(it, it.was); delete it.was; }
+    it.url = null;
+    MP.turning = null;
     asking.delete(it.ref);
     await post('/api/play/drop', {refs: [it.ref]}).catch(() => {});
-    if (MP.q[MP.i] === it && !it.url) load(MP.i, MP.loading ? MP.want : true, MP.seekTo, true);
+    if (MP.q[MP.i] === it && !it.url) load(MP.i, on, at, true);
     return true;
   }
-  const r = await post('/api/play/prepare', {ref: it.ref, can: canPlay()});
-  if (!r.url) { if (r._ok || !r.error) notify('It couldn\'t be streamed', {kind: 'problem'}); return false; }
-  if (MP.q[MP.i] !== it) return false;
-  if (it.was) { Object.assign(it, it.was); delete it.was; }
-  it.url = r.url;
-  says(it, r);
-  playFrom(r.url);
-  return true;
+  return turnTo(it, {}, 'It couldn\'t be streamed', r => {
+    if (it.was) { Object.assign(it, it.was); delete it.was; }
+    says(it, r);
+  });
 }
 
 export const macActive = () => MP.i >= 0 && !!MP.q[MP.i];
@@ -760,7 +826,7 @@ export function macNow() {
     shuffle: MP.shuffle, repeat: MP.repeat, autoplay: false, mac: true,
     from: it.from, holder: it.device, format: it.format, location: it.location, lossless: it.lossless,
     copy: it.loc != null ? {loc: it.loc, path: it.path} : null, label: it.label, chosen: !!it.was,
-    optimised: !!it.optimised, stream: SS.ref === it.ref && SS.was ? SS.was : null,
+    optimised: !!it.optimised, turning: !!MP.turning, stream: SS.ref === it.ref && SS.was ? SS.was : null,
     i: MP.handed ? it.n ?? null : null, onRoute: !!MP.back,
   };
 }

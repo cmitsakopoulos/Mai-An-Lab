@@ -12,7 +12,7 @@
 #   maian_p2p/build.sh             Mac and Android
 #
 # Needs rustup's toolchain (not Homebrew's rust), the aarch64-linux-android
-# target, cargo-ndk, and the NDK Flutter uses.
+# target, cargo-ndk, cmake, and the NDK Flutter uses.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -63,7 +63,7 @@ if ((android)); then
   [[ -d $ndk ]] || { echo "Android NDK not found under $sdk/ndk" >&2; exit 1; }
   command -v cargo-ndk >/dev/null || { echo "cargo-ndk missing: cargo install cargo-ndk" >&2; exit 1; }
   out=../mai_an_flutter/android/app/src/main/jniLibs
-  ANDROID_NDK_HOME="$ndk" cargo ndk -t arm64-v8a --platform 24 -o "$out" build --release --lib
+  ANDROID_NDK_HOME="$ndk" cargo ndk -t arm64-v8a --platform 24 -o "$out" build --release --lib --features opus
   # cargo-ndk also copies iroh's own cdylibs, which nothing loads.
   rm -f "$out"/arm64-v8a/libiroh*.so
   echo "Android: $(cd "$out" && pwd)/arm64-v8a/libmaian_p2p.so"

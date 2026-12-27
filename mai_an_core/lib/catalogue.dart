@@ -28,6 +28,7 @@ export 'src/graph_layout.dart';
 export 'src/graph_motion.dart';
 export 'src/network_graph.dart';
 export 'src/link_pace.dart';
+export 'src/growing_copy.dart';
 export 'src/opus_mp4.dart';
 export 'src/stream_status.dart';
 export 'src/lyrics.dart';

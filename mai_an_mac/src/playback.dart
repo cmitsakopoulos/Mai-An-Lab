@@ -36,7 +36,7 @@ class MacPlayback {
     this.phoneDirect,
     this.phoneSleeps,
     this.phoneCap,
-    this.phoneConverts,
+    this.phoneMakes,
     this.onConverted,
     this.prefer,
     this.phoneName,
@@ -104,12 +104,14 @@ class MacPlayback {
   /// The highest quality streamed from the phone (5.3 stream quality):
   /// null for originals, the chosen tier on a metered path, Optimised
   /// when only the relay is left. Above it, a copy on a computer comes
-  /// first, else the phone's converted to AAC ([phoneConverts]), else its
+  /// first, else the phone's converted ([phoneMakes]), else its
   /// smallest.
   final FormatProfile? Function()? phoneCap;
 
-  /// The phone converts parts to AAC (its `file.range` version 2, 5.3).
-  final bool Function()? phoneConverts;
+  /// What the phone sends for Optimised (5.3): Opus while it is being made
+  /// (its `file.range` version 3), an iPhone or an older app AAC made whole
+  /// first (version 2). Null: only its files as they are.
+  final FormatProfile? Function()? phoneMakes;
 
   /// A song the page's player hears streams converted ([StreamPlan.variant])
   /// from the device holding it (5.3: the relay notice).
@@ -191,10 +193,15 @@ class MacPlayback {
         // 5.3 H3: a fill, not a song being heard: the phone sends it only on
         // Wi-Fi or the cable, whatever its Stream songs setting says.
         if (background) 'bg': true,
-        // 5.3: the part of the phone's AAC copy, made whole first.
+        // 5.3: the part of the phone's Optimised copy.
         'as': ?as,
       },
-      Duration(seconds: as != null && start == 0 ? 120 : 30),
+      // An AAC copy is made whole before its first part.
+      Duration(
+        seconds: variantFormat(as) == FormatProfile.aac256 && start == 0
+            ? 120
+            : 30,
+      ),
       cancel: drop,
     );
     final d = r.data;
@@ -440,6 +447,7 @@ class MacPlayback {
           if (c.locationKind == 'phone' && !c.here) c.device,
       };
       _phones.addAll(phones);
+      final makes = phoneMakes?.call();
       for (final uid in phones) {
         out.add(
           StreamDevice(
@@ -454,7 +462,8 @@ class MacPlayback {
                 _phoneOrUpload(c, start, length, background: background),
             // For the song being heard only: a fill is on Wi-Fi or the
             // cable, and this computer converts what it keeps itself.
-            fetchConverted: !background && (phoneConverts?.call() ?? false)
+            optimised: makes ?? StreamQuality.optimised,
+            fetchConverted: !background && makes != null
                 ? (c, start, length, as) async {
                     final r = await _droppable(
                       streamKey(c),
@@ -690,9 +699,6 @@ class MacPlayback {
   static const _dropped = {'error': 'Skipped', 'dropped': true};
 
   // ── What the page's player says of a streamed song (5.3) ──
-
-  /// What a phone sends for Optimised: its own converter makes AAC.
-  static const phoneMakes = FormatProfile.aac256;
 
   /// The songs being opened, by reference, and what each waits for.
   final _stages = <String, StreamStatus>{};

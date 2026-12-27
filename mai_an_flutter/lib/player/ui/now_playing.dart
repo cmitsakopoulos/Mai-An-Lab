@@ -153,7 +153,12 @@ class _NowPlayingState extends State<NowPlaying>
         onVerticalDragEnd: (d) => _dragEnd(d.primaryVelocity ?? 0),
         onVerticalDragCancel: () => _dragEnd(0),
         child: ListenableBuilder(
-          listenable: Listenable.merge([p, ?p.computer, ?p.autoplay]),
+          listenable: Listenable.merge([
+            p,
+            p.movingTo,
+            ?p.computer,
+            ?p.autoplay,
+          ]),
           builder: (context, _) {
             final transport = PlayerTransport(p);
             return Stack(
@@ -394,7 +399,7 @@ class _NowPlayingState extends State<NowPlaying>
     // update_meta: `value or "Unknown"`.
     String or(String? v) => (v == null || v.isEmpty) ? 'Unknown' : v;
     final artist = or(transport.artist), album = transport.album ?? '';
-    final on = p.computer?.on;
+    final on = p.computer?.on, moving = p.movingTo.value;
     final short = MediaQuery.sizeOf(context).height < 700;
     // Large names need rows, and a phone on its side hasn't the height.
     final dial =
@@ -408,12 +413,14 @@ class _NowPlayingState extends State<NowPlaying>
         onTap: _toggleLyrics,
       ),
       PlayerPlace(
-        icon: on == null
-            ? Icons.speaker_group_outlined
-            : Icons.computer_rounded,
+        // The device it plays on, or is on its way to.
+        icon: moving ?? on != null
+            ? Icons.computer_rounded
+            : Icons.smartphone_rounded,
         label: 'Plays on',
         lit: on != null,
-        hint: on ?? 'This phone',
+        busy: moving != null,
+        hint: moving != null ? 'Moving' : on ?? 'This phone',
         onTap: () => openPlaysOn(context, p),
       ),
       PlayerPlace(

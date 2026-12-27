@@ -103,7 +103,7 @@ void main() {
         for (final i in [
           Icons.skip_previous_rounded,
           Icons.lyrics_outlined,
-          Icons.speaker_group_outlined,
+          Icons.smartphone_rounded,
           Icons.queue_music_rounded,
           Icons.skip_next_rounded,
         ])
@@ -135,7 +135,7 @@ void main() {
       // of the queue's.
       final quality = tester.getRect(find.byType(QualityButton));
       final cover = tester.getRect(find.byType(ArtHero));
-      final playsOn = tester.getRect(find.byIcon(Icons.speaker_group_outlined));
+      final playsOn = tester.getRect(find.byIcon(Icons.smartphone_rounded));
       final queue = tester.getRect(find.byIcon(Icons.queue_music_rounded));
       expect(quality.left - playsOn.right, inInclusiveRange(2, 8));
       expect(
@@ -198,7 +198,7 @@ void main() {
       expect(chosen, ['/m/1.mp3 FLAC 24/96']);
 
       // Plays on: this phone ticked, a Companion greyed with why.
-      await tester.tap(find.byIcon(Icons.speaker_group_outlined));
+      await tester.tap(find.byIcon(Icons.smartphone_rounded));
       await tester.pumpAndSettle();
       expect(find.text('Plays on'), findsNWidgets(2));
       expect(find.text('Studio Mac'), findsOneWidget);

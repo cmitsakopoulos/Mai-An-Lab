@@ -76,7 +76,7 @@ const {macTakeOver,stopMac} = player;
 let output = 'mac', resolve, reject, delivery;
 const isMac = () => output === 'mac';
 const setOutput = to => {output = to;};
-const renderMini = () => {}, renderQueue = () => {};
+const shown = [], renderMini = () => { shown.push(moving); }, renderQueue = () => {};
 globalThis.rpcCan = (_,method) => method.startsWith('queue.');
 const rpcCall = (op, p) => {
   delivery = {op,p};
@@ -89,9 +89,11 @@ const denied = switchOutput('phone');
 assert.equal(delivery.op, 'queue.take_over');
 assert.deepEqual(delivery.p.paths,['song:shared-id','b']);
 assert.equal(player.macNow().path, 'song:17');
+assert.deepEqual(shown, ['phone']); // Plays on names where it goes.
 reject(new Error('phone asleep'));
 await denied;
 assert.equal(output,'mac');
+assert.equal(shown.at(-1), null); // And goes back.
 assert.equal(player.macNow().path, 'song:17');
 const ok = switchOutput('phone');
 assert.equal(output,'mac');
@@ -105,7 +107,11 @@ const back = switchOutput('mac');
 assert.equal(delivery.op,'queue.hand_over');
 assert.equal(delivery.p.path,'b');
 resolve({});
+await new Promise(done => setTimeout(done, 20));
+assert.equal(moving, 'mac'); // Until the songs are here.
+output = 'mac';
 await back;
+assert.equal(moving, null);
 ''',
   );
 
@@ -139,17 +145,20 @@ globalThis.performance = {now: () => clock};
 globalThis.setTimeout = (f, ms) => { later.push([f, ms]); return later.length; };
 globalThis.clearTimeout = () => {};
 const n = {path: 'a', mac: true, optimised: false};
-paintMaking(qb, n, true, true);
+paintMaking(qb, n, true, true, 'ORIGINAL');
 assert.deepEqual([...qb.on], ['making']);
-paintMaking(qb, {...n, optimised: true}, false, false);
+paintMaking(qb, {...n, optimised: true}, false, false, 'OPTIMISED');
 assert.deepEqual([...qb.on], ['made']); // Its new name comes in.
 later.pop()[0]();
 assert.deepEqual([...qb.on], []);
-paintMaking(qb, n, true, true);
-paintMaking(qb, n, false, true); // The original after all: no new name.
+paintMaking(qb, n, false, false, 'ORIGINAL'); // Back to the original.
+assert.deepEqual([...qb.on], ['made']);
+later.pop()[0]();
+paintMaking(qb, n, true, true, 'ORIGINAL');
+paintMaking(qb, n, false, true, 'ORIGINAL'); // The original after all: no new name.
 assert.deepEqual([...qb.on], ['waits']);
-paintMaking(qb, n, true, true);
-paintMaking(qb, {...n, path: 'b', optimised: true}, false, false); // Another song.
+paintMaking(qb, n, true, true, 'ORIGINAL');
+paintMaking(qb, {...n, path: 'b', optimised: true}, false, false, 'OPTIMISED'); // Another song.
 assert.deepEqual([...qb.on], []);
 
 const wait = {...n, stream: {stage: 'waking', words: 'Waking Pixel…'}};
@@ -297,6 +306,87 @@ await later(1100);
 assert.equal(paths.length, n);
 player.stopMac();
 assert.equal(macNow(), null);
+''',
+  );
+
+  check(
+    'another quality: the song plays on until the new stream is ready, and '
+    'the next one is asked for again',
+    streamed +
+        r'''
+const {macReplan, macCopy, stopMac} = player;
+const wait = ms => new Promise(done => setTimeout(done, ms));
+await macPlay(['a', 'b']);
+await settle();
+asks.get('a')({url: '/a.flac', label: 'FLAC 16/44.1'});
+await settle();
+asks.get('b')({url: '/b.flac', label: 'FLAC 16/44.1'}); // Opened ahead.
+await settle();
+const audio = made[0];
+audio.currentTime = 40;
+const turned = macReplan();
+await settle();
+assert.deepEqual(dropped, ['b']);
+assert.equal(macNow().turning, true);
+assert.equal(asks.has('b'), false); // The one playing first.
+asks.get('a')({url: '/a.opus', label: 'Opus 256', optimised: true});
+await settle();
+const next = made[1];
+assert.equal(next.src, '/a.opus');
+assert.equal(next.muted, true);
+next.readyState = 1; next.buffered = {length: 0};
+await wait(150);
+assert.equal(next.currentTime, 40);
+next.readyState = 4;
+await wait(150);
+assert.equal(audio.src, '/a.flac'); // Still the one heard.
+assert.equal(macNow().label, 'FLAC 16/44.1');
+audio.currentTime = 40.3;
+next.buffered = {length: 1, start: () => 39, end: () => 45};
+assert.equal(await turned, true);
+assert.equal(audio.src, '/a.opus');
+assert.equal(audio.currentTime, 40.3);
+assert.equal(audio.paused, false);
+assert.equal(macNow().label, 'Opus 256');
+assert.equal(macNow().turning, false);
+assert.equal(next.src, '');
+player.macCmd('next'); // The next one, in the new quality.
+await settle();
+asks.get('b')({url: '/b.opus', label: 'Opus 256', optimised: true});
+await settle();
+assert.equal(audio.src, '/b.opus');
+
+// Picked twice: only the last counts.
+const first = macReplan(), late = asks.get('b');
+const second = macReplan(), newer = asks.get('b');
+late({url: '/b.old'});
+assert.equal(await first, false);
+audio.paused = true; // Nothing to keep going: at once.
+newer({url: '/b.flac'});
+assert.equal(await second, true);
+assert.equal(audio.src, '/b.flac');
+assert.equal(audio.paused, true);
+
+// It stands still for want of more: the old stream goes first.
+audio.fire('loadedmetadata');
+audio.paused = false; audio.readyState = 2; audio.currentTime = 12;
+dropped.length = 0;
+await macReplan();
+assert.deepEqual(dropped, ['b']);
+assert.equal(macNow().loading, true);
+assert.equal(macNow().pos, 12000);
+await settle();
+asks.get('b')({url: '/b.opus'});
+await settle();
+assert.equal(audio.src, '/b.opus');
+assert.equal(audio.currentTime, 12);
+
+// The listener moved on: nothing of it is left behind.
+const gone = macReplan();
+stopMac();
+asks.get('b')({url: '/late'});
+assert.equal(await gone, false);
+assert.equal(audio.src, '');
 ''',
   );
 

@@ -219,7 +219,7 @@ void main() {
     Duration delay = Duration.zero,
     List<StreamDevice> Function()? computers,
     FormatProfile? cap,
-    bool converts = false,
+    FormatProfile? makes,
     bool convertFails = false,
     void Function(StreamPlan)? onConverted,
   }) {
@@ -227,7 +227,7 @@ void main() {
     return MacPlayback(
       home,
       phoneCap: () => cap,
-      phoneConverts: () => converts,
+      phoneMakes: () => makes,
       onConverted: onConverted,
       phoneName: () => 'Pixel',
       phoneLive: live ?? () => true,
@@ -338,8 +338,8 @@ void main() {
     expect(sw.elapsed, lessThan(const Duration(seconds: 1)));
   });
 
-  test('on a metered or relayed path the phone sends its AAC copy, when '
-      'it can make one (5.3 stream quality)', () async {
+  test('on a metered or relayed path the phone sends its Optimised '
+      'copy, when it can make one (5.3 stream quality)', () async {
     lossless();
     final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
     final asked = <Map<String, Object?>>[];
@@ -347,7 +347,7 @@ void main() {
       data,
       asked: asked,
       cap: StreamQuality.optimised,
-      converts: true,
+      makes: FormatProfile.aac256,
     );
     final y = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac', 'flac'});
     expect(y['url'], startsWith('/api/play/stream?k='));
@@ -360,6 +360,25 @@ void main() {
     final pb2 = phoneWith(data, asked: older, cap: StreamQuality.optimised);
     await pb2.prepare('/sdcard/Isobel.m4a', can: {'aac', 'flac'});
     expect(older.last.containsKey('as'), isFalse);
+    // One that makes Opus sends that; a browser that can't play it gets the
+    // file as it is.
+    for (final (can, wire, label) in [
+      ({'aac', 'flac', 'opus'}, 'opus_256k', 'Opus 256'),
+      ({'aac', 'flac'}, null, null),
+    ]) {
+      final opus = <Map<String, Object?>>[];
+      final p = phoneWith(
+        data,
+        asked: opus,
+        cap: StreamQuality.optimised,
+        makes: FormatProfile.opus256,
+      );
+      final r = await p.prepare('/sdcard/Isobel.m4a', can: can);
+      // The file itself is here since the phone before.
+      expect(opus.lastOrNull?['as'], wire);
+      expect(r['optimised'], label == null ? isNull : isTrue);
+      if (label != null) expect((r['label'], r['format']), (label, 'opus'));
+    }
   });
 
   test(
@@ -373,7 +392,7 @@ void main() {
         data,
         asked: low,
         cap: StreamQuality.optimised,
-        converts: true,
+        makes: FormatProfile.aac256,
         convertFails: true,
         onConverted: told.add,
       );
@@ -398,11 +417,11 @@ void main() {
         data,
         asked: [],
         cap: converts ? StreamQuality.optimised : null,
-        converts: converts,
+        makes: converts ? FormatProfile.opus256 : null,
         delay: const Duration(milliseconds: 80),
       );
       expect(pb.status(ref), isNull);
-      final coming = pb.prepare(ref, can: {'aac', 'flac'});
+      final coming = pb.prepare(ref, can: {'aac', 'flac', 'opus'});
       await Future<void>.delayed(const Duration(milliseconds: 40));
       expect(pb.status(ref)?.words, words);
       expect((await coming)['url'], isNotNull);
@@ -427,7 +446,7 @@ void main() {
       phoneLive: () => true,
       phoneRemote: () => true,
       phoneCap: () => StreamQuality.optimised,
-      phoneConverts: () => true,
+      phoneMakes: () => FormatProfile.aac256,
       log: lines.add,
       askPhone: (m, p, t, {cancel}) async {
         asked.add(p);

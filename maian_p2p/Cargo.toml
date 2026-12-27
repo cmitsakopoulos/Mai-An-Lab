@@ -11,6 +11,10 @@ futures-core = "0.3"
 serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "io-util", "macros", "sync", "time", "signal"] }
 
+# The phone's own Opus copies of the songs it streams to the computer
+# (`opus_copy/`). Needs cmake.
+maian_opus_copy = { path = "opus_copy", optional = true }
+
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # Only desktop maps router ports or uses the Apple-specific fast path.
 # The latter calls private socket APIs. Use standard sockets on iOS.
@@ -21,6 +25,10 @@ portmapper = { version = "0.20.2", default-features = false }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
+
+[features]
+# On for Android (build.sh). The computers convert with ffmpeg.
+opus = ["dep:maian_opus_copy"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -33,3 +41,12 @@ strip = true
 # Not "abort": iroh's Android code catches its own panics (a missing JNI
 # context) and falls back, and every FFI call here turns a panic into an
 # error instead of taking the app down.
+
+# Speed before size where a whole song goes through.
+[profile.release.package]
+maian_opus_copy = { opt-level = 3 }
+opusic-sys = { opt-level = 3 }
+symphonia-core = { opt-level = 3 }
+symphonia-bundle-flac = { opt-level = 3 }
+symphonia-codec-alac = { opt-level = 3 }
+symphonia-codec-pcm = { opt-level = 3 }

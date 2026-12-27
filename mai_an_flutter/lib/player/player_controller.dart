@@ -672,12 +672,19 @@ class PlayerController extends ChangeNotifier {
   // edits stay responsive and supersede the lease, including a seek on the
   // same row. Natural progress alone must not invalidate it.
   bool _movingOutput = false;
+
+  /// Where the music is on its way to while it moves: true for the
+  /// computer, false for this phone; null when it stays where it is.
+  ValueListenable<bool?> get movingTo => _movingTo;
+  final _movingTo = ValueNotifier<bool?>(null);
   Future<T> moveOutput<T>(
     T busy,
-    Future<T> Function(bool Function()) run,
-  ) async {
+    Future<T> Function(bool Function()) run, {
+    bool toComputer = false,
+  }) async {
     if (_movingOutput || _disposed) return busy;
     _movingOutput = true;
+    _movingTo.value = toComputer;
     final gen = _gen, index = queue.currentIndex, wasPlaying = playing;
     final rows = List.of(queue.entries);
     final remote = computer;
@@ -692,6 +699,7 @@ class PlayerController extends ChangeNotifier {
       return await run(current);
     } finally {
       _movingOutput = false;
+      if (!_disposed) _movingTo.value = null;
     }
   }
 

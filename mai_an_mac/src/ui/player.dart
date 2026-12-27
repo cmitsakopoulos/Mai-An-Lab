@@ -109,14 +109,13 @@ export function renderMini(s) {
   }
   miniPlaying(n.playing);
   paintToggles(n);
-  // Quality and Plays on, as the phone's player row has them: a word over
-  // what plays ("FLAC 24/96"), or over the icon. Plays on opens out to name the device on hover, and when it
-  // changes.
+  // Quality and Plays on, a pair: a word over what plays ("FLAC 24/96"),
+  // and over the device it plays on.
   // While the player's streaming pick holds (5.3), the label says so, as
   // the phone's does; a song from this computer's own disk isn't streamed.
   const sp = app.S && app.S.stream_prefs, yours = mac && sp && sp.pick_label && (n.from === 'phone' || n.from === 'computer');
   const canQ = mac || rpcCan(app.S, 'player.copies'), stage = (n.stream && n.stream.stage) || '',
-    making = stage === 'converting', waits = making || stage === 'linking' || stage === 'waking' || stage === 'starting',
+    making = stage === 'converting', waits = making || !!n.turning || stage === 'linking' || stage === 'waking' || stage === 'starting',
     // While the copy is made the original's name stays, as on the phone.
     small = !!n.optimised && !making, file = fileSays(n),
     qWord = small ? 'OPTIMISED' : n.optimised || streamed(n) ? 'ORIGINAL' : 'QUALITY',
@@ -132,22 +131,28 @@ export function renderMini(s) {
     const t = ((n.stream && n.stream.words) || 'Playing ' + qualitySays(n) + (yours ? ', your choice' : '')).replace(/…$/, '') + '. Click to change the quality';
     if (qb.title !== t) { qb.title = t; qb.setAttribute('aria-label', t); }
   }
-  paintMaking(qb, n, making, waits);
-  const onTitle = (mac ? fromSays(n) + ' · ' : '') + 'Choose where it plays';
-  const ob = $('miniOn'), where = mac ? 'This computer' : n.device || 'the phone';
-  if (ob.dataset.k !== where + onTitle) {
-    const moved = ob.dataset.k != null && !ob.dataset.k.startsWith(where);
-    ob.dataset.k = where + onTitle;
-    ob.replaceChildren(el('small', {}, mac ? 'COMPUTER' : 'PHONE'),
-      el('span', {class: 'dev-row'}, icon(mac ? 'mac' : 'speaker'), el('span', {class: 'dev-name'}, el('span', {}, where))));
-    ob.title = onTitle;
-    ob.setAttribute('aria-label', 'Plays on ' + where + ': choose where it plays');
-    if (moved) { ob.classList.add('show'); clearTimeout(ob._t); ob._t = setTimeout(() => ob.classList.remove('show'), 2600); }
-  }
+  paintMaking(qb, n, making, waits, qWord);
+  paintPlace(n, mac);
   $('miniDur').textContent = clock(n.dur);
   paintSay(n);
   tickMini();
 }
+
+/// Plays on: the device the music is on, or on its way to while it moves.
+function paintPlace(n, mac) {
+  const to = moving ? moving === 'mac' : mac, b = $('miniOn');
+  const where = to ? 'This computer' : phoneName(n.mac ? null : n.device);
+  b.classList.toggle('waits', !!moving);
+  const title = moving ? 'Moving to ' + (to ? 'this computer' : where) : (mac ? fromSays(n) + ' · ' : '') + 'Choose where it plays';
+  if (b.title !== title) { b.title = title; b.setAttribute('aria-label', moving ? title : 'Plays on ' + where + ': choose where it plays'); }
+  const key = to + where;
+  if (b.dataset.k === key) return;
+  const moved = b.dataset.k != null;
+  b.dataset.k = key;
+  b.replaceChildren(el('small', {}, 'PLAYS ON'), el('span', {class: 'dev-row' + (moved ? ' new' : '')}, icon(to ? 'mac' : 'phone'), el('span', {class: 'dev-name'}, where)));
+}
+
+const phoneName = known => known || (app.live && app.live.name) || (app.S && app.S.queue && app.S.queue.device) || 'The phone';
 
 // Tags say 'Unknown Album' where there is none: show nothing instead.
 const known = v => v && !/^unknown( artist| album)?$/i.test(String(v).trim()) ? String(v) : '';
@@ -184,18 +189,15 @@ function fromSays(n) {
 
 // ── Where it plays: this Mac or the phone, the queue handed over ──
 function outputItems() {
-  const phone = (app.live && app.live.name) || (app.S && app.S.queue && app.S.queue.device) || 'the phone';
-  const mac = isMac(), can = phoneCan('play_paths');
+  const n = app.NP, mac = isMac(), can = phoneCan('play_paths');
+  const on = n && n.path ? (n.playing ? 'Playing now' : 'Paused here') : 'Songs play here', other = n && n.path ? 'Move the music here' : 'Play songs here';
+  const row = (label, sub, ico, chosen, to) => ({label, sub: chosen ? on : sub || other, icon: ico, on: chosen, tick: true, disabled: !chosen && !!sub, run: () => switchOutput(to)});
   return [
-    onServer()
-      ? {label: 'This computer', icon: 'mac', disabled: true, title: 'Nothing plays on the server'}
-      : {label: 'This computer', icon: mac ? 'check' : 'mac', run: () => switchOutput('mac')},
-    {label: phone, icon: mac ? 'phone' : 'check', disabled: !can, run: () => switchOutput('phone')},
-    can ? null : {note: queueWhyPhone() || 'Update Mai An on the phone to play from here.'},
+    {note: 'Plays on'},
+    row('This computer', onServer() ? 'Nothing plays on the server' : '', 'mac', mac, 'mac'),
+    row(phoneName(), can ? '' : queueWhyPhone() || 'Update Mai An on it to play from here', 'phone', !mac, 'phone'),
     // The household's other Companions (5.0 D2.7); a server never plays.
-    ...otherCompanions().map(d => ({label: d.name || 'A computer', icon: 'mac', disabled: true, title: 'Playing on another computer isn\'t ready yet'})),
-    '-',
-    {note: 'What\'s playing moves over, from where it is.'},
+    ...otherCompanions().map(d => row(d.name || 'A computer', 'Not possible from here yet', 'mac', false)),
   ];
 }
 
@@ -296,15 +298,16 @@ async function streamOptimised(b) {
 
 /// The quality button while a streamed song gets ready: colour fills it
 /// while its Optimised copy is made and stays around the middle, as how far
-/// the copy is isn't known; ready, one sweep brings its new name. Any other
-/// wait is a light passing over it. The words are in the menu.
-function paintMaking(qb, n, making, waits) {
-  const was = qb._making === n.path;
-  qb._making = making ? n.path : null;
+/// the copy is isn't known. Any other wait is a light passing over it. When
+/// the same song turns from Original into Optimised, or back ([word]), one
+/// sweep brings the new name. The words are in the menu.
+function paintMaking(qb, n, making, waits, word) {
+  const was = qb._shown;
   qb.classList.toggle('making', making);
   qb.classList.toggle('waits', waits && !making);
-  if (making || !was) { if (making) qb.classList.remove('made'); return; }
-  if (!n.optimised) return;
+  qb._shown = {path: n.path, word};
+  if (making) { qb.classList.remove('made'); return; }
+  if (!was || was.path !== n.path || was.word === word || was.word === 'QUALITY') return;
   qb.classList.add('made');
   clearTimeout(qb._t);
   qb._t = setTimeout(() => qb.classList.remove('made'), 900);
@@ -337,10 +340,22 @@ function paintSay(n) {
 const howSays = n => (n.stream && n.stream.words) || (n.mac ? fromSays(n) : '');
 
 let switching = false;
+// Where the music is on its way to, 'mac' or 'phone': Plays on names it
+// from the click on, and goes back if it couldn't.
+let moving = null;
 export async function switchOutput(to) {
   if (switching) return;
   switching = true;
-  try { await moveOutput(to); } finally { switching = false; }
+  if (app.S && (to === 'mac') !== isMac()) { moving = to; renderMini(app.S); }
+  try { await moveOutput(to); } finally {
+    switching = false;
+    if (moving) { moving = null; renderMini(app.S); }
+  }
+}
+
+/// The phone said yes: its songs come with its next message.
+async function arrived() {
+  for (let k = 0; k < 40 && !isMac(); k++) await new Promise(done => setTimeout(done, 100));
 }
 
 async function moveOutput(to) {
@@ -351,6 +366,7 @@ async function moveOutput(to) {
     if (n && n.path && rpcCan(app.S, 'queue.hand_over')) {
       try {
         await rpcCall('queue.hand_over', {path: n.path});
+        await arrived();
       } catch (e) { notify(e.message, {kind: 'problem'}); }
       return;
     }
@@ -362,7 +378,10 @@ async function moveOutput(to) {
       if (playing) await post('/api/now/cmd', {op: 'pause'});
       const ok = await macPlay(refs, 0, null, {at, paused: !playing, quiet: true, source: 'you'});
       notify(ok ? 'Moved to this computer' : 'Nothing of it can play on this computer', {kind: ok ? 'confirm' : 'problem'});
-      if (!ok) setOutput('phone');
+      if (!ok) {
+        setOutput('phone');
+        if (playing) await post('/api/now/cmd', {op: 'play'});
+      }
     } else notify('Songs play on this computer now');
   } else {
     const h = macTakeOver();

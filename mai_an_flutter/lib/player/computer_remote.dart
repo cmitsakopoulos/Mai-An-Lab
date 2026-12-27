@@ -40,11 +40,11 @@ List<PlayPlace> playPlacesFor(
     companions.add((uid: connected, name: connectedName));
   }
   return [
-    (name: 'This phone', detail: 'Plays here', here: true, why: null),
+    (name: 'This phone', detail: 'Move the music here', here: true, why: null),
     for (final d in companions)
       (
         name: d.name.isEmpty ? 'A computer' : d.name,
-        detail: 'Companion',
+        detail: 'Move the music there',
         here: false,
         why: d.uid != connected
             ? 'Connect to ${d.name.isEmpty ? 'it' : d.name} to play there'
@@ -448,7 +448,7 @@ class ComputerRemote extends ChangeNotifier {
         _pollWhenVisible();
         notifyListeners();
         return null;
-      });
+      }, toComputer: true);
 
   static String _say(Object e) =>
       e is ComputerPlayerRefused ? e.message : 'The computer didn\'t answer';

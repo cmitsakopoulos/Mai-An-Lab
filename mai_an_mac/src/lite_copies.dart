@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:mai_an_core/catalogue.dart' show OpusMp4;
+import 'package:mai_an_core/catalogue.dart' show GrowingCopy, OpusMp4;
 
 import 'ffmpeg.dart';
 
@@ -115,7 +115,7 @@ class LiteCopies {
             (_) {
               _clear(_mark(out));
               over();
-              copy._finish();
+              copy.finish();
               _trim(keep: out.path);
             },
             onError: (Object e, StackTrace st) {
@@ -123,7 +123,7 @@ class LiteCopies {
               _clear(_mark(out));
               _wholeOnly.add(out.path);
               over();
-              copy._fail(e, st);
+              copy.fail(e, st);
             },
           );
       made.complete(copy);
@@ -171,33 +171,10 @@ class LiteCopies {
       key.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
 }
 
-/// A converted copy that may still be growing: [size] is what it will be,
-/// and [upTo] waits for the part wanted.
-class LiteCopy {
-  LiteCopy._(this.file, this.size);
-
-  LiteCopy.whole(this.file) : size = file.lengthSync() {
-    _finish();
-  }
-
-  final File file;
-  final int size;
-
-  int _here = 0;
-  final _done = Completer<void>();
-  final _waiting = <(int, Completer<void>)>[];
-
-  /// Ends when all of it is there, or with why it can't be.
-  Future<void> get done => _done.future;
-
-  /// Once the first [end] bytes are in [file]; throws when they won't be.
-  Future<void> upTo(int end) {
-    if (_done.isCompleted) return done;
-    if (_here >= end) return Future.value();
-    final c = Completer<void>();
-    _waiting.add((end, c));
-    return c.future;
-  }
+/// Opus as ffmpeg makes it, sent on while it does.
+class LiteCopy extends GrowingCopy {
+  LiteCopy._(super.file, super.size);
+  LiteCopy.whole(super.file) : super.whole();
 
   Future<void> _make(Process p, OpusMp4 m) async {
     final said = StringBuffer();
@@ -207,18 +184,18 @@ class LiteCopy {
     final out = await file.open(mode: FileMode.write);
     try {
       await out.writeFrom(m.header);
-      _reached(m.header.length);
+      reached(m.header.length);
       await for (final bytes in p.stdout) {
-        if (_here + bytes.length > size) {
+        if (here + bytes.length > size) {
           throw StateError('ffmpeg made more than the song is long');
         }
         await out.writeFrom(bytes);
-        _reached(_here + bytes.length);
+        reached(here + bytes.length);
       }
       final code = await p.exitCode;
-      if (code != 0 || _here != size) {
+      if (code != 0 || here != size) {
         throw StateError(
-          'ffmpeg transcode failed ($code, $_here of $size bytes): '
+          'ffmpeg transcode failed ($code, $here of $size bytes): '
           '${'$said'.trim()}',
         );
       }
@@ -229,28 +206,5 @@ class LiteCopy {
       await out.close();
       await errors.cancel();
     }
-  }
-
-  void _reached(int at) {
-    _here = at;
-    _waiting.removeWhere((w) {
-      if (w.$1 > at) return false;
-      w.$2.complete();
-      return true;
-    });
-  }
-
-  void _finish() {
-    _reached(size);
-    if (!_done.isCompleted) _done.complete();
-  }
-
-  void _fail(Object e, StackTrace st) {
-    _done.future.ignore();
-    _done.completeError(e, st);
-    for (final (_, c) in _waiting) {
-      c.completeError(e, st);
-    }
-    _waiting.clear();
   }
 }

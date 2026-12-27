@@ -1,0 +1,10 @@
+[package]
+name = "maian_opus_copy"
+version = "0.1.0"
+edition = "2024"
+description = "A lossless song in Opus 256, made as it is streamed"
+
+[dependencies]
+# libopus itself, built from the source in the crate (needs cmake).
+opusic-sys = "0.7.9"
+symphonia = { version = "0.6.1", default-features = false, features = ["flac", "alac", "pcm", "wav", "aiff", "isomp4"] }

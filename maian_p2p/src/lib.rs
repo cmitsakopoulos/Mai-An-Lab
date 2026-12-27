@@ -1,7 +1,7 @@
 //! maian_p2p: the phone ↔ Mac link over iroh, for Dart through `dart:ffi`.
 //!
-//! The tunnel's C surface is twelve calls; the friend endpoint adds eight. Every string crosses as UTF-8 JSON; every
-//! string this library returns is freed with `maian_p2p_free`. A panic
+//! The tunnel's C surface is twelve calls; the friend endpoint adds eight, and
+//! Opus copies three. Every string crosses as UTF-8 JSON; every string this library returns is freed with `maian_p2p_free`. A panic
 //! inside a call comes back as `{"error"}` (or -2), never as a crash.
 //!
 //! ```c
@@ -32,6 +32,12 @@
 //! char* maian_friends_request(int64_t h, const char* req); // {"body"} | {"error"}
 //! int32_t maian_friends_network_change(int64_t h);
 //! int32_t maian_friends_stop(int64_t h);
+//!
+//! // Opus copies (5.3, src/opus.rs): only with the `opus` feature, on Android.
+//! char* maian_opus_open(const char* path);        // {"handle", "samples"} | {"error"}
+//! int32_t maian_opus_next(int64_t h, uint8_t* buf, int32_t len);
+//!                                                 // bytes of whole packets, 0 at the end, < 0 failed
+//! void maian_opus_close(int64_t h);
 //! ```
 //!
 //! A serving tunnel's gate may also list `"deny": [ids]`: keys refused even
@@ -51,6 +57,8 @@
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(feature = "opus")]
+mod opus;
 pub mod friends;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod nearest;

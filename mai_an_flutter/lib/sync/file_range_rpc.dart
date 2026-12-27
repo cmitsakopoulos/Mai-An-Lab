@@ -3,7 +3,13 @@ import 'dart:io';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:mai_an_core/catalogue.dart'
-    show FormatProfile, LinkPace, StreamWatch, maxRangeBytes, variantFormat;
+    show
+        FormatProfile,
+        GrowingCopy,
+        LinkPace,
+        StreamWatch,
+        maxRangeBytes,
+        variantFormat;
 
 import 'rpc.dart';
 
@@ -43,6 +49,8 @@ String get fillWaitsForWifi =>
 ///   the parts are of the file converted to that AAC ([convert]); `total`
 ///   is the converted size. Refused as unavailable when the phone can't
 ///   convert now: the computer then asks for the file as it is.
+/// - `as: opus_256k` (version 3): the same of its Opus copy ([opus]), whose
+///   parts go out while the rest of it is still being made.
 class FileRangeService {
   FileRangeService({
     required this.find,
@@ -54,7 +62,15 @@ class FileRangeService {
     this.watch,
     this.route,
     this.convert,
+    this.opus,
   });
+
+  /// The Opus copy of a lossless song, maybe still growing, and a handle on
+  /// it, which is closed here. Null: this phone doesn't make them.
+  final Future<({GrowingCopy copy, RandomAccessFile file})> Function(
+    String path,
+  )?
+  opus;
 
   /// Calls [open] while the AAC is protected from eviction. Stops waiting
   /// when [cancel] completes: the computer went on to another song.
@@ -112,7 +128,11 @@ class FileRangeService {
     rpc.register(
       RpcMethod(
         name: 'file.range',
-        version: convert == null ? 1 : 2,
+        version: opus != null
+            ? 3
+            : convert != null
+            ? 2
+            : 1,
         summarize: (p) => 'start=${p['start']} length=${p['length']}',
         handler: range,
       ),
@@ -150,10 +170,14 @@ class FileRangeService {
     final asWire = _str(p['as']);
     final as = variantFormat(asWire);
     if (asWire != null && as == null) {
-      throw const RpcException(RpcException.badArgs, 'as: an AAC');
+      throw const RpcException(
+        RpcException.badArgs,
+        'as: a format to convert to',
+      );
     }
-    final make = convert;
-    if (as != null && make == null) {
+    final make = convert, copies = opus;
+    final asOpus = as == FormatProfile.opus256;
+    if (as != null && (asOpus ? copies == null : make == null)) {
       throw const RpcException(
         RpcException.unavailable,
         'This phone sends songs only as they are',
@@ -194,21 +218,28 @@ class FileRangeService {
     }
     if (call?.cancelled ?? false) throw _calledOff;
     RandomAccessFile? opened;
+    GrowingCopy? growing;
     bool Function()? finish;
     try {
       if (as == null) {
         opened = await File(at).open();
       } else {
         try {
-          await make!(
-            at,
-            as,
-            open: (file) {
-              if (call?.cancelled ?? false) return;
-              opened = file.openSync();
-            },
-            cancel: call?.onCancel,
-          );
+          if (asOpus) {
+            final r = await copies!(at);
+            opened = r.file;
+            growing = r.copy;
+          } else {
+            await make!(
+              at,
+              as,
+              open: (file) {
+                if (call?.cancelled ?? false) return;
+                opened = file.openSync();
+              },
+              cancel: call?.onCancel,
+            );
+          }
         } catch (e) {
           if (call?.cancelled ?? false) throw _calledOff;
           if (start == 0) watch?.fail(key, 'not converted: $e', about(at));
@@ -217,7 +248,7 @@ class FileRangeService {
       }
       if (call?.cancelled ?? false) throw _calledOff;
       final raf = opened!;
-      final total = await raf.length();
+      final total = growing?.size ?? await raf.length();
       if (start >= total) {
         throw const RpcException(
           RpcException.badArgs,
@@ -237,12 +268,17 @@ class FileRangeService {
       if (p['keep'] case {'i': int i, 'n': int n} when i >= 0 && i < n) {
         finish = beforeKeep?.call(at);
       }
-      await raf.setPosition(start);
       final n = [
         length,
         maxRangeBytes,
         total - start,
       ].reduce((a, b) => a < b ? a : b);
+      if (growing != null) {
+        // Not for a computer that went on to another song.
+        await Future.any([growing.upTo(start + n), ?call?.onCancel]);
+        if (call?.cancelled ?? false) throw _calledOff;
+      }
+      await raf.setPosition(start);
       final bytes = await raf.read(n);
       if (call?.cancelled ?? false) throw _calledOff;
       final String handle;

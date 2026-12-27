@@ -66,6 +66,7 @@ import 'package:mai_an_core/catalogue.dart'
         StreamCache;
 import 'library/grey_actions.dart' show allowGreyStream, playCopy, songOfRow;
 import 'player/lyrics_source.dart';
+import 'stream/opus_copies.dart';
 import 'stream/stream_converter.dart';
 import 'stream/stream_path.dart';
 import 'stream/streamer.dart';
@@ -784,11 +785,16 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     route: () => sync.routeWords,
     beforeKeep: Platform.isIOS ? macCopy.beginRange : null,
     onKeep: macCopy.served,
-    // 5.3 stream quality: AAC for the computer's player on a metered or
-    // relayed path, made here, kept for the parts that follow. Android
-    // (TranscodeBridge.kt) and iOS (TranscodeBridge.swift) have the
-    // encoder bridge, so both offer file.range v2; elsewhere v1, and the
-    // computer asks for the file as it is.
+    // 5.3 stream quality: the Optimised copy for the computer's player, made
+    // here and kept for the parts that follow. Android makes Opus in the
+    // app's Rust library and sends it as it is made (file.range v3); an
+    // iPhone makes AAC with its encoder bridge, whole first (v2). Without
+    // either (v1) the computer asks for the file as it is.
+    opus: Platform.isAndroid && NativeOpus.there
+        ? OpusCopies(
+            dir: Directory('${Directory.systemTemp.path}/stream_opus'),
+          ).open
+        : null,
     convert: Platform.isAndroid || Platform.isIOS
         ? StreamConverter(
             dir: Directory('${Directory.systemTemp.path}/stream_converted'),

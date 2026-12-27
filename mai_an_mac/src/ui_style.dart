@@ -499,17 +499,17 @@ body.has-mini .content{padding-bottom:140px}
   .mini{grid-template-columns:minmax(0,1fr) auto;row-gap:4px;column-gap:14px}
   .mini .mid{grid-column:1/-1;grid-row:2;flex-direction:row;gap:12px}
   .mini .scrub{max-width:none}
-  .mini .dev-name{display:none}
   .mini .tail{grid-row:1;grid-column:2}
   body.has-mini .selbar{bottom:142px}
 }
 @media (max-width:860px){
   .mini{left:12px;right:12px;bottom:12px}
+  .lab-btn .dev-name{display:none}
 }
 .mini .tail{display:flex;align-items:center;gap:10px;justify-content:flex-end}
 .mini .tail .ib svg{width:17px;height:17px}
 .mini .tail .ib[aria-pressed=true]{color:var(--accent);background:var(--accent-soft)}
-/* The phone's player row: a word over the icon (AUTO-PLAY, QUALITY, PHONE). */
+/* A word over what it is about (QUALITY, PLAYS ON). */
 .lab-btn{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
   min-width:44px;height:38px;padding:0 6px;border-radius:10px;color:var(--mute);transition:background .15s,color .15s}
 .lab-btn small{display:block;flex:none;font-size:8px;font-weight:750;letter-spacing:.07em;line-height:10px;max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -519,28 +519,32 @@ body.has-mini .content{padding-bottom:140px}
 .lab-btn[aria-pressed=true]{color:var(--accent)}
 .lab-btn[hidden]{display:none}
 /* The quality button while a streamed song gets ready (paintMaking). */
-#miniQual{position:relative;min-width:78px;overflow:hidden;isolation:isolate}
-#miniQual::before{content:"";position:absolute;inset:0 -12px 0 0;z-index:-1;opacity:0;transform:translateX(-101%);
+#miniQual,#miniOn{position:relative;overflow:hidden;isolation:isolate}
+#miniQual{min-width:78px}
+#miniOn{width:126px}
+@media (max-width:860px){#miniOn{width:auto}}
+#miniQual::before,#miniOn::before{content:"";position:absolute;inset:0 -12px 0 0;z-index:-1;opacity:0;transform:translateX(-101%);
   background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 12%,transparent),color-mix(in srgb,var(--accent) 38%,transparent) calc(100% - 12px),transparent)}
 #miniQual .q-type{height:18px;line-height:18px;font-size:12px;font-weight:650;letter-spacing:.01em;color:var(--ink);white-space:nowrap;font-variant-numeric:tabular-nums}
 #miniQual.making{color:var(--ink)}
 #miniQual.making::before{opacity:1;animation:qualIn .7s cubic-bezier(.2,.8,.2,1) both,qualRest 1.1s .7s ease-in-out infinite alternate}
 #miniQual.made::before{animation:qualOut .9s ease-in-out both}
 #miniQual.made small,#miniQual.made .q-type{-webkit-mask:linear-gradient(90deg,#000 45%,transparent 55%) 0 0/220% 100% no-repeat;mask:linear-gradient(90deg,#000 45%,transparent 55%) 0 0/220% 100% no-repeat;animation:qualName .42s ease-in-out both}
-#miniQual.waits::before{opacity:1;inset:0 30% 0 0;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--ink) 18%,transparent),transparent);animation:qualLight 1.6s linear infinite}
+#miniQual.waits::before,#miniOn.waits::before{opacity:1;inset:0 30% 0 0;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--ink) 18%,transparent),transparent);animation:qualLight 1.6s linear infinite}
 @keyframes qualIn{from{transform:translateX(-101%)}to{transform:translateX(-40%)}}
 @keyframes qualRest{from{transform:translateX(-40%)}to{transform:translateX(-60%)}}
 @keyframes qualOut{from{opacity:1;transform:translateX(-50%)}47%{opacity:1;transform:none}to{opacity:0;transform:none}}
 @keyframes qualName{from{-webkit-mask-position:72% 0;mask-position:72% 0}to{-webkit-mask-position:0 0;mask-position:0 0}}
 @keyframes qualLight{from{transform:translateX(-101%)}to{transform:translateX(145%)}}
-@media (prefers-reduced-motion:reduce){#miniQual::before,#miniQual small,#miniQual .q-type{animation:none!important}#miniQual.making::before{transform:translateX(-50%)}#miniQual.waits::before{transform:none}}
-.lab-btn.plays-on{color:var(--accent)}
-.lab-btn .dev-row{display:inline-flex;align-items:center;height:18px;flex:none}
-/* Plays on opens out to name the device, in its own space. */
-.lab-btn .dev-name{display:grid;grid-template-columns:0fr;opacity:0;transition:grid-template-columns .25s cubic-bezier(.2,.8,.2,1),opacity .2s,margin .25s}
-.lab-btn .dev-name>span{overflow:hidden;white-space:nowrap;line-height:18px;font-size:12px;font-weight:650;color:var(--ink)}
-.lab-btn.plays-on:hover .dev-name,.lab-btn.plays-on:focus-visible .dev-name,.lab-btn.plays-on[aria-expanded=true] .dev-name,.lab-btn.plays-on.show .dev-name{grid-template-columns:1fr;opacity:1;margin-left:6px}
-@media (prefers-reduced-motion:reduce){.lab-btn .dev-name{transition:none}}
+@media (prefers-reduced-motion:reduce){#miniQual::before,#miniOn::before,#miniQual small,#miniQual .q-type{animation:none!important}#miniQual.making::before{transform:translateX(-50%)}#miniQual.waits::before,#miniOn.waits::before{transform:none}}
+.lab-btn .dev-row{display:inline-flex;align-items:center;gap:6px;height:18px;flex:none}
+.lab-btn .dev-row svg{width:16px;height:16px;color:var(--accent)}
+.lab-btn .dev-name{max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:18px;font-size:12px;font-weight:650;color:var(--ink)}
+/* The music moved: the new device comes in from the side. */
+.lab-btn .dev-row.new{animation:placeIn .32s cubic-bezier(.2,.8,.2,1)}
+#miniOn.waits .dev-row{opacity:.7}
+@keyframes placeIn{from{opacity:0;transform:translateX(10px)}}
+@media (prefers-reduced-motion:reduce){.lab-btn .dev-row.new{animation:none}}
 .mini .tail-sep{width:1px;height:22px;background:var(--line2);margin:0 2px}
 /* Up next: the queue's one door, with how much is in it. */
 .q-btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 11px;border-radius:999px;border:1px solid var(--line2);

@@ -1053,6 +1053,16 @@ class CompanionServer {
     }
   }
 
+  /// What the phone linked now makes for Optimised ([MacPlayback.phoneMakes]).
+  FormatProfile? _phoneMakes() {
+    final can = [for (final p in live.peers) p.can['file.range'] ?? 0];
+    return can.any((v) => v >= 3)
+        ? FormatProfile.opus256
+        : can.any((v) => v >= 2)
+        ? FormatProfile.aac256
+        : null;
+  }
+
   /// Playing songs on this Mac (step 2.9): which file, and serving it.
   late final MacPlayback playback = MacPlayback(
     home,
@@ -1073,7 +1083,7 @@ class CompanionServer {
       return streamQuality.capFor(relayed: n.relayed, metered: n.metered);
     },
     onConverted: sayRelayOnly,
-    phoneConverts: () => live.peers.any((p) => (p.can['file.range'] ?? 0) >= 2),
+    phoneMakes: _phoneMakes,
     prefer: () => streamPreferred,
     phoneName: () => _activeDevice(),
     wakePhone: (why) async => await phoneBack(why) != null,
@@ -1369,7 +1379,7 @@ class CompanionServer {
       metered: n.metered,
       pinned: pinned,
       copy: ref == null ? null : playback.phoneCopy(ref),
-      sends: MacPlayback.phoneMakes,
+      sends: _phoneMakes() ?? StreamQuality.optimised,
     );
     return {
       'yours': q.yours,

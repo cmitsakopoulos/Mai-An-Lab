@@ -375,6 +375,24 @@ void main() {
         });
       });
 
+      test('says where the music is on its way to, on $os', () async {
+        debugDefaultTargetPlatformOverride = os;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        p.computer = remote;
+        final went = <(bool?, String?)>[];
+        p.movingTo.addListener(() => went.add((p.movingTo.value, remote.on)));
+        expect(await remote.handOver(), isNull);
+        await p.settled;
+        mac.now = {'path': track(1).path, 'i': 0, 'playing': true, 'pos': 0};
+        await remote.bringBack();
+        expect(went, [
+          (true, null),
+          (null, 'Studio Mac'),
+          (false, 'Studio Mac'),
+          (null, null),
+        ]);
+      });
+
       test('natural playback progress allows delivery on $os', () async {
         debugDefaultTargetPlatformOverride = os;
         addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -1392,9 +1410,12 @@ void main() {
     expect(find.textContaining('Playing on'), findsNothing);
 
     // Plays on → Studio Mac.
-    await tester.tap(find.byIcon(Icons.speaker_group_outlined));
+    await tester.tap(find.byIcon(Icons.smartphone_rounded));
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();
+    // One line each: where it plays, and what a tap does.
+    expect(find.text('Playing now'), findsOneWidget);
+    expect(find.text('Move the music there'), findsOneWidget);
     await tester.tap(find.text('Studio Mac'));
     await tester.runAsync(() async {
       for (var k = 0; k < 20 && !remote.active; k++) {
@@ -1403,6 +1424,8 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(mac.sent.single['op'], 'play_paths');
+    expect(find.byIcon(Icons.computer_rounded), findsWidgets);
+    expect(find.byIcon(Icons.smartphone_rounded), findsNothing);
     expect(find.text('Playing on Studio Mac'), findsOneWidget);
 
     Future<void> settleCommand() async {
@@ -1545,8 +1568,15 @@ void main() {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 15)),
       );
-      await tester.pumpAndSettle();
+      // Not until it settles: Plays on breathes while the music moves.
+      await tester.pump(const Duration(milliseconds: 100));
     }
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 15)),
+    );
+    await tester.pumpAndSettle();
+    expect(p.movingTo.value, isNull);
+    expect(find.byIcon(Icons.smartphone_rounded), findsOneWidget);
     expect(mac.sent.last, {'op': 'stop'});
     expect(find.textContaining('Playing on'), findsNothing);
     await tester.tap(find.byIcon(Icons.skip_previous_rounded));

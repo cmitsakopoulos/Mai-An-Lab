@@ -1,3 +1,5 @@
 /target/
 
 /ios/MaianP2P.xcframework/
+/opus_copy/Cargo.lock
+/opus_copy/target/

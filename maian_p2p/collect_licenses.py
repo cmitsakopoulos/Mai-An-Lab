@@ -29,6 +29,9 @@ OUT_PATHS = [
     REPO / "mai_an_flutter" / "assets" / "licenses" / "maian_p2p_LICENSES.txt",
 ]
 
+# Licences of the C sources some crates carry, beside the crate's own.
+BUNDLED = {"opusic-sys": ("opus/COPYING",)}
+
 LICENSE_PREFIXES = ("license", "licence", "copying", "notice", "unlicense")
 
 
@@ -73,6 +76,7 @@ def find_license_files(pkg: dict) -> list[Path]:
         lf = (crate_dir / pkg["license_file"]).resolve()
         if lf.is_file():
             found.append(lf)
+    found += [f for b in BUNDLED.get(pkg["name"], ()) if (f := crate_dir / b).is_file()]
     for entry in sorted(crate_dir.iterdir()):
         if not entry.is_file():
             continue
@@ -99,6 +103,8 @@ def cargo_metadata_for(target: str) -> dict:
             "--format-version",
             "1",
             "--locked",
+            # The phone's Opus copies: only its library is built with them.
+            *(("--features", "opus") if "android" in target else ()),
             "--filter-platform",
             target,
         ],
@@ -115,7 +121,8 @@ def main() -> int:
         meta = cargo_metadata_for(target)
         ids = linked_package_ids(meta)
         for p in meta["packages"]:
-            if p["id"] in ids:
+            # Our own crates (no registry source) aren't third-party.
+            if p["id"] in ids and p.get("source"):
                 pkg_by_id[p["id"]] = p
 
     pkgs = sorted(

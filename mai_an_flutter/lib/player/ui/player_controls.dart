@@ -500,6 +500,7 @@ class PlayerPlace extends StatelessWidget {
     required this.label,
     required this.onTap,
     this.lit = false,
+    this.busy = false,
     this.marks = const [],
     this.hint,
   });
@@ -508,6 +509,9 @@ class PlayerPlace extends StatelessWidget {
   final String label;
   final VoidCallback onTap;
   final bool lit;
+
+  /// Still on its way there: the icon breathes.
+  final bool busy;
 
   /// Small signs beside the icon, each with its meaning in words.
   final List<(IconData, String)> marks;
@@ -552,7 +556,7 @@ class PlayerPlace extends StatelessWidget {
               Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  Icon(icon, size: 24, color: color),
+                  _PlaceIcon(icon, color: color, busy: busy),
                   Positioned(
                     left: 24,
                     top: 5,
@@ -581,4 +585,77 @@ class PlayerPlace extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The icon of a [PlayerPlace]: another one takes its place softly, and
+/// while [busy] it breathes.
+class _PlaceIcon extends StatefulWidget {
+  const _PlaceIcon(this.icon, {required this.color, required this.busy});
+
+  final IconData icon;
+  final Color color;
+  final bool busy;
+
+  @override
+  State<_PlaceIcon> createState() => _PlaceIconState();
+}
+
+class _PlaceIconState extends State<_PlaceIcon>
+    with SingleTickerProviderStateMixin {
+  late final _breath = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 700),
+  );
+  late final _seen = _breath.drive(
+    Tween(begin: 1.0, end: .35).chain(CurveTween(curve: Curves.easeInOut)),
+  );
+
+  bool get _still => MediaQuery.disableAnimationsOf(context);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _breathe();
+  }
+
+  @override
+  void didUpdateWidget(_PlaceIcon old) {
+    super.didUpdateWidget(old);
+    if (old.busy != widget.busy) _breathe();
+  }
+
+  void _breathe() {
+    if (widget.busy && !_still) {
+      if (!_breath.isAnimating) _breath.repeat(reverse: true);
+    } else if (_breath.value > 0 || _breath.isAnimating) {
+      _breath.animateBack(0, duration: Tokens.motionFast);
+    }
+  }
+
+  @override
+  void dispose() {
+    _breath.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+    opacity: _seen,
+    child: AnimatedSwitcher(
+      duration: _still ? Duration.zero : Tokens.motionBase,
+      transitionBuilder: (child, a) => FadeTransition(
+        opacity: a,
+        child: ScaleTransition(
+          scale: Tween(begin: .7, end: 1.0).animate(a),
+          child: child,
+        ),
+      ),
+      child: Icon(
+        widget.icon,
+        key: ValueKey(widget.icon),
+        size: 24,
+        color: widget.color,
+      ),
+    ),
+  );
 }

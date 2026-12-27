@@ -401,8 +401,16 @@ class _QualityText extends StatelessWidget {
 List<PlayPlace> _placesOf(PlayerController player) =>
     player.playPlaces?.call() ??
     const <PlayPlace>[
-      (name: 'This phone', detail: 'Plays here', here: true, why: null),
+      (
+        name: 'This phone',
+        detail: 'Move the music here',
+        here: true,
+        why: null,
+      ),
     ];
+
+bool _isOn(PlayPlace x, String? on) =>
+    on == null ? x.here : !x.here && x.name == on;
 
 /// The Plays on menu: this phone and each Companion it can play on.
 Future<void> openPlaysOn(BuildContext context, PlayerController player) async {
@@ -419,9 +427,16 @@ Future<void> openPlaysOn(BuildContext context, PlayerController player) async {
       for (final x in _placesOf(player))
         ChoiceEntry(
           title: x.name,
-          detail: x.detail,
+          // One line: where it plays now, why it can't, or what a tap does.
+          detail: _isOn(x, on)
+              ? (PlayerTransport(player).playing
+                    ? 'Playing now'
+                    : 'Songs play here')
+              : x.why == null
+              ? x.detail
+              : null,
           icon: x.here ? Icons.smartphone_rounded : Icons.computer_rounded,
-          chosen: on == null ? x.here : !x.here && x.name == on,
+          chosen: _isOn(x, on),
           why: x.why,
           onChoose: player.playOn == null
               ? null

@@ -240,14 +240,16 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 - **Two streaming qualities: Original and Optimised** (phone and Companion).
   Original is the file as it is. Optimised is Opus 256: far smaller than
-  lossless, and close to it by ear. The computer converts while it sends, so
-  a song starts without waiting for its copy. Where Opus can't be made or
-  played (a copy the phone makes, an older computer, an iPhone listening),
+  lossless, and close to it by ear. The computer and the Android phone convert
+  while they send, so a song starts without waiting for its copy. Where Opus
+  can't be made or played (an iPhone, an older version on the other device),
   Optimised is AAC 256. On Wi-Fi songs stream as Original; on metered
   networks as Optimised, unless **Stream originals on metered networks** is
   on. Now playing's quality button lets you pick; the pick holds for the
-  songs that follow, until you move between Wi-Fi and mobile data. This
-  replaces the list of formats on both devices.
+  songs that follow, until you move between Wi-Fi and mobile data. On the
+  Companion the music goes on in the old quality until the new one is ready,
+  and the next song comes in the new one too. This replaces the list of
+  formats on both devices.
 - **You can see how a streamed song is doing** (phone and Companion). While
   its Optimised copy is made, colour fills the quality button, and its name
   changes when the copy is ready. A light passes over the button while the
@@ -258,6 +260,10 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   The Companion's quality button names the file itself, "FLAC 24/96" or
   "Opus 256", instead of an HQ icon.
 - **Direct connections first, away from home.** *(Untested on devices.)* Devices tell each other
+- **Plays on shows the device** (phone and Companion): a phone or a computer,
+  not a speaker, and on the Companion its name. While the music moves, it
+  shows where it is going. The menu says in one line where it plays, what a
+  tap does, or why a device can't be used now.
   their direct addresses inside the encrypted link and try them before the
   relay; the Companion asks your router to open its port (UPnP, PCP or
   NAT-PMP) and says whether it did. Addresses are never published. When

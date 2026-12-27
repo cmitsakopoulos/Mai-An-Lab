@@ -8,6 +8,16 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Opus from the phone, and Plays on (M17–M21, 2026-12-28)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| M17 | The Android phone makes Opus 256 itself, and sends a song while it is being converted: the first second is ready in milliseconds, where AAC took the whole song first. libopus and Symphonia in Rust (`maian_p2p/opus_copy`, feature `opus`, Android builds only; needs cmake), with our own resampler. FLAC, ALAC, WAV and AIFF, one or two channels, any rate. Anything else is refused and the original is sent. | `maian_p2p/opus_copy/` (new), `maian_p2p/src/opus.rs` (new), `lib/stream/opus_copies.dart` (new), `mai_an_core/lib/src/growing_copy.dart` (new, shared with the Companion's `lite_copies.dart`) | Android | The library is not in the iOS build. `OpusCopies` is shared Dart, off unless the library has the calls (`NativeOpus.there`) |
+| M18 | `file.range` version 3: the phone makes Opus 256. 2 is AAC 256, 1 is originals only. The Companion asks for what the phone's version says, so it never asks a phone that can make Opus for AAC. | `lib/sync/file_range_rpc.dart`, `mai_an_mac/src/playback.dart` (`phoneMakes`), `server.dart` | all | An iPhone stays at 2 and AAC 256 |
+| M19 | Another quality on the Companion: the song plays on until the new stream has the seconds that come next, then changes over at the same second (about 60 ms in Firefox). If the song already stands still, the old stream is called off first. What was opened ahead of the next songs is let go and asked for again. | `mai_an_mac/src/ui/mac_player.dart` (`turnTo`, `ready`, `macReplan`) | macOS, Linux | none |
+| M20 | Plays on shows a phone or a computer. On the Companion it names the device, and while the music moves the one it goes to, with a light passing over; it goes back if the move fails, and the phone plays on. On the phone the icon breathes while the music moves (`PlayerController.movingTo`). | `ui/player.dart` (`paintPlace`), `ui_style.dart`, `now_playing.dart`, `player_controls.dart`, `player_controller.dart` | all | Shared Dart |
+| M21 | The Plays on menu: each device with its own icon, one line under it (playing now, what a tap does, or why not), and the tick on the right. | `ui/player.dart` (`outputItems`), `player_menus.dart`, `computer_remote.dart` (`playPlacesFor`) | all | Shared Dart |
+
 ## Original or Optimised, and what the player shows (M10–M16, 2026-12-27)
 
 | ID | Change | Files | Platforms | iOS |
