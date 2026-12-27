@@ -5,10 +5,10 @@
   "status": "iOS preview in development",
   "screenshots": [
     {
-      "path": "docs/images/mac-overview.png",
+      "path": "docs/images/companion-home.png",
       "role": "hero",
-      "alt": "Mai An Companion for the Mac showing a connected phone, library statistics and the play queue (demo data)",
-      "caption": "Mai An Companion for the Mac. Demo library."
+      "alt": "Mai An Companion: the home page with a connected phone, new releases, playlists and the player (demo data)",
+      "caption": "Mai An Companion. Demo library."
     },
     {
       "path": "docs/images/mac-library.png",

@@ -6,7 +6,7 @@ playback. It also hands the phone new builds of the app. Pure Dart, with no
 Flutter, Xcode or Python needed. It runs in the background, and its page opens
 in your browser at `http://localhost:8946`.
 
-![The Overview page with the Now playing panel open](../docs/images/mac-overview.png)
+![The home page, with a phone connected (demo library)](../docs/images/companion-home.png)
 
 ## Install
 
