@@ -260,6 +260,10 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   The quality menu shows on top what plays, and what it is waiting for.
   The Companion's quality button names the file itself, "FLAC 24/96" or
   "Opus 256", instead of an HQ icon.
+- **The quality of a song playing on the computer, from the phone.** The
+  quality button now works there too: Original or Optimised for songs streamed
+  from the phone, or another copy of the song. It plays on while the other one
+  is fetched. Needs this version on both. *(Untested on devices.)*
 - **Direct connections first, away from home.** *(Untested on devices.)* Devices tell each other
 - **Plays on shows the device** (phone and Companion): a phone or a computer,
   not a speaker, and on the Companion its name. While the music moves, it

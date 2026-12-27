@@ -209,6 +209,12 @@ export async function fromPhone(cmd) {
     const requested = selection;
     if (handover && (!await handover || selection !== requested)) return;
     await macCmd(cmd.op, cmd);
+  } else if (cmd.op === 'quality' || cmd.op === 'copy') {
+    // Picked on the phone (5.3); the pick itself is kept by the server.
+    const requested = selection;
+    if (handover && (!await handover || selection !== requested)) return;
+    if (cmd.op === 'quality') await macReplan();
+    else if (MP.q[MP.i]?.ref === cmd.ref) await macCopy(cmd.copy);
   }
   await reportNow();
 }
@@ -825,7 +831,7 @@ export function macNow() {
     playing: on, loading: MP.loading || (on && audio.readyState < 3), device: 'This computer',
     shuffle: MP.shuffle, repeat: MP.repeat, autoplay: false, mac: true,
     from: it.from, holder: it.device, format: it.format, location: it.location, lossless: it.lossless,
-    copy: it.loc != null ? {loc: it.loc, path: it.path} : null, label: it.label, chosen: !!it.was,
+    copy: it.loc != null ? {loc: it.loc, path: it.path} : null, label: it.label, chosen: !!it.was, can: canPlay(),
     optimised: !!it.optimised, turning: !!MP.turning, stream: SS.ref === it.ref && SS.was ? SS.was : null,
     i: MP.handed ? it.n ?? null : null, onRoute: !!MP.back,
   };

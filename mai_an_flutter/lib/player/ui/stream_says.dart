@@ -118,8 +118,7 @@ class StreamSays extends ValueNotifier<StreamView> {
         full: words,
         words: words,
         trouble: s['trouble'] == true,
-        // The quality there is the computer's own to change.
-        easier: false,
+        easier: s['easier'] == true && computer.canPick,
         until: (s['until'] as num?)?.toDouble(),
       );
     }
@@ -138,7 +137,8 @@ class StreamSays extends ValueNotifier<StreamView> {
 
   /// Switches what streams to Optimised, from the same second.
   void makeEasier() => unawaited(
-    player.pickQuality?.call(player.currentPath, FormatProfile.opus256),
+    PlayerTransport(player).remote?.pickQuality(FormatProfile.opus256) ??
+        player.pickQuality?.call(player.currentPath, FormatProfile.opus256),
   );
 
   @override

@@ -1321,6 +1321,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
         uid: uid,
         name: sync.macName(),
         state: c.getPlayer,
+        choices: c.getPlayerChoices,
         send: (cmd) {
           if (cmd['paths'] case final List<Object?> paths
               when Platform.isIOS && cmd['op'] == 'play_paths') {

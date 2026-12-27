@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:mai_an_core/catalogue.dart' show DeviceRecord, DeviceRole;
+import 'package:mai_an_core/catalogue.dart'
+    show DeviceRecord, DeviceRole, FormatProfile, QualityMenu, StreamQuality;
 
 import '../stream/stream_path.dart' show streamPath, streamedSong;
 import '../sync/companion_client.dart' show ComputerPlayerRefused;
@@ -11,13 +12,33 @@ import 'queue_entry.dart';
 import 'queue_store.dart' show Prefs;
 
 /// The connected computer's player, as the phone reaches it (5.0 D2.9):
-/// `GET /api/v1/player` and `POST /api/v1/player`.
+/// `GET /api/v1/player` and `POST /api/v1/player`, and what its song can
+/// play in: `GET /api/v1/player/choices` (5.3).
 typedef ComputerPlayerLink = ({
   String uid,
   String name,
   Future<Map<String, Object?>> Function() state,
+  Future<Map<String, Object?>> Function() choices,
   Future<void> Function(Map<String, Object?> cmd) send,
 });
+
+/// A copy of the song the computer plays: [here] on that computer, or on
+/// [device]. [why]: why it can't play now.
+typedef ComputerCopy = ({
+  String loc,
+  String path,
+  String title,
+  String detail,
+  String device,
+  bool here,
+  bool phone,
+  bool chosen,
+  String? why,
+});
+
+/// What the computer can play its song in (5.3): its copies, and the
+/// streaming quality while the song comes from a phone.
+typedef ComputerChoices = ({List<ComputerCopy> copies, QualityMenu? quality});
 
 /// The plays-on menu (5.0 D2.9): this phone, then each Companion of the
 /// household. Only the one connected can play, and only while its page is
@@ -192,13 +213,117 @@ class ComputerRemote extends ChangeNotifier {
   bool get hasConfirmedLink =>
       active && !_verifyingHandover && open == true && link()?.uid == _uid;
 
-  Object get _state =>
-      (on, open, _reconnecting, _verifyingHandover, _activatingPhone, _start);
+  Object get _state => (
+    on,
+    open,
+    _reconnecting,
+    _verifyingHandover,
+    _activatingPhone,
+    _start,
+    _picks,
+  );
+
+  /// What the computer says of its streaming quality: null from one that
+  /// takes no pick from a phone (before 5.3), else whether one holds.
+  bool? _picks;
+
+  /// Whether the quality there can be picked from here.
+  bool get canPick => active && !_verifyingHandover && _picks != null;
+
+  /// A streaming quality was picked for the computer, and its song streams
+  /// in it.
+  bool get picked =>
+      canPick &&
+      _picks == true &&
+      now?['from'] == 'phone' &&
+      now?['chosen'] != true;
+
+  void _hearPicks(Map<String, Object?> s) => _picks = switch (s['choices']) {
+    {'yours': final bool yours} => yours,
+    _ => null,
+  };
+
+  /// What the computer's song can play in. Null, said on the screen, when
+  /// the computer didn't answer.
+  Future<ComputerChoices?> choices() async {
+    final l = link();
+    if (!active || l == null || l.uid != _uid) {
+      player.say('Waiting for ${on ?? 'the computer'} to reconnect');
+      return null;
+    }
+    try {
+      return _readChoices(await l.choices());
+    } catch (e) {
+      player.say(_say(e));
+      return null;
+    }
+  }
+
+  static ComputerChoices _readChoices(Map<String, Object?> r) {
+    String text(Object? v) => v is String ? v : '';
+    final q = r['quality'];
+    return (
+      copies: [
+        for (final c in r['copies'] as List? ?? const [])
+          if (c is Map)
+            (
+              loc: text(c['loc']),
+              path: text(c['path']),
+              title: text(c['title']),
+              detail: text(c['detail']),
+              device: text(c['device_name']),
+              here: c['here'] == true,
+              phone: c['kind'] == 'phone',
+              chosen: c['chosen'] == true,
+              why: c['why'] as String?,
+            ),
+      ],
+      quality: q is! Map
+          ? null
+          : (
+              picks: [
+                for (final e in q['picks'] as List? ?? const [])
+                  if (e is Map)
+                    if (StreamQuality.pickOf(e['value']) case final f?)
+                      (
+                        quality: f,
+                        title: text(e['title']),
+                        detail: e['detail'] as String?,
+                        chosen: e['chosen'] == true,
+                      ),
+              ],
+              yours: q['yours'] == true,
+              setting: text(q['setting']),
+            ),
+    );
+  }
+
+  /// Picks the streaming quality on the computer, for the songs that follow
+  /// too; null lets its app choose again. The song plays on meanwhile.
+  Future<void> pickQuality(FormatProfile? f) =>
+      cmd('quality', {'quality': f?.wire});
+
+  /// Plays the computer's song from [c], for this play only.
+  Future<void> pickCopy(ComputerCopy c) =>
+      cmd('copy', {'loc': c.loc, 'path': c.path});
 
   /// What the computer plays, without where in the song it is.
   Map<String, Object?>? get _song => switch (_now0) {
     final n? => {...n}..remove('pos'),
     null => null,
+  };
+
+  /// Whether two reports say the same, down to what they hold.
+  static bool _same(Object? a, Object? b) => switch ((a, b)) {
+    (final Map<Object?, Object?> x, final Map<Object?, Object?> y) =>
+      x.length == y.length &&
+          x.keys.every((k) => y.containsKey(k) && _same(x[k], y[k])),
+    (final List<Object?> x, final List<Object?> y) =>
+      x.length == y.length &&
+          [
+            for (var i = 0; i < x.length; i++) _same(x[i], y[i]),
+          ].every((s) => s),
+    _ => a == b,
   };
 
   /// [_state] and [_song] when the listeners were last told.
@@ -356,6 +481,7 @@ class ComputerRemote extends ChangeNotifier {
     if (h['uid'] != null ? l.uid != h['uid'] : l.name != h['on']) return;
     final n = _now(s);
     if (s['open'] != true || n == null) return;
+    _hearPicks(s);
     _adopt(h, l.uid, l.name, n);
     if (n['i'] is! int) _forget();
   }
@@ -427,6 +553,7 @@ class ComputerRemote extends ChangeNotifier {
         }
         _newSession();
         _uid = l.uid;
+        _picks = null;
         if (wasPlaying) player.pause();
         _reconnecting = false;
         _verifyingHandover = false;
@@ -474,9 +601,10 @@ class ComputerRemote extends ChangeNotifier {
       _reconnecting = false;
       _lostSince = null;
       open = true;
+      _hearPicks(s);
       if (_acceptSelectionReport(reported)) now = _afterCommand(reported);
       final told = _told;
-      if (told != null && told.$1 == _state && mapEquals(told.$2, _song)) {
+      if (told != null && told.$1 == _state && _same(told.$2, _song)) {
         _time.tell();
       } else {
         notifyListeners();

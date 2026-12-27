@@ -35,6 +35,7 @@ void main() {
       throwsFormatException,
     );
     expect(() => p.send({'op': 'seek'}), throwsFormatException);
+    expect(() => p.send({'op': 'copy'}), throwsFormatException);
     leaveB();
     p.send({'op': 'seek', 'ms': 3000});
     expect(a.single, {'op': 'seek', 'ms': 3000});

@@ -391,6 +391,42 @@ assert.equal(audio.src, '');
   );
 
   check(
+    'the phone picks the quality, or a copy, of the song playing here',
+    streamed +
+        r'''
+const {fromPhone, stopMac} = player;
+await macPlay(['a', 'b']);
+await settle();
+asks.get('a')({url: '/a.flac', label: 'FLAC 16/44.1'});
+await settle();
+const audio = made[0];
+audio.paused = true; // Changes over at once.
+const turned = fromPhone({op: 'quality'});
+await settle();
+assert.equal(macNow().turning, true);
+asks.get('a')({url: '/a.opus', label: 'Opus 256', optimised: true});
+await turned;
+assert.equal(audio.src, '/a.opus');
+assert.equal(macNow().optimised, true);
+assert.deepEqual(macNow().can.includes('flac'), true);
+const copy = {loc: 'nas', path: '/b.mp3', kind: 'folder', device_name: 'NAS', here: false, format: 'mp3', title: 'MP3 320'};
+await fromPhone({op: 'copy', ref: 'gone', copy}); // Another song plays by now.
+assert.equal(asks.has('a'), false);
+const copied = fromPhone({op: 'copy', ref: 'a', copy});
+await settle();
+asks.get('a')({url: '/b.mp3'});
+await copied;
+assert.equal(audio.src, '/b.mp3');
+assert.equal(macNow().chosen, true);
+assert.equal(macNow().holder, 'NAS');
+stopMac();
+await fromPhone({op: 'quality'}); // Nothing plays: nothing to do.
+await fromPhone({op: 'copy', copy});
+assert.equal(asks.has('a'), false);
+''',
+  );
+
+  check(
     'the queue goes on after a song that can\'t come, three at most',
     streamed +
         r'''

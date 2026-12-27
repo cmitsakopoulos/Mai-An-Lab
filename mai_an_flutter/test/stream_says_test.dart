@@ -14,6 +14,7 @@ import 'package:mai_an_core/catalogue.dart'
         StreamStage,
         StreamStatus;
 import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/player/computer_remote.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
 import 'package:mai_an_lab/player/ui/mini_player.dart';
@@ -342,6 +343,163 @@ void main() {
     await tester.tap(find.text('Let the app choose'));
     await tester.pumpAndSettle();
     expect(picked, [FormatProfile.original, null]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('while the computer plays, its quality is picked from here', (
+    tester,
+  ) async {
+    await start(tester);
+    var quality = const StreamQuality();
+    var phones = true, takes = true;
+    Map<String, Object?>? stream;
+    final sent = <Map<String, Object?>>[];
+    Map<String, Object?> choices() {
+      final q = quality.menu(relayed: false, metered: false, copy: flac);
+      Map<String, Object?> copy(String kind, String device, bool chosen) => {
+        'loc': kind,
+        'path': '/x.flac',
+        'title': 'FLAC 24/96',
+        'detail': '112 MB · $device',
+        'device_name': device,
+        'kind': kind,
+        'here': kind == 'folder',
+        'chosen': chosen,
+      };
+      return {
+        'copies': [
+          copy('folder', 'Studio Mac', !phones),
+          if (phones) copy('phone', 'Pixel', true),
+        ],
+        'quality': phones
+            ? {
+                'yours': q.yours,
+                'setting': q.setting,
+                'picks': [
+                  for (final e in q.picks)
+                    {
+                      'value': e.quality.wire,
+                      'title': e.title,
+                      'detail': e.detail,
+                      'chosen': e.chosen,
+                    },
+                ],
+              }
+            : null,
+      };
+    }
+
+    final mac = ComputerRemote(
+      p,
+      phoneName: 'Pixel',
+      every: const Duration(hours: 1),
+      link: () => (
+        uid: 'mac',
+        name: 'Studio Mac',
+        state: () async => {
+          'open': true,
+          'now': {
+            'path': 'song:u1',
+            'title': 'Hyperballad',
+            'pos': 1000,
+            'dur': 206000,
+            'playing': true,
+            'i': 0,
+            'from': phones ? 'phone' : 'mac',
+            'holder': phones ? 'Pixel' : null,
+            'optimised': quality.pick == FormatProfile.opus256,
+            'label': quality.pick == null ? 'FLAC 24/96' : 'Opus 256',
+            'format': 'flac',
+            'stream': ?stream,
+          },
+          if (takes) 'choices': {'yours': quality.pick != null},
+        },
+        choices: () async => choices(),
+        send: (cmd) async {
+          sent.add(cmd);
+          if (cmd['op'] == 'quality') {
+            quality = StreamQuality(pick: StreamQuality.pickOf(cmd['quality']));
+          }
+        },
+      ),
+    );
+    p.computer = mac;
+    addTearDown(() => p.computer = null);
+    Future<void> hear() async {
+      await tester.runAsync(mac.refresh);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.runAsync(mac.handOver);
+    sent.clear();
+    await tester.pumpWidget(app(NowPlaying(player: p)));
+    await hear();
+    expect(find.text('FLAC 24/96'), findsOneWidget, reason: 'the pill');
+    Future<void> open() async {
+      await tester.tap(find.byType(QualityButton));
+      await tester.pumpAndSettle();
+    }
+
+    await open();
+    await _shot(tester, 'there');
+    expect(find.text('Playing on Studio Mac'), findsNWidgets(2));
+    expect(find.text('Original · FLAC 24/96'), findsOneWidget);
+    expect(find.text('From this phone'), findsOneWidget);
+    expect(find.text('Play this song from'), findsOneWidget);
+    await tester.tap(find.text('Optimised'));
+    await hear();
+    expect(sent, [
+      {'op': 'quality', 'quality': 'opus_256k'},
+    ]);
+    expect(picked, isEmpty, reason: 'this phone\'s own stays as it is');
+    expect(find.text('Optimised'), findsOneWidget, reason: 'the pill');
+    expect(find.byIcon(Icons.tune_rounded), findsOneWidget);
+
+    await open();
+    await _shot(tester, 'there_yours');
+    expect(find.textContaining('Your choice for Studio Mac'), findsOneWidget);
+    await tester.tap(find.text('Let the app choose'));
+    await hear();
+    expect(sent.last, {'op': 'quality', 'quality': null});
+    expect(find.byIcon(Icons.tune_rounded), findsNothing);
+
+    // Another copy, for this play.
+    await open();
+    await tester.tap(find.text('112 MB · Studio Mac'));
+    await hear();
+    expect(sent.last, {'op': 'copy', 'loc': 'folder', 'path': '/x.flac'});
+
+    // A weak connection: Optimised is one tap away here too.
+    stream = {
+      'stage': 'playing',
+      'words': 'Weak connection',
+      'trouble': true,
+      'easier': true,
+    };
+    await tester.runAsync(mac.refresh);
+    await seen(tester);
+    await tester.tap(find.textContaining('Use Optimised'));
+    await hear();
+    expect(sent.last, {'op': 'quality', 'quality': 'opus_256k'});
+    stream = null;
+    quality = const StreamQuality();
+
+    // Its own file: nothing streams, and there is no other copy.
+    phones = false;
+    await hear();
+    await open();
+    await _shot(tester, 'there_own');
+    expect(find.text('From Studio Mac'), findsOneWidget);
+    expect(find.textContaining('the only copy'), findsOneWidget);
+    expect(find.text('Optimised'), findsNothing);
+    await tester.tapAt(const Offset(200, 20));
+    await tester.pumpAndSettle();
+
+    // An older Companion takes no pick: the pill only says what plays.
+    takes = false;
+    await hear();
+    await open();
+    expect(find.text('Playing on Studio Mac'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 }

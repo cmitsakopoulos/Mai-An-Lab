@@ -904,6 +904,19 @@ class CompanionClient {
     return r.json();
   }
 
+  /// What the computer can play its song in (5.3): `copies`, and `quality`
+  /// while the song streams from a phone. Only asked of a computer whose
+  /// [getPlayer] says `choices`.
+  Future<Map<String, Object?>> getPlayerChoices() async {
+    final r = await _request(
+      'GET',
+      '/api/v1/player/choices',
+      total: const Duration(seconds: 8),
+    );
+    _check(r, 'The computer\'s player');
+    return r.json();
+  }
+
   /// Plays on the computer, or works what plays there (5.0 D2.9).
   /// Throws [ComputerPlayerRefused] with the computer's words when it
   /// can't (its page is closed, it's the server).

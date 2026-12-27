@@ -8,6 +8,12 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## The computer's quality, from the phone (M22, 2026-12-28)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| M22 | While the computer plays, the phone's quality button opens the computer's own choices: Original or Optimised for a song streamed from the phone, and the song's copies. `GET /api/v1/player` has `choices: {yours}` when the computer takes a pick; `GET /api/v1/player/choices` gives `path`, `copies` and `quality`. `POST /api/v1/player` takes `quality` (`original`, `opus_256k` or null: the app chooses), which is kept as if picked on the page, and `copy` (`loc`, `path`), checked against the copies the song has. "Use Optimised" on a weak connection works there too. With an older Companion the button only says what plays, as before. The remote's pages are no longer built again each second when nothing but the time changed. | `mai_an_mac/src/page_player.dart`, `server.dart` (`playChoices`), `ui_server.dart`, `playback.dart`, `ui/mac_player.dart` (`fromPhone`); `lib/player/computer_remote.dart`, `player_menus.dart`, `stream_says.dart`, `lib/ui/choice_menu.dart`, `companion_client.dart` | all | Shared Dart |
+
 ## Opus from the phone, and Plays on (M17–M21, 2026-12-28)
 
 | ID | Change | Files | Platforms | iOS |

@@ -136,14 +136,132 @@ class _QualityButtonState extends State<QualityButton> {
     return (copies: copies, quality: quality);
   }
 
+  /// The menu was asked for and isn't up yet.
+  bool _opening = false;
+
+  /// Opens a menu once; the pill dims while what goes in it is looked up,
+  /// which takes a moment when a computer has to be asked.
+  Future<void> _openOnce(Future<void> Function() open) async {
+    if (_opening || _menuUp) return;
+    setState(() => _opening = true);
+    try {
+      await open();
+    } finally {
+      _opening = _menuUp = false;
+      if (mounted) {
+        setState(() {});
+        _watch();
+      }
+    }
+  }
+
+  void _shows() => setState(() {
+    _opening = false;
+    _menuUp = true;
+  });
+
+  List<ChoiceEntry> _qualities(
+    QualityMenu? q,
+    VoidCallback? Function(FormatProfile? f) choose,
+  ) => [
+    if (q != null) ...[
+      for (final e in q.picks)
+        ChoiceEntry(
+          title: e.title,
+          detail: e.detail,
+          icon: e.quality == FormatProfile.original
+              ? Icons.graphic_eq_rounded
+              : Icons.bolt_rounded,
+          chosen: e.chosen,
+          onChoose: choose(e.quality),
+        ),
+      if (q.yours)
+        ChoiceEntry(
+          title: 'Let the app choose',
+          detail: q.setting,
+          icon: Icons.settings_backup_restore_rounded,
+          onChoose: choose(null),
+        ),
+    ],
+  ];
+
+  static const _copiesTitle = 'Play this song from';
+  static const _copiesNote = 'For this play only.';
+
+  /// The menu for the song the computer plays: the same choices, made there.
+  Future<void> _openThere(ComputerRemote computer) async {
+    final song = computer.now?['path'];
+    final found = await computer.choices();
+    if (!mounted || found == null || !computer.active) return;
+    final n = computer.now, q = found.quality, name = computer.on;
+    // The next song started while the computer was asked.
+    if (n?['path'] != song) return;
+    final streams = n?['from'] == 'phone' || n?['from'] == 'computer';
+    final label = [
+      n?['label'],
+      (n?['format'] as String?)?.toUpperCase(),
+    ].whereType<String>().where((s) => s.isNotEmpty).firstOrNull;
+    final holder = n?['holder'];
+    final copies = found.copies;
+    final others = copies.length > 1 || copies.where((c) => c.chosen).isEmpty;
+    _shows();
+    await showChoiceMenu(
+      context,
+      live: _says,
+      liveText: () => computer.active && computer.now?['path'] == song
+          ? _says.value.full
+          : null,
+      head: (
+        over: 'Playing on $name',
+        title: [
+          if (n?['optimised'] == true) 'Optimised' else if (streams) 'Original',
+          ?label,
+        ].join(' · '),
+        detail: !streams
+            ? 'From $name'
+            : holder == computer.phoneName
+            ? 'From this phone'
+            : holder is String && holder.isNotEmpty
+            ? 'From $holder'
+            : null,
+      ),
+      lead: _qualities(
+        q,
+        (f) =>
+            () => unawaited(computer.pickQuality(f)),
+      ),
+      leadNote: q != null
+          ? q.yours
+                ? 'Your choice for $name, for the next songs too, until the '
+                      'network changes.'
+                : 'Chosen for you. ${q.setting}.'
+          : others
+          ? null
+          : 'The song\'s own file, and the only copy.',
+      title: _copiesTitle,
+      note: _copiesNote,
+      entries: [
+        if (others)
+          for (final c in copies)
+            ChoiceEntry(
+              title: c.title,
+              detail: c.detail,
+              icon: c.phone ? Icons.smartphone_rounded : Icons.computer_rounded,
+              chosen: c.chosen,
+              why: c.why,
+              onChoose: () => unawaited(computer.pickCopy(c)),
+            ),
+      ],
+    );
+  }
+
   Future<void> _open() async {
     final p = widget.player, path = p.currentPath;
     final menus = await _load(again: true);
     if (!mounted) return;
-    setState(() {});
     final q = menus.quality;
     final pick = p.pickQuality;
-    void Function()? choose(FormatProfile? f) => pick == null
+    VoidCallback? choose(FormatProfile? f) => pick == null
         ? null
         : () async {
             await pick(path, f);
@@ -151,7 +269,7 @@ class _QualityButtonState extends State<QualityButton> {
           };
     final now = menus.copies.where((c) => c.chosen).firstOrNull;
     final as = p.streamsAs?.call(path);
-    _menuUp = true;
+    _shows();
     await showChoiceMenu(
       context,
       live: _says,
@@ -170,35 +288,15 @@ class _QualityButtonState extends State<QualityButton> {
                   ? 'From this phone'
                   : 'From ${now.copy.deviceName}',
             ),
-      lead: [
-        if (q != null) ...[
-          for (final e in q.picks)
-            ChoiceEntry(
-              title: e.title,
-              detail: e.detail,
-              icon: e.quality == FormatProfile.original
-                  ? Icons.graphic_eq_rounded
-                  : Icons.bolt_rounded,
-              chosen: e.chosen,
-              onChoose: choose(e.quality),
-            ),
-          if (q.yours)
-            ChoiceEntry(
-              title: 'Let the app choose',
-              detail: q.setting,
-              icon: Icons.settings_backup_restore_rounded,
-              onChoose: choose(null),
-            ),
-        ],
-      ],
+      lead: _qualities(q, choose),
       leadNote: q == null
           ? null
           : q.yours
           ? 'Your choice, for the next songs too, until you change networks '
                 'between Wi-Fi and mobile data.'
           : 'Chosen for you. ${q.setting}.',
-      title: 'Play this song from',
-      note: 'For this play only.',
+      title: _copiesTitle,
+      note: _copiesNote,
       entries: [
         // One copy, already playing, is no choice.
         if (menus.copies.length > 1 || now == null)
@@ -220,14 +318,12 @@ class _QualityButtonState extends State<QualityButton> {
             ),
       ],
     );
-    _menuUp = false;
-    if (mounted) _watch();
   }
 
   @override
   Widget build(BuildContext context) {
-    // The phone's own queue waits: its file says nothing about what the
-    // computer plays, and picking a copy of it would change nothing there.
+    // The phone's own queue waits: what the computer plays is the
+    // computer's to say, and a pick is made there.
     if (PlayerTransport(widget.player).remote case final computer?) {
       final now = computer.now;
       final label = [
@@ -243,7 +339,15 @@ class _QualityButtonState extends State<QualityButton> {
           {'file': final String file} => file,
           _ => (now?['format'] as String?)?.toUpperCase(),
         },
-        color: context.tones.dim,
+        yours: computer.picked,
+        color: computer.picked
+            ? widget.accent
+            : computer.canPick
+            ? context.tones.text.withValues(alpha: .82)
+            : context.tones.dim,
+        onTap: computer.canPick
+            ? () => _openOnce(() => _openThere(computer))
+            : null,
       );
     }
     return _here();
@@ -283,7 +387,7 @@ class _QualityButtonState extends State<QualityButton> {
         from: now?.title,
         color: color,
         yours: yours,
-        onTap: can ? _open : null,
+        onTap: can ? () => _openOnce(_open) : null,
       );
     },
   );
@@ -336,18 +440,22 @@ class _QualityButtonState extends State<QualityButton> {
               padding: const EdgeInsets.symmetric(
                 vertical: QualityButton.reach,
               ),
-              // A long one gives a little on a narrow phone.
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: QualityMorph(
-                  key: ValueKey(song),
-                  stage: says.stage,
-                  from: from,
-                  to: label,
-                  style: style,
-                  accent: widget.accent,
-                  child: settled,
+              child: AnimatedOpacity(
+                opacity: _opening ? .45 : 1,
+                duration: Tokens.motionBase,
+                // A long one gives a little on a narrow phone.
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: QualityMorph(
+                    key: ValueKey(song),
+                    stage: says.stage,
+                    from: from,
+                    to: label,
+                    style: style,
+                    accent: widget.accent,
+                    child: settled,
+                  ),
                 ),
               ),
             ),

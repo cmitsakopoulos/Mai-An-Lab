@@ -50,6 +50,10 @@ class FakeComputer {
   bool open = true;
   Map<String, Object?>? now;
   String? refuse;
+
+  /// Null: a computer that takes no quality from a phone.
+  bool? yours;
+  Map<String, Object?> choices = const {};
   final sent = <Map<String, Object?>>[];
 
   String uid = 'studio';
@@ -59,7 +63,14 @@ class FakeComputer {
   ComputerPlayerLink link() => (
     uid: uid,
     name: 'Studio Mac',
-    state: read ?? () async => {'open': open, 'now': now},
+    state:
+        read ??
+        () async => {
+          'open': open,
+          'now': now,
+          if (yours case final y?) 'choices': {'yours': y},
+        },
+    choices: () async => choices,
     send: (cmd) async {
       if (refuse case final r?) throw ComputerPlayerRefused(r);
       sent.add(cmd);

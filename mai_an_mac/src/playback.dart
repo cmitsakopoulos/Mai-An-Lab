@@ -624,6 +624,7 @@ class MacPlayback {
     Set<String> can, {
     String? loc,
     String? path,
+    String here = 'This computer',
   }) {
     final sid = songOf(ref);
     if (sid == null) return const [];
@@ -641,7 +642,7 @@ class MacPlayback {
     return copyChoices(
       pick,
       playing: _named(all, loc, path),
-      here: 'This computer',
+      here: here,
       // 5.3 R8: the route, when it limits what streams.
       routes: {
         for (final d in devs)

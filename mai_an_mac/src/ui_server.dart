@@ -487,31 +487,23 @@ class UiServer {
           case '/api/play/copies':
             // The quality button on the page's player (5.0 D2.7).
             final q = req.uri.queryParameters;
-            final copies = server.playback.choices(
-              q['ref'] ?? '',
-              {
-                for (final f in (q['can'] ?? '').split(','))
-                  if (f.isNotEmpty) f,
-              },
-              loc: q['loc'],
-              path: q['path'],
-            );
-            // A song streamed from the phone: the streaming quality too
-            // (5.3); a copy chosen for this play ticks none.
-            final phone = q['from'] == 'phone';
             return await _send(
               req,
               200,
               'application/json',
-              jsonEncode({
-                'copies': [for (final c in copies) c.toJson()],
-                'quality': phone
-                    ? server.streamQualityMenu(
-                        pinned: q['chosen'] == '1',
-                        ref: q['ref'],
-                      )
-                    : null,
-              }),
+              jsonEncode(
+                server.playChoices(
+                  q['ref'] ?? '',
+                  {
+                    for (final f in (q['can'] ?? '').split(','))
+                      if (f.isNotEmpty) f,
+                  },
+                  loc: q['loc'],
+                  path: q['path'],
+                  from: q['from'],
+                  chosen: q['chosen'] == '1',
+                ),
+              ),
             );
           case '/api/play/status':
             // How the streamed song does, for the player's line and the

@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart'
-    show OpusMp4, DeviceRole, FileFacts, sayWhoIAm;
+    show DeviceRole, FileFacts, OpusMp4, StreamQuality, sayWhoIAm;
 import 'package:mai_an_core/household_logins.dart';
 import 'package:test/test.dart';
 import 'package:crypto/crypto.dart' as crypto;
@@ -2541,6 +2541,96 @@ void main() {
       );
       expect(r.status, 409);
       expect(r.json['error'], CompanionServer.serverNoPlay);
+    });
+
+    test('the phone picks what the song here plays in (5.3)', () async {
+      final token = await pair();
+      seedPhone(srv.home, {
+        'tracks': [
+          {
+            'p': '/sdcard/Joga.flac',
+            't': 'Jóga',
+            'f': 'flac',
+            'd': 200,
+            'u': 'u1',
+          },
+        ],
+      });
+      srv.phoneNetForTests = (relayed: false, metered: false);
+      Future<Resp> ask(Map<String, Object?> cmd) =>
+          call('POST', '/api/v1/player', token: token, json: cmd);
+      Future<Map<String, Object?>> choices() async =>
+          (await call('GET', '/api/v1/player/choices', token: token)).json;
+
+      // Nothing to play on: nothing is kept either.
+      expect(
+        (await ask({'op': 'quality', 'quality': 'opus_256k'})).status,
+        409,
+      );
+      expect(srv.streamQuality.pick, isNull);
+      expect(await choices(), isEmpty);
+      expect((await call('GET', '/api/v1/player/choices')).status, 401);
+
+      final got = <Map<String, Object?>>[];
+      final leave = srv.pagePlayer.attach(got.add);
+      addTearDown(leave);
+      srv.pagePlayer.report({
+        'path': 'song:u1',
+        'from': 'phone',
+        'can': ['flac', 'opus'],
+        'playing': true,
+      });
+      var state = await call('GET', '/api/v1/player', token: token);
+      expect(state.json['choices'], {'yours': false});
+      expect((state.json['now']! as Map).containsKey('can'), isFalse);
+
+      var c = await choices();
+      expect(c['path'], 'song:u1');
+      final copy = (c['copies']! as List).single as Map;
+      expect((copy['kind'], copy['path']), ('phone', '/sdcard/Joga.flac'));
+      List<Object?> ticked(Map<String, Object?> c) => [
+        for (final e in (c['quality']! as Map)['picks'] as List)
+          if ((e as Map)['chosen'] == true) e['title'],
+      ];
+      expect(ticked(c), ['Original']);
+
+      // Optimised: kept for the songs that follow, and done by the page.
+      expect(
+        (await ask({'op': 'quality', 'quality': 'opus_256k'})).status,
+        200,
+      );
+      expect(got, [
+        {'op': 'quality'},
+      ]);
+      expect(srv.streamQuality.pick, StreamQuality.optimised);
+      state = await call('GET', '/api/v1/player', token: token);
+      expect(state.json['choices'], {'yours': true});
+      c = await choices();
+      expect(ticked(c), ['Optimised']);
+      expect((await ask({'op': 'quality', 'quality': 'opus_96k'})).status, 400);
+      expect(got, hasLength(1));
+      expect((await ask({'op': 'quality', 'quality': null})).status, 200);
+      expect(srv.streamQuality.pick, isNull);
+
+      // A copy: only one this song has, and that can play now.
+      final no = await ask({
+        'op': 'copy',
+        'loc': 'pixel',
+        'path': '/etc/hosts',
+      });
+      expect((no.status, no.json['error']), (400, 'That copy can\'t play now'));
+      final off = await ask({
+        'op': 'copy',
+        'loc': copy['loc'],
+        'path': copy['path'],
+      });
+      expect(copy['why'], isNotNull, reason: 'the phone isn\'t linked here');
+      expect(off.status, 400);
+      expect(got, hasLength(2));
+
+      // The computer's own file: nothing streams, so no quality to pick.
+      srv.pagePlayer.report({'path': 'song:u1', 'from': 'mac'});
+      expect((await choices())['quality'], isNull);
     });
   });
 }

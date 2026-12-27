@@ -45,7 +45,12 @@ class PagePlayer {
     'previous',
     'seek',
     'stop',
+    'quality',
+    'copy',
   };
+
+  /// What the page's player said last, as it said it.
+  Map<String, Object?>? get said => _said;
 
   /// Sends [cmd]: a handover to the tab opened last (which then holds it),
   /// anything else to the holder, or the tab opened last. Throws [FormatException] for an
@@ -65,6 +70,9 @@ class PagePlayer {
     if (op == 'seek' && cmd['ms'] is! num) {
       throw const FormatException('Seek where?');
     }
+    if (op == 'copy' && cmd['copy'] is! Map) {
+      throw const FormatException('Which copy?');
+    }
     if (_tabs.isEmpty) throw StateError('No page is open');
     final replacement = op == 'play_paths' && cmd['replaceHandover'] == true;
     final to = op == 'play_paths' && !replacement
@@ -80,6 +88,7 @@ class PagePlayer {
       if (cmd['ms'] case final num m) 'ms': m.toInt(),
       if (cmd['paused'] == true) 'paused': true,
       if (cmd['from'] case final String f) 'from': f,
+      if (op == 'copy') ...{'copy': cmd['copy'], 'ref': cmd['ref']},
     });
   }
 
@@ -106,6 +115,7 @@ class PagePlayer {
       if (dur > 0 && p > dur) p = dur;
       now = {...s, 'pos': p.round()};
     }
-    return {'open': open, 'now': now};
+    // What the browser decodes is for this computer alone.
+    return {'open': open, 'now': now?..remove('can')};
   }
 }

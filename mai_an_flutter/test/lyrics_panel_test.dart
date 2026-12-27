@@ -411,6 +411,7 @@ void main() {
           uid: 'mac',
           name: 'Mac',
           state: () async => said(pos),
+          choices: () async => const {},
           send: (_) async {},
         ),
         clock: () => now,

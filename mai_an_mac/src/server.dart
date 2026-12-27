@@ -1396,6 +1396,57 @@ class CompanionServer {
     };
   }
 
+  /// What the page's player can play the song [ref] in: its copies, and the
+  /// two streaming qualities while it comes from the phone ([from]). [loc]
+  /// and [path] name the copy playing, [chosen] when it was picked for this
+  /// play (then no quality is ticked). [here]: this computer, to who asks.
+  Map<String, Object?> playChoices(
+    String ref,
+    Set<String> can, {
+    String? loc,
+    String? path,
+    Object? from,
+    bool chosen = false,
+    String here = 'This computer',
+  }) => {
+    'copies': [
+      for (final c in playback.choices(
+        ref,
+        can,
+        loc: loc,
+        path: path,
+        here: here,
+      ))
+        c.toJson(),
+    ],
+    'quality': from == 'phone'
+        ? streamQualityMenu(pinned: chosen, ref: ref)
+        : null,
+  };
+
+  /// [playChoices] of the song the page plays now, for the phone that works
+  /// it. Null while it plays nothing.
+  Map<String, Object?>? _playerChoices() {
+    final n = pagePlayer.said, copy = n?['copy'];
+    final ref = n?['path'];
+    if (n == null || ref is! String) return null;
+    return {
+      'path': ref,
+      ...playChoices(
+        ref,
+        {
+          for (final f in n['can'] as List? ?? const [])
+            if (f is String) f,
+        },
+        loc: copy is Map ? copy['loc'] as String? : null,
+        path: copy is Map ? copy['path'] as String? : null,
+        from: n['from'],
+        chosen: n['chosen'] == true,
+        here: deviceName,
+      ),
+    };
+  }
+
   /// The page player's pick (5.3), kept for the songs that follow; null,
   /// or what the setting gives, goes back to the setting.
   void setStreamPick(FormatProfile? f) {
@@ -3665,7 +3716,33 @@ class CompanionServer {
     final body = await _readJson(req);
     if (body == null) return _json(req, {'error': 'Nothing asked'}, 400);
     try {
-      pagePlayer.send(body);
+      switch (body['op']) {
+        case 'quality':
+          // The pick is this computer's own, as if made on its page.
+          final v = body['quality'];
+          final f = v == null ? null : StreamQuality.pickOf(v);
+          if (v != null && f == null) {
+            throw const FormatException('Pick Original or Optimised');
+          }
+          if (pagePlayer.open) setStreamPick(f);
+          pagePlayer.send({'op': 'quality'});
+        case 'copy':
+          final copies = _playerChoices()?['copies'] as List? ?? const [];
+          pagePlayer.send({
+            'op': 'copy',
+            'ref': pagePlayer.said?['path'],
+            'copy': copies.cast<Map<String, Object?>>().firstWhere(
+              (c) =>
+                  c['loc'] == body['loc'] &&
+                  c['path'] == body['path'] &&
+                  c['why'] == null,
+              orElse: () =>
+                  throw const FormatException('That copy can\'t play now'),
+            ),
+          });
+        default:
+          pagePlayer.send(body);
+      }
     } on FormatException catch (e) {
       return _json(req, {'error': e.message}, 400);
     } on StateError {
@@ -3916,12 +3993,18 @@ class CompanionServer {
           if (!await _requireAuth(req)) return;
           return await _json(req, {
             ...pagePlayer.toJson(),
+            // The phone may pick what the song plays in, and whether the
+            // streaming quality is a pick now.
+            'choices': {'yours': streamQuality.pick != null},
             // Songs only the phone holds, fetched whole for the page's
             // queue: the phone holds on while they come.
             'keep': playback.keepStatus,
             'role': role.name,
             'name': deviceName,
           });
+        case 'GET /api/v1/player/choices':
+          if (!await _requireAuth(req)) return;
+          return await _json(req, _playerChoices() ?? const {});
         case 'POST /api/v1/player':
           return await _playerCmd(req);
         case 'POST /api/v1/page/code':

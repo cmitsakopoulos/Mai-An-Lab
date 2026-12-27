@@ -205,10 +205,8 @@ Future<void> showChoiceMenu(
                     ],
                   ),
                 ),
-              if (lead.isNotEmpty) ...[
-                for (final e in lead) row(e),
-                if (leadNote != null) small(leadNote),
-              ],
+              for (final e in lead) row(e),
+              if (leadNote != null) small(leadNote),
               if (entries.isNotEmpty || (lead.isEmpty && head == null)) ...[
                 if (lead.isNotEmpty) const SizedBox(height: 18),
                 heading(title),
