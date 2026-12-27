@@ -14,49 +14,51 @@ import 'package:mai_an_core/song_match.dart'
     show artThumb, coverOfSong, kArtChosen, pictureOfArtist;
 import 'package:mai_an_core/catalogue.dart'
     show
-        DeviceCan,
-        DeviceRole,
-        StreamPlan,
-        formatTier,
-        withLayout,
-        canFor,
-        LyricsLookupError,
-        StreamActivity,
-        StreamQuality,
-        StreamWatch,
-        streamKey,
-        worthConverting,
-        variantFormat,
-        aboveFormat,
-        mayDropReplaced,
-        KeptArea,
-        maxRangeBytes,
-        StreamDevice,
-        ownFile,
-        EngineStore,
         Catalogue,
-        deviceRecord,
-        householdDevices,
-        keepFormatFor,
-        sayWhoIAm,
+        DeviceCan,
         DeviceRecord,
+        DeviceRole,
+        EngineStore,
         Flow,
         GraphTimeline,
+        KeptArea,
         LinkFact,
         LinkPath,
+        LyricsLookupError,
         MusicSpread,
         NetworkGraph,
-        buildGraph,
-        changesNotSeen,
-        musicSpread,
+        StreamActivity,
+        StreamDevice,
+        StreamPlan,
+        StreamQuality,
+        StreamStatus,
+        StreamWatch,
         SyncReport,
         SyncResponder,
         SyncStep,
+        aboveFormat,
+        buildGraph,
+        canFor,
+        changesNotSeen,
+        deviceRecord,
+        householdDevices,
         isInside,
         isPlainName,
         kSyncProtocol,
+        keepFormatFor,
+        maxRangeBytes,
+        mayDropReplaced,
+        musicSpread,
+        ownFile,
+        parseByteRange,
         renameFileRetrying,
-        safePathAt;
+        safePathAt,
+        sayWhoIAm,
+        streamKey,
+        unsatisfiable,
+        variantFormat,
+        withLayout,
+        worthConverting;
 import 'song_page.dart';
 import 'library_where.dart';
 import 'dart:async';
@@ -355,6 +357,12 @@ class CompanionServer {
                 (f['autoplayGenre']! as String).isNotEmpty)
               'autoplayGenre': str(f['autoplayGenre']),
             if (f['onRoute'] == true) 'onRoute': true,
+            // How a streamed song does (5.3).
+            if (f['loading'] == true) 'loading': true,
+            if (f['optimised'] == true) 'optimised': true,
+            if (f['label'] is String) 'label': str(f['label']),
+            if (f['format'] is String) 'format': str(f['format']),
+            if (StreamStatus.read(f['stream']) case final s?) 'stream': s,
             'art': art is String && _artKey.hasMatch(art) ? art : null,
           };
         }
@@ -1244,23 +1252,18 @@ class CompanionServer {
     return v is String && v.isNotEmpty ? v : 'server';
   }
 
-  /// Stream quality (5.3): the switch, the dropdown and the player's pick,
-  /// as on the phone. Replaces On slow connections (`stream_slow`).
+  /// Stream quality (5.3): the switch and the player's pick, as on the
+  /// phone. Replaces On slow connections (`stream_slow`).
   StreamQuality get streamQuality => StreamQuality.read(settings.get);
 
-  /// [streamQuality] for the page: the switch, the dropdown, the tiers.
+  /// [streamQuality] for the page: the switch and the player's pick.
   Map<String, Object?> streamQualityJson() {
     final q = streamQuality;
     return {
       'originals_metered': q.originalsMetered,
-      'metered': q.metered.wire,
       'pick': q.pick?.wire,
-      // The player's label while the pick holds: "AAC 320 · YOUR CHOICE".
+      // The player's label while the pick holds: "OPTIMISED · YOUR CHOICE".
       'pick_label': q.pick == null ? null : StreamQuality.words(q.pick),
-      'tiers': [
-        for (final f in StreamQuality.tiers)
-          {'value': f.wire, 'label': StreamQuality.words(f)},
-      ],
     };
   }
 
@@ -1300,9 +1303,7 @@ class CompanionServer {
     if (_relaySaid || p.copy?.locationKind != 'phone') return;
     final n = phoneNet;
     final q = streamQuality;
-    if (!n.relayed || q.pick != null) return;
-    final set = q.setting(metered: n.metered);
-    if (set != null && formatTier(set) <= formatTier(StreamQuality.optimised)) {
+    if (!n.relayed || q.pick != null || q.setting(metered: n.metered) != null) {
       return;
     }
     _relaySaid = true;
@@ -1310,8 +1311,7 @@ class CompanionServer {
       Notice(
         'Streaming',
         'Only the relay reaches the phone now, so its songs stream at '
-            'Optimised (${StreamQuality.words(StreamQuality.optimised)}). '
-            'They go back to your setting once a direct connection forms.',
+            'Optimised quality. They go back to your setting once a direct connection forms.',
         kind: NoticeKind.done,
         key: 'streaming:relay',
       ),
@@ -1361,12 +1361,15 @@ class CompanionServer {
 
   /// The page player's streaming quality list (5.3) for songs streamed
   /// from the phone; [pinned] while a copy is chosen for this play.
-  Map<String, Object?> streamQualityMenu({bool pinned = false}) {
+  /// [ref]: the song it is about.
+  Map<String, Object?> streamQualityMenu({bool pinned = false, String? ref}) {
     final n = phoneNet;
     final q = streamQuality.menu(
       relayed: n.relayed,
       metered: n.metered,
       pinned: pinned,
+      copy: ref == null ? null : playback.phoneCopy(ref),
+      sends: MacPlayback.phoneMakes,
     );
     return {
       'yours': q.yours,
@@ -1397,12 +1400,9 @@ class CompanionServer {
     settings.set(_pickMeteredPref, keep ? '${n.metered}' : '');
   }
 
-  /// Sets the switch and/or the dropdown; either clears the player's pick.
-  void setStreamQuality({bool? originalsMetered, FormatProfile? metered}) {
-    if (originalsMetered != null) {
-      settings.set(StreamQuality.originalsPref, originalsMetered);
-    }
-    if (metered != null) settings.set(StreamQuality.meteredPref, metered.wire);
+  /// Sets the switch, which clears the player's pick.
+  void setStreamOriginals(bool onMetered) {
+    settings.set(StreamQuality.originalsPref, onMetered);
     settings.set(StreamQuality.pickPref, '');
   }
 
@@ -2835,8 +2835,10 @@ class CompanionServer {
     final q = req.uri.queryParameters;
     // A quality this computer doesn't know is refused, not answered with
     // the original: the asker would take it for what it asked (5.3 Q2.1).
-    final asked = q['as'];
-    if (asked != null && asked.isNotEmpty && variantFormat(asked) == null) {
+    final asked = q['as'], wants = variantFormat(asked);
+    if (asked != null &&
+        asked.isNotEmpty &&
+        (wants == null || !(ffmpeg?.makes(wants) ?? true))) {
       return _json(req, {
         'error': "This computer doesn't know the quality \"$asked\"",
       }, 400);
@@ -2900,9 +2902,19 @@ class CompanionServer {
     if (first) streamWatch.start(wKey, about);
     // A smaller copy for a thin link (5.3 R7), or at the device's lower
     // res for a fill (H3): converted once, served in parts like the file
-    // itself. No hash: it isn't the catalogue's file.
-    var served = f;
+    // itself, for a listener while it is being made. No hash: it isn't the
+    // catalogue's file.
+    LiteCopy? copy;
     var label = c.label;
+    Future<void> cant(Object e) {
+      _note('Couldn\'t convert "${_baseName(path!)}" for streaming: $e');
+      streamWatch.fail(wKey, 'converting failed: $e');
+      return _json(req, {
+        'error': "This computer couldn't convert the song",
+        'convert': false,
+      }, 409);
+    }
+
     if (conv != null) {
       final ff = ffmpeg;
       if (ff == null) {
@@ -2915,47 +2927,51 @@ class CompanionServer {
         try {
           final sw = Stopwatch()..start();
           // A device filling itself can wait; a listener can't.
-          final fill = q['bg'] == '1';
-          Future<File> copy() => _lite.get(
-            streamKey(c),
-            path!,
-            fill ? ff.background : ff,
-            format: conv,
-          );
-          if (fill) {
+          if (q['bg'] == '1') {
             await songs.turn(atMost: const Duration(seconds: 10));
-            served = await copy();
+            copy = LiteCopy.whole(
+              await _lite.get(streamKey(c), path!, ff.background, format: conv),
+            );
           } else {
-            served = await songs.during(copy);
+            final made = await songs.during(
+              () => _lite.stream(streamKey(c), path!, ff, format: conv),
+            );
+            copy = made;
+            // The part asked for; the rest comes as it is sent.
+            final part = parseByteRange(
+              req.headers.value(HttpHeaders.rangeHeader),
+              made.size,
+            );
+            if (req.method != 'HEAD' && part != unsatisfiable) {
+              await songs.during(
+                () => made.upTo(part == null ? made.size : part.end + 1),
+              );
+            }
           }
           label = conv.transferLabel;
           if (sw.elapsedMilliseconds > 1000) {
             log?.call(
-              'Converted "$title" to $label for streaming in '
+              'Made "$title" into $label for streaming: waited '
               '${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1)} s',
             );
           }
         } catch (e) {
-          _note('Couldn\'t convert "${_baseName(path!)}" for streaming: $e');
-          streamWatch.fail(wKey, 'converting failed: $e');
-          return _json(req, {
-            'error': "This computer couldn't convert the song",
-            'convert': false,
-          }, 409);
+          return cant(e);
         }
       }
       req.response.headers.set('x-converted', q['as']!);
     }
-    final size = served.lengthSync();
+    final served = copy?.file ?? f;
+    final size = copy?.size ?? f.lengthSync();
     req.response.headers.set(
       'x-file-name',
       Uri.encodeComponent(_baseName(path!)),
     );
-    if (identical(served, f) && c.sha != null && c.size == size) {
+    if (copy == null && c.sha != null && c.size == size) {
       req.response.headers.set('x-sha256', c.sha!);
     }
     if (req.method == 'HEAD') {
-      await MacPlayback.serve(req, served);
+      await MacPlayback.serve(req, served, size: size);
       return;
     }
     final key = _keyOf(req);
@@ -2966,6 +2982,7 @@ class CompanionServer {
     Future<void> send() => MacPlayback.serve(
       req,
       served,
+      size: size,
       onChunk: (bytes, durMs) {
         sent += bytes;
         streamActivity.record(

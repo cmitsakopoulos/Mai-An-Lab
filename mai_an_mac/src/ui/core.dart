@@ -397,6 +397,7 @@ function populateMenu(pop, items, isSub = false) {
   for (const it of cleanMenuItems(items)) {
     if (it === '-') { pop.append(el('div', {class: 'sep', role: 'separator'})); continue; }
     if (it.note) { pop.append(el('div', {class: 'note'}, it.note)); continue; }
+    if (it.head) { pop.append(el('div', {class: 'head'}, el('small', {}, it.head), el('b', {}, it.label), it.sub || it.live ? el('span', {class: it.live ? 'live' : null}, it.sub || '') : null)); continue; }
     if (it.children) {
       const chev = icon('chev');
       chev.classList.add('sub-chev');
@@ -432,7 +433,8 @@ function populateMenu(pop, items, isSub = false) {
         if (subMenu) subTimer = setTimeout(() => closeSub(false), 95);
       },
     }, it.icon ? icon(it.icon) : el('i'), it.sub ? el('span', {}, el('span', {}, it.label), el('small', {}, it.sub)) : el('span', {class: it.count != null ? 'grow ell' : null}, it.label),
-      it.count != null ? el('small', {class: 'cnt'}, String(it.count)) : null);
+      it.count != null ? el('small', {class: 'cnt'}, String(it.count)) : null, it.on && it.tick ? icon('check') : null);
+    if (it.tick) { b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', String(!!it.on)); }
     pop.append(b);
   }
 }

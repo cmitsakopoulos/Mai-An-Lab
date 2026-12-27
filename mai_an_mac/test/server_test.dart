@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart'
-    show DeviceRole, FileFacts, sayWhoIAm;
+    show OpusMp4, DeviceRole, FileFacts, sayWhoIAm;
 import 'package:mai_an_core/household_logins.dart';
 import 'package:test/test.dart';
 import 'package:crypto/crypto.dart' as crypto;
@@ -511,6 +511,31 @@ void main() {
       expect(n192, lessThan(n320));
       expect((cCd, hCd.substring(0, 4)), ('flac_16', 'fLaC'));
       expect(nCd, lessThan(size));
+      // Optimised (5.3): its whole size from the first part, which comes
+      // while the rest is made; the last part once it is there.
+      if (ffmpeg!.makes(FormatProfile.opus256)) {
+        final (cO, hO, nO) = await asked('opus_256k');
+        expect((cO, hO.substring(4)), ('opus_256k', 'ftyp'));
+        expect(nO, OpusMp4.of(3)!.size);
+        final end = await call(
+          'GET',
+          '/api/v1/file?loc=music&path=noise.flac&as=opus_256k',
+          token: token,
+          headers: {'range': 'bytes=${nO - 640}-${nO - 1}'},
+        );
+        expect((end.status, end.bytes.length), (206, 640));
+        expect(end.bytes.any((b) => b != 0), isTrue);
+        final all = await call(
+          'GET',
+          '/api/v1/file?loc=music&path=noise.flac&as=opus_256k',
+          token: token,
+        );
+        expect(all.bytes.length, nO);
+        final f = File('${tmp.path}/got.m4a')..writeAsBytesSync(all.bytes);
+        final p = await ffmpeg!.probeAudio(f.path);
+        expect((p?.codec, p?.durationSeconds?.round()), ('opus', 3));
+        f.deleteSync();
+      }
       // A quality it doesn't know: refused, never the original instead.
       final bogus = await call(
         'GET',

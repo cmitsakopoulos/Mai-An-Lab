@@ -449,7 +449,37 @@ Future<void> _livePhone(
     );
   }
 
+  // The second song streams as Optimised, once its copy is made; the third
+  // as the original, on a link too slow for it: what the player shows of
+  // each can be looked at.
+  var picked = '', since = DateTime.now(), on = 0;
+  bool original() => picked.isEmpty ? i == 2 : picked == 'original';
+  StreamStatus streamed() {
+    const from = 'Studio Mac';
+    final s = DateTime.now().difference(since).inMilliseconds / 1000;
+    if (original()) {
+      return StreamStatus(
+        stage: s < 1 ? StreamStage.starting : StreamStage.playing,
+        from: from,
+        ahead: 6,
+        until: .12,
+        behind: true,
+        original: true,
+        file: 'FLAC 24/96',
+      );
+    }
+    return StreamStatus(
+      stage: s < 4 ? StreamStage.converting : StreamStage.playing,
+      from: from,
+      ahead: 60,
+      until: min(1, s / 20),
+      file: 'FLAC 24/96',
+    );
+  }
+
   void send() {
+    if (on != i) since = DateTime.now();
+    on = i;
     final t = tracks[i];
     final title = t['title'], artist = t['artist'], album = t['album'];
     final dur = t['dur'] as int;
@@ -469,7 +499,14 @@ Future<void> _livePhone(
         'repeat': repeat,
         'autoplay': autoplay,
         'autoplayGenre': 'Trip-Hop',
+        'format': 'flac',
         if (before != null) 'onRoute': true,
+        if (i == 1 || i == 2) ...{
+          'stream': streamed().toJson(),
+          'loading': streamed().stage != StreamStage.playing,
+          if (!original()) 'optimised': true,
+          'label': original() ? 'FLAC 24/96' : 'Opus 256',
+        },
         'art': i == 0 ? 'dec0de00c0fe' : null,
         'can': ['shuffle', 'repeat', 'play_paths'],
         'at': at.millisecondsSinceEpoch,
@@ -549,7 +586,47 @@ Future<void> _livePhone(
       return null;
     },
   );
+  Timer.periodic(const Duration(milliseconds: 500), (_) {
+    if (i == 1 || i == 2) send();
+  });
   rpc
+    ..copies = () {
+      final small = !original();
+      return {
+        'copies': [
+          {
+            'title': 'FLAC 24/96',
+            'detail': '112 MB · Studio Mac',
+            'device_name': 'Studio Mac',
+            'chosen': true,
+          },
+        ],
+        if (i == 1 || i == 2)
+          'quality': {
+            'picks': [
+              {
+                'value': 'original',
+                'title': 'Original',
+                'detail': 'The file as it is · FLAC 24/96 · 112 MB',
+                'chosen': !small,
+              },
+              {
+                'value': 'opus_256k',
+                'title': 'Optimised',
+                'detail': 'Starts sooner · Opus 256 · about 7 MB',
+                'chosen': small,
+              },
+            ],
+            'yours': picked.isNotEmpty,
+            'setting': 'Optimised: this network is metered',
+          },
+      };
+    }
+    ..onQuality = (q) {
+      picked = q ?? '';
+      since = DateTime.now();
+      send();
+    }
     ..onAutoplay = (on) {
       autoplay = on;
       send();

@@ -517,7 +517,6 @@ research_mode = "hybrid"
         // Only with a streamer, which this test doesn't build.
         'companion.stream_songs',
         'companion.stream_originals_metered',
-        'companion.stream_quality_metered',
       });
 
       // A fresh install's values are the advertised defaults.

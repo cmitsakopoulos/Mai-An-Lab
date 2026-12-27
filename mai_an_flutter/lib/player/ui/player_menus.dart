@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show CopyChoice, FormatProfile, QualityMenu;
+    show CopyChoice, FormatProfile, QualityMenu, StreamQuality;
 
 import '../../library/playlist_actions.dart';
 import '../../settings/friend_cards_ui.dart' show cardFriends, sendToFriend;
@@ -16,14 +16,18 @@ import '../player_controller.dart';
 import 'artwork.dart';
 import 'live_rate.dart';
 import 'player_transport.dart';
+import 'quality_morph.dart';
+import 'stream_says.dart';
 
 /// Quality (5.0 D2.7): a small pill at the top right of Plays on, with the
 /// copy of the song that plays, "FLAC 24/96", and how much it takes right now
 /// if that varies. Opens the copies: on this phone, or streamed from a device
 /// that has one, each with its size and where it is; one that can't play
-/// greyed with why. A copy holds for this play only. A streamed song also
-/// lists the streaming quality (5.3): a pick there holds for the songs
-/// that follow, and the pill is marked while it does.
+/// greyed with why. A copy holds for this play only. A streamed song shows
+/// first what plays now, then Original and Optimised (5.3): a pick there
+/// holds for the songs that follow, and the pill is marked while it does.
+/// While a copy is made the pill itself turns from the one into the other
+/// ([QualityMorph]); what goes on is in words at the top of the menu.
 class QualityButton extends StatefulWidget {
   const QualityButton({super.key, required this.player, required this.accent});
   final PlayerController player;
@@ -47,17 +51,38 @@ typedef _Menus = ({List<CopyChoice> copies, QualityMenu? quality});
 
 class _QualityButtonState extends State<QualityButton> {
   late final _rate = LiveRate(widget.player);
+  late final _says = StreamSays(widget.player);
+
+  /// The menu is over the page: it shows how the song does, live.
+  bool _menuUp = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.player.streamChanges?.addListener(_changed);
+  }
+
+  /// Another copy streams now, or the quality was picked elsewhere.
+  void _changed() {
+    if (mounted) setState(() => _menus = null);
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     // Not under a menu or another page.
     _rate.active = ModalRoute.isCurrentOf(context) ?? true;
+    _watch();
   }
+
+  void _watch() =>
+      _says.active = _menuUp || (ModalRoute.isCurrentOf(context) ?? true);
 
   @override
   void dispose() {
     _retry?.cancel();
+    _says.dispose();
+    widget.player.streamChanges?.removeListener(_changed);
     _rate.dispose();
     super.dispose();
   }
@@ -118,62 +143,85 @@ class _QualityButtonState extends State<QualityButton> {
     setState(() {});
     final q = menus.quality;
     final pick = p.pickQuality;
+    void Function()? choose(FormatProfile? f) => pick == null
+        ? null
+        : () async {
+            await pick(path, f);
+            if (mounted) setState(() => _menus = null);
+          };
+    final now = menus.copies.where((c) => c.chosen).firstOrNull;
+    final as = p.streamsAs?.call(path);
+    _menuUp = true;
     await showChoiceMenu(
       context,
-      leadTitle: 'Stream at',
+      live: _says,
+      // Not the next song's, when that starts with the menu open.
+      liveText: () => p.currentPath == path ? _says.value.full : null,
+      head: now == null
+          ? null
+          : (
+              over: 'Playing now',
+              title: as != null
+                  ? 'Optimised · $as'
+                  : now.copy.here || q == null
+                  ? now.title
+                  : 'Original · ${now.title}',
+              detail: now.copy.here
+                  ? 'From this phone'
+                  : 'From ${now.copy.deviceName}',
+            ),
       lead: [
         if (q != null) ...[
           for (final e in q.picks)
             ChoiceEntry(
               title: e.title,
               detail: e.detail,
-              icon: Icons.graphic_eq_rounded,
+              icon: e.quality == FormatProfile.original
+                  ? Icons.graphic_eq_rounded
+                  : Icons.bolt_rounded,
               chosen: e.chosen,
-              onChoose: pick == null
-                  ? null
-                  : () async {
-                      await pick(path, e.quality);
-                      if (mounted) setState(() => _menus = null);
-                    },
+              onChoose: choose(e.quality),
             ),
           if (q.yours)
             ChoiceEntry(
-              title: 'Back to the setting',
+              title: 'Let the app choose',
               detail: q.setting,
               icon: Icons.settings_backup_restore_rounded,
-              onChoose: pick == null
-                  ? null
-                  : () async {
-                      await pick(path, null);
-                      if (mounted) setState(() => _menus = null);
-                    },
+              onChoose: choose(null),
             ),
         ],
       ],
-      leadNote:
-          'Holds for the songs after this too, until you change '
-          'networks between Wi-Fi and mobile data.',
-      title: 'Play from',
+      leadNote: q == null
+          ? null
+          : q.yours
+          ? 'Your choice, for the next songs too, until you change networks '
+                'between Wi-Fi and mobile data.'
+          : 'Chosen for you. ${q.setting}.',
+      title: 'Play this song from',
       note: 'For this play only.',
       entries: [
-        for (final c in menus.copies)
-          ChoiceEntry(
-            title: c.title,
-            detail: c.detail,
-            icon: c.copy.here
-                ? Icons.smartphone_rounded
-                : Icons.cloud_download_outlined,
-            chosen: c.chosen,
-            why: c.why,
-            onChoose: p.chooseCopy == null
-                ? null
-                : () async {
-                    await p.chooseCopy!(path, c);
-                    if (mounted) setState(() => _menus = null);
-                  },
-          ),
+        // One copy, already playing, is no choice.
+        if (menus.copies.length > 1 || now == null)
+          for (final c in menus.copies)
+            ChoiceEntry(
+              title: c.title,
+              detail: c.detail,
+              icon: c.copy.here
+                  ? Icons.smartphone_rounded
+                  : Icons.computer_rounded,
+              chosen: c.chosen,
+              why: c.why,
+              onChoose: p.chooseCopy == null
+                  ? null
+                  : () async {
+                      await p.chooseCopy!(path, c);
+                      if (mounted) setState(() => _menus = null);
+                    },
+            ),
       ],
     );
+    _menuUp = false;
+    if (mounted) _watch();
   }
 
   @override
@@ -183,12 +231,18 @@ class _QualityButtonState extends State<QualityButton> {
     if (PlayerTransport(widget.player).remote case final computer?) {
       final now = computer.now;
       final label = [
+        if (now?['optimised'] == true) 'Optimised',
         now?['label'],
         now?['format'],
       ].whereType<String>().where((s) => s.isNotEmpty).firstOrNull;
       return _pill(
         context,
         label: label ?? 'Quality',
+        song: now?['path'],
+        from: switch (now?['stream']) {
+          {'file': final String file} => file,
+          _ => (now?['format'] as String?)?.toUpperCase(),
+        },
         color: context.tones.dim,
       );
     }
@@ -209,7 +263,11 @@ class _QualityButtonState extends State<QualityButton> {
         if (e.chosen) streamsAt = e.title;
       }
       final yours = q != null && q.yours && streamsAt != null;
-      final label = yours ? streamsAt : now?.title ?? streamsAt ?? 'Quality';
+      // What plays, in the words of the menu: a file streamed as it is says
+      // which it is.
+      final label = widget.player.streamsAs?.call(_path ?? '') != null
+          ? StreamQuality.words(StreamQuality.optimised)
+          : now?.title ?? streamsAt ?? 'Quality';
       final choice = q != null || list.where((c) => c.playable).length > 1;
       final can = widget.player.copyChoices != null;
       // Quiet beside the controls; lit only by a choice of one's own.
@@ -221,6 +279,8 @@ class _QualityButtonState extends State<QualityButton> {
       return _pill(
         context,
         label: label,
+        song: _path,
+        from: now?.title,
         color: color,
         yours: yours,
         onTap: can ? _open : null,
@@ -232,61 +292,70 @@ class _QualityButtonState extends State<QualityButton> {
     BuildContext context, {
     required String label,
     required Color color,
+    Object? song,
+    String? from,
     bool yours = false,
     VoidCallback? onTap,
-  }) => Semantics(
-    button: onTap != null,
-    label: yours ? 'Quality: $label, your choice' : 'Quality: $label',
-    onTap: onTap,
-    excludeSemantics: true,
-    child: GestureDetector(
-      // All of its box takes the tap; the pill in it is smaller.
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Align(
-        alignment: Alignment.centerLeft,
-        widthFactor: 1,
-        heightFactor: 1,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: QualityButton.reach),
-          // A long one gives a little on a narrow phone.
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
+  }) {
+    final style = TextStyle(
+      color: color,
+      fontSize: 11,
+      height: 1.2,
+      fontWeight: FontWeight.w600,
+    );
+    final settled = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (yours)
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: Icon(Icons.tune_rounded, size: 11, color: color),
+          ),
+        _QualityText(label: label, rate: _rate, style: style),
+      ],
+    );
+    return ValueListenableBuilder(
+      valueListenable: _says,
+      builder: (context, says, _) => Semantics(
+        button: onTap != null,
+        label: [
+          yours ? 'Quality: $label, your choice' : 'Quality: $label',
+          ?says.full,
+        ].join('. '),
+        onTap: onTap,
+        excludeSemantics: true,
+        child: GestureDetector(
+          // All of its box takes the tap; the pill in it is smaller.
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Align(
             alignment: Alignment.centerLeft,
-            child: DecoratedBox(
-              decoration: ShapeDecoration(
-                shape: const StadiumBorder(),
-                color: context.tones.text.withValues(alpha: .09),
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                vertical: QualityButton.reach,
               ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (yours)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 4),
-                        child: Icon(Icons.tune_rounded, size: 11, color: color),
-                      ),
-                    _QualityText(
-                      label: label,
-                      rate: _rate,
-                      style: TextStyle(
-                        color: color,
-                        fontSize: 11,
-                        height: 1.2,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
+              // A long one gives a little on a narrow phone.
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: QualityMorph(
+                  key: ValueKey(song),
+                  stage: says.stage,
+                  from: from,
+                  to: label,
+                  style: style,
+                  accent: widget.accent,
+                  child: settled,
                 ),
               ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// "FLAC 16/44.1 · 874 kbps": the second half only while it says something.
@@ -340,9 +409,12 @@ Future<void> openPlaysOn(BuildContext context, PlayerController player) async {
   await player.refreshPlaces?.call();
   if (!context.mounted) return;
   final on = player.computer?.on;
+  final says = StreamSays(player)..active = true;
   await showChoiceMenu(
     context,
     title: 'Plays on',
+    live: says,
+    liveText: () => says.value.full,
     entries: [
       for (final x in _placesOf(player))
         ChoiceEntry(
@@ -360,6 +432,7 @@ Future<void> openPlaysOn(BuildContext context, PlayerController player) async {
         ),
     ],
   );
+  says.dispose();
 }
 
 /// Playing on a Companion (5.3 H1): one line under the title, "Playing on

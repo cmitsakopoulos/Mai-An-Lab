@@ -57,9 +57,25 @@ class LinkPace {
     return at != null && _now().difference(at) < weakFor;
   }
 
+  double? _kbps;
+
+  /// How much came lately, in kbit/s, late parts counting most. Null when
+  /// not known, or not lately.
+  int? get kbps {
+    final at = _at;
+    return at == null || _now().difference(at) > weakFor
+        ? null
+        : _kbps?.round();
+  }
+
   /// A part of [bytes] took [ms].
   void moved(int bytes, int ms) {
     if (bytes <= 0) return;
+    // A small part's time is mostly the round trip.
+    if (bytes >= least) {
+      final now = bytes * 8 / math.max(1, ms), was = kbps;
+      _kbps = was == null ? now : was * .5 + now * .5;
+    }
     final now = part;
     _at = _now();
     if (ms > slow.inMilliseconds) {

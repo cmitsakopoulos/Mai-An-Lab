@@ -14,6 +14,7 @@ import 'package:mai_an_core/catalogue.dart'
         LinkPace,
         SongCopy,
         StreamDevice,
+        StreamFailed,
         StreamNotNow,
         StreamQuality,
         parseDeviceKeepFormat;
@@ -1274,17 +1275,31 @@ class CompanionSyncManager extends ChangeNotifier {
             length: length,
             as: as,
             holder: holder,
-            timeout: Duration(seconds: start == 0 ? 120 : 20),
+            // The end can be asked for while the rest is still made.
+            timeout: Duration(seconds: start == 0 ? 120 : 60),
           ),
         );
       } on CompanionHttpError catch (e) {
-        if (e.status == 409) _noConvert.add(uid);
+        // The computer's own answer: asking again gives the same one.
+        if (e.status == 400 && as == FormatProfile.opus256.wire) {
+          _noOpus.add(uid); // From before Opus: AAC is asked for instead.
+          throw StreamFailed(e.message);
+        }
+        if (e.status == 409) {
+          _noConvert.add(uid);
+          throw StreamFailed(e.message);
+        }
         rethrow;
       }
     };
+    // What Optimised is from a computer: Opus 256, else AAC 256, which an
+    // iPhone plays too.
+    FormatProfile optimised(String uid) => _iphone || _noOpus.contains(uid)
+        ? FormatProfile.aac256
+        : FormatProfile.opus256;
     // The highest quality streamed (5.3 stream quality): originals on the
-    // home network and on an unmetered direct path; the chosen tier on a
-    // metered one; Optimised at most when only the relay is left.
+    // home network and on an unmetered direct path; Optimised on a metered
+    // one, and when only the relay is left.
     final cost = linkCost;
     final quality = streamer?.quality ?? const StreamQuality();
     final cap = cost == null
@@ -1301,6 +1316,7 @@ class CompanionSyncManager extends ChangeNotifier {
           direct: cost != null && !cost.relayed,
           fetch: via(live),
           cap: cap,
+          optimised: optimised(curUid),
           fetchConverted: _noConvert.contains(curUid)
               ? null
               : converted(live, curUid),
@@ -1318,6 +1334,7 @@ class CompanionSyncManager extends ChangeNotifier {
             name: '${k.name} via ${cur?.name ?? 'the computer'}',
             connected: true,
             cap: cap,
+            optimised: optimised(k.uid),
             fetch: via(live, holder: k.uid),
             fetchConverted: _noConvert.contains(k.uid)
                 ? null
@@ -1407,6 +1424,9 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// Computers that said they can't convert songs (no ffmpeg), this run.
   final Set<String> _noConvert = {};
+
+  /// Those from before Opus 256 (5.3).
+  final Set<String> _noOpus = {};
 
   /// Stands in for the real path in tests.
   @visibleForTesting
@@ -1945,6 +1965,11 @@ class CompanionSyncManager extends ChangeNotifier {
     _serverTried = false;
     _picked = null;
     if (viaRemote(c)) remote?.accepted();
+    // Updated or mended since, it may convert songs now.
+    if (!isConnected) {
+      _noOpus.clear();
+      _noConvert.clear();
+    }
     client = c;
     isConnected = true;
     lastError = '';

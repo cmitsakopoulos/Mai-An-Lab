@@ -134,7 +134,11 @@ class MacPlayback {
 
   /// When only the sleeping phone has [all]'s song (no copy here, on a
   /// computer reached now, or [pin]ned elsewhere), wake it first.
-  Future<void> _wakeIfOnlyOnPhone(List<SongCopy> all, SongCopy? pin) async {
+  Future<void> _wakeIfOnlyOnPhone(
+    String ref,
+    List<SongCopy> all,
+    SongCopy? pin,
+  ) async {
     final wake = wakePhone;
     if (wake == null || (phoneLive?.call() ?? false)) return;
     if (pin != null && pin.locationKind != 'phone') return;
@@ -145,6 +149,10 @@ class MacPlayback {
         if (d.connected) d.uid,
     };
     if (all.any((c) => !c.here && reached.contains(c.device))) return;
+    _stages[ref] = StreamStatus(
+      stage: StreamStage.waking,
+      from: phoneName?.call() ?? 'the phone',
+    );
     await wake('a song only on the phone');
   }
 
@@ -629,7 +637,7 @@ class MacPlayback {
       routes: {
         for (final d in devs)
           if (d.cap case final c? when d.connected)
-            d.uid: 'up to ${c.transferLabel}',
+            d.uid: 'as ${StreamQuality.words(c)}',
       },
     );
   }
@@ -656,7 +664,7 @@ class MacPlayback {
       _preparing,
       ref,
       (drop) => _prepare(ref, can: can, loc: loc, path: path, drop: drop),
-    );
+    ).whenComplete(() => _stages.remove(ref));
     if (r['dropped'] != true) _logPrepared(ref, r, sw.elapsedMilliseconds);
     return r;
   }
@@ -680,6 +688,60 @@ class MacPlayback {
   }
 
   static const _dropped = {'error': 'Skipped', 'dropped': true};
+
+  // ── What the page's player says of a streamed song (5.3) ──
+
+  /// What a phone sends for Optimised: its own converter makes AAC.
+  static const phoneMakes = FormatProfile.aac256;
+
+  /// The songs being opened, by reference, and what each waits for.
+  final _stages = <String, StreamStatus>{};
+
+  /// The stream each song was last opened as, by reference.
+  final _openedAs = <String, StreamPlan>{};
+
+  void _opens(String ref, StreamPlan plan) {
+    _openedAs
+      ..remove(ref)
+      ..[ref] = plan;
+    if (_openedAs.length > 50) _openedAs.remove(_openedAs.keys.first);
+    _stages[ref] = StreamStatus(
+      stage: plan.variant == null
+          ? StreamStage.starting
+          : StreamStage.converting,
+      from: plan.sources.firstOrNull?.name ?? plan.copy!.deviceName,
+      original: plan.variant == null,
+      file: plan.copy?.label,
+    );
+  }
+
+  /// How the song [ref] does as the page's player streams it: [at] seconds
+  /// in, [waiting] when it stands still. Null: it isn't streamed.
+  StreamStatus? status(String ref, {double at = 0, bool waiting = false}) {
+    if (_stages[ref] case final s?) return s;
+    final plan = _openedAs[ref];
+    final st = plan == null ? null : _streams[plan.key];
+    return st == null
+        ? null
+        : StreamStatus.playing(
+            st,
+            position: at,
+            waiting: waiting,
+            original: plan!.variant == null,
+            file: plan.copy?.label,
+          );
+  }
+
+  /// The phone's best copy of the song [ref], for the quality menu.
+  SongCopy? phoneCopy(String ref) {
+    final sid = songOf(ref);
+    if (sid == null) return null;
+    return copiesOf(
+      _cat,
+      sid,
+      here: _me,
+    ).where((c) => !c.here && c.locationKind == 'phone').firstOrNull;
+  }
 
   Future<Map<String, Object?>> _prepare(
     String ref, {
@@ -733,7 +795,7 @@ class MacPlayback {
         };
       }
     }
-    await _wakeIfOnlyOnPhone(all, pin);
+    await _wakeIfOnlyOnPhone(ref, all, pin);
     if (drop.isCompleted) return _dropped;
     StreamPlan plan;
     try {
@@ -766,6 +828,7 @@ class MacPlayback {
         : {'error': '$e', if (StreamRefused.by(e)) 'refused': true};
     SongStream st;
     try {
+      _opens(ref, plan);
       st = await open(plan);
       if (plan.variant != null) onConverted?.call(plan);
     } catch (e) {
@@ -775,15 +838,20 @@ class MacPlayback {
       log?.call('Converted stream failed, playing the original: $e');
       try {
         plan = _plan(all, can, pin: pin, original: true);
+        _opens(ref, plan);
         st = await open(plan);
       } catch (e) {
         return failed(e);
       }
     }
     final c = plan.copy!, key = plan.key;
-    // A converted copy is AAC (or CD's FLAC) whatever the file was (5.3).
+    // A converted copy has its own format, whatever the file was (5.3).
     final as = variantFormat(plan.variant);
-    final fmt = as == null ? c.format : (as.isLossy ? 'aac' : 'flac');
+    final fmt = switch (as) {
+      null => c.format,
+      FormatProfile.opus256 => 'opus',
+      _ => as.isLossy ? 'aac' : 'flac',
+    };
     if (can.isNotEmpty && !can.contains(fmt)) {
       try {
         await st.fill();
@@ -808,6 +876,7 @@ class MacPlayback {
         'format': fmt,
         'lossless': !as.isLossy,
         'label': plan.label,
+        if (plan.optimised) 'optimised': true,
       },
     };
   }
@@ -1580,9 +1649,10 @@ class MacPlayback {
     File f, {
     String? type,
     void Function(int bytes, int durationMs)? onChunk,
+    int? size,
   }) async {
     final res = req.response;
-    final len = f.lengthSync();
+    final len = size ?? f.lengthSync();
     res.headers
       ..set(HttpHeaders.contentTypeHeader, type ?? typeOf(f.path))
       ..set(HttpHeaders.acceptRangesHeader, 'bytes')

@@ -27,6 +27,8 @@ class DemoRpc {
   final String? Function(String path)? coverOf;
 
   /// The demo player's Auto-Play switch and Radio, set by `tool/demo.dart`.
+  Map<String, Object?> Function()? copies;
+  void Function(String? quality)? onQuality;
   void Function(bool on)? onAutoplay;
   void Function(String path)? onRadio;
 
@@ -80,6 +82,8 @@ class DemoRpc {
     'soulseek.connect': 1,
     'soulseek.disconnect': 1,
     'soulseek.search': 1,
+    'player.copies': 1,
+    'player.quality': 1,
     'player.autoplay': 1,
     'player.start_radio': 1,
     'player.routes': 1,
@@ -807,6 +811,11 @@ class DemoRpc {
         _checking = true;
         Future.delayed(const Duration(seconds: 6), () => _checking = false);
         return ok({'started': true});
+      case 'player.copies':
+        return ok(copies?.call() ?? const <String, Object?>{});
+      case 'player.quality':
+        onQuality?.call(p['quality'] as String?);
+        return ok({'ok': true});
       case 'player.autoplay':
         onAutoplay?.call(p['on'] == true);
         return ok({'on': p['on'] == true});

@@ -640,6 +640,35 @@ void main() {
       expect(now['repeat'], 'all');
       expect(now['playing'], isTrue);
       expect(now['age'], isA<int>());
+      expect(now.containsKey('stream'), isFalse);
+      // How a streamed song does comes along (5.3), and nothing unknown.
+      p.send({
+        ...frame(),
+        'optimised': true,
+        'label': 'Opus 256',
+        'loading': true,
+        'stream': {
+          'stage': 'converting',
+          'words': 'Making…',
+          'file': 'FLAC 24/96',
+          'odd': 1,
+        },
+      });
+      await until(() => srv.nowPlaying?['stream'] != null);
+      final streamed = (await srv.snapshot())['now'] as Map;
+      expect(streamed['stream'], {
+        'stage': 'converting',
+        'words': 'Making…',
+        'file': 'FLAC 24/96',
+      });
+      expect(streamed['label'], 'Opus 256');
+      expect((streamed['optimised'], streamed['loading']), (true, true));
+      p.send({
+        ...frame(),
+        'stream': {'stage': 'unheard of'},
+      });
+      await until(() => srv.nowPlaying?['optimised'] == null);
+      expect(srv.nowPlaying!.containsKey('stream'), isFalse);
       // Nothing loaded: no bar.
       p.send({'t': 'now', 'path': null});
       await until(() => srv.nowPlaying == null);

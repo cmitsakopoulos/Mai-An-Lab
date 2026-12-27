@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:mai_an_core/catalogue.dart'
-    show DeviceRole, FormatProfile, SongCopy, StreamPlan;
+    show DeviceRole, FormatProfile, SongCopy, StreamPlan, StreamQuality;
 import 'package:test/test.dart';
 
 import '../src/home.dart';
@@ -178,17 +178,18 @@ done
       final s = make();
       final shown = <String>[];
       s.notifier = (t, b) => shown.add('$t: $b');
-      s.setStreamPick(FormatProfile.aac192);
-      expect(s.streamQuality.pick, FormatProfile.aac192);
+      const small = StreamQuality.optimised;
+      s.setStreamPick(small);
+      expect(s.streamQuality.pick, small);
       s.meteredChanged();
-      expect((s.streamQuality.pick, shown.length), (FormatProfile.aac192, 0));
+      expect((s.streamQuality.pick, shown.length), (small, 0));
       s.macMetered = true;
       s.meteredChanged();
       expect(s.streamQuality.pick, isNull);
       expect(shown.single, startsWith('Streaming: Back to your streaming'));
-      expect(shown.single, contains('stream as AAC 320'));
+      expect(shown.single, contains('stream as Optimised'));
       // Picked on the metered network, then off it: originals again.
-      s.setStreamPick(FormatProfile.cd);
+      s.setStreamPick(FormatProfile.original);
       s.macMetered = false;
       s.meteredChanged();
       expect(s.streamQuality.pick, isNull);
@@ -222,17 +223,16 @@ done
       s.phoneNetForTests = (relayed: true, metered: false);
       s.sayRelayOnly(phone);
       s.sayRelayOnly(phone);
-      expect(shown.single, contains('Optimised (AAC 256)'));
+      expect(shown.single, contains('Optimised quality'));
       // Direct again (seen as the next song is planned), then the relay.
       s.phoneNetForTests = (relayed: false, metered: false);
       s.playback.phoneCap!();
       s.phoneNetForTests = (relayed: true, metered: false);
       s.sayRelayOnly(phone);
       expect(shown, hasLength(2));
-      // AAC 192 on a metered path: the relay lowers nothing.
+      // Optimised already on a metered path: the relay lowers nothing.
       s.phoneNetForTests = (relayed: false, metered: false);
       s.playback.phoneCap!();
-      s.setStreamQuality(metered: FormatProfile.aac192);
       s.phoneNetForTests = (relayed: true, metered: true);
       s.sayRelayOnly(phone);
       expect(shown, hasLength(2));

@@ -5,7 +5,14 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart'
-    show PartTimedOut, StreamDevice, StreamNotNow, StreamPlan, StreamRefused;
+    show
+        PartTimedOut,
+        StreamDevice,
+        StreamNotNow,
+        StreamPlan,
+        StreamQuality,
+        StreamRefused,
+        StreamStage;
 import 'package:mai_an_core/metadata_objects.dart';
 import 'package:mai_an_core/tagger.dart';
 import 'package:test/test.dart';
@@ -82,6 +89,12 @@ void main() {
       }
     }
   });
+
+  /// The phone's Isobel is lossless: what Optimised is made from.
+  void lossless() => home.catalogue.db.execute(
+    "UPDATE files SET codec = 'flac', bitrate = NULL, bit_depth = 16, "
+    "sample_rate = 44100 WHERE path = '/sdcard/Isobel.m4a'",
+  );
 
   Future<void> scanned() async {
     for (final ext in ['flac', 'm4a']) {
@@ -327,51 +340,82 @@ void main() {
 
   test('on a metered or relayed path the phone sends its AAC copy, when '
       'it can make one (5.3 stream quality)', () async {
+    lossless();
     final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
     final asked = <Map<String, Object?>>[];
     final pb = phoneWith(
       data,
       asked: asked,
-      cap: FormatProfile.aac192,
+      cap: StreamQuality.optimised,
       converts: true,
     );
-    final y = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'});
+    final y = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac', 'flac'});
     expect(y['url'], startsWith('/api/play/stream?k='));
-    expect(asked.last['as'], 'aac_192k');
+    expect(asked.last['as'], 'aac256');
     // The player names what crosses, not the file.
-    expect(y['label'], 'AAC 192');
+    expect((y['label'], y['optimised']), ('AAC 256', true));
     expect(y['lossless'], isFalse);
     // A phone that can't convert: the file as it is.
     final older = <Map<String, Object?>>[];
-    final pb2 = phoneWith(data, asked: older, cap: FormatProfile.aac192);
-    await pb2.prepare('/sdcard/Isobel.m4a', can: {'aac'});
+    final pb2 = phoneWith(data, asked: older, cap: StreamQuality.optimised);
+    await pb2.prepare('/sdcard/Isobel.m4a', can: {'aac', 'flac'});
     expect(older.last.containsKey('as'), isFalse);
   });
 
   test(
     'a phone that says no to converting (its battery is low): the file as it is (5.3 stream quality)',
     () async {
+      lossless();
       final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
       final low = <Map<String, Object?>>[];
       final told = <StreamPlan>[];
       final pb3 = phoneWith(
         data,
         asked: low,
-        cap: FormatProfile.aac192,
+        cap: StreamQuality.optimised,
         converts: true,
         convertFails: true,
         onConverted: told.add,
       );
-      final y3 = await pb3.prepare('/sdcard/Isobel.m4a', can: {'aac'});
+      final y3 = await pb3.prepare('/sdcard/Isobel.m4a', can: {'aac', 'flac'});
       expect(y3['url'], startsWith('/api/play/stream?k='));
-      expect(low.first['as'], 'aac_192k');
+      expect(low.first['as'], 'aac256');
       expect(low.last.containsKey('as'), isFalse);
       expect(told, isEmpty, reason: 'nothing converted to tell of');
     },
   );
 
+  test('how a streamed song does: its waits by name, then what is here of '
+      'it (5.3)', () async {
+    lossless();
+    final data = Uint8List.fromList(List.generate(300000, (i) => i % 251));
+    const ref = '/sdcard/Isobel.m4a';
+    for (final (converts, words) in [
+      (true, 'Making the Optimised copy on Pixel…'),
+      (false, 'Getting the song from Pixel…'),
+    ]) {
+      final pb = phoneWith(
+        data,
+        asked: [],
+        cap: converts ? StreamQuality.optimised : null,
+        converts: converts,
+        delay: const Duration(milliseconds: 80),
+      );
+      expect(pb.status(ref), isNull);
+      final coming = pb.prepare(ref, can: {'aac', 'flac'});
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(pb.status(ref)?.words, words);
+      expect((await coming)['url'], isNotNull);
+      final s = pb.status(ref);
+      expect(s?.stage, StreamStage.playing);
+      expect(s?.words, isNull);
+      expect(s?.original, !converts);
+    }
+  });
+
   test('a skipped song is called off on the phone too, and comes when asked '
       'for again', () async {
+    lossless();
     final data = Uint8List.fromList(List.generate(300000, (i) => i % 251));
     final asked = <Map<String, Object?>>[];
     final lines = <String>[];
@@ -382,7 +426,7 @@ void main() {
       phoneName: () => 'Pixel',
       phoneLive: () => true,
       phoneRemote: () => true,
-      phoneCap: () => FormatProfile.aac192,
+      phoneCap: () => StreamQuality.optimised,
       phoneConverts: () => true,
       log: lines.add,
       askPhone: (m, p, t, {cancel}) async {
@@ -407,19 +451,19 @@ void main() {
       },
     );
     const ref = '/sdcard/Isobel.m4a';
-    final first = pb.prepare(ref, can: {'aac'});
+    final first = pb.prepare(ref, can: {'aac', 'flac'});
     while (asked.isEmpty) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
     pb.drop([ref]);
     // Wanted again before that was through: asked anew, not refused.
     answers = true;
-    final second = pb.prepare(ref, can: {'aac'});
+    final second = pb.prepare(ref, can: {'aac', 'flac'});
     expect((await first)['dropped'], isTrue);
     expect((await second)['url'], startsWith('/api/play/stream?k='));
     expect(stopped, 1);
     expect(asked, hasLength(2), reason: 'not tried again, nor the original');
-    expect(asked.every((p) => p['as'] == 'aac_192k'), isTrue);
+    expect(asked.every((p) => p['as'] == 'aac256'), isTrue);
     expect(lines.where((l) => l.contains('Couldn')), isEmpty);
   });
 

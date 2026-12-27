@@ -458,6 +458,21 @@ body.has-mini .content{padding-bottom:140px}
 .mini .bar-wrap{position:relative;flex:1;display:flex;min-width:60px}
 .mini .bar-tip{position:absolute;bottom:20px;transform:translateX(-50%);pointer-events:none;background:var(--ink);color:var(--bg);
   font-size:11px;font-weight:600;padding:2px 7px;border-radius:6px;white-space:nowrap;font-variant-numeric:tabular-nums}
+/* What a streamed song waits for: a small label on the player's top edge,
+   so nothing in it moves when it comes and goes. */
+.np-say{position:absolute;left:50%;top:0;transform:translate(-50%,-50%);max-width:calc(100% - 32px);display:flex;align-items:center;gap:8px;
+  padding:4px 12px;border-radius:99px;border:1px solid var(--line2);background:var(--card);color:var(--mute);font-size:11.5px;font-weight:550;white-space:nowrap;
+  box-shadow:0 4px 14px rgba(0,0,0,.25);animation:fade .2s ease}
+.np-say[hidden]{display:none}
+.np-say span{overflow:hidden;text-overflow:ellipsis}
+.np-say i{width:7px;height:7px;flex:none;border-radius:50%;background:var(--accent);animation:sayPulse 1.2s ease-in-out infinite alternate}
+.np-say.bad{color:var(--ink)} .np-say.bad i{background:var(--warn)}
+.np-say button{all:unset;cursor:pointer;color:var(--accent);font-weight:650}
+.np-say button[hidden]{display:none}
+.np-say button:hover{text-decoration:underline;text-underline-offset:3px}
+.np-say button:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+.np-say button:disabled{opacity:.5;cursor:default}
+@keyframes sayPulse{from{opacity:.35}}
 /* The seek bar is drawn, not a native range: WebKit doesn't carry a custom
    property into a range's track, so its played part never showed. Fill,
    hover ghost and knob move by transform only (no layout per frame). */
@@ -465,6 +480,7 @@ body.has-mini .content{padding-bottom:140px}
 .seek-track{position:relative;flex:1;height:4px;border-radius:99px;overflow:hidden;
   background:color-mix(in srgb,var(--ink) 14%,transparent);transition:height .15s ease}
 .seek-track i{position:absolute;inset:0;transform-origin:0 50%;transform:scaleX(0);border-radius:inherit}
+.seek-got{background:color-mix(in srgb,var(--ink) 20%,transparent);transition:transform .6s ease}
 .seek-ghost{background:color-mix(in srgb,var(--ink) 16%,transparent);opacity:0;transition:opacity .15s}
 .seek-fill{background:linear-gradient(90deg,color-mix(in srgb,var(--ink) 70%,transparent),var(--ink))}
 .seek-knob{position:absolute;left:0;top:50%;width:13px;height:13px;margin:-6.5px 0 0 -6.5px;border-radius:50%;background:var(--ink);
@@ -475,7 +491,7 @@ body.has-mini .content{padding-bottom:140px}
 .seek:hover .seek-fill,.seek.drag .seek-fill,.seek:focus-visible .seek-fill{background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 70%,transparent),var(--accent))}
 .seek.drag .seek-knob{box-shadow:0 1px 4px rgba(0,0,0,.35),0 0 0 5px var(--accent-soft)}
 .seek:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
-@media (prefers-reduced-motion:reduce){.seek-track,.seek-knob,.seek-ghost{transition:none}}
+@media (prefers-reduced-motion:reduce){.seek-track,.seek-knob,.seek-ghost,.seek-got{transition:none}.np-say i{animation:none}}
 .mini.paused .art{opacity:.75}
 .mini .tail .more{width:34px;height:34px;border-radius:50%}
 @media (max-width:1100px){
@@ -502,6 +518,22 @@ body.has-mini .content{padding-bottom:140px}
 .lab-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .lab-btn[aria-pressed=true]{color:var(--accent)}
 .lab-btn[hidden]{display:none}
+/* The quality button while a streamed song gets ready (paintMaking). */
+#miniQual{position:relative;min-width:78px;overflow:hidden;isolation:isolate}
+#miniQual::before{content:"";position:absolute;inset:0 -12px 0 0;z-index:-1;opacity:0;transform:translateX(-101%);
+  background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 12%,transparent),color-mix(in srgb,var(--accent) 38%,transparent) calc(100% - 12px),transparent)}
+#miniQual .q-type{height:18px;line-height:18px;font-size:12px;font-weight:650;letter-spacing:.01em;color:var(--ink);white-space:nowrap;font-variant-numeric:tabular-nums}
+#miniQual.making{color:var(--ink)}
+#miniQual.making::before{opacity:1;animation:qualIn .7s cubic-bezier(.2,.8,.2,1) both,qualRest 1.1s .7s ease-in-out infinite alternate}
+#miniQual.made::before{animation:qualOut .9s ease-in-out both}
+#miniQual.made small,#miniQual.made .q-type{-webkit-mask:linear-gradient(90deg,#000 45%,transparent 55%) 0 0/220% 100% no-repeat;mask:linear-gradient(90deg,#000 45%,transparent 55%) 0 0/220% 100% no-repeat;animation:qualName .42s ease-in-out both}
+#miniQual.waits::before{opacity:1;inset:0 30% 0 0;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--ink) 18%,transparent),transparent);animation:qualLight 1.6s linear infinite}
+@keyframes qualIn{from{transform:translateX(-101%)}to{transform:translateX(-40%)}}
+@keyframes qualRest{from{transform:translateX(-40%)}to{transform:translateX(-60%)}}
+@keyframes qualOut{from{opacity:1;transform:translateX(-50%)}47%{opacity:1;transform:none}to{opacity:0;transform:none}}
+@keyframes qualName{from{-webkit-mask-position:72% 0;mask-position:72% 0}to{-webkit-mask-position:0 0;mask-position:0 0}}
+@keyframes qualLight{from{transform:translateX(-101%)}to{transform:translateX(145%)}}
+@media (prefers-reduced-motion:reduce){#miniQual::before,#miniQual small,#miniQual .q-type{animation:none!important}#miniQual.making::before{transform:translateX(-50%)}#miniQual.waits::before{transform:none}}
 .lab-btn.plays-on{color:var(--accent)}
 .lab-btn .dev-row{display:inline-flex;align-items:center;height:18px;flex:none}
 /* Plays on opens out to name the device, in its own space. */
@@ -535,6 +567,13 @@ button.more[aria-expanded=true]{color:var(--ink);background:var(--card2);opacity
 .menu-pop .mi:hover:not(:disabled),.menu-pop .mi:focus-visible{background:var(--card2);filter:none;outline:none}
 .menu-pop .mi.danger,.menu-pop .mi.danger svg{color:var(--bad)}
 .menu-pop .sep{height:1px;margin:5px 6px;background:var(--line)}
+.menu-pop .head{display:flex;flex-direction:column;gap:1px;padding:8px 10px 9px;margin-bottom:4px;border-bottom:1px solid var(--line)}
+.menu-pop .head small{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+.menu-pop .head b{font-size:13.5px;font-weight:650}
+.menu-pop .head span{font-size:11.5px;color:var(--mute)}
+.menu-pop .head span:empty{display:none}
+.menu-pop .mi.two>svg:last-child:not(:first-child){margin-left:auto;color:var(--accent)}
+.menu-pop .mi.two.on>svg:first-child{color:var(--accent)}
 .menu-pop .note{padding:6px 10px 4px;font-size:11.5px;color:var(--mute);line-height:1.4}
 
 /* the phone's queue (v3 step 4) */

@@ -1246,6 +1246,24 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     final uid = streamedSong(path);
     return uid == null ? null : streamer.qualityMenu(uid: uid);
   };
+  p.streamsAs = (path) {
+    final uid = streamedSong(path);
+    return uid == null ? null : streamer.playsAs(uid);
+  };
+  p.streamStatus = () {
+    final uid = streamedSong(p.currentPath);
+    return uid == null
+        ? null
+        : streamer.status(
+            uid,
+            position: p.livePosition,
+            waiting:
+                p.playing &&
+                (p.processing == Processing.buffering ||
+                    p.processing == Processing.loading),
+          );
+  };
+  p.streamChanges = streamer;
   p.pickQuality = (path, f) async {
     await streamer.pickQuality(f);
     final uid = streamedSong(path);
@@ -1385,6 +1403,12 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
             p.copyChoices?.call(p.currentPath) ?? Future.value([]))
         ..chooseCopy = ((c) async => p.chooseCopy?.call(p.currentPath, c))
         // The streaming quality pick, from the page too (5.3).
+        ..streamStatus = (() => p.streamStatus?.call())
+        ..streamsAs = (() => p.streamsAs?.call(p.currentPath))
+        ..fileType = (() {
+          final uid = streamedSong(p.currentPath);
+          return uid == null ? null : streamer.fileOf(uid);
+        })
         ..qualityMenu = (() async => p.qualityMenu?.call(p.currentPath))
         ..pickQuality = (f) async => p.pickQuality?.call(p.currentPath, f);
   // The play queue on the Mac, edited from there too.

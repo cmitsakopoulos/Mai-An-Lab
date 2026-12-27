@@ -869,12 +869,11 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         'the device with the best copy; set one to always be used under Devices '
         'to prefer it.\n\n'
         '${Platform.isIOS ? iosMeteredWords : _meteredWords} On other networks songs '
-        'stream as the original. On a metered one they stream at the '
-        'quality chosen here, made smaller by the computer when the file '
-        'is above it; a file already at or below it plays as it is. '
-        'When only the relay connects the two, songs play at Optimised '
-        '(AAC 256) so they don\'t pause. A quality picked in the player '
-        'stays for the songs after it, until the network changes.\n\n'
+        'stream as the original. On a metered one, or when only the relay '
+        'connects the two, they stream Optimised: made smaller by the '
+        'computer, so they start sooner and don\'t pause. A file already '
+        'that small plays as it is. The quality on the player changes it '
+        'for the songs after, until the network changes.\n\n'
         'Stream songs alone decides whether songs stream over mobile '
         'data, to this phone and from it to a computer: Always streams '
         'there without asking, Wi-Fi only never does. A song kept whole '
@@ -896,22 +895,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         title: 'Stream originals on metered networks',
         subtitle: q.originalsMetered
             ? 'Files as they are, on mobile data too'
-            : 'Smaller copies on mobile data and metered Wi-Fi',
+            : 'Optimised on mobile data and metered Wi-Fi',
         value: q.originalsMetered,
         onChanged: (on) => unawaited(st.setOriginalsMetered(on)),
       ),
-      if (!q.originalsMetered)
-        SettingsPickerTile<FormatProfile>(
-          leading: const SettingsIcon(Icons.speed_rounded),
-          title: 'Quality on metered networks',
-          subtitle: 'The highest streamed there',
-          value: q.metered,
-          options: [
-            for (final f in StreamQuality.tiers)
-              SettingsOption(f, StreamQuality.words(f)),
-          ],
-          onChanged: (f) => unawaited(st.setMeteredQuality(f)),
-        ),
       SettingsPickerTile<int>(
         leading: const SettingsIcon(Icons.sd_storage_rounded),
         title: 'Keep at most',

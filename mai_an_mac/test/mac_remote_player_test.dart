@@ -26,6 +26,7 @@ globalThis.rpcCan = () => false;
 globalThis.notify = () => {};
 globalThis.coverKey = async () => null;
 globalThis.setInterval = () => 1;
+globalThis.get = async () => ({});
 const pending = new Map(), reports = [];
 globalThis.post = async (path, body) => {
   if (path === '/api/play/resolve') {
@@ -51,7 +52,7 @@ void main() {
         result = await Process.run('node', [
           '--input-type=module',
           '-e',
-          'const SRC = ${jsonEncode(src)};\n$fixture\n$scenario',
+          'const SRC = ${jsonEncode(src)};\n$fixture\n$scenario\nprocess.exit(0);',
         ]);
       } on ProcessException {
         return markTestSkipped('node not installed');
@@ -105,6 +106,69 @@ assert.equal(delivery.op,'queue.hand_over');
 assert.equal(delivery.p.path,'b');
 resolve({});
 await back;
+''',
+  );
+
+  // The quality button and the line over the seek bar (5.3).
+  final making = uiPlayerJs.substring(
+    uiPlayerJs.indexOf('function paintMaking('),
+    uiPlayerJs.indexOf('let switching ='),
+  );
+  check(
+    'the quality button shows a copy being made; words are for trouble and '
+    'long waits',
+    making +
+        r'''
+const node = () => {
+  const on = new Set();
+  return {hidden: true, textContent: '', on, classList: {
+    add: c => on.add(c), remove: c => on.delete(c), contains: c => on.has(c),
+    toggle: (c, v) => v ? on.add(c) : on.delete(c),
+  }};
+};
+const ids = {miniSay: node(), miniSayT: node(), miniGo: node()}, qb = node(), live = node();
+globalThis.$ = id => ids[id];
+globalThis.document.querySelector = () => live;
+globalThis.fromSays = () => 'Streamed from Studio';
+let closed = 0;
+globalThis.closeMenu = () => { closed++; };
+menuSong = 'a';
+const later = [];
+let clock = 1000;
+globalThis.performance = {now: () => clock};
+globalThis.setTimeout = (f, ms) => { later.push([f, ms]); return later.length; };
+globalThis.clearTimeout = () => {};
+const n = {path: 'a', mac: true, optimised: false};
+paintMaking(qb, n, true, true);
+assert.deepEqual([...qb.on], ['making']);
+paintMaking(qb, {...n, optimised: true}, false, false);
+assert.deepEqual([...qb.on], ['made']); // Its new name comes in.
+later.pop()[0]();
+assert.deepEqual([...qb.on], []);
+paintMaking(qb, n, true, true);
+paintMaking(qb, n, false, true); // The original after all: no new name.
+assert.deepEqual([...qb.on], ['waits']);
+paintMaking(qb, n, true, true);
+paintMaking(qb, {...n, path: 'b', optimised: true}, false, false); // Another song.
+assert.deepEqual([...qb.on], []);
+
+const wait = {...n, stream: {stage: 'waking', words: 'Waking Pixel…'}};
+paintSay(wait);
+assert.equal(ids.miniSay.hidden, true);
+assert.equal(live.textContent, 'Waking Pixel…'); // The open menu says it.
+assert.equal(later.pop()[1], 5000);
+clock += 5001;
+paintSay(wait);
+assert.equal(ids.miniSay.hidden, false);
+paintSay(n);
+assert.equal(ids.miniSay.hidden, true);
+assert.equal(live.textContent, 'Streamed from Studio');
+paintSay({...n, stream: {stage: 'playing', words: 'Weak', trouble: true, easier: true}});
+assert.equal(later.pop()[1], 500);
+assert.equal(ids.miniGo.hidden, false);
+assert.equal(closed, 0);
+paintSay({...n, path: 'b'}); // The next song: its menu goes.
+assert.equal(closed, 1);
 ''',
   );
 
@@ -205,6 +269,34 @@ assert.deepEqual(sounds, ['/a', '/b']);
 assert.equal(audio.currentTime, 30);
 audio.readyState = 2; // It waits for more: its time stands still.
 assert.equal(macNow().loading, true);
+''',
+  );
+
+  check(
+    'what a streamed song waits for, and what is here of it (5.3)',
+    streamed +
+        r'''
+const paths = [];
+let status = {stage: 'waking', words: 'Waking Pixel…'};
+globalThis.get = async p => { paths.push(p); return status; };
+const later = ms => new Promise(done => setTimeout(done, ms));
+await macPlay(['a']);
+await later(200);
+assert.equal(macNow().stream.words, 'Waking Pixel…');
+assert.match(paths[0], /ref=a&at=0&waiting=1/);
+asks.get('a')({url: '/a', label: 'Opus 256', optimised: true});
+status = {stage: 'playing', until: 0.4};
+await later(900);
+assert.equal(macNow().stream.until, 0.4);
+assert.equal(macNow().stream.words, undefined);
+assert.equal(macNow().optimised, true);
+status = {stage: 'playing', until: 1}; // All here: not asked again.
+await later(1100);
+const n = paths.length;
+await later(1100);
+assert.equal(paths.length, n);
+player.stopMac();
+assert.equal(macNow(), null);
 ''',
   );
 

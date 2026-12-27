@@ -70,6 +70,9 @@ int copyTier(SongCopy c) => fileTier({
 /// [fileTier] of what format [f] makes; the original is above everything.
 int formatTier(FormatProfile f) {
   if (!f.transcodes) return 1 << 40;
+  // Opus 256 sounds like AAC or MP3 at 320: made from those it would only
+  // lose, and save little.
+  if (f == FormatProfile.opus256) return 320;
   if (f.isLossy) return f.bitrateKbps ?? 256;
   return _lossless(f.bitDepth ?? 16, f.sampleRate ?? f.maxSampleRate ?? 44100);
 }

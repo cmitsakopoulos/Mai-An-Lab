@@ -89,6 +89,25 @@ enum FormatProfile {
     maxSampleRate: 48000,
   ),
 
+  /// Opus 256 kbps in an MP4: "Optimised" when streaming (5.3). About as
+  /// good as AAC or MP3 at 320, and quicker to make. Only streamed: no
+  /// file is kept as it.
+  opus256(
+    wire: 'opus_256k',
+    label: 'Opus 256',
+    shortLabel: 'Opus 256',
+    tierLabel: 'Opus 256',
+    transferLabel: 'Opus 256',
+    subtitle: 'Opus 256 kbps',
+    extension: 'm4a',
+    mimeType: 'audio/mp4',
+    isLossy: true,
+    transcodes: true,
+    bitrateKbps: 256,
+    sampleRate: 48000,
+    maxSampleRate: 48000,
+  ),
+
   /// AAC 192 kbps in M4A.
   aac192(
     wire: 'aac_192k',
@@ -275,6 +294,7 @@ enum FormatProfile {
       'flac_16' || 'cd' || 'flac_16_44' || 'cd_flac' => cd,
       'aac_320k' || 'mp3' || 'high' => high,
       'aac_256k' => aac256,
+      'opus_256k' => opus256,
       'aac_192k' => aac192,
       'aac_vbr_max' || 'aac_vbr' => aacVbr,
       _ => null,
@@ -408,6 +428,13 @@ enum FormatProfile {
     if (this == cd) {
       return const ['-c:a', 'flac', '-sample_fmt', 's16', '-ar', '44100'];
     }
+    if (this == opus256) {
+      // [OpusMp4] counts on every packet being the same size.
+      return const [
+        ...['-c:a', 'libopus', '-b:a', '256k', '-vbr', 'off'],
+        ...['-frame_duration', '20', '-ar', '48000', '-ac', '2'],
+      ];
+    }
     final encoder = hasAacAt ? 'aac_at' : 'aac';
     final cap = maxSampleRate;
     return [
@@ -433,8 +460,13 @@ enum FormatProfile {
 
   /// Muxer/container flags for ffmpeg (MP4 `+faststart` for M4A; empty for
   /// FLAC or non-transcoding profiles).
-  List<String> ffmpegContainerArgs() =>
-      extension == 'm4a' ? const ['-movflags', '+faststart'] : const [];
+  List<String> ffmpegContainerArgs() => extension == 'm4a'
+      ? [
+          // By its name ffmpeg makes an M4A for iPods, which takes no Opus.
+          if (this == opus256) ...const ['-f', 'mp4'],
+          ...const ['-movflags', '+faststart'],
+        ]
+      : const [];
 
   /// Complete ffmpeg argument list to convert [src] into [out].
   ///
@@ -462,7 +494,7 @@ enum FormatProfile {
       ),
       '-map',
       '0:a:0',
-      if (includeArt) ...const [
+      if (includeArt && this != opus256) ...const [
         '-map',
         '0:v:0?',
         '-c:v',
@@ -579,6 +611,7 @@ int _formatCeilingRank(FormatProfile p) => switch (p) {
   FormatProfile.cd => 80,
   FormatProfile.aacVbr => 75,
   FormatProfile.high => 70,
+  FormatProfile.opus256 => 65,
   FormatProfile.aac256 => 60,
   FormatProfile.aac192 => 50,
 };

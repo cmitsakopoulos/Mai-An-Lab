@@ -1359,17 +1359,15 @@ void main() {
           // Home, an unmetered direct path: the original.
           expect(asked(null), isNull);
           expect(asked(wifi), isNull);
-          // Metered: the dropdown, AAC 320 at first; the relay: Optimised.
-          expect(asked(data), 'aac_320k');
-          expect(asked(relay), 'aac256');
-          prefs[StreamQuality.meteredPref] = 'flac_16';
-          expect(asked(data), 'flac_16');
+          // Metered, or only the relay: Optimised.
+          expect(asked(data), 'opus_256k');
+          expect(asked(relay), 'opus_256k');
           prefs[StreamQuality.originalsPref] = 'true';
           expect(asked(data), isNull);
-          expect(asked(relay), 'aac256');
+          expect(asked(relay), 'opus_256k');
           // The player's pick, wherever the phone is.
           prefs[StreamQuality.pickPref] = 'aac_192k';
-          expect(asked(null), 'aac_192k');
+          expect(asked(null), 'opus_256k');
           m.stop();
           async.flushTimers();
         });

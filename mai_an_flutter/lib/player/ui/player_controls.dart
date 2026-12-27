@@ -8,6 +8,7 @@ import '../../ui/tokens.dart';
 import '../playback_backend.dart';
 import '../player_controller.dart';
 import 'player_transport.dart';
+import 'stream_says.dart';
 
 /// The accent as the player's controls use it: the user's colour, moved just
 /// enough to stay visible on the page behind it.
@@ -273,6 +274,20 @@ class _SeekBarState extends State<SeekBar> {
   /// While dragging, the slider shows the thumb, not the player.
   double? _held;
 
+  late final _says = StreamSays(widget.player);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _says.active = ModalRoute.isCurrentOf(context) ?? true;
+  }
+
+  @override
+  void dispose() {
+    _says.dispose();
+    super.dispose();
+  }
+
   void _hold(double v) {
     setState(() => _held = v);
     widget.held?.value = PlayerTransport(widget.player).duration * v;
@@ -291,8 +306,9 @@ class _SeekBarState extends State<SeekBar> {
     final transport = PlayerTransport(p);
     final accent = controlAccent(context);
     return ListenableBuilder(
-      listenable: transport.ticks,
+      listenable: Listenable.merge([transport.ticks, _says]),
       builder: (context, _) {
+        final says = _says.value;
         final dur = transport.duration;
         final has = dur > Duration.zero;
         final pos = _held != null ? dur * _held! : transport.position;
@@ -304,13 +320,23 @@ class _SeekBarState extends State<SeekBar> {
         final times = Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            for (final d in [pos, dur])
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(fmtTime(d), style: time),
-                ),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(fmtTime(pos), style: time),
               ),
+            ),
+            // Between the times, so nothing moves when it comes and goes.
+            Expanded(
+              flex: 6,
+              child: StreamLine(says: _says, style: time, accent: accent),
+            ),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(fmtTime(dur), style: time),
+              ),
+            ),
           ],
         );
         return Column(
@@ -327,6 +353,9 @@ class _SeekBarState extends State<SeekBar> {
                     activeTrackColor: accent,
                     inactiveTrackColor: context.tones.text.withValues(
                       alpha: .16,
+                    ),
+                    secondaryActiveTrackColor: context.tones.text.withValues(
+                      alpha: .3,
                     ),
                     trackHeight: 4 + 4 * grip,
                     showValueIndicator: ShowValueIndicator.onDrag,
@@ -354,6 +383,10 @@ class _SeekBarState extends State<SeekBar> {
                             1.0,
                           )
                         : 0,
+                    // What is here of a streamed song.
+                    secondaryTrackValue: has
+                        ? says.until?.clamp(0.0, 1.0)
+                        : null,
                     label: fmtTime(pos),
                     semanticFormatterCallback: (v) => fmtTime(dur * v),
                     onChangeStart: has ? _hold : null,
@@ -367,6 +400,58 @@ class _SeekBarState extends State<SeekBar> {
           ],
         );
       },
+    );
+  }
+}
+
+/// Trouble with a streamed song, or a long wait (5.3), in a few words; on a connection
+/// too slow for the original, the way to the smaller copy.
+class StreamLine extends StatelessWidget {
+  const StreamLine({
+    super.key,
+    required this.says,
+    required this.style,
+    required this.accent,
+  });
+
+  final StreamSays says;
+  final TextStyle style;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = says.value;
+    final words = v.easier ? 'Weak connection · Use Optimised' : v.words;
+    return AnimatedSwitcher(
+      duration: Tokens.motionBase,
+      child: words == null
+          ? const SizedBox(width: double.infinity)
+          : Semantics(
+              key: ValueKey(v.easier),
+              liveRegion: true,
+              button: v.easier,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: v.easier ? says.makeEasier : null,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    words,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: v.easier
+                        ? style.copyWith(
+                            color: accent,
+                            fontWeight: FontWeight.w600,
+                          )
+                        : v.trouble
+                        ? style.copyWith(color: context.tones.text)
+                        : style,
+                  ),
+                ),
+              ),
+            ),
     );
   }
 }

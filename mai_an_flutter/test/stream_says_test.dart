@@ -1,0 +1,347 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart'
+    show
+        CopyChoice,
+        FormatProfile,
+        SongCopy,
+        StreamQuality,
+        StreamStage,
+        StreamStatus;
+import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/player/player_controller.dart';
+import 'package:mai_an_lab/player/queue_store.dart';
+import 'package:mai_an_lab/player/ui/mini_player.dart';
+import 'package:mai_an_lab/player/ui/now_playing.dart';
+import 'package:mai_an_lab/player/ui/player_menus.dart';
+import 'package:mai_an_lab/ui/tokens.dart';
+
+import 'fake_backend.dart';
+
+/// Pictures of the pages, to look at: `SHOTS=<folder> flutter test …`.
+final _shots = Platform.environment['SHOTS'];
+
+Future<void> _shot(WidgetTester tester, String name) async {
+  if (_shots == null) return;
+  await tester.runAsync(() async {
+    final box = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(const Key('shot')),
+    );
+    final png = await (await box.toImage(
+      pixelRatio: 2,
+    )).toByteData(format: ui.ImageByteFormat.png);
+    File('$_shots/$name.png').writeAsBytesSync(png!.buffer.asUint8List());
+  });
+}
+
+/// The player while a song streams (5.3): the quality pill that turns into
+/// the copy being made, words for trouble only, what is here of the song on
+/// the seek bar, and the two qualities to choose from.
+void main() {
+  late PlayerController p;
+  late Directory dir;
+  StreamStatus? status;
+  String? streamsAs;
+  final changes = ValueNotifier(0);
+  var quality = const StreamQuality();
+  final picked = <FormatProfile?>[];
+  final flac = SongCopy.fromRow(const {
+    'id': 2,
+    'song_id': 1,
+    'dev': 'mac',
+    'device_name': 'Studio Mac',
+    'path': '/m/2.flac',
+    'location': 'Music',
+    'kind': 'folder',
+    'loc_uid': 'loc',
+    'codec': 'flac',
+    'bit_depth': 24,
+    'sample_rate': 96000,
+    'size': 112000000,
+    'duration': 206.0,
+  }, here: 'phone');
+
+  Future<void> start(WidgetTester tester) async {
+    if (_shots != null) {
+      final root = Platform.environment['FLUTTER_ROOT'];
+      for (final (family, file) in [
+        ('Roboto', 'Roboto-Regular.ttf'),
+        ('MaterialIcons', 'MaterialIcons-Regular.otf'),
+      ]) {
+        final f = File('$root/bin/cache/artifacts/material_fonts/$file');
+        await (FontLoader(
+              family,
+            )..addFont(Future.value(ByteData.sublistView(f.readAsBytesSync()))))
+            .load();
+      }
+    }
+    dir = Directory.systemTemp.createTempSync('mai_an_says');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    status = null;
+    streamsAs = null;
+    quality = const StreamQuality();
+    picked.clear();
+    await tester.runAsync(() async {
+      p = PlayerController(
+        backend: FakeBackend(),
+        store: QueueStore(dir.path),
+        prefs: Prefs(dir.path),
+        libraryTracks: () async => const [],
+      );
+      await p.init();
+      const t = Track(
+        id: 1,
+        path: 'song:u1',
+        title: 'Hyperballad',
+        artist: 'Björk',
+        album: 'Post',
+        duration: 206,
+        format: 'flac',
+      );
+      await p.playTrack(t, context: const [t]);
+      await p.settled;
+    });
+    p
+      ..streamStatus = (() => status)
+      ..streamsAs = ((_) => streamsAs)
+      ..streamChanges = changes
+      ..copyChoices = ((_) async => [
+        CopyChoice(flac, flac.label, '112 MB · Studio Mac', true, null),
+      ])
+      ..chooseCopy = ((_, _) async {})
+      ..qualityMenu = ((_) async =>
+          quality.menu(relayed: false, metered: true, copy: flac))
+      ..pickQuality = (_, f) async {
+        picked.add(f);
+        quality = StreamQuality(pick: f);
+      };
+    await tester.binding.setSurfaceSize(const Size(400, 860));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+  }
+
+  Widget app(Widget home) => RepaintBoundary(
+    key: const Key('shot'),
+    child: MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: Tokens.theme(brightness: Brightness.dark),
+      home: home,
+    ),
+  );
+
+  Slider bar(WidgetTester tester) => tester.widget(find.byType(Slider));
+
+  /// Long enough to be read, and faded in.
+  Future<void> seen(WidgetTester tester) async {
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+  }
+
+  testWidgets('the pill turns from the original into the copy being made, '
+      'with the words in the menu', (tester) async {
+    await start(tester);
+    await tester.pumpWidget(app(NowPlaying(player: p)));
+    await tester.pump();
+    expect(find.text('FLAC 24/96'), findsOneWidget);
+    status = const StreamStatus(
+      stage: StreamStage.converting,
+      from: 'Studio Mac',
+    );
+    streamsAs = 'Opus 256';
+    changes.value++;
+    await tester.pump();
+    await tester.pump();
+    // The original's name stays until the copy is ready.
+    expect(find.text('FLAC 24/96'), findsOneWidget);
+    expect(find.text('Optimised'), findsNothing);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 120));
+      await _shot(tester, 'pill_$i');
+    }
+    await seen(tester);
+    expect(
+      find.textContaining('Making the Optimised copy'),
+      findsNothing,
+      reason: 'the pill shows it, without words',
+    );
+    await tester.tap(find.byType(QualityButton));
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    const making = 'Making the Optimised copy on Studio Mac…';
+    expect(find.text(making), findsOneWidget);
+    await _shot(tester, 'menu_making');
+    // Ready with the menu open: it says so, and the pill has settled.
+    status = const StreamStatus(
+      stage: StreamStage.playing,
+      from: 'Studio Mac',
+      ahead: 60,
+      until: .3,
+    );
+    changes.value++;
+    await tester.pump();
+    for (var i = 4; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await _shot(tester, 'pill_$i');
+    }
+    await seen(tester);
+    expect(find.text(making), findsNothing);
+    expect(find.text('From Studio Mac'), findsOneWidget);
+    await tester.tapAt(const Offset(200, 40));
+    await tester.pumpAndSettle();
+    expect(find.text('Optimised'), findsOneWidget);
+    expect(find.text('FLAC 24/96'), findsNothing);
+    await _shot(tester, 'pill_done');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a copy that can\'t be made: the pill goes back to the '
+      'original', (tester) async {
+    await start(tester);
+    await tester.pumpWidget(app(NowPlaying(player: p)));
+    await tester.pump();
+    status = const StreamStatus(stage: StreamStage.converting, from: 'Mac');
+    streamsAs = 'Opus 256';
+    changes.value++;
+    await seen(tester);
+    status = const StreamStatus(stage: StreamStage.starting, from: 'Mac');
+    streamsAs = null;
+    changes.value++;
+    await seen(tester);
+    expect(find.text('FLAC 24/96'), findsOneWidget);
+    expect(find.text('Optimised'), findsNothing);
+    status = null;
+    changes.value++;
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a wait gets words once it is long', (tester) async {
+    await start(tester);
+    await tester.pumpWidget(app(NowPlaying(player: p)));
+    await tester.pump();
+    status = const StreamStatus(stage: StreamStage.waking, from: 'Pixel');
+    await seen(tester);
+    expect(find.text('Waking Pixel…'), findsNothing);
+    await seen(tester);
+    await seen(tester);
+    expect(find.text('Waking Pixel…'), findsOneWidget);
+    await _shot(tester, 'long_wait');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the part that is here, and the way to Optimised', (
+    tester,
+  ) async {
+    await start(tester);
+    await tester.pumpWidget(app(NowPlaying(player: p)));
+    await tester.pump();
+    expect(bar(tester).secondaryTrackValue, isNull);
+    status = const StreamStatus(
+      stage: StreamStage.playing,
+      from: 'Studio Mac',
+      ahead: 60,
+      until: .55,
+    );
+    await seen(tester);
+    expect(find.textContaining('Studio Mac'), findsNothing);
+    expect(bar(tester).secondaryTrackValue, .55);
+    await _shot(tester, 'playing');
+
+    // The original is too much for the link: one tap to the smaller copy.
+    status = const StreamStatus(
+      stage: StreamStage.playing,
+      from: 'Studio Mac',
+      ahead: 6,
+      until: .1,
+      behind: true,
+      original: true,
+    );
+    await seen(tester);
+    await _shot(tester, 'weak');
+    await tester.tap(find.text('Weak connection · Use Optimised'));
+    expect(picked, [FormatProfile.opus256]);
+    status = null;
+    await seen(tester);
+    expect(find.textContaining('Weak'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('trouble too short to read isn\'t shown', (tester) async {
+    await start(tester);
+    await tester.pumpWidget(app(NowPlaying(player: p)));
+    await tester.pump();
+    status = const StreamStatus(
+      stage: StreamStage.playing,
+      from: 'Studio',
+      waiting: true,
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    status = null;
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.textContaining('Studio'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the mini player says a long wait in place of the artist', (
+    tester,
+  ) async {
+    await start(tester);
+    await tester.pumpWidget(app(Scaffold(body: MiniPlayer(player: p))));
+    await seen(tester);
+    expect(find.text('Björk'), findsOneWidget);
+    status = const StreamStatus(stage: StreamStage.linking, from: 'Studio Mac');
+    await seen(tester);
+    expect(find.text('Björk'), findsOneWidget);
+    await seen(tester);
+    await seen(tester);
+    expect(find.text('Reconnecting to Studio Mac…'), findsOneWidget);
+    await _shot(tester, 'mini');
+    status = null;
+    await seen(tester);
+    expect(find.text('Björk'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the menu: what plays, two qualities, and the way back to the '
+      'app\'s choice', (tester) async {
+    await start(tester);
+    streamsAs = 'Opus 256';
+    await tester.pumpWidget(app(NowPlaying(player: p)));
+    await seen(tester);
+    expect(find.text('Optimised'), findsOneWidget, reason: 'the pill');
+    Future<void> open() async {
+      await tester.tap(find.byType(QualityButton));
+      await tester.pumpAndSettle();
+    }
+
+    await open();
+    await _shot(tester, 'menu');
+    expect(find.text('Playing now'), findsOneWidget);
+    expect(find.text('Optimised · Opus 256'), findsOneWidget);
+    expect(find.text('From Studio Mac'), findsOneWidget);
+    expect(find.textContaining('FLAC 24/96'), findsOneWidget);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    // One copy: nothing to choose there.
+    expect(find.text('Play this song from'), findsNothing);
+    expect(find.text('Let the app choose'), findsNothing);
+    await tester.tap(find.text('Original'));
+    await tester.pumpAndSettle();
+    expect(picked, [FormatProfile.original]);
+
+    streamsAs = null;
+    await open();
+    await _shot(tester, 'menu_yours');
+    expect(find.text('Original · FLAC 24/96'), findsOneWidget);
+    await tester.tap(find.text('Let the app choose'));
+    await tester.pumpAndSettle();
+    expect(picked, [FormatProfile.original, null]);
+    await tester.pumpWidget(const SizedBox());
+  });
+}

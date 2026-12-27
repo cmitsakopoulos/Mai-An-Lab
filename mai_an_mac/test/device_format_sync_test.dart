@@ -254,7 +254,7 @@ void main() {
     );
     expect(mac.streamFirst, 'server');
     final q0 = mac.streamQuality;
-    expect((q0.originalsMetered, q0.metered), (false, FormatProfile.high));
+    expect(q0.originalsMetered, isFalse);
     expect(mac.streamPreferred, isNull, reason: 'no server paired yet');
     await mac.peers.add('127.0.0.1:${server.port}', server.pin);
     await mac.peers.syncAll();
@@ -263,8 +263,7 @@ void main() {
     expect(mac.streamPreferred, server.home.sync.deviceUid);
 
     for (final body in [
-      {'metered': 'tiny'},
-      {'metered': 'hires'},
+      const <String, Object?>{},
       {'originals_metered': 'yes'},
     ]) {
       final (bad, _) = await postUi(macUi.port, '/api/stream-prefs', body);
@@ -274,18 +273,14 @@ void main() {
     final (ok, r) = await postUi(macUi.port, '/api/stream-prefs', {
       'first': 'best',
       'originals_metered': true,
-      'metered': 'aac_192k',
     });
     expect(
-      (ok, r['first'], r['originals_metered'], r['metered'], r['pick']),
-      (200, 'best', true, 'aac_192k', null),
+      (ok, r['first'], r['originals_metered'], r['pick']),
+      (200, 'best', true, null),
     );
     expect(mac.streamPreferred, isNull);
     final q = mac.streamQuality;
-    expect(
-      (q.originalsMetered, q.metered, q.pick),
-      (true, FormatProfile.aac192, null),
-    );
+    expect((q.originalsMetered, q.pick), (true, null));
 
     // The page player's pick (5.3): kept, said in its list; the setting's
     // own quality, or null, goes back to it.
@@ -293,18 +288,18 @@ void main() {
       'quality': 'aac_256k',
     });
     expect((p1, m1['yours']), (200, true));
-    expect(mac.streamQuality.pick, FormatProfile.aac256);
+    expect(mac.streamQuality.pick, StreamQuality.optimised);
     final ticked = [
       for (final e in m1['picks'] as List)
         if ((e as Map)['chosen'] == true) e['title'],
     ];
-    expect(ticked, ['AAC 256']);
+    expect(ticked, ['Optimised']);
     final (p2, m2) = await postUi(macUi.port, '/api/play/quality', {
       'quality': 'original',
     });
     expect((p2, m2['yours']), (200, false), reason: 'the setting here');
     await postUi(macUi.port, '/api/play/quality', {'quality': 'flac_16'});
-    expect(mac.streamQuality.pick, FormatProfile.cd);
+    expect(mac.streamQuality.pick, StreamQuality.optimised);
     final (p3, _) = await postUi(macUi.port, '/api/play/quality', {
       'quality': null,
     });

@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show CopyChoice, FormatProfile, QualityMenu, SongLyrics;
+    show CopyChoice, FormatProfile, QualityMenu, SongLyrics, StreamStatus;
 
 import '../data/library_repository.dart';
 import 'autoplay.dart';
@@ -105,6 +105,17 @@ class PlayerController extends ChangeNotifier {
   /// Picks the streaming quality (5.3), kept for the songs that follow;
   /// null goes back to the setting. The row at [path] plays again at it.
   Future<void> Function(String path, FormatProfile? quality)? pickQuality;
+
+  /// How the row playing streams (5.3): what it waits for, how much of it
+  /// is here. Null when it doesn't stream.
+  StreamStatus? Function()? streamStatus;
+
+  /// What the row at [path] streams as, "Opus 256", when that is the
+  /// Optimised copy; null for the file as it is.
+  String? Function(String path)? streamsAs;
+
+  /// Tells when either of those, or the menus, may have changed.
+  Listenable? streamChanges;
 
   /// How many bits per second the song takes at the moment heard; 0 or null
   /// when that isn't known. Android and iOS can tell.

@@ -6,13 +6,14 @@ import 'package:test/test.dart';
 
 void main() {
   group('FormatProfile table', () {
-    test('exposes all seven profiles with unique wire keys', () {
+    test('exposes every profile with unique wire keys', () {
       expect(FormatProfile.values, [
         FormatProfile.original,
         FormatProfile.hiRes,
         FormatProfile.cd,
         FormatProfile.high,
         FormatProfile.aac256,
+        FormatProfile.opus256,
         FormatProfile.aac192,
         FormatProfile.aacVbr,
       ]);
@@ -446,6 +447,15 @@ void main() {
         );
       },
     );
+  });
+
+  test('Opus 256 is only streamed: packets of one size, in an MP4', () {
+    final args = FormatProfile.opus256.ffmpegArgs('a.flac', 'b.m4a');
+    final said = args.join(' ');
+    expect(said, contains('-c:a libopus -b:a 256k -vbr off'));
+    expect(said, contains('-f mp4'));
+    expect(said, isNot(contains('attached_pic')));
+    expect(FormatProfile.deviceFormats, isNot(contains(FormatProfile.opus256)));
   });
 
   test('toJson serializes cleanly for every profile', () {

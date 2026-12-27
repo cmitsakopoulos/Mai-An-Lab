@@ -6,7 +6,13 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show CopyChoice, FormatProfile, SongCopy, StreamQuality;
+    show
+        CopyChoice,
+        FormatProfile,
+        SongCopy,
+        StreamQuality,
+        StreamStage,
+        StreamStatus;
 import 'package:mai_an_lab/player/playback_backend.dart' show Repeat;
 import 'package:mai_an_lab/player/queue_entry.dart';
 import 'package:mai_an_lab/sync/now_share.dart';
@@ -122,11 +128,29 @@ void main() {
       'shuffle': false,
       'repeat': 'none',
       'autoplay': false,
+      'format': 'FLAC',
       'loudnessBoost': 0.0,
       'art': null,
       'can': NowShare.can,
       'at': clock.millisecondsSinceEpoch,
     });
+  });
+
+  test('a streamed song: how it does, and its own file beside the copy', () {
+    share
+      ..streamStatus = (() => const StreamStatus(
+        stage: StreamStage.converting,
+        from: 'Studio',
+        file: 'FLAC 24/96',
+      ))
+      ..streamsAs = (() => 'Opus 256')
+      ..fileType = (() => 'FLAC 24/96')
+      ..attach(sent.add);
+    final f = sent.single;
+    expect((f['optimised'], f['label']), (true, 'Opus 256'));
+    expect((f['format'], f['loading']), ('FLAC 24/96', true));
+    expect((f['stream']! as Map)['stage'], 'converting');
+    expect((f['stream']! as Map)['file'], 'FLAC 24/96');
   });
 
   test('changes are debounced into one frame', () async {
@@ -406,20 +430,20 @@ void main() {
             as Map)['code'],
         RpcException.notFound,
       );
-      FormatProfile? picked = FormatProfile.high;
+      FormatProfile? picked = StreamQuality.optimised;
       share
         ..qualityMenu = (() async => (
           picks: [
-            for (final f in [FormatProfile.original, ...StreamQuality.tiers])
+            for (final f in [FormatProfile.original, StreamQuality.optimised])
               (
                 quality: f,
                 title: StreamQuality.words(f),
                 detail: null,
-                chosen: f == (picked ?? FormatProfile.high),
+                chosen: f == (picked ?? StreamQuality.optimised),
               ),
           ],
-          yours: picked != FormatProfile.high,
-          setting: 'AAC 320',
+          yours: picked != StreamQuality.optimised,
+          setting: 'Optimised',
         ))
         ..pickQuality = (f) async => picked = f;
       final q =
@@ -427,16 +451,13 @@ void main() {
       expect(q['yours'], isFalse);
       expect((q['picks'] as List).map((e) => (e as Map)['value']), [
         'original',
-        'flac_16',
-        'aac_320k',
-        'aac_256k',
-        'aac_192k',
+        'opus_256k',
       ]);
       expect(
-        (await call('player.quality', {'quality': 'aac_192k'}))['ok'],
+        (await call('player.quality', {'quality': 'original'}))['ok'],
         isTrue,
       );
-      expect(picked, FormatProfile.aac192);
+      expect(picked, FormatProfile.original);
       final q2 =
           ((await call('player.copies'))['data'] as Map)['quality'] as Map;
       expect(q2['yours'], isTrue);

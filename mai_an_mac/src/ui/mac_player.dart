@@ -10,7 +10,7 @@
 /// in the shape of the phone's `now` frames so they draw it the same way.
 const uiMacPlayerJs = r'''
 import {app} from '/js/state.js';
-import {post, notify, nTracks} from '/js/core.js';
+import {get, post, notify, nTracks} from '/js/core.js';
 import {coverKey} from '/js/covers.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {EQ_FILTERS, EQ_Q, filterGains} from '/js/sound.js';
@@ -33,7 +33,42 @@ export const MAC_OPS = new Set(['play', 'pause', 'toggle', 'next', 'previous', '
   'play_paths', 'queue_next', 'queue_last', 'play_at', 'remove', 'move', 'clear_upcoming']);
 
 export function onMacChange(fn) { onChange = fn; }
-const changed = () => { MP.rev++; onChange(); tell(); keepAhead(); prefetchNext(); friendSoon(); partySoon(); };
+const changed = () => { MP.rev++; onChange(); tell(); keepAhead(); prefetchNext(); friendSoon(); partySoon(); watchStream(); };
+
+// ── How a streamed song does (5.3) ──
+// Asked of this computer while the song loads or isn't all here: what it
+// waits for, in words, and how far it is here for the seek bar.
+const SS = {timer: null, busy: false, ref: null, was: null};
+const streams = it => !!(it && it.stream && (it.from === 'phone' || it.from === 'computer'));
+function watchStream() {
+  const it = MP.q[MP.i];
+  if (!streams(it)) { clearTimeout(SS.timer); SS.timer = SS.ref = SS.was = null; return; }
+  if (SS.ref !== it.ref) { SS.ref = it.ref; SS.was = null; clearTimeout(SS.timer); SS.timer = null; }
+  if (!SS.timer && !SS.busy) SS.timer = setTimeout(askStream, 150);
+}
+async function askStream() {
+  const it = MP.q[MP.i];
+  SS.timer = null;
+  if (!streams(it) || SS.busy) return;
+  SS.busy = true;
+  const n = macNow();
+  try {
+    const s = await get('/api/play/status?' + new URLSearchParams({ref: it.ref, at: String(n.pos / 1000), waiting: n.loading ? '1' : ''}));
+    if (MP.q[MP.i] === it) {
+      const now = s && s.stage ? s : null;
+      const said = (SS.was && SS.was.words) !== (now && now.words) || (SS.was && SS.was.easier) !== (now && now.easier);
+      SS.was = now;
+      onChange();
+      if (said) tell();
+    }
+  } catch (_) {} finally { SS.busy = false; }
+  const cur = MP.q[MP.i];
+  if (!streams(cur)) return;
+  // All of it here, or paused with nothing to wait for: the next change asks.
+  const s = SS.ref === cur.ref ? SS.was : null;
+  if (cur === it && !MP.loading && (audio.paused || (s && s.until >= 0.999 && !s.words))) return;
+  if (!SS.timer) SS.timer = setTimeout(askStream, MP.loading ? 400 : 1000);
+}
 
 // ── Friends: now playing and listening along (F4) ──
 // What plays here goes to the Companion, which tells friends who may see
@@ -379,6 +414,7 @@ async function openStream(it) {
 /// What comes may be converted: the player names that, not the file.
 function says(it, r) {
   for (const k of ['format', 'lossless', 'label']) if (r[k] != null) it[k] = r[k];
+  it.optimised = !!r.optimised;
 }
 
 /// Calls off what still comes for songs skipped: on a slow link it holds
@@ -658,13 +694,13 @@ export async function macCopy(c) {
   const r = await post('/api/play/prepare', {ref: it.ref, can: canPlay(), loc: c.loc, path: c.path});
   if (!r.url) { if (r._ok || !r.error) notify('That copy can\'t play now', {kind: 'problem'}); return false; }
   if (MP.q[MP.i] !== it) return false; // Moved on meanwhile.
-  const keys = ['url', 'from', 'device', 'location', 'loc', 'path', 'format', 'lossless', 'label', 'stream'];
+  const keys = ['url', 'from', 'device', 'location', 'loc', 'path', 'format', 'lossless', 'label', 'stream', 'optimised'];
   if (!it.was) it.was = Object.fromEntries(keys.map(k => [k, it[k]]));
   const remote = c.here !== true;
   Object.assign(it, {
     url: r.url, from: remote ? (c.kind === 'phone' ? 'phone' : 'computer') : 'mac',
     device: remote ? c.device_name : undefined, location: remote ? undefined : c.location,
-    loc: c.loc, path: c.path, format: r.format || c.format, lossless: r.lossless, label: r.label || c.title,
+    loc: c.loc, path: c.path, format: r.format || c.format, lossless: r.lossless, label: r.label || c.title, optimised: false, stream: remote,
   });
   playFrom(r.url);
   return true;
@@ -724,6 +760,7 @@ export function macNow() {
     shuffle: MP.shuffle, repeat: MP.repeat, autoplay: false, mac: true,
     from: it.from, holder: it.device, format: it.format, location: it.location, lossless: it.lossless,
     copy: it.loc != null ? {loc: it.loc, path: it.path} : null, label: it.label, chosen: !!it.was,
+    optimised: !!it.optimised, stream: SS.ref === it.ref && SS.was ? SS.was : null,
     i: MP.handed ? it.n ?? null : null, onRoute: !!MP.back,
   };
 }

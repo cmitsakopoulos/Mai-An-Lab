@@ -63,7 +63,7 @@ export function renderMini(s) {
   }
   $('mini').hidden = !up;
   document.body.classList.toggle('has-mini', up);
-  if (!up) { app.NP = null; return; }
+  if (!up) { app.NP = null; paintSay(null); return; }
   miniSeen = performance.now();
   if (!mac) {
     if (npWant && performance.now() < npWant.until && n.playing !== npWant.playing) n.playing = npWant.playing;
@@ -110,20 +110,29 @@ export function renderMini(s) {
   miniPlaying(n.playing);
   paintToggles(n);
   // Quality and Plays on, as the phone's player row has them: a word over
-  // the icon. Plays on opens out to name the device on hover, and when it
+  // what plays ("FLAC 24/96"), or over the icon. Plays on opens out to name the device on hover, and when it
   // changes.
   // While the player's streaming pick holds (5.3), the label says so, as
   // the phone's does; a song from this computer's own disk isn't streamed.
   const sp = app.S && app.S.stream_prefs, yours = mac && sp && sp.pick_label && (n.from === 'phone' || n.from === 'computer');
-  const canQ = mac || rpcCan(app.S, 'player.copies'), qWord = yours ? (sp.pick_label + ' · your choice').toUpperCase() : n.label ? String(n.label).toUpperCase() : 'QUALITY';
+  const canQ = mac || rpcCan(app.S, 'player.copies'), stage = (n.stream && n.stream.stage) || '',
+    making = stage === 'converting', waits = making || stage === 'linking' || stage === 'waking' || stage === 'starting',
+    // While the copy is made the original's name stays, as on the phone.
+    small = !!n.optimised && !making, file = fileSays(n),
+    qWord = small ? 'OPTIMISED' : n.optimised || streamed(n) ? 'ORIGINAL' : 'QUALITY',
+    qType = (small ? n.label : file) || 'Choose';
   const qb = $('miniQual');
   qb.hidden = !canQ;
-  if (canQ && qb.dataset.k !== qWord) {
-    qb.dataset.k = qWord;
-    qb.replaceChildren(el('small', {}, qWord), icon('hq'));
-    qb.title = yours ? 'Streaming at ' + sp.pick_label + ', your choice: which copy plays, and at what quality' : 'Which copy plays' + (n.label ? ': ' + n.label : '');
-    qb.setAttribute('aria-label', qb.title);
+  const qKey = qWord + '|' + qType;
+  if (canQ && qb.dataset.k !== qKey) {
+    qb.dataset.k = qKey;
+    qb.replaceChildren(el('small', {}, qWord), el('span', {class: 'q-type'}, qType));
   }
+  if (canQ) {
+    const t = ((n.stream && n.stream.words) || 'Playing ' + qualitySays(n) + (yours ? ', your choice' : '')).replace(/…$/, '') + '. Click to change the quality';
+    if (qb.title !== t) { qb.title = t; qb.setAttribute('aria-label', t); }
+  }
+  paintMaking(qb, n, making, waits);
   const onTitle = (mac ? fromSays(n) + ' · ' : '') + 'Choose where it plays';
   const ob = $('miniOn'), where = mac ? 'This computer' : n.device || 'the phone';
   if (ob.dataset.k !== where + onTitle) {
@@ -136,6 +145,7 @@ export function renderMini(s) {
     if (moved) { ob.classList.add('show'); clearTimeout(ob._t); ob._t = setTimeout(() => ob.classList.remove('show'), 2600); }
   }
   $('miniDur').textContent = clock(n.dur);
+  paintSay(n);
   tickMini();
 }
 
@@ -227,33 +237,104 @@ async function openQuality(b, n) {
     if (n.mac) {
       const r = await post('/api/play/quality', {quality: value});
       if (!r._ok) return;
-      if (await macReplan()) notify(value == null ? 'Back to your streaming setting' : 'Streaming at ' + title + ', for the songs after this too');
+      if (await macReplan()) notify(value == null ? 'The app chooses the quality again' : title + ' now, and for the next songs');
       return;
     }
     try {
       await rpcCall('player.quality', {quality: value}, {timeoutMs: 60000});
-      notify(value == null ? 'Back to your streaming setting' : 'Streaming at ' + title + ', for the songs after this too');
+      notify(value == null ? 'The app chooses the quality again' : title + ' now, and for the next songs');
     } catch (e) { notify(e.message || String(e), {kind: 'problem'}); }
   };
+  const others = list.length > 1 || list.some(c => !c.chosen);
+  if (!app.NP || app.NP.path !== n.path) return; // The next one plays meanwhile.
+  menuSong = n.path;
   openMenu(b, [
+    {head: 'Playing now', label: qualitySays(n), sub: howSays(n), live: true},
     ...(quality ? [
-      {note: 'Stream at'},
       ...quality.picks.map(e => ({
-        label: e.title, sub: e.detail || null, icon: e.chosen ? 'check' : 'hq',
+        label: e.title, sub: e.detail || null, icon: e.value === 'original' ? 'wave' : 'bolt', on: e.chosen, tick: true,
         run: e.chosen ? () => {} : () => stream(e.value, e.title),
       })),
-      quality.yours ? {label: 'Back to the setting', sub: quality.setting, icon: 'refresh', run: () => stream(null)} : null,
-      {note: 'Holds for the songs after this too, until the network changes between Wi-Fi and mobile data.'},
-      '-',
-      {note: 'Play from'},
+      quality.yours ? {label: 'Let the app choose', sub: quality.setting, icon: 'refresh', run: () => stream(null)} : null,
+      {note: quality.yours ? 'Your choice, for the next songs too, until the network changes.' : 'Chosen for you. ' + quality.setting + '.'},
     ] : []),
-    ...list.map(c => ({
-      label: c.title, sub: c.why ? c.detail + ' · ' + c.why : c.detail, disabled: !!c.why, title: c.why || null,
-      icon: c.chosen ? 'check' : c.kind === 'phone' ? 'phone' : 'mac', run: () => pick(c),
-    })),
-    '-', {note: 'For this play only.'},
+    ...(others ? [
+      '-',
+      {note: 'Play this song from'},
+      ...list.map(c => ({
+        label: where(c).charAt(0).toUpperCase() + where(c).slice(1), sub: [c.title, c.detail, c.why].filter(Boolean).join(' · '), disabled: !!c.why, title: c.why || null,
+        icon: c.kind === 'phone' ? 'phone' : 'mac', on: !!c.chosen, tick: true, run: () => c.chosen ? null : pick(c),
+      })),
+    ] : streamed(n) || quality ? [] : [{note: 'The only copy of it.'}]),
   ]);
 }
+
+/// Whether the song comes from another device, to here or to the phone.
+const streamed = n => !!n.stream || n.from === 'phone' || n.from === 'computer';
+
+/// What the song's own file is: "FLAC 24/96", or "FLAC" when no more is known.
+const fileSays = n => (n.stream && n.stream.file) || (n.optimised ? '' : n.label) || (n.format && !n.optimised ? String(n.format).toUpperCase() : '');
+
+/// What plays, in a few words: "Optimised · Opus 256", "Original · FLAC".
+function qualitySays(n) {
+  const what = (n.optimised && n.label) || fileSays(n);
+  if (n.optimised) return 'Optimised' + (what ? ' · ' + what : '');
+  return (streamed(n) ? 'Original' + (what ? ' · ' : '') : '') + what || 'This song';
+}
+
+/// Switches what's streamed to Optimised, offered when the original is too
+/// much for the connection.
+async function streamOptimised(b) {
+  const n = app.NP;
+  if (!n) return;
+  b.disabled = true;
+  try {
+    if (n.mac) { if ((await post('/api/play/quality', {quality: 'opus_256k'}))._ok) await macReplan(); }
+    else await rpcCall('player.quality', {quality: 'opus_256k'}, {timeoutMs: 60000});
+  } catch (e) { notify(e.message || String(e), {kind: 'problem'}); } finally { b.disabled = false; }
+}
+
+/// The quality button while a streamed song gets ready: colour fills it
+/// while its Optimised copy is made and stays around the middle, as how far
+/// the copy is isn't known; ready, one sweep brings its new name. Any other
+/// wait is a light passing over it. The words are in the menu.
+function paintMaking(qb, n, making, waits) {
+  const was = qb._making === n.path;
+  qb._making = making ? n.path : null;
+  qb.classList.toggle('making', making);
+  qb.classList.toggle('waits', waits && !making);
+  if (making || !was) { if (making) qb.classList.remove('made'); return; }
+  if (!n.optimised) return;
+  qb.classList.add('made');
+  clearTimeout(qb._t);
+  qb._t = setTimeout(() => qb.classList.remove('made'), 900);
+}
+
+/// The line over the seek bar, for trouble with a streamed song, or a wait
+/// that has become long; the quality button shows an ordinary wait.
+const SAY_TROUBLE = 500, SAY_WAIT = 5000;
+let sayT = 0, saySince = 0, saySong = null, menuSong = null;
+function paintSay(n) {
+  const s = (n && n.stream) || null, words = (s && s.words) || '', box = $('miniSay');
+  const live = document.querySelector('.menu-pop .head .live');
+  // A menu about the song before says nothing about this one.
+  if (live && n && n.path === menuSong) live.textContent = howSays(n); else if (live) closeMenu();
+  $('miniGo').hidden = !(s && s.easier);
+  box.classList.toggle('bad', !!(s && s.trouble));
+  clearTimeout(sayT);
+  const song = n ? n.path : null;
+  if (!words || song !== saySong) { saySong = song; saySince = 0; box.hidden = true; }
+  if (!words) return;
+  if (!saySince) saySince = performance.now();
+  $('miniSayT').textContent = words;
+  if (!box.hidden) return;
+  const left = (s.trouble ? SAY_TROUBLE : SAY_WAIT) - (performance.now() - saySince);
+  if (left <= 0) box.hidden = false; else sayT = setTimeout(() => { box.hidden = false; }, left);
+}
+
+/// How the song playing does, for the top of a menu: what it waits for, or
+/// where it comes from.
+const howSays = n => (n.stream && n.stream.words) || (n.mac ? fromSays(n) : '');
 
 let switching = false;
 export async function switchOutput(to) {
@@ -351,9 +432,12 @@ function tickMini() {
 
 // ── The seek bar: fill, hover ghost and knob, moved by transform ──
 
-let seekFrame = 0, seekLast = -1;
+let seekFrame = 0, seekLast = -1, seekGot = 0;
 function paintSeek(f) {
   f = Math.max(0, Math.min(1, f || 0));
+  // The part of a streamed song that is here, lighter, from where it plays.
+  const s = app.NP && app.NP.stream, got = s && s.until != null ? Math.max(f, Math.min(1, s.until)) : 0;
+  if (got !== seekGot) { seekGot = got; $('miniBar').querySelector('.seek-got').style.transform = 'scaleX(' + got + ')'; }
   if (Math.abs(f - seekLast) < 0.0005) return;
   seekLast = f;
   const bar = $('miniBar');
@@ -782,8 +866,13 @@ export function initPlayer() {
     const m = getMenuOpen();
     if (m && m.anchor === b) closeMenu(); else open(b);
   });
-  toggle($('miniOn'), b => openMenu(b, outputItems()));
+  toggle($('miniOn'), b => {
+    const n = app.NP;
+    menuSong = n && n.path;
+    openMenu(b, [n && n.stream && n.stream.words ? {head: 'Plays on', label: n.mac ? 'This computer' : n.device || 'The phone', sub: howSays(n), live: true} : null, ...outputItems()].filter(Boolean));
+  });
   toggle($('miniQual'), b => app.NP && openQuality(b, app.NP));
+  $('miniGo').addEventListener('click', e => streamOptimised(e.currentTarget));
   $('miniPlay').addEventListener('click', () => {
     if (!app.NP) return;
     npBase = npPos(); npAt = performance.now();

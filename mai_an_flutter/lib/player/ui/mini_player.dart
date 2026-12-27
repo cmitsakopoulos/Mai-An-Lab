@@ -10,6 +10,7 @@ import 'art_hero.dart';
 import 'artwork.dart';
 import 'now_playing.dart';
 import 'outline_progress.dart';
+import 'stream_says.dart';
 import 'player_transport.dart';
 import 'queue_lever.dart';
 
@@ -50,6 +51,13 @@ class _MiniPlayerState extends State<MiniPlayer> {
   static const _rises = Duration(milliseconds: 280);
 
   late final _lever = QueueLever(player);
+  late final _says = StreamSays(player);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _says.active = ModalRoute.isCurrentOf(context) ?? true;
+  }
 
   /// The pill without its margins, for the player to grow out of.
   final _glass = GlobalKey();
@@ -59,6 +67,7 @@ class _MiniPlayerState extends State<MiniPlayer> {
   void dispose() {
     _pull.dispose();
     _lever.dispose();
+    _says.dispose();
     super.dispose();
   }
 
@@ -172,7 +181,7 @@ class _MiniPlayerState extends State<MiniPlayer> {
                       // Names coming in slide under the pill's edge and button.
                       child: ClipRect(
                         child: ListenableBuilder(
-                          listenable: _lever,
+                          listenable: Listenable.merge([_lever, _says]),
                           builder: (context, _) =>
                               _song(context, transport, accent),
                         ),
@@ -229,7 +238,7 @@ class _MiniPlayerState extends State<MiniPlayer> {
           ? 'Let go to stay on this song'
           : _lever.held
           ? 'Slide to go through the queue'
-          : transport.artist ?? '';
+          : _says.value.words ?? transport.artist ?? '';
     } else {
       final far = '${by.abs()} ${by > 0 ? 'ahead' : 'back'}';
       title = to?.title ?? (by > 0 ? 'Next song' : 'Previous song');

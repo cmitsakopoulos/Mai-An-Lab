@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:mai_an_core/catalogue.dart' show OpusMp4;
 import 'package:mai_an_core/formats.dart';
 import 'package:mai_an_core/search_result.dart';
 
@@ -16,6 +17,7 @@ enum Quality {
   aacVbrMax(FormatProfile.aacVbr),
   aac320(FormatProfile.high),
   aac256(FormatProfile.aac256),
+  opus256(FormatProfile.opus256),
   aac192(FormatProfile.aac192);
 
   const Quality(this.profile);
@@ -36,6 +38,7 @@ enum Quality {
     FormatProfile.cd => flac16,
     FormatProfile.high => aac320,
     FormatProfile.aac256 => aac256,
+    FormatProfile.opus256 => opus256,
     FormatProfile.aac192 => aac192,
     FormatProfile.aacVbr => aacVbrMax,
   };
@@ -107,16 +110,32 @@ class AudioProbe {
 
 /// The one external program the Mac side needs. Everything else is Dart.
 class Ffmpeg {
-  Ffmpeg._(this.path, this.probe, this.hasAacAt, {this.nice});
+  Ffmpeg._(
+    this.path,
+    this.probe,
+    this.hasAacAt, {
+    this.nice,
+    this.hasOpus = true,
+  });
 
   /// Construct an [Ffmpeg] bound to explicit executable paths and capabilities
   /// (useful for tests exercising both `aac_at` and fallback `aac`).
-  Ffmpeg.forExecutable(this.path, {this.probe, this.hasAacAt = false})
-    : nice = null;
+  Ffmpeg.forExecutable(
+    this.path, {
+    this.probe,
+    this.hasAacAt = false,
+    this.hasOpus = true,
+  }) : nice = null;
 
   final String path;
   final String? probe;
   final bool hasAacAt;
+
+  /// It makes Opus (`libopus`): nearly every build does.
+  final bool hasOpus;
+
+  /// Whether this ffmpeg can make [f].
+  bool makes(FormatProfile f) => f != FormatProfile.opus256 || hasOpus;
 
   /// The `nice` this runs under (see [background]), or null.
   final String? nice;
@@ -126,7 +145,13 @@ class Ffmpeg {
   late final Ffmpeg background = nice != null
       ? this
       : switch (which('nice')) {
-          final n? => Ffmpeg._(path, probe, hasAacAt, nice: n),
+          final n? => Ffmpeg._(
+            path,
+            probe,
+            hasAacAt,
+            nice: n,
+            hasOpus: hasOpus,
+          ),
           null => this,
         };
 
@@ -134,6 +159,24 @@ class Ffmpeg {
     final n? => Process.run(n, ['-n', '10', path, ...args]),
     null => Process.run(path, args),
   };
+
+  /// Converts [src] to Opus 256 as [m] lays it out, its packets coming on
+  /// `stdout` one after another as they are made. The song is made exactly
+  /// as long as [m] says: a file whose own length is a little off ends in
+  /// silence or loses its last instant.
+  Future<Process> opusPackets(String src, OpusMp4 m) {
+    final args = [
+      ...['-hide_banner', '-loglevel', 'error', '-nostdin', '-i', src],
+      ...['-map', '0:a:0', '-af'],
+      'aresample=${OpusMp4.rate},apad,atrim=end_sample=${m.samples}',
+      ...FormatProfile.opus256.ffmpegEncoderArgs(),
+      ...['-f', 'data', 'pipe:1'],
+    ];
+    return switch (nice) {
+      final n? => Process.start(n, ['-n', '10', path, ...args]),
+      null => Process.start(path, args),
+    };
+  }
 
   static int _tempSeq = 0;
 
@@ -156,12 +199,13 @@ class Ffmpeg {
   static Future<Ffmpeg?> find() async {
     final p = which('ffmpeg');
     if (p == null) return null;
-    var aacAt = false;
+    var aacAt = false, opus = false;
     try {
       final r = await Process.run(p, ['-hide_banner', '-encoders']);
       aacAt = '${r.stdout}'.contains('aac_at');
+      opus = '${r.stdout}'.contains('libopus');
     } catch (_) {}
-    return Ffmpeg._(p, which('ffprobe'), aacAt);
+    return Ffmpeg._(p, which('ffprobe'), aacAt, hasOpus: opus);
   }
 
   /// dsp.py's decode: mono s16le at [kDspSampleRate], skipping 15 s and
@@ -454,9 +498,11 @@ void _verifyOutput({
       );
     }
   } else if (profile.extension == 'm4a') {
-    if (outProbe.codec != 'aac') {
+    final codec = profile == FormatProfile.opus256 ? 'opus' : 'aac';
+    if (outProbe.codec != codec) {
       throw StateError(
-        'ffmpeg output verification failed: expected aac, got ${outProbe.codec}',
+        'ffmpeg output verification failed: expected $codec, '
+        'got ${outProbe.codec}',
       );
     }
     final cap = profile.maxSampleRate;

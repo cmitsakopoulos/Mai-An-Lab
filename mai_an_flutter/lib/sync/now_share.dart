@@ -5,7 +5,13 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show CopyChoice, FormatProfile, QualityMenu, StreamQuality;
+    show
+        CopyChoice,
+        FormatProfile,
+        QualityMenu,
+        StreamQuality,
+        StreamStage,
+        StreamStatus;
 
 import '../data/library_repository.dart' show Track;
 import '../player/playback_backend.dart' show Repeat;
@@ -173,6 +179,16 @@ class NowShare {
   Future<QualityMenu?> Function()? qualityMenu;
   Future<void> Function(FormatProfile? quality)? pickQuality;
 
+  /// How the row playing streams (5.3), for the page's player: what it
+  /// waits for, how much is here, and what it streams as when that is the
+  /// Optimised copy.
+  StreamStatus? Function()? streamStatus;
+  String? Function()? streamsAs;
+
+  /// What the row playing's own file is, "FLAC 24/96", when that is known;
+  /// without it a file of the phone's goes by its extension.
+  String? Function()? fileType;
+
   /// Sends a cover to the Mac (CompanionClient.postNowArt).
   Future<void> Function(String key, List<int> bytes)? uploadArt;
   final Duration tick, debounce;
@@ -275,6 +291,9 @@ class NowShare {
     _debounce = Timer(debounce, _sendNow);
   }
 
+  static String? _extension(String path) =>
+      RegExp(r'\.([a-zA-Z0-9]{2,5})$').firstMatch(path)?[1]?.toUpperCase();
+
   void _sendNow() {
     final send = _send;
     if (send == null) return;
@@ -315,6 +334,15 @@ class NowShare {
       'autoplay': player.autoplay,
       if (player.autoplayGenre != null) 'autoplayGenre': player.autoplayGenre,
       if (player.onRoute) 'onRoute': true,
+      'format': ?(fileType?.call() ?? _extension(e.path)),
+      if (streamStatus?.call() case final s?) ...{
+        'stream': s.toJson(),
+        'loading': s.waiting || s.stage != StreamStage.playing,
+      },
+      if (streamsAs?.call() case final small?) ...{
+        'optimised': true,
+        'label': small,
+      },
       // Dynamism's, gone in 5.3; a Companion from before still reads it.
       'loudnessBoost': 0.0,
       'art': key != null && _artSent.contains(key) ? key : null,

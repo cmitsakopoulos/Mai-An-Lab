@@ -506,9 +506,31 @@ class UiServer {
               jsonEncode({
                 'copies': [for (final c in copies) c.toJson()],
                 'quality': phone
-                    ? server.streamQualityMenu(pinned: q['chosen'] == '1')
+                    ? server.streamQualityMenu(
+                        pinned: q['chosen'] == '1',
+                        ref: q['ref'],
+                      )
                     : null,
               }),
+            );
+          case '/api/play/status':
+            // How the streamed song does, for the player's line and the
+            // part of the seek bar that is here (5.3).
+            final q = req.uri.queryParameters;
+            return await _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(
+                server.playback
+                        .status(
+                          q['ref'] ?? '',
+                          at: double.tryParse(q['at'] ?? '') ?? 0,
+                          waiting: q['waiting'] == '1',
+                        )
+                        ?.toJson() ??
+                    const {},
+              ),
             );
           case '/api/play/cached':
             final f = server.playback.cached(
@@ -1263,8 +1285,7 @@ class UiServer {
         final b = await _body(req);
         final first = b['first'];
         final orig = b['originals_metered'];
-        final metered = b['metered'];
-        if (first == null && orig == null && metered == null) {
+        if (first == null && orig == null) {
           return _bad(req, 'Pick how songs stream here');
         }
         if (first != null) {
@@ -1279,16 +1300,7 @@ class UiServer {
             'Turn Stream originals on metered networks on or off',
           );
         }
-        final tier = metered == null ? null : StreamQuality.tier(metered);
-        if (metered != null && tier == null) {
-          return _bad(req, 'Pick CD, AAC 320, AAC 256 or AAC 192');
-        }
-        if (orig != null || tier != null) {
-          server.setStreamQuality(
-            originalsMetered: orig as bool?,
-            metered: tier,
-          );
-        }
+        if (orig is bool) server.setStreamOriginals(orig);
         return _ok(req, {
           'first': server.streamFirst,
           ...server.streamQualityJson(),
@@ -1298,7 +1310,7 @@ class UiServer {
         final v = (await _body(req))['quality'];
         final f = v == null ? null : StreamQuality.pickOf(v);
         if (v != null && f == null) {
-          return _bad(req, 'Pick Original, CD, AAC 320, AAC 256 or AAC 192');
+          return _bad(req, 'Pick Original or Optimised');
         }
         server.setStreamPick(f);
         return _ok(req, server.streamQualityMenu());

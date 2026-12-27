@@ -170,18 +170,12 @@ function streamPrefs(sp) {
     const r = await post('/api/stream-prefs', {originals_metered: input.checked});
     if (!r._ok) input.checked = on;
   });
-  const tier = el('select', {'aria-label': 'Quality on metered networks', onchange: async () => {
-    const r = await post('/api/stream-prefs', {metered: tier.value});
-    if (!r._ok) tier.value = sp.metered;
-  }}, ...(sp.tiers || []).map(t => el('option', {value: t.value, selected: t.value === sp.metered}, t.label)));
   return [
     el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'Stream from first'),
       el('div', {class: 'x'}, firstText + ' A device whose file is above the quality allowed gives way to one at it.')), first),
     el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'Stream originals on metered networks'),
-      el('div', {class: 'x'}, 'Metered: the phone on mobile data or a Wi-Fi marked metered, or this computer on a hotspot or Low Data Mode. Other networks always stream the original; when only the relay connects, songs play at Optimised (AAC 256).')),
+      el('div', {class: 'x'}, 'Metered: the phone on mobile data or a Wi-Fi marked metered, or this computer on a hotspot or Low Data Mode. Off, songs play Optimised there: smaller, so they start sooner and stop less. Other networks stream the original, except when only the relay connects the two.')),
       el('label', {class: 'switch'}, input, el('span', {}))),
-    on ? null : el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'Quality on metered networks'),
-      el('div', {class: 'x'}, 'The highest streamed there. A file already at or below it plays as it is.')), tier),
   ];
 }
 const LOWER_FORMATS = [

@@ -238,23 +238,30 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   the Mac listens on a fixed port (48945) with a port-forward hint, the
   phone links to the server first, and slow paths stream smaller copies.
 
-- **Stream quality you choose.** *(Untested on devices.)* *On slow connections* became **Stream
-  originals on metered networks** (off by default) and **Quality on metered
-  networks** (CD, AAC 320, AAC 256 or AAC 192; AAC 320 by default), on the
-  phone and the Companion. On Wi-Fi songs stream as originals. Now
-  playing's quality button lets you pick a quality for the songs that
-  follow; it lasts until you move between Wi-Fi and mobile data, and a
-  notification says so. The Companion knows when its own network is
-  metered (a Personal Hotspot or Low Data Mode) and when the phone's is.
-  Songs the Companion plays from the phone come converted by the phone
-  (Android or iPhone) on metered or relayed paths (not on a low battery,
-  then the file as it is),
-  and the player names what plays (*AAC 256*, *· YOUR CHOICE*).
+- **Two streaming qualities: Original and Optimised** (phone and Companion).
+  Original is the file as it is. Optimised is Opus 256: far smaller than
+  lossless, and close to it by ear. The computer converts while it sends, so
+  a song starts without waiting for its copy. Where Opus can't be made or
+  played (a copy the phone makes, an older computer, an iPhone listening),
+  Optimised is AAC 256. On Wi-Fi songs stream as Original; on metered
+  networks as Optimised, unless **Stream originals on metered networks** is
+  on. Now playing's quality button lets you pick; the pick holds for the
+  songs that follow, until you move between Wi-Fi and mobile data. This
+  replaces the list of formats on both devices.
+- **You can see how a streamed song is doing** (phone and Companion). While
+  its Optimised copy is made, colour fills the quality button, and its name
+  changes when the copy is ready. A light passes over the button while the
+  device is reached. The seek bar's lighter part is what has arrived. Words
+  come only for trouble, or once a wait passes five seconds. When the
+  original is too much for the connection, one tap switches to Optimised.
+  The quality menu shows on top what plays, and what it is waiting for.
+  The Companion's quality button names the file itself, "FLAC 24/96" or
+  "Opus 256", instead of an HQ icon.
 - **Direct connections first, away from home.** *(Untested on devices.)* Devices tell each other
   their direct addresses inside the encrypted link and try them before the
   relay; the Companion asks your router to open its port (UPnP, PCP or
   NAT-PMP) and says whether it did. Addresses are never published. When
-  only the relay connects, songs stream at *Optimised* quality (AAC 256)
+  only the relay connects, songs stream at *Optimised* quality
   and a notification says so, once. The connection says plainly how it got
   there: "Reached Studio Mac directly at its home address", or "Through the
   relay" with why and each end's NAT and IPv4/IPv6, in Settings and on the

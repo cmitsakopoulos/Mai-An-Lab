@@ -181,14 +181,18 @@ void main() {
       // Quality: the copies, the one playing ticked, one greyed with why.
       await tester.tap(find.byType(QualityButton));
       await tester.pumpAndSettle();
-      expect(find.text('Play from'), findsOneWidget);
+      expect(find.text('Play this song from'), findsOneWidget);
       expect(find.text('FLAC 24/96'), findsOneWidget);
       expect(find.textContaining('Box is off'), findsOneWidget);
       expect(find.byIcon(Icons.check_rounded), findsOneWidget);
       expect(find.text('For this play only.'), findsOneWidget);
       await tester.tap(find.text('FLAC 16/96'));
       await tester.pumpAndSettle();
-      expect(find.text('Play from'), findsOneWidget, reason: 'greyed: no-op');
+      expect(
+        find.text('Play this song from'),
+        findsOneWidget,
+        reason: 'greyed: no-op',
+      );
       await tester.tap(find.text('FLAC 24/96'));
       await tester.pumpAndSettle();
       expect(chosen, ['/m/1.mp3 FLAC 24/96']);

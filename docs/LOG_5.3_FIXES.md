@@ -8,6 +8,18 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Original or Optimised, and what the player shows (M10–M16, 2026-12-27)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| M10 | Streaming has two qualities. Optimised is Opus at a hard 256 kbit/s in MP4. Every packet has the same size, so the header, the file's length and every seek position are known before the first packet is made: a lossless song is sent while ffmpeg converts it, and can be sought in. A lossy file above 320 kbit/s is converted whole first; at or under 320 it is sent as it is. | `mai_an_core/lib/src/opus_mp4.dart` (new), `formats.dart`, `song_stream.dart`, `fill.dart`, `mai_an_mac/src/lite_copies.dart`, `ffmpeg.dart`, `server.dart` | all | Shared Dart |
+| M11 | Where Opus can't be used, Optimised is AAC 256: copies the phone makes, an iPhone listening (`optimised(uid)`), and a computer that answers 400 to `opus_256k`, which is remembered until the next connection. If that fails too, the original plays. | `lib/stream/streamer.dart` (`_open`), `lib/sync/sync_manager.dart` | Android, iOS | An iPhone asks for AAC 256, as before |
+| M12 | `companion.stream_quality_metered` and the list of formats are gone; `stream_quality` takes `original` or `opus_256k`. | `song_stream.dart` (`StreamQuality`), `lib/settings/sync_hub.dart`, `lib/sync/settings_rpc.dart`, `ui_server.dart`, `ui/page_household.dart` | all | Shared Dart |
+| M13 | `StreamStatus`: what a streamed song does (`linking`, `waking`, `converting`, `starting`, `playing`), its words, trouble, and how far it is here. In the phone's `now` frame and the page's `now` as `stream`; `GET /api/play/status` for the page's player. Optional: older builds ignore it. | `mai_an_core/lib/src/stream_status.dart` (new), `streamer.dart`, `now_share.dart`, `playback.dart`, `server.dart`, `ui/mac_player.dart` | all | Shared Dart |
+| M14 | The quality button shows the copy being made. How far it is isn't known, so the colour stays around the middle until it is ready; then the name changes in one sweep. Other waits are a light passing over it. No motion with reduced motion on. Words on the player only for trouble or after 5 s; the menus say it live. | `lib/player/ui/quality_morph.dart` (new), `stream_says.dart` (new), `player_menus.dart`, `player_controls.dart`, `mini_player.dart`, `ui/player.dart` (`paintMaking`, `paintSay`), `ui_style.dart` | all | Shared Dart |
+| M16 | The Companion's quality button is type, not an icon: ORIGINAL, OPTIMISED or QUALITY over what the file is. For it `StreamStatus` has `file` (the original's type, also while a copy plays) and the phone's `now` frame has `format`. | `stream_status.dart`, `now_share.dart` (`fileType`), `streamer.dart` (`fileOf`), `server.dart`, `ui/player.dart` (`fileSays`), `ui_style.dart` | all | Shared Dart |
+| M15 | The quality menu: what plays on top, the two qualities, "Let the app choose" once you have picked, and the copies only when there is more than one. The demo page's second and third songs stream, to look at all of this. | `lib/ui/choice_menu.dart`, `player_menus.dart`, `ui/core.dart` (`populateMenu`), `ui/player.dart`, `tool/demo.dart` | all | Shared Dart |
+
 ## Streaming from the phone on a weak link (M2–M6, 2026-12-27)
 
 | ID | Change | Files | Platforms | iOS |
