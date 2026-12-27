@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart';
 
+import 'anew.dart';
 import 'ffmpeg.dart';
 import 'copy_format.dart';
 import 'home.dart';
@@ -168,21 +169,26 @@ class MacPlayback {
     }
     var dropped = false;
     unawaited(drop?.then((_) => dropped = true));
-    final r = await ask('file.range', {
-      'sha': ?sha,
-      'loc': ?loc,
-      'path': ?path,
-      'start': start,
-      'length': length,
-      // Fetched whole for the page's queue (keepAhead): the phone holds on
-      // with its screen off while these come.
-      'keep': ?keep,
-      // 5.3 H3: a fill, not a song being heard: the phone sends it only on
-      // Wi-Fi or the cable, whatever its Stream songs setting says.
-      if (background) 'bg': true,
-      // 5.3: the part of the phone's AAC copy, made whole first.
-      'as': ?as,
-    }, Duration(seconds: as != null && start == 0 ? 120 : 30), cancel: drop);
+    final r = await ask(
+      'file.range',
+      {
+        'sha': ?sha,
+        'loc': ?loc,
+        'path': ?path,
+        'start': start,
+        'length': length,
+        // Fetched whole for the page's queue (keepAhead): the phone holds on
+        // with its screen off while these come.
+        'keep': ?keep,
+        // 5.3 H3: a fill, not a song being heard: the phone sends it only on
+        // Wi-Fi or the cable, whatever its Stream songs setting says.
+        if (background) 'bg': true,
+        // 5.3: the part of the phone's AAC copy, made whole first.
+        'as': ?as,
+      },
+      Duration(seconds: as != null && start == 0 ? 120 : 30),
+      cancel: drop,
+    );
     final d = r.data;
     if (dropped) throw const StreamDropped();
     // Linked, and it didn't come in time (5.3): asked again, smaller. A
@@ -741,23 +747,18 @@ class MacPlayback {
         ? rawTitle
         : plan.copy!.path.split(RegExp(r'[/\\]')).last;
     final artist = songRow?['artist'] as String?;
-    Future<SongStream> open(StreamPlan plan) async {
-      while (true) {
-        try {
-          return await (_opening[plan.key] ??= _open(
-            plan.key,
-            plan.copy!,
-            plan.sources,
-            title: title,
-            artist: artist,
-            plan: plan,
-          ));
-        } on StreamDropped {
-          // Skipped, then wanted again before that was through: anew.
-          if (drop.isCompleted) rethrow;
-        }
-      }
-    }
+    Future<SongStream> open(StreamPlan plan) => anew(
+      () => _opening[plan.key] ??= _open(
+        plan.key,
+        plan.copy!,
+        plan.sources,
+        title: title,
+        artist: artist,
+        plan: plan,
+      ),
+      // Skipped, then wanted again before that was through.
+      again: (e) => e is StreamDropped && !drop.isCompleted,
+    );
 
     // [refused]: the phone's own setting said no, as it would for the next.
     Map<String, Object?> failed(Object e) => e is StreamDropped

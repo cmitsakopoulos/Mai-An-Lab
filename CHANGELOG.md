@@ -621,7 +621,6 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   while they were still coming are called off on the phone too; before, each
   one held up the next. When a song can't come, the queue goes on to the next
   one, three times at most, unless the phone itself says no.
-  *(Untested on devices.)*
 - **The first song after the phone slept no longer fails** with "isn't
   reachable" (Companion). The phone was asked for the song a moment before it
   had said what it can do, which over mobile data was too soon.

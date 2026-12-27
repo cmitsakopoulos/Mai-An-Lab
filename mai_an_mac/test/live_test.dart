@@ -199,6 +199,43 @@ void main() {
     },
   );
 
+  test('a song skipped while the phone converts it is called off', () async {
+    final token = await pair();
+    seedPhone(srv.home, {
+      'rev': 'r',
+      'epoch': 'e',
+      'seq': 1,
+      'loc': 'pixel',
+      'playlists': const <Object>[],
+      'tracks': [
+        {'p': '/sdcard/Isobel.flac', 't': 'Isobel', 'f': 'flac', 'u': 's1'},
+      ],
+      'songs': [
+        {'u': 's1', 'rev': 1, 'd': 200, 'title': 'Isobel', 'artist': 'Björk'},
+      ],
+    });
+    final p = await Phone.connect(token);
+    await p.next();
+    p.send({
+      't': 'hello',
+      'v': 2,
+      'metered': true,
+      'can': {'file.range': 2},
+    });
+    await until(() => srv.live.ready);
+    const ref = '/sdcard/Isobel.flac';
+    final waiting = srv.playback.prepare(ref, can: {'flac', 'aac'});
+    final asked = await p.next();
+    expect(asked['m'], 'file.range');
+    srv.playback.drop([ref]);
+    expect(await p.next(), {'t': 'cancel', 'id': asked['id']});
+    expect(
+      await waiting.timeout(const Duration(seconds: 2)),
+      containsPair('dropped', true),
+    );
+    await p.ws.close();
+  });
+
   test('a phone whose hello stays out is not waited for long', () async {
     final token = await pair();
     final p = await Phone.connect(token);

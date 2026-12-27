@@ -264,12 +264,10 @@ class LlmEngine {
           final data = line.substring(5).trim();
           if (data.isEmpty) continue;
           if (data == '[DONE]') break;
-          final Object? chunk;
-          try {
-            chunk = jsonDecode(data);
-          } on FormatException {
+          final (chunk, bad) = _streamChunk(data);
+          if (bad != null) {
             if (!acc.started) throw const _StreamUnsupported();
-            rethrow;
+            throw bad;
           }
           final err = acc.add(chunk);
           if (err != null) return LlmResponse.failure(err);
@@ -422,6 +420,17 @@ class LlmEngine {
 String _head(String s, int n) {
   final r = s.runes;
   return r.length <= n ? s : String.fromCharCodes(r.take(n));
+}
+
+/// One piece of a streamed answer, or why it can't be read. Not caught in
+/// the loop that reads them: compiled by Dart 3.12.2, a `catch` there would
+/// see whether the answer had started as it was before the loop.
+(Object?, FormatException?) _streamChunk(String data) {
+  try {
+    return (jsonDecode(data), null);
+  } on FormatException catch (e) {
+    return (null, e);
+  }
 }
 
 /// aiohttp's `resp.json()`: refuses a reply that isn't application/json.
