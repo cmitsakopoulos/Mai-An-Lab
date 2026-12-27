@@ -2041,6 +2041,14 @@ class UiServer {
             ),
           ),
         );
+      case '/api/play/drop':
+        // The page's player went on without these (MacPlayback.drop).
+        final b = await _body(req);
+        server.playback.drop([
+          for (final r in (b['refs'] as List?) ?? const [])
+            if (r is String && r.isNotEmpty) r,
+        ]);
+        return _ok(req);
       case '/api/play/keep':
         // The page's queue from the song playing on: songs only the phone
         // holds are fetched whole while it answers (MacPlayback.keepAhead).

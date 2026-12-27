@@ -28,7 +28,11 @@ class PlayerTransport {
   Iterable<(int, QueueEntry)> get upcoming {
     final computer = remote;
     if (computer == null) return player.queue.upcoming(player.shuffleIndices);
-    return player.queue.entries.indexed.skip(computer.currentQueueIndex ?? 0);
+    final index = computer.currentQueueIndex;
+    // The computer plays a song of its own choice: this queue isn't what
+    // comes next there.
+    if (index == null && computer.now != null) return const [];
+    return player.queue.entries.indexed.skip(index ?? 0);
   }
 
   QueueEntry? get _row {
@@ -39,6 +43,9 @@ class PlayerTransport {
     final index = computer.currentQueueIndex;
     return index == null ? null : player.queue.entries[index];
   }
+
+  /// The song as this phone can look it up, in its queue or not.
+  QueueEntry? get _known => _row ?? remote?.reportedRow;
 
   String? get path {
     final computer = remote;
@@ -51,7 +58,7 @@ class PlayerTransport {
   String get songPath {
     final computer = remote;
     if (computer == null) return player.currentPath;
-    return _row?.path ?? computer.now?['path']?.toString() ?? '';
+    return _known?.path ?? '';
   }
 
   String? get title => remote?.now?['title']?.toString() ?? _row?.title;
@@ -60,7 +67,7 @@ class PlayerTransport {
 
   String? get art {
     if (remote == null) return player.art;
-    final row = _row;
+    final row = _known;
     return row == null ? null : player.backend.artFor(row.src);
   }
 

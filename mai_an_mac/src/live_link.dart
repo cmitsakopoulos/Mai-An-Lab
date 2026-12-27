@@ -277,13 +277,15 @@ class LiveLink {
       Map.unmodifiable(_peers[device]?.can ?? const {});
 
   /// Send [device] an RPC `call {id, m, p}` and await its `result`.
-  /// On timeout, sends `cancel {id}` so the phone stops work.
+  /// On timeout, or once [cancel] completes, sends `cancel {id}` so the
+  /// phone stops work.
   Future<RpcResult> call(
     String device,
     String method, [
     Map<String, Object?> params = const {},
     Duration timeout = const Duration(seconds: 15),
     String? id,
+    Future<void>? cancel,
   ]) async {
     final p = _peers[device];
     if (p == null) {
@@ -295,6 +297,15 @@ class LiveLink {
     }
     final pending = _calls[callId] = _Pending<RpcResult>(device, p);
     p.send({'t': 'call', 'id': callId, 'm': method, 'p': params});
+    unawaited(
+      cancel?.then((_) {
+        if (pending.completer.isCompleted) return;
+        p.send({'t': 'cancel', 'id': callId});
+        pending.completer.complete(
+          const RpcResult.err('cancelled', 'Nobody waits for it now'),
+        );
+      }),
+    );
     try {
       return await pending.completer.future.timeout(timeout);
     } on TimeoutException {

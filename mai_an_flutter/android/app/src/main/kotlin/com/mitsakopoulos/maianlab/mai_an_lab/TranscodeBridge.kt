@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -41,7 +42,9 @@ import kotlin.math.roundToInt
  * - Allowed bitrates: 192, 256, 320 kbps (default 320; nothing below 192).
  * - Writes to a staged sibling temp file (`<dir>/.<name>.<jobId>.part.m4a`),
  *   verifies decodability and duration within [DEFAULT_DURATION_TOLERANCE_MS]
- *   (0.5 s) before atomic promotion to [outputPath].
+ *   (0.5 s) before atomic promotion to [outputPath]. `verify: "container"`
+ *   (a passing copy for the computer's player) checks the written file's own
+ *   length instead of decoding it all once more.
  * - Never modifies or deletes [inputPath]; C2 removes the input after `ok`.
  * - Cleans up the staged file on failure, invalid output, or cancellation.
  * - Pauses automatically on low battery (unplugged and at/below floor or in
@@ -62,11 +65,15 @@ object TranscodeBridge {
         8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000
     )
 
-    private const val CODEC_TIMEOUT_US = 10_000L
+    // How long to wait for a codec when neither side has anything to do.
+    // Every other call asks without waiting: with a wait per block, a song
+    // took minutes where the codecs need seconds.
+    private const val CODEC_WAIT_US = 2_000L
     private const val HANG_TIMEOUT_MS = 15_000L
     private const val PROGRESS_INTERVAL_MS = 150L
     private const val BATTERY_WAIT_POLL_MS = 2_000L
     private const val MAX_CODEC_OPEN_ATTEMPTS = 4
+    private const val WAKE_LOCK_TIMEOUT_MS = 10 * 60_000L
 
     // API 31 AudioFormat constants replicated numerically so minSdk 24 compiles
     // cleanly while still handling 24-bit/32-bit PCM decoders on newer Androids.
@@ -186,6 +193,7 @@ object TranscodeBridge {
             ?.coerceAtLeast(0L) ?: DEFAULT_DURATION_TOLERANCE_MS
         val lowBatteryTimeoutMs = (args["lowBatteryPauseTimeoutMs"] as? Number)?.toLong()
             ?.takeIf { it > 0L }
+        val containerCheckOnly = args["verify"] == "container"
 
         // Fast synchronous parameter checks before queueing on the worker.
         if (kbps !in ALLOWED_BITRATES_KBPS) {
@@ -218,6 +226,7 @@ object TranscodeBridge {
                 lowBatteryFloor = lowBatteryFloor,
                 durationToleranceMs = durationToleranceMs,
                 lowBatteryTimeoutMs = lowBatteryTimeoutMs,
+                containerCheckOnly = containerCheckOnly,
             )
             main.post { result.success(outcome) }
         }
@@ -251,6 +260,7 @@ object TranscodeBridge {
         lowBatteryFloor: Int,
         durationToleranceMs: Long,
         lowBatteryTimeoutMs: Long?,
+        containerCheckOnly: Boolean,
     ): Map<String, Any?> {
         val job = ActiveJob(jobId)
         val alreadyCancelled = synchronized(jobsLock) {
@@ -275,8 +285,12 @@ object TranscodeBridge {
         var batteryReceiver: BroadcastReceiver? = null
         var currentlyPaused = false
         var latestBattery = readBatterySnapshot(app)
+        // The computer asks for songs while the phone is locked in a pocket:
+        // without this the processor may sleep between two blocks.
+        val wakeLock = newWakeLock(app)
 
         try {
+            acquire(wakeLock)
             val inputFile = File(inputPath)
             val outputFile = File(outputPath)
 
@@ -364,6 +378,7 @@ object TranscodeBridge {
                     if (shouldPauseForBattery(snap, lowBatteryFloor, currentlyPaused)) {
                         didPause = true
                         val pauseStartMs = System.currentTimeMillis()
+                        release(wakeLock)
                         if (!currentlyPaused) {
                             currentlyPaused = true
                             emitPauseState(
@@ -405,6 +420,7 @@ object TranscodeBridge {
                             )
                         }
                         currentlyPaused = false
+                        acquire(wakeLock)
                         emitPauseState(
                             jobId = jobId,
                             paused = false,
@@ -421,6 +437,7 @@ object TranscodeBridge {
             emitProgress(jobId, 0.0)
 
             // Phase 1: decode input -> encode AAC-LC -> mux into staged M4A.
+            val startedMs = SystemClock.elapsedRealtime()
             val inputDurationMs = transcodeToStagedFile(
                 job = job,
                 inputFile = inputFile,
@@ -428,6 +445,8 @@ object TranscodeBridge {
                 kbps = kbps,
                 awaitBatteryGate = awaitBatteryGate,
             )
+
+            val encodedMs = SystemClock.elapsedRealtime() - startedMs
 
             // Final battery/cancel check before verification.
             awaitBatteryGate()
@@ -440,6 +459,7 @@ object TranscodeBridge {
                 stagedFile = stagedFile,
                 inputDurationMs = inputDurationMs,
                 durationToleranceMs = durationToleranceMs,
+                containerCheckOnly = containerCheckOnly,
                 awaitBatteryGate = awaitBatteryGate,
             )
 
@@ -460,7 +480,9 @@ object TranscodeBridge {
             Log.i(
                 TAG,
                 "toAac OK job=$jobId kbps=$kbps inMs=$inputDurationMs " +
-                    "outMs=${verified.durationMs} decodedMs=${verified.decodedDurationMs}"
+                    "outMs=${verified.durationMs} decodedMs=${verified.decodedDurationMs} " +
+                    "encodeTook=$encodedMs " +
+                    "totalTook=${SystemClock.elapsedRealtime() - startedMs}"
             )
             return mapOf(
                 "ok" to true,
@@ -487,6 +509,7 @@ object TranscodeBridge {
                 reason = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName,
             )
         } finally {
+            release(wakeLock)
             if (currentlyPaused) {
                 emitPauseState(
                     jobId = jobId,
@@ -515,6 +538,29 @@ object TranscodeBridge {
                 }
                 cancelledJobs.remove(jobId)
             }
+        }
+    }
+
+    private fun newWakeLock(app: Context): PowerManager.WakeLock? = try {
+        (app.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "maian:transcode")
+            ?.apply { setReferenceCounted(false) }
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun acquire(lock: PowerManager.WakeLock?) {
+        try {
+            lock?.acquire(WAKE_LOCK_TIMEOUT_MS)
+        } catch (t: Throwable) {
+            Log.w(TAG, "No wake lock for the conversion: ${t.message}")
+        }
+    }
+
+    private fun release(lock: PowerManager.WakeLock?) {
+        try {
+            if (lock?.isHeld == true) lock.release()
+        } catch (_: Throwable) {
         }
     }
 
@@ -645,11 +691,13 @@ object TranscodeBridge {
                 )
             }
 
-            fun drainEncoder(blockingTimeoutUs: Long): Boolean {
+            // Takes everything the encoder has ready; [waitUs] only for the
+            // first of it, never to find out that there is no more.
+            fun drainEncoder(waitUs: Long): Boolean {
                 val enc = encoder ?: return false
                 var didWork = false
                 while (true) {
-                    val outIdx = enc.dequeueOutputBuffer(encInfo, blockingTimeoutUs)
+                    val outIdx = enc.dequeueOutputBuffer(encInfo, if (didWork) 0L else waitUs)
                     when {
                         outIdx >= 0 -> {
                             didWork = true
@@ -698,128 +746,120 @@ object TranscodeBridge {
                 }
             }
 
-            fun feedEncoderPcm(pcm16: ByteArray, length: Int) {
-                if (length <= 0) return
+            // Decoded audio the encoder hasn't taken yet. The next block is
+            // decoded only once this one is in.
+            var pending: ByteArray? = null
+            var pendingAt = 0
+
+            fun offerPending(): Boolean {
+                val pcm16 = pending ?: return false
                 val enc = encoder!!
-                var offset = 0
                 val bytesPerFrame = encChannels * 2
-                while (offset < length) {
-                    if (awaitBatteryGate()) {
-                        lastActivityMs = System.currentTimeMillis()
-                    }
-                    drainEncoder(0L)
-                    val inIdx = enc.dequeueInputBuffer(CODEC_TIMEOUT_US)
-                    if (inIdx >= 0) {
-                        lastActivityMs = System.currentTimeMillis()
-                        val inBuf = enc.getInputBuffer(inIdx)!!
-                        inBuf.clear()
-                        // Keep whole stereo/mono frames aligned per buffer.
-                        val maxCopy = (inBuf.capacity() / bytesPerFrame) * bytesPerFrame
-                        val chunk = min(length - offset, maxCopy)
-                        inBuf.put(pcm16, offset, chunk)
-                        val ptsUs = (encodedPcmFrames * 1_000_000L) / encSampleRate
-                        enc.queueInputBuffer(inIdx, 0, chunk, ptsUs, 0)
-                        encodedPcmFrames += chunk / bytesPerFrame
-                        offset += chunk
-                    } else {
-                        drainEncoder(CODEC_TIMEOUT_US)
-                        if (System.currentTimeMillis() - lastActivityMs > HANG_TIMEOUT_MS) {
-                            throw TranscodeException(
-                                code = "codec_error",
-                                message = "AAC encoder stalled while accepting PCM input.",
-                            )
-                        }
-                    }
+                var didWork = false
+                while (pendingAt < pcm16.size) {
+                    val inIdx = enc.dequeueInputBuffer(0L)
+                    if (inIdx < 0) return didWork
+                    didWork = true
+                    lastActivityMs = System.currentTimeMillis()
+                    val inBuf = enc.getInputBuffer(inIdx)!!
+                    inBuf.clear()
+                    // Keep whole stereo/mono frames aligned per buffer.
+                    val maxCopy = (inBuf.capacity() / bytesPerFrame) * bytesPerFrame
+                    val chunk = min(pcm16.size - pendingAt, maxCopy)
+                    inBuf.put(pcm16, pendingAt, chunk)
+                    val ptsUs = (encodedPcmFrames * 1_000_000L) / encSampleRate
+                    enc.queueInputBuffer(inIdx, 0, chunk, ptsUs, 0)
+                    encodedPcmFrames += chunk / bytesPerFrame
+                    pendingAt += chunk
+                }
+                pending = null
+                pendingAt = 0
+                return didWork
+            }
+
+            fun reportProgress() {
+                // Up to 0.95 during the transcode.
+                if (metadataDurationUs <= 0L) return
+                val nowMs = System.currentTimeMillis()
+                val decodedUs = (decodedInputFrames * 1_000_000L) / decSampleRate
+                val frac = (decodedUs.toDouble() / metadataDurationUs.toDouble())
+                    .coerceIn(0.0, 0.95)
+                if (nowMs - lastProgressMs >= PROGRESS_INTERVAL_MS ||
+                    frac - lastProgressFrac >= 0.02
+                ) {
+                    lastProgressMs = nowMs
+                    lastProgressFrac = frac
+                    emitProgress(job.jobId, frac)
                 }
             }
 
-            // Main decode -> convert -> encode -> mux loop.
+            // Takes one decoded block into [pending], waiting [waitUs] at most.
+            fun takeDecoded(waitUs: Long): Boolean {
+                val outIdx = decoder.dequeueOutputBuffer(decInfo, waitUs)
+                if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    lastActivityMs = System.currentTimeMillis()
+                    ensureEncoderInitialized()
+                    return true
+                }
+                if (outIdx < 0) return false
+                lastActivityMs = System.currentTimeMillis()
+                ensureEncoderInitialized()
+                if (decInfo.size > 0) {
+                    val outBuf = decoder.getOutputBuffer(outIdx)!!
+                    outBuf.position(decInfo.offset)
+                    outBuf.limit(decInfo.offset + decInfo.size)
+                    val rawPcm16 = convertToPcm16(
+                        buffer = outBuf,
+                        encoding = decPcmEncoding,
+                        srcChannels = decChannels,
+                        dstChannels = encChannels,
+                    )
+                    decodedInputFrames += rawPcm16.size / (encChannels * 2)
+                    val ready = resampler?.process(rawPcm16) ?: rawPcm16
+                    if (ready.isNotEmpty()) {
+                        pending = ready
+                        pendingAt = 0
+                    }
+                    reportProgress()
+                }
+                decoder.releaseOutputBuffer(outIdx, false)
+                if ((decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                    decoderDone = true
+                }
+                return true
+            }
+
+            // Main decode -> convert -> encode -> mux loop. Both codecs work
+            // at the same time on their own threads: this one only hands
+            // buffers over, and waits when nothing at all could move.
             while (!encoderOutputDone) {
                 if (awaitBatteryGate()) {
                     lastActivityMs = System.currentTimeMillis()
                 }
                 var activity = false
 
-                // 1. Feed extractor samples to decoder.
-                if (!extractorDone) {
-                    val inIdx = decoder.dequeueInputBuffer(CODEC_TIMEOUT_US)
-                    if (inIdx >= 0) {
-                        activity = true
-                        lastActivityMs = System.currentTimeMillis()
-                        val inBuf = decoder.getInputBuffer(inIdx)!!
-                        val sampleSize = extractor.readSampleData(inBuf, 0)
-                        if (sampleSize < 0) {
-                            decoder.queueInputBuffer(
-                                inIdx, 0, 0, 0L,
-                                MediaCodec.BUFFER_FLAG_END_OF_STREAM,
-                            )
-                            extractorDone = true
-                        } else {
-                            val pts = extractor.sampleTime.coerceAtLeast(0L)
-                            val flags = extractor.sampleFlags
-                            decoder.queueInputBuffer(inIdx, 0, sampleSize, pts, flags)
-                            extractor.advance()
-                        }
-                    }
+                // 1. Every free decoder input gets the file's next sample.
+                while (!extractorDone) {
+                    val inIdx = decoder.dequeueInputBuffer(0L)
+                    if (inIdx < 0) break
+                    activity = true
+                    lastActivityMs = System.currentTimeMillis()
+                    extractorDone = !queueNextSample(extractor, decoder, inIdx)
                 }
 
-                // 2. Drain decoder output and push into encoder.
-                if (!decoderDone) {
-                    val outIdx = decoder.dequeueOutputBuffer(decInfo, CODEC_TIMEOUT_US)
-                    when {
-                        outIdx >= 0 -> {
-                            activity = true
-                            lastActivityMs = System.currentTimeMillis()
-                            ensureEncoderInitialized()
-                            if (decInfo.size > 0) {
-                                val outBuf = decoder.getOutputBuffer(outIdx)!!
-                                outBuf.position(decInfo.offset)
-                                outBuf.limit(decInfo.offset + decInfo.size)
-                                val rawPcm16 = convertToPcm16(
-                                    buffer = outBuf,
-                                    encoding = decPcmEncoding,
-                                    srcChannels = decChannels,
-                                    dstChannels = encChannels,
-                                )
-                                val srcFrames = rawPcm16.size / (encChannels * 2)
-                                decodedInputFrames += srcFrames
+                // 2. What the encoder made goes into the file, which also
+                // frees its inputs.
+                if (drainEncoder(0L)) activity = true
 
-                                val readyBytes = resampler?.process(rawPcm16) ?: rawPcm16
-                                feedEncoderPcm(readyBytes, readyBytes.size)
-
-                                // Report progress up to 0.95 during transcode.
-                                if (metadataDurationUs > 0L) {
-                                    val nowMs = System.currentTimeMillis()
-                                    val decodedUs = (decodedInputFrames * 1_000_000L) / decSampleRate
-                                    val frac = (decodedUs.toDouble() / metadataDurationUs.toDouble())
-                                        .coerceIn(0.0, 0.95)
-                                    if (nowMs - lastProgressMs >= PROGRESS_INTERVAL_MS ||
-                                        frac - lastProgressFrac >= 0.02
-                                    ) {
-                                        lastProgressMs = nowMs
-                                        lastProgressFrac = frac
-                                        emitProgress(job.jobId, frac)
-                                    }
-                                }
-                            }
-                            decoder.releaseOutputBuffer(outIdx, false)
-                            if ((decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                                decoderDone = true
-                            }
-                        }
-                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            activity = true
-                            lastActivityMs = System.currentTimeMillis()
-                            ensureEncoderInitialized()
-                        }
-                        outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                            // Handled below.
-                        }
-                    }
+                // 3. The decoded block goes to the encoder; the next one is
+                // taken once it is in.
+                if (offerPending()) activity = true
+                if (!encoderOutputDone && !decoderDone && pending == null && takeDecoded(0L)) {
+                    activity = true
                 }
 
-                // 3. When decoder finishes, flush encoder EOS.
-                if (decoderDone && !encoderInputDone) {
+                // 4. When decoder finishes, flush encoder EOS.
+                if (decoderDone && pending == null && !encoderInputDone) {
                     val enc = encoder
                     if (enc == null || decodedInputFrames == 0L) {
                         throw TranscodeException(
@@ -827,7 +867,7 @@ object TranscodeBridge {
                             message = "Input produced no decodable audio frames.",
                         )
                     }
-                    val inIdx = enc.dequeueInputBuffer(CODEC_TIMEOUT_US)
+                    val inIdx = enc.dequeueInputBuffer(0L)
                     if (inIdx >= 0) {
                         activity = true
                         lastActivityMs = System.currentTimeMillis()
@@ -840,19 +880,21 @@ object TranscodeBridge {
                     }
                 }
 
-                // 4. Drain encoder into muxer.
-                if (drainEncoder(if (encoderInputDone) CODEC_TIMEOUT_US else 0L)) {
-                    activity = true
-                }
-
+                // 5. Nothing moved: wait for whichever codec is behind.
                 if (!activity) {
-                    if (System.currentTimeMillis() - lastActivityMs > HANG_TIMEOUT_MS) {
+                    val moved = if (pending != null || decoderDone) {
+                        drainEncoder(CODEC_WAIT_US)
+                    } else {
+                        takeDecoded(CODEC_WAIT_US)
+                    }
+                    if (!moved &&
+                        System.currentTimeMillis() - lastActivityMs > HANG_TIMEOUT_MS
+                    ) {
                         throw TranscodeException(
                             code = "codec_error",
                             message = "MediaCodec transcode stalled (no progress for ${HANG_TIMEOUT_MS / 1000}s).",
                         )
                     }
-                    Thread.sleep(1)
                 }
             }
 
@@ -913,18 +955,43 @@ object TranscodeBridge {
     }
 
     /**
+     * Hands [extractor]'s next sample to [decoder]'s input [index], or the end
+     * of the stream when there is none left (false).
+     */
+    private fun queueNextSample(
+        extractor: MediaExtractor,
+        decoder: MediaCodec,
+        index: Int,
+    ): Boolean {
+        val size = extractor.readSampleData(decoder.getInputBuffer(index)!!, 0)
+        if (size < 0) {
+            decoder.queueInputBuffer(index, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            return false
+        }
+        val pts = extractor.sampleTime.coerceAtLeast(0L)
+        decoder.queueInputBuffer(index, 0, size, pts, extractor.sampleFlags)
+        extractor.advance()
+        return true
+    }
+
+    /**
      * Verifies the staged M4A file BEFORE atomic promotion:
      * 1. Non-empty file.
      * 2. Contains an audio track in [MediaExtractor].
      * 3. Decodes cleanly through [MediaCodec] to non-zero PCM frames.
      * 4. Container duration and decoded duration both match [inputDurationMs]
      *    within [durationToleranceMs] (default 500 ms).
+     *
+     * With [containerCheckOnly] step 3 and the decoded length are left out: a
+     * file cut short has no index and doesn't open, and its index gives the
+     * length of what was written.
      */
     private fun verifyStagedOutput(
         job: ActiveJob,
         stagedFile: File,
         inputDurationMs: Long,
         durationToleranceMs: Long,
+        containerCheckOnly: Boolean,
         awaitBatteryGate: () -> Boolean,
     ): VerifiedAudio {
         if (!stagedFile.exists() || stagedFile.length() <= 0L) {
@@ -969,6 +1036,23 @@ object TranscodeBridge {
                 0L
             }
 
+            if (containerCheckOnly && metaDurationMs > 0L) {
+                if (!isDurationWithinTolerance(inputDurationMs, metaDurationMs, durationToleranceMs)) {
+                    throw TranscodeException(
+                        code = "duration_mismatch",
+                        message = "Output duration (${metaDurationMs}ms) differs from input " +
+                            "(${inputDurationMs}ms) by more than ${durationToleranceMs}ms.",
+                        durationMs = metaDurationMs,
+                        inputDurationMs = inputDurationMs,
+                    )
+                }
+                return VerifiedAudio(
+                    durationMs = metaDurationMs,
+                    decodedDurationMs = 0L,
+                    decodedFrames = 0L,
+                )
+            }
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 format.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
             }
@@ -1009,28 +1093,15 @@ object TranscodeBridge {
                 }
                 var activity = false
 
-                if (!inputDone) {
-                    val inIdx = decoder.dequeueInputBuffer(CODEC_TIMEOUT_US)
-                    if (inIdx >= 0) {
-                        activity = true
-                        lastActivityMs = System.currentTimeMillis()
-                        val inBuf = decoder.getInputBuffer(inIdx)!!
-                        val sampleSize = extractor.readSampleData(inBuf, 0)
-                        if (sampleSize < 0) {
-                            decoder.queueInputBuffer(
-                                inIdx, 0, 0, 0L,
-                                MediaCodec.BUFFER_FLAG_END_OF_STREAM,
-                            )
-                            inputDone = true
-                        } else {
-                            val pts = extractor.sampleTime.coerceAtLeast(0L)
-                            decoder.queueInputBuffer(inIdx, 0, sampleSize, pts, extractor.sampleFlags)
-                            extractor.advance()
-                        }
-                    }
+                while (!inputDone) {
+                    val inIdx = decoder.dequeueInputBuffer(0L)
+                    if (inIdx < 0) break
+                    activity = true
+                    lastActivityMs = System.currentTimeMillis()
+                    inputDone = !queueNextSample(extractor, decoder, inIdx)
                 }
 
-                val outIdx = decoder.dequeueOutputBuffer(info, CODEC_TIMEOUT_US)
+                val outIdx = decoder.dequeueOutputBuffer(info, CODEC_WAIT_US)
                 when {
                     outIdx >= 0 -> {
                         activity = true
@@ -1062,15 +1133,14 @@ object TranscodeBridge {
                         }
                     }
                     outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                        if (!activity) {
-                            if (System.currentTimeMillis() - lastActivityMs > HANG_TIMEOUT_MS) {
-                                throw TranscodeException(
-                                    code = "invalid_output",
-                                    message = "Verification decoder stalled on staged output.",
-                                    inputDurationMs = inputDurationMs,
-                                )
-                            }
-                            Thread.sleep(1)
+                        if (!activity &&
+                            System.currentTimeMillis() - lastActivityMs > HANG_TIMEOUT_MS
+                        ) {
+                            throw TranscodeException(
+                                code = "invalid_output",
+                                message = "Verification decoder stalled on staged output.",
+                                inputDurationMs = inputDurationMs,
+                            )
                         }
                     }
                 }

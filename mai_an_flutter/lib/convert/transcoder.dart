@@ -223,10 +223,7 @@ class TranscodeCapabilities {
 
   /// Synchronous baseline capabilities for the current platform (or explicit
   /// overrides in tests).
-  factory TranscodeCapabilities.forPlatform({
-    bool? isAndroid,
-    bool? isIOS,
-  }) {
+  factory TranscodeCapabilities.forPlatform({bool? isAndroid, bool? isIOS}) {
     final ios = isIOS ?? (!kIsWeb && Platform.isIOS);
     final android = isAndroid ?? (!kIsWeb && Platform.isAndroid);
     if (ios) {
@@ -266,7 +263,8 @@ class TranscodeCapabilities {
       supportsFlacEncode: false,
       supportsAlacEncode: false,
       maxAacSampleRate: 48_000,
-      flacEncodeConstraint: 'On-device mobile transcoding requires Android or iOS.',
+      flacEncodeConstraint:
+          'On-device mobile transcoding requires Android or iOS.',
     );
   }
 
@@ -288,8 +286,9 @@ class TranscodeCapabilities {
       supportsFlacEncode: map['supportsFlacEncode'] == true,
       supportsAlacEncode: map['supportsAlacEncode'] == true,
       maxAacSampleRate: (map['maxAacSampleRate'] as num?)?.toInt() ?? 48_000,
-      flacEncodeConstraint:
-          (constraint != null && constraint.isNotEmpty) ? constraint : null,
+      flacEncodeConstraint: (constraint != null && constraint.isNotEmpty)
+          ? constraint
+          : null,
     );
   }
 
@@ -324,10 +323,7 @@ class TranscodeCapabilities {
   }
 
   /// Truthful disabled/why reason for library "Convert copies" menus.
-  String? libraryConversionWhy(
-    FormatProfile profile, {
-    required bool hasHost,
-  }) {
+  String? libraryConversionWhy(FormatProfile profile, {required bool hasHost}) {
     if (hasHost) return null;
     if (canEncodeLocally(profile)) return null;
     if (profile == FormatProfile.cd) {
@@ -393,6 +389,7 @@ abstract interface class TranscodeBackend {
     required int lowBatteryFloor,
     required int durationToleranceMs,
     Duration? lowBatteryPauseTimeout,
+    bool quickCheck = false,
     void Function(double fraction)? onProgress,
     void Function(bool paused, String? reason)? onPauseChanged,
   });
@@ -468,6 +465,7 @@ class MethodChannelTranscodeBackend implements TranscodeBackend {
     required int lowBatteryFloor,
     required int durationToleranceMs,
     Duration? lowBatteryPauseTimeout,
+    bool quickCheck = false,
     void Function(double fraction)? onProgress,
     void Function(bool paused, String? reason)? onPauseChanged,
   }) async {
@@ -493,6 +491,7 @@ class MethodChannelTranscodeBackend implements TranscodeBackend {
         'durationToleranceMs': durationToleranceMs,
         if (lowBatteryPauseTimeout != null)
           'lowBatteryPauseTimeoutMs': lowBatteryPauseTimeout.inMilliseconds,
+        if (quickCheck) 'verify': 'container',
       });
       if (raw == null) {
         return const TranscodeOutcome.failure(
@@ -552,10 +551,7 @@ class MethodChannelTranscodeBackend implements TranscodeBackend {
   @override
   Future<TranscodeCapabilities> capabilities() async {
     if (!_isSupported) {
-      return TranscodeCapabilities.forPlatform(
-        isAndroid: false,
-        isIOS: false,
-      );
+      return TranscodeCapabilities.forPlatform(isAndroid: false, isIOS: false);
     }
     try {
       final raw = await _channel.invokeMapMethod<Object?, Object?>(
@@ -667,6 +663,9 @@ class Transcoder {
   /// Never modifies or deletes [inputPath]. Returns [TranscodeOutcome] with
   /// `ok: true` only when the output decoded cleanly and matched the source
   /// duration within [durationToleranceMs] (default 500 ms).
+  ///
+  /// [quickCheck], for a passing copy that replaces nothing: Android checks
+  /// the length the written file gives, without decoding all of it again.
   Future<TranscodeOutcome> toAac(
     String inputPath,
     String outputPath, {
@@ -677,6 +676,7 @@ class Transcoder {
     bool? pauseOnLowBattery,
     int? lowBatteryFloor,
     Duration? lowBatteryPauseTimeout,
+    bool quickCheck = false,
   }) async {
     if (cancel?.isCancelled == true) {
       return const TranscodeOutcome.cancelled(
@@ -793,6 +793,7 @@ class Transcoder {
         lowBatteryFloor: effectiveFloor,
         durationToleranceMs: durationToleranceMs,
         lowBatteryPauseTimeout: lowBatteryPauseTimeout,
+        quickCheck: quickCheck,
         onProgress: onProgress == null
             ? null
             : (f) => onProgress(f.clamp(0.0, 1.0)),

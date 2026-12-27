@@ -13,6 +13,7 @@ class FakeTranscodeCall {
     required this.pauseOnLowBattery,
     required this.lowBatteryFloor,
     required this.durationToleranceMs,
+    this.quickCheck = false,
   });
 
   final String jobId;
@@ -22,6 +23,7 @@ class FakeTranscodeCall {
   final bool pauseOnLowBattery;
   final int lowBatteryFloor;
   final int durationToleranceMs;
+  final bool quickCheck;
 }
 
 /// Result produced by a custom [FakeTranscodeEncoder] writing into [stagedPath].
@@ -153,6 +155,7 @@ class FakeTranscodeBackend implements TranscodeBackend {
     required int lowBatteryFloor,
     required int durationToleranceMs,
     Duration? lowBatteryPauseTimeout,
+    bool quickCheck = false,
     void Function(double fraction)? onProgress,
     void Function(bool paused, String? reason)? onPauseChanged,
   }) async {
@@ -164,6 +167,7 @@ class FakeTranscodeBackend implements TranscodeBackend {
       pauseOnLowBattery: pauseOnLowBattery,
       lowBatteryFloor: lowBatteryFloor,
       durationToleranceMs: durationToleranceMs,
+      quickCheck: quickCheck,
     );
     calls.add(call);
 

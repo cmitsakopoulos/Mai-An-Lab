@@ -75,12 +75,13 @@ class MacPlayback {
 
   String get _deviceName => _myName?.call() ?? _home.deviceName;
 
-  /// Calls a method on the live phone.
+  /// Calls a method on the live phone, which stops once `cancel` completes.
   final Future<RpcResult> Function(
     String method,
     Map<String, Object?> params,
-    Duration timeout,
-  )?
+    Duration timeout, {
+    Future<void>? cancel,
+  })?
   askPhone;
 
   /// Whether the phone is there to stream from.
@@ -149,7 +150,7 @@ class MacPlayback {
   /// Any part of one of the phone's files (5.0 D2.4: its `file.range`),
   /// named by hash [sha] or location id [loc] and [path]: at most
   /// [maxRangeBytes] from [start]. Throws [StateError] with the phone's
-  /// reason when it can't.
+  /// reason when it can't, [StreamDropped] once [drop] completes.
   Future<({List<int> bytes, int total, String? sha})> phoneRange({
     String? sha,
     String? loc,
@@ -159,11 +160,14 @@ class MacPlayback {
     Map<String, Object?>? keep,
     bool background = false,
     String? as,
+    Future<void>? drop,
   }) async {
     final ask = askPhone, take = takeBlob;
     if (ask == null || take == null) {
       throw StateError('The phone isn\'t connected');
     }
+    var dropped = false;
+    unawaited(drop?.then((_) => dropped = true));
     final r = await ask('file.range', {
       'sha': ?sha,
       'loc': ?loc,
@@ -178,8 +182,9 @@ class MacPlayback {
       if (background) 'bg': true,
       // 5.3: the part of the phone's AAC copy, made whole first.
       'as': ?as,
-    }, Duration(seconds: as != null && start == 0 ? 120 : 30));
+    }, Duration(seconds: as != null && start == 0 ? 120 : 30), cancel: drop);
     final d = r.data;
+    if (dropped) throw const StreamDropped();
     // Linked, and it didn't come in time (5.3): asked again, smaller. A
     // phone that stops when it locks may just be asleep.
     if (r.code == 'timeout' && !(phoneSleeps?.call() ?? false)) {
@@ -437,14 +442,17 @@ class MacPlayback {
             // cable, and this computer converts what it keeps itself.
             fetchConverted: !background && (phoneConverts?.call() ?? false)
                 ? (c, start, length, as) async {
-                    final r = await phoneRange(
-                      sha: c.sha,
-                      loc: c.locationUid,
-                      path: c.path,
-                      start: start,
-                      length: length,
-                      as: as,
-                      background: background,
+                    final r = await _droppable(
+                      streamKey(c),
+                      (drop) => phoneRange(
+                        sha: c.sha,
+                        loc: c.locationUid,
+                        path: c.path,
+                        start: start,
+                        length: length,
+                        as: as,
+                        drop: drop,
+                      ),
                     );
                     return (bytes: _bytes(r.bytes), total: r.total);
                   }
@@ -454,6 +462,61 @@ class MacPlayback {
       }
     }
     return out;
+  }
+
+  // ── Songs skipped before they came ──
+
+  /// The parts on their way from the phone for the page's player, by the
+  /// copy's cache key: completing one calls it off.
+  final _coming = <String, Set<Completer<void>>>{};
+
+  /// The songs [prepare] works on now, by reference.
+  final _preparing = <String, Set<Completer<void>>>{};
+
+  static Future<T> _tracked<T>(
+    Map<String, Set<Completer<void>>> among,
+    String key,
+    Future<T> Function(Completer<void> drop) work,
+  ) async {
+    final drop = Completer<void>();
+    final all = among.putIfAbsent(key, () => {})..add(drop);
+    try {
+      return await work(drop);
+    } finally {
+      all.remove(drop);
+      if (all.isEmpty && identical(among[key], all)) among.remove(key);
+    }
+  }
+
+  Future<T> _droppable<T>(
+    String key,
+    Future<T> Function(Future<void> drop) fetch,
+  ) => _tracked(_coming, key, (drop) => fetch(drop.future));
+
+  static void _callOff(Set<Completer<void>>? all) {
+    for (final d in [...?all]) {
+      if (!d.isCompleted) d.complete();
+    }
+  }
+
+  /// The page's player went on without [refs]: what is still coming for them
+  /// is called off, on the phone too. On a slow link they held back the song
+  /// now wanted, and the phone converted each before the next one. What
+  /// already came stays in the cache; the copying ahead is left alone.
+  void drop(List<String> refs) {
+    for (final ref in refs) {
+      _callOff(_preparing[ref]);
+      final sid = songOf(ref);
+      if (sid == null) continue;
+      for (final c in copiesOf(_cat, sid, here: _me)) {
+        if (c.here) continue;
+        final key = streamKey(c);
+        for (final MapEntry(key: k, value: st) in _streams.entries) {
+          if (k == key || k.startsWith('$key.')) st.halt();
+        }
+        if (!_keepInfo.containsKey(key)) _callOff(_coming[key]);
+      }
+    }
   }
 
   /// Phones streamed from since the start, by uid.
@@ -485,7 +548,9 @@ class MacPlayback {
 
     _readers.add(ready);
     try {
-      final pull = phoneRange(
+      Future<({List<int> bytes, int total, String? sha})> ask([
+        Future<void>? drop,
+      ]) => phoneRange(
         sha: c.sha,
         loc: c.locationUid,
         path: c.path,
@@ -493,7 +558,10 @@ class MacPlayback {
         length: length,
         keep: _keepInfo[key],
         background: background,
+        drop: drop,
       );
+      // A fill's part is nobody's to skip.
+      final pull = background ? ask() : _droppable(key, ask);
       return await Future.any([
         pushed.future,
         pull.then((r) => (bytes: _bytes(r.bytes), total: r.total)),
@@ -578,8 +646,12 @@ class MacPlayback {
     String? path,
   }) async {
     final sw = Stopwatch()..start();
-    final r = await _prepare(ref, can: can, loc: loc, path: path);
-    _logPrepared(ref, r, sw.elapsedMilliseconds);
+    final r = await _tracked(
+      _preparing,
+      ref,
+      (drop) => _prepare(ref, can: can, loc: loc, path: path, drop: drop),
+    );
+    if (r['dropped'] != true) _logPrepared(ref, r, sw.elapsedMilliseconds);
     return r;
   }
 
@@ -601,9 +673,12 @@ class MacPlayback {
     }
   }
 
+  static const _dropped = {'error': 'Skipped', 'dropped': true};
+
   Future<Map<String, Object?>> _prepare(
     String ref, {
     required Set<String> can,
+    required Completer<void> drop,
     String? loc,
     String? path,
   }) async {
@@ -653,6 +728,7 @@ class MacPlayback {
       }
     }
     await _wakeIfOnlyOnPhone(all, pin);
+    if (drop.isCompleted) return _dropped;
     StreamPlan plan;
     try {
       plan = _plan(all, can, pin: pin);
@@ -665,34 +741,42 @@ class MacPlayback {
         ? rawTitle
         : plan.copy!.path.split(RegExp(r'[/\\]')).last;
     final artist = songRow?['artist'] as String?;
+    Future<SongStream> open(StreamPlan plan) async {
+      while (true) {
+        try {
+          return await (_opening[plan.key] ??= _open(
+            plan.key,
+            plan.copy!,
+            plan.sources,
+            title: title,
+            artist: artist,
+            plan: plan,
+          ));
+        } on StreamDropped {
+          // Skipped, then wanted again before that was through: anew.
+          if (drop.isCompleted) rethrow;
+        }
+      }
+    }
+
+    // [refused]: the phone's own setting said no, as it would for the next.
+    Map<String, Object?> failed(Object e) => e is StreamDropped
+        ? _dropped
+        : {'error': '$e', if (StreamRefused.by(e)) 'refused': true};
     SongStream st;
     try {
-      st = await (_opening[plan.key] ??= _open(
-        plan.key,
-        plan.copy!,
-        plan.sources,
-        title: title,
-        artist: artist,
-        plan: plan,
-      ));
+      st = await open(plan);
       if (plan.variant != null) onConverted?.call(plan);
     } catch (e) {
-      if (plan.variant == null || StreamNotNow.by(e)) return {'error': '$e'};
+      if (plan.variant == null || StreamNotNow.by(e)) return failed(e);
       // The holder couldn't convert it now (the phone's battery is low):
       // the file as it is (5.3).
       log?.call('Converted stream failed, playing the original: $e');
       try {
         plan = _plan(all, can, pin: pin, original: true);
-        st = await (_opening[plan.key] ??= _open(
-          plan.key,
-          plan.copy!,
-          plan.sources,
-          title: title,
-          artist: artist,
-          plan: plan,
-        ));
+        st = await open(plan);
       } catch (e) {
-        return {'error': e is StreamFailed ? e.message : '$e'};
+        return failed(e);
       }
     }
     final c = plan.copy!, key = plan.key;
@@ -1260,7 +1344,8 @@ class MacPlayback {
             onFetched: onFetched,
           );
         } catch (e) {
-          watch?.fail(key, _why(e));
+          // Skipped: no failure to explain.
+          e is StreamDropped ? watch?.end(key) : watch?.fail(key, _why(e));
           rethrow;
         }
         // Already in the cache from an earlier play: nothing moved yet.
@@ -1328,6 +1413,8 @@ class MacPlayback {
     final before = st.fetched;
     try {
       await res.addStream(st.read(start, end + 1));
+    } on StreamDropped {
+      watch?.end(key);
     } on StreamFailed catch (e) {
       // No device could send the rest: the player says it stopped, the
       // log says why (5.3).

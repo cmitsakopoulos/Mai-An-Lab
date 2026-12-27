@@ -16,7 +16,7 @@ import {rpcCall, rpcCan} from '/js/rpc.js';
 import {EQ_FILTERS, EQ_Q, filterGains} from '/js/sound.js';
 
 const OUT_KEY = 'maian.output', SOUND_KEY = 'maian.mac_sound';
-const MP = {q: [], base: [], i: -1, repeat: 'none', shuffle: false, rev: 0, fails: 0, started: 0, heard: 0, lastT: 0, source: 'you', art: null, seekTo: null, back: null};
+const MP = {q: [], base: [], i: -1, repeat: 'none', shuffle: false, rev: 0, fails: 0, started: 0, heard: 0, lastT: 0, source: 'you', art: null, seekTo: null, back: null, loading: false, want: false, turn: 0};
 let audio = null, ctx = null, chain = null, onChange = () => {};
 // A 0-sample WAV, played inside the click: WebKit then lets the song start
 // after the Mac (or the phone) answers.
@@ -33,7 +33,7 @@ export const MAC_OPS = new Set(['play', 'pause', 'toggle', 'next', 'previous', '
   'play_paths', 'queue_next', 'queue_last', 'play_at', 'remove', 'move', 'clear_upcoming']);
 
 export function onMacChange(fn) { onChange = fn; }
-const changed = () => { MP.rev++; onChange(); tell(); keepAhead(); friendSoon(); partySoon(); };
+const changed = () => { MP.rev++; onChange(); tell(); keepAhead(); prefetchNext(); friendSoon(); partySoon(); };
 
 // ── Friends: now playing and listening along (F4) ──
 // What plays here goes to the Companion, which tells friends who may see
@@ -73,9 +73,9 @@ async function friendObey(o, lag) {
     case 'load':
       if (o.ref) await macPlay([o.ref], 0, null, {at: pos / 1000, paused: !o.playing, quiet: true, source: 'friend'});
       break;
-    case 'seek': if (audio) audio.currentTime = Math.max(0, pos / 1000); break;
-    case 'play': if (audio) { audio.currentTime = Math.max(0, pos / 1000); audio.play().catch(() => {}); } break;
-    case 'pause': if (audio) audio.pause(); break;
+    case 'seek': seekTo(pos / 1000); break;
+    case 'play': seekTo(pos / 1000); playNow(true); break;
+    case 'pause': playNow(false); break;
   }
 }
 
@@ -158,7 +158,7 @@ export async function fromPhone(cmd) {
   if (onServer() || !cmd || !cmd.op) return;
   if (cmd.op === 'play_paths') {
     setOutput('mac');
-    telling ??= setInterval(() => { if (MP.handed && macActive()) tell(); }, 2000);
+    telling ??= setInterval(() => { if (macActive()) tell(); }, 2000);
     const pending = macPlay(cmd.paths || [], cmd.start || 0, null, {at: cmd.at ?? null, paused: cmd.paused === true, source: 'phone', quiet: true});
     handover = pending;
     try {
@@ -221,9 +221,12 @@ function graph() {
     // A streamed song over a slow link can stall past the player's patience
     // (a big index at the end of an M4A comes first): once, it picks up
     // where it was instead of skipping. The parts already here are kept.
+    // The stream is opened again: this computer keeps only the last few.
     if (it.stream && it.url && !it.retried) {
       it.retried = true;
-      MP.seekTo = audio.currentTime || null;
+      const at = MP.seekTo ?? (audio.currentTime || null);
+      if (!it.was) { const on = !audio.paused; it.url = null; load(MP.i, on, at, true); return; }
+      MP.seekTo = at;
       audio.src = it.url;
       audio.play().catch(() => changed());
       return;
@@ -238,10 +241,11 @@ function graph() {
     MP.lastT = t;
   });
   audio.addEventListener('loadedmetadata', () => {
+    if (silent()) return;
     if (MP.seekTo != null) { audio.currentTime = Math.min(MP.seekTo, audio.duration || MP.seekTo); MP.seekTo = null; }
     changed();
   });
-  for (const e of ['play', 'pause', 'seeked']) audio.addEventListener(e, changed);
+  for (const e of ['play', 'pause', 'seeked', 'waiting', 'playing']) audio.addEventListener(e, changed);
   audio.addEventListener('seeking', flushPunch);
   try {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -352,57 +356,124 @@ function record(ended) {
 // streams them, part by part, through its cache (5.0 D2.6) ──
 const asking = new Map();
 
-/// Opens the stream of [it] here; true once it can play. [quiet]: a
-/// prefetch, which says nothing when it can't. The phone decides by its
-/// own Stream songs setting (5.3 H0): it sends or says no, it never asks.
-async function openStream(it, quiet) {
-  if (it.url) return true;
+// The streams asked for and not let go of yet, by reference.
+const opened = new Set();
+
+/// Opens the stream of [it] here: `{}` once it can play, else what the
+/// computer answered. The phone decides by its own Stream songs setting
+/// (5.3 H0): it sends or says no, it never asks.
+async function openStream(it) {
+  if (it.stream) opened.add(it.ref);
+  if (it.url) return {};
   if (!asking.has(it.ref)) {
-    asking.set(it.ref, post('/api/play/prepare', {ref: it.ref, can: canPlay()}).finally(() => asking.delete(it.ref)));
+    const ask = post('/api/play/prepare', {ref: it.ref, can: canPlay()});
+    asking.set(it.ref, ask);
+    const done = () => { if (asking.get(it.ref) === ask) asking.delete(it.ref); };
+    ask.then(done, done);
   }
   const r = await asking.get(it.ref);
-  if (r.url) { it.url = r.url; return true; }
-  // A refused request was said by post() already.
-  if (!quiet && (r._ok || !r.error)) notify(r.error ? 'It couldn\'t be streamed: ' + r.error.charAt(0).toLowerCase() + r.error.slice(1) : 'It couldn\'t be streamed', {kind: 'problem'});
-  return false;
+  if (r.url) { it.url = r.url; says(it, r); return {}; }
+  return r;
 }
 
+/// What comes may be converted: the player names that, not the file.
+function says(it, r) {
+  for (const k of ['format', 'lossless', 'label']) if (r[k] != null) it[k] = r[k];
+}
+
+/// Calls off what still comes for songs skipped: on a slow link it holds
+/// back the one wanted now.
+function letGo() {
+  const keep = MP.q.slice(Math.max(0, MP.i), MP.i + 2).map(x => x.ref);
+  const refs = [...opened].filter(r => !keep.includes(r));
+  if (!refs.length) return;
+  for (const r of refs) { opened.delete(r); asking.delete(r); }
+  post('/api/play/drop', {refs}).catch(() => {});
+}
+
+/// The next song, once this one plays: again when the queue changed, or a
+/// while after it couldn't.
 function prefetchNext() {
+  if (!audio || audio.paused || MP.loading || silent() || audio.readyState < 3) return;
+  letGo();
   const nx = MP.q[MP.i + 1];
-  if (nx && !nx.url && nx.stream) openStream(nx, true);
+  if (!nx || nx.url || !nx.stream || asking.has(nx.ref) || Date.now() - (nx.asked || 0) < 30000) return;
+  nx.asked = Date.now();
+  openStream(nx).catch(() => {});
 }
 
-async function load(i, play = true, at = null) {
+/// Plays or pauses. While the song is still fetched, that is how it starts.
+function playNow(on) {
+  const it = MP.q[MP.i];
+  if (!it) return;
+  MP.want = on;
+  if (MP.loading) { changed(); return; }
+  if (!on) { audio.pause(); return; }
+  if (!it.url) { load(MP.i, true, MP.seekTo); return; }
+  if (ctx && ctx.state === 'suspended') ctx.resume();
+  audio.play().catch(() => {});
+}
+
+function seekTo(s) {
+  const it = MP.q[MP.i];
+  if (!it) return;
+  s = Math.max(0, s);
+  // Nothing of it here yet: it starts there.
+  if (MP.loading || !it.url || audio.readyState < 1) MP.seekTo = s;
+  if (!MP.loading && it.url) audio.currentTime = s;
+  changed();
+}
+
+/// Plays song [i] of the queue. [again]: the one playing, opened anew.
+async function load(i, play = true, at = null, again = false) {
   graph();
-  record(false);
+  if (!again) record(false);
+  const turn = ++MP.turn;
   MP.i = i;
   const it = MP.q[i];
   // A copy chosen on the quality button held for that play only.
   if (it && it.was) { Object.assign(it, it.was); delete it.was; }
-  if (it) delete it.retried; // Each play may pick up once after a stall.
+  if (it && !again) delete it.retried; // Each play may pick up once after a stall.
   MP.lastT = 0;
   MP.seekTo = at;
-  MP.art = null;
+  if (!again) MP.art = null;
   MP.loading = false;
+  MP.want = play;
+  letGo();
   if (!it) { audio.pause(); audio.removeAttribute('src'); audio.load(); changed(); return; }
   coverKey(it.ref).then(k => { if (MP.q[MP.i] === it) { MP.art = k; changed(); } });
   if (!it.url) {
+    // The song before goes: its time showed under this one's name, and
+    // Play started it again.
     audio.pause();
+    audio.src = SILENT;
     MP.loading = true;
     changed();
-    const ok = await openStream(it, false);
-    if (MP.q[MP.i] !== it) return; // Moved on meanwhile.
+    const r = await openStream(it).catch(e => ({_ok: true, error: String(e.message || e)}));
+    if (turn !== MP.turn) return; // Moved on meanwhile.
     MP.loading = false;
-    if (!ok) { changed(); return; }
-  }
+    if (!it.url) return cantStream(it, r);
+  } else if (it.stream) opened.add(it.ref);
   audio.src = it.url;
   flushPunch();
   refreshSound();
-  if (play) {
+  if (MP.want) {
     if (ctx && ctx.state === 'suspended') ctx.resume();
     audio.play().then(() => { MP.fails = 0; prefetchNext(); }).catch(() => changed());
   }
   changed();
+}
+
+/// The queue goes on after a song that can't come, but not through all of
+/// it, and not when the phone's own setting says no.
+function cantStream(it, r) {
+  MP.fails++;
+  const stop = r.refused || MP.fails >= 3;
+  const why = r.error ? ': ' + r.error.charAt(0).toLowerCase() + r.error.slice(1) : '';
+  // A refused request was said by post() already.
+  if (r._ok || !r.error) notify('“' + (it.title || 'This track') + '” couldn\'t be streamed' + why, {kind: 'problem'});
+  if (MP.want && !stop) advance(1, true);
+  else { MP.want = false; changed(); }
 }
 
 function advance(step, auto) {
@@ -476,14 +547,13 @@ export async function macEnqueue(op, refs, what) {
 
 export function macCmd(op, x = {}) {
   unlock();
-  const it = MP.q[MP.i];
   switch (op) {
-    case 'toggle': if (!it) break; if (audio.paused) { if (ctx && ctx.state === 'suspended') ctx.resume(); audio.play().catch(() => {}); } else audio.pause(); break;
-    case 'play': if (it) audio.play().catch(() => {}); break;
-    case 'pause': audio.pause(); break;
+    case 'toggle': playNow(MP.loading ? !MP.want : audio.paused || silent()); break;
+    case 'play': playNow(true); break;
+    case 'pause': playNow(false); break;
     case 'next': advance(1, false); break;
-    case 'previous': if (audio.currentTime > 3 || MP.i === 0) { audio.currentTime = 0; } else advance(-1, false); break;
-    case 'seek': if (it) audio.currentTime = Math.max(0, (x.ms || 0) / 1000); break;
+    case 'previous': if (audio.currentTime > 3 || MP.i === 0) seekTo(0); else advance(-1, false); break;
+    case 'seek': seekTo((x.ms || 0) / 1000); break;
     case 'repeat': MP.repeat = x.mode || 'none'; changed(); break;
     case 'shuffle': shuffle(!!x.on); break;
     case 'play_at': if (x.index >= 0 && x.index < MP.q.length) load(x.index); break;
@@ -562,7 +632,8 @@ export function macTakeOver() {
   const current = MP.q[MP.i], requested = selection;
   const refs = MP.q.slice(MP.i, MP.i + 500).map(x =>
     x.ref.startsWith('song:') && x.uid ? 'song:' + x.uid : x.ref);
-  return {refs, at: audio ? audio.currentTime : 0, playing: !!(audio && !audio.paused),
+  const n = macNow();
+  return {refs, at: n.pos / 1000, playing: n.playing,
     current: () => requested === selection && MP.q[MP.i] === current};
 }
 
@@ -574,6 +645,8 @@ export function stopMac() {
   audio.removeAttribute('src');
   audio.load();
   MP.q = []; MP.base = []; MP.i = -1; MP.handed = false; MP.back = null;
+  MP.turn++; MP.loading = false; MP.want = false; MP.seekTo = null;
+  letGo();
   changed();
 }
 
@@ -593,14 +666,21 @@ export async function macCopy(c) {
     device: remote ? c.device_name : undefined, location: remote ? undefined : c.location,
     loc: c.loc, path: c.path, format: r.format || c.format, lossless: r.lossless, label: r.label || c.title,
   });
-  const at = audio.currentTime, playing = !audio.paused;
-  MP.seekTo = at;
-  audio.src = r.url;
+  playFrom(r.url);
+  return true;
+}
+
+/// The song playing goes on from [url], at the same second.
+function playFrom(url) {
+  const n = macNow();
+  MP.turn++; // One still being fetched isn't waited for.
+  MP.loading = false;
+  MP.seekTo = n.pos / 1000;
+  audio.src = url;
   flushPunch();
   refreshSound();
-  if (playing) audio.play().catch(() => changed());
+  if (n.playing) audio.play().catch(() => changed());
   changed();
-  return true;
 }
 
 /// Plays the song playing again as streaming now plans it, from the same
@@ -609,18 +689,20 @@ export async function macCopy(c) {
 export async function macReplan() {
   const it = MP.q[MP.i];
   if (!it || !it.stream) return false;
+  if (!it.url) {
+    // Not here yet: what was asked for goes, so it doesn't hold this back.
+    asking.delete(it.ref);
+    await post('/api/play/drop', {refs: [it.ref]}).catch(() => {});
+    if (MP.q[MP.i] === it && !it.url) load(MP.i, MP.loading ? MP.want : true, MP.seekTo, true);
+    return true;
+  }
   const r = await post('/api/play/prepare', {ref: it.ref, can: canPlay()});
   if (!r.url) { if (r._ok || !r.error) notify('It couldn\'t be streamed', {kind: 'problem'}); return false; }
   if (MP.q[MP.i] !== it) return false;
   if (it.was) { Object.assign(it, it.was); delete it.was; }
   it.url = r.url;
-  const at = audio.currentTime, playing = !audio.paused;
-  MP.seekTo = at;
-  audio.src = r.url;
-  flushPunch();
-  refreshSound();
-  if (playing) audio.play().catch(() => changed());
-  changed();
+  says(it, r);
+  playFrom(r.url);
   return true;
 }
 
@@ -630,11 +712,15 @@ export const macActive = () => MP.i >= 0 && !!MP.q[MP.i];
 export function macNow() {
   const it = MP.q[MP.i];
   if (!it) return null;
-  const d = audio && isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : it.dur || 0;
+  const d = audio && !silent() && isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : it.dur || 0;
+  const on = MP.loading ? MP.want : !!(audio && !audio.paused && !silent());
   return {
-    path: it.ref, title: it.title, artist: it.artist, album: it.album, art: MP.art,
-    pos: audio ? audio.currentTime * 1000 : 0, age: 0, dur: d,
-    playing: !!(audio && !audio.paused), loading: !!MP.loading, device: 'This computer',
+    // [uid]: the song's own, for the phone; a reference may be this
+    // computer's alone.
+    path: it.ref, uid: it.uid, title: it.title, artist: it.artist, album: it.album, art: MP.art,
+    pos: MP.seekTo != null ? MP.seekTo * 1000 : audio && !silent() ? audio.currentTime * 1000 : 0, age: 0, dur: d,
+    // Loading too while it waits for more: its time stands still.
+    playing: on, loading: MP.loading || (on && audio.readyState < 3), device: 'This computer',
     shuffle: MP.shuffle, repeat: MP.repeat, autoplay: false, mac: true,
     from: it.from, holder: it.device, format: it.format, location: it.location, lossless: it.lossless,
     copy: it.loc != null ? {loc: it.loc, path: it.path} : null, label: it.label, chosen: !!it.was,

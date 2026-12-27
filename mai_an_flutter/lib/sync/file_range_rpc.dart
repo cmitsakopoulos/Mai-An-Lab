@@ -56,12 +56,14 @@ class FileRangeService {
     this.convert,
   });
 
-  /// Calls [open] while the AAC is protected from eviction.
+  /// Calls [open] while the AAC is protected from eviction. Stops waiting
+  /// when [cancel] completes: the computer went on to another song.
   /// Null: this phone doesn't convert (version 1).
   final Future<String> Function(
     String path,
     FormatProfile as, {
     void Function(File)? open,
+    Future<void>? cancel,
   })?
   convert;
 
@@ -205,8 +207,10 @@ class FileRangeService {
               if (call?.cancelled ?? false) return;
               opened = file.openSync();
             },
+            cancel: call?.onCancel,
           );
         } catch (e) {
+          if (call?.cancelled ?? false) throw _calledOff;
           if (start == 0) watch?.fail(key, 'not converted: $e', about(at));
           rethrow;
         }

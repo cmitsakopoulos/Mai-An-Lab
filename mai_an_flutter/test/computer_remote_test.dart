@@ -818,6 +818,75 @@ void main() {
       },
     );
 
+    test('a report from before a seek or pause changes nothing', () async {
+      p.computer = remote;
+      final transport = PlayerTransport(p);
+      expect(await remote.handOver(), isNull);
+      final before = {
+        'path': '/m/1.mp3',
+        'title': 'Song 1',
+        'pos': 31000,
+        'dur': 300000,
+        'playing': true,
+        'i': 0,
+      };
+      mac.now = before;
+      await remote.refresh();
+
+      // Its page hasn't carried out the seek when it is asked again.
+      transport.seek(const Duration(seconds: 200));
+      await pumpEventQueue();
+      expect(mac.sent.last, {'op': 'seek', 'ms': 200000});
+      expect(transport.position, const Duration(seconds: 200));
+      clock = clock.add(const Duration(seconds: 1));
+      await remote.refresh();
+      expect(transport.position.inSeconds, 201);
+      mac.now = {...before, 'pos': 200900};
+      await remote.refresh();
+      expect(transport.position.inSeconds, inInclusiveRange(200, 201));
+
+      // What it says after that counts, also when it is another time.
+      mac.now = {...before, 'pos': 90000};
+      await remote.refresh();
+      expect(transport.position, const Duration(seconds: 90));
+
+      transport.toggle();
+      await pumpEventQueue();
+      expect(transport.playing, false);
+      mac.now = {...before, 'pos': 90000, 'playing': false};
+      await remote.refresh();
+      expect(transport.playing, false);
+
+      // It never did it: the phone doesn't pretend for long.
+      transport.seek(const Duration(seconds: 10));
+      await pumpEventQueue();
+      clock = clock.add(const Duration(seconds: 4));
+      await remote.refresh();
+      expect(transport.position, const Duration(seconds: 90));
+    });
+
+    test('a song picked on the computer has its cover here too', () async {
+      p.computer = remote;
+      final backend = p.backend as FakeBackend;
+      final transport = PlayerTransport(p);
+      backend.hidden['song:u9'] = '/covers/u9.jpg';
+      expect(await remote.handOver(), isNull);
+      mac.now = {
+        'path': '/home/me/Music/other.flac',
+        'uid': 'u9',
+        'title': 'Other',
+        'artist': 'Someone',
+        'playing': true,
+        'pos': 0,
+      };
+      await remote.refresh();
+      await pumpEventQueue();
+      expect(transport.title, 'Other');
+      expect(transport.art, '/covers/u9.jpg');
+      expect(transport.songPath, 'song:u9');
+      expect(transport.upcoming, isEmpty, reason: 'not this phone\'s queue');
+    });
+
     test('a closed page ends it; a refusal says why', () async {
       mac.refuse = 'Open Mai An on Studio Mac to play there';
       expect(
@@ -1349,7 +1418,16 @@ void main() {
       'pos': 65000,
       'dur': 300000,
       'playing': true,
+      'format': 'FLAC',
+      'label': 'AAC 192',
       'i': 1,
+    };
+    // Its page carries out what the phone asks.
+    mac.write = (cmd) async {
+      final n = mac.now!;
+      if (cmd['op'] == 'toggle') {
+        mac.now = {...n, 'playing': n['playing'] != true};
+      }
     };
     await tester.tap(find.byIcon(Icons.skip_next_rounded).last);
     await settleCommand();
@@ -1359,6 +1437,8 @@ void main() {
     expect(find.text('1:05'), findsOneWidget);
     expect(find.byTooltip('Pause'), findsOneWidget);
     expect(find.byTooltip('Pause on Studio Mac'), findsNothing);
+    // What the computer is sent, not what this phone's own file is.
+    expect(find.textContaining('AAC 192'), findsOneWidget);
 
     // Two taps on the right side of the cover: 10 seconds on.
     final art = tester.getCenter(find.byIcon(Icons.album_rounded));
@@ -1382,7 +1462,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('close player')));
     await tester.pumpAndSettle();
     expect(find.text('Song 1'), findsOneWidget);
-    expect(find.byTooltip('Pause'), findsOneWidget);
+    expect(find.byTooltip('Play'), findsOneWidget);
     // No Previous or Next here, and no swipe: a held Pause changes the song.
     expect(find.byTooltip('Previous'), findsNothing);
     expect(find.byTooltip('Next'), findsNothing);
@@ -1390,7 +1470,7 @@ void main() {
     await tester.fling(find.text('Song 1'), const Offset(-100, 0), 850);
     await settleCommand();
     expect(mac.sent, hasLength(before));
-    await tester.tap(find.byTooltip('Pause'));
+    await tester.tap(find.byTooltip('Play'));
     await settleCommand();
     expect(mac.sent.last, {'op': 'toggle'});
     expect(p.playing, isFalse);

@@ -223,7 +223,7 @@ void main() {
       computers: computers == null
           ? null
           : ({background = false}) => computers(),
-      askPhone: (m, p, t) async {
+      askPhone: (m, p, t, {cancel}) async {
         expect(m, 'file.range');
         asked.add(p);
         if (delay > Duration.zero) await Future<void>.delayed(delay);
@@ -370,6 +370,59 @@ void main() {
     },
   );
 
+  test('a skipped song is called off on the phone too, and comes when asked '
+      'for again', () async {
+    final data = Uint8List.fromList(List.generate(300000, (i) => i % 251));
+    final asked = <Map<String, Object?>>[];
+    final lines = <String>[];
+    var stopped = 0, answers = false;
+    final blobs = RpcBlobStore();
+    final pb = MacPlayback(
+      home,
+      phoneName: () => 'Pixel',
+      phoneLive: () => true,
+      phoneRemote: () => true,
+      phoneCap: () => FormatProfile.aac192,
+      phoneConverts: () => true,
+      log: lines.add,
+      askPhone: (m, p, t, {cancel}) async {
+        asked.add(p);
+        if (!answers) {
+          await cancel; // Still converting.
+          stopped++;
+          return const RpcResult.err('cancelled', 'Cancelled');
+        }
+        final start = p['start']! as int, length = p['length']! as int;
+        final end = (start + length).clamp(0, data.length);
+        final h = blobs.put(
+          Uint8List.sublistView(data, start, end),
+          contentType: 'application/octet-stream',
+        );
+        return RpcResult.ok({'handle': h.handle, 'total': data.length});
+      },
+      takeBlob: (h) {
+        final b = blobs.get(h);
+        if (b != null) blobs.remove(h);
+        return b;
+      },
+    );
+    const ref = '/sdcard/Isobel.m4a';
+    final first = pb.prepare(ref, can: {'aac'});
+    while (asked.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    pb.drop([ref]);
+    // Wanted again before that was through: asked anew, not refused.
+    answers = true;
+    final second = pb.prepare(ref, can: {'aac'});
+    expect((await first)['dropped'], isTrue);
+    expect((await second)['url'], startsWith('/api/play/stream?k='));
+    expect(stopped, 1);
+    expect(asked, hasLength(2), reason: 'not tried again, nor the original');
+    expect(asked.every((p) => p['as'] == 'aac_192k'), isTrue);
+    expect(lines.where((l) => l.contains('Couldn')), isEmpty);
+  });
+
   test('a song only the phone holds streams through here (5.0 D2.6)', () async {
     final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
     final asked = <Map<String, Object?>>[];
@@ -489,7 +542,7 @@ void main() {
         home,
         phoneName: () => 'Pixel',
         phoneLive: () => true,
-        askPhone: (method, params, timeout) {
+        askPhone: (method, params, timeout, {cancel}) {
           if (!asked.isCompleted) asked.complete();
           return sleeping.future;
         },
@@ -923,7 +976,7 @@ void main() {
     var fail = false;
     final pb = MacPlayback(
       home,
-      askPhone: (m, p, t) async {
+      askPhone: (m, p, t, {cancel}) async {
         expect(m, 'file.range');
         asked.add(p);
         if (fail) {
@@ -974,7 +1027,7 @@ void main() {
     var sleeps = false;
     final pb = MacPlayback(
       home,
-      askPhone: (m, p, t) async =>
+      askPhone: (m, p, t, {cancel}) async =>
           const RpcResult.err('timeout', 'The phone did not answer'),
       phoneSleeps: () => sleeps,
       takeBlob: (_) => null,

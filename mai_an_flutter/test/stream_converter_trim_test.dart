@@ -17,7 +17,7 @@ void main() {
       var made = 0;
       final conv = StreamConverter(
         dir: Directory('${dir.path}/conv'),
-        toAac: (src, dst, kbps) async {
+        toAac: (src, dst, kbps, _) async {
           made++;
           File(dst)
             ..writeAsStringSync('aac${File(src).readAsStringSync()}')
@@ -59,7 +59,7 @@ void main() {
     final conv = StreamConverter(
       dir: cdir,
       keep: 2,
-      toAac: (src, dst, kbps) async {
+      toAac: (src, dst, kbps, _) async {
         File(dst)
           ..writeAsStringSync('aac')
           ..setLastModifiedSync(DateTime.utc(2024));

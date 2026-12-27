@@ -729,6 +729,7 @@ class _MisbehavingBackend implements TranscodeBackend {
     required int lowBatteryFloor,
     required int durationToleranceMs,
     Duration? lowBatteryPauseTimeout,
+    bool quickCheck = false,
     void Function(double fraction)? onProgress,
     void Function(bool paused, String? reason)? onPauseChanged,
   }) async => outcome;

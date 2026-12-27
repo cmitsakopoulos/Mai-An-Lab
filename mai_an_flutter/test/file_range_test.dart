@@ -38,6 +38,9 @@ class _TrackedFile extends Fake implements File {
 class _Call extends Fake implements RpcContext {
   @override
   bool cancelled = false;
+
+  @override
+  Future<void> get onCancel => Completer<void>().future;
 }
 
 void main() {
@@ -392,7 +395,7 @@ void main() {
           dir: Directory('${dir.path}/conv'),
           keep: keep,
           battery: () async => power,
-          toAac: (src, dst, kbps) async {
+          toAac: (src, dst, kbps, _) async {
             made.add((src, kbps));
             if (fails) {
               return const TranscodeOutcome.failure(reason: 'no encoder');
@@ -593,9 +596,10 @@ void main() {
         var cancelAfterOpen = false;
         final svc = FileRangeService(
           find: ({sha, loc, path}) async => {'path': song.path},
-          convert: (path, tier, {open}) => conv.convert(
+          convert: (path, tier, {open, cancel}) => conv.convert(
             path,
             tier,
+            cancel: cancel,
             open: (copy) {
               open!(_TrackedFile(copy, handles));
               if (cancelAfterOpen) call.cancelled = true;
@@ -668,7 +672,7 @@ void main() {
           final conv = StreamConverter(
             dir: Directory('${dir.path}/conv'),
             keep: keep,
-            toAac: (src, dst, kbps) async {
+            toAac: (src, dst, kbps, _) async {
               made.add((src, kbps));
               File(dst)
                 ..writeAsStringSync('aac-${File(src).readAsStringSync()}')

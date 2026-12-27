@@ -86,7 +86,7 @@ export function renderMini(s) {
     roadWas = !!n.onRoute;
   }
   if (was !== n.path && app.qdOpen && qdMode === 'lyrics') showLyrics();
-  npBase = n.pos + (n.playing ? n.age : 0);
+  npBase = n.pos + (runs(n) ? n.age : 0);
   npAt = performance.now();
   $('miniTitle').textContent = n.title || 'Unknown';
   $('miniTitle').title = (n.title || '') + ' · open Now playing and up next';
@@ -326,9 +326,12 @@ function miniPlaying(on) {
   $('miniPlay').setAttribute('aria-label', on ? 'Pause' : 'Play');
 }
 
+/// Whether its time moves: not while it waits for more of the song.
+const runs = n => !!n.playing && !n.loading;
+
 function npPos() {
   if (!app.NP) return 0;
-  const p = app.NP.playing ? npBase + (performance.now() - npAt) : npBase;
+  const p = runs(app.NP) ? npBase + (performance.now() - npAt) : npBase;
   return app.NP.dur ? Math.min(p, app.NP.dur) : p;
 }
 
@@ -362,7 +365,7 @@ function paintSeek(f) {
 /// While playing and in view, the fill glides every frame; the times
 /// beside it still change four times a second.
 function seekLoop() {
-  if (seekFrame || !app.NP || !app.NP.playing || npScrub || document.hidden) return;
+  if (seekFrame || !app.NP || !runs(app.NP) || npScrub || document.hidden) return;
   seekFrame = requestAnimationFrame(() => {
     seekFrame = 0;
     if (!app.NP || npScrub) return;

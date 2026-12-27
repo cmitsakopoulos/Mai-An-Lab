@@ -167,6 +167,30 @@ class TranscodeBridgeInstrumentedTest {
     }
 
     @Test
+    fun containerCheckedCopyIsWholeAndMadeFasterThanItPlays() {
+        val wavFile = File(workDir, "stream_30s.wav")
+        writeSineWav(wavFile, sampleRate = 44100, channels = 2, durationSec = 30.0)
+        val outFile = File(workDir, "stream_30s.m4a")
+
+        val startedMs = android.os.SystemClock.elapsedRealtime()
+        val res = invokeToAac(
+            jobId = "inst-stream",
+            inputPath = wavFile.absolutePath,
+            outputPath = outFile.absolutePath,
+            kbps = 192,
+            pauseOnLowBattery = false,
+            verify = "container",
+        )
+        val tookMs = android.os.SystemClock.elapsedRealtime() - startedMs
+
+        assertEquals("Stream copy failed: $res", true, res["ok"])
+        verifyPlayableAac(outFile, expectedDurationMs = 30_000L, expectedChannels = 2)
+        // Waiting on the codecs per block made this take most of the song.
+        assertTrue("30 s of audio took $tookMs ms", tookMs < 10_000L)
+        assertNoStagedFilesLeft()
+    }
+
+    @Test
     fun midFlightCancelCleansStagedOutputAndPreservesSource() {
         // Generate a longer (20 s) stereo WAV so mid-flight cancellation reliably
         // catches the active transcode loop.
@@ -404,6 +428,7 @@ class TranscodeBridgeInstrumentedTest {
         kbps: Int,
         pauseOnLowBattery: Boolean,
         lowBatteryFloor: Int = 15,
+        verify: String? = null,
     ): Map<*, *> {
         val latch = CountDownLatch(1)
         val ref = AtomicReference<Map<*, *>>()
@@ -414,6 +439,7 @@ class TranscodeBridgeInstrumentedTest {
             kbps = kbps,
             pauseOnLowBattery = pauseOnLowBattery,
             lowBatteryFloor = lowBatteryFloor,
+            verify = verify,
         ) { map ->
             ref.set(map)
             latch.countDown()
@@ -429,6 +455,7 @@ class TranscodeBridgeInstrumentedTest {
         kbps: Int,
         pauseOnLowBattery: Boolean,
         lowBatteryFloor: Int = 15,
+        verify: String? = null,
         onResult: (Map<*, *>) -> Unit,
     ) {
         val args = mapOf(
@@ -439,6 +466,7 @@ class TranscodeBridgeInstrumentedTest {
             "pauseOnLowBattery" to pauseOnLowBattery,
             "lowBatteryFloor" to lowBatteryFloor,
             "durationToleranceMs" to 500,
+            "verify" to verify,
         )
         messenger.invokeFromDart("toAac", args) { reply ->
             onResult(reply as Map<*, *>)

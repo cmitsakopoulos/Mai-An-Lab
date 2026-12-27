@@ -611,6 +611,23 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Songs convert much faster on Android for a weak connection.** The phone
+  waited on its audio chip for every small piece of a song and then checked
+  the whole copy once more, so a song could take one to three minutes to
+  start on the computer. It now waits only when there is nothing to do, and
+  stays awake until the copy is made. Downloads keep the full check.
+  *(Untested on devices.)*
+- **Skipping songs no longer blocks the ones after them.** Songs skipped
+  while they were still coming are called off on the phone too; before, each
+  one held up the next. When a song can't come, the queue goes on to the next
+  one, three times at most, unless the phone itself says no.
+  *(Untested on devices.)*
+- **The Companion's player always shows the song you chose.** While a new
+  song was being fetched, the last one could go on under the new title.
+- **Playing on the computer, controlled from the phone:** the seek bar and
+  Pause no longer jump back, a song picked on the computer has its cover, and
+  the quality shown is that of the stream, not of the phone's own file.
+  *(Untested on devices.)*
 - **The Companion's player no longer goes missing.** After something had
   played on the computer, a reloaded page hid the player while the phone was
   playing, and with it the way to switch back to the phone.

@@ -8,6 +8,19 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Streaming from the phone on a weak link (M2–M6, 2026-12-27)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| M2 | The Android converter asked each codec with a 10 ms wait, several times per block, although the codecs run by themselves. Now it hands over all it can without waiting, and waits 2 ms only when nothing moved. A copy for the computer is checked by the length its container gives (`verify: "container"`); downloads are still decoded once more in full. A wake lock (10 minutes at most, not while paused for the battery) covers the job. The log line has `encodeTook` and `totalTook`. | `TranscodeBridge.kt`, `lib/convert/transcoder.dart` (`quickCheck`), `lib/main.dart` | Android | None: `verify` is ignored there. Raul: worth a look whether `TranscodeBridge.swift` checks stream copies twice as well |
+| M3 | A conversion nobody waits for stops: at once when another song waits, else after 10 s, so an ask cut off by the link still finds its copy. | `lib/stream/stream_converter.dart`, `lib/sync/file_range_rpc.dart`, `test/stream_converter_cancel_test.dart` (new) | Android, iOS | Shared Dart |
+| M4 | The Companion calls off songs that were skipped (`POST /api/play/drop`), down to the request to the phone. A song that can't come is passed over, three in a row at most; the phone's own "no" stops there. The next song is fetched again after the queue changes. | `mai_an_core/lib/src/song_stream.dart` (`StreamDropped`), `mai_an_mac/src/playback.dart`, `live_link.dart`, `server.dart`, `ui_server.dart`, `ui/mac_player.dart` | macOS, Linux | none |
+| M5 | While a song is fetched its own title, time and state show; the last song no longer goes on beneath. Time stands still while it buffers. What the player calls the quality is what is streamed. | `mai_an_mac/src/ui/mac_player.dart`, `ui/player.dart`, `page_player.dart` | macOS, Linux | none |
+| M6 | On the phone, while the computer plays: a report from before a seek or pause is ignored for up to 3 s; a song outside the phone's queue is looked up by its uid (cover, lyrics); the quality pill shows the computer's stream and opens no menu; "Next" is empty when the computer plays something of its own. | `lib/player/computer_remote.dart`, `lib/player/ui/player_transport.dart`, `player_menus.dart`, `test/computer_remote_test.dart` | Android, iOS | Shared Dart |
+
+The conversion time is not measured yet: it needs the phone. The device test
+`containerCheckedCopyIsWholeAndMadeFasterThanItPlays` checks it; it has not run yet.
+
 ## The Companion's player, and slow conversion on the phone (M1, 2026-12-27)
 
 | ID | Change | Files | Platforms | iOS |
@@ -16,7 +29,7 @@ Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
 Checked in Firefox with the demo, and by a test.
 
-**Open: songs the phone converts for the computer take too long** (Pixel 8,
+**Songs the phone converts for the computer take too long** (see M2 and M3; Pixel 8,
 build 88, mobile data, from the link journal). The first part waits for the
 whole song: 127 s for one of 5:11 (24/96), then 52 s and 48 s for one of 3:16.
 They run one at a time, so a skipped song holds up the next. One request gave

@@ -792,8 +792,13 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     convert: Platform.isAndroid || Platform.isIOS
         ? StreamConverter(
             dir: Directory('${Directory.systemTemp.path}/stream_converted'),
-            toAac: (src, dst, kbps) =>
-                Transcoder.shared.toAac(src, dst, kbps: kbps),
+            toAac: (src, dst, kbps, cancel) => Transcoder.shared.toAac(
+              src,
+              dst,
+              kbps: kbps,
+              cancel: cancel,
+              quickCheck: true,
+            ),
             battery: () => Transcoder.shared.batteryStatus(),
           ).convert
         : null,

@@ -551,6 +551,7 @@ class CompanionServer {
     Duration timeout = const Duration(seconds: 15),
     String? device,
     String? id,
+    Future<void>? cancel,
   ]) async {
     if (method.isEmpty) {
       return const RpcResult.err('bad_args', 'Missing method name');
@@ -571,7 +572,7 @@ class CompanionServer {
     if (target == null) {
       return const RpcResult.err('offline', 'The phone is not live');
     }
-    return live.call(target, method, params, timeout, id);
+    return live.call(target, method, params, timeout, id, cancel);
   }
 
   /// New-release covers, fetched here or by the phone so the page never
@@ -1048,7 +1049,7 @@ class CompanionServer {
   late final MacPlayback playback = MacPlayback(
     home,
     ffmpeg: ffmpeg,
-    askPhone: (m, p, t) => rpcCall(m, p, t),
+    askPhone: (m, p, t, {cancel}) => rpcCall(m, p, t, null, null, cancel),
     phoneLive: () =>
         live.up && live.peers.any((p) => p.can.containsKey('file.range')),
     phoneRemote: () => live.peers.any(

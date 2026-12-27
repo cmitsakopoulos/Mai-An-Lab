@@ -487,7 +487,7 @@ void main() {
         expect(tag.album, 'In Rainbows');
         expect(tag.year, '2007');
         expect(tag.track, 1);
-        expect((tag.duration ?? 0), greaterThan(1.0));
+        expect((tag.duration ?? 0), greaterThan(_hasAfconvert() ? 1.0 : 0));
         expect(
           latin1.decode(File(outcome.finalPath).readAsBytesSync(), allowInvalid: true),
           contains('covr'),

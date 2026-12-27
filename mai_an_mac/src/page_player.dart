@@ -100,7 +100,9 @@ class PagePlayer {
       final pos = (s['pos'] as num?)?.toDouble() ?? 0;
       final age = _now().difference(at).inMilliseconds;
       final dur = (s['dur'] as num?)?.toDouble() ?? 0;
-      var p = s['playing'] == true ? pos + age : pos;
+      // Not while it waits for more of the song: its time stands still.
+      final runs = s['playing'] == true && s['loading'] != true;
+      var p = runs ? pos + age : pos;
       if (dur > 0 && p > dur) p = dur;
       now = {...s, 'pos': p.round()};
     }

@@ -144,6 +144,159 @@ assert.equal(playsHere(), false);
 ''',
   );
 
+  // Songs streamed from the phone, each prepared when the test says so.
+  const streamed = r'''
+const asks = new Map(), dropped = [], said = [], sounds = [];
+globalThis.notify = m => said.push(m);
+globalThis.nTracks = n => n + ' tracks';
+globalThis.post = async (path, body) => {
+  if (path === '/api/play/resolve') return {_ok: true, items: body.refs.map(ref => ({ref, uid: 'u-' + ref, title: ref, dur: 200, stream: true, from: 'phone', label: 'FLAC 16/44.1', format: 'flac'}))};
+  if (path === '/api/play/prepare') return new Promise(done => asks.set(body.ref, r => { asks.delete(body.ref); done({_ok: true, ...r}); }));
+  if (path === '/api/play/drop') dropped.push(...body.refs);
+  return {_ok: true};
+};
+const made = [];
+globalThis.Audio = class {
+  _src = ''; paused = true; currentTime = 0; duration = NaN; readyState = 0; on = {};
+  constructor() { made.push(this); }
+  get src() { return this._src; }
+  set src(v) { this._src = v; this.currentTime = 0; this.duration = NaN; this.readyState = 0; }
+  addEventListener(e, fn) { this.on[e] = fn; }
+  fire(e) { this.on[e]?.(); }
+  getAttribute() { return this._src; }
+  removeAttribute() { this.src = ''; }
+  load() {}
+  play() { this.paused = false; if (!this._src.startsWith('data:')) { sounds.push(this._src); this.readyState = 4; this.duration = 200; this.fire('loadedmetadata'); } return Promise.resolve(); }
+  pause() { this.paused = true; }
+};
+const settle = () => new Promise(done => setTimeout(done, 5));
+const {macPlay, macCmd, macNow} = player;
+''';
+
+  check(
+    'a song still coming shows itself, not the one before; Play, Pause and '
+    'seeking are for it',
+    streamed +
+        r'''
+await macPlay(['a', 'b']);
+await settle();
+asks.get('a')({url: '/a', format: 'aac', lossless: false, label: 'AAC 320'});
+await settle();
+const audio = made[0];
+assert.deepEqual(sounds, ['/a']);
+assert.equal(macNow().label, 'AAC 320'); // What comes, not the file.
+assert.equal(macNow().uid, 'u-a');
+audio.currentTime = 100;
+macCmd('next');
+assert.equal(macNow().title, 'b');
+assert.equal(macNow().pos, 0);
+assert.equal(macNow().loading, true);
+assert.equal(macNow().playing, true);
+macCmd('toggle');
+assert.equal(macNow().playing, false);
+macCmd('toggle');
+assert.equal(audio.src.startsWith('data:'), true);
+assert.deepEqual(sounds, ['/a']); // The song before stays silent.
+macCmd('seek', {ms: 30000});
+assert.equal(macNow().pos, 30000);
+asks.get('b')({url: '/b'});
+await settle();
+assert.deepEqual(sounds, ['/a', '/b']);
+assert.equal(audio.currentTime, 30);
+audio.readyState = 2; // It waits for more: its time stands still.
+assert.equal(macNow().loading, true);
+''',
+  );
+
+  check(
+    'the queue goes on after a song that can\'t come, three at most',
+    streamed +
+        r'''
+await macPlay(['a', 'b', 'c', 'd', 'e']);
+await settle();
+asks.get('a')({error: 'No device could send it'});
+await settle();
+assert.equal(macNow().title, 'b');
+asks.get('b')({url: '/b'});
+await settle();
+assert.deepEqual(sounds, ['/b']);
+macCmd('next');
+for (const s of ['c', 'd', 'e']) {
+  await settle();
+  asks.get(s)({error: 'No device could send it'});
+  await settle();
+}
+assert.equal(macNow().title, 'e');
+assert.equal(macNow().playing, false);
+assert.equal(said.filter(m => m.includes('couldn\'t be streamed')).length, 4);
+macCmd('play'); // Asked for again.
+await settle();
+asks.get('e')({url: '/e'});
+await settle();
+assert.equal(sounds.at(-1), '/e');
+''',
+  );
+
+  check(
+    'the phone\'s own setting saying no stops there',
+    streamed +
+        r'''
+await macPlay(['a', 'b']);
+await settle();
+asks.get('a')({error: 'Only on Wi-Fi', refused: true});
+await settle();
+assert.equal(macNow().title, 'a');
+assert.equal(macNow().playing, false);
+assert.equal(asks.size, 0);
+''',
+  );
+
+  check(
+    'songs skipped are called off, quietly; the next is asked for when the '
+    'queue changes',
+    streamed +
+        r'''
+await macPlay(['a', 'b', 'c', 'd']);
+await settle();
+const late = asks.get('a');
+macCmd('next'); macCmd('next');
+await settle();
+assert.deepEqual(dropped, ['a', 'b']);
+late({error: 'Skipped', dropped: true});
+await settle();
+assert.equal(macNow().title, 'c');
+assert.equal(macNow().loading, true);
+assert.deepEqual(said.filter(m => m.includes('streamed')), []);
+asks.get('c')({url: '/c'});
+await settle();
+assert.equal(asks.has('d'), true);
+macCmd('remove', {index: 3});
+await player.macEnqueue('queue_next', ['x']);
+await settle();
+assert.equal(asks.has('x'), true);
+assert.deepEqual(dropped, ['a', 'b', 'd']);
+''',
+  );
+
+  check(
+    'a stream this computer no longer keeps is opened again, once',
+    streamed +
+        r'''
+await macPlay(['a']);
+await settle();
+asks.get('a')({url: '/a'});
+await settle();
+const audio = made[0];
+audio.currentTime = 42;
+audio.fire('error');
+await settle();
+asks.get('a')({url: '/a2'});
+await settle();
+assert.equal(sounds.at(-1), '/a2');
+assert.equal(audio.currentTime, 42);
+''',
+  );
+
   check('a newer selection wins when the previous lookup finishes later', r'''
 const first = hand('a');
 const second = hand('b');

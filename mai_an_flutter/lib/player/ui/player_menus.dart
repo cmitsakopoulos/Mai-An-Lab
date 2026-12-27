@@ -177,7 +177,25 @@ class _QualityButtonState extends State<QualityButton> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<_Menus>(
+  Widget build(BuildContext context) {
+    // The phone's own queue waits: its file says nothing about what the
+    // computer plays, and picking a copy of it would change nothing there.
+    if (PlayerTransport(widget.player).remote case final computer?) {
+      final now = computer.now;
+      final label = [
+        now?['label'],
+        now?['format'],
+      ].whereType<String>().where((s) => s.isNotEmpty).firstOrNull;
+      return _pill(
+        context,
+        label: label ?? 'Quality',
+        color: context.tones.dim,
+      );
+    }
+    return _here();
+  }
+
+  Widget _here() => FutureBuilder<_Menus>(
     future: _load(),
     builder: (context, snap) {
       final list = snap.data?.copies ?? const <CopyChoice>[];
@@ -200,69 +218,74 @@ class _QualityButtonState extends State<QualityButton> {
           : can && choice
           ? context.tones.text.withValues(alpha: .82)
           : context.tones.dim;
-      return Semantics(
-        button: can,
-        label: yours ? 'Quality: $label, your choice' : 'Quality: $label',
+      return _pill(
+        context,
+        label: label,
+        color: color,
+        yours: yours,
         onTap: can ? _open : null,
-        excludeSemantics: true,
-        child: GestureDetector(
-          // All of its box takes the tap; the pill in it is smaller.
-          behavior: HitTestBehavior.opaque,
-          onTap: can ? _open : null,
-          child: Align(
+      );
+    },
+  );
+
+  Widget _pill(
+    BuildContext context, {
+    required String label,
+    required Color color,
+    bool yours = false,
+    VoidCallback? onTap,
+  }) => Semantics(
+    button: onTap != null,
+    label: yours ? 'Quality: $label, your choice' : 'Quality: $label',
+    onTap: onTap,
+    excludeSemantics: true,
+    child: GestureDetector(
+      // All of its box takes the tap; the pill in it is smaller.
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        widthFactor: 1,
+        heightFactor: 1,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: QualityButton.reach),
+          // A long one gives a little on a narrow phone.
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            widthFactor: 1,
-            heightFactor: 1,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                vertical: QualityButton.reach,
+            child: DecoratedBox(
+              decoration: ShapeDecoration(
+                shape: const StadiumBorder(),
+                color: context.tones.text.withValues(alpha: .09),
               ),
-              // A long one gives a little on a narrow phone.
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: DecoratedBox(
-                  decoration: ShapeDecoration(
-                    shape: const StadiumBorder(),
-                    color: context.tones.text.withValues(alpha: .09),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (yours)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: Icon(Icons.tune_rounded, size: 11, color: color),
+                      ),
+                    _QualityText(
+                      label: label,
+                      rate: _rate,
+                      style: TextStyle(
+                        color: color,
+                        fontSize: 11,
+                        height: 1.2,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (yours)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 4),
-                            child: Icon(
-                              Icons.tune_rounded,
-                              size: 11,
-                              color: color,
-                            ),
-                          ),
-                        _QualityText(
-                          label: label,
-                          rate: _rate,
-                          style: TextStyle(
-                            color: color,
-                            fontSize: 11,
-                            height: 1.2,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  ],
                 ),
               ),
             ),
           ),
         ),
-      );
-    },
+      ),
+    ),
   );
 }
 

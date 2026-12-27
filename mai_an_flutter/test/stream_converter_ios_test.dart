@@ -105,7 +105,8 @@ void main() {
     final t = transcoder();
     return StreamConverter(
       dir: Directory('${dir.path}/conv'),
-      toAac: (src, dst, kbps) => t.toAac(src, dst, kbps: kbps),
+      toAac: (src, dst, kbps, cancel) =>
+          t.toAac(src, dst, kbps: kbps, cancel: cancel),
       battery: () => t.batteryStatus(),
       keep: keep,
     );

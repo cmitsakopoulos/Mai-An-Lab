@@ -1,9 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/catalogue.dart' show DeviceRecord, DeviceRole;
 
-import '../stream/stream_path.dart' show streamedSong;
+import '../stream/stream_path.dart' show streamPath, streamedSong;
 import '../sync/companion_client.dart' show ComputerPlayerRefused;
 import 'player_controller.dart';
 import 'queue_entry.dart';
@@ -217,13 +218,14 @@ class ComputerRemote extends ChangeNotifier {
   /// This phone finds covers as it plays songs. The computer's it has to be
   /// asked for, with the next one so that it is there in time.
   void _findCovers() {
-    final at = !active
-        ? null
-        : now == null
-        ? player.queue.currentIndex
-        : currentQueueIndex;
-    if (at == null || at < 0) return;
-    final rows = player.queue.entries.skip(at).take(2).toList();
+    if (!active) return;
+    final at = now == null ? player.queue.currentIndex : currentQueueIndex;
+    final rows = [
+      if (at == null)
+        ?reportedRow
+      else if (at >= 0)
+        ...player.queue.entries.skip(at).take(2),
+    ];
     final of = rows.map((row) => row.src).join('\n');
     if (rows.isEmpty || of == _coversOf) return;
     _coversOf = of;
@@ -237,6 +239,30 @@ class ComputerRemote extends ChangeNotifier {
       );
     }
   }
+
+  /// The song the computer plays as a row of this phone's, to look up its
+  /// cover and words by: also one that isn't in the phone's queue (picked on
+  /// the computer). The computer's own files mean nothing here, so those go
+  /// by the song's uid.
+  QueueEntry? get reportedRow {
+    final n = active ? now : null;
+    final path = n?['path'], uid = n?['uid'];
+    if (n == null || path is! String || path.isEmpty) return null;
+    final of = (path, uid, n['title'], n['artist'], n['album']);
+    if (_reportedOf == of) return _reportedRow;
+    _reportedOf = of;
+    return _reportedRow = QueueEntry({
+      'path': uid is String && uid.isNotEmpty && !File(path).existsSync()
+          ? streamPath(uid)
+          : path,
+      'track_title': ?n['title'],
+      'artist_name': ?n['artist'],
+      'album_title': ?n['album'],
+    });
+  }
+
+  Object? _reportedOf;
+  QueueEntry? _reportedRow;
 
   void _invalidateReads() {
     _read++;
@@ -448,7 +474,7 @@ class ComputerRemote extends ChangeNotifier {
       _reconnecting = false;
       _lostSince = null;
       open = true;
-      if (_acceptSelectionReport(reported)) now = reported;
+      if (_acceptSelectionReport(reported)) now = _afterCommand(reported);
       final told = _told;
       if (told != null && told.$1 == _state && mapEquals(told.$2, _song)) {
         _time.tell();
@@ -569,6 +595,7 @@ class ComputerRemote extends ChangeNotifier {
         return;
       }
       _invalidateReads();
+      _asked = null;
       final n = now;
       // Shown at once, not after the computer's next report.
       if (n != null && op == 'toggle') {
@@ -584,6 +611,23 @@ class ComputerRemote extends ChangeNotifier {
       }
       try {
         await l.send({'op': op, ...extra});
+        if (session == _session && n != null) {
+          _asked = switch (op) {
+            'toggle' => (
+              at: _clock(),
+              of: n,
+              playing: now?['playing'],
+              ms: null,
+            ),
+            'seek' => (
+              at: _clock(),
+              of: n,
+              playing: null,
+              ms: (extra['ms'] as num?)?.round(),
+            ),
+            _ => null,
+          };
+        }
       } catch (e) {
         if (session == _session) {
           if (op == 'toggle' || op == 'seek') now = n;
@@ -596,6 +640,43 @@ class ComputerRemote extends ChangeNotifier {
     if (session == _session && identical(sent, _sent)) {
       await _tick(force: true, system: system);
     }
+  }
+
+  /// The seek or pause sent last. The computer takes a command before its
+  /// page has carried it out, so its next report can still be from before,
+  /// and the time or the button would jump back.
+  ({DateTime at, Map<String, Object?> of, Object? playing, int? ms})? _asked;
+  static const _settles = Duration(seconds: 3);
+
+  /// [report], with what was just asked for in place of what was before it.
+  Map<String, Object?> _afterCommand(Map<String, Object?> report) {
+    final asked = _asked;
+    if (asked == null) return report;
+    final since = _clock().difference(asked.at);
+    final same = const [
+      'path',
+      'i',
+      'title',
+    ].every((k) => report[k] == asked.of[k]);
+    if (!same || since > _settles) {
+      _asked = null;
+      return report;
+    }
+    if (asked.ms case final to?) {
+      final pos = (report['pos'] as num?)?.round() ?? 0;
+      final least = to - 1500, most = to + since.inMilliseconds + 1500;
+      if (pos < least || pos > most) {
+        return {...report, 'pos': livePosition.inMilliseconds};
+      }
+    } else if (report['playing'] != asked.playing) {
+      return {
+        ...report,
+        'playing': asked.playing,
+        'pos': livePosition.inMilliseconds,
+      };
+    }
+    _asked = null;
+    return report;
   }
 
   // Listener requests for this phone while the Mac has the queue. Insert

@@ -92,6 +92,12 @@ class StreamRefused extends StreamNotNow {
       e is StreamRefused || (e is StreamFailed && e.cause is StreamRefused);
 }
 
+/// Nobody waits for it any more: the player went on to another song. Not a
+/// failure: the device isn't asked again, and the next one isn't tried.
+class StreamDropped extends StreamNotNow {
+  const StreamDropped() : super('Skipped');
+}
+
 /// Called whenever a range is fetched over the network from [from].
 typedef RangeFetched =
     void Function(int bytes, int durationMs, RangeSource from, int total);
@@ -191,6 +197,15 @@ class SongStream {
     _reader++;
     _revision++;
     _ahead.clear();
+  }
+
+  int _halts = 0;
+
+  /// Ends every [read] going on: the player skipped this song, and what it
+  /// still asks for would only slow the next one. A later read starts anew.
+  void halt() {
+    _halts++;
+    stopReadAhead();
   }
 
   /// How much to ask the device sending now for.
@@ -303,7 +318,9 @@ class SongStream {
     final reader = ahead ? ++_reader : 0;
     if (ahead) _focus(start);
     var at = start;
+    final halts = _halts;
     while (at < end) {
+      if (halts != _halts) throw const StreamDropped();
       final held = _e.heldUntil(at);
       final bytes = held == null
           ? await _readMissing(at, end, ahead)
@@ -407,7 +424,7 @@ class SongStream {
         return r;
       } catch (e) {
         if (timed && e is TimeoutException) pace.gaveUp(ask);
-        if (speculative) rethrow;
+        if (speculative || e is StreamDropped) rethrow;
         lastError = '$e';
         lastFrom = s;
         lastCause = e;
