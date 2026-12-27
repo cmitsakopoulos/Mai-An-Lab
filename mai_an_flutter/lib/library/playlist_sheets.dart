@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../core/text_fold.dart';
 import '../data/library_repository.dart';
+import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'smart_playlists.dart';
@@ -612,21 +613,52 @@ class _SmartBuilderState extends State<_SmartBuilder> {
             style: TextStyle(color: context.tones.dim),
           );
         }
-        return DropdownMenu<String>(
-          initialSelection: _genre,
-          expandedInsets: EdgeInsets.zero,
-          hintText: 'Choose a genre',
-          enableFilter: true,
-          requestFocusOnTap: true,
-          menuHeight: 320,
-          dropdownMenuEntries: [
-            for (final g in list) DropdownMenuEntry(value: g, label: g),
-          ],
-          onSelected: (g) => setState(() {
-            _genre = g;
-            _suggest();
-            if (g != null) _step = 3;
-          }),
+        final chosen = _genre;
+        // The menu grows out of the row, so it needs the row's context.
+        return Builder(
+          builder: (row) => Material(
+            color: context.tones.surface2,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Tokens.radiusCard),
+              side: BorderSide(color: context.tones.edge),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              leading: Icon(
+                CategoryIcons.genre,
+                color: CategoryPalette.of(context).genre,
+              ),
+              title: Text(
+                chosen ?? 'Choose a genre',
+                style: TextStyle(
+                  color: chosen == null
+                      ? context.tones.dim
+                      : context.tones.text,
+                ),
+              ),
+              trailing: Icon(
+                Icons.expand_more_rounded,
+                color: context.tones.dim,
+              ),
+              onTap: () async {
+                final g = await showAnchoredMenu<String>(
+                  row,
+                  selected: chosen,
+                  width: row.size!.width,
+                  filterHint: 'Find a genre',
+                  items: [
+                    for (final g in list) AnchoredMenuItem(value: g, label: g),
+                  ],
+                );
+                if (g == null || !mounted) return;
+                setState(() {
+                  _genre = g;
+                  _suggest();
+                  _step = 3;
+                });
+              },
+            ),
+          ),
         );
       },
     ),

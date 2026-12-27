@@ -7,6 +7,7 @@ import '../player/player_controller.dart';
 import '../ui/sliding_segmented.dart';
 import '../ui/expandable_tile.dart';
 import '../ui/tokens.dart';
+import '../ui/tree_lines.dart';
 import 'browse_controller.dart';
 import 'genre_colors.dart';
 import 'library_pictures.dart';
@@ -196,18 +197,40 @@ class _BrowseRowState extends State<_BrowseRow> {
   }
 
   @override
-  Widget build(BuildContext context) => _drawn ??= _draw(widget.node);
+  Widget build(BuildContext context) => _drawn ??= _joined(widget.node);
 
   // What a tap does is read from [widget] then, not kept from when the row
   // was drawn.
   BrowseList get _list => widget.list;
   void _toggle() => _list.controller.toggle(widget.node);
 
+  /// The row with the lines that join it to those it is under and those
+  /// under it.
+  Widget _joined(BrowseNode n) {
+    final row = _draw(n);
+    if (n is PlaylistNode) return row;
+    return ValueListenableBuilder(
+      valueListenable: LibraryPictures.artists,
+      builder: (context, pictures, row) => TreeLines(
+        above: [
+          for (final (node, :goesOn) in _list.controller.above(n))
+            (color: _accentOf(context, node), goesOn: goesOn),
+        ],
+        open: widget.expanded && _list.controller.hasRows(n),
+        color: _accentOf(context, n),
+        icon: n is ArtistNode && pictures.isNotEmpty ? _picture : 24,
+        child: row!,
+      ),
+      child: row,
+    );
+  }
+
   Widget _draw(BrowseNode n) {
     final library = _list.controller.library;
     return switch (n) {
       GenreNode(:final genre) => _GenreTile(
         genre: genre,
+        accent: _accentOf(context, n),
         expanded: widget.expanded,
         onTap: _toggle,
         onPlay: () => _list.onPlayGenre(genre),
@@ -255,6 +278,23 @@ class _BrowseRowState extends State<_BrowseRow> {
   }
 }
 
+/// How large an artist's picture is.
+const _picture = 40.0;
+
+/// The colour of a row that opens, once it is open.
+Color _accentOf(BuildContext context, BrowseNode n) {
+  final palette = CategoryPalette.of(context);
+  return switch (n) {
+    // Per-genre hues only in Multi-Color; otherwise the category colour.
+    GenreNode(:final genre) when palette.style == CategoryStyle.multi =>
+      context.tones.ink(genreColor(genre.name)),
+    GenreNode() => palette.genre,
+    ArtistNode() => palette.artist,
+    AlbumNode() || TrackNode() => palette.album,
+    PlaylistNode() => palette.playlist,
+  };
+}
+
 /// The rows, unfolding from under the one that was opened and folding back
 /// under it. Only as many as fit the screen move, as one block: the rest wait
 /// below it until it is done, so a genre of a thousand artists opens as easily
@@ -282,6 +322,17 @@ class _FoldingRowsState extends State<_FoldingRows>
   late final AnimationController _size;
   late final _eased = _size.drive(CurveTween(curve: Tokens.curveIn));
 
+  /// Opening, the rows are there halfway, and the line that joins them runs
+  /// on down ([TreeLines]).
+  late final _unfolded = _size.drive(
+    CurveTween(curve: const Interval(0, .52, curve: Tokens.curveIn)),
+  );
+  late final _line = _size.drive(
+    CurveTween(curve: const Interval(.1, 1, curve: Curves.easeOutQuad)),
+  );
+  late final _closing = ReverseAnimation(_eased);
+  final _block = GlobalKey();
+
   /// The fold under way. One from before this list was shown is over.
   Fold? _fold;
 
@@ -296,8 +347,7 @@ class _FoldingRowsState extends State<_FoldingRows>
   @override
   void initState() {
     super.initState();
-    _size = AnimationController(vsync: this, duration: Tokens.motionBase)
-      ..addStatusListener(_done);
+    _size = AnimationController(vsync: this)..addStatusListener(_done);
   }
 
   void _done(AnimationStatus status) {
@@ -316,7 +366,9 @@ class _FoldingRowsState extends State<_FoldingRows>
       return;
     }
     _fold = fold;
-    _size.forward(from: 0);
+    _size
+      ..duration = fold.open ? TreeReveal.opening : TreeReveal.closing
+      ..forward(from: 0);
   }
 
   @override
@@ -355,6 +407,7 @@ class _FoldingRowsState extends State<_FoldingRows>
         itemBuilder: (context, i) => widget.row(rows[i]),
       );
     }
+    final closing = _closing;
     final fits = (MediaQuery.sizeOf(context).height / _least).ceil();
     // Those being opened are in the rows already; those being closed aren't.
     final skip = fold.open ? fold.rows.length : 0;
@@ -368,12 +421,17 @@ class _FoldingRowsState extends State<_FoldingRows>
           ? IgnorePointer(
               ignoring: !fold.open,
               child: SizeTransition(
-                sizeFactor: fold.open ? _eased : ReverseAnimation(_eased),
+                sizeFactor: fold.open ? _unfolded : closing,
                 alignment: Alignment.topCenter,
-                child: Column(
-                  children: [
-                    for (final r in fold.rows.take(fits)) widget.row(r),
-                  ],
+                child: TreeReveal(
+                  line: fold.open ? _line : closing,
+                  block: _block,
+                  child: Column(
+                    key: _block,
+                    children: [
+                      for (final r in fold.rows.take(fits)) widget.row(r),
+                    ],
+                  ),
                 ),
               ),
             )
@@ -392,23 +450,20 @@ String _withGrey(String text, int grey, int here) => grey == 0
 class _GenreTile extends StatelessWidget {
   const _GenreTile({
     required this.genre,
+    required this.accent,
     required this.expanded,
     required this.onTap,
     required this.onPlay,
   });
 
   final GenreRow genre;
+  final Color accent;
   final bool expanded;
   final VoidCallback onTap;
   final VoidCallback onPlay;
 
   @override
   Widget build(BuildContext context) {
-    final palette = CategoryPalette.of(context);
-    // Per-genre hues only in Multi-Color; otherwise the category colour.
-    final accent = palette.style == CategoryStyle.multi
-        ? context.tones.ink(genreColor(genre.name))
-        : palette.genre;
     return ExpandableTile(
       icon: CategoryIcons.genre,
       accent: accent,
@@ -419,7 +474,6 @@ class _GenreTile extends StatelessWidget {
           '${genre.artistCount} artists  ·  ${genre.albumCount} albums  ·  '
           '${genre.trackCount} tracks',
       expanded: expanded,
-      tint: 0.07,
       trailing: [
         IconButton(
           icon: const Icon(Icons.play_arrow_rounded, size: 20),
@@ -470,9 +524,9 @@ class _ArtistTile extends StatelessWidget {
       icon: CategoryIcons.artist,
       leading: pictures.isEmpty
           ? null
-          : LibraryPicture(pictures[artist.id], size: 40, artist: true),
+          : LibraryPicture(pictures[artist.id], size: _picture, artist: true),
       accent: palette.artist,
-      indent: depth * 16.0,
+      indent: depth * TreeLines.step,
       title: artist.displayName,
       titleLines: 3,
       subtitle: _withGrey(
@@ -482,7 +536,6 @@ class _ArtistTile extends StatelessWidget {
         artist.trackCount ?? 0,
       ),
       expanded: expanded,
-      tint: 0.07,
       trailing: const [],
       onTap: onTap,
       onLongPress: onLongPress,
@@ -515,7 +568,7 @@ class _AlbumTile extends StatelessWidget {
     return ExpandableTile(
       icon: CategoryIcons.album,
       accent: palette.album,
-      indent: depth * 20.0,
+      indent: depth * TreeLines.step,
       title: album.displayTitle,
       titleLines: 3,
       subtitle: grey == 0
@@ -527,7 +580,6 @@ class _AlbumTile extends StatelessWidget {
               album.trackCount ?? 0,
             ),
       expanded: expanded,
-      tint: 0.06,
       trailing: const [],
       onTap: onTap,
       onLongPress: onLongPress,

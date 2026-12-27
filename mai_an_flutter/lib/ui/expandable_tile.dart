@@ -1,29 +1,120 @@
 import 'package:flutter/material.dart';
 
 import 'media_row.dart' show RowLook;
+import 'press_wave.dart';
 import 'tokens.dart';
 
-/// The chevron that turns a quarter when a Library or Search row opens.
-class ExpandChevron extends StatelessWidget {
+/// The chevron of everything that opens in place: it turns a quarter, and as
+/// it opens a soft wave in [accent] runs out from it. That is the row's answer
+/// to the tap; the row itself stays as it is ([QuietPress]). A screen reader
+/// hears from it whether the row is open. At rest it holds no animation.
+class ExpandChevron extends StatefulWidget {
   const ExpandChevron({
     super.key,
     required this.expanded,
     required this.accent,
+    this.size = 18,
   });
   final bool expanded;
   final Color accent;
+  final double size;
 
   @override
-  Widget build(BuildContext context) => AnimatedRotation(
-    turns: expanded ? 0.25 : 0,
-    duration: Tokens.motionBase,
-    curve: Curves.decelerate,
-    child: Icon(
-      Icons.chevron_right_rounded,
-      size: 18,
-      color: expanded ? accent : context.tones.dim,
-    ),
+  State<ExpandChevron> createState() => _ExpandChevronState();
+}
+
+class _ExpandChevronState extends State<ExpandChevron>
+    with SingleTickerProviderStateMixin {
+  /// Made the first time it opens: most rows of a list never do.
+  AnimationController? _wave;
+
+  @override
+  void didUpdateWidget(ExpandChevron oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.expanded == widget.expanded) return;
+    if (widget.expanded && !MediaQuery.disableAnimationsOf(context)) {
+      (_wave ??= AnimationController(
+        vsync: this,
+        duration: Tokens.motionWave,
+      )).forward(from: 0);
+    } else {
+      _wave?.value = 1;
+    }
+  }
+
+  @override
+  void dispose() {
+    _wave?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wave = _wave;
+    return Semantics(
+      expanded: widget.expanded,
+      child: CustomPaint(
+        painter: wave == null ? null : _WavePainter(wave, widget.accent),
+        child: AnimatedRotation(
+          turns: widget.expanded ? 0.25 : 0,
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : Tokens.motionBase,
+          curve: Curves.decelerate,
+          child: Icon(
+            Icons.chevron_right_rounded,
+            size: widget.size,
+            color: widget.expanded ? widget.accent : context.tones.dim,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WavePainter extends CustomPainter {
+  _WavePainter(this.wave, this.color) : super(repaint: wave);
+
+  final Animation<double> wave;
+  final Color color;
+
+  /// It reaches a little past the chevron and takes no room in the layout.
+  @override
+  void paint(Canvas canvas, Size size) => paintWave(
+    canvas,
+    size.center(Offset.zero),
+    size.shortestSide * .3,
+    size.shortestSide * 1.3,
+    wave.value,
+    PressWave.colorOf(color),
   );
+
+  @override
+  bool shouldRepaint(_WavePainter old) =>
+      old.wave != wave || old.color != color;
+}
+
+/// Rows in it don't light up under a finger. For those that open in place,
+/// where the [ExpandChevron] answers. The keyboard's focus still shows.
+class QuietPress extends StatelessWidget {
+  const QuietPress({super.key, required this.child});
+
+  final Widget child;
+
+  /// One quiet theme for each theme, not one for each row.
+  static final _quiet = Expando<ThemeData>();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Theme(
+      data: _quiet[theme] ??= theme.copyWith(
+        splashFactory: NoSplash.splashFactory,
+        highlightColor: Colors.transparent,
+      ),
+      child: child,
+    );
+  }
 }
 
 /// A row that opens inline onto its children: icon, title, subtitle,
@@ -41,7 +132,6 @@ class ExpandableTile extends StatelessWidget {
     this.titleLines = 1,
     required this.subtitle,
     required this.expanded,
-    this.tint = 0.07,
     this.trailing = const [],
     required this.onTap,
     this.onLongPress,
@@ -57,9 +147,6 @@ class ExpandableTile extends StatelessWidget {
   final String subtitle;
   final bool expanded;
 
-  /// Background opacity of the accent while open (artist, genre 0.07;
-  /// album 0.06).
-  final double tint;
   final List<Widget> trailing;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
@@ -68,52 +155,55 @@ class ExpandableTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isSearch = look == RowLook.search;
-    return ListTile(
-      contentPadding: EdgeInsets.only(
-        left: (isSearch ? (expanded ? 12.0 : 0.0) : 16.0) + indent,
-        right: isSearch ? (expanded ? 8.0 : 0.0) : 12.0,
-      ),
-      tileColor: expanded && !isSearch ? accent.withValues(alpha: tint) : null,
-      // Neutral at rest, the category colour once open: a long list stays
-      // calm and the open branch stands out.
-      leading:
-          leading ??
-          AnimatedSwitcher(
-            duration: Tokens.motionFast,
-            child: Icon(
-              icon,
-              key: ValueKey(expanded),
-              color: expanded ? accent : context.tones.dim,
+    final theme = Theme.of(context);
+    return QuietPress(
+      child: ListTile(
+        contentPadding: EdgeInsets.only(
+          left: (isSearch ? (expanded ? 12.0 : 0.0) : 16.0) + indent,
+          right: isSearch ? (expanded ? 8.0 : 0.0) : 12.0,
+        ),
+        // Neutral at rest, the category colour once open: a long list stays
+        // calm and the open branch stands out.
+        leading:
+            leading ??
+            AnimatedSwitcher(
+              duration: Tokens.motionFast,
+              child: Icon(
+                icon,
+                key: ValueKey(expanded),
+                color: expanded ? accent : context.tones.dim,
+              ),
             ),
+        title: Text(
+          title,
+          maxLines: titleLines,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: context.tones.text,
+            fontSize: isSearch ? 16 : 14,
+            fontWeight: FontWeight.w600,
           ),
-      title: Text(
-        title,
-        maxLines: titleLines,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: context.tones.text,
-          fontSize: isSearch ? 16 : 14,
-          fontWeight: FontWeight.w600,
         ),
-      ),
-      subtitle: Text(
-        subtitle,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: context.tones.dim,
-          fontSize: isSearch ? 13 : 12,
+        subtitle: Text(
+          subtitle,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: context.tones.dim,
+            fontSize: isSearch ? 13 : 12,
+          ),
         ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Buttons of their own, which do light up.
+            for (final own in trailing) Theme(data: theme, child: own),
+            ExpandChevron(expanded: expanded, accent: accent),
+          ],
+        ),
+        onTap: onTap,
+        onLongPress: onLongPress,
       ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ...trailing,
-          ExpandChevron(expanded: expanded, accent: accent),
-        ],
-      ),
-      onTap: onTap,
-      onLongPress: onLongPress,
     );
   }
 }

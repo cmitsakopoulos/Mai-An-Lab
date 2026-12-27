@@ -86,6 +86,73 @@ void main() {
     expect(find.byType(ExpandChevron), findsOneWidget);
   });
 
+  testWidgets('a row that opens answers with a wave, not by lighting up', (
+    tester,
+  ) async {
+    Future<void> pump(bool expanded) => tester.pumpWidget(
+      host(
+        ExpandableTile(
+          icon: Icons.album,
+          accent: Colors.amber,
+          indent: 0,
+          title: 'Tones',
+          subtitle: '3 tracks',
+          expanded: expanded,
+          trailing: const [Text('own')],
+          onTap: () {},
+        ),
+      ),
+    );
+    CustomPainter? wave() => tester
+        .widget<CustomPaint>(
+          find
+              .descendant(
+                of: find.byType(ExpandChevron),
+                matching: find.byType(CustomPaint),
+              )
+              .first,
+        )
+        .painter;
+
+    await pump(false);
+    expect(wave(), isNull, reason: 'nothing is kept for a row never opened');
+    final row = Theme.of(tester.element(find.text('Tones')));
+    expect(row.splashFactory, NoSplash.splashFactory);
+    expect(row.highlightColor, Colors.transparent);
+    // A button in the row still lights up.
+    final own = Theme.of(tester.element(find.text('own')));
+    expect(own.splashFactory, isNot(NoSplash.splashFactory));
+
+    final size = tester.getSize(find.byType(ExpandableTile));
+    await pump(true);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(wave(), isNotNull);
+    expect(tester.hasRunningAnimations, isTrue);
+    expect(tester.getSize(find.byType(ExpandableTile)), size);
+    await tester.pumpAndSettle();
+    expect(tester.hasRunningAnimations, isFalse);
+  });
+
+  testWidgets('Reduce Motion: the chevron turns at once, without a wave', (
+    tester,
+  ) async {
+    // One theme: a new one would fade in, which is an animation too.
+    final theme = Tokens.theme();
+    Future<void> pump(bool open) => tester.pumpWidget(
+      MaterialApp(
+        theme: theme,
+        home: MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: ExpandChevron(expanded: open, accent: Colors.amber),
+        ),
+      ),
+    );
+    await pump(false);
+    await pump(true);
+    await tester.pump();
+    expect(tester.hasRunningAnimations, isFalse);
+  });
+
   testWidgets('TrackRow is a MediaRow: duration, grey, selection', (
     tester,
   ) async {

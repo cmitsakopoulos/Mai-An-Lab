@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/notify.dart';
 import '../settings/settings_page.dart';
+import '../ui/expandable_tile.dart' show ExpandChevron, QuietPress;
 import '../ui/frost.dart';
 import '../ui/page_header.dart';
 import '../ui/reveal.dart';
@@ -1233,57 +1234,64 @@ class _ToolTrailState extends State<_ToolTrail> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: () => setState(() => _open = !_open),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.build_circle_outlined,
-                  size: 14,
-                  color: context.tones.textTertiary,
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  failed > 0 ? '$label · $failed failed' : label,
-                  style: TextStyle(
+        QuietPress(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => setState(() => _open = !_open),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.build_circle_outlined,
+                    size: 14,
                     color: context.tones.textTertiary,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w500,
                   ),
-                ),
-                Icon(
-                  _open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
-                  size: 16,
-                  color: context.tones.textTertiary,
-                ),
-              ],
+                  const SizedBox(width: 5),
+                  Text(
+                    failed > 0 ? '$label · $failed failed' : label,
+                    style: TextStyle(
+                      color: context.tones.textTertiary,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  ExpandChevron(
+                    expanded: _open,
+                    accent: widget.accent,
+                    size: 16,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-        if (_open)
-          Padding(
-            padding: const EdgeInsets.only(left: 2, top: 2, bottom: 2),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final t in widget.tools)
-                  _ToolRow(
-                    label: '${t['label'] ?? t['name'] ?? ''}',
-                    summary: '${t['summary'] ?? ''}',
-                    state: t['ok'] == false
-                        ? ToolStepState.failed
-                        : ToolStepState.done,
-                    accent: widget.accent,
-                    dense: true,
+        Reveal(
+          child: !_open
+              ? null
+              : Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.only(left: 2, top: 2, bottom: 2),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final t in widget.tools)
+                        _ToolRow(
+                          label: '${t['label'] ?? t['name'] ?? ''}',
+                          summary: '${t['summary'] ?? ''}',
+                          state: t['ok'] == false
+                              ? ToolStepState.failed
+                              : ToolStepState.done,
+                          accent: widget.accent,
+                          dense: true,
+                        ),
+                    ],
                   ),
-              ],
-            ),
-          ),
+                ),
+        ),
       ],
     );
   }

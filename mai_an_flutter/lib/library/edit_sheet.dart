@@ -598,6 +598,7 @@ class _EditSheetState extends State<EditSheet> {
               final picked = await showAnchoredMenu<String>(
                 context,
                 selected: _country,
+                filterHint: 'Find a country',
                 items: [
                   const AnchoredMenuItem(value: '', label: 'None'),
                   for (final c in here)

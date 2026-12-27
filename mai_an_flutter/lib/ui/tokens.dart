@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 
+import 'press_wave.dart';
+
 /// Port of StreamripApp/ui/tokens.py (Apple HIG dark palette).
 abstract final class Tokens {
   static const bg = Color(0xFF000000);
@@ -111,6 +113,9 @@ abstract final class Tokens {
   /// One song giving way to another: cover, background, names and the road
   /// all take this long, so it reads as one change.
   static const motionSong = Duration(milliseconds: 420);
+
+  /// The wave out of a chevron as its row opens.
+  static const motionWave = Duration(milliseconds: 560);
   static const curveIn = Curves.easeOutCubic;
   static const curveOut = Curves.easeInCubic;
 
@@ -190,6 +195,9 @@ abstract final class Tokens {
       return ThemeData(
         colorScheme: scheme,
         extensions: [palette],
+        splashFactory: PressWave.factory,
+        splashColor: PressWave.colorOf(accentColor),
+        highlightColor: Colors.transparent,
         scaffoldBackgroundColor: tones.bg,
         dividerColor: tones.edge,
         inputDecorationTheme: input,
@@ -198,6 +206,10 @@ abstract final class Tokens {
     return ThemeData(
       colorScheme: scheme,
       extensions: [palette],
+      // A press answers under the finger; the row doesn't light up.
+      splashFactory: PressWave.factory,
+      splashColor: PressWave.colorOf(accentColor),
+      highlightColor: Colors.transparent,
       scaffoldBackgroundColor: tones.bg,
       appBarTheme: AppBarTheme(
         backgroundColor: tones.bg,

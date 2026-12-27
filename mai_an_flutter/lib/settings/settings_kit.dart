@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../ui/anchored_menu.dart';
 import '../ui/app_switch.dart';
+import '../ui/expandable_tile.dart' show ExpandChevron, QuietPress;
 import '../ui/frost.dart';
 import '../ui/reveal.dart';
 import '../ui/tokens.dart';
@@ -886,21 +887,18 @@ class _SettingsDisclosureState extends State<SettingsDisclosure> {
         Semantics(
           button: true,
           expanded: _open,
-          child: SettingsTile(
-            title: widget.title,
-            subtitle: widget.subtitle,
-            titleColor: context.tones.dim,
-            trailing: AnimatedRotation(
-              turns: _open ? 0.25 : 0,
-              duration: Tokens.motionBase,
-              curve: Curves.decelerate,
-              child: Icon(
-                Icons.chevron_right_rounded,
+          child: QuietPress(
+            child: SettingsTile(
+              title: widget.title,
+              subtitle: widget.subtitle,
+              titleColor: context.tones.dim,
+              trailing: ExpandChevron(
+                expanded: _open,
+                accent: accent,
                 size: 20,
-                color: _open ? accent : context.tones.dim,
               ),
+              onTap: () => setState(() => _open = !_open),
             ),
-            onTap: () => setState(() => _open = !_open),
           ),
         ),
         Reveal(

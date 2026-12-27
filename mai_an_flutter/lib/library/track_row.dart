@@ -27,7 +27,7 @@ class TrackRow extends StatelessWidget {
   final Track track;
   final bool playing;
 
-  /// Tree depth under an artist or album row: 16 px of indent per level.
+  /// Tree depth under an artist or album row.
   final int depth;
 
   /// Listed under its album (`album_context`): the subtitle leaves the album

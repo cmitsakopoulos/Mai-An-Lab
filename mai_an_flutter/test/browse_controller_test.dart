@@ -144,6 +144,44 @@ void main() {
     lib.dispose();
   });
 
+  test('the lines above a row: past it to the next, or ending at it', () async {
+    final (_, b) = await loaded(LibraryView.genres);
+    BrowseNode row(String label) =>
+        b.rows.firstWhere((n) => labels(b)[b.rows.indexOf(n)].trim() == label);
+    // Each level, outermost first: true when its line goes on below.
+    List<bool> goesOn(String label) => [
+      for (final (_, :goesOn) in b.above(row(label))) goesOn,
+    ];
+    while (true) {
+      final shut = b.rows
+          .where((n) => n is! TrackNode && !b.isExpanded(n))
+          .firstOrNull;
+      if (shut == null) break;
+      await b.toggle(shut);
+      expect(b.hasRows(shut), isTrue);
+    }
+    for (final (i, n) in b.rows.indexed) {
+      final above = b.above(n);
+      expect(above, hasLength(n.depth));
+      for (final (level, (parent, goesOn: on)) in above.indexed) {
+        expect(parent.depth, level);
+        expect(n.key, startsWith('${parent.key}/'));
+        // It goes on when another row of the same parent comes further down.
+        final more = b.rows
+            .skip(i + 1)
+            .any(
+              (r) => r.depth == level + 1 && r.key.startsWith('${parent.key}/'),
+            );
+        expect(on, more, reason: '${labels(b)[i]} at $level');
+      }
+    }
+    expect(goesOn(labels(b).first), isEmpty);
+    // What closes keeps its lines until it is gone.
+    final genre = b.rows.first, child = b.rows[1];
+    await b.toggle(genre);
+    expect(b.above(child), hasLength(1));
+  });
+
   test('album tracks in disc order; a search collapses the tree', () async {
     final (lib, b) = await loaded(LibraryView.artists);
     expect(labels(b), ['a:Björk', 'a:Radiohead']);

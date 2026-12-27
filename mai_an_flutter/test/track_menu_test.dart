@@ -61,6 +61,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Send to Studio'), findsOneWidget);
     expect(find.text('Send to a friend…'), findsOneWidget);
+    // The row that opened doesn't light up; its chevron answers.
+    expect(
+      Theme.of(tester.element(find.text('Share'))).splashFactory,
+      NoSplash.splashFactory,
+    );
 
     // Opening the other group folds this one.
     await tester.tap(find.text('On this phone'));

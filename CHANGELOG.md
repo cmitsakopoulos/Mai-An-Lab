@@ -467,6 +467,26 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   chat, a download, a song in a shared playlist and the Library's selection
   open as the app's own dropdown, with an icon for each choice.
   *(Untested on devices.)*
+- **Rows that open answer at their chevron** (phone). It turns and sends out a
+  soft wave; the row itself no longer lights up. The same in the Library,
+  Search, a song's menu, Settings, Metadata and the Assistant. A screen reader
+  now says whether such a row is open.
+  *(Untested on devices.)*
+- **An open artist, album or genre is joined to what is under it** (phone),
+  instead of being tinted. A line runs down out of its icon and turns off to
+  each album or song with an arrow. It is drawn as the row opens and goes back
+  as it closes. Songs and albums sit a little further in, to make room.
+  *(Untested on devices.)*
+- **A press shows as a small wave under your finger** (phone), in your accent
+  colour, instead of a grey highlight over the whole row.
+  *(Untested on devices.)*
+- **The song that plays has bars dancing in its format badge** (phone) in the
+  Library and in playlists, instead of a tint over its row. They dance for a
+  few seconds, then stand.
+  *(Untested on devices.)*
+- **Genres and countries are found by typing** (phone), in the app's own
+  dropdown: for a genre's smart playlist, and an artist's country.
+  *(Untested on devices.)*
 - **Nothing is looked up by itself unless you switch it on.** That includes
   *New From Your Artists* on Home, which is off until you tick it again in
   Settings → Appearance.

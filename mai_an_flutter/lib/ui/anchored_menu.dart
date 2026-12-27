@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../core/text_fold.dart';
 import 'frost.dart';
 import 'tokens.dart';
 
@@ -46,7 +47,8 @@ class AnchoredMenuItem<T> {
 /// [onToggle] makes it a list of on/off items that stays open: each tap
 /// flips the item's tick ([AnchoredMenuItem.checked]) and calls it.
 /// [alignRight] pins it to the anchor's right edge (null: the side the
-/// anchor is on). [width] defaults to 260.
+/// anchor is on). [width] defaults to 260. With [filterHint] a long list gets
+/// a field on top that narrows it down by typing; not with [onToggle].
 Future<T?> showAnchoredMenu<T>(
   BuildContext context, {
   required List<AnchoredMenuItem<T>> items,
@@ -54,7 +56,9 @@ Future<T?> showAnchoredMenu<T>(
   void Function(T value, bool on)? onToggle,
   bool? alignRight,
   double width = 260,
+  String? filterHint,
 }) {
+  assert(filterHint == null || onToggle == null);
   final box = context.findRenderObject()! as RenderBox;
   final overlay =
       Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
@@ -74,10 +78,18 @@ Future<T?> showAnchoredMenu<T>(
       onToggle: onToggle,
       alignRight: alignRight,
       width: width,
+      filterHint: items.length > _filterFrom ? filterHint : null,
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     ),
   );
 }
+
+/// A list up to this long is quicker to read than to type into.
+const _filterFrom = 8;
+
+/// The most height a list with a filter takes: it keeps its height while it
+/// is narrowed down, so that the field stays under the eyes.
+const _filterTall = 380.0;
 
 class _AnchoredMenuRoute<T> extends PopupRoute<T> {
   _AnchoredMenuRoute({
@@ -89,6 +101,7 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
     this.onToggle,
     this.alignRight,
     this.width = 260,
+    this.filterHint,
   });
 
   final Rect anchor;
@@ -98,6 +111,7 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
   final void Function(T value, bool on)? onToggle;
   final bool? alignRight;
   final double width;
+  final String? filterHint;
 
   /// The toggles' ticks while the menu is open ([onToggle]).
   late final Map<int, bool> _on = {
@@ -142,7 +156,27 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
     final below = size.height - pad.bottom - anchor.bottom - 14;
     final above = anchor.top - pad.top - 14;
     final up = guess > below && above > below;
-    final room = math.max(120.0, up ? above : below);
+    final filter = filterHint;
+    var top = anchor.bottom + 6, bottom = size.height - anchor.top + 6;
+    var room = math.max(120.0, up ? above : below);
+    if (filter != null) {
+      // Typing brings the keyboard: the menu moves out of its way, over the
+      // anchor if it must.
+      final floor =
+          math.max(pad.bottom, MediaQuery.viewInsetsOf(context).bottom) + 8;
+      final ceiling = pad.top + 8;
+      if (up) {
+        bottom = math.max(bottom, floor);
+        room = size.height - bottom - ceiling;
+      } else {
+        top = math.max(
+          ceiling,
+          math.min(top, size.height - floor - _filterTall),
+        );
+        room = size.height - floor - top;
+      }
+      room = math.max(120, math.min(room, _filterTall));
+    }
     final curved = CurvedAnimation(
       parent: animation,
       curve: Curves.easeOutBack,
@@ -159,8 +193,8 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
       children: [
         Positioned(
           left: left,
-          top: up ? null : anchor.bottom + 6,
-          bottom: up ? size.height - anchor.top + 6 : null,
+          top: up ? null : top,
+          bottom: up ? bottom : null,
           width: width,
           child: FadeTransition(
             opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
@@ -180,46 +214,59 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
                     type: MaterialType.transparency,
                     child: ConstrainedBox(
                       constraints: BoxConstraints(maxHeight: room - 12),
-                      child: SingleChildScrollView(
-                        child: StatefulBuilder(
-                          builder: (context, setLocal) => Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (final (i, item) in items.indexed)
-                                _StaggeredItem(
-                                  animation: CurvedAnimation(
-                                    parent: animation,
-                                    curve: Interval(
-                                      0.1 + 0.4 * i / math.max(1, n),
-                                      math.min(
-                                        1,
-                                        0.6 + 0.4 * i / math.max(1, n),
+                      child: filter != null
+                          ? _FilteredRows<T>(
+                              items: items,
+                              selected: selected,
+                              hint: filter,
+                              height: math.min(guess + 48, room) - 12,
+                              animation: animation,
+                            )
+                          : SingleChildScrollView(
+                              child: StatefulBuilder(
+                                builder: (context, setLocal) => Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    for (final (i, item) in items.indexed)
+                                      _StaggeredItem(
+                                        animation: CurvedAnimation(
+                                          parent: animation,
+                                          curve: Interval(
+                                            0.1 + 0.4 * i / math.max(1, n),
+                                            math.min(
+                                              1,
+                                              0.6 + 0.4 * i / math.max(1, n),
+                                            ),
+                                            curve: Tokens.curveIn,
+                                          ),
+                                        ),
+                                        child: _MenuRow(
+                                          item: item,
+                                          selected: onToggle != null
+                                              ? _on[i]!
+                                              : item.checked ??
+                                                    item.value == selected,
+                                          onTap: !item.enabled
+                                              ? null
+                                              : onToggle == null
+                                              ? () => Navigator.of(
+                                                  context,
+                                                ).pop(item.value)
+                                              : () {
+                                                  setLocal(
+                                                    () => _on[i] = !_on[i]!,
+                                                  );
+                                                  onToggle!(
+                                                    item.value,
+                                                    _on[i]!,
+                                                  );
+                                                },
+                                        ),
                                       ),
-                                      curve: Tokens.curveIn,
-                                    ),
-                                  ),
-                                  child: _MenuRow(
-                                    item: item,
-                                    selected: onToggle != null
-                                        ? _on[i]!
-                                        : item.checked ??
-                                              item.value == selected,
-                                    onTap: !item.enabled
-                                        ? null
-                                        : onToggle == null
-                                        ? () => Navigator.of(
-                                            context,
-                                          ).pop(item.value)
-                                        : () {
-                                            setLocal(() => _on[i] = !_on[i]!);
-                                            onToggle!(item.value, _on[i]!);
-                                          },
-                                  ),
+                                  ],
                                 ),
-                            ],
-                          ),
-                        ),
-                      ),
+                              ),
+                            ),
                     ),
                   ),
                 ),
@@ -231,6 +278,122 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
     );
     // This popup is inserted above the tab's local theme by the Navigator.
     return themes.wrap(menu);
+  }
+}
+
+/// The rows of a long menu under a field that narrows them down. They are
+/// built as they come into view.
+class _FilteredRows<T> extends StatefulWidget {
+  const _FilteredRows({
+    required this.items,
+    required this.selected,
+    required this.hint,
+    required this.height,
+    required this.animation,
+  });
+
+  final List<AnchoredMenuItem<T>> items;
+  final T? selected;
+  final String hint;
+  final double height;
+  final Animation<double> animation;
+
+  @override
+  State<_FilteredRows<T>> createState() => _FilteredRowsState<T>();
+}
+
+class _FilteredRowsState<T> extends State<_FilteredRows<T>> {
+  String _typed = '';
+
+  late final _arrive = CurvedAnimation(
+    parent: widget.animation,
+    curve: const Interval(.1, 1, curve: Tokens.curveIn),
+  );
+
+  @override
+  void dispose() {
+    _arrive.dispose();
+    super.dispose();
+  }
+
+  List<AnchoredMenuItem<T>> get _hits => _typed.isEmpty
+      ? widget.items
+      : [
+          for (final x in widget.items)
+            if (fold(x.label).contains(_typed)) x,
+        ];
+
+  void _pick(AnchoredMenuItem<T> item) => Navigator.of(context).pop(item.value);
+
+  @override
+  Widget build(BuildContext context) {
+    final hits = _hits;
+    return SizedBox(
+      height: widget.height,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
+            child: TextField(
+              // Not at once: the keyboard would cover what can be browsed.
+              textInputAction: TextInputAction.done,
+              style: TextStyle(color: context.tones.text, fontSize: 14),
+              decoration: InputDecoration(
+                hintText: widget.hint,
+                isDense: true,
+                prefixIcon: Icon(
+                  Icons.search_rounded,
+                  size: 18,
+                  color: context.tones.dim,
+                ),
+                prefixIconConstraints: const BoxConstraints(minWidth: 38),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+              ),
+              onChanged: (v) => setState(() => _typed = fold(v.trim())),
+              // Done takes the one that is left.
+              onSubmitted: (_) {
+                if (_typed.isEmpty) return;
+                final left = [
+                  for (final x in hits)
+                    if (x.enabled) x,
+                ];
+                final same = left.where((x) => fold(x.label) == _typed);
+                final one = same.firstOrNull ?? left.singleOrNull;
+                if (one != null) _pick(one);
+              },
+            ),
+          ),
+          Expanded(
+            child: hits.isEmpty
+                ? Center(
+                    child: Text(
+                      'Nothing matches',
+                      style: TextStyle(color: context.tones.dim, fontSize: 13),
+                    ),
+                  )
+                : FadeTransition(
+                    opacity: _arrive,
+                    child: ListView.builder(
+                      // Narrowed down, it starts from the top again.
+                      key: ValueKey(_typed),
+                      padding: EdgeInsets.zero,
+                      itemCount: hits.length,
+                      itemBuilder: (context, i) => _MenuRow(
+                        item: hits[i],
+                        divided: _typed.isEmpty && hits[i].dividerBefore,
+                        selected:
+                            hits[i].checked ?? hits[i].value == widget.selected,
+                        onTap: hits[i].enabled ? () => _pick(hits[i]) : null,
+                      ),
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -258,10 +421,14 @@ class _MenuRow<T> extends StatelessWidget {
     required this.item,
     required this.selected,
     required this.onTap,
+    this.divided,
   });
 
   final AnchoredMenuItem<T> item;
   final bool selected;
+
+  /// The line above it; null: as the item says.
+  final bool? divided;
 
   /// Null: greyed.
   final VoidCallback? onTap;
@@ -325,7 +492,7 @@ class _MenuRow<T> extends StatelessWidget {
     if (onTap == null) {
       row = Semantics(enabled: false, child: Opacity(opacity: .38, child: row));
     }
-    if (!item.dividerBefore) return row;
+    if (!(divided ?? item.dividerBefore)) return row;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [

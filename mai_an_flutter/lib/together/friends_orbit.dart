@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 
 import '../network/hub_stage.dart';
+import '../ui/playing_bars.dart';
 import '../ui/tokens.dart';
 import 'chat_page.dart' show FriendAvatar, friendSeen;
 
@@ -470,95 +471,4 @@ class _OrbitPainter extends CustomPainter {
       old.outer != outer ||
       !listEquals(old.leaders, leaders) ||
       !listEquals(old.followers, followers);
-}
-
-/// Plays: three bars that dance for a few seconds when a song starts, then
-/// stand. They still say it, and cost nothing while they do.
-class PlayingBars extends StatefulWidget {
-  const PlayingBars({super.key, required this.color, this.joined = false});
-  final Color color;
-
-  /// Headphones instead of bars: listening along, nothing playing now.
-  final bool joined;
-
-  static const dance = Duration(seconds: 5);
-
-  @override
-  State<PlayingBars> createState() => _PlayingBarsState();
-}
-
-class _PlayingBarsState extends State<PlayingBars>
-    with SingleTickerProviderStateMixin {
-  late final _c = AnimationController(vsync: this, duration: PlayingBars.dance);
-  bool _begun = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _c.value = 1;
-    } else if (!_begun) {
-      _c.forward();
-    }
-    _begun = true;
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: 20,
-    height: 20,
-    decoration: BoxDecoration(
-      color: widget.color,
-      shape: BoxShape.circle,
-      border: Border.all(color: context.tones.bg, width: 2),
-    ),
-    child: widget.joined
-        ? Icon(
-            Icons.headphones_rounded,
-            size: 10,
-            color: Tokens.onAccent(widget.color),
-          )
-        : RepaintBoundary(
-            child: CustomPaint(
-              painter: _BarsPainter(_c, Tokens.onAccent(widget.color)),
-            ),
-          ),
-  );
-}
-
-class _BarsPainter extends CustomPainter {
-  _BarsPainter(this.t, this.color) : super(repaint: t);
-  final Animation<double> t;
-  final Color color;
-  static const _rest = [0.55, 1.0, 0.7];
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final s = t.value * PlayingBars.dance.inSeconds;
-    // The dance dies down into the standing bars.
-    final live = (1 - t.value) < 0.2 ? (1 - t.value) / 0.2 : 1.0;
-    final p = Paint()
-      ..color = color
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 1.8;
-    for (var i = 0; i < 3; i++) {
-      final dance = 0.6 + 0.4 * math.sin(s * (7 + i * 1.7) + i * 2);
-      final h = 7.0 * (_rest[i] + (dance - _rest[i]) * live);
-      final x = size.width / 2 + (i - 1) * 3.2;
-      canvas.drawLine(
-        Offset(x, size.height / 2 + 3.5),
-        Offset(x, size.height / 2 + 3.5 - h),
-        p,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_BarsPainter old) => old.color != color;
 }

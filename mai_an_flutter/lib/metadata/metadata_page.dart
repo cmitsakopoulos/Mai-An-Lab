@@ -13,6 +13,7 @@ import '../library/library_dialogs.dart' show confirmDelete;
 import '../library/library_pictures.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/app_switch.dart';
+import '../ui/expandable_tile.dart' show ExpandChevron, QuietPress;
 import '../ui/page_header.dart';
 import '../ui/reveal.dart';
 import '../ui/tokens.dart';
@@ -503,54 +504,52 @@ class _MetadataPageState extends State<MetadataPage> {
     return Semantics(
       button: true,
       expanded: open,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(Tokens.radiusControl),
-        onTap: () => setState(() {
-          // Opened again, its rows are simply there.
-          _rows.remove(name);
-          open ? _open.remove(name) : _open.add(name);
-        }),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 9),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: context.tones.text,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
+      child: QuietPress(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(Tokens.radiusControl),
+          onTap: () => setState(() {
+            // Opened again, its rows are simply there.
+            _rows.remove(name);
+            open ? _open.remove(name) : _open.add(name);
+          }),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 9),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: context.tones.text,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                    ),
-                    Text(
-                      count == null ? some : '$count · $some',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: context.tones.dim,
-                        fontSize: 12.5,
+                      Text(
+                        count == null ? some : '$count · $some',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: context.tones.dim,
+                          fontSize: 12.5,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              AnimatedRotation(
-                turns: open ? 0.5 : 0,
-                duration: _still ? Duration.zero : Tokens.motionBase,
-                curve: Tokens.curveIn,
-                child: Icon(
-                  Icons.expand_more_rounded,
-                  color: context.tones.dim,
+                const SizedBox(width: 8),
+                ExpandChevron(
+                  expanded: open,
+                  accent: Theme.of(context).colorScheme.primary,
+                  size: 20,
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'playing_bars.dart';
 import 'tokens.dart';
 
 /// Vibrant, distinct colour per audio format tag so formats are scannable at a
@@ -50,6 +51,8 @@ class FormatBadge extends StatelessWidget {
   });
 
   final String label;
+
+  /// Its song plays: bars dance behind the letters ([BarsDance]).
   final bool highlighted;
   final bool compact;
   final FormatBadgeTone? tone;
@@ -71,16 +74,29 @@ class FormatBadge extends StatelessWidget {
       FormatBadgeTone.lossy => const Color(0xFFFF9F0A),
       null => formatBadgeColor(label),
     });
+    final plays = highlighted && !compact;
+    final letters = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.clip,
+      style: TextStyle(
+        fontSize: 9,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 0.3,
+        // Clear of the bars behind them.
+        color: plays ? context.tones.text : color,
+      ),
+    );
     return Container(
       width: compact ? null : 42,
       height: compact ? null : 21,
       padding: compact
           ? const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5)
           : null,
-      alignment: compact ? null : Alignment.center,
+      alignment: compact || plays ? null : Alignment.center,
       // Outline style (5.3): no fill, a crisp border and solid letters in the
       // same colour, so the badge reads as one shape. The playing row gets a
-      // faint fill so it still stands out.
+      // faint fill with bars dancing in it.
       decoration: BoxDecoration(
         color: highlighted
             ? color.withValues(alpha: context.tones.isLight ? 0.10 : 0.16)
@@ -88,17 +104,17 @@ class FormatBadge extends StatelessWidget {
         border: Border.all(color: color, width: compact ? 1.0 : 1.25),
         borderRadius: BorderRadius.circular(compact ? 4 : 5),
       ),
-      child: Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.clip,
-        style: TextStyle(
-          fontSize: 9,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.3,
-          color: color,
-        ),
-      ),
+      child: plays
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(3.75),
+              child: BarsDance(
+                builder: (context, dance) => CustomPaint(
+                  painter: BarsBehind(dance, color.withValues(alpha: .34)),
+                  child: Center(child: letters),
+                ),
+              ),
+            )
+          : letters,
     );
   }
 }

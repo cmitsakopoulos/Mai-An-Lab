@@ -225,6 +225,9 @@ class BrowseController extends ChangeNotifier {
   List<BrowseNode> _top = const [];
   final Set<String> _expanded = {};
   final Map<String, List<BrowseNode>> _children = {};
+
+  /// The row each child is under.
+  final Map<String, BrowseNode> _parents = {};
   final Set<String> _toggling = {};
 
   /// Bumped whenever the visible tree is rebuilt from scratch (view, sort or
@@ -236,6 +239,21 @@ class BrowseController extends ChangeNotifier {
   int _dataGeneration = 0;
 
   bool isExpanded(BrowseNode n) => _expanded.contains(n.key);
+
+  /// The rows [n] is under, the outermost first, each with whether it has
+  /// more rows further down than the one [n] is in.
+  List<(BrowseNode, {bool goesOn})> above(BrowseNode n) {
+    final out = <(BrowseNode, {bool goesOn})>[];
+    for (var at = n; _parents[at.key] != null;) {
+      final parent = _parents[at.key]!;
+      out.add((parent, goesOn: _children[parent.key]?.last.key != at.key));
+      at = parent;
+    }
+    return out.reversed.toList();
+  }
+
+  /// Whether [n], once opened, has anything under it.
+  bool hasRows(BrowseNode n) => _children[n.key]?.isNotEmpty ?? false;
 
   /// The row last opened or closed, for the list to show it happening. Null
   /// once the rows changed for any other reason.
@@ -288,7 +306,7 @@ class BrowseController extends ChangeNotifier {
     if (!_toggling.add(n.key)) return;
     final gen = _generation;
     try {
-      _children[n.key] ??= await _load(n);
+      if (!_children.containsKey(n.key)) await _fill(n);
       if (gen != _generation) return;
       _expanded.add(n.key);
       _flatten();
@@ -352,6 +370,7 @@ class BrowseController extends ChangeNotifier {
       _genres.clear();
       _playlists.clear();
       _children.clear();
+      _parents.clear();
       changed = true;
     }
     if (changed) {
@@ -444,7 +463,7 @@ class BrowseController extends ChangeNotifier {
       // Rows left open across a reload (a playlist edited) open again.
       for (final n in _top) {
         if (_expanded.contains(n.key) && !_children.containsKey(n.key)) {
-          _children[n.key] = await _load(n);
+          await _fill(n);
           if (gen != _generation) return;
         }
       }
@@ -480,6 +499,13 @@ class BrowseController extends ChangeNotifier {
     closestMatch = closest;
     shown = hits.length;
     return [for (final r in hits) node(r)];
+  }
+
+  Future<void> _fill(BrowseNode n) async {
+    final rows = _children[n.key] = await _load(n);
+    for (final c in rows) {
+      _parents[c.key] = n;
+    }
   }
 
   Future<List<BrowseNode>> _load(BrowseNode n) async {

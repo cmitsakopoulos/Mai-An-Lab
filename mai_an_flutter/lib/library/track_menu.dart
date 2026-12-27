@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../data/library_repository.dart';
 import '../player/ui/artwork.dart';
 import '../ui/choice_menu.dart';
-import '../ui/expandable_tile.dart' show ExpandChevron;
+import '../ui/expandable_tile.dart' show ExpandChevron, QuietPress;
 import '../ui/format_badge.dart';
 import '../ui/reveal.dart';
 import '../ui/tokens.dart';
@@ -252,18 +252,27 @@ class _TrackMenuBodyState extends State<_TrackMenuBody> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        MenuRow(
-          icon: g.icon,
-          title: g.title,
-          subtitle: open
-              ? null
-              : g.summary ??
-                    [
-                      for (final e in g.entries) e.title.replaceAll('…', ''),
-                    ].join(' · '),
-          iconColor: accent,
-          trailing: ExpandChevron(expanded: open, accent: accent),
-          onTap: () => setState(() => _open = open ? null : g.title),
+        QuietPress(
+          child: AnimatedSize(
+            // Its second line goes as it opens, without a jump.
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : Tokens.motionBase,
+            curve: Tokens.curveIn,
+            alignment: Alignment.topCenter,
+            child: MenuRow(
+              icon: g.icon,
+              title: g.title,
+              subtitle: open
+                  ? null
+                  : g.summary ??
+                        [for (final e in g.entries) e.title.replaceAll('…', '')]
+                            .join(' · '),
+              iconColor: accent,
+              trailing: ExpandChevron(expanded: open, accent: accent),
+              onTap: () => setState(() => _open = open ? null : g.title),
+            ),
+          ),
         ),
         Reveal(
           child: open

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'format_badge.dart';
 import 'tokens.dart';
+import 'tree_lines.dart';
 
 /// Visual density for [MediaRow] and [ExpandableTile].
 /// [library] preserves the compact Library layout and goldens;
@@ -12,8 +13,8 @@ enum RowLook { library, search }
 
 /// One list row as the Library draws it (library.py `_track_row`): a
 /// format badge (or a checkbox while selecting), a title, one subtitle
-/// line and a trailing slot. The playing row is tinted and drawn in the
-/// accent; a row for something not on this phone is dimmed. Kept light:
+/// line and a trailing slot. The playing row is drawn in the accent, with
+/// dancing bars in its badge; a row for something not on this phone is dimmed. Kept light:
 /// one InkWell, one Row.
 ///
 /// Shared since 5.2 R4: [TrackRow] builds it from a library track, and
@@ -68,7 +69,7 @@ class MediaRow extends StatelessWidget {
   final String subtitle;
   final bool playing;
 
-  /// Tree depth under an artist or album row: 16 px of indent per level.
+  /// Tree depth under an artist or album row: one [TreeLines.step] a level.
   final int depth;
   final bool dimmed;
 
@@ -84,10 +85,12 @@ class MediaRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
     final isSearch = look == RowLook.search;
-    final leftPad = isSearch ? depth * 12.0 : 16.0 + depth * 16;
+    final leftPad = isSearch
+        ? depth * 12.0
+        : TreeLines.edge + depth * TreeLines.step;
     final rightPad = isSearch ? 0.0 : 16.0;
     final row = Material(
-      color: playing ? accent.withValues(alpha: 0.1) : Colors.transparent,
+      type: MaterialType.transparency,
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
