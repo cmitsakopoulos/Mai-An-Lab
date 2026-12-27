@@ -77,6 +77,11 @@ class LiveLink {
   Iterable<LivePeer> get peers => _peers.values;
   bool get up => _peers.isNotEmpty;
 
+  /// Whether a phone is up and its hello has come: until then nothing is
+  /// known of what it can do ([LivePeer.can]), which over mobile data is a
+  /// good part of a second after its socket opened.
+  bool get ready => _peers.values.any((p) => p.greeted);
+
   /// Upgrade [req] (already authorized) to the link for [device]. A second
   /// socket from the same phone replaces the first: new calls go over it,
   /// and the first stays for [handoff] so calls already asked over it are
@@ -97,6 +102,7 @@ class LiveLink {
     if (old != null) {
       // The same phone: what it offers carries over until its hello says.
       peer
+        ..greeted = old.greeted
         ..version = old.version
         ..can = old.can
         ..sleeps = old.sleeps
@@ -134,16 +140,16 @@ class LiveLink {
     }
     switch (f['t']) {
       case 'hello':
+        final first = !peer.greeted;
+        peer.greeted = true;
         peer.version = (f['v'] as num?)?.toInt() ?? 0;
         peer.sleeps = f['sleeps'] == true;
         peer.metered = f['metered'] == true;
         if (f['reach'] case final Map r) peer.reach = Map.of(r).cast();
         onNet?.call(peer);
         final caps = _parseCan(f['can']);
-        if (caps != null) {
-          peer.can = caps;
-          onChange?.call();
-        }
+        if (caps != null) peer.can = caps;
+        if (caps != null || first) onChange?.call();
       case 'can':
         final caps = _parseCan(f['methods']);
         if (caps != null) {
@@ -419,6 +425,9 @@ class LivePeer {
   Timer? _retire;
   DateTime? lastFrame;
   int version = 0;
+
+  /// Its hello has come (or came over the socket this one replaced).
+  bool greeted = false;
 
   /// Versioned RPC methods advertised by this phone (link protocol 2).
   Map<String, int> can = const {};

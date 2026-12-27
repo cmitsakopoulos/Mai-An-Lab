@@ -163,6 +163,57 @@ void main() {
     expect(((await srv.snapshot())['live'] as Map)['up'], isFalse);
   });
 
+  test(
+    'a phone just back is waited for until it says what it can do',
+    () async {
+      final token = await pair();
+      final p = await Phone.connect(token);
+      await p.next(); // hello
+      expect(srv.live.up, isTrue);
+      expect(srv.live.ready, isFalse);
+      // Over mobile data the phone's hello comes well after its socket.
+      var back = false;
+      final wait = srv.phoneBack('a song').then((name) {
+        back = true;
+        return name;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(back, isFalse);
+      p.send({
+        't': 'hello',
+        'v': 2,
+        'can': {'file.range': 2},
+      });
+      expect(await wait, 'Pixel 8');
+      expect(srv.live.capabilitiesOf('Pixel 8'), {'file.range': 2});
+      // From then on, at once; also over a socket that takes the place of it.
+      final sw = Stopwatch()..start();
+      expect(await srv.phoneBack('another'), 'Pixel 8');
+      final q = await Phone.connect(token);
+      await q.next();
+      expect(srv.live.ready, isTrue);
+      expect(await srv.phoneBack('another'), 'Pixel 8');
+      expect(sw.elapsedMilliseconds, lessThan(1000));
+      await p.ws.close();
+      await q.ws.close();
+    },
+  );
+
+  test('a phone whose hello stays out is not waited for long', () async {
+    final token = await pair();
+    final p = await Phone.connect(token);
+    await p.next();
+    final wait = srv.phoneBack(
+      'a song',
+      greeting: const Duration(milliseconds: 200),
+    );
+    expect(await wait.timeout(const Duration(seconds: 2)), 'Pixel 8');
+    // Gone before its hello, and nothing to wake it with.
+    final gone = srv.phoneBack('a song', max: const Duration(seconds: 1));
+    await p.ws.close();
+    expect(await gone.timeout(const Duration(seconds: 3)), isNull);
+  });
+
   test('queued tracks and playlist edits poke the phone', () async {
     final token = await pair();
     final p = await Phone.connect(token);

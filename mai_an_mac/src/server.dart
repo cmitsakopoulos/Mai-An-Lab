@@ -1882,6 +1882,8 @@ class CompanionServer {
         if (!i.vpn && i.ip.isNotEmpty) addrs.add('${i.ip}:$port');
       }
     } catch (_) {}
+    // Stopped while the addresses were looked up: nothing is written then.
+    if (changes.isClosed) return;
     final Catalogue cat;
     try {
       cat = home.catalogue; // opens it, once
@@ -1950,23 +1952,37 @@ class CompanionServer {
 
   /// Wakes the phone for [why] when it isn't live and waits for it, up to
   /// [max]; its name once it is there, else null (none can be woken, or
-  /// it didn't come).
+  /// it didn't come). It is there once its hello has come: before that,
+  /// it would seem to be a phone that can't send a song. A phone whose
+  /// hello stays out counts as there after [greeting].
   Future<String?> phoneBack(
     String why, {
     Duration max = const Duration(seconds: 25),
+    Duration greeting = const Duration(seconds: 5),
   }) async {
-    if (live.up) return _activeDevice();
-    if (!waker.anyWakeable) return null;
-    unawaited(waker.wakePhones(why: why));
-    _changed();
+    if (live.ready) return _activeDevice();
+    if (!live.up) {
+      if (!waker.anyWakeable) return null;
+      unawaited(waker.wakePhones(why: why));
+      _changed();
+    }
     final end = DateTime.now().add(max);
-    while (!live.up) {
-      final left = end.difference(DateTime.now());
+    DateTime? opened;
+    while (!live.ready) {
+      final now = DateTime.now();
+      var left = end.difference(now);
+      if (live.up) {
+        final hello = (opened ??= now).add(greeting).difference(now);
+        if (hello <= Duration.zero) return _activeDevice();
+        if (hello < left) left = hello;
+      } else {
+        opened = null;
+      }
       if (left <= Duration.zero) return null;
       try {
         await changes.stream.first.timeout(left);
       } on TimeoutException {
-        return null;
+        continue; // the top of the loop says which wait is over
       } on StateError {
         return null;
       }

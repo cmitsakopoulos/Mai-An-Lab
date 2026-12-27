@@ -17,8 +17,14 @@ Companion (`mai_an_mac`) needs anything more. A row says when it does.
 | M4 | The Companion calls off songs that were skipped (`POST /api/play/drop`), down to the request to the phone. A song that can't come is passed over, three in a row at most; the phone's own "no" stops there. The next song is fetched again after the queue changes. | `mai_an_core/lib/src/song_stream.dart` (`StreamDropped`), `mai_an_mac/src/playback.dart`, `live_link.dart`, `server.dart`, `ui_server.dart`, `ui/mac_player.dart` | macOS, Linux | none |
 | M5 | While a song is fetched its own title, time and state show; the last song no longer goes on beneath. Time stands still while it buffers. What the player calls the quality is what is streamed. | `mai_an_mac/src/ui/mac_player.dart`, `ui/player.dart`, `page_player.dart` | macOS, Linux | none |
 | M6 | On the phone, while the computer plays: a report from before a seek or pause is ignored for up to 3 s; a song outside the phone's queue is looked up by its uid (cover, lyrics); the quality pill shows the computer's stream and opens no menu; "Next" is empty when the computer plays something of its own. | `lib/player/computer_remote.dart`, `lib/player/ui/player_transport.dart`, `player_menus.dart`, `test/computer_remote_test.dart` | Android, iOS | Shared Dart |
+| M7 | A woken phone counts as back once its hello has come, not when its socket opens; until then `can` is empty and a song only on the phone was refused with "isn't reachable" (seen 2.8 s after a wake, Pixel 8 on mobile data). A phone whose hello stays out is taken as back after 5 s. | `mai_an_mac/src/live_link.dart` (`ready`, `greeted`), `server.dart` (`phoneBack`), `test/live_test.dart` | macOS, Linux | none |
+| M8 | A Companion that is stopped while it looks up its addresses no longer writes its device record afterwards. This failed `sync_link_test.dart` once on the macOS runner. | `mai_an_mac/src/server.dart` (`sayRecord`) | macOS, Linux | none |
 
-The conversion time is not measured yet: it needs the phone. The device test
+On build 88, before M2: CHOCO FRESH (221 s, FLAC 16/44.1) had no first part after
+29 s, the phone woken and not on screen, on a direct link of 150–200 ms; then the
+link dropped.
+
+The conversion time on build 89 is not measured yet: it needs the phone. The device test
 `containerCheckedCopyIsWholeAndMadeFasterThanItPlays` checks it; it has not run yet.
 
 ## The Companion's player, and slow conversion on the phone (M1, 2026-12-27)
