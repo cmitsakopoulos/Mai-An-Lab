@@ -611,6 +611,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Soulseek no longer crashes now and then while disconnecting** (Android
+  and Companion). It could happen when another user left at the same moment.
+  *(Untested on devices.)*
 - In the Companion Hub, Backup and database buttons move below the text
   when the panel is narrow, keeping the description readable.
 - **Streaming from a phone to Companion** (Android and iPhone). The phone

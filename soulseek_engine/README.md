@@ -5,7 +5,7 @@ A UI-less Android app (`com.maian.soulseek_engine`) that runs Soulseek for Mai-A
 - Contract with Mai-An: [`mai_an_flutter/docs/SOULSEEK_ENGINE_CONTRACT.md`](../mai_an_flutter/docs/SOULSEEK_ENGINE_CONTRACT.md)
 - Plan and reasons: [`mai_an_flutter/docs/SOULSEEK_INVESTIGATION.md`](../mai_an_flutter/docs/SOULSEEK_INVESTIGATION.md)
 
-Built on [Soulseek.NET](https://github.com/jpdillingham/Soulseek.NET), used unmodified. Soulseek.NET is GPL-3.0 with Additional Terms under its Section 7, so the engine is under the same licence: the full text, Additional Terms included, is in [`LICENSE`](LICENSE) and ships inside the APK as `assets/LICENSE`. This engine is not maintained by, endorsed by, or affiliated with the Soulseek.NET project or its author(s).
+Based on [Soulseek.NET](https://github.com/jpdillingham/Soulseek.NET) 10.0.2, with two small patches in [`deps/`](deps/): the listener is bound to the VPN like every other socket, and the library's own fix for a crash while disconnecting ([#983](https://github.com/jpdillingham/Soulseek.NET/pull/983)), which isn't in a release yet. Soulseek.NET is GPL-3.0 with Additional Terms under its Section 7, so the engine is under the same licence: the full text, Additional Terms included, is in [`LICENSE`](LICENSE) and ships inside the APK as `assets/LICENSE`. This is a modified version of Soulseek.NET. It is not maintained by, endorsed by, or affiliated with the Soulseek.NET project or its author(s).
 
 ## What's where
 
@@ -27,7 +27,7 @@ Since plan 5.2 (O9) the engine has two halves. `src/Core` is the protocol half, 
 
 ## Build
 
-You need the .NET 10 SDK with the Android workload (`~/.dotnet`), the Android SDK at `$ANDROID_HOME`, and JDK 17.
+You need the .NET 10 SDK with the Android workload (`~/.dotnet`), the Android SDK at `$ANDROID_HOME`, JDK 17, and `curl`, `tar` and `patch`: the first build downloads the library's source from GitHub and checks its SHA-256.
 
 ```sh
 ./build.sh --release    # the Soulseek network (server.slsknet.org:2271): what releases ship
@@ -70,7 +70,7 @@ Mai-An is a full client since milestone M4 (chat, rooms, search, downloads, uplo
    The phone must reach the Mac while the VPN carries everything else. With ProtonVPN, allow LAN connections: LAN addresses then go straight to the Mac, and they never reach the internet. The engine refuses split-route VPNs, because a socket bound to a VPN still leaves through Wi-Fi for any address the VPN doesn't route (`src/VpnRoutes.cs`). That includes Tailscale without an exit node. To use Tailscale, pick an exit node and build with the Mac's Tailscale address.
 
    Check the route rules on the Mac with `dotnet run --project tools/RouteCoverageTest`.
-   Check the call dispatch (API version 2) with `dotnet run --project tools/CallsTest`, the share index with `dotnet run --project tools/ShareIndexTest`, and the upload queue with `dotnet run --project tools/UploadSlotsTest`.
+   Check the call dispatch (API version 2) with `dotnet run --project tools/CallsTest`, the share index with `dotnet run --project tools/ShareIndexTest`, the upload queue with `dotnet run --project tools/UploadSlotsTest`, and disconnecting while peers leave with `dotnet run --project tools/CloseRaceTest`.
 
    The tools target .NET 10; on a Mac with only a newer runtime, run them with `DOTNET_ROLL_FORWARD=Major`. The host build has its own tests: `dotnet run --project tools/HostSinkTest` and `tools/host-interop.sh` (HOST.md §6).
 

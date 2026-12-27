@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Host-only build of the Soulseek 10.0.2 source pinned in prepare.sh. -->
+  <!-- The Soulseek 10.0.2 source pinned and patched in prepare.sh, for every engine build. -->
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <LangVersion>9.0</LangVersion>

@@ -17,7 +17,7 @@ in a folder instead of MediaStore.
 | `src/Core/` | The protocol half: `Session*.cs`, `Calls.cs`, `Chat.cs`, `ShareIndex.cs`, `UploadSlots.cs`, `ServerConfig.cs`, `SafePath.cs`, `Json.cs`, `RouteCoverage.cs`, and `Platform.cs`: the seam (`IEnginePlatform`, `INetworkGate`, `IDownloadSink`, `IEngineEvents`, `EngineInfo.ApiVersion`). `ServerConstant.targets` writes the build-time server and version constants for both builds. |
 | `src/Android/` | The Android half, unchanged in behaviour: `EngineService` (binder), `AndroidPlatform` + `AndroidCaller` (death watch), `CallbackProxy`, `VpnGate`/`VpnRoutes`, `MusicSink`, `PermissionActivity`, `Log`. Built by `SoulseekEngine.csproj` / `build.sh` as before. |
 | `host/` | The host local API, file sink, VPN interface checks and socket binding. |
-| `deps/` | The pinned Soulseek.NET source build for hosts, including the small listener patch. Android uses its existing NuGet package. |
+| `deps/` | The pinned Soulseek.NET source with our two patches (`prepare.sh` lists them), built into every engine, Android included. |
 | `build-host.sh` | Publishes the host builds and their manifest (§5). |
 | `tools/FixtureServer/` | A loopback-only Soulseek server for tests (no real network, no real accounts). |
 | `tools/HostInteropTest/` | Drives a host build over its socket against the fixture server and a fixture peer (§6). |
@@ -175,7 +175,7 @@ Closing the controller socket also exits the process.
 
 Needs the .NET SDK (10 or newer), curl, tar, patch, a SHA-256 utility,
 and access to NuGet and GitHub. The host build fetches the pinned upstream
-source, verifies its SHA-256, and applies the listener patch under `deps/obj`. Output in `dist/host/<engineVersion>/`:
+source, verifies its SHA-256, and applies the patches under `deps/obj`. Output in `dist/host/<engineVersion>/`:
 
 - `<rid>/maian-soulseek-engine` (self-contained, single file, trimmed with
   `Trimming.xml`) and `<rid>/LICENSE` (Soulseek.NET's Additional Terms 2(d));

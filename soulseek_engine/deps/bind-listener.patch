@@ -1,6 +1,16 @@
+diff --git a/src/Network/Tcp/Listener.cs b/src/Network/Tcp/Listener.cs
+index 60db53d..6e4c732 100644
 --- a/src/Network/Tcp/Listener.cs
 +++ b/src/Network/Tcp/Listener.cs
-@@ -53,5 +53,19 @@
+@@ -1,5 +1,7 @@
+ ﻿// <copyright file="Listener.cs" company="JP Dillingham">
+ //     Copyright (c) JP Dillingham.
++//     Copyright (c) 2026 Mai-An contributors.
++//     Modified: the listening socket is configured like the others, and a refused connection is closed.
+ //
+ //     This program is free software: you can redistribute it and/or modify
+ //     it under the terms of the GNU General Public License as published by
+@@ -53,7 +55,21 @@ namespace Soulseek.Network.Tcp
              IPAddress = ipAddress;
              Port = port;
              ConnectionOptions = connectionOptions ?? new ConnectionOptions();
@@ -21,7 +31,9 @@
 +            }
 +            TcpListener = tcpListener;
          }
-@@ -111,7 +125,16 @@
+ 
+         /// <summary>
+@@ -111,7 +127,16 @@ namespace Soulseek.Network.Tcp
                  Task.Run(() =>
                  {
                      var endPoint = (IPEndPoint)client.Client.RemoteEndPoint;

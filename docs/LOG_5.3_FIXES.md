@@ -8,6 +8,17 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Soulseek: a crash while disconnecting (E1, E2, 2026-12-27)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| E1 | If a peer left while the engine closed its peers, Soulseek.NET 10.0.2 threw on a pool thread, which ends the process. Upstream's fix (their #983) isn't in a release, so it is a patch here. Android now builds the library from the same patched source as the Linux and Mac engines, instead of the NuGet package; that source also ties the listening socket to the VPN. Drop the patch once a release has the fix. | `soulseek_engine/deps/close-race.patch` (new), `deps/prepare.sh`, `SoulseekEngine.csproj`, `tools/CloseRaceTest` (new) | Android, macOS, Linux | **Raul:** iPhone has the same crash. `soulseek_ios/build.sh` can apply `close-race.patch` too |
+| E2 | The engine is now a modified version under Soulseek.NET's terms, so the app and the docs say so, and each patched file says what changed (the listener patch didn't before). | `soulseek_legal.dart`, `THIRD_PARTY.md`, `soulseek_engine/README.md`, `HOST.md`, `deps/bind-listener.patch` | Android, iOS | Shared Dart |
+
+Checked: `CloseRaceTest` fails on 10.0.2 and passes patched; the Linux
+engine passes `tools/host-interop.sh`; the Android engine builds. Untested
+on devices.
+
 ## Streamed songs: the index is never half written (Q2.8, P1, 2026-12-26)
 
 | ID | Change | Files | Platforms | iOS |

@@ -14,11 +14,12 @@ abstract final class SoulseekLegal {
   static const libraryUrl = 'https://github.com/jpdillingham/Soulseek.NET';
   static const licenseAsset = 'assets/licenses/soulseek_net_LICENSE.txt';
 
-  /// Shown in About. Purely descriptive: the engine uses the library
-  /// unmodified and doesn't use its name as branding (Additional Terms 4d).
+  /// Shown in About. The engine is built from the library with small patches
+  /// (soulseek_engine/deps), so it says it is a modified version (3a), and
+  /// doesn't use the library's name as branding (4d).
   static const notice =
-      'Mai-An uses the $engineName, which is '
-      'based on Soulseek.NET by JP Dillingham. Soulseek.NET is licensed under '
+      'Mai-An uses the $engineName, a modified '
+      'version of Soulseek.NET by JP Dillingham. Soulseek.NET is licensed under '
       'the GNU General Public License v3.0 with Additional Terms under its '
       'Section 7; the engine is licensed under the same terms. Mai-An and the '
       'engine are not maintained by, endorsed by, or affiliated with the '
