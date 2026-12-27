@@ -29,9 +29,9 @@ const REPEAT_SAYS = {none: 'Repeat is off', one: 'Repeating this track', all: 'R
 
 const phoneCan = op => !!(app.S && linked(app.S) && (app.S.can || []).includes(op));
 
-/// Whether songs play on this Mac (step 2.9): as chosen, else here while
-/// something plays here or the phone can't take them.
-export function isMac() {
+/// Whether the next song plays on this computer (step 2.9): as chosen, else
+/// here while something plays here or the phone can't take them.
+export function playsHere() {
   if (onServer()) return false;
   const c = chosenOutput();
   if (c === 'mac') return true;
@@ -39,7 +39,17 @@ export function isMac() {
   return macActive() || !phoneCan('play_paths');
 }
 
-export const canDo = op => isMac() ? MAC_OPS.has(op) : phoneCan(op);
+const phoneHasSong = () => !!(app.S && app.S.now && app.S.now.path && app.S.live && app.S.live.up);
+
+/// Whether the player shows this computer. "This computer" stays chosen
+/// after a reload, with nothing playing here: the phone's song shows then,
+/// or its controls and the way back to it would be gone.
+export function isMac() {
+  return playsHere() && (macActive() || !phoneHasSong());
+}
+
+const STARTS = new Set(['play_paths', 'queue_next', 'queue_last']);
+export const canDo = op => (STARTS.has(op) ? playsHere() : isMac()) ? MAC_OPS.has(op) : phoneCan(op);
 
 export function renderMini(s) {
   // Switched to the server while something played here: it stops.
@@ -523,7 +533,7 @@ function roadMenu(b, r) {
 }
 
 export function queueWhy() {
-  return isMac() ? null : queueWhyPhone();
+  return playsHere() ? null : queueWhyPhone();
 }
 
 function queueWhyPhone() {
@@ -562,13 +572,13 @@ export async function playPaths(paths, start, what) {
     if (!paths.length) { notify(SERVER_NO_PLAY, {kind: 'problem'}); return; }
     start = Math.max(0, paths.indexOf(want));
   }
-  if (!isMac() && !phoneCan('play_paths') && chosenOutput() === 'phone') {
+  if (!playsHere() && !phoneCan('play_paths') && chosenOutput() === 'phone') {
     // The phone was chosen but can't take them: this Mac can.
     setOutput('mac');
     notify((queueWhyPhone() || 'The phone can\'t play from here.') + ' Playing on this computer.');
   }
   // Songs only this Mac holds (`song:<id>`) can't play on the phone yet.
-  if (!isMac() && paths.some(macOnly)) {
+  if (!playsHere() && paths.some(macOnly)) {
     if (macOnly(paths[start])) {
       setOutput('mac');
       notify('That song is only on this computer, so it plays here.');
@@ -578,7 +588,7 @@ export async function playPaths(paths, start, what) {
       paths = keep;
     }
   }
-  if (isMac()) { await macPlay(paths, start, what); return; }
+  if (playsHere()) { await macPlay(paths, start, what); return; }
   if (!canDo('play_paths')) { notify(queueWhy() || 'Update Mai An on the phone to play from this computer'); return; }
   if (!paths.length) return;
   const from = paths.length > 500 ? Math.max(0, Math.min(start - 100, paths.length - 500)) : 0;
@@ -588,7 +598,7 @@ export async function playPaths(paths, start, what) {
 }
 
 export async function enqueue(op, paths, what) {
-  if (isMac()) return macEnqueue(op, paths, what);
+  if (playsHere()) return macEnqueue(op, paths, what);
   if (paths.some(macOnly)) {
     paths = paths.filter(p => !macOnly(p));
     if (!paths.length) { notify('Only on this computer: choose This computer to play it'); return; }
@@ -759,7 +769,7 @@ export function drawNP() {
 export function initPlayer() {
   setInterval(tickMini, 250);
   onMacChange(() => {
-    if (!app.S || !isMac()) return;
+    if (!app.S || !playsHere()) return;
     renderMini(app.S); renderQueue(app.S);
     if (app.qdOpen) { fetchQueue(); drawNP(); }
   });

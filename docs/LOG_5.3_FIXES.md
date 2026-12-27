@@ -8,6 +8,22 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## The Companion's player, and slow conversion on the phone (M1, 2026-12-27)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| M1 | The page keeps "This computer" as the chosen output. After a reload nothing plays there, so the player hid, though the phone was playing. Now `playsHere()` says where the next song plays and `isMac()` what the player shows: the phone's song while this computer is silent. | `mai_an_mac/src/ui/player.dart`, `test/mac_remote_player_test.dart` | macOS, Linux | none |
+
+Checked in Firefox with the demo, and by a test.
+
+**Open: songs the phone converts for the computer take too long** (Pixel 8,
+build 88, mobile data, from the link journal). The first part waits for the
+whole song: 127 s for one of 5:11 (24/96), then 52 s and 48 s for one of 3:16.
+They run one at a time, so a skipped song holds up the next. One request gave
+up after 191 s, and the original then started in 5 s. While the phone was in
+Doze a finished 128 KB part also sat for 24 s; it went in about 2 s once the
+phone was woken.
+
 ## Soulseek: a crash while disconnecting (E1, E2, 2026-12-27)
 
 | ID | Change | Files | Platforms | iOS |

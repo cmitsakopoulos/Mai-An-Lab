@@ -611,6 +611,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **The Companion's player no longer goes missing.** After something had
+  played on the computer, a reloaded page hid the player while the phone was
+  playing, and with it the way to switch back to the phone.
 - **Soulseek no longer crashes now and then while disconnecting** (Android
   and Companion). It could happen when another user left at the same moment.
   *(Untested on devices.)*

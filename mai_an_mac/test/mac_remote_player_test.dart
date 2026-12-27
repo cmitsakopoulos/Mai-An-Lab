@@ -108,6 +108,42 @@ await back;
 ''',
   );
 
+  // The shipping choice between this computer and the phone.
+  final where = uiPlayerJs
+      .substring(
+        uiPlayerJs.indexOf('const phoneCan ='),
+        uiPlayerJs.indexOf('export function renderMini('),
+      )
+      .replaceAll('export ', '');
+  check(
+    'the phone\'s song shows while this computer is chosen but silent',
+    where +
+        r'''
+const {MAC_OPS, macActive, stopMac, setOutput, chosenOutput, onServer} = player;
+let kept = 'mac';
+globalThis.localStorage = {getItem: () => kept, setItem: (_, v) => {kept = v;}};
+const linked = () => true;
+app.S = {role: 'companion', can: ['play_paths', 'toggle']};
+assert.equal(isMac(), true); // Nothing anywhere: this computer, as chosen.
+app.S.live = {up: true};
+app.S.now = {path: '/phone.flac'};
+assert.equal(isMac(), false);
+assert.equal(canDo('toggle'), true);
+assert.equal(playsHere(), true); // The next song still plays here.
+const playing = hand('a');
+pending.get('a')();
+await playing;
+assert.equal(isMac(), true);
+stopMac();
+assert.equal(isMac(), false);
+app.S.live.up = false; // The phone left: nothing of it to show.
+assert.equal(isMac(), true);
+setOutput('phone');
+assert.equal(isMac(), false);
+assert.equal(playsHere(), false);
+''',
+  );
+
   check('a newer selection wins when the previous lookup finishes later', r'''
 const first = hand('a');
 const second = hand('b');
