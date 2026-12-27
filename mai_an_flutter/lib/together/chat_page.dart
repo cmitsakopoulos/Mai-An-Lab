@@ -13,6 +13,7 @@ import '../core/notify.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../settings/friend_playlists_ui.dart' show showSharedPlaylists;
 import '../sync/friends_phone.dart';
+import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
 import '../ui/iphone_sides.dart';
 import '../ui/page_header.dart';
@@ -676,39 +677,33 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               name: widget.name,
             ),
           ),
-          PopupMenuButton<String>(
+          AnchoredMenuButton<String>(
             tooltip: 'More',
             style: HeaderAction.style,
-            icon: Icon(
+            icon: const Icon(
               Icons.more_vert_rounded,
               size: HeaderAction.iconSize,
-              color: context.tones.dim,
             ),
             onSelected: (v) {
               if (v == 'see') widget.onFriendSettings?.call();
               if (v == 'mute') unawaited(_mute(!_muted));
             },
-            itemBuilder: (_) => [
-              PopupMenuItem(
+            items: () => [
+              AnchoredMenuItem(
                 value: 'mute',
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(
-                    _muted
-                        ? Icons.notifications_active_outlined
-                        : Icons.notifications_off_outlined,
-                  ),
-                  title: Text(_muted ? 'Unmute' : 'Mute notifications'),
+                label: _muted ? 'Unmute' : 'Mute notifications',
+                leading: Icon(
+                  _muted
+                      ? Icons.notifications_active_outlined
+                      : Icons.notifications_off_outlined,
+                  size: 20,
                 ),
               ),
               if (widget.onFriendSettings != null)
-                PopupMenuItem(
+                AnchoredMenuItem(
                   value: 'see',
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.tune_rounded),
-                    title: Text('What ${widget.name} can see'),
-                  ),
+                  label: 'What ${widget.name} can see',
+                  leading: const Icon(Icons.tune_rounded, size: 20),
                 ),
             ],
           ),

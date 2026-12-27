@@ -135,7 +135,8 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   plays to its end. Taking a route turns Auto-Play on and shuffle off;
   **My queue** brings back your queue and both switches as they were.
   *(Untested on devices.)*
-- **Timed lyrics show the line being sung.** It stands out, the others fade
+- **Timed lyrics show the line being sung.** It slides to the middle, beside a
+  small half-disc in the accent colour (phone and Companion). The others fade
   with distance, rests count down with dots, and songs with word timings
   light up word by word. The lyrics follow your finger on the seek bar and
   follow the computer while it plays there. *Keep the screen on* is in the
@@ -453,6 +454,10 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **One look for every ⋮ menu** (phone). The menus of the lyrics, a friend's
+  chat, a download, a song in a shared playlist and the Library's selection
+  open as the app's own dropdown, with an icon for each choice.
+  *(Untested on devices.)*
 - **Nothing is looked up by itself unless you switch it on.** That includes
   *New From Your Artists* on Home, which is off until you tick it again in
   Settings → Appearance.

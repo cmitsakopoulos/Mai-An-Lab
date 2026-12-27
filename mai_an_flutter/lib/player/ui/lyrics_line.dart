@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart';
@@ -45,8 +46,8 @@ class LyricMoment {
   int get hashCode => Object.hash(line, word, gap, move, reading);
 }
 
-/// One line of timed lyrics. The current one stands at full size with a soft
-/// glow; the others shrink and fade with their distance from it.
+/// One line of timed lyrics. The current one stands at full size beside the
+/// [LyricMarker]; the others shrink and fade with their distance from it.
 ///
 /// The text is laid out once, at full size, and scaled down: nothing wraps
 /// or moves while it animates. A line rebuilds only when its own look
@@ -57,7 +58,6 @@ class LyricLineView extends StatefulWidget {
     required this.line,
     required this.index,
     required this.moment,
-    required this.accent,
     required this.onTap,
     this.last = false,
   });
@@ -65,7 +65,6 @@ class LyricLineView extends StatefulWidget {
   final LyricLine line;
   final int index;
   final ValueListenable<LyricMoment> moment;
-  final Color accent;
   final VoidCallback onTap;
 
   /// Nothing is sung after it: a gap here has no end to count to.
@@ -158,7 +157,6 @@ class _LyricLineViewState extends State<LyricLineView> {
   Widget build(BuildContext context) {
     final now = _look.away == 0;
     final gap = widget.line.text.isEmpty;
-    final tones = context.tones;
     return Semantics(
       selected: now,
       label: gap ? 'Instrumental' : null,
@@ -187,7 +185,7 @@ class _LyricLineViewState extends State<LyricLineView> {
                         filled: now ? (widget.last ? 0 : _look.gap) : 0,
                         still: _look.move == Duration.zero,
                       )
-                    : _words(context, tones.text, now),
+                    : _words(context.tones.text, now),
               ),
             ),
           ),
@@ -196,63 +194,38 @@ class _LyricLineViewState extends State<LyricLineView> {
     );
   }
 
-  Widget _words(BuildContext context, Color text, bool now) {
-    final words = widget.line.words;
-    // On a light page a glow only reads as a smudge.
-    final glow = context.tones.isLight ? 0.0 : .3;
-    List<Shadow>? shine(double t) => t * glow <= 0
-        ? null
-        : [
-            Shadow(
-              blurRadius: 22,
-              color: widget.accent.withValues(alpha: glow * t),
-            ),
-          ];
-    TextStyle style(double lit) => TextStyle(
+  Widget _words(Color text, bool now) {
+    final line = widget.line.text, words = widget.line.words;
+    final style = TextStyle(
       fontSize: LyricLineView.fontSize,
       height: 1.22,
       fontWeight: FontWeight.w800,
       color: text,
-      shadows: shine(lit),
     );
-    // Only the current line, and the one just left, redraw their text.
+    if (words.isEmpty || !now) return Text(line, style: style);
+    // Only the current line redraws its text, as its words are sung.
     return TweenAnimationBuilder<double>(
-      tween: Tween(end: now ? 1 : 0),
-      duration: _look.move,
-      builder: (context, lit, _) {
-        if (words.isEmpty || !now) {
-          return Text(widget.line.text, style: style(lit));
-        }
-        return TweenAnimationBuilder<double>(
-          tween: Tween(end: _look.word.toDouble()),
-          duration: _look.move == Duration.zero
-              ? Duration.zero
-              : Tokens.motionFast,
-          builder: (context, sung, _) {
-            final line = widget.line.text;
-            return Text.rich(
+      tween: Tween(end: _look.word.toDouble()),
+      duration: _look.move == Duration.zero ? Duration.zero : Tokens.motionFast,
+      builder: (context, sung, _) => Text.rich(
+        TextSpan(
+          style: style,
+          children: [
+            for (final (i, w) in words.indexed)
               TextSpan(
-                style: style(0),
-                children: [
-                  for (final (i, w) in words.indexed)
-                    TextSpan(
-                      text: line.substring(
-                        w.at,
-                        i + 1 < words.length ? words[i + 1].at : line.length,
-                      ),
-                      style: TextStyle(
-                        color: text.withValues(
-                          alpha: .45 + .55 * (sung - i).clamp(0.0, 1.0),
-                        ),
-                        shadows: shine(lit * (sung - i).clamp(0.0, 1.0)),
-                      ),
-                    ),
-                ],
+                text: line.substring(
+                  w.at,
+                  i + 1 < words.length ? words[i + 1].at : line.length,
+                ),
+                style: TextStyle(
+                  color: text.withValues(
+                    alpha: .45 + .55 * (sung - i).clamp(0.0, 1.0),
+                  ),
+                ),
               ),
-            );
-          },
-        );
-      },
+          ],
+        ),
+      ),
     );
   }
 }
@@ -294,4 +267,145 @@ class LyricGapDots extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// The half-disc beside the middle of the timed lyrics, where the current
+/// line comes to rest. It gives way as a line leaves and swells back as the
+/// next one lands, in the same time as the lines themselves; between lines
+/// it stands still. While the listener scrolls by hand it draws back to a
+/// sliver.
+class LyricMarker extends StatefulWidget {
+  const LyricMarker({super.key, required this.moment, required this.color});
+
+  final ValueListenable<LyricMoment> moment;
+  final Color color;
+
+  static const radius = 10.0;
+
+  /// How wide it is, of its full width, halfway through a change of line.
+  static const caught = .6;
+
+  /// And while the listener reads by hand.
+  static const aside = .25;
+
+  @override
+  State<LyricMarker> createState() => LyricMarkerState();
+}
+
+@visibleForTesting
+class LyricMarkerState extends State<LyricMarker>
+    with SingleTickerProviderStateMixin {
+  late final _run = AnimationController(vsync: this, value: 1);
+  late LyricMoment _was;
+  late Animatable<double> _path;
+
+  /// How much of its width shows.
+  double get extent => _path.evaluate(_run);
+
+  static double _rest(LyricMoment m) => m.reading ? LyricMarker.aside : 1;
+
+  void _changed() {
+    final was = _was, now = _was = widget.moment.value;
+    if (now.reading != was.reading) {
+      _go(
+        Tween(
+          begin: extent,
+          end: _rest(now),
+        ).chain(CurveTween(curve: Tokens.curveIn)),
+        MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : Tokens.motionBase,
+      );
+    } else if (now.line != was.line && !now.reading) {
+      _go(
+        TweenSequence([
+          TweenSequenceItem(
+            tween: Tween(
+              begin: extent,
+              end: LyricMarker.caught,
+            ).chain(CurveTween(curve: Curves.easeOut)),
+            weight: 35,
+          ),
+          TweenSequenceItem(
+            tween: Tween(
+              begin: LyricMarker.caught,
+              end: 1.0,
+            ).chain(CurveTween(curve: Tokens.curveIn)),
+            weight: 65,
+          ),
+        ]),
+        now.move,
+      );
+    }
+  }
+
+  /// Starts from where it is, also in the middle of another change.
+  void _go(Animatable<double> path, Duration time) {
+    _path = path;
+    if (time == Duration.zero) {
+      _run.value = 1;
+    } else {
+      _run
+        ..duration = time
+        ..forward(from: 0);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _was = widget.moment.value;
+    _path = ConstantTween(_rest(_was));
+    widget.moment.addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(LyricMarker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.moment == widget.moment) return;
+    oldWidget.moment.removeListener(_changed);
+    widget.moment.addListener(_changed);
+    _changed();
+  }
+
+  @override
+  void dispose() {
+    widget.moment.removeListener(_changed);
+    _run.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: RepaintBoundary(
+      child: CustomPaint(
+        size: const Size(LyricMarker.radius, LyricMarker.radius * 2),
+        painter: _MarkerPainter(this, widget.color),
+      ),
+    ),
+  );
+}
+
+class _MarkerPainter extends CustomPainter {
+  _MarkerPainter(this.marker, this.color) : super(repaint: marker._run);
+
+  final LyricMarkerState marker;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // The right half of an oval: the flat side stays where it is.
+    final w = size.width * marker.extent;
+    canvas.drawArc(
+      Rect.fromLTRB(-w, 0, w, size.height),
+      -math.pi / 2,
+      math.pi,
+      true,
+      Paint()..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_MarkerPainter old) =>
+      old.color != color || old.marker != marker;
 }

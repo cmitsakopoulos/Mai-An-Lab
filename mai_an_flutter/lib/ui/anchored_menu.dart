@@ -13,6 +13,7 @@ class AnchoredMenuItem<T> {
     this.subtitle,
     this.leading,
     this.dimmed = false,
+    this.enabled = true,
     this.checked,
     this.dividerBefore = false,
   });
@@ -24,6 +25,9 @@ class AnchoredMenuItem<T> {
 
   /// Still selectable, drawn muted (a source that isn't set up).
   final bool dimmed;
+
+  /// Not to be picked for now: greyed, and a tap does nothing.
+  final bool enabled;
 
   /// A tick of its own, apart from the menu's single choice (an on/off
   /// option under a list of sorts). Null: ticked when it is the selected
@@ -200,7 +204,9 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
                                         ? _on[i]!
                                         : item.checked ??
                                               item.value == selected,
-                                    onTap: onToggle == null
+                                    onTap: !item.enabled
+                                        ? null
+                                        : onToggle == null
                                         ? () => Navigator.of(
                                             context,
                                           ).pop(item.value)
@@ -256,12 +262,14 @@ class _MenuRow<T> extends StatelessWidget {
 
   final AnchoredMenuItem<T> item;
   final bool selected;
-  final VoidCallback onTap;
+
+  /// Null: greyed.
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
-    final row = InkWell(
+    Widget row = InkWell(
       borderRadius: BorderRadius.circular(Tokens.radiusControl),
       onTap: onTap,
       child: Container(
@@ -314,6 +322,9 @@ class _MenuRow<T> extends StatelessWidget {
         ),
       ),
     );
+    if (onTap == null) {
+      row = Semantics(enabled: false, child: Opacity(opacity: .38, child: row));
+    }
     if (!item.dividerBefore) return row;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -329,6 +340,63 @@ class _MenuRow<T> extends StatelessWidget {
       ],
     );
   }
+}
+
+/// An icon button that opens [showAnchoredMenu]: a ⋮ and the like. The
+/// [items] are asked for as it opens; the pick goes to [onSelected].
+class AnchoredMenuButton<T> extends StatefulWidget {
+  const AnchoredMenuButton({
+    super.key,
+    required this.items,
+    required this.onSelected,
+    required this.tooltip,
+    this.icon = const Icon(Icons.more_vert_rounded),
+    this.enabled = true,
+    this.alignRight,
+    this.style,
+    this.padding,
+    this.constraints,
+  });
+
+  final List<AnchoredMenuItem<T>> Function() items;
+  final ValueChanged<T> onSelected;
+  final String tooltip;
+  final Widget icon;
+  final bool enabled;
+
+  /// As in [showAnchoredMenu].
+  final bool? alignRight;
+
+  /// The button's own look, as in [IconButton].
+  final ButtonStyle? style;
+  final EdgeInsetsGeometry? padding;
+  final BoxConstraints? constraints;
+
+  @override
+  State<AnchoredMenuButton<T>> createState() => _AnchoredMenuButtonState<T>();
+}
+
+class _AnchoredMenuButtonState<T> extends State<AnchoredMenuButton<T>> {
+  Future<void> _open() async {
+    final pick = await showAnchoredMenu<T>(
+      context,
+      items: widget.items(),
+      alignRight: widget.alignRight,
+    );
+    // The row it was on may have gone in the meantime.
+    if (pick != null && mounted) widget.onSelected(pick);
+  }
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    icon: widget.icon,
+    color: context.tones.dim,
+    tooltip: widget.tooltip,
+    style: widget.style,
+    padding: widget.padding,
+    constraints: widget.constraints,
+    onPressed: widget.enabled ? _open : null,
+  );
 }
 
 /// A themed dropdown in a pill: "[label] ⌄", opening [showAnchoredMenu]

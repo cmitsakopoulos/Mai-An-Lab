@@ -6,6 +6,7 @@ import 'package:mai_an_core/catalogue.dart'
     show LyricLine, LyricsLookupError, SongLyrics, lyricIndexAt;
 
 import '../../core/screen_awake.dart';
+import '../../ui/anchored_menu.dart';
 import '../../ui/frost.dart';
 import '../../ui/tokens.dart';
 import '../player_controller.dart';
@@ -17,8 +18,8 @@ import 'player_transport.dart';
 /// Now playing. Kept in the library (`song_lyrics`), never in the files;
 /// looked up when first opened, by the Companion when one is linked.
 /// Timed ones follow the song, on this phone or on the computer it plays on:
-/// the line being sung stands out and stays in one place, and a tap on a
-/// line plays from there.
+/// the line being sung slides to the middle, beside the [LyricMarker], and a
+/// tap on a line plays from there.
 class LyricsPanel extends StatefulWidget {
   const LyricsPanel({
     super.key,
@@ -241,19 +242,27 @@ class LyricsPanelState extends State<LyricsPanel> {
 
   void _follow(bool jump) {
     final at = _moment.value;
-    if (_held || at.line < 0 || at.line >= _keys.length) return;
-    final ctx = _keys[at.line].currentContext;
+    if (_held || at.line >= _keys.length) return;
+    final ctx = _keys[at.line < 0 ? 0 : at.line].currentContext;
     if (ctx == null) return;
+    final time = jump || MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : at.move > Duration.zero
+        ? at.move
+        : const Duration(milliseconds: _move);
     // Follow only inside the lyrics. A new line must not yank the outer
     // player away from the controls while the user is seeking.
-    Scrollable.of(ctx).position.ensureVisible(
+    final position = Scrollable.of(ctx).position;
+    if (at.line < 0) {
+      // Before the first line: it waits just below the middle.
+      position.moveTo(0, duration: time, curve: Tokens.curveIn);
+      return;
+    }
+    position.ensureVisible(
       ctx.findRenderObject()!,
-      alignment: 0.36,
-      duration: jump || MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : at.move > Duration.zero
-          ? at.move
-          : const Duration(milliseconds: _move),
+      // The middle of the line on the middle of the view, one row or more.
+      alignment: .5,
+      duration: time,
       // The same movement as the lines themselves.
       curve: Tokens.curveIn,
     );
@@ -277,6 +286,32 @@ class LyricsPanelState extends State<LyricsPanel> {
     setState(() => _heldUntil = DateTime(0));
     _clock.replan();
     _follow(false);
+  }
+
+  List<AnchoredMenuItem<String>> _options() {
+    final l = _l;
+    return [
+      const AnchoredMenuItem(
+        value: 'again',
+        label: 'Look up again',
+        leading: Icon(Icons.refresh_rounded, size: 20),
+      ),
+      if (p.setLyrics != null && l != null)
+        AnchoredMenuItem(
+          value: 'edit',
+          label: l.found ? 'Edit lyrics…' : 'Add lyrics…',
+          subtitle: 'Kept in the library, never written into your files',
+          leading: const Icon(Icons.edit_rounded, size: 20),
+        ),
+      if (_lines.isNotEmpty)
+        AnchoredMenuItem(
+          value: 'awake',
+          label: 'Keep the screen on',
+          leading: const Icon(Icons.light_mode_outlined, size: 20),
+          checked: p.prefs.getBool(LyricsPanel.keepOnPref),
+          dividerBefore: true,
+        ),
+    ];
   }
 
   Future<void> _edit() async {
@@ -452,7 +487,6 @@ class LyricsPanelState extends State<LyricsPanel> {
                 line: line,
                 index: i,
                 moment: _moment,
-                accent: widget.accent,
                 last: i == _lines.length - 1,
                 onTap: () {
                   PlayerTransport(p).seek(Duration(milliseconds: line.ms));
@@ -487,55 +521,40 @@ class LyricsPanelState extends State<LyricsPanel> {
                 ),
               ),
             if (_path.isNotEmpty)
-              PopupMenuButton<String>(
+              AnchoredMenuButton<String>(
                 style: IconButton.styleFrom(overlayColor: Colors.transparent),
                 // In line with the song's own.
                 icon: Transform.translate(
                   offset: const Offset(21, 0),
-                  child: Icon(
-                    Icons.more_vert_rounded,
-                    color: context.tones.dim,
-                  ),
+                  child: const Icon(Icons.more_vert_rounded),
                 ),
                 tooltip: 'Lyrics options',
-                color: context.tones.surface2,
+                alignRight: true,
+                items: _options,
                 onSelected: (v) => switch (v) {
                   'again' => _load(force: true),
                   'edit' => _edit(),
                   'awake' => _toggleKeepOn(),
                   _ => null,
                 },
-                itemBuilder: (_) => [
-                  const PopupMenuItem(
-                    value: 'again',
-                    child: Text('Look up again'),
-                  ),
-                  if (p.setLyrics != null && l != null)
-                    PopupMenuItem(
-                      value: 'edit',
-                      child: Text(l.found ? 'Edit lyrics…' : 'Add lyrics…'),
-                    ),
-                  if (_lines.isNotEmpty)
-                    CheckedPopupMenuItem(
-                      value: 'awake',
-                      checked: p.prefs.getBool(LyricsPanel.keepOnPref),
-                      child: const Text('Keep the screen on'),
-                    ),
-                  PopupMenuItem(
-                    enabled: false,
-                    child: Text(
-                      'Kept in the library, never written into your files.',
-                      style: TextStyle(color: context.tones.dim, fontSize: 12),
-                    ),
-                  ),
-                ],
               ),
           ],
         ),
         Expanded(
           child: Stack(
+            clipBehavior: Clip.none,
             children: [
               Positioned.fill(child: body),
+              if (_lines.isNotEmpty)
+                Positioned(
+                  // In the page's margin: the words keep their full width.
+                  left: -LyricMarker.radius - 4,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: LyricMarker(moment: _moment, color: widget.accent),
+                  ),
+                ),
               if (held)
                 Positioned(
                   right: 0,
@@ -576,11 +595,10 @@ class LyricsPanelState extends State<LyricsPanel> {
           blendMode: BlendMode.dstIn,
           child: LayoutBuilder(
             builder: (context, box) => SingleChildScrollView(
-              padding: EdgeInsets.only(
-                top: 18,
-                // Timed: the last line can stand where every other did.
-                bottom: _lines.isEmpty ? 24 : box.maxHeight * .64,
-              ),
+              padding: _lines.isEmpty
+                  ? const EdgeInsets.only(top: 18, bottom: 24)
+                  // Timed: the first and last line reach the middle too.
+                  : EdgeInsets.symmetric(vertical: box.maxHeight / 2),
               child: SizedBox(width: double.infinity, child: child),
             ),
           ),

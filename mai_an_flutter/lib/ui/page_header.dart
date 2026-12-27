@@ -670,7 +670,7 @@ class HeaderAction extends StatelessWidget {
 
   static const iconSize = 22.0;
 
-  /// Button style for non-[IconButton] actions (e.g. a `PopupMenuButton`).
+  /// Button style for non-[IconButton] actions (e.g. an `AnchoredMenuButton`).
   static final style = IconButton.styleFrom(
     fixedSize: const Size.square(44),
     minimumSize: const Size.square(44),

@@ -117,6 +117,21 @@ Future<void> _type(WidgetTester t, String text) async {
 }
 
 void main() {
+  testWidgets('the ⋮ menu is the app’s own dropdown', (t) async {
+    final f = _Fake();
+    await _open(t, f);
+    await t.tap(find.byTooltip('More'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('anchored-menu-glass')), findsOneWidget);
+    // Nothing to set up from here.
+    expect(find.text('What Raul can see'), findsNothing);
+    f.acts.clear();
+    await t.tap(find.text('Mute notifications'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('anchored-menu-glass')), findsNothing);
+    expect(f.acts, contains('notify/mute'));
+  });
+
   testWidgets('a sent message says how it goes while the chat is open', (
     t,
   ) async {

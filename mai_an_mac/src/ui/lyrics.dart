@@ -1,7 +1,8 @@
 /// Lyrics (5.1, `/js/lyrics.js`): the drawer's Lyrics tab. The words of
 /// the song playing, kept in the catalogue (`song_lyrics`): timed ones
-/// follow the song, the line playing lit and kept in view, and a click on a
-/// line plays from there. Looked up from LRCLIB by this computer when first
+/// follow the song, the line playing lit and brought to the middle, beside a
+/// half-disc that gives way as it lands, and a click on a line plays from
+/// there. Looked up from LRCLIB by this computer when first
 /// opened; never written into the files.
 const uiLyricsJs = r'''
 import {$, post, el, icon, more, btn, fill, notify} from '/js/core.js';
@@ -10,7 +11,9 @@ import {openSheet} from '/js/components.js';
 // L: what is shown. {ref, loading} while asking; then {ref, song, lyrics,
 // error}. lines: the timed lines (ms, text).
 let L = null, lines = [], lineEls = [], cur = -2;
-let box = null, hooks = null, followAt = 0;
+let box = null, hooks = null, followAt = 0, followT = 0, mark = null;
+
+const still = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 
 /// [h]: {ref() → 'path or song:uid' of the song playing, who() → {title,
 /// artist} of it, pos() → ms, seek(ms)}.
@@ -52,30 +55,52 @@ export function tickLyrics() {
   cur = i;
   if (was >= 0 && lineEls[was]) lineEls[was].classList.remove('now');
   for (let k = 0; k < lineEls.length; k++) lineEls[k].classList.toggle('past', k < i);
-  if (i >= 0 && lineEls[i]) {
-    lineEls[i].classList.add('now');
-    follow(Math.abs(i - was) > 3);
-  }
+  if (i >= 0) lineEls[i].classList.add('now');
+  const jump = was === -2 || Math.abs(i - was) > 3;
+  follow(jump);
+  if (!jump) catchLine();
 }
 
+/// The half-disc gives way as one line leaves and swells back as the next
+/// lands; between lines it stands still.
+function catchLine() {
+  if (!mark || held() || still()) return;
+  mark.firstChild.animate([
+    {transform: 'scaleX(1)', easing: 'ease-out'},
+    {transform: 'scaleX(.6)', offset: .35, easing: 'cubic-bezier(.2,.8,.2,1)'},
+    {transform: 'scaleX(1)'},
+  ], 350);
+}
+
+/// Scrolled by hand a moment ago: the lines stay where they were put.
+const held = () => performance.now() < followAt;
+
 function follow(jump) {
-  if (performance.now() < followAt || cur < 0 || !lineEls[cur]) return;
+  if (held() || !lineEls.length) return;
+  // Before the first line: it waits just below the middle.
   const ln = lineEls[cur];
-  const top = ln.offsetTop - box.clientHeight * 0.36 + ln.offsetHeight / 2;
-  box.scrollTo({top: Math.max(0, top), behavior: jump ? 'auto' : 'smooth'});
+  const top = ln ? ln.offsetTop + (ln.offsetHeight - box.clientHeight) / 2 : 0;
+  box.scrollTo({top: Math.max(0, top), behavior: jump || still() ? 'auto' : 'smooth'});
 }
 
 function paintFollow() {
+  clearTimeout(followT);
   const f = box && box.querySelector('.ly-follow');
-  if (f) f.hidden = !(lines.length && performance.now() < followAt);
-  if (f && !f.hidden) setTimeout(paintFollow, Math.max(0, followAt - performance.now()) + 50);
+  if (!f) return;
+  const on = held();
+  f.hidden = !on;
+  mark.classList.toggle('aside', on);
+  if (on) followT = setTimeout(resume, followAt - performance.now() + 50);
 }
+
+/// Back to the line playing.
+function resume() { followAt = 0; paintFollow(); follow(false); }
 
 const SOURCE = {lrclib: 'LRCLIB', tags: 'the song’s tags', manual: 'you'};
 
 function draw() {
   if (!box) return;
-  lines = []; lineEls = []; cur = -2;
+  lines = []; lineEls = []; cur = -2; mark = null;
   if (!L) { fill(box, el('div', {class: 'empty'}, icon('lyrics'), el('b', {}, 'Nothing playing'))); return; }
   if (L.loading) { fill(box, el('div', {class: 'ly-wait'}, el('span', {class: 'spin'}), 'Looking up the lyrics…')); return; }
   const l = L.lyrics, id = L.song && L.song.id;
@@ -106,13 +131,14 @@ function draw() {
       const b = x.text
         ? el('button', {class: 'ly-line', type: 'button', role: 'listitem', title: 'Play from here'}, x.text)
         : el('div', {class: 'ly-line gap', 'aria-hidden': 'true'}, '♪');
-      if (x.text) b.addEventListener('click', () => { followAt = 0; hooks.seek(x.ms); });
+      if (x.text) b.addEventListener('click', () => { hooks.seek(x.ms); resume(); });
       lineEls.push(b);
       wrap.append(b);
     });
-    out.push(wrap);
+    mark = el('div', {class: 'ly-mark', 'aria-hidden': 'true'}, el('i'));
+    out.push(mark, wrap);
     const f = el('button', {class: 'ly-follow', type: 'button', hidden: true}, 'Back to the line playing');
-    f.addEventListener('click', () => { followAt = 0; paintFollow(); follow(false); });
+    f.addEventListener('click', resume);
     out.push(f);
   } else {
     out.push(el('div', {class: 'ly-plain'}, l.plain || l.text));

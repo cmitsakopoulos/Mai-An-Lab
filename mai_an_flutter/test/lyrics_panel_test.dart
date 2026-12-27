@@ -140,12 +140,83 @@ void main() {
     expect(fadeOf(tester, last), greaterThan(fadeOf(tester, first)));
   });
 
-  testWidgets('the current line stays in one place', (tester) async {
+  testWidgets('every line comes to rest in the middle, beside the marker', (
+    tester,
+  ) async {
     await open(tester);
+    final middle = tester.getCenter(find.byType(LyricMarker)).dy;
+    expect(
+      middle,
+      closeTo(tester.getCenter(find.byType(SingleChildScrollView)).dy, 1),
+    );
+    double lineAt(String text) => tester
+        .getCenter(
+          find.ancestor(
+            of: find.text(text, findRichText: true),
+            matching: find.byType(LyricLineView),
+          ),
+        )
+        .dy;
+    for (final (ms, text) in [
+      (6000, 'First line'),
+      (8000, 'Sung word by word'),
+      (22000, 'After the rest'),
+      (24000, 'Last line'),
+      (26000, 'Goodbye'),
+    ]) {
+      await at(tester, ms);
+      expect(lineAt(text), closeTo(middle, 1), reason: text);
+    }
+  });
+
+  testWidgets('the marker stands clear of the words', (tester) async {
+    await open(tester);
+    await at(tester, 6000);
+    final marker = tester.getRect(find.byType(LyricMarker));
+    expect(marker.size, const Size(10, 20));
+    expect(
+      marker.right,
+      lessThan(tester.getTopLeft(find.text('First line')).dx),
+    );
+  });
+
+  testWidgets('the marker catches a line, then stands still', (tester) async {
+    await open(tester);
+    double extent() =>
+        tester.state<LyricMarkerState>(find.byType(LyricMarker)).extent;
     await at(tester, 22000);
-    final y = tester.getCenter(find.text('After the rest')).dy;
-    await at(tester, 24000);
-    expect(tester.getCenter(find.text('Last line')).dy, closeTo(y, 1));
+    expect(extent(), 1);
+    backend
+      ..position = const Duration(seconds: 24)
+      ..emit();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(extent(), lessThan(.75));
+    await tester.pumpAndSettle();
+    expect(extent(), 1);
+    // Out of the way while the listener looks around.
+    await tester.drag(find.byType(Scrollable), const Offset(0, 60));
+    await tester.pumpAndSettle();
+    expect(extent(), LyricMarker.aside);
+    await tester.tap(find.text('Follow'));
+    await tester.pumpAndSettle();
+    expect(extent(), 1);
+  });
+
+  testWidgets('no line glows', (tester) async {
+    await open(tester);
+    await at(tester, 9000);
+    for (final text in tester.widgetList<RichText>(
+      find.descendant(
+        of: find.byType(LyricLineView),
+        matching: find.byType(RichText),
+      ),
+    )) {
+      text.text.visitChildren((span) {
+        expect(span.style?.shadows, isNull);
+        return true;
+      });
+    }
   });
 
   testWidgets('words light as they are sung', (tester) async {
@@ -294,20 +365,25 @@ void main() {
     await plays(true);
     expect(calls, isEmpty);
     await plays(false);
-    await tester.tap(find.byTooltip('Lyrics options'));
+    // The choice is saved to a file, which takes real time: the menu is
+    // opened and answered in it.
+    await tester.runAsync(() => tester.tap(find.byTooltip('Lyrics options')));
     await tester.pumpAndSettle();
-    final choice = find.byType(CheckedPopupMenuItem<String>);
-    expect(tester.widget<CheckedPopupMenuItem<String>>(choice).checked, false);
-    await tester.tapAt(const Offset(5, 400));
-    await tester.pumpAndSettle();
-    expect(choice, findsNothing);
-    // The choice is saved to a file, which takes real time.
+    expect(
+      find.byKey(const ValueKey('anchored-menu-glass')),
+      findsOneWidget,
+      reason: 'the same dropdown as everywhere else',
+    );
+    final choice = find.text('Keep the screen on');
+    expect(p.prefs.getBool(LyricsPanel.keepOnPref), isFalse);
     await tester.runAsync(() async {
-      tester
-          .widget<PopupMenuButton<String>>(find.byType(PopupMenuButton<String>))
-          .onSelected!('awake');
+      await tester.tap(choice);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
       await p.prefs.flush();
     });
+    await tester.pumpAndSettle();
+    expect(choice, findsNothing);
+    expect(p.prefs.getBool(LyricsPanel.keepOnPref), isTrue);
     expect(calls, isEmpty);
     await plays(true);
     expect(calls, [true]);

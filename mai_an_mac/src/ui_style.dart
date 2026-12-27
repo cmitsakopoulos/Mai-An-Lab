@@ -910,11 +910,18 @@ button.pill .clr svg{width:12px;height:12px}
 .rd-card button svg{width:17px;height:17px}
 @media (prefers-reduced-motion:reduce){.rd-inner *{transition:none!important}}
 .qd-find{position:relative;padding:10px 14px 4px}
-/* Lyrics (5.1): the line playing lit and kept a third of the way down; a
-   click on a line plays from there. */
-.qd-lyrics{flex:1;overflow:auto;position:relative;padding:0 18px 40vh;outline:none;scroll-behavior:auto}
+/* Lyrics (5.1): the line playing lit and kept in the middle, beside a
+   half-disc on the drawer's edge; a click on a line plays from there. The
+   space around the lines is in .ly-lines, not here: browsers measure a sticky
+   element's place from inside the scroller's padding. */
+.qd-lyrics{flex:1;overflow:hidden auto;position:relative;container-type:size;padding:0 18px;outline:none;scroll-behavior:auto}
 .ly-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;padding:10px 0 6px;background:var(--card)}
-.ly-lines{display:flex;flex-direction:column;gap:2px;padding-top:8px}
+.ly-lines{display:flex;flex-direction:column;gap:2px;padding:calc(50cqh - 40px) 0 50cqh}
+.ly-mark{position:sticky;top:50%;height:0;pointer-events:none}
+.ly-mark i{position:absolute;left:-18px;top:-10px;width:10px;height:20px;border-radius:0 10px 10px 0;background:var(--accent);
+  transform-origin:left center;transition:transform .22s cubic-bezier(.2,.8,.2,1)}
+.ly-mark.aside i{transform:scaleX(.25)}
+@media (prefers-reduced-motion:reduce){.ly-line,.ly-mark i{transition:none}}
 .ly-line{all:unset;box-sizing:border-box;cursor:pointer;display:block;padding:5px 8px;margin:0 -8px;border-radius:10px;
   font-size:19px;line-height:1.3;font-weight:700;letter-spacing:-.01em;color:var(--mute);opacity:.55;
   transition:opacity .35s,color .35s,transform .35s cubic-bezier(.2,.8,.2,1);transform-origin:left center}
@@ -924,7 +931,7 @@ button.pill .clr svg{width:12px;height:12px}
 .ly-line:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .ly-line.gap{cursor:default;font-size:15px;opacity:.3}
 .ly-line.gap:hover{background:none}
-.ly-plain{white-space:pre-wrap;font-size:15px;line-height:1.55;color:var(--ink);padding-top:8px}
+.ly-plain{white-space:pre-wrap;font-size:15px;line-height:1.55;color:var(--ink);padding:8px 0 40cqh}
 .ly-follow{position:sticky;bottom:14px;display:block;margin:0 auto;padding:7px 14px;border-radius:99px;border:1px solid var(--line);
   background:var(--card);color:var(--ink);font-size:12.5px;font-weight:600;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.18)}
 .ly-follow[hidden]{display:none}

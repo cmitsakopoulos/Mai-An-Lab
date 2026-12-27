@@ -7,6 +7,7 @@ import 'package:mai_an_core/download_jobs.dart' as remote;
 import '../library/browse_controller.dart' show LibraryView;
 import '../soulseek/soulseek_ui.dart'
     show SoulseekDownloadRow, ResumeDirectDownloads;
+import '../ui/anchored_menu.dart';
 import '../ui/iphone_sides.dart';
 import '../ui/page_header.dart';
 import '../ui/reveal.dart';
@@ -501,32 +502,34 @@ class _HistoryRow extends StatelessWidget {
                   onPressed: onRetry,
                 ),
               if (onSearchAgain != null || onRemove != null)
-                PopupMenuButton<String>(
+                AnchoredMenuButton<String>(
                   tooltip: 'More',
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(
                     minWidth: 36,
                     minHeight: 36,
                   ),
-                  icon: Icon(
-                    Icons.more_vert_rounded,
-                    size: 18,
-                    color: context.tones.dim,
-                  ),
+                  icon: const Icon(Icons.more_vert_rounded, size: 18),
                   onSelected: (v) {
                     if (v == 'search') onSearchAgain?.call();
                     if (v == 'remove') onRemove?.call();
                   },
-                  itemBuilder: (_) => [
+                  items: () => [
                     if (onSearchAgain != null)
-                      const PopupMenuItem(
+                      const AnchoredMenuItem(
                         value: 'search',
-                        child: Text('Search again'),
+                        label: 'Search again',
+                        leading: Icon(Icons.search_rounded, size: 20),
                       ),
                     if (onRemove != null)
-                      const PopupMenuItem(
+                      AnchoredMenuItem(
                         value: 'remove',
-                        child: Text('Remove'),
+                        label: 'Remove',
+                        leading: Icon(
+                          Icons.delete_outline_rounded,
+                          size: 20,
+                          color: context.danger,
+                        ),
                       ),
                   ],
                 ),

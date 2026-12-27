@@ -1031,25 +1031,28 @@ class _SelectionBar extends StatelessWidget {
             onPressed: onKeep,
           ),
         if (compact)
-          PopupMenuButton<VoidCallback>(
+          AnchoredMenuButton<VoidCallback>(
             tooltip: 'More selection actions',
             onSelected: (run) => run(),
-            itemBuilder: (_) => [
+            items: () => [
               if (sendTarget case final target?)
-                PopupMenuItem(
+                AnchoredMenuItem(
                   value: onSend,
                   enabled: some,
-                  child: Text(target.label),
+                  label: target.label,
+                  leading: Icon(target.icon, size: 20),
                 ),
               if (greyCount > 0)
-                PopupMenuItem(
+                AnchoredMenuItem(
                   value: onKeep,
-                  child: Text('Keep $greyCount on this phone'),
+                  label: 'Keep $greyCount on this phone',
+                  leading: const Icon(Icons.download_rounded, size: 20),
                 ),
-              PopupMenuItem(
-                value: onConvert,
+              AnchoredMenuItem(
+                value: onConvert!,
                 enabled: selection.count > 0,
-                child: const Text('Convert…'),
+                label: 'Convert…',
+                leading: const Icon(Icons.autorenew_rounded, size: 20),
               ),
             ],
           )

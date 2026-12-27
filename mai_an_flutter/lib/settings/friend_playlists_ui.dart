@@ -6,6 +6,7 @@ import 'package:mai_an_core/friends.dart' show FriendActionRefused;
 import '../core/notify.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../sync/friends_phone.dart';
+import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import '../together/friend_sheets.dart' show MatchPill;
@@ -612,22 +613,36 @@ class _CopyState extends State<_Copy> {
             ? null
             : () => _find(x),
         trailing: ed
-            ? PopupMenuButton<String>(
+            ? AnchoredMenuButton<String>(
+                tooltip: 'More',
                 enabled: !_busy,
                 onSelected: (v) => _edit(switch (v) {
                   'up' => {'op': 'move', 'id': x['id'], 'to': i - 1},
                   'down' => {'op': 'move', 'id': x['id'], 'to': i + 1},
                   _ => {'op': 'remove', 'id': x['id']},
                 }),
-                itemBuilder: (_) => [
+                items: () => [
                   if (i > 0)
-                    const PopupMenuItem(value: 'up', child: Text('Move up')),
-                  if (i < n - 1)
-                    const PopupMenuItem(
-                      value: 'down',
-                      child: Text('Move down'),
+                    const AnchoredMenuItem(
+                      value: 'up',
+                      label: 'Move up',
+                      leading: Icon(Icons.arrow_upward_rounded, size: 20),
                     ),
-                  const PopupMenuItem(value: 'remove', child: Text('Remove')),
+                  if (i < n - 1)
+                    const AnchoredMenuItem(
+                      value: 'down',
+                      label: 'Move down',
+                      leading: Icon(Icons.arrow_downward_rounded, size: 20),
+                    ),
+                  AnchoredMenuItem(
+                    value: 'remove',
+                    label: 'Remove',
+                    leading: Icon(
+                      Icons.delete_outline_rounded,
+                      size: 20,
+                      color: context.danger,
+                    ),
+                  ),
                 ],
               )
             : uid == null
