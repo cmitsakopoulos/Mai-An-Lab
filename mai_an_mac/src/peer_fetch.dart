@@ -110,9 +110,19 @@ class PeerFetch {
   final failed = <Map<String, Object?>>[];
   bool _running = false;
 
-  /// Songs got this session whose file may not be scanned in yet: not
-  /// fetched again meanwhile.
-  final _got = <String>{};
+  /// Songs got this session, and their files: one may not be scanned in yet,
+  /// and is not fetched again meanwhile.
+  final _got = <String, String>{};
+
+  /// Whether the file got of song [uid] is there. Lost since, it comes
+  /// again; not when its folder is gone too: then the drive may be away.
+  bool _gotHere(String uid) {
+    final path = _got[uid];
+    if (path == null) return false;
+    if (File(path).existsSync() || !File(path).parent.existsSync()) return true;
+    _got.remove(uid);
+    return false;
+  }
 
   /// The other computers that hold a file of song [songUid], those reached
   /// on their last round first.
@@ -158,7 +168,7 @@ class PeerFetch {
     for (final u in songUids) {
       if (u == _current || _queue.contains(u)) continue;
       final again = replaces[u];
-      if (_got.contains(u) || (again == null && hasHere(u))) continue;
+      if (_gotHere(u) || (again == null && hasHere(u))) continue;
       if (!canGet(u)) continue;
       if (again != null) _replaces[u] = again;
       _queue.add(u);
@@ -236,7 +246,7 @@ class PeerFetch {
         if (kept == null) {
           throw const StreamFailed("Couldn't keep it from the stream cache");
         }
-        _got.add(uid);
+        _got[uid] = kept;
         landed(kept, uid);
         if (again != null && again.isNotEmpty) drop?.call(uid, again);
         done++;

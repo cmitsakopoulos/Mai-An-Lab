@@ -89,6 +89,19 @@ void main() {
     expect(File('${tmp.path}/in/s1.flac').existsSync(), isTrue);
   });
 
+  test('a file lost since comes again, not while its folder is away', () async {
+    final f = fetchWith(streamIn: (_, {again = false}) async => true);
+    f.add(['s1']);
+    await idle(f);
+    expect(f.add(['s1']), 0, reason: 'here, only not scanned in yet');
+    final file = File('${tmp.path}/in/s1.flac')..deleteSync();
+    expect(f.add(['s1']), 1);
+    await idle(f);
+    expect(file.existsSync(), isTrue);
+    file.parent.renameSync('${tmp.path}/unplugged');
+    expect(f.add(['s1']), 0);
+  });
+
   test('the phone on mobile data: songs wait quietly, no failure', () async {
     final failures = <String>[];
     var tries = 0;

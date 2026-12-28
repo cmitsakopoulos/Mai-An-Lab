@@ -691,6 +691,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **A song lost on a server comes back** (Companion). When a file that was
+  fetched from another device disappeared from disk, it was fetched again
+  only after a restart. Now it comes after the next scan.
 - **The phone and the Companion agree on what plays.** While the computer
   plays, the phone's queue is the computer's: songs added, moved or removed
   and roads taken on either show on both. Coming back to the phone, playback
