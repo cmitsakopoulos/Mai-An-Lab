@@ -14,6 +14,7 @@ import 'library_pictures.dart';
 import 'live_track_row.dart';
 import 'playlist_actions.dart';
 import 'playlist_cover.dart';
+import 'playlist_sheets.dart' show smartIcon;
 import 'smart_playlists.dart';
 import 'selection.dart';
 import 'track_row.dart';
@@ -99,12 +100,12 @@ class BrowseList extends StatelessWidget {
                   accent: palette.playlist,
                   title: 'No playlists yet',
                   body:
-                      'Make one by hand, let a smart playlist fill itself,\n'
-                      'or bring one in from an M3U file.',
+                      'By hand, from a song you like, or one that fills itself.',
                   actionIcon: Icons.add_rounded,
                   actionLabel: 'New playlist',
                   onAction: playlists.canWrite
-                      ? () => playlists.createMenu(context)
+                      ? (button) =>
+                            playlists.createMenu(context, anchor: button)
                       : null,
                 ),
               ),
@@ -269,7 +270,8 @@ class _BrowseRowState extends State<_BrowseRow> {
         playlist: playlist,
         cover: _list.controller.covers[playlist.id] ?? const [],
         onTap: () => _list.playlists.open(widget.page, playlist),
-        onLongPress: () => _list.playlists.rowMenu(widget.page, playlist),
+        onMenu: (card) =>
+            _list.playlists.rowMenu(widget.page, playlist, card: card),
         onPlay: () => _list.playlists.play(widget.page, playlist),
         onShuffle: () =>
             _list.playlists.play(widget.page, playlist, shuffle: true),
@@ -604,7 +606,7 @@ class _PlaylistTile extends StatelessWidget {
     required this.playlist,
     required this.cover,
     required this.onTap,
-    required this.onLongPress,
+    required this.onMenu,
     required this.onPlay,
     required this.onShuffle,
   });
@@ -612,7 +614,9 @@ class _PlaylistTile extends StatelessWidget {
   final PlaylistRow playlist;
   final List<Track> cover;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
+
+  /// Held; with the card, which the menu grows out of.
+  final void Function(BuildContext card) onMenu;
   final VoidCallback onPlay;
   final VoidCallback onShuffle;
 
@@ -622,8 +626,8 @@ class _PlaylistTile extends StatelessWidget {
     final smart = SmartRule.decode(playlist.rule);
     final has = playlist.present > 0;
     // An index card: a big cover, the name and its size, and Play/Shuffle
-    // right beside them. A smart playlist says so with a small badge on the
-    // cover instead of a line of text.
+    // right beside them. One that makes itself has a small sign before its
+    // size.
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
       child: Material(
@@ -635,41 +639,19 @@ class _PlaylistTile extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          onLongPress: onLongPress,
+          onLongPress: () => onMenu(context),
           child: Padding(
             padding: const EdgeInsets.all(10),
             child: Row(
               children: [
-                Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    PlaylistCover(
-                      id: playlist.id,
-                      tracks: cover,
-                      accent: accent,
-                      size: 88,
-                      icon: smart == null
-                          ? CategoryIcons.playlist
-                          : Icons.auto_awesome_rounded,
-                    ),
-                    if (smart != null)
-                      Positioned(
-                        right: 4,
-                        bottom: 4,
-                        child: Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(
-                            color: context.tones.bg.withValues(alpha: 0.8),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            Icons.auto_awesome_rounded,
-                            size: 14,
-                            color: accent,
-                          ),
-                        ),
-                      ),
-                  ],
+                PlaylistCover(
+                  id: playlist.id,
+                  tracks: cover,
+                  accent: accent,
+                  size: 88,
+                  icon: smart == null
+                      ? CategoryIcons.playlist
+                      : smartIcon(smart.kind),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -687,14 +669,29 @@ class _PlaylistTile extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 3),
-                      Text(
-                        playlistSubtitle(playlist),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: context.tones.dim,
-                          fontSize: 12,
-                        ),
+                      Row(
+                        children: [
+                          if (smart != null) ...[
+                            Icon(
+                              smartIcon(smart.kind),
+                              size: 13,
+                              color: accent,
+                              semanticLabel: smart.describe(''),
+                            ),
+                            const SizedBox(width: 5),
+                          ],
+                          Flexible(
+                            child: Text(
+                              playlistSubtitle(playlist),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: context.tones.dim,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 6),
                       Row(
@@ -749,7 +746,9 @@ class _EmptyBrowse extends StatelessWidget {
   final String body;
   final IconData? actionIcon;
   final String actionLabel;
-  final VoidCallback? onAction;
+
+  /// With the button, for what grows out of it.
+  final void Function(BuildContext button)? onAction;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -774,15 +773,17 @@ class _EmptyBrowse extends StatelessWidget {
         ),
         if (onAction != null) ...[
           const SizedBox(height: 22),
-          FilledButton.icon(
-            onPressed: onAction,
-            style: FilledButton.styleFrom(
-              backgroundColor: accent,
-              foregroundColor: Tokens.onAccent(accent),
-              minimumSize: const Size(180, 44),
+          Builder(
+            builder: (button) => FilledButton.icon(
+              onPressed: () => onAction!(button),
+              style: FilledButton.styleFrom(
+                backgroundColor: accent,
+                foregroundColor: Tokens.onAccent(accent),
+                minimumSize: const Size(180, 44),
+              ),
+              icon: Icon(actionIcon, size: 18),
+              label: Text(actionLabel),
             ),
-            icon: Icon(actionIcon, size: 18),
-            label: Text(actionLabel),
           ),
         ],
       ],

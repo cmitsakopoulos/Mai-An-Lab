@@ -240,11 +240,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
             caption: _caption(),
             actions: [
               if (browse.view == LibraryView.playlists && controller.canWrite)
-                HeaderAction(
-                  icon: Icons.add_rounded,
-                  tooltip: 'New playlist',
-                  accent: true,
-                  onPressed: () => playlists.createMenu(context),
+                Builder(
+                  builder: (button) => HeaderAction(
+                    icon: Icons.add_rounded,
+                    tooltip: 'New playlist',
+                    accent: true,
+                    onPressed: () =>
+                        playlists.createMenu(context, anchor: button),
+                  ),
                 ),
               _sortMenu(),
               if (controller.canScan)

@@ -17,6 +17,7 @@ class AnchoredMenuItem<T> {
     this.enabled = true,
     this.checked,
     this.dividerBefore = false,
+    this.color,
   });
 
   final T value;
@@ -37,6 +38,9 @@ class AnchoredMenuItem<T> {
 
   /// A thin line above this row, setting it apart from the rows before.
   final bool dividerBefore;
+
+  /// Its words and picture: red for what deletes.
+  final Color? color;
 }
 
 /// A small menu that grows out of the widget at [context] (scale and fade
@@ -447,7 +451,13 @@ class _MenuRow<T> extends StatelessWidget {
         ),
         child: Row(
           children: [
-            if (item.leading case final l?) ...[l, const SizedBox(width: 12)],
+            if (item.leading case final l?) ...[
+              IconTheme.merge(
+                data: IconThemeData(color: item.color),
+                child: l,
+              ),
+              const SizedBox(width: 12),
+            ],
             Expanded(
               child: Opacity(
                 opacity: item.dimmed ? 0.55 : 1,
@@ -457,7 +467,9 @@ class _MenuRow<T> extends StatelessWidget {
                     Text(
                       item.label,
                       style: TextStyle(
-                        color: selected ? accent : context.tones.text,
+                        color:
+                            item.color ??
+                            (selected ? accent : context.tones.text),
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
                       ),

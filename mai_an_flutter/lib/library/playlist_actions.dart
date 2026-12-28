@@ -15,7 +15,6 @@ import '../player/player_controller.dart';
 import '../settings/friend_playlists_ui.dart' show canShare, sharePlaylist;
 import '../sync/friends_phone.dart';
 import '../sync/sync_manager.dart';
-import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart' show playlistAccent;
@@ -135,16 +134,22 @@ class PlaylistActions {
   // ── making playlists ─────────────────────────────────────────────────────
 
   /// The "+" button: new, smart, save the queue, import.
-  Future<void> createMenu(BuildContext context) async {
+  /// The "+" menu, out of the button at [anchor].
+  Future<void> createMenu(
+    BuildContext context, {
+    required BuildContext anchor,
+  }) async {
     if (!_writable(context)) return;
-    final choice = await showCreatePlaylistSheet(
-      context,
+    final choice = await showCreatePlaylistMenu(
+      anchor,
       canSaveQueue: _queuePaths().isNotEmpty,
     );
     if (choice == null || !context.mounted) return;
     switch (choice) {
       case CreateChoice.plain:
         await createPlain(context);
+      case CreateChoice.fromSong:
+        await createSmart(context, kind: SmartKind.walk);
       case CreateChoice.smart:
         await createSmart(context);
       case CreateChoice.saveQueue:
@@ -182,11 +187,11 @@ class PlaylistActions {
     if (openAfter && context.mounted) await _openById(context, made!);
   }
 
-  /// The smart playlist builder; a walk starts from [seed] (else the
-  /// playing song).
+  /// The builder of a playlist that makes itself: from [seed], or as [kind]
+  /// says, or as it asks.
   Future<void> createSmart(
     BuildContext context, {
-    SmartKind kind = SmartKind.walk,
+    SmartKind? kind,
     Track? seed,
   }) async {
     if (!_writable(context)) return;
@@ -215,7 +220,7 @@ class PlaylistActions {
       pickSeed: (ctx) async => (await showTrackPicker(
         ctx,
         tracks: browse.library.allTracks,
-        title: 'Start the walk from…',
+        title: 'Start from…',
         multi: false,
       ))?.first,
     );
@@ -354,101 +359,40 @@ class PlaylistActions {
 
   // ── one playlist ─────────────────────────────────────────────────────────
 
-  /// A playlist row's long-press menu.
-  Future<void> rowMenu(BuildContext context, PlaylistRow p) async {
+  /// A playlist's menu in the list, out of its [card].
+  Future<void> rowMenu(
+    BuildContext context,
+    PlaylistRow p, {
+    required BuildContext card,
+  }) async {
     haptics?.trigger('long_press');
-    final writable = canWrite;
-    final picked = await showFrostedSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheet) {
-        final accent = playlistAccent(sheet, p.color);
-        Widget item(
-          String id,
-          IconData icon,
-          String title, {
-          bool on = true,
-          Color? color,
-        }) => ListTile(
-          leading: Icon(icon, color: on ? (color ?? accent) : sheet.tones.dim),
-          title: Text(title, style: TextStyle(color: color)),
-          enabled: on,
-          onTap: () => Navigator.pop(sheet, id),
-        );
-        final danger = sheet.status(const Color(0xFFFF4444));
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ListTile(
-                  title: Text(
-                    p.displayName,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: Text(
-                    playlistSubtitle(p),
-                    style: TextStyle(color: sheet.tones.dim, fontSize: 12),
-                  ),
-                ),
-                Divider(height: 1, color: sheet.tones.borderSubtle),
-                item(
-                  'play',
-                  Icons.play_arrow_rounded,
-                  'Play',
-                  on: p.present > 0,
-                ),
-                item(
-                  'shuffle',
-                  Icons.shuffle_rounded,
-                  'Shuffle',
-                  on: p.present > 0,
-                ),
-                item('edit', Icons.edit_outlined, 'Edit', on: writable),
-                item('dup', Icons.copy_rounded, 'Duplicate', on: writable),
-                if (canShare(PhoneFriends.active))
-                  item(
-                    'share',
-                    Icons.group_rounded,
-                    'Share with friends…',
-                    on: writable,
-                  ),
-                item(
-                  'export',
-                  Icons.ios_share_rounded,
-                  'Export as M3U',
-                  on: p.present > 0,
-                ),
-                item(
-                  'delete',
-                  Icons.delete_outline_rounded,
-                  'Delete',
-                  on: writable,
-                  color: danger,
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+    final picked = await showPlaylistMenu(
+      card,
+      rule: SmartRule.decode(p.rule),
+      songs: p.present,
+      canWrite: canWrite,
+      canShare: canShare(PhoneFriends.active),
     );
     if (picked == null || !context.mounted) return;
     switch (picked) {
-      case 'play':
-        await play(context, p);
-      case 'shuffle':
-        await play(context, p, shuffle: true);
-      case 'edit':
+      case PlaylistDo.addSongs:
+        await addSongs(context, p);
+      case PlaylistDo.edit:
         await edit(context, p);
-      case 'dup':
+      case PlaylistDo.duplicate:
         await duplicate(context, p);
-      case 'share':
+      case PlaylistDo.share:
         await share(context, p);
-      case 'export':
+      case PlaylistDo.export:
         await export(context, p);
-      case 'delete':
+      case PlaylistDo.delete:
         await delete(context, p);
+      // On its page only.
+      case PlaylistDo.select ||
+          PlaylistDo.sort ||
+          PlaylistDo.size ||
+          PlaylistDo.rebuild ||
+          PlaylistDo.stopFilling:
     }
   }
 

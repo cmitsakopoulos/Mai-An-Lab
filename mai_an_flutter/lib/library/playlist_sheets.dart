@@ -10,79 +10,152 @@ import '../ui/tokens.dart';
 import 'smart_playlists.dart';
 import 'track_row.dart';
 
-/// The playlist feature's sheets: the "+" menu, the song picker (Add songs,
-/// a walk's seed), the smart playlist builder and the M3U file picker.
+/// The playlist feature's menus and sheets: the "+" menu, a playlist's own
+/// menu, the song picker (Add songs, a playlist's first song), the builder of
+/// playlists that make themselves and the M3U file picker.
 
 // ── the "+" menu ───────────────────────────────────────────────────────────
 
-enum CreateChoice { plain, smart, saveQueue, importM3u }
+enum CreateChoice { plain, fromSong, smart, saveQueue, importM3u }
 
-Future<CreateChoice?> showCreatePlaylistSheet(
-  BuildContext context, {
+/// Grows out of [anchor], the button that asks for it.
+Future<CreateChoice?> showCreatePlaylistMenu(
+  BuildContext anchor, {
   required bool canSaveQueue,
+}) => showAnchoredMenu<CreateChoice>(
+  anchor,
+  width: 230,
+  items: [
+    _row(CreateChoice.plain, Icons.add_rounded, 'New playlist'),
+    _row(CreateChoice.fromSong, Icons.auto_awesome_rounded, 'From a song…'),
+    _row(CreateChoice.smart, Icons.autorenew_rounded, 'One that fills itself…'),
+    _row(
+      CreateChoice.saveQueue,
+      Icons.queue_music_rounded,
+      'Save the queue',
+      on: canSaveQueue,
+    ),
+    _row(
+      CreateChoice.importM3u,
+      Icons.file_open_outlined,
+      'Import M3U…',
+      line: true,
+    ),
+  ],
+);
+
+AnchoredMenuItem<T> _row<T>(
+  T value,
+  IconData icon,
+  String label, {
+  bool on = true,
+  bool line = false,
+  Color? color,
+}) => AnchoredMenuItem(
+  value: value,
+  label: label,
+  leading: Icon(icon, size: 20),
+  enabled: on,
+  dividerBefore: line,
+  color: color,
+);
+
+// ── a playlist's menu ──────────────────────────────────────────────────────
+
+enum PlaylistDo {
+  addSongs,
+  select,
+  sort,
+  size,
+  rebuild,
+  stopFilling,
+  edit,
+  duplicate,
+  share,
+  export,
+  delete,
+}
+
+/// One menu for a playlist, wherever it is asked for: its songs, then what
+/// fills it, then the playlist as a whole, then Delete. [onPage]: with what
+/// needs its songs in view. What it can't do at all is left out.
+Future<PlaylistDo?> showPlaylistMenu(
+  BuildContext anchor, {
+  required SmartRule? rule,
+  required int songs,
+  required bool canWrite,
+  required bool canShare,
+  bool onPage = false,
 }) {
-  final accent = CategoryPalette.of(context).playlist;
-  Widget tile(
-    BuildContext sheet,
-    IconData icon,
-    String title,
-    String sub,
-    CreateChoice c, {
-    bool enabled = true,
-  }) => ListTile(
-    leading: Icon(icon, color: enabled ? accent : context.tones.dim),
-    title: Text(title),
-    subtitle: Text(
-      sub,
-      style: TextStyle(color: context.tones.dim, fontSize: 12),
-    ),
-    enabled: enabled,
-    onTap: () => Navigator.pop(sheet, c),
-  );
-  return showFrostedSheet<CreateChoice>(
-    context: context,
-    showDragHandle: true,
-    builder: (sheet) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            tile(
-              sheet,
-              Icons.add_rounded,
-              'New playlist',
-              'Start empty and add songs',
-              CreateChoice.plain,
-            ),
-            tile(
-              sheet,
-              Icons.auto_awesome_rounded,
-              'Smart playlist',
-              'Seed walk, most played, recently added…',
-              CreateChoice.smart,
-            ),
-            tile(
-              sheet,
-              Icons.queue_music_rounded,
-              'Save queue as playlist',
-              canSaveQueue
-                  ? 'The playing song and everything after it'
-                  : 'Nothing is queued',
-              CreateChoice.saveQueue,
-              enabled: canSaveQueue,
-            ),
-            tile(
-              sheet,
-              Icons.file_open_outlined,
-              'Import M3U',
-              'From your Downloads folder',
-              CreateChoice.importM3u,
-            ),
-          ],
-        ),
+  final byHand = canWrite && rule?.live != true;
+  final groups = [
+    [
+      if (byHand) ...[
+        _row(PlaylistDo.addSongs, Icons.add_rounded, 'Add songs…'),
+        if (onPage && songs > 1) ...[
+          _row(PlaylistDo.select, Icons.checklist_rounded, 'Select songs'),
+          _row(PlaylistDo.sort, Icons.sort_rounded, 'Sort…'),
+        ],
+      ],
+    ],
+    [
+      if (onPage && canWrite)
+        if (rule?.live == true) ...[
+          _row(
+            PlaylistDo.size,
+            Icons.tune_rounded,
+            'Length: ${rule!.size} songs…',
+          ),
+          _row(
+            PlaylistDo.stopFilling,
+            Icons.lock_open_rounded,
+            'Edit it by hand…',
+          ),
+        ] else if (rule != null)
+          _row(PlaylistDo.rebuild, Icons.refresh_rounded, 'Rebuild…'),
+    ],
+    [
+      if (canWrite) ...[
+        _row(PlaylistDo.edit, Icons.edit_outlined, 'Name and cover…'),
+        _row(PlaylistDo.duplicate, Icons.copy_rounded, 'Duplicate'),
+      ],
+      if (canShare && canWrite)
+        _row(PlaylistDo.share, Icons.group_rounded, 'Share with friends…'),
+      _row(
+        PlaylistDo.export,
+        Icons.ios_share_rounded,
+        'Export as M3U',
+        on: songs > 0,
       ),
-    ),
+    ],
+    [
+      if (canWrite)
+        _row(
+          PlaylistDo.delete,
+          Icons.delete_outline_rounded,
+          'Delete…',
+          color: anchor.status(const Color(0xFFFF4444)),
+        ),
+    ],
+  ].where((g) => g.isNotEmpty);
+  return showAnchoredMenu<PlaylistDo>(
+    anchor,
+    width: 230,
+    items: [
+      for (final (i, g) in groups.indexed)
+        for (final (j, x) in g.indexed)
+          if (i > 0 && j == 0)
+            AnchoredMenuItem(
+              value: x.value,
+              label: x.label,
+              leading: x.leading,
+              enabled: x.enabled,
+              color: x.color,
+              dividerBefore: true,
+            )
+          else
+            x,
+    ],
   );
 }
 
@@ -279,17 +352,17 @@ class _TrackPickerState extends State<_TrackPicker> {
 
 // ── the smart playlist builder ─────────────────────────────────────────────
 
-/// Build a smart playlist, a step at a time: what fills it, where it starts
-/// (a walk's song or a genre; the others skip this), then the details with
-/// a look at the first songs. [seed] (a song's menu) starts on the details
-/// of a walk from it; [suggested] (the playing song) is offered as a seed.
+/// Build a playlist that makes itself, a step at a time: what fills it (or,
+/// from a song, which one), then its size and name with a look at the first
+/// songs. [kind] null asks what fills it; a walk asks for its song, unless
+/// there is a [seed]. [suggested] (the playing song) is offered as one.
 /// Resolves with the name and the rule.
 Future<(String, SmartRule)?> showSmartPlaylistSheet(
   BuildContext context, {
   required Future<List<String>> Function() genres,
   required Future<Track?> Function(BuildContext) pickSeed,
   Future<List<Track>> Function(SmartRule)? preview,
-  SmartKind kind = SmartKind.walk,
+  SmartKind? kind,
   Track? seed,
   Track? suggested,
 }) => showFrostedSheet<(String, SmartRule)>(
@@ -332,7 +405,7 @@ class _SmartBuilder extends StatefulWidget {
   final Future<List<String>> Function() genres;
   final Future<Track?> Function(BuildContext) pickSeed;
   final Future<List<Track>> Function(SmartRule)? preview;
-  final SmartKind kind;
+  final SmartKind? kind;
   final Track? seed;
   final Track? suggested;
 
@@ -341,9 +414,12 @@ class _SmartBuilder extends StatefulWidget {
 }
 
 class _SmartBuilderState extends State<_SmartBuilder> {
-  late SmartKind _kind = widget.kind;
+  late SmartKind _kind = widget.kind ?? SmartKind.mostPlayed;
   late Track? _seed = widget.seed;
-  late int _step = widget.seed != null ? 3 : 1;
+  late int _step = widget.seed != null ? 3 : _first;
+
+  /// What fills it is asked only when it isn't known.
+  int get _first => widget.kind == null ? 1 : 2;
   bool _focused = false;
   int _size = 25;
   String? _genre;
@@ -384,8 +460,6 @@ class _SmartBuilderState extends State<_SmartBuilder> {
     _ => true,
   };
 
-  int get _total => _needsSource ? 3 : 2;
-
   void _suggest() {
     if (!_named) _name.text = _rule.suggestedName;
   }
@@ -415,15 +489,13 @@ class _SmartBuilderState extends State<_SmartBuilder> {
   @override
   Widget build(BuildContext context) {
     final accent = CategoryPalette.of(context).playlist;
-    final at = _step == 1 ? 1 : (_step == 2 ? 2 : _total);
-    final question = switch (_step) {
-      1 => 'What fills it?',
-      2 =>
-        _kind == SmartKind.genre
-            ? 'Which genre?'
-            : 'Which song does it start from?',
-      _ => 'The details',
+    final title = switch (_step) {
+      1 => 'Fills itself with…',
+      2 when _kind == SmartKind.genre => 'Which genre?',
+      2 => 'Which song does it start from?',
+      _ => _rule.what,
     };
+    final back = _step == 3 && _needsSource ? 2 : 1;
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SingleChildScrollView(
@@ -433,42 +505,23 @@ class _SmartBuilderState extends State<_SmartBuilder> {
           children: [
             Row(
               children: [
-                if (_step > 1)
+                if (_step > _first)
                   IconButton(
                     icon: const Icon(Icons.arrow_back_rounded),
                     tooltip: 'Back',
                     color: context.tones.dim,
-                    onPressed: () => _go(_step == 3 && _needsSource ? 2 : 1),
-                  )
-                else
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: Icon(
-                      Icons.auto_awesome_rounded,
-                      color: accent,
-                      size: 20,
-                    ),
+                    onPressed: () => _go(back),
                   ),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Smart playlist',
-                        style: TextStyle(
-                          color: context.tones.text,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Text(
-                        'Step $at of $_total · $question',
-                        style: TextStyle(
-                          color: context.tones.dim,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
+                  child: Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: context.tones.text,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
                 IconButton(
@@ -493,49 +546,17 @@ class _SmartBuilderState extends State<_SmartBuilder> {
 
   List<Widget> _kindStep(Color accent) => [
     for (final k in SmartKind.values)
-      Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Material(
-          color: _kind == k && _step > 1
-              ? accent.withValues(alpha: 0.12)
-              : context.tones.surface2,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(Tokens.radiusCard),
-            side: BorderSide(color: context.tones.edge),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: ListTile(
-            leading: Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(smartIcon(k), color: accent, size: 20),
-            ),
-            title: Text(
-              k.label,
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Text(
-              k == SmartKind.walk
-                  ? '${k.blurb}. Made once; yours to edit.'
-                  : '${k.blurb}. Updates itself.',
-              style: TextStyle(color: context.tones.dim, fontSize: 12),
-            ),
-            trailing: Icon(
-              Icons.chevron_right_rounded,
-              color: context.tones.dim,
-            ),
-            onTap: () => setState(() {
-              _kind = k;
-              _suggest();
-              _step = _needsSource ? 2 : 3;
-            }),
-          ),
+      if (k != SmartKind.walk)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(smartIcon(k), color: accent),
+          title: Text(k.label),
+          onTap: () => setState(() {
+            _kind = k;
+            _suggest();
+            _step = _needsSource ? 2 : 3;
+          }),
         ),
-      ),
   ];
 
   List<Widget> _seedStep() {
@@ -562,8 +583,7 @@ class _SmartBuilderState extends State<_SmartBuilder> {
     );
     return [
       Text(
-        'The walk starts here and flows on, song by song, to what sounds '
-        'closest.',
+        'The rest follow by their sound, each from the one before.',
         style: TextStyle(color: context.tones.dim, fontSize: 12),
       ),
       const SizedBox(height: 12),
@@ -597,11 +617,6 @@ class _SmartBuilderState extends State<_SmartBuilder> {
   });
 
   List<Widget> _genreStep() => [
-    Text(
-      'The newest songs of the genre you pick.',
-      style: TextStyle(color: context.tones.dim, fontSize: 12),
-    ),
-    const SizedBox(height: 12),
     FutureBuilder<List<String>>(
       future: _genres,
       builder: (context, snap) {
@@ -666,72 +681,35 @@ class _SmartBuilderState extends State<_SmartBuilder> {
 
   List<Widget> _detailsStep() {
     final primary = Theme.of(context).colorScheme.primary;
-    final r = _rule;
-    final summary = switch (_kind) {
-      SmartKind.walk =>
-        '$_size songs flowing on from ${r.seedLabel ?? 'a song'}'
-            '${_focused ? ', staying in its genre' : ''}. Made once: edit '
-            'it freely, and add more from its page.',
-      SmartKind.genre => 'The newest $_size songs of $_genre. Updates itself.',
-      _ => '${_kind.label}: $_size songs. Updates itself.',
-    };
     final preview = _previewNow();
     return [
-      Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: context.tones.surface2,
-          border: Border.all(color: context.tones.edge),
-          borderRadius: BorderRadius.circular(Tokens.radiusCard),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              summary,
-              style: TextStyle(color: context.tones.text, fontSize: 13),
-            ),
-            if (preview != null)
-              FutureBuilder<List<Track>>(
-                future: preview,
-                builder: (context, snap) {
-                  final list = snap.data;
-                  if (list == null) {
-                    return const Padding(
-                      padding: EdgeInsets.only(top: 10),
-                      child: LinearProgressIndicator(minHeight: 2),
-                    );
-                  }
-                  if (list.isEmpty) return const SizedBox.shrink();
-                  return Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('STARTS WITH', style: _label),
-                        const SizedBox(height: 4),
-                        for (final (i, t) in list.indexed)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 2),
-                            child: Text(
-                              '${i + 1}. ${seedLabel(t)}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: context.tones.dim,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                      ],
+      if (preview != null)
+        FutureBuilder<List<Track>>(
+          future: preview,
+          builder: (context, snap) {
+            final list = snap.data;
+            if (list == null) {
+              return const LinearProgressIndicator(minHeight: 2);
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final t in list)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Text(
+                      seedLabel(t),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: context.tones.dim, fontSize: 13),
                     ),
-                  );
-                },
-              ),
-          ],
+                  ),
+                if (list.isNotEmpty)
+                  Text('…', style: TextStyle(color: context.tones.dim)),
+              ],
+            );
+          },
         ),
-      ),
       const SizedBox(height: 18),
       Text('SONGS', style: _label),
       const SizedBox(height: 8),
@@ -751,10 +729,6 @@ class _SmartBuilderState extends State<_SmartBuilder> {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Stay in its genre'),
-          subtitle: Text(
-            'Off: the walk may drift into neighbouring sounds',
-            style: TextStyle(color: context.tones.dim, fontSize: 12),
-          ),
           value: _focused,
           onChanged: (v) => setState(() => _focused = v),
         )

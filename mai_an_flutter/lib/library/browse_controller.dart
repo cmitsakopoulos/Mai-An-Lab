@@ -760,7 +760,7 @@ class BrowseController extends ChangeNotifier {
         count: count,
         from: from,
       );
-      if (more.isEmpty) return (0, 'The walk has nowhere further to go.');
+      if (more.isEmpty) return (0, 'No more songs like these were found.');
       final err = await addToPlaylist(id, more);
       return (err == null ? more.length : 0, err);
     } catch (e) {

@@ -23,12 +23,21 @@ typedef TrackMenuActions = ({
   VoidCallback? deleteFromLibrary,
 });
 
+/// What a playlist's page adds: where the song stands in it, and taking it
+/// out. All null in a playlist that fills itself.
+typedef InPlaylistActions = ({
+  VoidCallback? top,
+  VoidCallback? bottom,
+  VoidCallback? remove,
+});
+
 /// The long-press menu: the track card, a row of quick buttons (Select,
 /// Play Next, Queue, Radio, Playlist), then two groups that fold open,
 /// Share (to a computer or a friend) and On this phone (keep, convert,
 /// redownload, remove), Edit, and Delete from library on its own at the end. A
-/// group with one entry shows it as a plain row. Each action runs after
-/// the sheet has closed.
+/// group with one entry shows it as a plain row. On a playlist's page
+/// ([inPlaylist]) the end is Remove from this playlist, and what only the
+/// Library does is left out. Each action runs after the sheet has closed.
 Future<void> showTrackMenu(
   BuildContext context,
   Track t,
@@ -42,6 +51,8 @@ Future<void> showTrackMenu(
   VoidCallback? sendToFriend,
   VoidCallback? addToShared,
   VoidCallback? edit,
+  VoidCallback? playlistFrom,
+  InPlaylistActions? inPlaylist,
 }) async {
   final picked = await showFrostedSheet<VoidCallback>(
     context: context,
@@ -90,13 +101,14 @@ Future<void> showTrackMenu(
             redownload,
             iconColor: dim,
           ),
-        _MenuEntry(
-          Icons.phonelink_erase_rounded,
-          'Remove from this device',
-          a.removeFromDevice,
-          subtitle: 'Frees space. The song stays in your library',
-          iconColor: dim,
-        ),
+        if (inPlaylist == null || a.removeFromDevice != null)
+          _MenuEntry(
+            Icons.phonelink_erase_rounded,
+            'Remove from this device',
+            a.removeFromDevice,
+            subtitle: 'Frees space. The song stays in your library',
+            iconColor: dim,
+          ),
       ];
       final red = context.status(const Color(0xFFFF4444));
       return SafeArea(
@@ -137,14 +149,37 @@ Future<void> showTrackMenu(
               ),
             ],
             groups: [
+              if (inPlaylist case final p?
+                  when p.top != null || p.bottom != null)
+                _MenuGroup(Icons.swap_vert_rounded, 'Move', [
+                  _MenuEntry(
+                    Icons.vertical_align_top_rounded,
+                    'To the top',
+                    p.top,
+                  ),
+                  _MenuEntry(
+                    Icons.vertical_align_bottom_rounded,
+                    'To the bottom',
+                    p.bottom,
+                  ),
+                ]),
+              if (playlistFrom != null)
+                _MenuGroup(Icons.auto_awesome_rounded, 'New playlist', [
+                  _MenuEntry(
+                    Icons.auto_awesome_rounded,
+                    'New playlist from this song',
+                    playlistFrom,
+                  ),
+                ]),
               if (share.isNotEmpty)
                 _MenuGroup(Icons.ios_share_rounded, 'Share', share),
-              _MenuGroup(
-                Icons.smartphone_rounded,
-                'On this phone',
-                here,
-                summary: kept ? 'Kept here' : null,
-              ),
+              if (here.isNotEmpty)
+                _MenuGroup(
+                  Icons.smartphone_rounded,
+                  'On this phone',
+                  here,
+                  summary: kept ? 'Kept here' : null,
+                ),
               if (edit != null)
                 _MenuGroup(Icons.edit_rounded, 'Edit', [
                   _MenuEntry(
@@ -156,14 +191,24 @@ Future<void> showTrackMenu(
                 ]),
             ],
             close: close,
-            last: MenuRow(
-              icon: Icons.delete_outline_rounded,
-              title: 'Delete from library',
-              subtitle: 'Removes the song on every device',
-              iconColor: red,
-              titleColor: red,
-              onTap: close(a.deleteFromLibrary),
-            ),
+            last: switch (inPlaylist) {
+              final p? when p.remove == null => null,
+              final p? => MenuRow(
+                icon: Icons.remove_circle_outline_rounded,
+                title: 'Remove from this playlist',
+                iconColor: red,
+                titleColor: red,
+                onTap: close(p.remove),
+              ),
+              null => MenuRow(
+                icon: Icons.delete_outline_rounded,
+                title: 'Delete from library',
+                subtitle: 'Removes the song on every device',
+                iconColor: red,
+                titleColor: red,
+                onTap: close(a.deleteFromLibrary),
+              ),
+            },
           ),
         ),
       );
@@ -225,7 +270,9 @@ class _TrackMenuBody extends StatefulWidget {
   final List<_QuickAction> quick;
   final List<_MenuGroup> groups;
   final VoidCallback? Function(VoidCallback?) close;
-  final Widget last;
+
+  /// What takes the song away, on its own at the end.
+  final Widget? last;
 
   @override
   State<_TrackMenuBody> createState() => _TrackMenuBodyState();
@@ -302,8 +349,10 @@ class _TrackMenuBodyState extends State<_TrackMenuBody> {
       ),
       const SizedBox(height: 6),
       for (final g in widget.groups) _group(g),
-      Divider(height: 9, color: context.tones.borderSubtle),
-      widget.last,
+      if (widget.last case final last?) ...[
+        Divider(height: 9, color: context.tones.borderSubtle),
+        last,
+      ],
     ],
   );
 }

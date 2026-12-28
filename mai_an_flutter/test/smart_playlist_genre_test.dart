@@ -44,7 +44,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Trip hop'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('songs of Trip hop'), findsOneWidget);
+    expect(find.text('Newest of Trip hop'), findsOneWidget);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(find.text('Trip hop'), findsOneWidget);

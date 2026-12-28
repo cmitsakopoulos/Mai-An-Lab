@@ -490,9 +490,10 @@ class _Tappable extends StatelessWidget {
 /// Swaps title text with a short cross-fade (a playlist's name becoming
 /// "3 selected", a sub-page's title).
 class _SwapText extends StatelessWidget {
-  const _SwapText(this.text, {required this.style});
+  const _SwapText(this.text, {required this.style, this.lines = 1});
   final String text;
   final TextStyle style;
+  final int lines;
 
   @override
   Widget build(BuildContext context) {
@@ -508,8 +509,9 @@ class _SwapText extends StatelessWidget {
       child: Text(
         text,
         key: ValueKey(text),
-        maxLines: 1,
-        softWrap: false,
+        maxLines: lines,
+        softWrap: lines > 1,
+        overflow: TextOverflow.ellipsis,
         style: style,
       ),
     );
@@ -517,28 +519,52 @@ class _SwapText extends StatelessWidget {
 }
 
 /// The large title: as big as [PageHeader.largeTitleSize], shrinking to fit
-/// a long title on one line instead of cutting it off; the caption under it.
+/// a long title on one line instead of cutting it off, or on two when one
+/// would make it small print; the caption under it.
 class _LargeTitle extends StatelessWidget {
   const _LargeTitle({required this.title, this.titleLeading, this.caption});
   final String title;
   final Widget? titleLeading;
   final String? caption;
 
+  /// The type size of a title on two lines: both fit the row.
+  static const _twoLineSize = 20.0;
+
   @override
   Widget build(BuildContext context) {
-    final heading = FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: Alignment.centerLeft,
-      child: _SwapText(
-        title,
-        style: TextStyle(
-          color: context.tones.text,
-          fontSize: PageHeader.largeTitleSize,
-          fontWeight: FontWeight.w800,
-          letterSpacing: -0.9,
-          height: 1.15,
-        ),
-      ),
+    final style = TextStyle(
+      color: context.tones.text,
+      fontSize: PageHeader.largeTitleSize,
+      fontWeight: FontWeight.w800,
+      letterSpacing: -0.9,
+      height: 1.15,
+    );
+    final heading = LayoutBuilder(
+      builder: (context, room) {
+        final line = TextPainter(
+          text: TextSpan(
+            text: title,
+            style: DefaultTextStyle.of(context).style.merge(style),
+          ),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        )..layout();
+        final width = line.width;
+        line.dispose();
+        if (width * _twoLineSize / PageHeader.largeTitleSize > room.maxWidth) {
+          return _SwapText(
+            title,
+            lines: 2,
+            style: style.copyWith(fontSize: _twoLineSize, letterSpacing: -0.3),
+          );
+        }
+        return FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: _SwapText(title, style: style),
+        );
+      },
     );
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -583,18 +609,29 @@ class _Title extends StatelessWidget {
   /// The collapsed form of a large title: a little smaller.
   final bool compact;
 
+  /// A long title shrinks to this size at most, then is cut short.
+  static const _smallest = 14.0;
+
   @override
   Widget build(BuildContext context) {
-    final heading = FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: Alignment.centerLeft,
-      child: _SwapText(
-        title,
-        style: TextStyle(
-          color: context.tones.text,
-          fontSize: compact ? 20 : 24,
-          fontWeight: compact ? FontWeight.w700 : FontWeight.w800,
-          letterSpacing: compact ? -0.2 : -0.4,
+    final size = compact ? 20.0 : 24.0;
+    final heading = LayoutBuilder(
+      builder: (context, room) => FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: room.maxWidth * size / _smallest,
+          ),
+          child: _SwapText(
+            title,
+            style: TextStyle(
+              color: context.tones.text,
+              fontSize: size,
+              fontWeight: compact ? FontWeight.w700 : FontWeight.w800,
+              letterSpacing: compact ? -0.2 : -0.4,
+            ),
+          ),
         ),
       ),
     );

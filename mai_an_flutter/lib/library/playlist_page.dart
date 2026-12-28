@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 
@@ -9,6 +8,7 @@ import '../player/player_controller.dart';
 import '../player/ui/mini_player.dart';
 import '../settings/friend_playlists_ui.dart' show canShare;
 import '../sync/friends_phone.dart';
+import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
 import '../ui/iphone_sides.dart';
 import '../ui/page_header.dart';
@@ -19,16 +19,19 @@ import 'browse_view.dart' show playlistAccent;
 import 'grey_actions.dart';
 import 'playlist_actions.dart';
 import 'playlist_cover.dart';
+import 'playlist_sheets.dart';
 import 'smart_playlists.dart';
+import 'track_menu.dart';
 import 'track_row.dart';
 
 /// One playlist, as its own page: cover, Play and Shuffle, then its songs.
 ///
-/// Editing (a plain playlist or a seed walk): long-press a song, or drag
-/// its handle, to move it (the list scrolls itself near the edges); swipe
-/// it left to remove it, with Undo; Select ticks several to move to the
-/// top or bottom, or remove. A live smart playlist refills itself when the
-/// page opens and offers none of that: its order is its rule's.
+/// Holding a song opens the Library's own menu for it. Editing: drag a song's
+/// handle to move it (the list scrolls itself near the edges); swipe it left
+/// to remove it, with Undo; Select ticks several to move to the top or bottom,
+/// or remove; the buttons at the end add more. A live smart playlist refills
+/// itself when the page opens and offers none of that: its order is its
+/// rule's.
 class PlaylistPage extends StatefulWidget {
   const PlaylistPage({
     super.key,
@@ -68,7 +71,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
   bool _leaving = false;
 
   bool _selecting = false;
-  int _walkCount = 10; // songs per walk in Add more
+  bool _addingMore = false;
   final Set<String> _selected = {};
 
   SmartRule? get _rule => SmartRule.decode(_p?.rule);
@@ -284,16 +287,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
                 ),
               )
             else if (p != null) ...[
-              if (_editable && _tracks.length > 1)
-                HeaderAction(
-                  icon: Icons.checklist_rounded,
-                  tooltip: 'Select songs',
-                  onPressed: () => setState(() => _selecting = true),
+              Builder(
+                builder: (button) => HeaderAction(
+                  icon: Icons.more_horiz_rounded,
+                  tooltip: 'Playlist actions',
+                  onPressed: () => _menu(p, button),
                 ),
-              HeaderAction(
-                icon: Icons.more_horiz_rounded,
-                tooltip: 'Playlist actions',
-                onPressed: () => _menu(p),
               ),
             ],
           ],
@@ -359,8 +358,6 @@ class _PlaylistPageState extends State<PlaylistPage> {
       rule: _rule,
       tracks: _tracks,
       accent: accent,
-      editable: _editable,
-      canWrite: actions.canWrite,
       onPlay: _tracks.isEmpty ? null : () => _play(_tracks),
       onShuffle: _tracks.isEmpty ? null : () => _play(_tracks, shuffle: true),
     );
@@ -425,15 +422,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
                   ),
                 if (_editable && _tracks.isNotEmpty)
                   _AddMore(
-                    accent: accent,
-                    walk: _rule != null && !_rule!.live,
-                    seedLabel: _rule?.seedLabel,
-                    last: _tracks.last,
-                    count: _walkCount,
-                    onCount: (n) => setState(() => _walkCount = n),
-                    onSearch: () => _addSongs(p),
-                    onContinue: () => _walkOn(p),
-                    onFromLast: () => _walkOn(p, from: _tracks.last),
+                    onSongs: () => _addSongs(p),
+                    onMore: _addingMore ? null : () => _moreLikeThese(p),
                   ),
               ],
             ),
@@ -503,29 +493,22 @@ class _PlaylistPageState extends State<PlaylistPage> {
       playing: t.path == playing,
       moves: moves,
       onTap: () => _play(_tracks, from: t),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            icon: const Icon(Icons.more_vert_rounded, size: 18),
-            color: context.tones.dim,
-            tooltip: 'More',
-            onPressed: () => _songMenu(t),
-          ),
-          if (_editable)
-            ReorderableDragStartListener(
+      onLongPress: () => _songMenu(t),
+      trailing: !_editable
+          ? null
+          : ReorderableDragStartListener(
               index: i,
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(4, 8, 0, 8),
+              child: SizedBox(
+                width: 44,
+                height: double.infinity,
                 child: Icon(
                   Icons.drag_handle_rounded,
                   color: context.tones.dim,
                   size: 20,
+                  semanticLabel: 'Move',
                 ),
               ),
             ),
-        ],
-      ),
     );
     if (!_editable) {
       return SizedBox(key: key, height: TrackRow.heightOf(context), child: row);
@@ -541,277 +524,90 @@ class _PlaylistPageState extends State<PlaylistPage> {
         child: Icon(Icons.remove_circle_outline_rounded, color: danger),
       ),
       onDismissed: (_) => _remove([t.path], what: 'Removed “${t.title}”.'),
-      child: ReorderableDelayedDragStartListener(
-        index: i,
-        child: SizedBox(height: TrackRow.heightOf(context), child: row),
-      ),
+      child: SizedBox(height: TrackRow.heightOf(context), child: row),
     );
   }
 
   // ── menus and sheets ─────────────────────────────────────────────────────
 
-  Future<void> _songMenu(Track t) async {
+  /// The Library's menu for a song, with its place in this playlist.
+  void _songMenu(Track t) {
+    actions.haptics?.trigger('long_press');
     final player = actions.player.value;
     final i = _tracks.indexOf(t);
-    final picked = await showFrostedSheet<String>(
-      context: context,
-      showDragHandle: true,
-      // Taller than the default half-screen cap: let it grow, and scroll.
-      isScrollControlled: true,
-      builder: (sheet) {
-        final accent = Theme.of(sheet).colorScheme.primary;
-        Widget item(
-          String id,
-          IconData icon,
-          String title, {
-          bool on = true,
-          Color? color,
-        }) => ListTile(
-          leading: Icon(icon, color: on ? (color ?? accent) : sheet.tones.dim),
-          title: Text(title, style: TextStyle(color: color)),
-          enabled: on,
-          onTap: () => Navigator.pop(sheet, id),
-        );
-        return SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ListTile(
-                  title: Text(
-                    t.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: Text(
-                    TrackRow.subtitle(t),
-                    style: TextStyle(color: sheet.tones.dim, fontSize: 12),
-                  ),
-                ),
-                Divider(height: 1, color: sheet.tones.borderSubtle),
-                item(
-                  'next',
-                  Icons.queue_music_rounded,
-                  'Play next',
-                  on: player != null,
-                ),
-                item(
-                  'queue',
-                  Icons.playlist_add_check_rounded,
-                  'Add to queue',
-                  on: player != null,
-                ),
-                item(
-                  'radio',
-                  Icons.all_inclusive_rounded,
-                  'Start radio',
-                  on: player?.autoplay != null,
-                ),
-                item(
-                  'walk',
-                  Icons.auto_awesome_rounded,
-                  'Seed walk playlist from this',
-                  on: actions.canWrite,
-                ),
-                item(
-                  'add',
-                  Icons.playlist_add_rounded,
-                  'Add to another playlist',
-                  on: actions.canWrite,
-                ),
-                if (_editable) ...[
-                  item(
-                    'top',
-                    Icons.vertical_align_top_rounded,
-                    'Move to top',
-                    on: i > 0,
-                  ),
-                  item(
-                    'bottom',
-                    Icons.vertical_align_bottom_rounded,
-                    'Move to bottom',
-                    on: i < _tracks.length - 1,
-                  ),
-                  item(
-                    'remove',
-                    Icons.remove_circle_outline_rounded,
-                    'Remove from this playlist',
-                    color: sheet.status(const Color(0xFFFF4444)),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        );
-      },
+    showTrackMenu(
+      context,
+      t,
+      (
+        select: _editable && _tracks.length > 1
+            ? () => setState(() {
+                _selecting = true;
+                _selected.add(t.path);
+              })
+            : null,
+        playNext: player == null
+            ? null
+            : () {
+                player.queueNext(t);
+                actions.haptics?.trigger('swipe_queue');
+              },
+        addToQueue: player == null
+            ? null
+            : () {
+                player.queueLast(t);
+                actions.haptics?.trigger('swipe_queue');
+              },
+        startRadio: player?.autoplay == null
+            ? null
+            : () => player!.autoplay!.startRadio(t),
+        addToPlaylist: actions.canWrite
+            ? () => actions.addPaths(context, [t.path])
+            : null,
+        removeFromDevice: null,
+        deleteFromLibrary: null,
+      ),
+      playlistFrom: actions.canWrite
+          ? () => actions.createSmart(context, kind: SmartKind.walk, seed: t)
+          : null,
+      inPlaylist: (
+        top: _editable && i > 0 ? () => _moveOne(t, toTop: true) : null,
+        bottom: _editable && i < _tracks.length - 1
+            ? () => _moveOne(t, toTop: false)
+            : null,
+        remove: _editable
+            ? () => _remove([t.path], what: 'Removed “${t.title}”.')
+            : null,
+      ),
     );
-    if (picked == null || !mounted) return;
-    switch (picked) {
-      case 'next':
-        player?.queueNext(t);
-        actions.haptics?.trigger('swipe_queue');
-      case 'queue':
-        player?.queueLast(t);
-        actions.haptics?.trigger('swipe_queue');
-      case 'radio':
-        player?.autoplay?.startRadio(t);
-      case 'walk':
-        await actions.createSmart(context, seed: t);
-      case 'add':
-        await actions.addPaths(context, [t.path]);
-      case 'top':
-        _moveOne(t, toTop: true);
-      case 'bottom':
-        _moveOne(t, toTop: false);
-      case 'remove':
-        _remove([t.path], what: 'Removed “${t.title}”.');
-    }
   }
 
-  Future<void> _menu(PlaylistRow p) async {
+  Future<void> _menu(PlaylistRow p, BuildContext button) async {
     final rule = _rule;
-    final w = actions.canWrite;
-    final picked = await showFrostedSheet<String>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheet) {
-        final accent = playlistAccent(sheet, p.color);
-        Widget item(
-          String id,
-          IconData icon,
-          String title, {
-          String? sub,
-          bool on = true,
-          Color? color,
-        }) => ListTile(
-          leading: Icon(icon, color: on ? (color ?? accent) : sheet.tones.dim),
-          title: Text(title, style: TextStyle(color: color)),
-          subtitle: sub == null
-              ? null
-              : Text(
-                  sub,
-                  style: TextStyle(color: context.tones.dim, fontSize: 12),
-                ),
-          enabled: on,
-          onTap: () => Navigator.pop(sheet, id),
-        );
-        return SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                item('edit', Icons.edit_outlined, 'Edit', on: w),
-                if (_editable) ...[
-                  item('addsongs', Icons.playlist_add_rounded, 'Add songs…'),
-                  if (rule != null && !rule.live)
-                    item(
-                      'extend',
-                      Icons.east_rounded,
-                      'Extend the walk',
-                      sub: '$_walkCount more, no repeats',
-                    ),
-                  item(
-                    'sort',
-                    Icons.sort_rounded,
-                    'Sort…',
-                    on: _tracks.length > 1,
-                  ),
-                ],
-                if (rule != null && w) ...[
-                  item(
-                    'size',
-                    Icons.tune_rounded,
-                    'Size',
-                    sub: '${rule.size} songs',
-                  ),
-                  if (rule.live)
-                    item('refresh', Icons.refresh_rounded, 'Refresh now')
-                  else
-                    item(
-                      'rebuild',
-                      Icons.refresh_rounded,
-                      'Rebuild the walk',
-                      sub: 'Walks again from ${rule.seedLabel ?? 'the seed'}',
-                    ),
-                  item(
-                    'plain',
-                    Icons.lock_open_rounded,
-                    'Make it a plain playlist',
-                    sub: rule.live
-                        ? 'Keeps these songs and stops updating, so you can edit it'
-                        : 'Forgets the seed; Continue the walk and Rebuild go away',
-                  ),
-                ],
-                item(
-                  'dup',
-                  Icons.copy_rounded,
-                  'Duplicate',
-                  sub: rule != null ? 'As a plain playlist' : null,
-                  on: w,
-                ),
-                if (canShare(PhoneFriends.active))
-                  item(
-                    'share',
-                    Icons.group_rounded,
-                    'Share with friends…',
-                    sub: 'They see the song names, never the music',
-                    on: w,
-                  ),
-                if (_missing.isNotEmpty)
-                  item(
-                    'missing',
-                    Icons.cleaning_services_outlined,
-                    'Remove missing songs',
-                    sub: '${_missing.length} no longer in your library',
-                    on: w,
-                  ),
-                item(
-                  'export',
-                  Icons.ios_share_rounded,
-                  'Export as M3U',
-                  sub: Platform.isIOS
-                      ? 'Saved to Files → Playlists, then shared'
-                      : 'Saved to Downloads',
-                  on: _tracks.isNotEmpty,
-                ),
-                item(
-                  'delete',
-                  Icons.delete_outline_rounded,
-                  'Delete playlist',
-                  on: w,
-                  color: sheet.status(const Color(0xFFFF4444)),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+    final picked = await showPlaylistMenu(
+      button,
+      rule: rule,
+      songs: _tracks.length,
+      canWrite: actions.canWrite,
+      canShare: canShare(PhoneFriends.active),
+      onPage: true,
     );
     if (picked == null || !mounted) return;
     switch (picked) {
-      case 'edit':
-        actions.edit(context, p);
-      case 'addsongs':
+      case PlaylistDo.edit:
+        await actions.edit(context, p);
+      case PlaylistDo.addSongs:
         await _addSongs(p);
-      case 'extend':
-        await _walkOn(p);
-      case 'rebuild':
+      case PlaylistDo.select:
+        setState(() => _selecting = true);
+      case PlaylistDo.rebuild:
         await _rebuild(p);
-      case 'sort':
-        await _sortMenu();
-      case 'size':
-        await _sizeMenu(p, rule!);
-      case 'refresh':
-        await _write(() => browse.refreshSmart(p.id, rule!));
-        await _load();
-      case 'plain':
-        await _write(() => browse.makePlain(p.id));
-        await _load();
-      case 'dup':
+      case PlaylistDo.sort:
+        if (button.mounted) await _sortMenu(button);
+      case PlaylistDo.size:
+        if (button.mounted) await _sizeMenu(button, p, rule!);
+      case PlaylistDo.stopFilling:
+        await _byHand(p);
+      case PlaylistDo.duplicate:
         final id = await actions.duplicate(context, p);
         if (id != null && mounted) {
           final copy = await browse.playlist(id);
@@ -829,14 +625,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
             );
           }
         }
-      case 'share':
+      case PlaylistDo.share:
         await actions.share(context, p);
-      case 'missing':
-        await _write(() => browse.removeMissing(p.id));
-        await _load();
-      case 'export':
+      case PlaylistDo.export:
         await actions.export(context, p);
-      case 'delete':
+      case PlaylistDo.delete:
         _leaving = true;
         if (await actions.delete(context, p)) {
           if (mounted) Navigator.of(context).pop();
@@ -846,54 +639,21 @@ class _PlaylistPageState extends State<PlaylistPage> {
     }
   }
 
-  Future<void> _sortMenu() async {
-    final by = await showFrostedSheet<PlaylistOrder>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheet) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
-                child: Text(
-                  'Sort once by…',
-                  style: TextStyle(
-                    color: sheet.tones.text,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Text(
-                  'The new order is saved; drag songs afterwards as you like.',
-                  style: TextStyle(color: sheet.tones.dim, fontSize: 12),
-                ),
-              ),
-              for (final o in PlaylistOrder.values)
-                ListTile(
-                  leading: Icon(switch (o) {
-                    PlaylistOrder.title => Icons.title_rounded,
-                    PlaylistOrder.artist => Icons.mic_none_rounded,
-                    PlaylistOrder.album => Icons.album_outlined,
-                    PlaylistOrder.added => Icons.schedule_rounded,
-                    PlaylistOrder.duration => Icons.timer_outlined,
-                    PlaylistOrder.reverse => Icons.swap_vert_rounded,
-                  }),
-                  title: Text(o.label),
-                  onTap: () => Navigator.pop(sheet, o),
-                ),
-            ],
+  /// Sorts once: the new order is kept, and can be changed by hand after.
+  Future<void> _sortMenu(BuildContext button) async {
+    final by = await showAnchoredMenu<PlaylistOrder>(
+      button,
+      width: 230,
+      items: [
+        for (final o in PlaylistOrder.values)
+          AnchoredMenuItem(
+            value: o,
+            label: o.label,
+            dividerBefore: o == PlaylistOrder.reverse,
           ),
-        ),
-      ),
+      ],
     );
-    if (by == null) return;
+    if (by == null || !mounted) return;
     setState(() {
       final list = [..._tracks];
       if (by == PlaylistOrder.reverse) {
@@ -906,34 +666,19 @@ class _PlaylistPageState extends State<PlaylistPage> {
     await _write(() => browse.reorderPlaylist(widget.playlistId, order));
   }
 
-  Future<void> _sizeMenu(PlaylistRow p, SmartRule rule) async {
-    final n = await showFrostedSheet<int>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheet) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final s in SmartRule.sizes)
-              RadioListTile<int>(
-                value: s,
-                // ignore: deprecated_member_use
-                groupValue: rule.size,
-                // ignore: deprecated_member_use
-                onChanged: (v) => Navigator.pop(sheet, v),
-                title: Text('$s songs'),
-              ),
-            if (!rule.live)
-              Padding(
-                padding: EdgeInsets.fromLTRB(24, 0, 24, 16),
-                child: Text(
-                  'A walk is rebuilt at the new size: your edits to it go.',
-                  style: TextStyle(color: sheet.tones.dim, fontSize: 12),
-                ),
-              ),
-          ],
-        ),
-      ),
+  Future<void> _sizeMenu(
+    BuildContext button,
+    PlaylistRow p,
+    SmartRule rule,
+  ) async {
+    final n = await showAnchoredMenu<int>(
+      button,
+      width: 160,
+      selected: rule.size,
+      items: [
+        for (final s in SmartRule.sizes)
+          AnchoredMenuItem(value: s, label: '$s songs'),
+      ],
     );
     if (n == null || n == rule.size) return;
     await _write(
@@ -947,42 +692,51 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (n > 0) await _load();
   }
 
-  /// Add more by walking: on from the walk's end, or with [from] a fresh
-  /// walk from that song (the last one now).
-  Future<void> _walkOn(PlaylistRow p, {Track? from}) async {
-    final say = PlaylistActions.sayer(context);
-    var added = 0;
-    await _write(() async {
-      final (n, err) = await browse.extendWalk(
-        p.id,
-        _rule,
-        count: _walkCount,
-        from: from?.path,
-      );
-      added = n;
-      return err;
-    });
-    if (added > 0) {
-      say(
-        from == null
-            ? 'Walked $added songs further.'
-            : 'Walked $added songs on from “${from.title}”.',
-      );
+  /// [_more] songs that go on from the last one by their sound, as autoplay
+  /// would, with Undo. A song added by hand steers what comes next.
+  Future<void> _moreLikeThese(PlaylistRow p) async {
+    final last = _tracks.last;
+    final before = _order.toSet();
+    setState(() => _addingMore = true);
+    try {
+      await _write(() async {
+        final (n, err) = await browse.extendWalk(
+          p.id,
+          _rule,
+          count: _more,
+          from: last.path,
+        );
+        // Nowhere to go from there: on from where the playlist began.
+        if (n > 0 || _rule?.seed == null) return err;
+        return (await browse.extendWalk(p.id, _rule, count: _more)).$2;
+      });
+      await _load();
+    } finally {
+      if (mounted) setState(() => _addingMore = false);
     }
-    await _load();
+    final added = [
+      for (final path in _order)
+        if (!before.contains(path)) path,
+    ];
+    if (added.isEmpty) return;
+    final controller = browse;
+    notify(
+      'Playlists',
+      'Added ${added.length} ${added.length == 1 ? 'song' : 'songs'} after '
+          '“${last.title}”.',
+      undo: () => controller.removeManyFromPlaylist(p.id, added),
+    );
   }
 
-  Future<void> _rebuild(PlaylistRow p) async {
-    final rule = _rule;
-    if (rule == null) return;
+  /// A playlist that fills itself becomes one to edit.
+  Future<void> _byHand(PlaylistRow p) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
         backgroundColor: context.tones.surface,
-        title: const Text('Rebuild the walk?'),
+        title: const Text('Edit it by hand?'),
         content: Text(
-          'Walks again from ${rule.seedLabel ?? 'the seed'} with your library '
-          'as it is now. Songs you added, removed or moved are replaced.',
+          'It keeps these songs and no longer fills itself.',
           style: TextStyle(color: context.tones.dim, fontSize: 13),
         ),
         actions: [
@@ -992,27 +746,89 @@ class _PlaylistPageState extends State<PlaylistPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(d, true),
-            child: const Text('Rebuild'),
+            child: const Text('Edit it'),
           ),
         ],
       ),
     );
     if (ok != true) return;
-    await _write(() => browse.refreshSmart(p.id, rule));
+    await _write(() => browse.makePlain(p.id));
+    await _load();
+  }
+
+  /// Made again from its first song, at a size to choose.
+  Future<void> _rebuild(PlaylistRow p) async {
+    final rule = _rule;
+    if (rule == null) return;
+    var size = rule.size;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => StatefulBuilder(
+        builder: (d, setLocal) => AlertDialog(
+          backgroundColor: context.tones.surface,
+          title: const Text('Rebuild the playlist?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Made again from ${rule.seedLabel ?? 'its first song'}. What '
+                'you added, removed or moved is lost.',
+                style: TextStyle(color: context.tones.dim, fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              SegmentedButton<int>(
+                segments: [
+                  for (final n in SmartRule.sizes)
+                    ButtonSegment(value: n, label: Text('$n')),
+                ],
+                selected: {size},
+                // One from elsewhere may have another size.
+                emptySelectionAllowed: true,
+                showSelectedIcon: false,
+                onSelectionChanged: (s) =>
+                    setLocal(() => size = s.firstOrNull ?? size),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(d, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(d, true),
+              child: const Text('Rebuild'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    await _write(
+      () => browse.refreshSmart(
+        p.id,
+        rule.copyWith(size: size),
+        save: size != rule.size,
+      ),
+    );
     await _load();
   }
 }
 
+/// How many songs "more like these" brings.
+const _more = 10;
+
 // ── pieces ──────────────────────────────────────────────────────────────────
 
+/// The cover, and beside it how much there is and Play. Its name is the page's
+/// title.
 class _Header extends StatelessWidget {
   const _Header({
     required this.playlist,
     required this.rule,
     required this.tracks,
     required this.accent,
-    required this.editable,
-    required this.canWrite,
     required this.onPlay,
     required this.onShuffle,
   });
@@ -1021,8 +837,6 @@ class _Header extends StatelessWidget {
   final SmartRule? rule;
   final List<Track> tracks;
   final Color accent;
-  final bool editable;
-  final bool canWrite;
   final VoidCallback? onPlay;
   final VoidCallback? onShuffle;
 
@@ -1030,108 +844,79 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     final r = rule;
     final primary = Theme.of(context).colorScheme.primary;
-    final cover = _coverTracks(tracks);
+    final pad = Tokens.pagePad(context);
+    final fills = r?.describe(playlist.displayName);
+    final width = MediaQuery.sizeOf(context).width;
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        Tokens.pagePad(context),
-        4,
-        Tokens.pagePad(context),
-        12,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: EdgeInsets.fromLTRB(pad, 8, pad, 20),
+      child: Row(
         children: [
-          // Cover on the left, Play and Shuffle beside it: a big cover
-          // without a tall stack of rows under it.
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              PlaylistCover(
-                id: playlist.id,
-                tracks: cover,
-                accent: accent,
-                size: 184,
-                icon: r == null
-                    ? CategoryIcons.playlist
-                    : Icons.auto_awesome_rounded,
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: primary,
-                        foregroundColor: Tokens.onAccent(primary),
-                        minimumSize: const Size.fromHeight(48),
-                      ),
-                      icon: const Icon(Icons.play_arrow_rounded),
-                      label: const Text('Play'),
-                      onPressed: onPlay,
-                    ),
-                    const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: primary,
-                        minimumSize: const Size.fromHeight(48),
-                        side: BorderSide(
-                          color: context.tones.tintEdge(primary),
-                        ),
-                      ),
-                      icon: const Icon(Icons.shuffle_rounded),
-                      label: const Text('Shuffle'),
-                      onPressed: onShuffle,
-                    ),
-                  ],
-                ),
-              ),
-            ],
+          PlaylistCover(
+            id: playlist.id,
+            tracks: _coverTracks(tracks),
+            accent: accent,
+            size: width < 350 ? 104 : 128,
+            icon: r == null ? CategoryIcons.playlist : smartIcon(r.kind),
           ),
-          const SizedBox(height: 14),
-          Text(
-            playlist.displayName,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: context.tones.text,
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            playlistSubtitle(playlist),
-            style: TextStyle(color: context.tones.dim, fontSize: 13),
-          ),
-          if (r != null) ...[
-            const SizedBox(height: 6),
-            Row(
+          const SizedBox(width: 18),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.auto_awesome_rounded, size: 14, color: accent),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    r.live ? '${r.describe} · updates itself' : r.describe,
+                Text(
+                  playlistSubtitle(playlist),
+                  style: TextStyle(color: context.tones.text, fontSize: 14),
+                ),
+                if (fills != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    fills,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: context.tones.dim, fontSize: 12),
                   ),
+                ],
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Flexible(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 280),
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: primary,
+                            foregroundColor: Tokens.onAccent(primary),
+                            minimumSize: const Size.fromHeight(46),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          icon: const Icon(Icons.play_arrow_rounded),
+                          label: const Text(
+                            'Play',
+                            maxLines: 1,
+                            softWrap: false,
+                          ),
+                          onPressed: onPlay,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    IconButton.outlined(
+                      style: IconButton.styleFrom(
+                        foregroundColor: primary,
+                        fixedSize: const Size.square(46),
+                        side: BorderSide(
+                          color: context.tones.tintEdge(primary),
+                        ),
+                      ),
+                      icon: const Icon(Icons.shuffle_rounded, size: 20),
+                      tooltip: 'Shuffle',
+                      onPressed: onShuffle,
+                    ),
+                  ],
                 ),
               ],
             ),
-          ],
-          if (editable && tracks.length > 1)
-            Padding(
-              padding: EdgeInsets.only(top: 8),
-              child: Text(
-                'Hold a song to move it · swipe left to remove',
-                style: TextStyle(
-                  color: context.tones.textTertiary,
-                  fontSize: 11,
-                ),
-              ),
-            ),
+          ),
         ],
       ),
     );
@@ -1148,115 +933,40 @@ List<Track> _coverTracks(List<Track> tracks) {
   ].take(12).toList();
 }
 
-/// The one place to grow a playlist: search the library, carry a walk on,
-/// or walk on from the song that is last now (any playlist you edit).
+/// The end of a playlist you edit: songs picked by hand, or more of the same.
 class _AddMore extends StatelessWidget {
-  const _AddMore({
-    required this.accent,
-    required this.walk,
-    required this.seedLabel,
-    required this.last,
-    required this.count,
-    required this.onCount,
-    required this.onSearch,
-    required this.onContinue,
-    required this.onFromLast,
-  });
+  const _AddMore({required this.onSongs, required this.onMore});
 
-  final Color accent;
-  final bool walk;
-  final String? seedLabel;
-  final Track last;
-  final int count;
-  final ValueChanged<int> onCount;
-  final VoidCallback onSearch;
-  final VoidCallback onContinue;
-  final VoidCallback onFromLast;
+  final VoidCallback onSongs;
+
+  /// Null while it looks for them.
+  final VoidCallback? onMore;
 
   @override
   Widget build(BuildContext context) {
     final pad = Tokens.pagePad(context);
-    Widget tile(IconData icon, String title, String sub, VoidCallback onTap) =>
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Material(
-            color: context.tones.surface2,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(Tokens.radiusCard),
-              side: BorderSide(color: context.tones.edge),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: ListTile(
-              leading: Icon(icon, color: accent),
-              title: Text(
-                title,
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-              subtitle: Text(
-                sub,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: context.tones.dim, fontSize: 12),
-              ),
-              onTap: onTap,
-            ),
-          ),
-        );
+    final style = OutlinedButton.styleFrom(
+      foregroundColor: context.tones.text,
+      side: BorderSide(color: context.tones.edge),
+      minimumSize: const Size(0, 44),
+    );
     return Padding(
       padding: EdgeInsets.fromLTRB(pad, 20, pad, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 10,
         children: [
-          Text(
-            'ADD MORE',
-            style: TextStyle(
-              color: context.tones.dim,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.3,
-            ),
+          OutlinedButton.icon(
+            style: style,
+            icon: const Icon(Icons.add_rounded, size: 20),
+            label: const Text('Add songs'),
+            onPressed: onSongs,
           ),
-          const SizedBox(height: 10),
-          tile(
-            Icons.search_rounded,
-            'Search for songs',
-            'Pick songs from your library',
-            onSearch,
-          ),
-          if (walk)
-            tile(
-              Icons.east_rounded,
-              'Continue the walk',
-              'On from where the walk from ${seedLabel ?? 'its seed'} '
-                  'stopped, no repeats',
-              onContinue,
-            ),
-          tile(
-            Icons.auto_awesome_rounded,
-            'Walk from the last song',
-            'A fresh walk from “${last.title}”. Add a song by search '
-                'first to steer it',
-            onFromLast,
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Songs per walk',
-                  style: TextStyle(color: context.tones.dim, fontSize: 12),
-                ),
-              ),
-              SegmentedButton<int>(
-                segments: [
-                  for (final n in const [5, 10, 25])
-                    ButtonSegment(value: n, label: Text('$n')),
-                ],
-                selected: {count},
-                showSelectedIcon: false,
-                style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                onSelectionChanged: (s) => onCount(s.first),
-              ),
-            ],
+          OutlinedButton.icon(
+            style: style,
+            icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+            label: const Text('$_more more like these'),
+            onPressed: onMore,
           ),
         ],
       ),

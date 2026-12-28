@@ -270,11 +270,11 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   its size, and under them the devices that have the song. Auto is what "Let
   the app choose" was, and says what it uses now.
   *(Untested on devices.)*
-- **Direct connections first, away from home.** *(Untested on devices.)* Devices tell each other
 - **Plays on shows the device** (phone and Companion): a phone or a computer,
   not a speaker, and on the Companion its name. While the music moves, it
   shows where it is going. The menu says in one line where it plays, what a
   tap does, or why a device can't be used now.
+- **Direct connections first, away from home.** *(Untested on devices.)* Devices tell each other
   their direct addresses inside the encrypted link and try them before the
   relay; the Companion asks your router to open its port (UPnP, PCP or
   NAT-PMP) and says whether it did. Addresses are never published. When
@@ -464,6 +464,19 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **Playlists are calmer** (phone). A playlist's page says its name once, with
+  Play and Shuffle beside a smaller cover, and nothing is explained twice. Its
+  menu is the app's own dropdown, grouped, and the same one when you hold a
+  playlist in the Library; "+" is one too. Hold a song for the menu it has in
+  the Library, with Move, "New playlist from this song" and "Remove from this
+  playlist"; songs are moved by their handle only. "10 more like these", at the
+  end of any playlist you edit, goes on from its last song, with Undo; it takes
+  the place of "Extend the walk" and its choices. Rebuild asks for the size
+  too. Refresh now is gone: opening the playlist does it.
+  *(Untested on devices.)*
+- **Long page titles take two lines** (phone) instead of shrinking to small
+  print.
+  *(Untested on devices.)*
 - **One look for every ⋮ menu** (phone). The menus of the lyrics, a friend's
   chat, a download, a song in a shared playlist and the Library's selection
   open as the app's own dropdown, with an icon for each choice.

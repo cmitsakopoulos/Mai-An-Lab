@@ -14,18 +14,17 @@ import '../stations/station.dart';
 /// - A **seed walk** is a snapshot: the stations' walk from one song
 ///   ([StationSource.walk], the path auto-play and the Roadmap preview
 ///   take), written once. It is yours to edit afterwards; Rebuild walks it
-///   again and Extend continues the walk past what is there.
+///   again.
 enum SmartKind {
-  walk('Seed walk', 'Songs that flow on from one song'),
-  mostPlayed('Most played', 'Your most listened songs'),
-  recentlyAdded('Recently added', 'The newest songs in your library'),
-  recentlyPlayed('Recently played', 'What you listened to lately'),
-  neverPlayed('Never played', 'Songs you have not listened to yet'),
-  genre('Genre', 'The newest songs of one genre');
+  walk('Seed walk'),
+  mostPlayed('Most played'),
+  recentlyAdded('Recently added'),
+  recentlyPlayed('Recently played'),
+  neverPlayed('Never played'),
+  genre('Genre');
 
-  const SmartKind(this.label, this.blurb);
+  const SmartKind(this.label);
   final String label;
-  final String blurb;
 }
 
 class SmartRule {
@@ -57,14 +56,25 @@ class SmartRule {
   /// Refills itself; hand edits would be overwritten, so none are offered.
   bool get live => kind != SmartKind.walk;
 
-  /// One line for the playlist's header.
-  String get describe => switch (kind) {
-    SmartKind.walk =>
-      'Seed walk from ${seedLabel ?? 'a song'}'
-          '${focused ? ' · same genre' : ''}',
-    SmartKind.genre => '${genre ?? 'Genre'} · newest $size',
-    _ => '${kind.label} · $size songs',
+  /// What it holds: "Most played", "Newest of Jazz", "From Teardrop · Massive
+  /// Attack".
+  String get what => switch (kind) {
+    SmartKind.walk => 'From ${seedLabel ?? 'a song'}',
+    SmartKind.genre => 'Newest of ${genre ?? 'a genre'}',
+    _ => kind.label,
   };
+
+  /// The line under the playlist called [name]: what fills it, without what
+  /// the name says already. Null when nothing is left to say.
+  String? describe(String name) {
+    final said = name.toLowerCase();
+    final known =
+        said == what.toLowerCase() ||
+        kind == SmartKind.walk &&
+            said.contains((seedLabel ?? '').split(' · ').first.toLowerCase());
+    final parts = [if (!known) what, if (live) 'Updates itself'];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
 
   /// What a new playlist from this rule is called.
   String get suggestedName => switch (kind) {
@@ -152,10 +162,10 @@ Future<List<String>> resolveSmartRule(
   }
 }
 
-/// [count] more songs walked on past [have]. From the walk's seed by
-/// default (Extend: the walk carries on), or from [from], one of the
-/// playlist's songs (Walk from the last song), which any playlist the user
-/// edits can do, so [rule] may be null there.
+/// [count] more songs walked on past [have], from the walk's seed, or from
+/// [from], one of [have]: any playlist the user edits can go on that way, so
+/// [rule] may be null there. When [from] isn't analysed, the last song of
+/// [have] that is takes its place.
 Future<List<String>> extendWalk(
   SmartRule? rule,
   Future<StationSource?> Function() stations, {
@@ -163,7 +173,13 @@ Future<List<String>> extendWalk(
   int count = 10,
   String? from,
 }) async {
-  final start = from ?? rule?.seed;
+  var start = from ?? rule?.seed;
+  if (from != null) {
+    final src = await stations();
+    if (src != null && src.length > 0 && !src.contains(from)) {
+      start = have.reversed.where(src.contains).firstOrNull ?? from;
+    }
+  }
   final src = await _source(start, stations);
   return src
       .open(
@@ -198,19 +214,21 @@ Future<StationSource> _source(
   Future<StationSource?> Function() stations,
 ) async {
   if (seed == null || seed.isEmpty) {
-    throw const SmartRuleException('This walk has no seed song.');
+    throw const SmartRuleException(
+      'This playlist has no first song to start from.',
+    );
   }
   final src = await stations();
   if (src == null || src.length == 0) {
     throw const SmartRuleException(
-      'No songs are analysed yet, so there is nothing to walk. '
-      'Analyse the library first (Settings → Audio).',
+      'No songs are analysed yet. Analyse the library first '
+      '(Settings → Audio).',
     );
   }
   if (!src.contains(seed)) {
     throw const SmartRuleException(
-      "This song isn't analysed yet, so a walk can't start from it. "
-      'Pick another song, or analyse the library first.',
+      "This song isn't analysed yet, so nothing can follow from it. "
+      'Pick another, or analyse the library first.',
     );
   }
   return src;

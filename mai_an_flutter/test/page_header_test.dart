@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/ui/page_header.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
@@ -133,20 +134,30 @@ void main() {
     expect(find.byKey(PageHeader.largeTitleKey), findsNothing);
   });
 
-  testWidgets('a long title shrinks to fit instead of being cut off', (
+  testWidgets('a long title takes two lines instead of small print', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(400, 860);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      page(title: 'Soulseek via Companion on a very long line'),
+    RenderParagraph shown(String title) => tester.renderObject(
+      find.descendant(
+        of: find.byKey(PageHeader.largeTitleKey),
+        matching: find.text(title),
+      ),
     );
+    // A little long: one line, smaller, whole.
+    await tester.pumpWidget(page(title: 'Audio quality'));
     await tester.pumpAndSettle();
+    expect(shown('Audio quality').maxLines, 1);
+    expect(shown('Audio quality').didExceedMaxLines, isFalse);
+    // Longer: two lines, whole, and no smaller than the compact title.
+    await tester.pumpWidget(page(title: 'Soulseek via Companion'));
+    await tester.pumpAndSettle();
+    final two = shown('Soulseek via Companion');
+    expect(two.maxLines, 2);
+    expect(two.didExceedMaxLines, isFalse);
+    expect(two.text.style!.fontSize, 20);
     expect(tester.takeException(), isNull);
-    final text = tester.widget<Text>(
-      find.text('Soulseek via Companion on a very long line').last,
-    );
-    expect(text.overflow, isNot(TextOverflow.ellipsis));
   });
 }

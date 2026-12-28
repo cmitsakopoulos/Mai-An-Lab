@@ -277,7 +277,7 @@ void main() {
     expect(find.text('Create New Playlist'), findsNothing); // one + only
     await tester.tap(find.text('Mix'));
     await settle();
-    expect(find.text('Shuffle'), findsOneWidget);
+    expect(find.byTooltip('Shuffle'), findsOneWidget);
     expect(find.byIcon(Icons.drag_handle_rounded), findsNWidgets(2));
 
     // Swipe a song away; Undo brings it back.
