@@ -46,7 +46,7 @@ tells you when it's missing.
 |---|---|
 | **Overview** | The phone and how it's connected, what's moving, what needs a look, problem reports from the phone. |
 | **Library** | The phone's tracks, searchable, with recently and most played. Play, queue or add any track to a playlist. |
-| **Playlists** | Rename, recolour, reorder, add and remove tracks, and make new playlists, including smart ones. Edits made while the phone is away are applied when it next connects. |
+| **Playlists** | Rename, recolour, sort and reorder, add and remove tracks, add ten more like the last song, and make new playlists, including ones that fill themselves. Edits made while the phone is away are applied when it next connects. |
 | **Transfers** | Tracks going to and from the phone, with live progress. Drop files on the page to send them. |
 | **Phone health** | Battery, storage, memory and library charts, plus connection history. |
 | **Updates** | Offer a new phone app (and Soulseek engine) build. Advanced settings can build it from a Flutter project. |

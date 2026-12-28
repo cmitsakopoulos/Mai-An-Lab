@@ -176,6 +176,34 @@ void main() {
     expect(r.exitCode, 0, reason: '${r.stderr}');
   });
 
+  // One menu for a playlist, on its card and on its page, grouped, and with
+  // only what that kind of playlist can do.
+  test('a playlist\'s menu and its line fit the kind of playlist', () async {
+    final which = await Process.run('which', ['node']);
+    if (which.exitCode != 0) return;
+    final src = uiModules['/js/pages/playlists.js']!;
+    String cut(String head, String end) {
+      final from = src.indexOf(head);
+      expect(from, isNonNegative, reason: head);
+      return src.substring(from, src.indexOf(end, from) + end.length);
+    }
+
+    final r = await Process.run('node', [
+      '-e',
+      [
+        "const A=require('assert');",
+        cut('const SMART =', ';\n'),
+        cut('const SIZES =', ';\n'),
+        cut('const isLive =', ';\n'),
+        _playlistStubs,
+        cut('function playlistItems', '\n}\n'),
+        cut('export function describe', '\n}\n').replaceFirst('export ', ''),
+        _playlistChecks,
+      ].join('\n'),
+    ]);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+  });
+
   test(
     'UiServer serves HTML entry and all ES modules with JS content-type',
     () async {
@@ -691,4 +719,39 @@ A.equal(graphPhone([qr,u],old,[old,n1]),u); A.equal(graphPhone([qr,u],n1,[old,n1
 const q2={name:'Pixel 8',live:false,key:{id:3,device_id:'pair:3'}};
 A.equal(graphPhone([q2,qr],n1,[n1]),qr);
 A.equal(graphPhone([q2,{...q2}],n1,[n1]).key,undefined); // can't tell: no Remove
+''';
+
+const _playlistStubs = r'''
+const nTracks = n => n + ' tracks';
+const sortItems = () => [];
+const sent = [];
+const op = o => sent.push(o);
+const deleteItem = () => ({label: 'Delete…'});
+let app = {S: {friends: {can_send: false}}};
+''';
+
+const _playlistChecks = r'''
+const menu = p => playlistItems(p).filter(Boolean).map(i => i === '-' ? '-' : i.label);
+const end = ['-', 'Name and cover…', 'Duplicate', 'Export as M3U', '-', 'Delete…'];
+const live = {id: 1, name: 'Recently added', count: 25, smart: {kind: 'recentlyAdded', size: 25}};
+const walk = {id: 2, name: 'Walk from Alpha', count: 9, smart: {kind: 'walk', size: 10, seed_label: 'Alpha · Ana'}};
+const plain = {id: 3, name: 'Mine', count: 4};
+A.deepStrictEqual(menu(plain), ['Sort', ...end]);
+A.deepStrictEqual(menu(walk), ['Sort', 'Rebuild…', ...end]);
+A.deepStrictEqual(menu(live), ['Length: 25 tracks', 'Refresh', 'Edit it by hand…', ...end]);
+// One not on the phone yet can only be exported.
+A.deepStrictEqual(menu({...plain, new: true}).filter(x => x !== '-'), ['Export as M3U']);
+app.S.friends.can_send = true;
+A(menu(plain).includes('Share with friends…'));
+// The length in use is ticked, and another asks the phone for it.
+const sizes = playlistItems(live).find(i => i?.children).children;
+A.deepStrictEqual(sizes.filter(s => s.on).map(s => s.label), ['25 tracks']);
+sizes[2].run();
+A.deepStrictEqual(sent, [{op: 'refresh', playlist: 1, size: 50}]);
+// The line says only what the name does not.
+A.strictEqual(describe(plain), null);
+A.strictEqual(describe(live), 'Updates itself');
+A.strictEqual(describe(walk), null);
+A.strictEqual(describe({...walk, name: 'Evening'}), 'From Alpha · Ana');
+A.strictEqual(describe({...live, name: 'New stuff'}), 'Recently added · Updates itself');
 ''';

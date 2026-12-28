@@ -474,6 +474,14 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   the place of "Extend the walk" and its choices. Rebuild asks for the size
   too. Refresh now is gone: opening the playlist does it.
   *(Untested on devices.)*
+- **The Companion's playlists follow the phone's.** Cards show the name, how
+  many songs and how long. The filter, the sorting and New playlist share one
+  row. The ⋮ menu and a right-click are the same grouped menu, with Sort,
+  Length or Rebuild where they apply. A song's menu can move it to the top or
+  the bottom, or start a new playlist from it, and "10 more like these" is
+  beside Add songs. A playlist that fills itself says so in two words, and
+  "Edit it by hand" takes the place of "Copy into a new playlist".
+  *(Untested on devices.)*
 - **Long page titles take two lines** (phone) instead of shrinking to small
   print.
   *(Untested on devices.)*

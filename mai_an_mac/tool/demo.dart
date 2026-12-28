@@ -255,6 +255,25 @@ Future<void> main(List<String> args) async {
         'paths': [for (var i = 0; i < 5; i++) cat[i + 40]['p']],
       },
       {'id': 4, 'name': 'Focus', 'color': '#40C8E0', 'paths': <String>[]},
+      {
+        'id': 5,
+        'name': 'Recently added',
+        'color': '#FF375F',
+        'smart': {'kind': 'recentlyAdded', 'size': 10},
+        'paths': [for (var i = 0; i < 10; i++) cat[i * 5 + 2]['p']],
+      },
+      {
+        'id': 6,
+        'name': 'Walk from Track C1',
+        'color': '#BF5AF2',
+        'smart': {
+          'kind': 'walk',
+          'size': 10,
+          'seed': cat[2]['p'],
+          'seed_label': 'Track C1 · Aphex Twin',
+        },
+        'paths': [for (var i = 0; i < 10; i++) cat[i * 3 + 2]['p']],
+      },
     ],
     'tracks': cat,
     // Four months of plays, more in the evenings, a few skipped, so

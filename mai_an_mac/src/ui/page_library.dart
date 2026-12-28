@@ -414,7 +414,7 @@ export function renderLibrary(s) {
   if (pls) {
     fill('libEmpty');
     drawSelbar();
-    $('libSub').textContent = L.known ? L.playlists.length + ' playlists · ' + compact(L.tracks) + ' tracks' : 'Playlists synced with your phone.';
+    $('libSub').textContent = L.known ? L.playlists.length + (L.playlists.length === 1 ? ' playlist' : ' playlists') : '';
     renderPlaylists(s, plTarget);
     return;
   }
@@ -938,8 +938,8 @@ function rowMenu(b, i) {
       icon: 'addpl',
       children: [
         {label: 'Add to playlist…', icon: 'addpl', disabled: !!off, title: off, run: () => app.addToPlaylist(b, onPhone, what)},
-        {label: 'New playlist from ' + (many ? 'these' : 'this') + '…', icon: 'plus', disabled: !!off, title: off, run: () => app.newPlaylistPop(b, onPhone)},
-        many || t.mac ? null : {label: 'Seed walk playlist…', icon: 'spark', run: () => app.smartPop(b, t)},
+        {label: 'New playlist with ' + (many ? 'these' : 'this') + '…', icon: 'plus', disabled: !!off, title: off, run: () => app.newPlaylistPop(b, onPhone)},
+        many || t.mac ? null : {label: 'New playlist from this song…', icon: 'spark', run: () => app.smartPop(b, t)},
       ],
     },
     many ? {label: 'Edit ' + nTracks(paths.length) + '…', icon: 'file', run: () => openEdit('songs', {refs: paths})} : {label: 'Edit…', icon: 'file', run: () => openEdit('song', {ref: t.p})},

@@ -146,19 +146,14 @@ const uiHtml = r'''<!doctype html>
     <div id="libPlaylists" class="lib-stage" hidden>
       <div class="lib-bar toolbar">
         <button class="pill" id="plBackGrid" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>All playlists</button>
-        <span class="small mute ell" id="plSub">The phone's playlists. Edits made here apply on the phone the next time it checks in.</span>
+        <input type="search" id="plTileQ" placeholder="Filter playlists">
+        <button class="pill on" id="plTileSort" aria-haspopup="listbox"></button>
         <span class="grow"></span>
         <button class="primary" id="plNew"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>New playlist</button>
       </div>
       <div id="plBanners" class="stack" style="margin-bottom:14px"></div>
       <div id="plEmpty"></div>
       <div id="plTilesWrap">
-        <div class="lib-bar toolbar">
-          <input type="search" id="plTileQ" placeholder="Filter playlists">
-          <button class="pill on" id="plTileSort" aria-haspopup="listbox"></button>
-          <span class="grow"></span>
-          <span class="small mute num" id="plTileCount"></span>
-        </div>
         <div class="lib-grid" id="plGrid"></div>
       </div>
       <div class="pl" id="plMain" hidden>
