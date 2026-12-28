@@ -1,9 +1,20 @@
 # A home server that keeps your music safe (plan)
 
-2026-12-28. H1 is agreed and built. H3 and H4 are liked, not started. Backups
-are left to the user, so there is no H2. It builds on what 5.0 made
+2026-12-28. H1 is agreed and built; H2 (join once) is not started. Backups are
+left to the user. It builds on what 5.0 made
 ([PLAN_5.0.md](archive/PLAN_5.0.md)): the server role, Mirror, Docker and the
 Linux service all exist.
+
+## What a household is
+
+One person's devices. Copying music to somebody else, even at home, can count as
+redistributing it, so a household is never several people.
+
+All its devices share the same library: one database, one history, one set of
+playlists and likes, the same Auto-Play. Only the files differ, because they cost
+space: each device chooses what it keeps, and streams the rest from the others.
+Other people are friends, and friends never get audio
+([PLAN_FRIENDS.md](archive/PLAN_FRIENDS.md)).
 
 ## What was tried
 
@@ -27,11 +38,9 @@ Not tried: two real computers, a real drive, Wi-Fi, or a large library.
    scan then took every song as gone, and Mirror copied them all to the system
    disk. **Fixed** (H1).
 3. **No check for space** before a song was fetched. **Fixed** (H1).
-4. **Every device pairs with every other by hand.** Three people with a phone
-   and a laptop each, plus a server, is up to 21 PINs.
-5. **A household is one listener.** Plays carry a device, not a person, so one
-   person's songs steer everybody's Auto-Play.
-6. **The laptop has to be open.** On a Linux desktop its Companion stops with
+4. **Every device pairs with every other by hand.** A phone, a laptop, a desktop
+   and a server is up to 6 PINs.
+5. **The laptop has to be open.** On a Linux desktop its Companion stops with
    its last page, and new songs wait for it.
 
 ## H1: safe to rely on (built)
@@ -64,12 +73,8 @@ pulled out, a disk with real bad sectors, macOS, a large library.
 | Step | What | Why then |
 |---|---|---|
 | H1 | **Safe to rely on** (built, above) | Before any real library goes on it |
-| H3 | **Join once**: a new device pairs with one member and is known to all; a server is found and set up from the phone, without a terminal | What other people meet first |
-| H4 | **Who is listening**: each phone belongs to a person; plays, likes and Auto-Play are theirs, the music is everybody's | The largest change; it touches sync |
+| H2 | **Join once**: a new device pairs with one of yours and is known to all; a server is found and set up from the phone, without a terminal | What anyone new to the app meets first |
 
-## Open questions
+## Open question
 
-- **Q1. Which machine** will it be? The music goes on its own disk, not on a
-  USB drive.
-- **Q2. H4:** does everyone in the household share one history, or has each
-  person their own?
+Which machine will it be? The music goes on its own disk, not on a USB drive.

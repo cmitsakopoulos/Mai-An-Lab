@@ -53,9 +53,10 @@ Why (general understanding, not legal advice):
   caps per artist, no published playlists in advance. They vary by country.
   Even if registering were on the table, it wouldn't cover what friends
   would want.
-- Within one household (your own devices, your family) the private-copy
-  exceptions that many countries have are the defensible boundary. That
-  boundary is the household as it exists today.
+- Within one household the private-copy exceptions that many countries have
+  are the defensible boundary. A household is one person's own devices, never
+  several people: a copy for somebody else, even at home, can count as
+  redistribution.
 
 What this means in practice:
 

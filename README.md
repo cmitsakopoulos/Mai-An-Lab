@@ -26,7 +26,7 @@ and an optional home server.
 - **Tidy details.** Timed lyrics, an editor for songs, albums and artists, and
   an optional lookup that fills in missing details. It can be undone.
 - **Friends.** Message other households, share playlists, and see what friends
-  are playing. Your audio files stay in your household.
+  are playing. Your audio files stay on your own devices.
 - **Jarvis.** An optional assistant for your library, using your own Google
   Gemini key or a local model through Ollama or LM Studio.
 - **Soulseek.** An optional client for searching, downloading and sharing. It
