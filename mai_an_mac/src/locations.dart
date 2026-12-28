@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'hasher.dart';
+import 'folder_away.dart';
 import 'home.dart';
 import 'os/os.dart';
 
@@ -120,7 +121,7 @@ class MacLocations {
               'downloads': l['kind'] != 'phone' && l['root'] == downloads,
               'online': l['kind'] == 'phone'
                   ? l['online'] == 1
-                  : l['root'] != null && Directory('${l['root']}').existsSync(),
+                  : l['root'] != null && !away(l['id'] as int),
               'files': counts[l['id']]?['files'] ?? 0,
               'songs': counts[l['id']]?['songs'] ?? 0,
               'write_tags': l['write_tags'] == 1,
@@ -130,6 +131,48 @@ class MacLocations {
             },
       ],
     };
+  }
+
+  static String _mountKey(int id) => 'mount_$id';
+
+  /// Whether the drive with location [id]'s folder is away: its files stay
+  /// listed, and nothing is written or deleted there.
+  bool away(int id) => folderAway(_cat.db, id, mount: _mountOf(id));
+
+  /// Whether nothing may be saved or deleted in the folder [path] now: the
+  /// drive with the library's folder that holds it is away.
+  bool awayAt(String path) {
+    final at = placeOf('$path/.');
+    return at != null &&
+        folderAway(_cat.db, at.id, mount: _mountOf(at.id), writing: true);
+  }
+
+  /// Remembers where each folder that is here is mounted, to know later
+  /// that its drive has gone.
+  void sawMounts() {
+    for (final l in _cat.locations()) {
+      final id = l['id'] as int, root = l['root'] as String?;
+      if (root == null || l['kind'] == 'phone' || away(id)) continue;
+      _sawMount(id, root);
+    }
+  }
+
+  /// Scans every folder that is here, one after another.
+  Future<void> scanAll() async {
+    for (final l in _cat.locations()) {
+      final id = l['id'] as int;
+      if (l['root'] == null || l['kind'] == 'phone' || away(id)) continue;
+      await scan(id);
+    }
+  }
+
+  String? _mountOf(int id) =>
+      _home.store.value('meta', _mountKey(id)) as String?;
+
+  /// Remembers where the drive of location [id], which is here, is mounted.
+  void _sawMount(int id, String root) {
+    final m = HostOs.current.mountOf(root);
+    if (m != _mountOf(id)) _home.store.setValue('meta', _mountKey(id), m);
   }
 
   /// Adds the folder at [path] (a drive when it is where drives mount: `/Volumes`, `/media`, …) and
@@ -169,6 +212,7 @@ class MacLocations {
       volume: drive ? volumeUuid(root) : null,
       writeTags: writeTags,
     );
+    _sawMount(id, root);
     if (scanNow) unawaited(scan(id));
     return id;
   }
@@ -301,7 +345,7 @@ class MacLocations {
       final path =
           '${(r.first['root'] as String).replaceFirst(RegExp(r'/$'), '')}'
           '/${r.first['path']}';
-      if (_deleteFile(path) != null) continue;
+      if (_delete(path) != null) continue;
       _cat.removeFile(id);
       n++;
     }
@@ -318,7 +362,7 @@ class MacLocations {
     final failed = <String>[];
     for (final id in songIds) {
       for (final f in filesOf(id)) {
-        final why = _deleteFile(f.path);
+        final why = _delete(f.path);
         if (why != null) {
           failed.add('${f.path.split('/').last}: $why');
           continue;
@@ -370,7 +414,7 @@ class MacLocations {
           n++;
           continue;
         }
-        final why = _deleteFile(f.path);
+        final why = _delete(f.path);
         if (why != null) {
           failed.add('${f.path.split('/').last}: $why');
           continue;
@@ -424,7 +468,7 @@ class MacLocations {
           continue;
         }
         final size = _sizeOf(path) ?? f.size;
-        final why = _deleteFile(path);
+        final why = _delete(path);
         if (why != null) {
           failed.add('${p.basename(path)}: $why');
           continue;
@@ -483,6 +527,11 @@ class MacLocations {
     _bump();
     return (songs: songs, files: files, failed: failed);
   }
+
+  /// [_deleteFile], unless the drive is away: then the file is on it.
+  String? _delete(String path) => awayAt(File(path).parent.path)
+      ? 'its drive is not connected'
+      : _deleteFile(path);
 
   /// Deletes the file at [path]; null when it's gone (or was), else why not.
   static String? _deleteFile(String path) {
@@ -583,6 +632,7 @@ class MacLocations {
       rethrow;
     }
     scans.remove(id);
+    _home.store.setValue('meta', _mountKey(id), null);
     _bump();
   }
 
@@ -638,6 +688,7 @@ class MacLocations {
         flag.path,
         port.sendPort,
         hints,
+        _mountOf(id),
       ], onExit: port.sendPort);
       final m = await finished.future;
       if (m['error'] != null) throw StateError('${m['error']}');
@@ -648,6 +699,7 @@ class MacLocations {
         ..ignored = r['ignored'] as int? ?? 0
         ..offline = r['offline'] as bool;
       res.outcomes.addAll((r['outcomes'] as Map).cast<String, int>());
+      if (!res.offline) _sawMount(id, l['root'] as String);
       state['state'] = flag.existsSync() ? 'cancelled' : 'done';
       state['result'] = r;
       return res;
@@ -738,7 +790,7 @@ class MacLocations {
 }
 
 /// The scan, in its own isolate with its own connection: `[dbPath,
-/// locationId, fpcalc?, cancelFlag, port]`. Sends `[done, total]` as it
+/// locationId, fpcalc?, cancelFlag, port, hints, mount?]`. Sends `[done, total]` as it
 /// goes, then `{result}` or `{error}`. After a full scan, stale files are
 /// rewritten from their songs when the location takes tags (2.7); the
 /// result's `tags` says how that went.
@@ -757,6 +809,7 @@ void _scanEntry(List<Object?> a) {
         fingerprint: fp == null ? null : fpcalcFingerprinter(fp),
         cancelled: () => n++ % 20 == 0 && flag.existsSync(),
         songHints: (a[5] as Map).cast<String, String>(),
+        away: () => folderAway(db, a[1] as int, mount: a[6] as String?),
         onProgress: (done, total, _) {
           if (done % 25 == 0 || done == total) send.send([done, total]);
         },

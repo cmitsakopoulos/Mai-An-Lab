@@ -39,6 +39,8 @@ void main() {
     List<(String, List<int>)>? dropped,
     List<String>? failures,
     bool phoneHas = true,
+    Future<String?> Function(String uid)? blocked,
+    List<String>? said,
   }) {
     final settings = Settings.load(home);
     final peers = Peers(
@@ -64,6 +66,9 @@ void main() {
       streamIn: streamIn,
       phoneHas: (_) => phoneHas,
       drop: (uid, ids) => dropped?.add((uid, ids)),
+      blocked: blocked,
+      onBlocked: (why) => said?.add(why),
+      recheck: const Duration(milliseconds: 20),
     );
   }
 
@@ -100,6 +105,39 @@ void main() {
     expect(file.existsSync(), isTrue);
     file.parent.renameSync('${tmp.path}/unplugged');
     expect(f.add(['s1']), 0);
+  });
+
+  test('no room: the queue waits, says so once, and goes on', () async {
+    String? why = 'The disk is nearly full (0.8 GB free)';
+    var tries = 0;
+    final said = <String>[];
+    final f = fetchWith(
+      blocked: (_) async => why,
+      said: said,
+      streamIn: (_, {again = false}) async {
+        tries++;
+        return true;
+      },
+    );
+    f.add(['s1', 's2']);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(tries, 0);
+    expect(f.toPage()['left'], 2);
+    expect(f.waitingNow, contains('nearly full'));
+    expect(said, hasLength(1));
+    why = null;
+    await idle(f);
+    expect((f.done, f.failed.length, f.waitingNow), (2, 0, null));
+
+    // Stopped while it waits: nothing comes later.
+    why = 'away';
+    File('${tmp.path}/in/s1.flac').deleteSync();
+    f.add(['s1']);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    f.cancel();
+    why = null;
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect((tries, f.waitingNow), (2, null));
   });
 
   test('the phone on mobile data: songs wait quietly, no failure', () async {

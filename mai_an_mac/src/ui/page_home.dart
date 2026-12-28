@@ -182,6 +182,9 @@ function renderMoving(s) {
   const waitingN = s.pending.filter(t => !s.streaming[t.id]).length;
   if (waitingN) items.push(item('out', 'clock', waitingN + ' track' + (waitingN === 1 ? '' : 's') + ' waiting for the phone', linked(s) ? 'On their way to the phone now' : live ? 'It picks them up on its next check' : 'Sent when the phone connects', btn('View', () => go('tools/transfers'), 'ghost')));
   if (s.library.pending && !linked(s)) items.push(item('', 'list', s.library.pending + ' playlist edit' + (s.library.pending === 1 ? '' : 's') + ' waiting', live ? 'Applied on the phone’s next check' : 'Applied when the phone connects', btn('View', () => go('library/playlists'), 'ghost')));
+  const f = s.fetch || {}, lost = (s.check || {}).lost;
+  if (f.left && f.waiting) items.push(item('warn', 'disk', f.left + (f.left === 1 ? ' song waits' : ' songs wait') + ' to come here', f.waiting + '. They come by themselves once that changes.', btn('View', () => go('library/tracks'), 'ghost')));
+  if (lost) items.push(item('bad', 'alert', lost + (lost === 1 ? ' song file is' : ' song files are') + ' damaged on this computer', 'No other device has a good copy', btn('View', () => go('settings/library'), 'ghost')));
   morphFill('now', el('div', {class: 'list'}, items));
   $('nowCard').hidden = !items.length;
 }

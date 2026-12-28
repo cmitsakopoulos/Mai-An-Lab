@@ -133,6 +133,49 @@ void main() {
     expect(cat.locations().single['online'], 0);
   });
 
+  test('a drive that left its folder behind, empty, keeps its files', () async {
+    final a = await file('a.flac');
+    await file('b.flac', title: 'Isobel');
+    scanLocation(cat, loc);
+    File(a).renameSync('${tmp.path}/a.flac');
+    File('$root/b.flac').deleteSync();
+    expect(scanLocation(cat, loc, away: () => true).offline, isTrue);
+    expect(q('SELECT * FROM files'), hasLength(2));
+    expect(cat.locations().single['online'], 0);
+
+    // One of its files is there: the drive is too, whatever is said.
+    File('${tmp.path}/a.flac').renameSync(a);
+    final r = scanLocation(cat, loc, away: () => true);
+    expect((r.offline, r.removed), (false, 1));
+    expect(cat.locations().single['online'], 1);
+
+    // Emptied by hand: the files go.
+    File(a).deleteSync();
+    expect(scanLocation(cat, loc, away: () => false).removed, 1);
+  });
+
+  test('a folder that can\'t be read keeps its files', () async {
+    await file('Post/a.flac');
+    await file('Post 2/b.flac', title: 'Isobel');
+    await file('c.flac', title: 'Army of Me');
+    scanLocation(cat, loc);
+    File('$root/Post 2/b.flac').deleteSync();
+    void mode(String m, String path) => Process.runSync('chmod', [m, path]);
+    mode('000', '$root/Post');
+    addTearDown(() => mode('755', '$root/Post'));
+    if (_readable('$root/Post')) return; // root reads everything
+    final r = scanLocation(cat, loc);
+    expect((r.offline, r.removed), (false, 1));
+    expect(q('SELECT path FROM files ORDER BY path').map((f) => f['path']), [
+      'Post/a.flac',
+      'c.flac',
+    ]);
+    mode('000', root);
+    final all = scanLocation(cat, loc);
+    mode('755', root);
+    expect((all.offline, all.removed), (true, 0));
+  });
+
   test('a cancelled scan keeps what it read and removes nothing', () async {
     await file('a.flac');
     await file('b.flac', title: 'Isobel');
@@ -256,3 +299,12 @@ void main() {
 
 List<int> _u32(int v) =>
     (ByteData(4)..setUint32(0, v, Endian.little)).buffer.asUint8List();
+
+bool _readable(String dir) {
+  try {
+    Directory(dir).listSync();
+    return true;
+  } on FileSystemException {
+    return false;
+  }
+}

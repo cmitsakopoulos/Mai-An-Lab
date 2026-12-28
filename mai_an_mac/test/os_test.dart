@@ -178,4 +178,16 @@ destination: default
     };
     expect(listed, androidVendorIds);
   });
+
+  test('the mount that holds a path', () {
+    const info =
+        '44 1 259:6 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n'
+        '50 44 8:1 / /mnt/music rw - ext4 /dev/sdb1 rw\n'
+        '51 44 8:2 / /media/ana/My\\040Drive rw - vfat /dev/sdc1 rw\n';
+    expect(mountHolding(info, '/mnt/music'), '/mnt/music');
+    expect(mountHolding(info, '/mnt/music/Post'), '/mnt/music');
+    expect(mountHolding(info, '/mnt/music2'), '/');
+    expect(mountHolding(info, '/media/ana/My Drive/a'), '/media/ana/My Drive');
+    expect(mountHolding('', '/mnt'), isNull);
+  });
 }

@@ -1697,6 +1697,13 @@ class Catalogue {
     [sha256, fileId, sha256],
   );
 
+  /// The right bytes were put back over file [fileId], which was damaged:
+  /// its hash [sha256] says so again, and its time is the new file's.
+  void setFileRepaired(int fileId, String sha256, double mtime) => db.execute(
+    'UPDATE files SET sha256 = ?, mtime = ? WHERE id = ?',
+    [sha256, mtime, fileId],
+  );
+
   /// Up to [limit] of this device's files with no hash yet, in [locations]
   /// (ids), by id from just past [after]: `(fileId, locationId, path,
   /// size)`.

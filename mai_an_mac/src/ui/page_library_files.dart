@@ -73,13 +73,24 @@ function draw() {
   if (!$('locList')) return;
   if (err && !data) { locSig = ''; fill('locList', notice('bad', 'alert', err, btn('Try again', reload, 'ghost'))); return; }
   if (!data) { locSig = ''; fill('locList', el('div', {class: 'lf-note'}, 'Reading the library…')); return; }
-  const sig = JSON.stringify(data);
+  const sig = JSON.stringify([data, app.S && app.S.check]);
   if (sig === locSig) return;
   locSig = sig;
   fill('locList', ...data.locations.map(row));
-  fill('locFoot', data.fingerprints ? null : el('div', {class: 'lf-note'},
+  fill('locFoot', checkLine(app.S && app.S.check), data.fingerprints ? null : el('div', {class: 'lf-note'},
     'The same recording in two formats is matched by its tags and length. With Chromaprint installed (',
     el('code', {}, installHint('chromaprint')), '), it is recognised by its sound as well.'));
+}
+
+/// What a server's nightly look at its files found.
+function checkLine(c) {
+  if (!c) return null;
+  if (!c.damaged) return c.at ? el('div', {class: 'lf-note'}, 'Files are read again a few each night. ' + plural(c.seen, 'file') + ' checked on ' + new Date(c.at).toLocaleDateString() + ': nothing damaged.') : null;
+  const mending = c.damaged - c.lost;
+  return el('div', {class: 'lf-note bad'}, [
+    c.lost ? plural(c.lost, 'file') + ' damaged, and no other device has a good copy.' : null,
+    mending ? plural(mending, 'file') + ' damaged: a good copy comes from another device when it is reachable.' : null,
+  ].filter(Boolean).join(' '));
 }
 
 function row(l) {
@@ -88,7 +99,7 @@ function row(l) {
   const bits = [phone ? (l.online ? 'Connected' : 'Not connected') : l.root];
   bits.push(plural(l.songs, 'song'));
   if (l.files !== l.songs) bits.push(plural(l.files, 'file'));
-  if (!phone && !l.online) bits.push('not mounted: its files stay listed');
+  if (!phone && !l.online) bits.push('its drive is not connected: its files stay listed');
   const sub = [el('div', {}, bits.join(' · '))];
   if (scanning) {
     sub.push(el('div', {}, sc.total ? 'Scanning ' + compact(sc.done) + ' of ' + compact(sc.total) : 'Looking for files…'));

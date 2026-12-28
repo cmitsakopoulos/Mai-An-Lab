@@ -20,8 +20,8 @@ class LocationScanResult {
   /// Files passed over because their song was deleted from the library.
   int ignored = 0;
 
-  /// The location's folder wasn't there (an unplugged drive): nothing was
-  /// changed.
+  /// The location's folder wasn't there, or couldn't be read (an unplugged
+  /// drive): nothing was changed.
   bool offline = false;
 
   int get read => outcomes.values.fold(0, (a, b) => a + b);
@@ -64,8 +64,12 @@ const kAudioExtensions = {
 /// files are read with the core tag reader and fingerprinted with
 /// [fingerprint] when given (`fpcalc`), then matched by [Catalogue.addFile]:
 /// a copy of a known song joins it, an unsure one waits for review. Files
-/// gone from disk leave the catalogue (their songs stay). Hidden folders
-/// and files are skipped.
+/// gone from disk leave the catalogue (their songs stay), but not those in
+/// a folder that couldn't be read. Hidden folders and files are skipped.
+///
+/// A drive that isn't mounted can leave its folder behind, empty. [away] is
+/// asked when none of the known files is there: true, and the location is
+/// offline and keeps its files, as when its folder is missing.
 ///
 /// Writes go in batches of [batch] files, each one transaction, so a
 /// large first scan doesn't hold one transaction for minutes. [songHints]
@@ -83,6 +87,7 @@ LocationScanResult scanLocation(
   bool Function()? cancelled,
   int batch = 100,
   Map<String, String> songHints = const {},
+  bool Function()? away,
 }) {
   final db = cat.db;
   final out = LocationScanResult();
@@ -91,20 +96,26 @@ LocationScanResult scanLocation(
   ]);
   if (loc.isEmpty) throw StateError('No location $locationId');
   final root = loc.first['root'] as String?;
-  if (root == null || !Directory(root).existsSync()) {
+  LocationScanResult offline() {
     cat.setOnline(locationId, false);
-    out.offline = true;
-    return out;
+    return out..offline = true;
   }
+
+  if (root == null || !Directory(root).existsSync()) return offline();
   final base = root.endsWith('/') ? root : '$root/';
 
   final disk = <String, File>{};
+  // Folders that couldn't be read, relative to the root: nothing is known
+  // of the files in them.
+  final unread = <String>[];
   void walk(Directory d) {
     final List<FileSystemEntity> kids;
     try {
       kids = d.listSync(followLinks: false);
     } on FileSystemException {
-      return; // unreadable folder: skip it, keep going
+      // Skip it, keep going.
+      unread.add(d.path == root ? '' : '${d.path.substring(base.length)}/');
+      return;
     }
     for (final e in kids) {
       final name = e.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
@@ -123,6 +134,8 @@ LocationScanResult scanLocation(
   }
 
   walk(Directory(root));
+  if (unread.contains('')) return offline();
+  bool unseen(String rel) => unread.any(rel.startsWith);
 
   final known = <String, ({int? size, double? mtime})>{
     for (final r in db.select(
@@ -134,6 +147,10 @@ LocationScanResult scanLocation(
         mtime: (r['mtime'] as num?)?.toDouble(),
       ),
   };
+
+  if (!known.keys.any(disk.containsKey) && (away?.call() ?? false)) {
+    return offline();
+  }
 
   // Files of songs deleted from the library: passed over while unchanged;
   // one that changed or left is no longer on the list.
@@ -255,7 +272,7 @@ LocationScanResult scanLocation(
   flush();
   if (!stopped) {
     for (final p in ignored.keys) {
-      if (!disk.containsKey(p)) unignore.add(p);
+      if (!disk.containsKey(p) && !unseen(p)) unignore.add(p);
     }
   }
   if (unignore.isNotEmpty) cat.unignore(locationId, unignore);
@@ -263,7 +280,7 @@ LocationScanResult scanLocation(
     db.execute('BEGIN');
     try {
       for (final p in known.keys) {
-        if (disk.containsKey(p)) continue;
+        if (disk.containsKey(p) || unseen(p)) continue;
         cat.removePath(locationId, p);
         out.removed++;
       }

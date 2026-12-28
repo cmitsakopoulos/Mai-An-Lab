@@ -226,6 +226,18 @@ class LinuxOs extends HostOs {
     }
   }
 
+  @override
+  String? mountOf(String path) {
+    try {
+      return mountHolding(
+        File('/proc/self/mountinfo').readAsStringSync(),
+        Directory(path).resolveSymbolicLinksSync(),
+      );
+    } on FileSystemException {
+      return null;
+    }
+  }
+
   // ── the desktop ──
 
   @override

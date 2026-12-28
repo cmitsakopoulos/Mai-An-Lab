@@ -13,13 +13,16 @@ import 'package:mai_an_core/catalogue.dart';
 /// A file whose size or time changes loses its hash in the catalogue
 /// (`Catalogue._updateFacts`) and is hashed again here.
 class FileHasher {
-  FileHasher(this._cat, {this.batch = 50, this.paused});
+  FileHasher(this._cat, {this.batch = 50, this.paused, this.skip});
 
   final Catalogue _cat;
   final int batch;
 
   /// While true (a scan is running), no batch starts.
   final bool Function()? paused;
+
+  /// Files left alone (damaged ones: a hash would vouch for them).
+  final Set<int> Function()? skip;
 
   bool _running = false;
 
@@ -49,10 +52,12 @@ class FileHasher {
       }
       if (todo.isEmpty) return false;
       _after = todo.last.fileId;
+      final not = skip?.call() ?? const <int>{};
       final jobs = <(int, String)>[
         for (final f in todo)
-          if (safePathAt(roots[f.locationId]!, f.path) case final path?)
-            (f.fileId, path),
+          if (!not.contains(f.fileId))
+            if (safePathAt(roots[f.locationId]!, f.path) case final path?)
+              (f.fileId, path),
       ];
       final out = await Isolate.run(() => _hashAll(jobs));
       for (final (id, sha) in out) {

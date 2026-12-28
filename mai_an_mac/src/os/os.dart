@@ -121,6 +121,10 @@ abstract class HostOs {
   /// A stable id of the drive (volume) holding [path], or null.
   String? volumeId(String path) => null;
 
+  /// Where the disk holding [path] is mounted, or null when the OS takes a
+  /// drive's folder away with the drive (macOS).
+  String? mountOf(String path) => null;
+
   /// Free and total bytes on the volume holding [path], or null.
   Future<({int free, int total})?> diskSpace(String path) async {
     try {
@@ -267,4 +271,22 @@ List<({String name, String path})> mountsIn(String root) {
   } catch (_) {
     return const [];
   }
+}
+
+/// The mount point in [mountinfo] (`/proc/self/mountinfo`) that holds
+/// [path], or null.
+String? mountHolding(String mountinfo, String path) {
+  String? best;
+  for (final line in mountinfo.split('\n')) {
+    final f = line.split(' ');
+    if (f.length < 5) continue;
+    // Spaces, tabs and backslashes are written as octal.
+    final at = f[4].replaceAllMapped(
+      RegExp(r'\\([0-7]{3})'),
+      (m) => String.fromCharCode(int.parse(m[1]!, radix: 8)),
+    );
+    if (best != null && at.length < best.length) continue;
+    if (at == '/' || path == at || path.startsWith('$at/')) best = at;
+  }
+  return best;
 }

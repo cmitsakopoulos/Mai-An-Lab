@@ -972,6 +972,22 @@ class MacPlayback {
     }
   }
 
+  /// Streams the very bytes [sha] of song [uid] into the file [dest], from
+  /// a device that holds them (a damaged file here is put right with them).
+  /// Null when none does, or they didn't come whole. Throws as [fillSong].
+  Future<File?> fetchExact(String uid, String sha, String dest) async {
+    final sid = _cat.songIdByUid(uid);
+    if (sid == null) return null;
+    final all = [
+      for (final c in copiesOf(_cat, sid, here: _me))
+        if (!c.here && c.sha == sha) c,
+    ];
+    if (all.isEmpty) return null;
+    final plan = planFill(all, devices: _devices(all, background: true));
+    if (!await _fillWith(sid, plan)) return null;
+    return streamCache.take(plan.key, dest);
+  }
+
   // The phone may fill only its own known copy. Keep the player's existing
   // cache key, quota, range locks and hash verification.
   SongCopy? backgroundCopy(String path, String uid, int size) {

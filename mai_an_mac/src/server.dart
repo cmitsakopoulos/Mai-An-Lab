@@ -16,6 +16,9 @@ import 'package:mai_an_core/catalogue.dart'
     show
         Catalogue,
         DeviceCan,
+        clearlyAbove,
+        copiesOf,
+        copyTier,
         DeviceRecord,
         DeviceRole,
         EngineStore,
@@ -85,6 +88,8 @@ import 'release_covers.dart';
 import 'mac_soulseek_rpc.dart';
 import 'soulseek_download_runner.dart';
 import 'playback.dart';
+import 'disk_room.dart';
+import 'file_check.dart';
 import 'hasher.dart';
 import 'health.dart';
 import 'layout_here.dart';
@@ -885,13 +890,162 @@ class CompanionServer {
         playback.fillSong(uid, again: again, target: layout.format),
     phoneHas: (uid) => live.up && where.phonePathsOf([uid]).isNotEmpty,
     drop: (uid, fileIds) {
-      final n = locations.dropReplaced(
-        fileIds,
-        (old) => mayDropReplaced(old, layout.format),
-      );
+      final bad = fileCheck.damaged;
+      final n =
+          locations.dropReplaced(
+            fileIds.where((id) => !bad.contains(id)),
+            (old) => mayDropReplaced(old, layout.format),
+          ) +
+          // A damaged one has nothing to keep.
+          locations.dropReplaced(fileIds.where(bad.contains), (_) => true);
       if (n > 0) _changed();
     },
+    blocked: _cantKeep,
+    onBlocked: (why) => post(
+      Notice(
+        'Library',
+        '$why. Songs wait until that changes.',
+        kind: NoticeKind.problem,
+        key: 'cant_keep',
+        route: '#library',
+      ),
+    ),
   );
+
+  int _ticks = 0;
+  late final DiskRoom room = DiskRoom(HostOs.current.diskSpace);
+
+  /// Why song [uid] can't be kept here now, or null.
+  Future<String?> _cantKeep(String uid) {
+    final r = home.catalogue.db.select(
+      'SELECT MAX(f.size) AS n FROM files f JOIN songs s ON s.id = f.song_id '
+      'WHERE s.uid = ?',
+      [uid],
+    );
+    return _cantReceive(r.first['n'] as int? ?? 0);
+  }
+
+  /// Why [bytes] more can't be saved in the receive folder now, or null: its
+  /// drive is away, or a disk would be too full (its own, or the one the
+  /// song is streamed to first).
+  Future<String?> _cantReceive(int bytes) async {
+    final dir = receiveDir;
+    if (locations.awayAt(dir)) {
+      return "The drive with the music folder isn't connected";
+    }
+    final free =
+        await room.lacks(dir, bytes) ??
+        await room.lacks(home.cache.path, bytes);
+    return free == null
+        ? null
+        : 'The disk is nearly full (${DiskRoom.say(free)} free)';
+  }
+
+  /// A server's files, a few read again each night.
+  late final FileCheck fileCheck = FileCheck(
+    home.catalogue,
+    get: settings.get,
+    set: settings.set,
+    on: () => role == DeviceRole.server,
+    paused: () => songs.busy || locations.busy,
+    away: locations.away,
+    scan: () async {
+      _pruneSetAside();
+      await locations.scanAll();
+    },
+    mend: _mendFile,
+    onChange: _changed,
+    onNews: (n, {required bad}) {
+      final files = n == 1 ? 'A song file' : '$n song files';
+      final what = bad
+          ? '$files on this computer ${n == 1 ? 'is' : 'are'} damaged, and no '
+                'other device has a good copy'
+          : '$files had been damaged on this computer. A good copy from '
+                'another device has replaced ${n == 1 ? 'it' : 'them'}';
+      _note(what);
+      post(
+        Notice(
+          'Library',
+          what,
+          kind: bad ? NoticeKind.problem : NoticeKind.done,
+          route: '#library',
+        ),
+      );
+    },
+  );
+
+  /// The damaged files the right bytes took the place of, kept a month: a
+  /// program that writes tags and puts the old time back looks the same.
+  Directory get _setAside => Directory('${home.root.path}/set_aside');
+
+  void _pruneSetAside() {
+    if (!_setAside.existsSync()) return;
+    final old = DateTime.now().subtract(const Duration(days: 30));
+    for (final f in _setAside.listSync(followLinks: false)) {
+      if (f is File && f.statSync().changed.isBefore(old)) f.deleteSync();
+    }
+  }
+
+  /// Puts the damaged file [fileId] at [path] right: with its very bytes
+  /// ([sha]) from a device that holds them; else, where this computer keeps
+  /// the songs it got, with a new copy no worse than it.
+  Future<Mend> _mendFile(
+    int fileId,
+    String uid,
+    String path,
+    String sha,
+  ) async {
+    final cat = home.catalogue;
+    final sid = cat.songIdByUid(uid);
+    if (sid == null) return Mend.none;
+    final all = copiesOf(cat, sid, here: home.sync.deviceUid);
+    if (all.any((c) => !c.here && c.sha == sha)) {
+      if (await _cantKeep(uid) != null) return Mend.later;
+      final dest = File('${File(path).parent.path}/.maian-mend-$fileId');
+      try {
+        if (dest.existsSync()) dest.deleteSync();
+        final good = await playback.fetchExact(uid, sha, dest.path);
+        if (good == null || await hashFile(good) != sha) return Mend.later;
+        try {
+          _setAside.createSync(recursive: true);
+          await File(path).copy('${_setAside.path}/$fileId ${_baseName(path)}');
+        } on FileSystemException {
+          // The disk can't read it any more: nothing to set aside.
+        }
+        renameFileRetrying(good, path);
+        cat.setFileRepaired(
+          fileId,
+          sha,
+          File(path).statSync().modified.millisecondsSinceEpoch / 1000,
+        );
+        return Mend.done;
+      } finally {
+        if (dest.existsSync()) dest.deleteSync();
+      }
+    }
+    final area = _keptArea();
+    final at = locations.placeOf(path);
+    final mine = all.where((c) => c.fileId == fileId).firstOrNull;
+    if (area == null ||
+        at == null ||
+        mine == null ||
+        at.id != area.location ||
+        !at.rel.startsWith(area.prefix) ||
+        !all.any(
+          (c) => !c.here && !clearlyAbove(copyTier(mine), copyTier(c)),
+        )) {
+      return Mend.none;
+    }
+    fetches
+      ..forget(uid, path)
+      ..add(
+        [uid],
+        replaces: {
+          uid: [fileId],
+        },
+      );
+    return Mend.coming;
+  }
 
   /// 5.3 H3: where this Mac keeps the songs it got, for quality upgrades:
   /// the receive folder, only when it is a folder of its own (set as the
@@ -940,6 +1094,7 @@ class CompanionServer {
   late final FileHasher hasher = FileHasher(
     home.catalogue,
     paused: () => songs.busy || locations.busy,
+    skip: () => fileCheck.damaged,
   );
 
   /// A song's page (2.10b).
@@ -958,6 +1113,7 @@ class CompanionServer {
         p.uid: (name: p.name, on: p.lastSync != null && p.lastError == null),
     },
     kept: () => layout.keep,
+    away: locations.away,
   );
 
   /// Backup in one step (4.1, step 3.2).
@@ -1799,7 +1955,12 @@ class CompanionServer {
     if (!providersAllowed) {
       throw const DownloadFailure('noVpnCheck', noVpnCheck);
     }
-    return awake(() => work(job));
+    return awake(() async {
+      if (await _cantReceive(0) case final why?) {
+        throw DownloadFailure('musicFolder', '$why.');
+      }
+      return work(job);
+    });
   };
 
   Set<String> get _downloadCapabilities => {
@@ -2545,6 +2706,7 @@ class CompanionServer {
       for (final p in live.peers) {
         _seen(p.device, p.ip, deviceId: p.deviceId);
       }
+      if (_ticks++ % 60 == 0 && home.catalogueOpen) locations.sawMounts();
       _pokeOwnChanges();
       _peersWatch();
       _sayReach();
@@ -2553,6 +2715,7 @@ class CompanionServer {
       if (ended || changes.hasListener) _changed();
       unawaited(backups.tick());
       unawaited(hasher.tick().catchError((_) => false));
+      unawaited(fileCheck.tick().catchError((_) {}));
       layout.tick();
       unawaited(keepStandby());
       unawaited(sayRecord());
@@ -2673,6 +2836,7 @@ class CompanionServer {
     _fillingEnd?.cancel();
     rounds.close();
     await _downloadRunner?.close();
+    fetches.cancel();
     _pagesEnd?.cancel();
     _endWithPages = null;
     _windowGone?.cancel();
@@ -5227,6 +5391,14 @@ class CompanionServer {
             await p.body.drain<void>();
             continue;
           }
+          final why = await _cantReceive(
+            int.tryParse('${meta['size'] ?? ''}') ?? 0,
+          );
+          if (why != null) {
+            reject(507, why);
+            await p.body.drain<void>();
+            continue;
+          }
           dir = receiveDir;
           final artist = _safeName('${meta['artist'] ?? ''}');
           final album = _safeName('${meta['album'] ?? ''}');
@@ -6362,6 +6534,8 @@ class CompanionServer {
       'fetch': fetches.toPage(),
       // What this computer keeps (5.0 D.3).
       'layout': layout.toPage(),
+      // A server's files, read again a few each night.
+      'check': ?fileCheck.toPage(),
       'backup': {'rev': this.backups.rev, 'running': this.backups.running},
       'services': {
         'phone': phoneOn,

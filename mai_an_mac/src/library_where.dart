@@ -9,7 +9,7 @@ import 'library_link.dart' show creditFields;
 /// column, its filters and its quality sort. Rebuilt from `catalogue.db`
 /// whenever it changed (this connection's writes or a scan's).
 class LibraryWhere {
-  LibraryWhere(this._cat, {this.phoneLive, this.peers, this.kept});
+  LibraryWhere(this._cat, {this.phoneLive, this.peers, this.kept, this.away});
   final Catalogue _cat;
 
   /// The other computers in the household by catalogue id: the name they
@@ -18,6 +18,9 @@ class LibraryWhere {
 
   /// The songs marked "Keep on this computer", by uid (5.0 D.3).
   final Set<String> Function()? kept;
+
+  /// Whether the drive with location `id`'s folder is away.
+  final bool Function(int id)? away;
   final _uidOf = <int, String>{};
 
   /// Whether the phone is connected now (its copies show greyed when not).
@@ -42,7 +45,9 @@ class LibraryWhere {
       for (final l in db.select('SELECT id, kind, root FROM locations'))
         l['id'] as int: l['kind'] == 'phone'
             ? live
-            : l['root'] != null && Directory(l['root'] as String).existsSync(),
+            : l['root'] != null &&
+                  Directory(l['root'] as String).existsSync() &&
+                  !(away?.call(l['id'] as int) ?? false),
     };
     final peers = this.peers?.call() ?? const {};
     final key =

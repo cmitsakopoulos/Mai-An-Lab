@@ -34,6 +34,9 @@ class PeerFetch {
     this.streamIn,
     this.phoneHas,
     this.drop,
+    this.blocked,
+    this.onBlocked,
+    this.recheck = const Duration(seconds: 30),
     this.backoff = const [
       Duration(seconds: 2),
       Duration(seconds: 5),
@@ -80,6 +83,14 @@ class PeerFetch {
   /// their song is in now).
   final void Function(String uid, List<int> fileIds)? drop;
 
+  /// Why song [uid] can't be kept here now (the drive is away, the disk is
+  /// nearly full), or null. The queue waits, and asks again every
+  /// [recheck]; [onBlocked] hears why once.
+  final Future<String?> Function(String uid)? blocked;
+  final void Function(String why)? onBlocked;
+  final Duration recheck;
+  String? _blocked;
+
   /// Songs coming again at a better quality: the kept files they replace.
   final _replaces = <String, List<int>>{};
 
@@ -92,8 +103,9 @@ class PeerFetch {
       _refusedAt != null &&
       DateTime.now().difference(_refusedAt!) < const Duration(minutes: 1);
 
-  /// Why songs only the phone holds wait, while they do.
-  String? get waitingNow => _phoneWaits() ? waiting : null;
+  /// Why songs wait, while they do: nothing can be kept here now, or the
+  /// phone, the only one to hold them, said not now.
+  String? get waitingNow => _blocked ?? (_phoneWaits() ? waiting : null);
 
   /// Whether song [uid] can come now: a computer holds it, the phone does,
   /// or it is whole in the cache.
@@ -122,6 +134,11 @@ class PeerFetch {
     if (File(path).existsSync() || !File(path).parent.existsSync()) return true;
     _got.remove(uid);
     return false;
+  }
+
+  /// The file got at [path] for song [uid] is damaged: it may come again.
+  void forget(String uid, String path) {
+    if (_got[uid] == path) _got.remove(uid);
   }
 
   /// The other computers that hold a file of song [songUid], those reached
@@ -210,6 +227,15 @@ class PeerFetch {
     _running = true;
     try {
       while (_queue.isNotEmpty) {
+        final why = await blocked?.call(_queue.first);
+        if (why != _blocked) {
+          final was = _blocked;
+          _blocked = why;
+          onChange?.call();
+          if (why != null && was == null) onBlocked?.call(why);
+        }
+        if (why != null) await Future<void>.delayed(recheck);
+        if (why != null || _queue.isEmpty) continue;
         final uid = _current = _queue.removeAt(0);
         onChange?.call();
         await _one(uid);
@@ -218,6 +244,7 @@ class PeerFetch {
     } finally {
       _running = false;
       _current = null;
+      _blocked = null;
       onChange?.call();
     }
   }

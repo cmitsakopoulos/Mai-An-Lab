@@ -691,9 +691,14 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
-- **A song lost on a server comes back** (Companion). When a file that was
-  fetched from another device disappeared from disk, it was fetched again
-  only after a restart. Now it comes after the next scan.
+- **A server you can rely on** (Companion). An unplugged drive no longer looks
+  like an empty library: its songs stay listed, and nothing is written in its
+  place. Songs stop coming before the disk is full and go on once there is room;
+  the page says why they wait. A server reads its files again, a few each night.
+  One that went bad is replaced by a good copy from another device, and you are
+  told when there is none. A file that disappeared comes back too. How it works:
+  [PLAN_HOME_SERVER.md](docs/PLAN_HOME_SERVER.md).
+  *(Tested on one computer, not with a real drive.)*
 - **The phone and the Companion agree on what plays.** While the computer
   plays, the phone's queue is the computer's: songs added, moved or removed
   and roads taken on either show on both. Coming back to the phone, playback
