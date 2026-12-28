@@ -22,12 +22,15 @@ class _Player extends ChangeNotifier implements PlayerController {
   @override
   bool stopped = true;
   @override
+  bool playing = false;
+  @override
   QueueEntry? nowPlaying;
   @override
   Stream<String> get messages => const Stream.empty();
 
-  void now(String? path) {
+  void now(String? path, {bool paused = false}) {
     stopped = path == null;
+    playing = path != null && !paused;
     nowPlaying = path == null ? null : QueueEntry({'path': path});
     notifyListeners();
   }
@@ -144,7 +147,7 @@ void main() {
     expect(find.text('Song 2.1'), findsOneWidget);
 
     // The player comes later than the list, then plays one song after
-    // another; a pause changes no row.
+    // another; a pause changes its own row only.
     before = drawn();
     player.value = p;
     await tester.pumpAndSettle();
@@ -156,6 +159,12 @@ void main() {
     p.now('/m/2.1.flac');
     await tester.pumpAndSettle();
     expect(redrawn(before), isEmpty);
+    p.now('/m/2.1.flac', paused: true);
+    await tester.pumpAndSettle();
+    expect(redrawn(before), {'Song 2.1'});
+    expect((drawn()['Song 2.1']! as TrackRow).playing, isTrue);
+    expect((drawn()['Song 2.1']! as TrackRow).moves, isFalse);
+    before = drawn();
     p.now('/m/2.2.flac');
     await tester.pumpAndSettle();
     expect(redrawn(before), {'Song 2.1', 'Song 2.2'});

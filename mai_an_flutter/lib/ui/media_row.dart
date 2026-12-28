@@ -29,6 +29,7 @@ class MediaRow extends StatelessWidget {
     this.badgeHighlighted,
     this.badgeTone,
     this.playing = false,
+    this.moves = true,
     this.depth = 0,
     this.dimmed = false,
     this.selected,
@@ -68,6 +69,9 @@ class MediaRow extends StatelessWidget {
   final String title;
   final String subtitle;
   final bool playing;
+
+  /// Whether the song that plays moves, or is paused.
+  final bool moves;
 
   /// Tree depth under an artist or album row: one [TreeLines.step] a level.
   final int depth;
@@ -115,6 +119,7 @@ class MediaRow extends StatelessWidget {
                     label: badge,
                     tone: badgeTone,
                     highlighted: badgeHighlighted ?? playing,
+                    moves: moves,
                   ),
                 },
               ),

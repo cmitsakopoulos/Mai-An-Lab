@@ -448,7 +448,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
               borderRadius: BorderRadius.circular(Tokens.radiusControl),
               child: child,
             ),
-            itemBuilder: (context, i) => _row(i, playing),
+            itemBuilder: (context, i) =>
+                _row(i, playing, moves: player?.playing ?? false),
           );
         },
       ),
@@ -479,7 +480,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     );
   }
 
-  Widget _row(int i, String? playing) {
+  Widget _row(int i, String? playing, {required bool moves}) {
     final t = _tracks[i];
     final key = ValueKey(t.path);
     if (_selecting) {
@@ -489,6 +490,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
         child: TrackRow(
           track: t,
           playing: t.path == playing,
+          moves: moves,
           selected: _selected.contains(t.path),
           onTap: () => setState(() {
             if (!_selected.remove(t.path)) _selected.add(t.path);
@@ -499,6 +501,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     final row = TrackRow(
       track: t,
       playing: t.path == playing,
+      moves: moves,
       onTap: () => _play(_tracks, from: t),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,

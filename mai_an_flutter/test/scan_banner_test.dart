@@ -39,7 +39,7 @@ void main() {
     expect(tester.getSize(find.byType(ScanBanner)).height, greaterThan(40));
   });
 
-  testWidgets('a stage that cannot count keeps moving, unless Reduce Motion', (
+  testWidgets('a stage that cannot count: a light with each report', (
     tester,
   ) async {
     final state = ValueNotifier<ScanReport?>(
@@ -49,11 +49,32 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(tester.hasRunningAnimations, isTrue);
     expect(find.text('Looking through your music folder…'), findsOneWidget);
+    // Nothing more is heard: it rests.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(tester.hasRunningAnimations, isFalse);
+
+    // Two reports, the second while the light is under way: twice.
+    void found(int n) =>
+        state.value = ScanReport(ScanStage.walking, detail: 'Found $n files');
+    found(900);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    found(1000);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.hasRunningAnimations, isTrue);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(tester.hasRunningAnimations, isFalse);
 
     await tester.pumpWidget(_host(state, still: true));
     await tester.pumpAndSettle();
-    expect(tester.hasRunningAnimations, isFalse);
-    expect(find.text('Found 800 files'), findsOneWidget);
+    found(1100);
+    await tester.pump();
+    expect(tester.hasRunningAnimations, isFalse, reason: 'Reduce Motion');
+    expect(find.text('Found 1100 files'), findsOneWidget);
   });
 
   testWidgets('the done line, then the banner folds away', (tester) async {

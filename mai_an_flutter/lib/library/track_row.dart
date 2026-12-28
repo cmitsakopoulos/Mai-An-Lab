@@ -11,6 +11,7 @@ class TrackRow extends StatelessWidget {
     super.key,
     required this.track,
     this.playing = false,
+    this.moves = true,
     this.depth = 0,
     this.inAlbum = false,
     this.onTap,
@@ -26,6 +27,9 @@ class TrackRow extends StatelessWidget {
   static double heightOf(BuildContext context) => MediaRow.heightFor(context);
   final Track track;
   final bool playing;
+
+  /// Whether the song that plays moves, or is paused.
+  final bool moves;
 
   /// Tree depth under an artist or album row.
   final int depth;
@@ -102,6 +106,7 @@ class TrackRow extends StatelessWidget {
       title: track.title,
       subtitle: grey ? greySubtitle(track) : subtitle(track, inAlbum: inAlbum),
       playing: playing,
+      moves: moves,
       depth: depth,
       dimmed: grey,
       selected: selected,

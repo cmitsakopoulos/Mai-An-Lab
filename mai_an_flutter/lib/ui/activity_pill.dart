@@ -1,11 +1,9 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 import '../analysis/library_analysis.dart';
 import '../core/progress_notify.dart';
 import 'frost.dart';
-import 'reveal.dart';
+import 'playing_bars.dart';
 import 'tokens.dart';
 
 /// Floating frosted glass pill above the mini player for on-phone DSP Acoustic
@@ -110,7 +108,14 @@ class _ActivityPillState extends State<ActivityPill> {
       onTap: widget.onOpenAudioSettings,
       leading: _IconBadge(
         color: accent,
-        child: _EqualizerPulse(color: accent),
+        // They dance as each stage starts, then stand.
+        child: BarsDance(
+          key: ValueKey(headline),
+          builder: (context, dance) => CustomPaint(
+            size: const Size.square(20),
+            painter: ThreeBars(dance, accent, wide: 3, gap: 2.5, high: 14),
+          ),
+        ),
       ),
       headline: headline,
       detail: detail,
@@ -150,7 +155,12 @@ extension on _ActivityPillState {
       onTap: widget.onOpenDevices,
       leading: _IconBadge(
         color: accent,
-        child: _FlowArrow(color: accent, up: out, still: s.paused),
+        child: _FlowArrow(
+          key: ValueKey(s.job),
+          color: accent,
+          up: out,
+          still: s.paused,
+        ),
       ),
       headline: s.title,
       detail: s.content.isEmpty ? 'Starting…' : s.content,
@@ -171,9 +181,16 @@ extension on _ActivityPillState {
   }
 }
 
-/// An arrow that drifts the way the data goes, again and again.
+/// An arrow that drifts the way the data goes as a transfer starts, or goes on
+/// after a pause. Then it stands: the bar and the numbers say the rest, for as
+/// long as it takes.
 class _FlowArrow extends StatefulWidget {
-  const _FlowArrow({required this.color, required this.up, this.still = false});
+  const _FlowArrow({
+    super.key,
+    required this.color,
+    required this.up,
+    this.still = false,
+  });
 
   final Color color;
   final bool up, still;
@@ -184,31 +201,32 @@ class _FlowArrow extends StatefulWidget {
 
 class _FlowArrowState extends State<_FlowArrow>
     with SingleTickerProviderStateMixin {
+  static const _drifts = 4;
   late final AnimationController _ctrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1100),
+    duration: const Duration(milliseconds: 1100) * _drifts,
   );
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.still) _ctrl.forward();
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _sync();
+    if (MediaQuery.disableAnimationsOf(context)) _ctrl.reset();
   }
 
   @override
   void didUpdateWidget(_FlowArrow old) {
     super.didUpdateWidget(old);
-    _sync();
-  }
-
-  void _sync() {
-    final move = !widget.still && !MediaQuery.disableAnimationsOf(context);
-    if (move && !_ctrl.isAnimating) {
-      _ctrl.repeat();
-    } else if (!move && _ctrl.isAnimating) {
-      _ctrl
-        ..stop()
-        ..value = 0.5;
+    if (old.still == widget.still && old.up == widget.up) return;
+    if (widget.still || MediaQuery.disableAnimationsOf(context)) {
+      _ctrl.reset();
+    } else {
+      _ctrl.forward(from: 0);
     }
   }
 
@@ -233,13 +251,12 @@ class _FlowArrowState extends State<_FlowArrow>
       child: AnimatedBuilder(
         animation: _ctrl,
         builder: (_, child) {
-          final t = _ctrl.value;
-          final dy = (widget.up ? -1 : 1) * (t - 0.5) * 12;
-          final fade = 1 - (2 * (t - 0.5)).abs();
+          // From the middle to the middle, so it starts and ends as it stands.
+          final t = (_ctrl.value * _drifts + 0.5) % 1;
           return Opacity(
-            opacity: _ctrl.isAnimating ? fade.clamp(0.0, 1.0) : 1,
+            opacity: 1 - (2 * (t - 0.5)).abs(),
             child: Transform.translate(
-              offset: Offset(0, _ctrl.isAnimating ? dy : 0),
+              offset: Offset(0, (widget.up ? -1 : 1) * (t - 0.5) * 12),
               child: child,
             ),
           );
@@ -413,65 +430,5 @@ class _IconBadge extends StatelessWidget {
       borderRadius: BorderRadius.circular(Tokens.tileRadius(32)),
     ),
     child: Center(child: child),
-  );
-}
-
-/// 3-bar living equalizer pulse shown while DSP analysis is running.
-class _EqualizerPulse extends StatefulWidget {
-  const _EqualizerPulse({required this.color});
-
-  final Color color;
-
-  @override
-  State<_EqualizerPulse> createState() => _EqualizerPulseState();
-}
-
-class _EqualizerPulseState extends State<_EqualizerPulse>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
-  );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    repeatUnlessStill(context, _ctrl);
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: _ctrl,
-    builder: (_, _) {
-      final t = _ctrl.value * 2 * math.pi;
-      final heights = [
-        5.0 + 9.0 * (0.5 + 0.5 * math.sin(t)),
-        5.0 + 11.0 * (0.5 + 0.5 * math.sin(t + 2.1)),
-        5.0 + 9.0 * (0.5 + 0.5 * math.sin(t + 4.2)),
-      ];
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          for (var i = 0; i < 3; i++) ...[
-            if (i > 0) const SizedBox(width: 2.5),
-            Container(
-              width: 3,
-              height: heights[i],
-              decoration: BoxDecoration(
-                color: widget.color,
-                borderRadius: BorderRadius.circular(1.5),
-              ),
-            ),
-          ],
-        ],
-      );
-    },
   );
 }

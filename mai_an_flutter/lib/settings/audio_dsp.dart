@@ -142,7 +142,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
         ? Duration.zero
         : MediaQuery.disableAnimationsOf(context)
         ? const Duration(milliseconds: 250)
-        : const Duration(milliseconds: 45);
+        : Tokens.flickerFrame;
     if (rate == _rate) return;
     _rate = rate;
     _poll?.cancel();

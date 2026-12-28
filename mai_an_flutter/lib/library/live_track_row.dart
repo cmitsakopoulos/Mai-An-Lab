@@ -7,8 +7,8 @@ import 'selection.dart';
 import 'track_row.dart';
 
 /// A song in the Library's lists: a [TrackRow] that watches the player and
-/// the selection by itself, and redraws only when its own song starts or
-/// stops playing or is ticked. The list around it needn't be built again.
+/// the selection by itself, and redraws only when its own song starts,
+/// pauses or stops playing, or is ticked. The list around it needn't be built again.
 class LiveTrackRow extends StatefulWidget {
   const LiveTrackRow({
     super.key,
@@ -41,7 +41,7 @@ class LiveTrackRow extends StatefulWidget {
 
 class _LiveTrackRowState extends State<LiveTrackRow> {
   PlayerController? _player;
-  late (bool playing, bool? ticked) _shown;
+  late (bool playing, bool moves, bool? ticked) _shown;
 
   @override
   void initState() {
@@ -90,10 +90,13 @@ class _LiveTrackRowState extends State<LiveTrackRow> {
     if (now != _shown) setState(() => _shown = now);
   }
 
-  (bool, bool?) _now() {
+  (bool, bool, bool?) _now() {
     final t = widget.track, p = _player, s = widget.selection;
+    final playing =
+        t.onPhone && p != null && !p.stopped && p.nowPlaying?.path == t.path;
     return (
-      t.onPhone && p != null && !p.stopped && p.nowPlaying?.path == t.path,
+      playing,
+      playing && p.playing,
       s.active ? s.contains(SelectionController.keyOf(t)) : null,
     );
   }
@@ -101,12 +104,13 @@ class _LiveTrackRowState extends State<LiveTrackRow> {
   @override
   Widget build(BuildContext context) {
     final t = widget.track;
-    final (playing, ticked) = _shown;
+    final (playing, moves, ticked) = _shown;
     return TrackRow(
       track: t,
       depth: widget.depth,
       inAlbum: widget.inAlbum,
       playing: playing,
+      moves: moves,
       selected: ticked,
       onTap: ticked != null
           ? () => widget.selection.toggle(t)

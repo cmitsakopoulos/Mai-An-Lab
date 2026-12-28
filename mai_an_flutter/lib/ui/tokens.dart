@@ -116,6 +116,12 @@ abstract final class Tokens {
 
   /// The wave out of a chevron as its row opens.
   static const motionWave = Duration(milliseconds: 560);
+
+  /// How often small things that flicker in place are drawn (the bars of the
+  /// song that plays, Punch's meter): 24 times a second. Each frame has the
+  /// whole screen drawn again, and they look the same with fewer. Whatever
+  /// travels, or follows a finger, keeps the screen's own rate.
+  static const flickerFrame = Duration(microseconds: 41667);
   static const curveIn = Curves.easeOutCubic;
   static const curveOut = Curves.easeInCubic;
 

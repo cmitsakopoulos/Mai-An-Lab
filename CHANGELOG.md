@@ -483,7 +483,12 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   *(Untested on devices.)*
 - **The song that plays has bars dancing in its format badge** (phone) in the
   Library and in playlists, instead of a tint over its row. They dance for a
-  few seconds, then stand.
+  few seconds, then stand; they stand while the song is paused, too.
+  *(Untested on devices.)*
+- **Long jobs are calmer to look at** (phone). The arrow of a transfer and the
+  bars of an analysis move as the job starts, then stand while the progress goes
+  on. While a scan can't tell how long it takes, a light passes over its bar
+  each time it finds something. This also draws less on a long backup or scan.
   *(Untested on devices.)*
 - **Genres and countries are found by typing** (phone), in the app's own
   dropdown: for a genre's smart playlist, and an artist's country.

@@ -46,6 +46,7 @@ class FormatBadge extends StatelessWidget {
     super.key,
     required this.label,
     this.highlighted = false,
+    this.moves = true,
     this.compact = false,
     this.tone,
   });
@@ -54,6 +55,9 @@ class FormatBadge extends StatelessWidget {
 
   /// Its song plays: bars dance behind the letters ([BarsDance]).
   final bool highlighted;
+
+  /// Whether that song moves: paused, the bars stand.
+  final bool moves;
   final bool compact;
   final FormatBadgeTone? tone;
 
@@ -108,6 +112,7 @@ class FormatBadge extends StatelessWidget {
           ? ClipRRect(
               borderRadius: BorderRadius.circular(3.75),
               child: BarsDance(
+                moves: moves,
                 builder: (context, dance) => CustomPaint(
                   painter: BarsBehind(dance, color.withValues(alpha: .34)),
                   child: Center(child: letters),

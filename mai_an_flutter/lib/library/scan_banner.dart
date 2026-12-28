@@ -9,9 +9,8 @@ import '../ui/tokens.dart';
 /// header and the song list stay put.
 ///
 /// It slides in when a scan starts and folds away after the done line; the
-/// bar glides between values, the stage line cross-fades, and stages that
-/// can't count get a slow shimmer so a long one still looks alive. Reduce
-/// Motion keeps the words and drops the movement.
+/// bar glides between values, the stage line cross-fades, and in stages that
+/// can't count a light passes over the bar with each report. Reduce Motion keeps the words and drops the movement.
 class ScanBanner extends StatefulWidget {
   const ScanBanner({super.key, required this.state});
 
@@ -169,7 +168,7 @@ class _ScanBannerState extends State<ScanBanner>
             child: ClipRRect(
               borderRadius: BorderRadius.circular(2),
               child: fraction == null
-                  ? _Shimmer(color: accent, track: tones.surface2, still: still)
+                  ? _Shimmer(color: accent, report: r, still: still)
                   : TweenAnimationBuilder<double>(
                       tween: Tween(end: fraction),
                       duration: still
@@ -202,17 +201,18 @@ class _ScanBannerState extends State<ScanBanner>
   }
 }
 
-/// A slow band of light moving along the bar: work whose size isn't known
-/// yet, without the default indicator's restless sweep. Still under Reduce
-/// Motion: a faint full bar.
+/// Work whose size isn't known yet: a faint full bar, and a slow band of light
+/// along it as each report comes in. So the light says that something was
+/// heard, and a quiet stage rests. No light under Reduce Motion.
 class _Shimmer extends StatefulWidget {
   const _Shimmer({
     required this.color,
-    required this.track,
+    required this.report,
     required this.still,
   });
 
-  final Color color, track;
+  final Color color;
+  final ScanReport report;
   final bool still;
 
   @override
@@ -221,22 +221,37 @@ class _Shimmer extends StatefulWidget {
 
 class _ShimmerState extends State<_Shimmer>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _run = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1800),
-  );
+  late final AnimationController _run =
+      AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 1800),
+      )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && _heard) _sweep();
+      });
+
+  /// A report came while the light was under way: it goes once more.
+  bool _heard = false;
+
+  void _sweep() {
+    _heard = false;
+    _run.forward(from: 0);
+  }
 
   @override
   void initState() {
     super.initState();
-    if (!widget.still) _run.repeat();
+    if (!widget.still) _sweep();
   }
 
   @override
   void didUpdateWidget(_Shimmer old) {
     super.didUpdateWidget(old);
-    if (widget.still && _run.isAnimating) _run.stop();
-    if (!widget.still && !_run.isAnimating) _run.repeat();
+    if (widget.still) {
+      _heard = false;
+      _run.reset();
+    } else if (!identical(old.report, widget.report)) {
+      _run.isAnimating ? _heard = true : _sweep();
+    }
   }
 
   @override
@@ -246,45 +261,41 @@ class _ShimmerState extends State<_Shimmer>
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (widget.still) {
-      return ColoredBox(color: widget.color.withValues(alpha: 0.35));
-    }
-    return ColoredBox(
-      color: widget.track,
-      child: LayoutBuilder(
-        builder: (context, box) {
-          final band = box.maxWidth * 0.4;
-          return AnimatedBuilder(
-            animation: _run,
-            builder: (context, _) {
-              final t = Curves.easeInOutSine.transform(_run.value);
-              final x = -band + (box.maxWidth + band) * t;
-              return Stack(
-                children: [
-                  Positioned(
-                    left: x,
-                    top: 0,
-                    bottom: 0,
-                    width: band,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            widget.color.withValues(alpha: 0),
-                            widget.color,
-                            widget.color.withValues(alpha: 0),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+  Widget build(BuildContext context) => ColoredBox(
+    color: widget.color.withValues(alpha: 0.35),
+    child: LayoutBuilder(
+      builder: (context, box) {
+        final band = box.maxWidth * 0.4;
+        return AnimatedBuilder(
+          animation: _run,
+          builder: (context, child) {
+            // Out of sight at both ends, where it rests.
+            final t = Curves.easeInOutSine.transform(_run.value);
+            return Stack(
+              children: [
+                Positioned(
+                  left: -band + (box.maxWidth + band) * t,
+                  top: 0,
+                  bottom: 0,
+                  width: band,
+                  child: child!,
+                ),
+              ],
+            );
+          },
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  widget.color.withValues(alpha: 0),
+                  widget.color,
+                  widget.color.withValues(alpha: 0),
                 ],
-              );
-            },
-          );
-        },
-      ),
-    );
-  }
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
 }
