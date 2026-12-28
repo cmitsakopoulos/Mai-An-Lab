@@ -522,6 +522,7 @@ class ComputerRemote extends ChangeNotifier {
             'at': pos.inMilliseconds / 1000,
             'paused': !wasPlaying,
             'from': phoneName,
+            'fork': ?_fork(i, paths.length),
           });
         } catch (e) {
           return _say(e);
@@ -559,6 +560,34 @@ class ComputerRemote extends ChangeNotifier {
         notifyListeners();
         return null;
       }, toComputer: true);
+
+  /// The way back to the own queue and the route left last, so the computer's
+  /// road shows them too. An older one ignores it. `route`: which of the
+  /// [count] songs sent from [at] on belong to the route. Null when there is
+  /// nothing to tell, or the way back is the shuffled library, which only
+  /// this phone can shuffle again.
+  Map<String, Object?>? _fork(int at, int count) {
+    final ap = player.autoplay;
+    final b = ap?.back, left = ap?.left;
+    if ((b == null && left == null) || b?.shuffled == true) return null;
+    List<String> paths(Iterable<QueueEntry> rows) => [
+      for (final r in rows.take(most))
+        if (r.path.isNotEmpty && r.path != 'song:') r.path,
+    ];
+    final q = player.queue.entries;
+    return {
+      if (b != null) ...{
+        'on': b.label,
+        'home': paths(b.rows.where((r) => !b.heard.contains(r.path))),
+        'route': [
+          for (var k = 1; k < count; k++)
+            if (q[at + k].autoplay) k,
+        ],
+      },
+      if (left != null)
+        'left': {'label': left.label, 'songs': paths(left.songs)},
+    };
+  }
 
   static String _say(Object e) =>
       e is ComputerPlayerRefused ? e.message : 'The computer didn\'t answer';

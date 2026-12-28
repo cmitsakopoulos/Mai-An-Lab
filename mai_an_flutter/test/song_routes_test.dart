@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/song_fork.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/player/autoplay.dart';
+import 'package:mai_an_lab/player/computer_remote.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_entry.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
@@ -290,6 +291,47 @@ void main() {
     await settle();
     expect(labels(), ['My queue']);
     expect(routes.looking, isFalse);
+  });
+
+  test('a handover to the computer takes the way back along', () async {
+    final sent = <Map<String, Object?>>[];
+    ComputerRemote remote() => ComputerRemote(
+      p,
+      link: () => (
+        uid: 'studio',
+        name: 'Studio',
+        state: () async => {'open': true},
+        choices: () async => const <String, Object?>{},
+        send: (cmd) async => sent.add(cmd),
+      ),
+      phoneName: 'Pixel',
+      every: const Duration(hours: 1),
+    );
+    Future<Object?> handed() async {
+      final r = remote();
+      expect(await r.handOver(), isNull);
+      r.dispose();
+      return sent.last['fork'];
+    }
+
+    await play();
+    expect(await handed(), isNull, reason: 'on their own way');
+    await take(0);
+    p.queueNextEntry(QueueEntry.fromTrack(_track('/added')));
+    await settle();
+    final fork = await handed() as Map;
+    final paths = sent.last['paths'] as List;
+    expect(fork['on'], 'Jazz');
+    expect(fork['home'], ['/b', '/c', '/d', '/e']);
+    expect(paths[1], '/added');
+    expect(fork['route'], [for (var k = 2; k < paths.length; k++) k]);
+    expect(fork, isNot(contains('left')));
+    routes.goBack();
+    await settle();
+    final home = await handed() as Map;
+    expect(home.keys, ['left']);
+    expect((home['left'] as Map)['label'], 'Jazz');
+    expect((home['left'] as Map)['songs'], contains('/jazz//a/1'));
   });
 
   test('Back restores the exact rows, and Auto-Play as it was', () async {

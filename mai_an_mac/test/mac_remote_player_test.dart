@@ -613,4 +613,45 @@ assert.equal(of(f.left.songs), 'k1');
 await macPlay(['x', 'y']);
 assert.equal(macFork().left, undefined);
 ''');
+
+  check('a queue from the phone brings its way back', r'''
+let broken = false;
+globalThis.post = async (path, body) => {
+  if (path !== '/api/play/resolve') return {_ok: true};
+  if (broken && body.refs[0] === 'b') return {_ok: false, error: 'busy'};
+  return {_ok: true, items: body.refs.map(ref => ref === 'gone' ? {ref} : {ref, url: '/' + ref, title: ref})};
+};
+globalThis.nTracks = n => n + ' tracks';
+const {fromPhone, macQueue, macCmd, macFork, macRouteBack} = player;
+const of = songs => songs && songs.map(x => x.path).join();
+const bring = fork => fromPhone({op: 'play_paths', paths: ['a', 'mine', 'j1', 'j2'], fork});
+const fork = {on: 'Jazz', home: ['b', 'gone', 'c'], route: [2, 3], left: {label: 'Calmer', songs: ['k1', 'k2']}};
+
+await bring(fork);
+let f = macFork();
+assert.equal(f.on, 'Jazz');
+assert.equal(of(f.home), 'mine,b,c');
+assert.equal(f.left.label, 'Calmer');
+assert.equal(of(f.left.songs), 'k1,k2');
+assert.equal(macQueue().turns, 1);
+await macCmd('next');
+macRouteBack();
+assert.equal(of(macQueue().rows), 'mine,b,c');
+f = macFork();
+assert.equal(f.on, undefined);
+assert.equal(f.left.label, 'Jazz');
+assert.equal(of(f.left.songs), 'j1,j2');
+
+// Its songs can't be looked up: the queue plays all the same.
+broken = true;
+await bring(fork);
+assert.equal(of(macQueue().rows), 'a,mine,j1,j2');
+assert.equal(macFork().on, undefined);
+
+// An older phone tells nothing.
+broken = false;
+await bring(undefined);
+assert.equal(macFork().on, undefined);
+assert.equal(macFork().left, undefined);
+''');
 }

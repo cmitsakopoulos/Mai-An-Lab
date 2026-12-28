@@ -88,8 +88,31 @@ class PagePlayer {
       if (cmd['ms'] case final num m) 'ms': m.toInt(),
       if (cmd['paused'] == true) 'paused': true,
       if (cmd['from'] case final String f) 'from': f,
+      if (op == 'play_paths') 'fork': ?_fork(cmd['fork']),
       if (op == 'copy') ...{'copy': cmd['copy'], 'ref': cmd['ref']},
     });
+  }
+
+  /// Where the listener has been on the phone: the route they are `on`, the
+  /// queue waiting at `home`, and the route `left` last. Anything that isn't
+  /// so is dropped: the songs play all the same.
+  static Map<String, Object?>? _fork(Object? f) {
+    if (f is! Map) return null;
+    List<Object?> only<T>(Object? of) => [
+      if (of is List)
+        for (final x in of.take(500))
+          if (x is T) x,
+    ];
+    final on = f['on'], left = f['left'];
+    return {
+      if (on is String) ...{
+        'on': on,
+        'home': only<String>(f['home']),
+        'route': only<int>(f['route']),
+      },
+      if (left is Map && left['label'] is String)
+        'left': {'label': left['label'], 'songs': only<String>(left['songs'])},
+    };
   }
 
   /// The page's player says what it plays (null: nothing): its song, where

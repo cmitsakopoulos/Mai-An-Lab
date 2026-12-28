@@ -562,8 +562,11 @@ On phones too small for the cover at full width it fills the page, as before.
   turn arrive together, so the road turns wherever the turn was taken. New ways
   are looked for once per song (`AutoPlay.offers`), so both offer the same.
   With an older phone it works as before, without the turn.
-- **Not yet.** The way back stays behind when playback moves between the phone
-  and the computer. Starting a radio on a route still removes the way back.
+- **Moving to the computer** takes the way back and the route left last along
+  (`fork` in `play_paths`), except the way back to a shuffled library, which
+  only the phone can shuffle again.
+- **Not yet.** Moving back to the phone doesn't bring turns made on the
+  computer: the phone goes on from its own record. Starting a radio on a route still removes the way back.
 - **Needs phone.** How smooth the turn is, and a real Companion taking one.
 
 ## Decisions

@@ -43,6 +43,45 @@ void main() {
     expect(p.open, false);
   });
 
+  test('a handover brings where the listener has been, checked', () {
+    final p = PagePlayer();
+    final a = <Map<String, Object?>>[];
+    p.attach(a.add);
+    Object? sent(Object? fork) {
+      p.send({
+        'op': 'play_paths',
+        'paths': ['song:u1'],
+        'fork': fork,
+      });
+      return a.last['fork'];
+    }
+
+    expect(
+      sent({
+        'on': 'Jazz',
+        'home': ['/m/b.flac', 3],
+        'route': [1, 'x'],
+        'left': {
+          'label': 'Calmer',
+          'songs': ['/m/c.flac'],
+        },
+        'extra': 'dropped',
+      }),
+      {
+        'on': 'Jazz',
+        'home': ['/m/b.flac'],
+        'route': [1],
+        'left': {
+          'label': 'Calmer',
+          'songs': ['/m/c.flac'],
+        },
+      },
+    );
+    expect(sent({'home': 'x', 'left': 4}), isEmpty);
+    expect(sent('nonsense'), isNull);
+    expect(a.last, isNot(contains('fork')));
+  });
+
   test('the tab that took the handover keeps the commands', () {
     final p = PagePlayer();
     final a = <Map<String, Object?>>[], b = <Map<String, Object?>>[];

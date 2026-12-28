@@ -194,7 +194,7 @@ export async function fromPhone(cmd) {
   if (cmd.op === 'play_paths') {
     setOutput('mac');
     telling ??= setInterval(() => { if (macActive()) tell(); }, 2000);
-    const pending = macPlay(cmd.paths || [], cmd.start || 0, null, {at: cmd.at ?? null, paused: cmd.paused === true, source: 'phone', quiet: true});
+    const pending = macPlay(cmd.paths || [], cmd.start || 0, null, {at: cmd.at ?? null, paused: cmd.paused === true, source: 'phone', quiet: true, fork: cmd.fork || null});
     handover = pending;
     try {
       if (!await pending || handover !== pending) return;
@@ -549,13 +549,14 @@ function skipped(items) {
 }
 
 /// Plays [refs] from [start] on this Mac, in place of its queue. [at]:
-/// seconds into the first one (a handover).
+/// seconds into the first one (a handover). [fork]: where the listener has
+/// been on the phone, to go on from here.
 export async function macPlay(refs, start = 0, what = null, opts = {}) {
   if (onServer()) { notify(SERVER_NO_PLAY, {kind: 'problem'}); return false; }
   const requested = ++selection;
   unlock();
-  let items;
-  try { items = await resolve(refs); } catch (e) {
+  let items, fork;
+  try { [items, fork] = await Promise.all([resolve(refs), forkRows(opts.fork)]); } catch (e) {
     if (requested === selection) notify(e.message, {kind: 'problem'});
     return false;
   }
@@ -571,6 +572,7 @@ export async function macPlay(refs, start = 0, what = null, opts = {}) {
   MP.base = MP.q.slice();
   MP.shuffle = false;
   MP.back = MP.left = null;
+  if (fork) comeFrom(fork, before.length);
   load(before.length, opts.paused !== true, opts.at ?? null);
   if (!opts.quiet || skip) notify((opts.quiet ? '' : 'Playing ' + (what || (rest.length === 1 ? '“' + (rest[0].title || 'it') + '”' : nTracks(rest.length))) + ' on this computer. ') + (skip ? skip + '.' : ''));
   return true;
@@ -662,6 +664,25 @@ export async function macRoute(refs, from, label = '') {
   changed();
   if (audio && !audio.paused) prefetchNext();
   return true;
+}
+
+/// The songs of a handed over record [f]. The queue plays without them too.
+async function forkRows(f) {
+  if (!f) return null;
+  const home = f.home || [], left = (f.left && f.left.songs) || [];
+  const all = home.length + left.length ? await resolve([...home, ...left]).catch(() => null) : [];
+  return all && {...f, home: playable(all.slice(0, home.length), 'phone'), songs: playable(all.slice(home.length), 'phone')};
+}
+
+/// Goes on from the phone's record: the way back it had, and the route left.
+function comeFrom(f, at) {
+  if (f.on != null) {
+    const route = new Set(f.route || []);
+    for (const x of MP.q) if (route.has(x.n)) x.route = true;
+    MP.back = {label: f.on, later: f.home, base: [...MP.q.filter(x => !x.route), ...f.home], shuffle: false, at};
+  }
+  if (f.songs.length) MP.left = {label: f.left.label, songs: f.songs, at: MP.q[at]};
+  MP.turns++;
 }
 
 /// The rest of the route being followed, kept as it is left.
