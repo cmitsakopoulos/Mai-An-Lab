@@ -385,7 +385,7 @@ async function moveOutput(to) {
       }
     } else notify('Songs play on this computer now');
   } else {
-    const h = macTakeOver();
+    const h = await macTakeOver();
     const name = (app.live && app.live.name) || 'the phone';
     if (h && h.refs.length) {
       const ms = Math.round(h.at * 1000);

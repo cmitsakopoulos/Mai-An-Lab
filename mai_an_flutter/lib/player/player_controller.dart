@@ -418,6 +418,40 @@ class PlayerController extends ChangeNotifier {
     playTrackAt(index);
   }
 
+  /// Plays [rows] from [start], on the selected playback device.
+  Future<void> playRows(List<QueueEntry> rows, int start) async {
+    final remote = computer;
+    if (remote != null && remote.active && await remote.select(rows, start)) {
+      return;
+    }
+    setQueueEntries(rows, startIndex: start);
+  }
+
+  /// [op] for whatever plays: the computer while it does, else this phone.
+  /// For those that don't show the player: the computer's page, the
+  /// assistant.
+  void command(String op, [Duration to = Duration.zero]) {
+    final remote = computer;
+    if (remote != null && remote.active) {
+      unawaited(remote.systemCommand(op, ms: to.inMilliseconds));
+      return;
+    }
+    switch (op) {
+      case 'play':
+        play();
+      case 'pause':
+        pause();
+      case 'toggle':
+        toggle();
+      case 'next':
+        next();
+      case 'previous':
+        previous();
+      case 'seek':
+        seek(to);
+    }
+  }
+
   /// Keep the queue the Companion accepted for its next handback. Loading
   /// a paused playlist on the phone can still fetch audio, so defer the
   /// native playlist and track-change hooks until playback returns here.
@@ -434,6 +468,39 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
     return saveQueue();
   }
+
+  /// The queue as the computer has it while it plays, [rows] when they
+  /// changed, and the song it is at. Loaded only once playback returns here,
+  /// like [keepComputerQueue]. [fresh]: another queue, not this one edited.
+  void followComputer(int at, {List<QueueEntry>? rows, bool fresh = false}) {
+    final was = queue.current;
+    if (rows != null) {
+      if (fresh) _queueSet++;
+      queue.set(rows, at);
+      _queueMutated();
+    } else if (at == queue.currentIndex) {
+      return;
+    } else {
+      queue.currentIndex = at;
+      unawaited(_savePosition());
+    }
+    _completedTerminal = false;
+    _needsPush = true;
+    // A shuffled queue lies in the order it plays in from here on.
+    _inOrder = queue.shuffle;
+    if (_inOrder) shuffleIndices = const [];
+    final current = queue.current;
+    if (current != null && !identical(current, was)) {
+      _show(current);
+      if (current.path != was?.path) position.value = Duration.zero;
+      duration = _secs(current.duration);
+      art = backend.artFor(current.src);
+    }
+    notifyListeners();
+  }
+
+  /// Whether the shuffled queue is in play order already ([followComputer]).
+  bool _inOrder = false;
 
   void playTrackAt(int index) {
     if (index < 0 || index >= queue.length) return;
@@ -621,8 +688,9 @@ class PlayerController extends ChangeNotifier {
       position.value = t;
       return; // applied by the push on first play
     }
-    position.value = t;
+    // Under way first: who hears of the new position reads [livePosition].
     _op(() => backend.seek(t));
+    position.value = t;
   }
 
   void seekBy(Duration delta) => seek(position.value + delta);
@@ -677,14 +745,36 @@ class PlayerController extends ChangeNotifier {
   /// computer, false for this phone; null when it stays where it is.
   ValueListenable<bool?> get movingTo => _movingTo;
   final _movingTo = ValueNotifier<bool?>(null);
+
+  /// Completes when the music isn't on its way anywhere: a change of the
+  /// queue meanwhile would call the move off.
+  Future<void> get arrived async {
+    while (_movingTo.value != null) {
+      final moved = Completer<void>();
+      void tell() => moved.isCompleted ? null : moved.complete();
+      _movingTo.addListener(tell);
+      await moved.future;
+      _movingTo.removeListener(tell);
+    }
+  }
+
   Future<T> moveOutput<T>(
     T busy,
     Future<T> Function(bool Function()) run, {
     bool toComputer = false,
+    Future<void> Function()? before,
   }) async {
     if (_movingOutput || _disposed) return busy;
     _movingOutput = true;
     _movingTo.value = toComputer;
+    try {
+      // The queue may still change in this, not after it.
+      if (before != null) await before();
+    } catch (_) {
+      _movingOutput = false;
+      if (!_disposed) _movingTo.value = null;
+      rethrow;
+    }
     final gen = _gen, index = queue.currentIndex, wasPlaying = playing;
     final rows = List.of(queue.entries);
     final remote = computer;
@@ -743,6 +833,7 @@ class PlayerController extends ChangeNotifier {
             start,
             autoplay: false,
             shuffle: shuffle,
+            inOrder: shuffle && _inOrder && returningFrom != null,
           );
           if (stale() || !exact()) return;
           if (at > Duration.zero) await backend.seek(at);
@@ -764,7 +855,7 @@ class PlayerController extends ChangeNotifier {
           } else {
             queue.currentIndex = start;
           }
-          _needsPush = false;
+          _needsPush = _inOrder = false;
           stopped = false;
           _completedTerminal = false;
           position.value = at;
@@ -847,7 +938,9 @@ class PlayerController extends ChangeNotifier {
     } else if (replace) {
       final start = queue.currentIndex + 1;
       insertAfter(rows);
-      if (_needsPush || stopped) {
+      if (computer?.active == true) {
+        unawaited(selectQueueRow(start));
+      } else if (_needsPush || stopped) {
         // Nothing loaded to skip in: load the queue at the block.
         _completedTerminal = false;
         queue.currentIndex = start;
@@ -948,6 +1041,10 @@ class PlayerController extends ChangeNotifier {
     if (queue.shuffle == value) return;
     queue.shuffle = value;
     unawaited(prefs.set('is_shuffle', value));
+    if (computer?.active == true) {
+      if (value) _swapQueue(List.of(queue.entries), queue.currentIndex);
+      return notifyListeners();
+    }
     _op(() => backend.setShuffle(value));
     notifyListeners();
   }
@@ -1016,7 +1113,7 @@ class PlayerController extends ChangeNotifier {
     final regular = await store.loadPartition('queue_regular.json');
     queue.shuffle = false;
     if (regular == null || regular.queue.isEmpty) {
-      _op(() => backend.setShuffle(false));
+      if (computer?.active != true) _op(() => backend.setShuffle(false));
       notifyListeners();
       return;
     }
@@ -1041,7 +1138,7 @@ class PlayerController extends ChangeNotifier {
     unawaited(prefs.set('is_shuffle', true));
     queue.shuffle = true;
     if (lib.isEmpty) {
-      _op(() => backend.setShuffle(true));
+      if (computer?.active != true) _op(() => backend.setShuffle(true));
       notifyListeners();
       return;
     }
@@ -1096,7 +1193,7 @@ class PlayerController extends ChangeNotifier {
 
   void _setQueue(List<QueueEntry> rows, int start) {
     _queueSet++;
-    _completedTerminal = false;
+    _completedTerminal = _inOrder = false;
     final change = queue.set(rows, start);
     _syncForCurrent();
     _queueMutated();
@@ -1108,7 +1205,17 @@ class PlayerController extends ChangeNotifier {
   /// track from 0:00 and started playback even when paused; the port keeps
   /// the position and the play/pause state (PORT_MAP §7).
   void _swapQueue(List<QueueEntry> rows, int start) {
+    if (computer case final c? when c.active) {
+      // The computer plays rows as they lie, so they are shuffled here.
+      final now = rows[start];
+      final to = queue.shuffle
+          ? [now, ...rows.where((r) => !identical(r, now)).toList()..shuffle()]
+          : rows;
+      followComputer(queue.shuffle ? 0 : start, rows: to, fresh: true);
+      return c.queueEdited();
+    }
     _queueSet++;
+    _inOrder = false;
     final keep = position.value;
     final wasPlaying = playing;
     final change = queue.set(rows, start);
@@ -1141,6 +1248,8 @@ class PlayerController extends ChangeNotifier {
     }
     _queueMutated();
     notifyListeners();
+    // The computer has the queue while it plays: it changes there too.
+    computer?.queueEdited();
   }
 
   int _gen = 0;
@@ -1188,7 +1297,8 @@ class PlayerController extends ChangeNotifier {
     _needsPush = false;
     stopped = false;
     final rows = List.of(queue.entries);
-    final shuffle = queue.shuffle;
+    final shuffle = queue.shuffle, inOrder = shuffle && _inOrder;
+    _inOrder = false;
     _op(push: true, () async {
       await _sendRepeat();
       await backend.setPlaylist(
@@ -1196,6 +1306,7 @@ class PlayerController extends ChangeNotifier {
         start,
         autoplay: autoplay,
         shuffle: shuffle,
+        inOrder: inOrder,
         keepListen: keepListen,
       );
       if (seekTo > Duration.zero) await backend.seek(seekTo);
@@ -1282,7 +1393,7 @@ class PlayerController extends ChangeNotifier {
     final wasActive = processing != Processing.idle;
     playing = backend.playing;
     processing = backend.processing;
-    shuffleIndices = backend.shuffleIndices;
+    if (!_inOrder) shuffleIndices = backend.shuffleIndices;
     final d = backend.duration;
     if (d != null && d > Duration.zero) duration = d;
 
@@ -1563,6 +1674,9 @@ class PlayerController extends ChangeNotifier {
       Duration(microseconds: (s * Duration.microsecondsPerSecond).round());
   static double _s(Duration d) =>
       d.inMicroseconds / Duration.microsecondsPerSecond;
+
+  /// Whether something pressed is still being carried out ([settled]).
+  bool get settling => _pending > 0;
 
   /// Completes when every queued backend op has run.
   Future<void> get settled async {

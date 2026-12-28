@@ -86,6 +86,7 @@ const playing = hand('song:17','b');
 pending.get('song:17')();
 await playing;
 const denied = switchOutput('phone');
+await new Promise(done => setTimeout(done, 20)); // The phone hears of the queue first.
 assert.equal(delivery.op, 'queue.take_over');
 assert.deepEqual(delivery.p.paths,['song:shared-id','b']);
 assert.equal(player.macNow().path, 'song:17');
@@ -96,6 +97,7 @@ assert.equal(output,'mac');
 assert.equal(shown.at(-1), null); // And goes back.
 assert.equal(player.macNow().path, 'song:17');
 const ok = switchOutput('phone');
+await new Promise(done => setTimeout(done, 20));
 assert.equal(output,'mac');
 resolve({});
 await ok;
@@ -653,5 +655,67 @@ broken = false;
 await bring(undefined);
 assert.equal(macFork().on, undefined);
 assert.equal(macFork().left, undefined);
+''');
+
+  check('the phone\'s changes, and what the page answers', r'''
+const told = [];
+let have = null;
+globalThis.post = async (path, body) => {
+  if (path === '/api/play/now') {
+    told.push(body);
+    if (body.queue) have = body.queue.rev;
+    return {_ok: true, queue: body.now ? have : null};
+  }
+  if (path !== '/api/play/resolve') return {_ok: true};
+  return {_ok: true, items: body.refs.map(ref => ref === 'gone' ? {ref} : {ref, url: '/' + ref, title: ref})};
+};
+globalThis.nTracks = n => n + ' tracks';
+const {fromPhone, macQueue, macCmd, macNow} = player;
+const next = () => macQueue().rows.map(x => x.path).join();
+const last = () => told.at(-1).now.q;
+
+await fromPhone({op: 'play_paths', paths: ['a', 'gone', 'b', 'c'], key: 'k1'});
+assert.equal(last().key, 'k1');
+assert.deepEqual(told.at(-1).queue.rows.map(x => x.path), ['a', 'gone', 'b', 'c']); // Nothing lost.
+
+// Taken, and said so.
+await fromPhone({op: 'requeue', rev: last().rev, at: 0, edit: 5, paths: ['a', 'gone', 'd', 'b', 'c']});
+assert.equal(next(), 'a,d,b,c');
+assert.equal(last().edit, 5);
+
+// It plays the song by now that the phone took out: that one stays, and the
+// phone hears of the queue again, as another one.
+const was = last().rev;
+await macCmd('next');
+await fromPhone({op: 'requeue', rev: was, at: 0, edit: 6, paths: ['a', 'gone', 'b', 'c']});
+assert.equal(macNow().path, 'd');
+assert.equal(next(), 'd,b,c');
+assert.notEqual(last().rev, was);
+assert.equal(last().edit, 6);
+
+// Something else was put on here: a change of the old queue is not taken.
+const old = last().rev;
+await player.macPlay(['x', 'y'], 0);
+await fromPhone({op: 'requeue', rev: old, at: 2, edit: 7, paths: ['d', 'c']});
+assert.equal(next(), 'x,y');
+assert.equal(last().edit, 7);
+assert.notEqual(last().rev, old);
+
+// Buttons: the last one carried out.
+await fromPhone({op: 'next', nr: 41});
+assert.equal(last().did, 41);
+
+// A stop that names a handover ends only that.
+await fromPhone({op: 'stop', key: 'k1'});
+assert.equal(macNow().path, 'y');
+await fromPhone({op: 'play_paths', paths: ['a'], key: 'k2'});
+await fromPhone({op: 'stop', key: 'k1'});
+assert.equal(macNow().path, 'a');
+await fromPhone({op: 'stop', key: 'k2'});
+assert.equal(macNow(), null);
+
+// Nothing of it can play here.
+await fromPhone({op: 'play_paths', paths: ['gone'], key: 'k3'});
+assert.deepEqual(told.at(-1).refused, {key: 'k3'});
 ''');
 }

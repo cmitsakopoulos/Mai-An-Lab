@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../data/library_repository.dart' show Track;
 import '../player/player_controller.dart';
 import '../player/queue_entry.dart';
+import '../stream/stream_path.dart' show streamedSong;
 import 'rpc.dart';
 
 /// What the Mac may see of the play queue and do with it.
@@ -71,7 +72,7 @@ class PlayerQueue implements RemoteQueue {
   @override
   int get turns => p.autoplay?.turns ?? 0;
   @override
-  void playAt(int index) => p.playTrackAt(index);
+  void playAt(int index) => unawaited(p.selectQueueRow(index));
   @override
   void removeAt(int index) => p.removeAt(index);
   @override
@@ -85,6 +86,12 @@ class PlayerQueue implements RemoteQueue {
   void removeIndices(List<int> indices) => p.removeIndices(indices);
   @override
   void replaceWith(List<QueueEntry> rows, int start) {
+    // Asked for as the music moved there. An older computer takes the queue
+    // back this way.
+    if (p.computer?.tellsQueue == true) {
+      unawaited(p.playRows(rows, start));
+      return;
+    }
     p.setQueueEntries(rows, startIndex: start);
     if (p.computer?.active == true) {
       p.computer!.acceptedPhoneOutput();
@@ -98,8 +105,9 @@ class PlayerQueue implements RemoteQueue {
     bool paused,
     RpcContext? ctx,
   ) async {
+    final computer = p.computer;
     final accepted = await p.moveOutput<bool>(false, (current) async {
-      final unchanged = p.computer?.selectionGuard();
+      final unchanged = computer?.selectionGuard();
       bool cancelled() => ctx?.cancelled == true || unchanged?.call() == false;
       void check() {
         if (!current() || cancelled()) {
@@ -108,6 +116,27 @@ class PlayerQueue implements RemoteQueue {
             'Handover cancelled',
           );
         }
+      }
+
+      // This phone's queue is that one already, with its way back.
+      if (computer != null && computer.holds(paths)) {
+        final row = p.queue.current!, uid = streamedSong(row.path);
+        if (uid != null &&
+            await computer.allowReturnStream?.call(uid, row.title) != true) {
+          throw const RpcException(
+            RpcException.unavailable,
+            'Streaming was not approved',
+          );
+        }
+        check();
+        return p.takeFromComputer(
+          List.of(p.queue.entries),
+          at,
+          start: p.queue.currentIndex,
+          paused: paused,
+          cancelled: cancelled,
+          returningFrom: computer,
+        );
       }
 
       final found = await lookup(
@@ -124,7 +153,7 @@ class PlayerQueue implements RemoteQueue {
           if (track != null) {
             row = QueueEntry.fromTrack(track);
             if (track.path.isEmpty) {
-              final allow = p.computer?.allowReturnStream;
+              final allow = computer?.allowReturnStream;
               if (allow == null || !await allow(uid, track.title)) {
                 throw const RpcException(
                   RpcException.unavailable,
@@ -147,7 +176,7 @@ class PlayerQueue implements RemoteQueue {
       }
       check();
       return p.takeFromComputer(rows, at, paused: paused, cancelled: cancelled);
-    });
+    }, before: computer?.active == true ? computer!.catchUp : null);
     if (!accepted) {
       throw const RpcException(
         RpcException.unavailable,

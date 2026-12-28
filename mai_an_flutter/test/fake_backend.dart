@@ -88,6 +88,7 @@ class FakeBackend implements PlaybackBackend {
     int start, {
     required bool autoplay,
     bool? shuffle,
+    bool inOrder = false,
     bool keepListen = false,
   }) async {
     await _lag();
@@ -97,7 +98,11 @@ class FakeBackend implements PlaybackBackend {
       ..addAll(items);
     if (shuffle != null) shuffleOn = shuffle;
     currentIndex = items.isEmpty ? null : start.clamp(0, items.length - 1);
-    if (shuffleOn) order = _shuffled(currentIndex ?? 0);
+    if (shuffleOn) {
+      order = inOrder
+          ? [for (var i = 0; i < rows.length; i++) i]
+          : _shuffled(currentIndex ?? 0);
+    }
     position = Duration.zero;
     processing = Processing.ready;
     if (autoplay) playing = true;

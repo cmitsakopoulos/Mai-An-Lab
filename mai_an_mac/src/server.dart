@@ -3983,7 +3983,7 @@ class CompanionServer {
         case 'GET /api/v1/player':
           if (!await _requireAuth(req)) return;
           return await _json(req, {
-            ...pagePlayer.toJson(),
+            ...pagePlayer.toJson(have: req.uri.queryParameters['queue']),
             // The phone may pick what the song plays in, and whether the
             // streaming quality is a pick now.
             'choices': {'yours': streamQuality.pick != null},

@@ -691,6 +691,20 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **The phone and the Companion agree on what plays.** While the computer
+  plays, the phone's queue is the computer's: songs added, moved or removed
+  and roads taken on either show on both. Coming back to the phone, playback
+  goes on exactly where the computer was, with the same songs and the same
+  way back; before, the phone went on from its own older copy. Songs the
+  computer can't play keep their place, and a long or shuffled queue comes
+  back whole. Buttons pressed on both at once, a network that drops and an
+  app closed in between end with the same song on both. Needs the new version
+  on both; with an older one it works as before.
+  *(Untested on devices.)*
+- **Moving to the computer right after tapping a song** takes that song
+  along. The tap could cancel the move halfway, with the queue left paused on
+  the computer.
+  *(Untested on devices.)*
 - **Songs convert much faster on Android for a weak connection.** The phone
   waited on its audio chip for every small piece of a song and then checked
   the whole copy once more, so a song could take one to three minutes to

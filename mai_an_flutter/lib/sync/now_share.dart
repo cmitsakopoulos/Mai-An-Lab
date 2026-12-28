@@ -104,17 +104,17 @@ class PlayerRemote implements RemotePlayer {
   @override
   ValueListenable<Duration> get positionTicks => p.position;
   @override
-  void play() => p.play();
+  void play() => p.command('play');
   @override
-  void pause() => p.pause();
+  void pause() => p.command('pause');
   @override
-  void toggle() => p.toggle();
+  void toggle() => p.command('toggle');
   @override
-  void next() => p.next();
+  void next() => p.command('next');
   @override
-  void previous() => p.previous();
+  void previous() => p.command('previous');
   @override
-  void seek(Duration to) => p.seek(to);
+  void seek(Duration to) => p.command('seek', to);
   @override
   void toggleShuffle() => unawaited(p.toggleShuffle());
   @override

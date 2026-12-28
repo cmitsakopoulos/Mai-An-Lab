@@ -434,7 +434,7 @@ void main() {
         },
         choices: () async => choices(),
         send: (cmd) async {
-          sent.add(cmd);
+          sent.add({...cmd}..remove('nr'));
           if (cmd['op'] == 'quality') {
             quality = StreamQuality(pick: StreamQuality.pickOf(cmd['quality']));
           }

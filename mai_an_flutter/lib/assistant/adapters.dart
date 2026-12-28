@@ -2,6 +2,7 @@ import '../data/library_repository.dart';
 import '../data/network_queries.dart' show kEdgeKindArtist;
 import '../player/player_controller.dart';
 import '../player/queue_entry.dart';
+import '../player/ui/player_transport.dart';
 import '../stations/station.dart';
 import 'runner.dart';
 
@@ -176,7 +177,7 @@ class ControllerAssistantPlayer implements AssistantPlayer {
   }
 
   @override
-  bool get isPlaying => controller.playing;
+  bool get isPlaying => PlayerTransport(controller).playing;
 
   @override
   bool get isShuffle => controller.shuffle;
@@ -186,9 +187,7 @@ class ControllerAssistantPlayer implements AssistantPlayer {
 
   @override
   void setQueue(List<Row> tracks, {int startIndex = 0}) =>
-      controller.setQueueEntries([
-        for (final t in tracks) _jarvis(t),
-      ], startIndex: startIndex);
+      controller.playRows([for (final t in tracks) _jarvis(t)], startIndex);
 
   @override
   void queueLast(Row track) => controller.queueLastEntry(_jarvis(track));
@@ -208,16 +207,16 @@ class ControllerAssistantPlayer implements AssistantPlayer {
       controller.moveRow(oldIndex, newIndex);
 
   @override
-  void next() => controller.next();
+  void next() => controller.command('next');
 
   @override
-  void previous() => controller.previous();
+  void previous() => controller.command('previous');
 
   @override
-  void pause() => controller.pause();
+  void pause() => controller.command('pause');
 
   @override
-  void play() => controller.play();
+  void play() => controller.command('play');
 
   @override
   void stop() => controller.stop();

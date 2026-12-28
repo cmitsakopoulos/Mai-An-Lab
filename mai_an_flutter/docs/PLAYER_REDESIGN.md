@@ -565,8 +565,19 @@ On phones too small for the cover at full width it fills the page, as before.
 - **Moving to the computer** takes the way back and the route left last along
   (`fork` in `play_paths`), except the way back to a shuffled library, which
   only the phone can shuffle again.
-- **Not yet.** Moving back to the phone doesn't bring turns made on the
-  computer: the phone goes on from its own record. Starting a radio on a route still removes the way back.
+- **Whoever plays has the queue.** While the computer plays, its page tells its
+  whole queue with a number (`rev`), and the phone keeps its own the same,
+  reusing its own rows. A change on the phone goes there as `requeue`, naming
+  the `rev` it was made on; made on an older queue, it is refused and the
+  computer's stands. So moving back brings every turn made there. Buttons carry
+  a number too (`nr`), and the page says which it did last (`did`).
+- **How it is tested.** `test/agree_live_test.dart` runs the phone's real player
+  against the real Companion program and its page's scripts, with silent sound.
+  It presses random buttons on both, also three at a time, and compares song,
+  time, queue and way back after each. For longer walks set `AGREE_SEEDS`,
+  `AGREE_STEPS` and `AGREE_FIRST`.
+- **Not yet.** Starting a radio on a route still removes the way back. The way
+  back to a shuffled library stays the phone's. Repeat isn't handed over.
 - **Needs phone.** How smooth the turn is, and a real Companion taking one.
 
 ## Decisions

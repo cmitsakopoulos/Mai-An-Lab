@@ -1312,6 +1312,8 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     phoneName: await deviceName(),
     allowReturnStream: (uid, title) =>
         allowGreyStream(sync, uid, title, say: p.say),
+    songsAt: library.tracksBrief,
+    songOf: (uid) async => await library.repository?.trackOfSong(uid),
     prefs: p.prefs,
     link: () {
       final c = sync.client;
@@ -1320,7 +1322,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       return (
         uid: uid,
         name: sync.macName(),
-        state: c.getPlayer,
+        state: () => c.getPlayer(queue: p.computer?.queueRev ?? ''),
         choices: c.getPlayerChoices,
         send: (cmd) {
           if (cmd['paths'] case final List<Object?> paths

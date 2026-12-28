@@ -2103,11 +2103,19 @@ class UiServer {
       case '/api/play/now':
         // What the page's player plays, for the phone (D2.9).
         final b = await _body(req);
-        final now = b['now'];
-        server.pagePlayer.report(
-          now is Map ? now.cast<String, Object?>() : null,
+        Map<String, Object?>? map(Object? v) =>
+            v is Map ? v.cast<String, Object?>() : null;
+        final held = server.pagePlayer.report(
+          map(b['now']),
+          queue: map(b['queue']),
+          refused: b['refused'],
         );
-        return _send(req, 200, 'application/json', '{"ok":true}');
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode({'ok': true, 'queue': held}),
+        );
       case '/api/play/played':
         final b = await _body(req);
         final ref = b['ref'], secs = b['seconds'], dur = b['dur'];

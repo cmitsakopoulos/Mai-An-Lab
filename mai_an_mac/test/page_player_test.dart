@@ -127,6 +127,62 @@ void main() {
     expect(c.last, {'op': 'pause'});
   });
 
+  test('the queue goes to a phone that doesn\'t have it yet', () {
+    final p = PagePlayer();
+    p.attach((_) {});
+    final now = {
+      'title': 'Jóga',
+      'pos': 0,
+      'q': {'rev': 'a.1', 'at': 0},
+    };
+    final queue = {'rev': 'a.1', 'rows': <Object?>[]};
+    expect(p.report(now), isNull, reason: 'the page is to send it');
+    expect((p.toJson(have: '')['now'] as Map), isNot(contains('q')));
+    expect(p.report(now, queue: queue), 'a.1');
+    expect(p.toJson(have: '')['queue'], queue);
+    expect(p.toJson(have: 'a.1'), isNot(contains('queue')));
+    expect(p.toJson(), isNot(contains('queue')), reason: 'an older phone');
+    // Changed there: until the new one came, the phone hears no number.
+    p.report({
+      ...now,
+      'q': {'rev': 'a.2', 'at': 1},
+    });
+    expect((p.toJson(have: 'a.1')['now'] as Map), isNot(contains('q')));
+    // Nothing of a handover could play.
+    p.report(null, refused: {'key': 'k'});
+    expect(p.toJson(have: 'a.1'), {
+      'open': true,
+      'now': null,
+      'refused': {'key': 'k'},
+    });
+  });
+
+  test('a change on the phone and its buttons carry their numbers', () {
+    final p = PagePlayer();
+    final a = <Map<String, Object?>>[];
+    p.attach(a.add);
+    p.send({
+      'op': 'requeue',
+      'rev': 'a.1',
+      'edit': 7,
+      'at': 2,
+      'paths': ['x'],
+      'extra': 1,
+    });
+    expect(a.last, {
+      'op': 'requeue',
+      'rev': 'a.1',
+      'edit': 7,
+      'at': 2,
+      'paths': ['x'],
+    });
+    expect(() => p.send({'op': 'requeue', 'paths': []}), throwsFormatException);
+    p.send({'op': 'next', 'nr': 8});
+    expect(a.last, {'op': 'next', 'nr': 8});
+    p.send({'op': 'stop', 'key': 'k'});
+    expect(a.last, {'op': 'stop', 'key': 'k'});
+  });
+
   test('what plays moves on with the clock, and goes with the last tab', () {
     var t = DateTime(2026, 12, 10, 20);
     final p = PagePlayer(now: () => t);

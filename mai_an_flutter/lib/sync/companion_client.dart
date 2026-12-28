@@ -894,10 +894,11 @@ class CompanionClient {
 
   /// The computer's player (5.0 D2.9): `open` (its page is, so it can
   /// play), `now` (what it plays), `role`, `name`.
-  Future<Map<String, Object?>> getPlayer() async {
+  /// [queue]: the `rev` of its queue known here; another comes along whole.
+  Future<Map<String, Object?>> getPlayer({String queue = ''}) async {
     final r = await _request(
       'GET',
-      '/api/v1/player',
+      '/api/v1/player?queue=${Uri.encodeQueryComponent(queue)}',
       total: const Duration(seconds: 5),
     );
     _check(r, 'The computer\'s player');

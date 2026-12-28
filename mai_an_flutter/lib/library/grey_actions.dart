@@ -121,7 +121,7 @@ Future<void> streamGrey(
     return;
   }
   final remote = player.computer;
-  if (remote != null && remote.active) {
+  if (remote != null && remote.active && !(next && remote.mirrors)) {
     final row = QueueEntry.fromTrack(t).withTags({'path': streamPath(uid)});
     if (next) {
       remote.queueNextOnPhone(row);

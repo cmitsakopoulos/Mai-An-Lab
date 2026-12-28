@@ -303,12 +303,14 @@ class AudioPlayerHandler extends BaseAudioHandler
     int start, {
     required bool autoplay,
     bool? shuffle,
+    bool inOrder = false,
     bool keepListen = false,
   }) async {
     if (shuffle != null) await _player.setShuffleModeEnabled(shuffle);
     await _setPlaylist(
       [for (final e in items) mediaItemFor(e)],
       start,
+      inOrder: inOrder,
       keepListen: keepListen,
       autoplay: autoplay,
     );
@@ -1145,13 +1147,14 @@ class AudioPlayerHandler extends BaseAudioHandler
   Future<void> _setPlaylist(
     List<MediaItem> items,
     int startIndex, {
+    bool inOrder = false,
     bool keepListen = false,
     bool autoplay = false,
   }) async {
     final sources = [
       for (final item in items) _buildAudioSource(item.id, item),
     ];
-    _order = QueueShuffleOrder();
+    _order = QueueShuffleOrder(inOrder: inOrder);
     // ignore: deprecated_member_use
     _playlist = ConcatenatingAudioSource(
       children: sources,
@@ -1187,7 +1190,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
     // The shuffle flag persists across setAudioSource, but the new source
     // starts with an identity order. Re-randomise, anchored at the start item.
-    if (_player.shuffleModeEnabled) await _player.shuffle();
+    if (_player.shuffleModeEnabled && !inOrder) await _player.shuffle();
     _changed();
   }
 
@@ -1269,6 +1272,11 @@ class AudioPlayerHandler extends BaseAudioHandler
 /// were. One asked to go [behind] a row plays right after it.
 @visibleForTesting
 class QueueShuffleOrder extends DefaultShuffleOrder {
+  QueueShuffleOrder({this.inOrder = false});
+
+  /// The first songs come shuffled already: they play as they lie.
+  final bool inOrder;
+
   /// The row (an index before the insert) the next insert goes before;
   /// null: at random.
   int? beside;
@@ -1278,6 +1286,10 @@ class QueueShuffleOrder extends DefaultShuffleOrder {
 
   @override
   void insert(int index, int count) {
+    if (inOrder && indices.isEmpty) {
+      indices.addAll([for (var k = 0; k < count; k++) k]);
+      return;
+    }
     final after = behind != null;
     final at = behind ?? beside;
     if (at == null) return super.insert(index, count);

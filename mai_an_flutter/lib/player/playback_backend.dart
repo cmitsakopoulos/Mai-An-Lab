@@ -70,11 +70,13 @@ abstract interface class PlaybackBackend {
   /// for the songs it holds; this is for one that plays on the computer.
   Future<void> findArt(QueueEntry row);
 
+  /// [inOrder]: [items] of a shuffled queue lie in the order they play in.
   Future<void> setPlaylist(
     List<QueueEntry> items,
     int start, {
     required bool autoplay,
     bool? shuffle,
+    bool inOrder = false,
     bool keepListen = false,
   });
   Future<void> splice(List<SpliceEdit> edits);

@@ -19,6 +19,13 @@ class PagePlayer {
   Map<String, Object?>? _said;
   DateTime? _at;
 
+  /// The page's whole queue, for the phone to keep its own the same. It
+  /// changes far less often than [_said], which names its `rev`.
+  Map<String, Object?>? _queue;
+
+  /// The phone's handover that nothing of could play (`{key}`).
+  Object? _refused;
+
   /// Whether a tab of the page is open.
   bool get open => _tabs.isNotEmpty;
 
@@ -31,6 +38,8 @@ class PagePlayer {
       if (_tabs.isEmpty) {
         _said = null;
         _at = null;
+        _queue = null;
+        _refused = null;
       }
     };
   }
@@ -47,6 +56,7 @@ class PagePlayer {
     'stop',
     'quality',
     'copy',
+    'requeue',
   };
 
   /// What the page's player said last, as it said it.
@@ -61,7 +71,7 @@ class PagePlayer {
     if (op is! String || !ops.contains(op)) {
       throw const FormatException('Unknown op');
     }
-    if (op == 'play_paths') {
+    if (op == 'play_paths' || op == 'requeue') {
       final refs = cmd['paths'];
       if (refs is! List || refs.isEmpty || refs.any((r) => r is! String)) {
         throw const FormatException('Which songs?');
@@ -88,7 +98,13 @@ class PagePlayer {
       if (cmd['ms'] case final num m) 'ms': m.toInt(),
       if (cmd['paused'] == true) 'paused': true,
       if (cmd['from'] case final String f) 'from': f,
-      if (op == 'play_paths') 'fork': ?_fork(cmd['fork']),
+      if (cmd['nr'] case final int n) 'nr': n,
+      if (op == 'play_paths' || op == 'requeue') 'fork': ?_fork(cmd['fork']),
+      if (cmd['key'] case final String k) 'key': k,
+      if (op == 'requeue') ...{
+        if (cmd['rev'] case final String r) 'rev': r,
+        if (cmd['edit'] case final int e) 'edit': e,
+      },
       if (op == 'copy') ...{'copy': cmd['copy'], 'ref': cmd['ref']},
     });
   }
@@ -118,14 +134,29 @@ class PagePlayer {
   /// The page's player says what it plays (null: nothing): its song, where
   /// it is (`pos`, `dur` in ms), whether it plays, and `i`, its place in
   /// the songs the phone handed over (null when it plays something else).
-  void report(Map<String, Object?>? now) {
+  /// [queue]: its queue when that changed. Returns the `rev` of the one kept,
+  /// so the page can tell whether to send it.
+  String? report(
+    Map<String, Object?>? now, {
+    Map<String, Object?>? queue,
+    Object? refused,
+  }) {
     _said = now;
     _at = _now();
+    _refused = refused;
+    if (now == null) {
+      _queue = null;
+    } else if (queue != null) {
+      _queue = queue;
+    }
+    return _queue?['rev'] as String?;
   }
 
   /// For the phone: whether a tab is open, and what it plays, its position
-  /// moved on by the time since it said so.
-  Map<String, Object?> toJson() {
+  /// moved on by the time since it said so. [have]: the `rev` of the queue
+  /// the phone knows; another one comes along whole. Null from a phone that
+  /// doesn't ask.
+  Map<String, Object?> toJson({String? have}) {
     final s = _said, at = _at;
     Map<String, Object?>? now;
     if (s != null && at != null) {
@@ -138,7 +169,15 @@ class PagePlayer {
       if (dur > 0 && p > dur) p = dur;
       now = {...s, 'pos': p.round()};
     }
-    // What the browser decodes is for this computer alone.
-    return {'open': open, 'now': now?..remove('can')};
+    final rev = _queue?['rev'];
+    // One that isn't here yet is no help to the phone.
+    if (now?['q'] case {'rev': final r} when r != rev) now?.remove('q');
+    return {
+      'open': open,
+      // What the browser decodes is for this computer alone.
+      'now': now?..remove('can'),
+      if (have != null && rev != null && have != rev) 'queue': _queue,
+      'refused': ?_refused,
+    };
   }
 }

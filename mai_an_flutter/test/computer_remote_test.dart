@@ -8,7 +8,9 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart' show DeviceRecord, DeviceRole;
 import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/player/autoplay.dart';
 import 'package:mai_an_lab/player/computer_audio_handler.dart';
+import 'package:mai_an_lab/player/queue_entry.dart';
 import 'package:mai_an_lab/player/computer_remote.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
@@ -43,6 +45,13 @@ class _ReturnBackend extends FakeBackend {
     onSeek = null;
     await hook?.call();
   }
+}
+
+class _NoStations extends ChangeNotifier implements AutoPlayLibrary {
+  @override
+  bool get stationsAvailable => false;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// The computer's page player, as `/api/v1/player` answers.
@@ -831,7 +840,7 @@ void main() {
         // It plays there; the phone works it.
         mac.now = {'title': 'Song 1', 'pos': 31000, 'playing': true, 'i': 0};
         await remote.cmd('next');
-        expect(mac.sent.last, {'op': 'next'});
+        expect(mac.sent.last['op'], 'next');
         mac.now = {'title': 'Song 2', 'pos': 12000, 'playing': true, 'i': 1};
         await remote.refresh();
         expect(remote.now?['title'], 'Song 2');
@@ -865,7 +874,7 @@ void main() {
       // Its page hasn't carried out the seek when it is asked again.
       transport.seek(const Duration(seconds: 200));
       await pumpEventQueue();
-      expect(mac.sent.last, {'op': 'seek', 'ms': 200000});
+      expect(mac.sent.last, containsPair('ms', 200000));
       expect(transport.position, const Duration(seconds: 200));
       clock = clock.add(const Duration(seconds: 1));
       await remote.refresh();
@@ -892,6 +901,159 @@ void main() {
       clock = clock.add(const Duration(seconds: 4));
       await remote.refresh();
       expect(transport.position, const Duration(seconds: 90));
+    });
+
+    group('a computer that tells its queue', () {
+      Map<String, Object?> row(int i, {bool route = false, bool own = false}) =>
+          {'path': '/m/$i.mp3', 'title': 'Song $i', 'route': route, 'own': own};
+      late List<Map<String, Object?>> rows;
+      late Map<String, Object?> q, more;
+      late List<String> said;
+      var pos = 0;
+
+      setUp(() async {
+        p.computer = remote;
+        said = [];
+        p.messages.listen(said.add);
+        expect(await remote.handOver(), isNull);
+        rows = [
+          for (final x in mac.sent.last['paths']! as List) {'path': x},
+        ];
+        more = {'handed': true, 'play': 1, 'from': 0};
+        q = {
+          'rev': 'tab.1',
+          'key': mac.sent.last['key'],
+          'edit': 0,
+          'did': 0,
+          'at': 0,
+        };
+        pos = 1000;
+        mac.read = () async => {
+          'open': true,
+          'now': {
+            'path': rows[q['at']! as int]['path'],
+            'title': 'there',
+            'pos': pos,
+            'dur': 300000,
+            'playing': true,
+            'q': q,
+          },
+          if (remote.queueRev != q['rev'])
+            'queue': {...more, 'rev': q['rev'], 'rows': rows},
+        };
+      });
+      List<String> paths() => [for (final r in p.queue.entries) r.path];
+
+      test('its changes come here, with this phone\'s own rows', () async {
+        await remote.refresh();
+        expect(remote.mirrors, isTrue);
+        final mine = List.of(p.queue.entries), at = p.queue.currentIndex;
+        rows = [rows.first, row(77), ...rows.skip(1)];
+        q = {...q, 'rev': 'tab.2'};
+        await remote.refresh();
+        expect(paths()[at + 1], '/m/77.mp3');
+        expect(p.queue.entries.first, same(mine.first));
+        expect(p.queue.entries.last, same(mine.last));
+        q = {...q, 'at': 1};
+        await remote.refresh();
+        expect(p.queue.currentIndex, at + 1);
+        expect(PlayerTransport(p).currentIndex, at + 1);
+      });
+
+      test('a change made before its first word goes to it after', () async {
+        p.queueNextEntry(QueueEntry.fromTrack(track(9)));
+        await pumpEventQueue();
+        expect(mac.sent.last['op'], 'play_paths');
+        final want = paths().skip(p.queue.currentIndex).toList();
+        await remote.refresh();
+        await pumpEventQueue();
+        expect(mac.sent.last['op'], 'requeue');
+        expect(mac.sent.last['rev'], 'tab.1');
+        expect(mac.sent.last['paths'], want);
+        expect(paths().skip(p.queue.currentIndex), want);
+      });
+
+      test('a change it did not take: its queue stands, and that is '
+          'said', () async {
+        await remote.refresh();
+        final before = paths();
+        p.queueNextEntry(QueueEntry.fromTrack(track(9)));
+        await pumpEventQueue();
+        expect(paths(), isNot(before));
+        q = {...q, 'rev': 'tab.3', 'edit': mac.sent.last['edit']};
+        await remote.refresh();
+        expect(paths(), before);
+        await pumpEventQueue();
+        expect(
+          said.last,
+          'The queue changed on Studio Mac too. Try that again.',
+        );
+      });
+
+      test('a change it never heard of: its queue is asked for', () async {
+        await remote.refresh();
+        final before = paths();
+        p.queueNextEntry(QueueEntry.fromTrack(track(9)));
+        await pumpEventQueue();
+        await remote.refresh();
+        expect(paths(), isNot(before), reason: 'it may be on its way');
+        clock = clock.add(const Duration(seconds: 4));
+        await remote.refresh();
+        expect(remote.queueRev, '');
+        await remote.refresh();
+        expect(paths(), before);
+      });
+
+      test('something new there with a route taken: both arrive', () async {
+        await remote.refresh();
+        p.autoplay ??= AutoPlay(player: p, library: _NoStations());
+        rows = [row(3), row(4, route: true), row(5, route: true)];
+        q = {...q, 'rev': 'tab.2'};
+        more = {
+          'handed': false,
+          'play': 2,
+          'from': 0,
+          'on': 'Calmer',
+          'home': [row(1)],
+        };
+        await remote.refresh();
+        expect(paths().skip(p.queue.currentIndex), [
+          '/m/3.mp3',
+          '/m/4.mp3',
+          '/m/5.mp3',
+        ]);
+        expect(p.autoplay!.back?.label, 'Calmer');
+        expect(p.autoplay!.back?.rows.single.path, '/m/1.mp3');
+      });
+
+      test('a button it says it carried out: its word counts at '
+          'once', () async {
+        await remote.refresh();
+        final t = PlayerTransport(p)..seek(const Duration(seconds: 200));
+        await pumpEventQueue();
+        await remote.refresh();
+        expect(t.position.inSeconds, 200, reason: 'not carried out yet');
+        q = {...q, 'did': mac.sent.last['nr']};
+        pos = 5000; // Another seek, made there.
+        await remote.refresh();
+        expect(t.position.inSeconds, 5);
+      });
+    });
+
+    test('a handover that came too late is taken back by its key', () async {
+      p.computer = remote;
+      mac.write = (cmd) async {
+        if (cmd['op'] != 'play_paths') return;
+        mac.now = {
+          'path': '/m/1.mp3',
+          'q': {'rev': 'tab.1', 'key': cmd['key'], 'at': 0},
+        };
+        p.next();
+      };
+      expect(await remote.handOver(), 'Check playback on Studio Mac');
+      await pumpEventQueue();
+      expect(remote.active, isFalse);
+      expect(mac.sent.last, {'op': 'stop', 'key': mac.sent.first['key']});
     });
 
     test('a song picked on the computer has its cover here too', () async {
@@ -965,7 +1127,7 @@ void main() {
       linkUp = true;
       mac.now = {'title': 'Song 1', 'pos': 40000, 'playing': true, 'i': 0};
       await remote.cmd('next');
-      expect(mac.sent.last, {'op': 'next'});
+      expect(mac.sent.last['op'], 'next');
       // Back, so the clock starts over: another 15 s away is not the end.
       linkUp = false;
       clock = clock.add(const Duration(seconds: 15));
@@ -1133,7 +1295,7 @@ void main() {
       await remote.resume();
       expect(remote.on, 'Studio Mac');
       await remote.cmd('toggle');
-      expect(mac.sent.last, {'op': 'toggle'});
+      expect(mac.sent.last['op'], 'toggle');
       await remote.bringBack();
       await p.settled;
       expect(p.queue.currentIndex, 2, reason: 'started from song 1, then 1 on');
@@ -1465,7 +1627,7 @@ void main() {
     };
     await tester.tap(find.byIcon(Icons.skip_next_rounded).last);
     await settleCommand();
-    expect(mac.sent.last, {'op': 'next'});
+    expect(mac.sent.last['op'], 'next');
     // One set of controls (5.3 H1): the main ones drive the computer.
     expect(find.text('Song 1'), findsOneWidget);
     expect(find.text('1:05'), findsOneWidget);
@@ -1485,10 +1647,10 @@ void main() {
     expect(mac.sent.last['ms'], inInclusiveRange(75000, 76500));
     await tester.flingFrom(art, const Offset(150, 0), 850);
     await settleCommand();
-    expect(mac.sent.last, {'op': 'previous'});
+    expect(mac.sent.last['op'], 'previous');
     await tester.tap(find.byTooltip('Pause'));
     await settleCommand();
-    expect(mac.sent.last, {'op': 'toggle'});
+    expect(mac.sent.last['op'], 'toggle');
     await tester.pump(const Duration(milliseconds: 700));
     expect(p.playing, isFalse);
     expect(p.queue.currentIndex, 0);
@@ -1506,7 +1668,7 @@ void main() {
     expect(mac.sent, hasLength(before));
     await tester.tap(find.byTooltip('Play'));
     await settleCommand();
-    expect(mac.sent.last, {'op': 'toggle'});
+    expect(mac.sent.last['op'], 'toggle');
     expect(p.playing, isFalse);
     expect(p.queue.currentIndex, 0);
     await tester.tap(find.text('Song 1'));
@@ -1514,7 +1676,7 @@ void main() {
 
     await tester.tap(find.byTooltip('Pause'));
     await settleCommand();
-    expect(mac.sent.last, {'op': 'toggle'});
+    expect(mac.sent.last['op'], 'toggle');
 
     mac.read = () async => throw const SocketException('offline');
     await tester.runAsync(remote.refresh);

@@ -199,8 +199,16 @@ class AutoPlay extends ChangeNotifier {
         player.insertAfter([QueueEntry.fromTrack(t)]);
         idx = player.queue.length > 1 ? player.queue.currentIndex + 1 : 0;
       }
+      if (player.computer?.active == true) {
+        unawaited(player.selectQueueRow(idx).then((_) => _radio(path)));
+        return;
+      }
       player.playTrackAt(idx);
     }
+    _radio(path);
+  }
+
+  void _radio(String path) {
     if (enabled) {
       start(path);
     } else {
@@ -377,6 +385,82 @@ class AutoPlay extends ChangeNotifier {
     if (b.wasOn) ensureBuffer();
   }
 
+  /// What the listener did on the computer while it plays, done here too, so
+  /// the same way back leads home from here: the route they are [on], the
+  /// queue waiting at [home], and the route [left] last. The queue itself
+  /// has changed already. [fresh]: something else was put on there,
+  /// starting with [from].
+  void follow({
+    String? on,
+    List<QueueEntry> home = const [],
+    RouteLeft? left,
+    bool fresh = false,
+    String? from,
+  }) {
+    if (fresh) {
+      back = null;
+      _offersAt = null;
+      _reset(from ?? player.queue.current?.path ?? '');
+    }
+    // It may have taken a route in the new queue already.
+    final b = back;
+    _left = left;
+    List<QueueEntry> own(List<QueueEntry> rows) => [
+      for (final r in rows)
+        if (!r.autoplay) r,
+    ];
+    final first = [
+      for (final i in _pendingRows()) player.queue.entries[i].path,
+    ].firstOrNull;
+    if (b != null && b.shuffled) {
+      // The library shuffles again only here; the computer wasn't told of it.
+      if (on == null || on == b.label) return;
+      b.label = on;
+      _turns++;
+      _reset(first ?? anchor);
+    } else if (on != null) {
+      final turned = b?.label != on;
+      back = RouteBack(
+        label: on,
+        wasOn: b?.wasOn ?? enabled,
+        shuffled: false,
+        anchor: b?.anchor ?? anchor,
+        rows: List.of(home),
+        held: b?.held ?? held,
+      );
+      held = [...own(home), ...back!.held];
+      if (!enabled) {
+        unawaited(player.prefs.set('play_similar_mode', true));
+        _enabled = true;
+        player.continuesAtEnd = true;
+      }
+      if (!turned) return;
+      _turns++;
+      _reset(first ?? anchor);
+    } else if (b != null) {
+      back = null;
+      if (!b.wasOn) {
+        unawaited(player.prefs.set('play_similar_mode', false));
+        _enabled = false;
+        player.continuesAtEnd = false;
+      }
+      held = b.held;
+      _turns++;
+      _reset(b.wasOn ? b.anchor : '');
+    }
+  }
+
+  /// The computer went on to [path].
+  void heardThere(String path) {
+    if (path.isEmpty) return;
+    history
+      ..remove(path)
+      ..addLast(path);
+    _trimHistory();
+    station?.exclude([path]);
+    back?.heard.add(path);
+  }
+
   // ── events from the player ──────────────────────────────────────────────
 
   /// The playing track changed (skip, auto-advance, a tap, a new queue).
@@ -498,7 +582,7 @@ class AutoPlay extends ChangeNotifier {
     final start = player.queue.upNextEnd();
     return [
       for (var i = start; i < q.length; i++)
-        if (!q[i].autoplay) i,
+        if (!q[i].autoplay && !q[i].queued) i,
     ];
   }
 
@@ -583,9 +667,13 @@ class AutoPlay extends ChangeNotifier {
     return avoid..addAll(removed);
   }
 
+  /// At the end: also behind songs of the listener's own that lie among the
+  /// recommendations.
   int _insertAfter() {
-    final rows = _pendingRows();
-    if (rows.isNotEmpty) return rows.last;
+    final q = player.queue.entries;
+    for (var i = q.length - 1; i > player.queue.currentIndex; i--) {
+      if (q[i].autoplay || q[i].queued) return i;
+    }
     return player.queue.upNextEnd() - 1;
   }
 
@@ -669,6 +757,7 @@ class AutoPlay extends ChangeNotifier {
           if (!removed.contains(p)) p,
       ];
       final batch = await _tracks(paths);
+      await player.arrived;
       if (gen != _gen || !enabled) return;
       if (batch.isEmpty && opened) {
         await _cannotStart();

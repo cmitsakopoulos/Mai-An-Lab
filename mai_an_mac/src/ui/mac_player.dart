@@ -176,7 +176,17 @@ function reportNow() {
     reportPending = true;
     reports = reports.then(() => {
       reportPending = false;
-      return post('/api/play/now', {now: macNow()});
+      const now = macNow(), q = now && tellQueue();
+      // The queue goes along only when it isn't there yet, as after a
+      // restart of the computer's app.
+      return post('/api/play/now', {
+        now: now && {...now, q: {rev: TQ.rev, key: TQ.key, edit: TQ.edit, did: TQ.did, at: q.at}},
+        ...(q && TQ.there !== TQ.rev ? {queue: q} : {}), refused: TQ.refused,
+      }).then(r => {
+        if (!r._ok) return;
+        TQ.there = r.queue ?? null;
+        if (now && TQ.there !== TQ.rev && !tellTimer) tellTimer = setTimeout(reportNow, 300);
+      });
     }).catch(() => {});
   }
   return reports;
@@ -186,25 +196,141 @@ function tell() {
   tellTimer = setTimeout(reportNow, 300);
 }
 // Started by the first handover, not on load.
-let telling = null, handover = null, selection = 0;
+let telling = null, handover = null, selection = 0, edits = Promise.resolve();
+
+// ── The queue, for the phone ──
+// Whoever plays has the queue; the phone keeps its own the same as this one.
+// Each change gives it a new [rev]. [key]: the phone's last handover, [edit]:
+// its last change of what comes next, [did]: its last button carried out.
+// [since]: from which number on only the phone changed it. [there]: the rev
+// the computer's app has.
+const TQ = {tab: Math.random().toString(36).slice(2, 8), n: 0, since: 0, rev: null, was: '', there: null, key: null, edit: 0, did: 0, refused: null};
+const TELL_ROWS = 1000;
+
+/// Numeric song ids are local to this computer: the phone gets the song's own.
+const refOf = x => x.ref.startsWith('song:') && x.uid ? 'song:' + x.uid : x.ref;
+/// The rows with those that can't play here, in their places.
+const whole = rows => rows.flatMap(x => [...(x.pre || []), x, ...(x.post || [])]);
+
+function tellQueue(byPhone = false) {
+  const all = whole(MP.q), at = all.indexOf(MP.q[MP.i]);
+  const from = at < TELL_ROWS / 2 ? 0 : Math.floor((at - 100) / 400) * 400;
+  const row = x => ({path: refOf(x), uid: x.uid, title: x.title, artist: x.artist, album: x.album, dur: x.dur, route: !!x.route, own: x.source === 'you'});
+  const fork = macFork(), b = MP.back;
+  const q = {
+    play: selection, handed: !!MP.handed, cleared: !!MP.cleared, from, rows: all.slice(from, from + TELL_ROWS).map(row),
+    ...(b ? {on: b.label, home: whole(waiting()).slice(0, TELL_ROWS).map(row)} : {}),
+    ...(fork.left ? {left: {label: MP.left.label, songs: whole(MP.left.songs).map(row), at: all.indexOf(MP.left.at)}} : {}),
+  };
+  const is = JSON.stringify(q);
+  if (is !== TQ.was) {
+    TQ.was = is;
+    TQ.rev = TQ.tab + '.' + ++TQ.n;
+    if (!byPhone) TQ.since = TQ.n;
+  }
+  return {...q, rev: TQ.rev, at};
+}
+
+/// What comes after the song playing, as the phone's queue has it now.
+/// `cmd.paths` starts with the song at `cmd.at`. A change made here that the
+/// phone hadn't seen yet stands: then the phone takes this queue instead.
+async function phoneEdited(cmd) {
+  const requested = selection, [tab, n] = String(cmd.rev || '').split('.');
+  const seen = () => { tellQueue(); return requested === selection && tab === TQ.tab && Number(n) >= TQ.since; };
+  if (seen() && MP.q[MP.i]) {
+    // The songs to come first: one can be there twice, heard and to come.
+    const was = whole(MP.q), f = cmd.fork || {};
+    const pool = whole([...was.slice(cmd.at).filter(x => MP.q.includes(x)), ...was.slice(0, cmd.at).filter(x => MP.q.includes(x)), ...(MP.back ? MP.back.later : []), ...(MP.left ? MP.left.songs : [])]);
+    const take = async refs => {
+      const need = [...new Set(refs)].filter(r => !pool.some(x => refOf(x) === r || x.ref === r));
+      const found = need.length ? shaped(await resolve(need), 'phone') : [];
+      const have = new Map();
+      for (const x of [...pool, ...found]) for (const r of new Set([x.ref, refOf(x)])) have.set(r, [...(have.get(r) || []), x]);
+      const used = new Set();
+      return refs.map(r => {
+        const of = have.get(r) || [], x = of.find(y => !used.has(y)) || (of[0] && {...of[0]});
+        if (x) used.add(x);
+        return x;
+      }).filter(Boolean);
+    };
+    const rows = await take(cmd.paths || []).catch(() => null);
+    const home = rows && f.on != null ? await take(f.home || []).catch(() => []) : [];
+    const left = rows && f.left ? await take(f.left.songs || []).catch(() => []) : [];
+    if (rows && rows.length === (cmd.paths || []).length && seen() && rows[0] === whole(MP.q)[cmd.at]) {
+      const it = MP.q[MP.i], all = whole(MP.q), at = all.indexOf(it), route = new Set(f.route || []);
+      // It may play another song by now than the phone knew of.
+      const heard = new Set(all.slice(cmd.at, at + 1));
+      const later = at >= cmd.at ? rows.filter(x => !heard.has(x)) : [...all.slice(at + 1, cmd.at + 1), ...rows.slice(1)];
+      const on = new Set(rows.filter((x, k) => route.has(k)));
+      for (const x of rows.slice(1)) x.route = on.has(x);
+      const next = seat(later.filter(x => x !== it));
+      it.post = next.length ? [] : next.off;
+      MP.q = [...MP.q.slice(0, MP.i + 1), ...next];
+      MP.base = MP.q.slice();
+      MP.back = f.on != null ? {label: f.on, later: seat(home), base: [...MP.q.filter(x => !x.route), ...home], shuffle: false, at: MP.i} : null;
+      MP.left = left.length ? {label: f.left.label, songs: seat(left), at: it} : null;
+      MP.turns++;
+      TQ.edit = cmd.edit;
+      // A new rev even with nothing new here: the phone may have dropped the
+      // song that just started.
+      TQ.was = '';
+      tellQueue(true);
+      changed();
+      return;
+    }
+  }
+  notTaken(cmd);
+}
+
+/// This queue stands. Told again, as another one: the phone's differs now.
+function notTaken(cmd) {
+  TQ.edit = cmd.edit;
+  TQ.was = '';
+}
 
 /// A command from the phone, as the computer's event stream brings it.
 export async function fromPhone(cmd) {
   if (onServer() || !cmd || !cmd.op) return;
+  try { await carryOut(cmd); } finally {
+    // Done, or not to be done any more: what is told from here on counts.
+    if (cmd.nr > TQ.did) TQ.did = cmd.nr;
+  }
+  await reportNow();
+}
+
+async function carryOut(cmd) {
   if (cmd.op === 'play_paths') {
     setOutput('mac');
     telling ??= setInterval(() => { if (macActive()) tell(); }, 2000);
+    TQ.refused = null;
     const pending = macPlay(cmd.paths || [], cmd.start || 0, null, {at: cmd.at ?? null, paused: cmd.paused === true, source: 'phone', quiet: true, fork: cmd.fork || null});
     handover = pending;
     try {
-      if (!await pending || handover !== pending) return;
+      const ok = await pending;
+      if (handover !== pending) return;
+      // Known by the phone from here on, whether it could play or not.
+      TQ.key = cmd.key ?? null;
+      if (!ok) { if (ok === false && !macActive()) TQ.refused = {key: TQ.key}; return; }
+      // Also after a press of the phone's name while it was on its way.
+      setOutput('mac');
       if (!cmd.replaceHandover) notify('Playing here from ' + (cmd.from || 'the phone') + '.');
     } finally {
       if (handover === pending) handover = null;
     }
   } else if (cmd.op === 'stop') {
+    // One that names a handover ends only that.
+    if (cmd.key) {
+      if (handover) await handover;
+      if (cmd.key !== TQ.key || !MP.handed) return;
+    }
     handover = null;
     stopMac();
+    // It plays there from now on: Play here is for the phone again, and
+    // doesn't start a second player.
+    setOutput('phone');
+  } else if (cmd.op === 'requeue') {
+    if (handover && !await handover) notTaken(cmd);
+    else await (edits = edits.then(() => phoneEdited(cmd)).catch(() => notTaken(cmd)));
   } else if (MAC_OPS.has(cmd.op)) {
     const requested = selection;
     if (handover && (!await handover || selection !== requested)) return;
@@ -216,7 +342,6 @@ export async function fromPhone(cmd) {
     if (cmd.op === 'quality') await macReplan();
     else if (MP.q[MP.i]?.ref === cmd.ref) await macCopy(cmd.copy);
   }
-  await reportNow();
 }
 
 // ── Output: where the next song plays ──
@@ -536,8 +661,29 @@ function advance(step, auto) {
   load(j);
 }
 
+const shaped = (items, what) => items.map(x => ({...x, dur: x.dur ? x.dur * 1000 : 0, source: what}));
+
+/// The [items] this computer can play. Of the phone's, the others are kept
+/// beside them ([seat]).
 function playable(items, what) {
-  return items.filter(x => x.url || x.stream).map(x => ({...x, dur: x.dur ? x.dur * 1000 : 0, source: what}));
+  return what === 'phone' ? seat(shaped(items, what)) : shaped(items.filter(x => x.url || x.stream), what);
+}
+
+/// The [rows] that can play here. One that can't waits at the next that can
+/// (`pre`; the last ones at the end, `post`), so the phone gets it back in
+/// its place. With none that can, they are the `off` of the answer.
+function seat(rows) {
+  const out = [];
+  let off = [];
+  for (const x of rows) {
+    if (!x.url && !x.stream) { off.push(x); continue; }
+    x.pre = off;
+    x.post = [];
+    off = [];
+    out.push(x);
+  }
+  if (out.length) out[out.length - 1].post = off; else out.off = off;
+  return out;
 }
 
 /// Why some of [items] can't play here, said once: '' when all can.
@@ -557,24 +703,25 @@ export async function macPlay(refs, start = 0, what = null, opts = {}) {
   unlock();
   let items, fork;
   try { [items, fork] = await Promise.all([resolve(refs), forkRows(opts.fork)]); } catch (e) {
-    if (requested === selection) notify(e.message, {kind: 'problem'});
+    if (requested !== selection) return null;
+    notify(e.message, {kind: 'problem'});
     return false;
   }
-  if (requested !== selection) return false;
+  if (requested !== selection) return null; // Something else was put on.
   // Each keeps its place in [refs], so the phone can follow (D2.9).
   items.forEach((x, k) => { x.n = k; });
-  MP.handed = opts.source === 'phone';
-  const before = playable(items.slice(0, start), opts.source);
-  const rest = playable(items.slice(start), opts.source);
+  const all = playable(items, opts.source), at = all.findIndex(x => x.n >= start);
   const skip = skipped(items);
-  if (!rest.length) { notify(skip || 'Nothing to play', {kind: 'problem'}); return false; }
-  MP.q = [...before, ...rest];
+  if (at < 0) { notify(skip || 'Nothing to play', {kind: 'problem'}); return false; }
+  MP.handed = opts.source === 'phone';
+  MP.cleared = false;
+  MP.q = all;
   MP.base = MP.q.slice();
   MP.shuffle = false;
   MP.back = MP.left = null;
-  if (fork) comeFrom(fork, before.length);
-  load(before.length, opts.paused !== true, opts.at ?? null);
-  if (!opts.quiet || skip) notify((opts.quiet ? '' : 'Playing ' + (what || (rest.length === 1 ? '“' + (rest[0].title || 'it') + '”' : nTracks(rest.length))) + ' on this computer. ') + (skip ? skip + '.' : ''));
+  if (fork) comeFrom(fork, at);
+  load(at, opts.paused !== true, opts.at ?? null);
+  if (!opts.quiet || skip) notify((opts.quiet ? '' : 'Playing ' + (what || (all.length - at === 1 ? '“' + (all[at].title || 'it') + '”' : nTracks(all.length - at))) + ' on this computer. ') + (skip ? skip + '.' : ''));
   return true;
 }
 
@@ -607,13 +754,18 @@ export function macCmd(op, x = {}) {
     case 'repeat': MP.repeat = x.mode || 'none'; changed(); break;
     case 'shuffle': shuffle(!!x.on); break;
     case 'play_at': if (x.index >= 0 && x.index < MP.q.length) load(x.index); break;
-    case 'remove': if (x.index > MP.i && x.index < MP.q.length) { MP.q.splice(x.index, 1); changed(); } break;
+    case 'remove': if (x.index > MP.i && x.index < MP.q.length) {
+      const [gone] = MP.q.splice(x.index, 1), off = [...(gone.pre || []), ...(gone.post || [])];
+      const by = MP.q[x.index - 1];
+      if (off.length) by.post = [...(by.post || []), ...off];
+      changed();
+    } break;
     case 'move': {
       const {from, to} = x;
       if (from > MP.i && to > MP.i && from < MP.q.length && to < MP.q.length) { const [m] = MP.q.splice(from, 1); MP.q.splice(to, 0, m); changed(); }
       break;
     }
-    case 'clear_upcoming': MP.q.length = MP.i + 1; changed(); break;
+    case 'clear_upcoming': MP.q.length = MP.i + 1; MP.q[MP.i].post = []; MP.cleared = true; changed(); break;
     case 'play_paths': return macPlay(x.paths || [], x.start || 0);
     case 'queue_next': case 'queue_last': return macEnqueue(op, x.paths || []);
   }
@@ -694,9 +846,13 @@ function leaveRoute() {
 /// What [macRouteBack] goes on with: songs added meanwhile, then the queue
 /// from before without what was heard since.
 function homeRows() {
-  const b = MP.back;
-  const heard = new Set(MP.q.slice(b.at + 1, MP.i + 1).map(x => x.ref));
-  return [...MP.q.slice(MP.i + 1).filter(x => !x.route), ...b.later.filter(x => !heard.has(x.ref))];
+  return [...MP.q.slice(MP.i + 1).filter(x => !x.route), ...waiting()];
+}
+
+/// The queue from before, without what was heard since.
+function waiting() {
+  const heard = new Set(MP.q.slice(MP.back.at + 1, MP.i + 1).map(x => x.ref));
+  return MP.back.later.filter(x => !heard.has(x.ref));
 }
 
 /// Where the listener has been, as the phone's `player.fork` says it. The
@@ -728,16 +884,18 @@ export function macRouteBack() {
   return true;
 }
 
-/// Snapshot only. The phone must accept the current row before we stop.
-/// Numeric song ids are local to this computer, so send the shared uid.
-export function macTakeOver() {
+/// Snapshot only. The phone must accept the current row before we stop. It
+/// is told of the queue first, so that it goes on with all of it.
+export async function macTakeOver() {
   if (!MP.q.length || MP.i < 0) return null;
-  const current = MP.q[MP.i], requested = selection;
-  const refs = MP.q.slice(MP.i, MP.i + 500).map(x =>
-    x.ref.startsWith('song:') && x.uid ? 'song:' + x.uid : x.ref);
+  await reportNow();
+  if (!macActive()) return null;
+  const requested = selection;
+  const refs = whole(MP.q.slice(MP.i)).slice(MP.q[MP.i].pre?.length || 0).slice(0, 500).map(refOf);
   const n = macNow();
   return {refs, at: n.pos / 1000, playing: n.playing,
-    current: () => requested === selection && MP.q[MP.i] === current};
+    // Next, meanwhile, doesn't keep it here: the phone has it by then.
+    current: () => requested === selection && MP.i >= 0};
 }
 
 export function stopMac() {
