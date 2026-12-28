@@ -53,6 +53,43 @@ class AutoPlay extends ChangeNotifier {
   /// How things were before another route was taken, for [goBack]. Null while
   /// the listener is on their own way.
   RouteBack? back;
+
+  /// Goes up with every turn: a route taken, or left for the own queue,
+  /// from whichever screen or device.
+  int get turns => _turns;
+  int _turns = 0;
+
+  /// The route left last, to turn onto again: until another one is left, or
+  /// something else is played.
+  RouteLeft? get left {
+    final l = _left;
+    if (l == null) return null;
+    final here = player.queue.entries.any((r) => identical(r, l.at));
+    return here ? l : _left = null;
+  }
+
+  RouteLeft? _left;
+
+  /// Notes the rest of the route [b] led away from, as it is left.
+  void _leave(RouteBack b) {
+    final at = player.queue.current;
+    final rest = [for (final i in _pendingRows()) player.queue.entries[i]];
+    _left = at == null || rest.isEmpty
+        ? null
+        : RouteLeft(label: b.label, songs: rest, at: at);
+  }
+
+  /// What [goBack] would go on with, nearest first.
+  Iterable<QueueEntry> get homeRows sync* {
+    final b = back;
+    if (b == null) return;
+    // Shuffled again, the order isn't known yet.
+    if (b.shuffled) return;
+    final q = player.queue;
+    yield* q.entries.skip(q.currentIndex + 1).where((r) => !r.autoplay);
+    yield* b.rows.where((r) => !b.heard.contains(r.path));
+  }
+
   final Queue<String> history = Queue();
 
   /// Recommendations the listener removed this session, oldest first. Never
@@ -118,6 +155,7 @@ class AutoPlay extends ChangeNotifier {
     debugPrint('AutoPlay: new station from $path');
     // Something else was chosen: the way back led to a queue that is gone.
     back = null;
+    _left = null;
     _reset(path);
     _setAside();
     _scheduleFill(bufferTarget, replace: true);
@@ -209,12 +247,14 @@ class AutoPlay extends ChangeNotifier {
   ///
   /// Turns auto-play on, because a route has no end, and shuffle off, because
   /// it would scatter it. A second route keeps the first queue.
-  bool takeRoute(List<QueueEntry> songs) {
+  bool takeRoute(List<QueueEntry> songs, {String label = ''}) {
     final q = player.queue;
     if (songs.isEmpty || q.current == null) return false;
     final shuffled = player.shuffle;
     final ahead = q.entries.skip(q.currentIndex + 1).toList();
     if (back case final b?) {
+      _leave(b);
+      b.label = label;
       // Songs added since count as part of the queue to go back to.
       final since = [
         for (final r in ahead)
@@ -223,7 +263,9 @@ class AutoPlay extends ChangeNotifier {
       b.rows.insertAll(0, since);
       held = [...since, ...held];
     } else {
+      _left = null;
       back = RouteBack(
+        label: label,
         wasOn: enabled,
         shuffled: shuffled,
         anchor: anchor,
@@ -249,6 +291,7 @@ class AutoPlay extends ChangeNotifier {
     _quiet = false;
     _dead = '';
     final now = q.currentIndex;
+    _turns++;
     player.replaceRows(
       [
         for (var i = shuffled ? 0 : now + 1; i < q.length; i++)
@@ -273,6 +316,7 @@ class AutoPlay extends ChangeNotifier {
   void goBack() {
     final b = back;
     if (b == null) return;
+    _leave(b);
     back = null;
     if (!b.wasOn || b.shuffled) {
       unawaited(player.prefs.set('play_similar_mode', false));
@@ -282,6 +326,7 @@ class AutoPlay extends ChangeNotifier {
     held = b.held;
     _quiet = false;
     _dead = '';
+    _turns++;
     if (b.shuffled) {
       dropBuffer();
       _reset('');
@@ -691,8 +736,13 @@ class RouteBack {
     required this.anchor,
     required this.rows,
     required this.held,
+    this.label = '',
     Set<String>? heard,
   }) : heard = heard ?? {};
+
+  /// The route being followed, in a word or two. Empty when it was taken by
+  /// an older version.
+  String label;
 
   /// Whether auto-play was on, and shuffle.
   final bool wasOn, shuffled;
@@ -710,6 +760,7 @@ class RouteBack {
   final Set<String> heard;
 
   Map<String, Object?> toJson() => {
+    if (label.isNotEmpty) 'label': label,
     'was_on': wasOn,
     'shuffled': shuffled,
     'anchor': anchor,
@@ -726,6 +777,7 @@ class RouteBack {
           if (r is Map) QueueEntry(r.cast<String, Object?>()),
     ];
     return RouteBack(
+      label: '${raw['label'] ?? ''}',
       wasOn: raw['was_on'] == true,
       shuffled: raw['shuffled'] == true,
       anchor: '${raw['anchor'] ?? ''}',
@@ -737,6 +789,17 @@ class RouteBack {
       },
     );
   }
+}
+
+/// A route that was left: what was still to come on it.
+class RouteLeft {
+  const RouteLeft({required this.label, required this.songs, required this.at});
+  final String label;
+  final List<QueueEntry> songs;
+
+  /// The song that played when it was left. Once that is no longer in the
+  /// queue, something else was put on.
+  final QueueEntry at;
 }
 
 /// `play_ledger.is_listen`: a listen counts after 30 s, or half of a short

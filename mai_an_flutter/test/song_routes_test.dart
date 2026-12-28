@@ -53,6 +53,9 @@ class _Station implements StationHandle {
 class _Library extends ChangeNotifier implements AutoPlayLibrary {
   /// The seeds stations were opened from.
   final opened = <String>[];
+
+  /// No routes to be found.
+  bool none = false;
   @override
   bool get stationsAvailable => true;
   @override
@@ -80,10 +83,18 @@ class _Library extends ChangeNotifier implements AutoPlayLibrary {
   Future<List<Alternative>> alternatives(
     String seed, {
     required Set<String> avoid,
-  }) async => [
-    (label: 'Jazz', paths: [for (var i = 0; i < 5; i++) '/jazz/$seed/$i']),
-    (label: 'Calmer', paths: [for (var i = 0; i < 5; i++) '/calm/$seed/$i']),
-  ];
+  }) async => none
+      ? const []
+      : [
+          (
+            label: 'Jazz',
+            paths: [for (var i = 0; i < 5; i++) '/jazz/$seed/$i'],
+          ),
+          (
+            label: 'Calmer',
+            paths: [for (var i = 0; i < 5; i++) '/calm/$seed/$i'],
+          ),
+        ];
 }
 
 void main() {
@@ -142,9 +153,13 @@ void main() {
     expect(routes.routes, hasLength(2));
   }
 
+  List<String> labels() => [for (final r in routes.routes) r.label];
+
   Future<String?> take(int i) async {
+    // A road the listener knows is taken without looking.
     routes.pick(i);
-    final said = routes.take();
+    expect(routes.picked, routes.routes[i].known ? isNull : i);
+    final said = routes.go(i);
     await settle();
     return said;
   }
@@ -189,7 +204,7 @@ void main() {
       reason: 'spliced, not loaded again',
     );
     expect(ap.enabled, isTrue);
-    expect(routes.routes, isEmpty, reason: 'this fork is behind us');
+    expect(labels(), ['Calmer', 'My queue'], reason: 'both still there');
     expect(routes.canGoBack, isTrue);
 
     // It goes on in the new direction.
@@ -200,6 +215,80 @@ void main() {
     expect(lib.opened.toSet(), {'/jazz//a/0'});
     expect(queue(), contains('/jazz//a/0+1'));
     expect(routes.routes, hasLength(2), reason: 'the next song has its own');
+  });
+
+  test('home is a road, and so is the route left for it', () async {
+    await play();
+    final before = rows();
+    await take(0);
+    expect(routes.routes.last.kind, RouteKind.home);
+    expect(routes.routes.last.songs.map((r) => r.path), ['/b', '/c', '/d']);
+    expect(routes.mirrored, isFalse);
+
+    // One tap, nothing to look at first.
+    expect(routes.go(1), 'Your queue after this song. Auto-Play is off.');
+    await settle();
+    expect(rows(), before);
+    expect(labels(), ['Jazz', 'Calmer'], reason: 'as it was');
+    expect(routes.routes.first.kind, RouteKind.left);
+
+    // And forward again, onto the same songs.
+    await take(0);
+    expect(queue().take(6), ['/a', for (var i = 0; i < 5; i++) '/jazz//a/$i']);
+    await take(0);
+    expect(labels(), ['My queue', 'Jazz'], reason: 'neither is lost');
+    expect(routes.turn?.main, 1);
+    await take(0);
+    expect(rows(), before);
+    expect(labels(), ['Jazz', 'Calmer'], reason: 'the last one left is Calmer');
+  });
+
+  test('the route left stays on offer at the next songs, until something '
+      'else is played', () async {
+    await play();
+    await take(0);
+    routes.goBack();
+    await settle();
+    p.next();
+    await settle();
+    expect(p.currentPath, '/b');
+    expect(labels(), ['Jazz', 'Calmer']);
+    expect(routes.routes.first.kind, RouteKind.left);
+    expect(routes.routes.first.songs.first.path, '/jazz//a/0');
+    p.setQueueEntries([
+      for (final s in ['/x', '/y']) QueueEntry.fromTrack(_track(s)),
+    ]);
+    await settle();
+    expect(routes.routes.map((r) => r.kind), [
+      RouteKind.offer,
+      RouteKind.offer,
+    ]);
+  });
+
+  test('a song added on a route comes first on the road home', () async {
+    await play();
+    await take(0);
+    p.queueNextEntry(QueueEntry.fromTrack(_track('/added')));
+    await settle();
+    expect(routes.routes.last.songs.map((r) => r.path), ['/added', '/b', '/c']);
+  });
+
+  test('a route with no more to offer still shows the way home', () async {
+    lib.none = true;
+    p.setQueueEntries([
+      for (final s in ['a', 'b']) QueueEntry.fromTrack(_track('/$s')),
+    ]);
+    await settle();
+    ap.takeRoute([
+      for (var i = 0; i < 5; i++) QueueEntry.fromTrack(_track('/r/$i')),
+    ], label: 'Rock');
+    await settle();
+    expect(labels(), ['My queue']);
+    expect(routes.mirrored, isTrue, reason: 'on the right, as after a turn');
+    p.next();
+    await settle();
+    expect(labels(), ['My queue']);
+    expect(routes.looking, isFalse);
   });
 
   test('Back restores the exact rows, and Auto-Play as it was', () async {
@@ -272,7 +361,8 @@ void main() {
     await take(0);
     p.next();
     await settle();
-    await take(1);
+    expect(labels(), ['Calmer', 'My queue']);
+    await take(0);
     expect(queue().sublist(0, 3), ['/a', '/jazz//a/0', '/calm//jazz//a/0/0']);
     routes.goBack();
     await settle();
@@ -414,6 +504,7 @@ void main() {
     await settle();
     expect(queue()[1], '/jazz//a/0');
     expect(routes.canGoBack, isTrue);
+    expect(ap.back?.label, 'Jazz');
     routes.goBack();
     await settle();
     expect(queue(), ['/a', '/b', '/c', '/d', '/e']);
@@ -448,8 +539,11 @@ void main() {
       expect(done['said'], 'Jazz after this song. Auto-Play is on.');
       expect(queue().take(3), ['/a', '/jazz//a/0', '/jazz//a/1']);
       expect(routes.canGoBack, isTrue);
+      expect(labels(), ['Calmer', 'My queue'], reason: 'the phone turns too');
+      expect(routes.turn?.taken, 0);
       rpc.back();
       await settle();
+      expect(labels(), ['Jazz', 'Calmer']);
       expect(rows(), before);
       expect(rpc.back, throwsA(isA<RpcException>()));
     });

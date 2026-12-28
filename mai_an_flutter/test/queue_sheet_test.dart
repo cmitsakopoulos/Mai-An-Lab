@@ -87,10 +87,11 @@ void main() {
     int context = 0,
     double scale = 1,
     List<Alternative> ways = const [],
+    Size size = const Size(400, 860),
   }) async {
     tester.view
       ..devicePixelRatio = 1
-      ..physicalSize = const Size(400, 860);
+      ..physicalSize = size;
     addTearDown(tester.view.reset);
     final dir = Directory.systemTemp.createTempSync('queue_sheet');
     await tester.runAsync(() async {
@@ -192,19 +193,34 @@ void main() {
     (label: 'Calmer', paths: [for (var i = 300; i < 305; i++) '/q/$i.mp3']),
   ];
 
+  /// Taps without letting any time pass on the screen.
+  Future<void> tapNow(WidgetTester tester, Finder what) async {
+    await tester.runAsync(() async {
+      await tester.tap(what);
+      await p.settled;
+    });
+    await tester.pump();
+  }
+
+  Finder jazz() => find.bySemanticsLabel(RegExp('^Another way: Jazz'));
+  Finder calmer() => find.bySemanticsLabel(RegExp('^Another way: Calmer'));
+  Finder home() => find.bySemanticsLabel('Back to my queue');
+  final take = find.text('Take this route');
+  Offset stop(WidgetTester tester, String title) =>
+      tester.getCenter(find.bySemanticsLabel(RegExp('^(Next: )?$title by')));
+
   testWidgets('the road: look, cancel, take, and back', (tester) async {
     await open(tester, ways: ways);
     final before = p.queue.entries.toList();
     await road(tester);
     expect(find.text('Song 1'), findsWidgets);
-    final jazz = find.bySemanticsLabel(RegExp('^Another way: Jazz'));
-    await act(tester, () => tester.tap(jazz));
+    await act(tester, () => tester.tap(jazz()));
     expect(find.text('Song 200'), findsWidgets);
     await act(tester, () => tester.tap(find.text('Cancel')));
     expect(find.text('Take this route'), findsNothing);
     expect(p.queue.entries, before);
 
-    await act(tester, () => tester.tap(jazz));
+    await act(tester, () => tester.tap(jazz()));
     await act(tester, () => tester.tap(find.text('Take this route')));
     expect(titles().take(3), ['Song 0', 'Song 200', 'Song 201']);
     expect(find.text('Jazz after this song. Auto-Play is on.'), findsOneWidget);
@@ -215,9 +231,172 @@ void main() {
     expect(p.queue.entries, before);
     expect(ap.enabled, isFalse);
     expect(find.bySemanticsLabel('Back to my queue'), findsNothing);
+    expect(jazz(), findsNothing);
+
+    // The route is still there, one tap away, and so is what it turns into.
+    await act(tester, () => tester.tap(find.bySemanticsLabel('Back to Jazz')));
+    expect(titles().take(3), ['Song 0', 'Song 200', 'Song 201']);
+    expect(find.byKey(const ValueKey('on route')), findsOneWidget);
+    expect(find.bySemanticsLabel('Back to my queue'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await close(tester);
   });
+
+  testWidgets('the road turns with a turn: nothing jumps, and it can be '
+      'turned round halfway', (tester) async {
+    await open(tester, ways: ways);
+    await tester.runAsync(() async {
+      p.prefs.set(SongRoutes.hintPref, true);
+      await p.prefs.flush();
+    });
+    await road(tester);
+    final ahead = stop(tester, 'Song 1');
+    await act(tester, () => tester.tap(jazz()));
+    final sign = tester.getCenter(jazz());
+    await tapNow(tester, take);
+    // True at once; drawn where it was.
+    expect(titles().take(2), ['Song 0', 'Song 200']);
+    expect((stop(tester, 'Song 200') - sign).distance, lessThan(1));
+    expect((tester.getCenter(home()) - ahead).distance, lessThan(1));
+
+    // Halfway, home again: all of it turns round where it is.
+    await tester.pump(const Duration(milliseconds: 200));
+    final to = stop(tester, 'Song 200'), aside = tester.getCenter(home());
+    expect(to.dx, inExclusiveRange(sign.dx, ahead.dx));
+    expect(aside.dx, greaterThan(ahead.dx));
+    await tapNow(tester, home());
+    expect(titles().take(2), ['Song 0', 'Song 1']);
+    final left = find.bySemanticsLabel('Back to Jazz');
+    expect((stop(tester, 'Song 1') - aside).distance, lessThan(1));
+    expect((tester.getCenter(left) - to).distance, lessThan(1));
+
+    await tester.pumpAndSettle();
+    expect((stop(tester, 'Song 1') - ahead).distance, lessThan(1));
+    expect((tester.getCenter(left) - sign).distance, lessThan(1));
+    expect(tester.binding.transientCallbackCount, 0, reason: 'at rest');
+    expect(tester.takeException(), isNull);
+    await close(tester);
+  });
+
+  testWidgets('a message opening under the road does not lift the turn', (
+    tester,
+  ) async {
+    await open(tester, ways: ways);
+    await tester.runAsync(() async {
+      p.prefs.set(SongRoutes.hintPref, true);
+      await p.prefs.flush();
+    });
+    await road(tester);
+    await act(tester, () => tester.tap(jazz()));
+    final fork = tester.getCenter(calmer()).dy;
+    // It turns Auto-Play on, which is said.
+    await tapNow(tester, take);
+    expect(find.textContaining('Auto-Play is on.'), findsOneWidget);
+    for (var i = 0; i < 25; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(tester.getCenter(home()).dy, closeTo(fork, 9), reason: '$i');
+      expect(stop(tester, 'Song 200').dy, closeTo(fork, 9), reason: '$i');
+    }
+    await tester.pumpAndSettle();
+    await close(tester);
+  });
+
+  testWidgets('Next while the road turns lands on the route', (tester) async {
+    await open(tester, ways: ways);
+    await road(tester);
+    await act(tester, () => tester.tap(calmer()));
+    await tapNow(tester, take);
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.runAsync(() async {
+      p.next();
+      await p.settled;
+    });
+    await tester.pump();
+    expect(p.queue.current?.title, 'Song 300');
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Next: Song 301 by Artist 301'), findsOne);
+    expect(find.byKey(const ValueKey('on route')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await close(tester);
+  });
+
+  testWidgets('without animations a turn is there at once', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await open(tester, ways: ways);
+    await tester.runAsync(() async {
+      p.prefs.set(SongRoutes.hintPref, true);
+      await p.prefs.flush();
+    });
+    await road(tester);
+    final ahead = stop(tester, 'Song 1');
+    await act(tester, () => tester.tap(jazz()));
+    final sign = tester.getCenter(jazz());
+    await tapNow(tester, take);
+    expect((stop(tester, 'Song 200') - ahead).distance, lessThan(1));
+    expect(
+      tester.getCenter(home()).dx - ahead.dx,
+      closeTo(ahead.dx - sign.dx, 1),
+    );
+    await close(tester);
+  });
+
+  testWidgets('a turn taken on a computer turns this road too', (tester) async {
+    await open(tester, ways: ways);
+    await road(tester);
+    // Even while the other way is being looked at.
+    await act(tester, () => tester.tap(calmer()));
+    await tester.runAsync(() async {
+      SongRoutes.goOn(
+        p,
+        SongRoute(
+          label: 'Jazz',
+          songs: [
+            for (var i = 200; i < 205; i++) QueueEntry.fromTrack(_song(i)),
+          ],
+        ),
+      );
+      await p.settled;
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(take, findsNothing);
+    expect(jazz(), findsNothing);
+    expect(calmer(), findsOneWidget);
+    expect(home(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await close(tester);
+  });
+
+  for (final (size, scale) in [
+    (const Size(300, 640), 1.0),
+    (const Size(390, 760), 1.6),
+    (const Size(360, 700), 1.3),
+  ]) {
+    testWidgets('turning fits $size at $scale×', (tester) async {
+      await open(tester, ways: ways, size: size, scale: scale);
+      await road(tester);
+      for (final way in [
+        calmer(),
+        home(),
+        find.bySemanticsLabel('Back to Calmer'),
+        jazz(),
+      ]) {
+        await act(tester, () => tester.tap(way));
+        if (take.evaluate().isNotEmpty) await tapNow(tester, take);
+        for (var i = 0; i < 12; i++) {
+          await tester.pump(const Duration(milliseconds: 45));
+          expect(tester.takeException(), isNull);
+        }
+        await tester.pumpAndSettle();
+      }
+      expect(find.bySemanticsLabel('Back to Calmer'), findsOneWidget);
+      expect(home(), findsOneWidget);
+      await close(tester);
+    });
+  }
 
   /// Where the cover of [title] is painted, which on its way is not where it
   /// is laid out.

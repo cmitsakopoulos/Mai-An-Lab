@@ -168,7 +168,8 @@ class SongRoad {
 
   /// A road in a place of [width] by [height], for [stops] songs ahead and
   /// [turns] (at most two) other ways to go, each showing up to [preview]
-  /// songs. [textScale] is the reader's text size.
+  /// songs. [textScale] is the reader's text size. The first way turns left
+  /// and the second right; [mirrored], a single one turns right.
   factory SongRoad.lay({
     required double width,
     required double height,
@@ -176,12 +177,13 @@ class SongRoad {
     int turns = 0,
     int preview = 2,
     double textScale = 1,
+    bool mirrored = false,
   }) {
     final aside = width < 320 || textScale > 1.35;
     final label = 35.0 * textScale;
     return aside
         ? _aside(width, height, stops, turns, preview, label)
-        : _middle(width, height, stops, turns, preview, label);
+        : _middle(width, height, stops, turns, preview, label, mirrored);
   }
 
   static SongRoad _middle(
@@ -191,6 +193,7 @@ class SongRoad {
     int turns,
     int preview,
     double label,
+    bool mirrored,
   ) {
     const big = 52.0, small = 38.0;
     final x = w / 2;
@@ -219,7 +222,7 @@ class SongRoad {
     }
 
     RoadTurn turn(int i) {
-      final left = i == 0;
+      final left = turns == 1 ? !mirrored : i == 0;
       final sx = left ? x - lane : x + lane;
       final sy = next + 8 + up;
       final from = RoadPoint(x, fork + up);

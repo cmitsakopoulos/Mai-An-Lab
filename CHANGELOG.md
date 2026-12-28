@@ -135,6 +135,11 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   plays to its end. Taking a route turns Auto-Play on and shuffle off;
   **My queue** brings back your queue and both switches as they were.
   *(Untested on devices.)*
+- **The road turns with you** (phone). Take a route and the view swings round:
+  the route becomes the road ahead, and your queue bends to the side as a road
+  called **My queue**. One tap on it takes you back, and the route you left
+  then waits at the side in the same way. A turn taken in the Companion turns
+  the phone's road too. *(Untested on devices.)*
 - **Timed lyrics show the line being sung.** It slides to the middle, beside a
   small half-disc in the accent colour (phone and Companion). The others fade
   with distance, rests count down with dots, and songs with word timings

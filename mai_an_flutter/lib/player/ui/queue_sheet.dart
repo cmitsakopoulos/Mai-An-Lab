@@ -444,10 +444,31 @@ class _QueueSheetState extends State<QueueSheet>
           routes: _ways,
           flight: _flight,
           onSong: (row, {required first}) => _menu(row, first: first),
+          onTurn: (way) => _turn(() => _ways.go(way)),
         ),
       ),
     ],
   );
+
+  /// Takes a turn of the road. The road shows it: only say more when Auto-Play
+  /// or shuffle changed as well.
+  void _turn(String? Function() take) {
+    (bool, bool?) modes() => (player.shuffle, player.autoplay?.enabled);
+    final before = modes();
+    final said = take();
+    if (said == null) return;
+    Haptics.current?.trigger('route_take');
+    if (modes() == before) {
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        said,
+        Directionality.of(context),
+      );
+      return;
+    }
+    setState(() => _message = said);
+    _startBar();
+  }
 
   /// The playback buttons, or the choice while a route is looked at.
   Widget _roadButtons(PlayerTransport transport, Color accent) =>
@@ -465,25 +486,7 @@ class _QueueSheetState extends State<QueueSheet>
                   key: const ValueKey('route'),
                   accent: accent,
                   onCancel: _ways.cancel,
-                  onTake: () {
-                    final same =
-                        !player.shuffle && player.autoplay?.enabled == true;
-                    final said = _ways.take();
-                    if (said == null) return;
-                    Haptics.current?.trigger('route_take');
-                    if (same) {
-                      // The road shows it. Only say more when Auto-Play or
-                      // shuffle changed as well.
-                      SemanticsService.sendAnnouncement(
-                        View.of(context),
-                        said,
-                        Directionality.of(context),
-                      );
-                      return;
-                    }
-                    setState(() => _message = said);
-                    _startBar();
-                  },
+                  onTake: () => _turn(_ways.take),
                 ),
         ),
       );
@@ -1162,51 +1165,51 @@ class _Bar extends StatelessWidget {
   Widget build(BuildContext context) {
     final still = MediaQuery.disableAnimationsOf(context);
     final text = this.text;
-    return AnimatedSize(
-      duration: still ? Duration.zero : Tokens.motionBase,
-      curve: Tokens.curveIn,
-      alignment: Alignment.topCenter,
-      child: text == null
-          ? const SizedBox(width: double.infinity)
-          : Container(
-              margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-              padding: const EdgeInsets.fromLTRB(16, 2, 6, 2),
-              constraints: const BoxConstraints(minHeight: 48),
-              decoration: BoxDecoration(
-                color: context.tones.surfaceElevated,
-                borderRadius: BorderRadius.circular(Tokens.radiusCard),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        text,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: context.tones.text,
-                          fontSize: 14,
-                        ),
+    final bar = text == null
+        ? const SizedBox(width: double.infinity)
+        : Container(
+            margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            padding: const EdgeInsets.fromLTRB(16, 2, 6, 2),
+            constraints: const BoxConstraints(minHeight: 48),
+            decoration: BoxDecoration(
+              color: context.tones.surfaceElevated,
+              borderRadius: BorderRadius.circular(Tokens.radiusCard),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      text,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: context.tones.text, fontSize: 14),
+                    ),
+                  ),
+                ),
+                if (onUndo != null)
+                  TextButton(
+                    onPressed: onUndo,
+                    child: Text(
+                      'Undo',
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
-                  if (onUndo != null)
-                    TextButton(
-                      onPressed: onUndo,
-                      child: Text(
-                        'Undo',
-                        style: TextStyle(
-                          color: accent,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+              ],
             ),
+          );
+    // Not one that takes no time: it can't be laid out.
+    if (still) return bar;
+    return AnimatedSize(
+      duration: Tokens.motionBase,
+      curve: Tokens.curveIn,
+      alignment: Alignment.topCenter,
+      child: bar,
     );
   }
 }

@@ -49,6 +49,7 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 | D4 | Mini player: full cover, progress on the outline. Live bitrate | Done, needs phone |
 | D5 | Mini player: hold play/pause to go through the queue; no Next button | Done, needs phone |
 | D6 | Full player: everything centred on the middle of the screen | Done, needs phone |
+| R5 | Road: it turns with a turn; the old queue is a road (phone) | Done, needs phone |
 
 Order: P1, C1, L1, then P2 and P3 together, F1, P4, R1 to R4, P5, Z1. C1 comes
 early because the lyrics, the seek bar and the road all depend on it. F1 and P4
@@ -65,6 +66,8 @@ In order of risk. Details are under "Needs phone" in each entry below.
 - [ ] **Taking a route:** the song plays to its end, the route follows without a
   gap, and **My queue** brings everything back. Also in a song's last seconds,
   and with headphone and lock-screen buttons right after.
+- [ ] **The road turning:** smooth on both phones, **My queue** and the route
+  left are found without being told, and a turn taken in the Companion shows.
 - [ ] **How good the routes are** on the real library: listen to about 10. How
   often is there one, and how soon after a song starts?
 - [ ] **Hidden gestures.** Are they found without being told: double tap for 10
@@ -531,6 +534,30 @@ the screen. Before, it all stood on the bottom and the room to spare was above t
 cover. The lyrics leave the buttons where they are. Side by side, each half is centred.
 On phones too small for the cover at full width it fills the page, as before.
 
+### R5, 2026-12-28: the road turns
+
+- **Changed.** Taking a route used to make everything vanish in one frame. Now
+  the view turns with the road, in half a second: the route straightens, the
+  queue that was ahead bends to the side with its cover, and new names come in
+  last. It can be turned round halfway, and starts from where it was drawn.
+  With Reduce Motion it is there at once.
+- **The old queue is a road, "My queue".** So is the route that was left last,
+  under its own name. Both show the cover of the song waiting there, and one tap
+  takes them: nothing is lost by it. New routes keep their turn sign and are
+  still looked at first. A route left is forgotten once the song it was left
+  at is out of the queue, or something else is played.
+- **The card** names the route being followed. "My queue" is a button there only
+  when no road can show it: a song that repeats, or its last seconds.
+- **Fixed.** A turn taken in the Companion left the old fork standing on the
+  phone. A long artist name made the card two lines tall, which moved the road.
+- **How.** `AutoPlay.turns` counts turns wherever they are taken, `SongRoutes`
+  works out the new fork from the old one, and `RoadSwing` keeps how everything
+  was drawn at that moment. The queue is changed first, as always.
+- **Not yet.** The Companion's own road still changes without turning, can show
+  a fork that was passed on the phone, and keeps its own way back. Starting a
+  radio on a route still removes the way back.
+- **Needs phone.** How smooth the turn is, and a real Companion taking one.
+
 ## Decisions
 
 | # | Decision | Status |
@@ -549,6 +576,7 @@ On phones too small for the cover at full width it fills the page, as before.
 | D12 | ±10 s moves from two buttons to a double-tap on the artwork. The seek bar stays as the visible alternative. | Agreed |
 | D13 | Taking a route turns Auto-Play on and shuffle off, and says so. **Back to my queue** restores both. | Agreed |
 | D14 | The old Roadmap stays in the app until R3 is done. | Agreed |
+| D15 | The old queue and the last route stay on the map as roads, taken with one tap. The view turns with a turn. | Agreed |
 
 ---
 
@@ -624,7 +652,7 @@ always on screen.
 | Does it pause or restart the song? | **No.** The playing song carries on and the turn happens at its end. |
 | What if I want it now? | Take the route, then press Next. No extra button needed. |
 | What if the song ends while I'm still looking? | The selection closes and the main route continues. It never chooses for the user. |
-| Can I go back? | Yes. The card shows **Back to my queue** while the old queue is on hold. |
+| Can I go back? | Yes. The old queue is a road, **My queue**: one tap. The route left is then a road too. |
 | Can I drag the arrow? | **Yes, to seek.** It grows, shows the time, and leaves a dot where it was. The song jumps only on release. |
 | Can I drag it past the fork, or onto a side road? | No. It stops just short of the end. One gesture should do one thing: dragging seeks, tapping chooses. |
 | How do I look further ahead? | Drag the road. **Recentre** appears and returns to the arrow. |
@@ -644,7 +672,7 @@ always on screen.
 | Next | The same, 320 ms |
 | Previous | The view glides back down |
 | Route selected | The line swings onto the branch, 260 ms |
-| Route taken | The button and the other routes fade; new alternatives appear for the next fork |
+| Route taken | The view turns: the route straightens, the old queue bends to the side, 500 ms |
 | Playback error | Parked, with the reason on the card |
 
 With Reduce Motion, all of these change without moving. Every animation can be

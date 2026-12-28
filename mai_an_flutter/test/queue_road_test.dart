@@ -31,6 +31,7 @@ void main() {
   late FakeBackend backend;
   late SongRoutes routes;
   late List<String> tapped;
+  late List<int> turned;
 
   final arrow = find.byKey(const ValueKey('road arrow'));
 
@@ -49,6 +50,7 @@ void main() {
     SongCovers.resolver = (_) async => null;
     final dir = Directory.systemTemp.createTempSync('queue_road');
     tapped = [];
+    turned = [];
     await tester.runAsync(() async {
       p = PlayerController(
         backend: backend = FakeBackend(),
@@ -92,6 +94,7 @@ void main() {
                   player: p,
                   routes: routes,
                   onSong: (row, {required first}) => tapped.add(row.title),
+                  onTurn: turned.add,
                 ),
               ),
             ],

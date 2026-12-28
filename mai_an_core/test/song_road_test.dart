@@ -131,6 +131,27 @@ void main() {
     expect(r.progressAt(5000), 0);
   });
 
+  test(
+    'one way on its own turns left, or mirrored right; two never change',
+    () {
+      SongRoad lay(int turns, bool mirrored) => SongRoad.lay(
+        width: 390,
+        height: 500,
+        stops: 4,
+        turns: turns,
+        mirrored: mirrored,
+      );
+      expect(lay(1, false).turns.single.left, isTrue);
+      final right = lay(1, true);
+      expect(right.turns.single.left, isFalse);
+      check(right, 'mirrored');
+      check(right, 'mirrored, picked', picked: 0);
+      // Where the second of two stands: a road that stays doesn't move.
+      expect(right.turns.single.toJson(), lay(2, false).turns[1].toJson());
+      expect(lay(2, true).toJson(), lay(2, false).toJson());
+    },
+  );
+
   test('one song more only adds; the same input gives the same road', () {
     String j(int stops) =>
         '${SongRoad.lay(width: 390, height: 500, stops: stops, turns: 2).toJson()}';

@@ -98,7 +98,7 @@ class RoutesRpc {
         p.currentPath == f['from'] &&
             SongRoutes.hasFork(p) &&
             !SongRoutes.tooLate(p)
-        ? SongRoutes.go(
+        ? SongRoutes.goOn(
             p,
             SongRoute(label: '${f['label'] ?? 'Another way'}', songs: songs),
           )

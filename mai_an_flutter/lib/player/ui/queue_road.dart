@@ -16,6 +16,7 @@ import '../song_routes.dart';
 import 'cover_flight.dart';
 import 'player_controls.dart';
 import 'player_transport.dart';
+import 'road_swing.dart';
 
 /// The road's colours: the accent for the way that will be played, greys for
 /// everything else.
@@ -107,9 +108,6 @@ class RoadScene {
   }
 }
 
-/// Where a stop is drawn: x, height above the bottom of the road, and size.
-typedef _Place = ({double x, double up, double size, double seen});
-
 /// The queue as a road (docs/PLAYER_REDESIGN.md): the playing song is an
 /// arrow driving towards the next one. Drag the arrow to seek, the road to
 /// look ahead, tap a song for what can be done with it, or a grey road to go
@@ -124,6 +122,7 @@ class QueueRoad extends StatefulWidget {
     required this.player,
     required this.routes,
     required this.onSong,
+    required this.onTurn,
     this.flight,
   });
 
@@ -135,6 +134,9 @@ class QueueRoad extends StatefulWidget {
 
   /// A stop was tapped.
   final void Function(QueueEntry row, {required bool first}) onSong;
+
+  /// A road the listener has been on before was tapped: to go there at once.
+  final void Function(int way) onTurn;
 
   @override
   State<QueueRoad> createState() => _QueueRoadState();
@@ -180,11 +182,15 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
     duration: Tokens.motionSong,
     value: 1,
   );
-  Map<(QueueEntry, int), _Place> _from = {};
+  Map<(QueueEntry, int), RoadPlace> _from = {};
 
   /// The song that just became the playing one, where it stood as a stop.
-  (QueueEntry, _Place)? _arriving;
+  (QueueEntry, RoadPlace)? _arriving;
   double _arrowFrom = 0;
+
+  /// The view turning with a turn that was taken, for as long as [_trip].
+  RoadSwing? _swing;
+  late int _turnsSeen = routes.turns;
 
   /// The other ways coming into view, and one being picked.
   late final _turnsIn = AnimationController(
@@ -222,6 +228,9 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
     _clock = SongClock(player, next: _nextMove, onTime: _onTime);
     _follow.addListener(_sync);
     routes.addListener(_routesChanged);
+    _trip.addStatusListener((s) {
+      if (s.isCompleted && _swing != null) setState(() => _swing = null);
+    });
   }
 
   @override
@@ -279,10 +288,16 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
       _scene = scene;
       return;
     }
+    final moved = !identical(scene.now, _scene.now);
+    if (_swing != null && !moved && routes.routes.isNotEmpty) {
+      // Auto-Play still adding its songs: they come round with the rest.
+      setState(() => _scene = scene);
+      return;
+    }
     final arrow = _arrowUp(road);
     final places = _places(road);
-    final moved = !identical(scene.now, _scene.now);
     setState(() {
+      _swing = null;
       _arriving = null;
       if (moved) {
         final now = scene.now;
@@ -319,19 +334,27 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
 
   bool _moved = false;
 
+  void _toFork() {
+    if (!_scroll.hasClients || _scroll.offset == 0) return;
+    _scroll.animateTo(0, duration: Tokens.motionBase, curve: Tokens.curveIn);
+  }
+
   void _routesChanged() {
     if (!mounted) return;
+    if (routes.turns != _turnsSeen) {
+      _turnsSeen = routes.turns;
+      _turnRound();
+      return;
+    }
     setState(() {
       if (routes.picked case final i?) {
+        if (_swing != null) {
+          _swing = null;
+          _trip.value = 1;
+        }
         _picked = i;
         _pick.forward(from: 0);
-        if (_scroll.hasClients) {
-          _scroll.animateTo(
-            0,
-            duration: Tokens.motionBase,
-            curve: Tokens.curveIn,
-          );
-        }
+        _toFork();
       } else if (routes.routes.isEmpty) {
         _pick.value = 0;
         _picked = null;
@@ -346,16 +369,155 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
     });
   }
 
-  // ── where things are ─────────────────────────────────────────────────────
+  /// The queue took a turn at this fork, here or on a computer: the view
+  /// turns with it. The song and the arrow go on as they were.
+  void _turnRound() {
+    final swing = MediaQuery.disableAnimationsOf(context) ? null : _asItWas();
+    setState(() {
+      _picked = null;
+      _pick.value = 0;
+      _turnsIn.value = routes.routes.isEmpty ? 0 : 1;
+      _swing = swing;
+      _arriving = null;
+      _moved = false;
+      _scene = RoadScene.of(transport);
+    });
+    _toFork();
+    if (swing == null) {
+      _trip.value = 1;
+      return;
+    }
+    _trip
+      ..duration = RoadSwing.time
+      ..forward(from: 0);
+  }
 
-  static double _part(double t, double a, double b, Curve curve) =>
-      curve.transform(((t - a) / (b - a)).clamp(0.0, 1.0));
+  /// Everything as it is drawn this moment, for a turn to start from.
+  RoadSwing? _asItWas() {
+    final turn = routes.turn, road = _road, was = _swing, v = _trip.value;
+    if (turn == null ||
+        road == null ||
+        road.turns.length != turn.routes.length ||
+        road.stops.length != _scene.ahead.length) {
+      return null;
+    }
+    final pick = _picked == null ? 0.0 : Tokens.curveIn.transform(_pick.value);
+    double lit(int i) => i == _picked ? pick : 0;
+    double named(int i) =>
+        (road.turns[i].centred ? 1 - lit(i) : 1) *
+        (was == null ? 1 : RoadSwing.settled(v));
+    RoadBend bend(int i) => was != null && i == was.main
+        ? was.aheadAt(road, v)
+        : RoadBend.of(road.turns[i], road);
+    RoadBox up(RoadBox b) =>
+        RoadBox(b.left, b.top - road.height, b.width, b.height);
+
+    final keys = _scene.keys, places = _places(road);
+    RoadPlace? next;
+    if (places[keys.firstOrNull] case final p?) {
+      next = (
+        x: p.x,
+        up: p.up,
+        size: ui.lerpDouble(p.size, 36, pick)!,
+        seen: p.seen * (1 - .5 * pick),
+      );
+    }
+    final looked = lit(turn.taken);
+    final main = turn.main == null ? null : routes.routes[turn.main!];
+    final carried =
+        next != null &&
+        main?.songs.firstOrNull?.path == _scene.ahead.first.path;
+    final previews = [
+      if (_picked case final i? when pick > 0 && i < road.turns.length)
+        for (final (k, s) in road.turns[i].stops.indexed)
+          if (k + 1 < turn.routes[i].songs.length)
+            (s, turn.routes[i].songs[k + 1]),
+    ];
+    RoadPlace previewed(RoadStop s) =>
+        (x: s.at.x, up: road.height - s.at.y, size: s.size, seen: pick);
+    final before = looked > 0 && previews.any((p) => p.$1.before);
+    return RoadSwing(
+      view: road.view,
+      taken: bend(turn.taken),
+      route: turn.routes[turn.taken],
+      turn: road.turns[turn.taken],
+      named: named(turn.taken),
+      size: was != null && turn.taken == was.main && was.carried
+          ? _carriedSize(was)
+          : SongRoad.signSize + 8 * looked,
+      lit: looked,
+      previews: [
+        if (looked > 0)
+          for (final (s, _) in previews) previewed(s),
+      ],
+      before: before,
+      ahead: was?.takenAt(road, v) ?? RoadBend.ahead(road),
+      aheadEnd: switch (roadEnd(road, more: _scene.more, fade: _Roads._fade)) {
+        final y? => y - road.height,
+        _ => null,
+      },
+      next: next,
+      main: turn.main,
+      carried: carried,
+      gone: [
+        for (final (i, r) in turn.routes.indexed)
+          if (i != turn.taken)
+            RoadGone(
+              route: r,
+              turn: road.turns[i],
+              bend: bend(i),
+              lit: lit(i),
+              named: named(i),
+            ),
+      ],
+      ghosts: [
+        for (final (k, key) in keys.indexed)
+          if (places[key]!.seen * (1 - pick) > 0)
+            RoadGhost(
+              row: key.$1,
+              at: (
+                x: places[key]!.x,
+                up: places[key]!.up,
+                size: places[key]!.size,
+                seen: places[key]!.seen * (1 - pick),
+              ),
+              cover: k > 0 || !carried,
+              label: switch (road.stops[k].label) {
+                final b? => up(b),
+                _ => null,
+              },
+            ),
+        // Names that stood before their covers go to the other side of them.
+        if (before || looked == 0)
+          for (final (s, row) in previews)
+            RoadGhost(
+              row: row,
+              at: previewed(s),
+              cover: looked == 0,
+              label: up(s.label!),
+              before: s.before,
+              follows: before,
+            ),
+      ],
+    );
+  }
+
+  /// The size of the cover on its way from being the next stop to a sign.
+  double _carriedSize(RoadSwing w) => ui.lerpDouble(
+    w.next!.size,
+    SongRoad.signSize,
+    RoadSwing.turned(_trip.value),
+  )!;
+
+  // ── where things are ─────────────────────────────────────────────────────
 
   /// Everything but the arrow moves in the second part of a change of song,
   /// once it has reached the stop.
-  double get _glide => _arriving == null
+  double get _glide => _swing != null
+      ? RoadSwing.turned(_trip.value)
+      : _arriving == null
       ? Tokens.curveIn.transform(_trip.value)
-      : _part(_trip.value, .4, 1, Curves.easeInOutCubic);
+      : part(_trip.value, .4, 1, Curves.easeInOutCubic);
 
   /// The arrow's height above the bottom of the road.
   double _arrowUp(SongRoad road) {
@@ -364,19 +526,19 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
     final stop = _arriving?.$2.up;
     if (stop == null) return ui.lerpDouble(_arrowFrom, rest, _glide)!;
     if (_trip.value < .4) {
-      final t = _part(_trip.value, 0, .4, Curves.easeInOut);
+      final t = part(_trip.value, 0, .4, Curves.easeInOut);
       return ui.lerpDouble(_arrowFrom, stop, t)!;
     }
     return ui.lerpDouble(stop, rest, _glide)!;
   }
 
-  _Place _rest(SongRoad road, int k) {
+  RoadPlace _rest(SongRoad road, int k) {
     final s = road.stops[k];
     return (x: s.at.x, up: road.height - s.at.y, size: s.size, seen: 1);
   }
 
   /// Every stop as it is drawn this moment.
-  Map<(QueueEntry, int), _Place> _places(SongRoad road) {
+  Map<(QueueEntry, int), RoadPlace> _places(SongRoad road) {
     final t = _glide;
     return {
       for (final (k, key) in _scene.keys.indexed)
@@ -384,17 +546,13 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
     };
   }
 
-  _Place _placeOf(SongRoad road, int k, (QueueEntry, int) key, double t) {
+  RoadPlace _placeOf(SongRoad road, int k, (QueueEntry, int) key, double t) {
     final to = _rest(road, k);
     if (_trip.isCompleted) return to;
+    if (_swing case final w?) return w.placeAt(road, k, to, _trip.value);
     final from = _from[key];
     if (from == null) return (x: to.x, up: to.up, size: to.size, seen: t);
-    return (
-      x: ui.lerpDouble(from.x, to.x, t)!,
-      up: ui.lerpDouble(from.up, to.up, t)!,
-      size: ui.lerpDouble(from.size, to.size, t)!,
-      seen: ui.lerpDouble(from.seen, 1, t)!,
-    );
+    return lerpPlace(from, to, t);
   }
 
   // ── the arrow under a finger ─────────────────────────────────────────────
@@ -449,6 +607,7 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
           height: math.max(240, box.maxHeight),
           stops: _scene.ahead.length,
           turns: routes.routes.length,
+          mirrored: routes.mirrored,
           textScale: MediaQuery.textScalerOf(context).scale(13) / 13,
         );
         return Stack(
@@ -529,12 +688,29 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
     final arriving = _arriving;
     final arrivingCover = arriving == null
         ? null
-        : SongCover.of(arriving.$1, size: arriving.$2.size);
+        : _Art(arriving.$1, arriving.$2.size);
     final previews = [
       if (shown != null && shown < road.turns.length)
         for (final (k, s) in road.turns[shown].stops.indexed)
           if (k + 1 < routes.routes[shown].songs.length)
             (s, routes.routes[shown].songs[k + 1]),
+    ];
+    final swing = _swing;
+    final ghosts = [
+      for (final g in swing?.ghosts ?? const <RoadGhost>[])
+        (
+          g,
+          g.cover ? _Art(g.row, g.at.size) : null,
+          g.label == null
+              ? null
+              : _Names(
+                  row: g.row,
+                  colors: colors,
+                  width: g.label!.width,
+                  height: g.label!.height,
+                  align: g.before ? TextAlign.end : TextAlign.start,
+                ),
+        ),
     ];
     return Stack(
       children: [
@@ -550,6 +726,8 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
                   turnsIn: _turnsIn,
                   pick: _pick,
                   picked: shown,
+                  swing: swing,
+                  trip: _trip,
                 ),
               ),
             ),
@@ -564,12 +742,28 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
               final turns = Tokens.curveIn.transform(_turnsIn.value);
               return Stack(
                 children: [
+                  if (swing != null)
+                    ..._leaving(road, swing, ghosts, colors, _trip.value),
                   if (arrivingCover != null && _trip.value < 1)
                     _at0(
                       road,
                       arriving!.$2,
                       arrivingCover,
-                      seen: 1 - _part(_trip.value, .15, .45, Curves.linear),
+                      seen: 1 - part(_trip.value, .15, .45, Curves.linear),
+                    ),
+                  // Under the stops: the way that is taken goes in front.
+                  for (final (i, turn) in road.turns.indexed)
+                    ..._turn(
+                      road,
+                      turn,
+                      i,
+                      colors,
+                      // Beside a narrow road the picked way runs past the
+                      // other's sign.
+                      road.aside && shown != null && i != shown
+                          ? turns * (1 - pick)
+                          : turns,
+                      i == shown ? pick : 0,
                     ),
                   for (final (k, (key, cover, names)) in stops.indexed)
                     ..._stop(road, k, key, cover, names, t, pick, colors),
@@ -577,10 +771,7 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
                     Positioned(
                       left: s.at.x - s.size / 2,
                       top: s.at.y - s.size / 2,
-                      child: _Fade(
-                        seen: pick,
-                        child: SongCover.of(row, size: s.size),
-                      ),
+                      child: _Fade(seen: pick, child: _Art(row, s.size)),
                     ),
                     Positioned(
                       left: s.label!.left,
@@ -597,18 +788,6 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
                       ),
                     ),
                   ],
-                  for (final (i, turn) in road.turns.indexed)
-                    ..._turn(
-                      turn,
-                      i,
-                      colors,
-                      // Beside a narrow road the picked way runs past the
-                      // other's sign.
-                      road.aside && shown != null && i != shown
-                          ? turns * (1 - pick)
-                          : turns,
-                      i == shown ? pick : 0,
-                    ),
                 ],
               );
             },
@@ -624,11 +803,13 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
                   arrowUp: () => _arrowUp(road),
                   tail: () => _arriving == null || _trip.isCompleted
                       ? 0
-                      : _part(_trip.value, 0, .3, Curves.easeIn) -
-                            _part(_trip.value, .4, .95, Curves.easeIn),
+                      : part(_trip.value, 0, .3, Curves.easeIn) -
+                            part(_trip.value, .4, .95, Curves.easeIn),
                   hasNext: _scene.ahead.isNotEmpty,
                   held: _held ? _heldFrom : null,
                   picked: shown,
+                  swing: swing,
+                  trip: _trip,
                   go: _go,
                   intro: _intro,
                   pick: _pick,
@@ -653,7 +834,7 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
 
   static Widget _at0(
     SongRoad road,
-    _Place p,
+    RoadPlace p,
     Widget cover, {
     required double seen,
   }) => Positioned(
@@ -679,6 +860,11 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
     final seen = place.seen * (k == 0 ? 1 - .5 * pick : 1 - pick);
     if (seen <= 0) return const [];
     final y = road.height - place.up;
+    final swing = _swing, v = _trip.value;
+    // The sign that was taken, turning into the song it led to.
+    final sign = k == 0 && swing != null && !swing.route.known
+        ? 1 - RoadSwing.unveiled(v)
+        : 0.0;
     // To touch, never smaller than a fingertip.
     final touch = math.max(48.0, size + 6);
     return [
@@ -702,16 +888,38 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
                 decoration: BoxDecoration(
                   // The next song is outlined; the others only stand clear of
                   // the road.
-                  color: k == 0
-                      ? Color.lerp(colors.accent, colors.ground, pick)
-                      : colors.ground,
+                  color: k > 0
+                      ? colors.ground
+                      : Color.lerp(
+                          colors.accent,
+                          colors.ground,
+                          swing == null ? pick : 1 - RoadSwing.unveiled(v),
+                        ),
                   borderRadius: BorderRadius.circular(
                     Tokens.tileRadius(size) + 3,
                   ),
                 ),
                 child: SizedBox.square(
                   dimension: size,
-                  child: FittedBox(child: cover),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      FittedBox(child: cover),
+                      if (sign > 0)
+                        IgnorePointer(
+                          child: _Fade(
+                            seen: sign,
+                            child: _Face(
+                              swing!.turn.left
+                                  ? Icons.turn_left_rounded
+                                  : Icons.turn_right_rounded,
+                              colors: colors,
+                              lit: swing.lit,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -720,17 +928,108 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
       ),
       if (names != null)
         Positioned(
-          left: road.stops[k].label!.left,
+          left: road.stops[k].label!.left + place.x - road.stops[k].at.x,
           top: y - names.height / 2,
+          // While it comes round it ends where the road's edge is.
+          width: swing == null
+              ? null
+              : math.max(0, names.width - place.x + road.stops[k].at.x),
           child: _Fade(
-            seen: place.seen * (1 - pick),
+            seen: swing == null
+                ? place.seen * (1 - pick)
+                : k == 0
+                ? RoadSwing.settled(v)
+                : place.seen *
+                      // Those that were looked at come along with their song.
+                      (swing.previews.isEmpty || swing.before
+                          ? part(v, .5, 1, Curves.linear)
+                          : 1),
             child: CoverFlight.rest(widget.flight, names),
           ),
         ),
     ];
   }
 
+  /// What isn't on the road any more, fading as the view turns away from it.
+  List<Widget> _leaving(
+    SongRoad road,
+    RoadSwing swing,
+    List<(RoadGhost, _Art?, _Names?)> ghosts,
+    RoadColors colors,
+    double v,
+  ) {
+    final seen = RoadSwing.leaving(v);
+    if (seen <= 0) return const [];
+    final taken = swing.takenAt(road, v).to, slip = swing.slip(road);
+    final along = taken.dx - swing.taken.to.dx;
+    Widget name(Offset to, SongRoute route, RoadTurn turn, double named) =>
+        Positioned(
+          left: turn.label.left + to.dx - turn.sign.x,
+          top: road.height + to.dy + turn.label.top - turn.sign.y,
+          child: _Fade(seen: seen * named, child: _nameOf(route, turn, colors)),
+        );
+    Widget sign(Offset to, SongRoute route, bool left, double lit) =>
+        Positioned(
+          left: to.dx - 26,
+          top: road.height + to.dy - 26,
+          width: 52,
+          height: 52,
+          child: _Fade(
+            seen: seen,
+            child: Center(
+              child: _Sign(
+                route: route,
+                left: left,
+                shuffled: player.shuffle,
+                colors: colors,
+                lit: lit,
+              ),
+            ),
+          ),
+        );
+    return [
+      for (final (g, cover, names) in ghosts) ...[
+        if (cover != null)
+          Positioned(
+            left: g.at.x - g.at.size / 2,
+            top: road.height + slip - g.at.up - g.at.size / 2,
+            child: _Fade(seen: g.at.seen * seen, child: cover),
+          ),
+        if (names != null)
+          Positioned(
+            left: g.label!.left + (g.follows ? along : 0),
+            top: road.height + slip + g.label!.top,
+            child: _Fade(seen: g.at.seen * seen, child: names),
+          ),
+      ],
+      for (final g in swing.gone) ...[
+        sign(_pushed(g, v, slip).to, g.route, g.turn.left, g.lit),
+        name(_pushed(g, v, slip).to, g.route, g.turn, g.named),
+      ],
+      name(taken, swing.route, swing.turn, swing.named),
+      // The road ends at this song now: the sign has nothing to become.
+      if (_scene.ahead.isEmpty)
+        sign(taken, swing.route, swing.turn.left, swing.lit),
+    ];
+  }
+
+  Widget _nameOf(SongRoute route, RoadTurn turn, RoadColors colors) =>
+      ExcludeSemantics(
+        child: _TwoLines(
+          route.label,
+          route.songs.firstOrNull?.title ??
+              (player.autoplay?.back?.shuffled == true
+                  ? 'Shuffled'
+                  : 'Ends here'),
+          colors: colors,
+          width: turn.label.width,
+          height: turn.label.height,
+          align: turn.centred ? TextAlign.center : TextAlign.start,
+        ),
+      );
+
   List<Widget> _turn(
+    SongRoad road,
     RoadTurn turn,
     int i,
     RoadColors colors,
@@ -739,61 +1038,82 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
   ) {
     if (seen <= 0 || i >= routes.routes.length) return const [];
     final route = routes.routes[i];
-    final song = route.songs.first;
-    final size = SongRoad.signSize + 8 * pick;
+    final song = route.songs.firstOrNull;
     final picked = routes.picked == i;
+    final swing = _swing, v = _trip.value;
+    var at = Offset(turn.sign.x, turn.sign.y);
+    var size = SongRoad.signSize + 8 * pick;
+    var named = seen, scale = .7 + .3 * seen;
+    Color? edge;
+    if (swing != null) {
+      named = RoadSwing.settled(v);
+      if (i != swing.main) {
+        seen = named;
+        scale = .7 + .3 * seen;
+      } else {
+        // The road that was ahead, on its way to the side.
+        at = swing.aheadAt(road, v).to + Offset(0, road.height);
+        if (swing.carried) {
+          final t = RoadSwing.turned(v);
+          seen = ui.lerpDouble(swing.next!.seen, 1, t)!;
+          size = _carriedSize(swing);
+          edge = Color.lerp(
+            Color.lerp(colors.accent, colors.ground, swing.lit),
+            colors.ground,
+            t,
+          );
+        } else {
+          seen = part(v, 0, .5, Curves.linear);
+        }
+      }
+    }
+    final says = song == null ? '' : '${song.title} by ${song.artist}';
     return [
       Positioned(
-        left: turn.sign.x - 26,
-        top: turn.sign.y - 26,
+        key: ValueKey((route.kind, route.label)),
+        left: at.dx - 26,
+        top: at.dy - 26,
         width: 52,
         height: 52,
         child: Semantics(
           button: true,
           selected: picked,
           sortKey: OrdinalSortKey(2.0 + i),
-          label:
-              'Another way: ${route.label}. '
-              '${song.title} by ${song.artist}',
-          hint: picked ? null : 'Look at this route. Nothing changes yet.',
+          label: switch (route.kind) {
+            RouteKind.offer => 'Another way: ${route.label}. $says',
+            RouteKind.home => 'Back to my queue',
+            RouteKind.left => 'Back to ${route.label}',
+          },
+          value: !route.known || song == null ? null : 'Next: $says',
+          hint: picked || route.known
+              ? null
+              : 'Look at this route. Nothing changes yet.',
           excludeSemantics: true,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () {
               if (picked) return;
+              if (route.known) return widget.onTurn(i);
               Haptics.current?.trigger('route_pick');
               routes.pick(i);
             },
             child: _Fade(
               seen: seen,
-              child: Center(
+              child: OverflowBox(
+                minWidth: 0,
+                minHeight: 0,
+                maxWidth: 60,
+                maxHeight: 60,
                 child: Transform.scale(
-                  scale: .7 + .3 * seen,
-                  child: Container(
-                    width: size + 6,
-                    height: size + 6,
-                    padding: const EdgeInsets.all(3),
-                    decoration: BoxDecoration(
-                      color: colors.ground,
-                      borderRadius: BorderRadius.circular(13),
-                    ),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Color.lerp(colors.badge, colors.accent, pick),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(
-                        turn.left
-                            ? Icons.turn_left_rounded
-                            : Icons.turn_right_rounded,
-                        size: 22 + 5 * pick,
-                        color: Color.lerp(
-                          colors.text.withValues(alpha: .85),
-                          colors.onAccent,
-                          pick,
-                        ),
-                      ),
-                    ),
+                  scale: scale,
+                  child: _Sign(
+                    route: route,
+                    left: turn.left,
+                    shuffled: player.autoplay?.back?.shuffled == true,
+                    colors: colors,
+                    lit: pick,
+                    size: size,
+                    edge: edge,
                   ),
                 ),
               ),
@@ -802,21 +1122,12 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
         ),
       ),
       Positioned(
-        left: turn.label.left,
-        top: turn.label.top,
-        child: ExcludeSemantics(
-          child: _Fade(
-            // Its name makes room for its songs.
-            seen: seen * (turn.centred ? 1 - pick : 1),
-            child: _TwoLines(
-              route.label,
-              song.title,
-              colors: colors,
-              width: turn.label.width,
-              height: turn.label.height,
-              align: turn.centred ? TextAlign.center : TextAlign.start,
-            ),
-          ),
+        left: turn.label.left + at.dx - turn.sign.x,
+        top: turn.label.top + at.dy - turn.sign.y,
+        child: _Fade(
+          // Its name makes room for its songs.
+          seen: named * (turn.centred ? 1 - pick : 1),
+          child: _nameOf(route, turn, colors),
         ),
       ),
     ];
@@ -847,7 +1158,7 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
                   child: _Fade(
                     // New names once the arrow has arrived.
                     seen: _moved && _arriving != null
-                        ? _part(_trip.value, .45, .9, Curves.linear)
+                        ? part(_trip.value, .45, .9, Curves.linear)
                         : 1,
                     child: MergeSemantics(
                       child: Semantics(
@@ -902,6 +1213,96 @@ class _Fade extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       Opacity(opacity: seen.clamp(0.0, 1.0), child: child);
+}
+
+/// A cover at any size, decoded once for all of them: one that grows or
+/// shrinks is never loaded again.
+class _Art extends StatelessWidget {
+  const _Art(this.row, this.size);
+  final QueueEntry row;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: size,
+    child: FittedBox(child: SongCover.of(row, size: 52)),
+  );
+}
+
+/// A road sign: which way it turns, or for a road the listener knows the song
+/// that is waiting there.
+class _Sign extends StatelessWidget {
+  const _Sign({
+    required this.route,
+    required this.left,
+    required this.shuffled,
+    required this.colors,
+    required this.lit,
+    this.size = SongRoad.signSize,
+    this.edge,
+  });
+
+  final SongRoute route;
+  final bool left, shuffled;
+  final RoadColors colors;
+
+  /// How much it is the one being looked at.
+  final double lit;
+  final double size;
+  final Color? edge;
+
+  @override
+  Widget build(BuildContext context) {
+    final song = route.known ? route.songs.firstOrNull : null;
+    return Container(
+      width: size + 6,
+      height: size + 6,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: edge ?? colors.ground,
+        borderRadius: BorderRadius.circular(
+          song == null ? 13 : Tokens.tileRadius(size) + 3,
+        ),
+      ),
+      child: song != null
+          ? _Art(song, size)
+          : _Face(
+              route.known
+                  ? shuffled
+                        ? Icons.shuffle_rounded
+                        : Icons.flag_rounded
+                  : left
+                  ? Icons.turn_left_rounded
+                  : Icons.turn_right_rounded,
+              colors: colors,
+              lit: lit,
+            ),
+    );
+  }
+}
+
+class _Face extends StatelessWidget {
+  const _Face(this.icon, {required this.colors, required this.lit});
+  final IconData icon;
+  final RoadColors colors;
+  final double lit;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: Color.lerp(colors.badge, colors.accent, lit),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Icon(
+      icon,
+      size: 22 + 5 * lit,
+      color: Color.lerp(
+        colors.text.withValues(alpha: .85),
+        colors.onAccent,
+        lit,
+      ),
+    ),
+  );
 }
 
 class _Cover extends StatelessWidget {
@@ -1097,7 +1498,7 @@ class RoadCard extends StatelessWidget {
       final song = route?.songs.first ?? next;
       final (icon, title) = switch ((route, next)) {
         (_?, _) => (
-          routes.picked == 0
+          routes.turnsLeft(routes.picked!)
               ? Icons.turn_left_rounded
               : Icons.turn_right_rounded,
           song!.title,
@@ -1109,9 +1510,10 @@ class RoadCard extends StatelessWidget {
         ),
         _ => (Icons.straight_rounded, song!.title),
       };
-      Widget detail(String text) => Text(
+      Widget detail(String text, {int lines = 2}) => Text(
         text,
-        maxLines: 2,
+        maxLines: lines,
+        textWidthBasis: TextWidthBasis.longestLine,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           color: colors.dim,
@@ -1177,13 +1579,37 @@ class RoadCard extends StatelessWidget {
                               listenable: t.ticks,
                               builder: (context, _) {
                                 final left = t.duration - t.position;
-                                return detail(
-                                  [
-                                    if (player.repeat != Repeat.one)
-                                      next.artist,
-                                    if (left > Duration.zero)
-                                      'in ${fmtTime(left)}',
-                                  ].join(' · '),
+                                final when = left > Duration.zero
+                                    ? 'in ${fmtTime(left)}'
+                                    : '';
+                                final who = player.repeat == Repeat.one
+                                    ? ''
+                                    : next.artist;
+                                if (who.isEmpty ||
+                                    when.isEmpty ||
+                                    MediaQuery.textScalerOf(context).scale(1) >
+                                        1.35) {
+                                  return detail(
+                                    [
+                                      who,
+                                      when,
+                                    ].where((s) => s.isNotEmpty).join(' · '),
+                                  );
+                                }
+                                // Always one line: a second one would push the
+                                // road down in the middle of a turn.
+                                return LayoutBuilder(
+                                  builder: (context, box) => Row(
+                                    children: [
+                                      Flexible(child: detail(who, lines: 1)),
+                                      ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                          maxWidth: box.maxWidth * .8,
+                                        ),
+                                        child: detail(' · $when', lines: 1),
+                                      ),
+                                    ],
+                                  ),
                                 );
                               },
                             ),
@@ -1194,7 +1620,13 @@ class RoadCard extends StatelessWidget {
                 ),
               ),
             ),
-            if (routes.canGoBack && route == null)
+            // The way back is a road. Only where there is none to be seen (a
+            // song that repeats, its last seconds) is it a button.
+            if (!routes.canGoBack || route != null)
+              const SizedBox.shrink()
+            else if (routes.homeInSight || routes.looking)
+              _OnRoute(ap!.back!.label, colors: colors)
+            else
               TextButton.icon(
                 onPressed: routes.goBack,
                 icon: const Icon(Icons.undo_rounded, size: 18),
@@ -1212,6 +1644,38 @@ class RoadCard extends StatelessWidget {
       );
     },
   );
+}
+
+/// The name of the route being followed.
+class _OnRoute extends StatelessWidget {
+  const _OnRoute(this.label, {required this.colors});
+  final String label;
+  final RoadColors colors;
+
+  @override
+  Widget build(BuildContext context) => label.isEmpty
+      ? const SizedBox.shrink()
+      : Container(
+          key: const ValueKey('on route'),
+          margin: const EdgeInsets.only(left: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          constraints: const BoxConstraints(maxWidth: 120),
+          decoration: BoxDecoration(
+            color: colors.accent.withValues(alpha: .16),
+            borderRadius: BorderRadius.circular(Tokens.radiusChip),
+          ),
+          child: Text(
+            label,
+            semanticsLabel: 'On the route: $label',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: colors.accent,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        );
 }
 
 /// Accepts or drops the route being looked at. It takes the place of the
@@ -1266,6 +1730,16 @@ Path _curve(RoadTurn t) => Path()
   ..moveTo(t.from.x, t.from.y)
   ..cubicTo(t.c1.x, t.c1.y, t.c2.x, t.c2.y, t.sign.x, t.sign.y);
 
+/// A way that wasn't taken, pushed out of the view as it turns.
+RoadBend _pushed(RoadGone g, double v, double slip) => g.bend
+    .dropped(slip)
+    .pushed(
+      (g.turn.left ? -1 : 1) *
+          (g.turn.sign.x - g.turn.from.x).abs() *
+          .55 *
+          RoadSwing.turned(v),
+    );
+
 Paint _stroke(Color color, double width) => Paint()
   ..style = PaintingStyle.stroke
   ..strokeWidth = width
@@ -1282,33 +1756,112 @@ class _Roads extends CustomPainter {
     required this.turnsIn,
     required this.pick,
     required this.picked,
-  }) : super(repaint: Listenable.merge([turnsIn, pick]));
+    required this.swing,
+    required this.trip,
+  }) : super(
+         repaint: Listenable.merge([turnsIn, pick, if (swing != null) trip]),
+       );
 
   final SongRoad road;
   final RoadColors colors;
   final bool more;
-  final Animation<double> turnsIn, pick;
+  final Animation<double> turnsIn, pick, trip;
   final int? picked;
+  final RoadSwing? swing;
 
   /// A road that goes on: it fades out over its last [_fade] pixels.
   static const _fade = 44.0;
 
-  void _goesOn(Canvas canvas, Offset from, double to, Color color) {
-    final end = Offset(from.dx, to);
+  void _goesOn(
+    Canvas canvas,
+    Offset from,
+    double to,
+    Color color, {
+    double end = 0,
+  }) {
+    final top = Offset(from.dx, to);
     canvas.drawLine(
       from,
-      end,
+      top,
       Paint()
         ..strokeWidth = SongRoad.roadWidth
-        ..shader = ui.Gradient.linear(end, end + const Offset(0, _fade), [
-          color.withValues(alpha: 0),
+        ..shader = ui.Gradient.linear(top, top + const Offset(0, _fade), [
+          color.withValues(alpha: color.a * end),
           color,
         ]),
     );
   }
 
+  /// The roads while the view turns.
+  void _turning(Canvas canvas, RoadSwing s, double v) {
+    const w = SongRoad.roadWidth;
+    final h = road.height, slip = s.slip(road);
+    final t = RoadSwing.turned(v), leaving = RoadSwing.leaving(v);
+    Color see(Color c, double seen) => c.withValues(alpha: c.a * seen);
+    final low = Offset(0, h);
+
+    if (leaving > 0) {
+      for (final g in s.gone) {
+        canvas.drawPath(
+          _pushed(g, v, slip).path(h),
+          _stroke(see(colors.side, leaving), w),
+        );
+      }
+    }
+    for (final (i, turn) in road.turns.indexed) {
+      if (i == s.main) continue;
+      canvas.drawPath(
+        _curve(turn),
+        _stroke(see(colors.side, RoadSwing.settled(v)), w),
+      );
+    }
+
+    // What was ahead bends away, and what lay beyond it goes.
+    final ahead = s.aheadAt(road, v), away = s.main == null ? leaving : 1.0;
+    final was = Color.lerp(
+      Color.lerp(colors.road, colors.side, s.lit),
+      colors.side,
+      t,
+    )!;
+    final beyond = (1 - s.lit) * leaving;
+    if (s.aheadEnd case final end? when beyond > 0) {
+      _goesOn(canvas, ahead.to + low, end + h + slip, see(was, beyond));
+    }
+    if (away > 0) canvas.drawPath(ahead.path(h), _stroke(see(was, away), w));
+
+    // The way that was taken becomes the road.
+    final taken = s.takenAt(road, v), to = taken.to + low;
+    final now = Color.lerp(
+      Color.lerp(colors.side, colors.road, s.lit),
+      colors.road,
+      t,
+    )!;
+    final looked = s.previews.isEmpty
+        ? null
+        : h + slip - s.previews.last.up - 40;
+    final end = roadEnd(road, more: more, fade: _fade);
+    final on = ui.lerpDouble(
+      looked == null ? 0 : s.lit,
+      end == null ? 0 : 1,
+      t,
+    )!;
+    if (on > 0 && (looked ?? end) != null) {
+      _goesOn(
+        canvas,
+        to,
+        ui.lerpDouble(looked ?? end, end ?? looked, t)!,
+        see(now, on),
+        end: more ? 0 : t,
+      );
+    }
+    canvas
+      ..drawPath(taken.path(h), _stroke(now, w))
+      ..drawLine(_o(road.start), taken.from + low, _stroke(colors.road, w));
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
+    if (swing case final s?) return _turning(canvas, s, trip.value);
     const w = SongRoad.roadWidth;
     final p = picked == null ? 0.0 : Tokens.curveIn.transform(pick.value);
     final seen = turnsIn.value;
@@ -1329,10 +1882,11 @@ class _Roads extends CustomPainter {
     if (next != null) {
       final last = road.stops.last.at;
       final past = p > 0 ? 1 - p : 1.0;
-      if (past > 0 && (road.stops.length > 1 || more)) {
+      final end = roadEnd(road, more: more, fade: _fade);
+      if (past > 0 && end != null) {
         final color = main.withValues(alpha: past);
         if (more) {
-          _goesOn(canvas, _o(next.at), last.y - 40 - _fade / 2, color);
+          _goesOn(canvas, _o(next.at), end, color);
         } else {
           canvas.drawLine(_o(next.at), _o(last), _stroke(color, w));
         }
@@ -1363,7 +1917,8 @@ class _Roads extends CustomPainter {
       old.road != road ||
       old.colors != colors ||
       old.more != more ||
-      old.picked != picked;
+      old.picked != picked ||
+      old.swing != swing;
 }
 
 /// The arrow, what it has driven and the line it will follow: the one layer
@@ -1377,6 +1932,8 @@ class _Drive extends CustomPainter {
     required this.hasNext,
     required this.held,
     required this.picked,
+    required this.swing,
+    required this.trip,
     required this.go,
     required this.intro,
     required this.pick,
@@ -1398,7 +1955,48 @@ class _Drive extends CustomPainter {
   /// Where the arrow was when it was taken hold of.
   final double? held;
   final int? picked;
-  final Animation<double> go, intro, pick, grow;
+  final RoadSwing? swing;
+  final Animation<double> trip, go, intro, pick, grow;
+
+  /// The line while the view turns: it lets go of the one way and follows the
+  /// other, unless that was looked at and it does so already.
+  void _turning(Canvas canvas, Offset at, RoadSwing s, double v, Paint ahead) {
+    final h = road.height, low = Offset(0, h), slip = s.slip(road);
+    final t = RoadSwing.turned(v), over = RoadSwing.line(v);
+    Paint seen(double part) =>
+        _stroke(ahead.color.withValues(alpha: ahead.color.a * part), 4)
+          ..strokeCap = StrokeCap.butt;
+    void along(RoadBend bend, double part, double short) {
+      if (part <= 0) return;
+      final path = bend.path(h).computeMetrics().firstOrNull;
+      if (path == null || path.length <= short) return;
+      canvas.drawPath(path.extractPath(0, path.length - short), seen(part));
+    }
+
+    const sign = SongRoad.signSize / 2 + 6;
+    final taken = s.takenAt(road, v), next = road.stops.firstOrNull;
+    final from = taken.from + low;
+    if (from.dy < at.dy) canvas.drawLine(at, from, ahead);
+    along(
+      taken,
+      s.lit + (1 - s.lit) * over,
+      ui.lerpDouble(sign, next == null ? sign : next.size / 2 + 5, t)!,
+    );
+    if (s.next case final n?) {
+      along(s.aheadAt(road, v), (1 - s.lit) * (1 - over), n.size / 2 + 5);
+    }
+    for (final g in s.gone) {
+      along(_pushed(g, v, slip), g.lit * (1 - over), sign);
+    }
+    if (s.previews.firstOrNull case final p? when over < 1) {
+      final to = taken.to + low;
+      canvas.drawLine(
+        to - const Offset(0, SongRoad.signSize / 2 + 8),
+        Offset(to.dx, h + slip - p.up + p.size / 2 + 5),
+        seen(s.lit * (1 - over)),
+      );
+    }
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1413,6 +2011,7 @@ class _Drive extends CustomPainter {
       colors.accent.withValues(alpha: .28 + .34 * moving),
       4,
     )..strokeCap = StrokeCap.butt;
+    if (swing case final s?) _turning(canvas, at, s, trip.value, ahead);
     final next = road.stops.firstOrNull;
     final p = picked == null || picked! >= road.turns.length
         ? 0.0
@@ -1429,7 +2028,9 @@ class _Drive extends CustomPainter {
       straight,
       Curves.easeOut.transform(intro.value),
     )!;
-    if (to < at.dy) canvas.drawLine(at, Offset(x, to), ahead);
+    if (to < at.dy && swing == null) {
+      canvas.drawLine(at, Offset(x, to), ahead);
+    }
     if (p > 0) {
       final t = road.turns[picked!];
       final metric = _curve(t).computeMetrics().first;
