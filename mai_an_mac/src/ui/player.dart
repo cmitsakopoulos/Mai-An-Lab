@@ -117,9 +117,10 @@ export function renderMini(s) {
   const canQ = mac || rpcCan(app.S, 'player.copies'), stage = (n.stream && n.stream.stage) || '',
     making = stage === 'converting', waits = making || !!n.turning || stage === 'linking' || stage === 'waking' || stage === 'starting',
     // While the copy is made the original's name stays, as on the phone.
-    small = !!n.optimised && !making, file = fileSays(n),
+    // Once it is made and on its way it is the copy's.
+    into = stage === 'starting' && n.stream.into, small = (!!n.optimised || !!into) && !making, file = fileSays(n),
     qWord = small ? 'OPTIMISED' : n.optimised || streamed(n) ? 'ORIGINAL' : 'QUALITY',
-    qType = (small ? n.label : file) || 'Choose';
+    qType = (small ? into || n.label : file) || 'Choose';
   const qb = $('miniQual');
   qb.hidden = !canQ;
   const qKey = qWord + '|' + qType;
@@ -190,7 +191,7 @@ function fromSays(n) {
 // ── Where it plays: this Mac or the phone, the queue handed over ──
 function outputItems() {
   const n = app.NP, mac = isMac(), can = phoneCan('play_paths');
-  const on = n && n.path ? (n.playing ? 'Playing now' : 'Paused here') : 'Songs play here', other = n && n.path ? 'Move the music here' : 'Play songs here';
+  const on = n && n.path ? (n.playing ? 'Playing now' : 'Paused here') : 'Songs play here', other = 'Play here';
   const tile = (label, why, ico, chosen, to) => ({label, sub: chosen ? on : other, why: chosen ? null : why, icon: ico, on: chosen, run: () => switchOutput(to)});
   return [
     tile('This computer', onServer() ? 'Nothing plays on the server' : '', 'mac', mac, 'mac'),
@@ -298,13 +299,17 @@ async function streamOptimised(b) {
 
 /// The quality button while a streamed song gets ready: colour fills it
 /// while its Optimised copy is made and stays around the middle, as how far
-/// the copy is isn't known. Any other wait is a light passing over it. When
+/// the copy is isn't known. While the song is on its way a light fills it
+/// from the left, by how much came. Any other wait is a light passing over. When
 /// the same song turns from Original into Optimised, or back ([word]), one
 /// sweep brings the new name. The words are in the menu.
 function paintMaking(qb, n, making, waits, word) {
   const was = qb._shown;
   qb.classList.toggle('making', making);
-  qb.classList.toggle('waits', waits && !making);
+  const got = !making && waits && n.stream && n.stream.stage === 'starting' ? n.stream.arrived : null;
+  qb.classList.toggle('arrives', got != null);
+  if (got != null) qb.style.setProperty('--got', Math.round(got * 100) + '%');
+  qb.classList.toggle('waits', waits && !making && got == null);
   qb._shown = {path: n.path, word};
   if (making) { qb.classList.remove('made'); return; }
   if (!was || was.path !== n.path || was.word === word || was.word === 'QUALITY') return;

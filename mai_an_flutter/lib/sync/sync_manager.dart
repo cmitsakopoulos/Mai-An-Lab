@@ -1223,6 +1223,10 @@ class CompanionSyncManager extends ChangeNotifier {
       return now;
     }
 
+    // The first part's way here, for the player to show.
+    void Function(int got, int of)? tells(SongCopy copy, int start) =>
+        start == 0 ? (got, of) => streamer?.arrives(copy, got, of) : null;
+
     // One part from [to]: a failure that isn't the computer's answer (an
     // HTTP status) is the link's, noted for [live].
     Future<({Uint8List bytes, int total})> part(
@@ -1253,6 +1257,7 @@ class CompanionSyncManager extends ChangeNotifier {
             start: start,
             length: length,
             holder: holder,
+            onBytes: tells(copy, start),
             timeout: Duration(seconds: holder != null ? 45 : 20),
           ),
         );
@@ -1275,6 +1280,7 @@ class CompanionSyncManager extends ChangeNotifier {
             length: length,
             as: as,
             holder: holder,
+            onBytes: tells(copy, start),
             // The end can be asked for while the rest is still made.
             timeout: Duration(seconds: start == 0 ? 120 : 60),
           ),

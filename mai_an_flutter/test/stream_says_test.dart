@@ -175,7 +175,7 @@ void main() {
     await tester.pump();
     // The original's name stays until the copy is ready.
     expect(find.text('FLAC 24/96'), findsOneWidget);
-    expect(find.text('Optimised'), findsNothing);
+    expect(find.text('Opus 256'), findsNothing);
     for (var i = 0; i < 4; i++) {
       await tester.pump(const Duration(milliseconds: 120));
       await _shot(tester, 'pill_$i');
@@ -194,12 +194,7 @@ void main() {
     expect(find.text(making), findsOneWidget);
     await _shot(tester, 'menu_making');
     // Ready with the menu open: it says so, and the pill has settled.
-    status = const StreamStatus(
-      stage: StreamStage.playing,
-      from: 'Studio Mac',
-      ahead: 60,
-      until: .3,
-    );
+    status = status!.arriving(0, 100);
     changes.value++;
     await tester.pump();
     for (var i = 4; i < 8; i++) {
@@ -208,10 +203,26 @@ void main() {
     }
     await seen(tester);
     expect(find.text(making), findsNothing);
-    expect(find.text('From Studio Mac'), findsOneWidget);
+    expect(find.text('Getting the song from Studio Mac…'), findsOneWidget);
     await tester.tapAt(const Offset(200, 40));
+    await seen(tester);
+    // Made, and on its way: the copy's name, and how much of it came.
+    expect(find.text('Opus 256'), findsOneWidget);
+    expect(find.text('FLAC 24/96'), findsNothing);
+    for (final part in [25, 60, 90]) {
+      status = status!.arriving(part, 100);
+      await seen(tester);
+      await _shot(tester, 'pill_comes_$part');
+    }
+    status = const StreamStatus(
+      stage: StreamStage.playing,
+      from: 'Studio Mac',
+      ahead: 60,
+      until: .3,
+    );
+    changes.value++;
     await tester.pumpAndSettle();
-    expect(find.text('Optimised'), findsOneWidget);
+    expect(find.text('Opus 256'), findsOneWidget);
     expect(find.text('FLAC 24/96'), findsNothing);
     await _shot(tester, 'pill_done');
     await tester.pumpWidget(const SizedBox());
@@ -231,7 +242,7 @@ void main() {
     changes.value++;
     await seen(tester);
     expect(find.text('FLAC 24/96'), findsOneWidget);
-    expect(find.text('Optimised'), findsNothing);
+    expect(find.text('Opus 256'), findsNothing);
     status = null;
     changes.value++;
     await tester.pumpAndSettle();
@@ -332,7 +343,7 @@ void main() {
     streamsAs = 'Opus 256';
     await tester.pumpWidget(app(NowPlaying(player: p)));
     await seen(tester);
-    expect(find.text('Optimised'), findsOneWidget, reason: 'the pill');
+    expect(find.text('Opus 256'), findsOneWidget, reason: 'the pill');
     Future<void> open() async {
       await tester.tap(find.byType(QualityButton));
       await tester.pumpAndSettle();
@@ -460,7 +471,7 @@ void main() {
       {'op': 'quality', 'quality': 'opus_256k'},
     ]);
     expect(picked, isEmpty, reason: 'this phone\'s own stays as it is');
-    expect(find.text('Optimised'), findsOneWidget, reason: 'the pill');
+    expect(find.text('Opus 256'), findsOneWidget, reason: 'the pill');
     expect(find.byIcon(Icons.tune_rounded), findsOneWidget);
 
     await open();

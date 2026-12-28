@@ -1044,7 +1044,8 @@ class CompanionClient {
   /// [path]: `[start, start + length)`, cut at the end of the file, with
   /// the file's size. Throws [CompanionHttpError] (404: it has no such
   /// file). [as]: `aac256` for a copy the computer converts first (5.3
-  /// R7); 409 when it can't.
+  /// R7); 409 when it can't. [onBytes] hears how much of the part is here,
+  /// first with 0 when the computer starts to send it.
   Future<({Uint8List bytes, int total})> fileRange({
     String? sha,
     String? loc,
@@ -1053,6 +1054,7 @@ class CompanionClient {
     required int length,
     String? as,
     String? holder,
+    void Function(int got, int of)? onBytes,
     Duration timeout = const Duration(seconds: 20),
   }) async {
     const at = '/api/v1/file';
@@ -1084,7 +1086,11 @@ class CompanionClient {
           'bytes=$start-${start + length - 1}',
         );
         final resp = await req.close();
-        final r = await _Reply.read(resp, null);
+        final r = await _Reply.read(
+          resp,
+          null,
+          onBytes: resp.statusCode == 206 ? onBytes : null,
+        );
         if (r.status == 206 || r.status == 200) {
           final range = resp.headers.value(HttpHeaders.contentRangeHeader);
           final total = range == null
@@ -1206,11 +1212,17 @@ class _Reply {
   final List<int> body;
 
   /// [stall] bounds each wait for the next chunk (aiohttp `sock_read`).
-  static Future<_Reply> read(HttpClientResponse resp, Duration? stall) async {
+  static Future<_Reply> read(
+    HttpClientResponse resp,
+    Duration? stall, {
+    void Function(int got, int of)? onBytes,
+  }) async {
     final chunks = stall == null ? resp : resp.timeout(stall);
     final bytes = BytesBuilder(copy: false);
+    onBytes?.call(0, resp.contentLength);
     await for (final c in chunks) {
       bytes.add(c);
+      onBytes?.call(bytes.length, resp.contentLength);
     }
     return _Reply(resp.statusCode, bytes.takeBytes());
   }

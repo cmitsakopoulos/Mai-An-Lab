@@ -8,9 +8,10 @@ import '../../ui/tokens.dart';
 /// The quality pill's inside while a streamed song gets ready (5.3). While
 /// its Optimised copy is made, colour fills the pill behind the original's
 /// name. How far the copy is isn't known, so the colour stays around the
-/// middle until the song is ready; only then it goes all the way, and one
-/// sweep turns "FLAC 24/96" into "Optimised". Any other wait is a light that
-/// passes over the pill. No words: they are in the menu behind it.
+/// middle until it is made; only then it goes all the way, and one sweep
+/// turns "FLAC 24/96" into "Opus 256". While the song is on its way a light
+/// fills the pill from the left, by how much really came. Any other wait is
+/// a light that passes over it. No words: they are in the menu behind it.
 class QualityMorph extends StatefulWidget {
   const QualityMorph({
     super.key,
@@ -20,10 +21,14 @@ class QualityMorph extends StatefulWidget {
     required this.style,
     required this.accent,
     required this.child,
+    this.arrived,
   });
 
   /// What the song waits for, null for nothing.
   final StreamStage? stage;
+
+  /// How much of the song's first part came, while it is on the way.
+  final double? arrived;
 
   /// The original's name, null when it isn't known.
   final String? from;
@@ -63,7 +68,14 @@ class _QualityMorphState extends State<QualityMorph>
     duration: const Duration(milliseconds: 1600),
   );
 
-  bool _making = false;
+  /// How far the song's first part is, and how strong that shows.
+  late final _got = AnimationController(vsync: this);
+  late final _gotTint = AnimationController(
+    vsync: this,
+    duration: Tokens.motionSlow,
+  );
+
+  bool _making = false, _coming = false;
 
   /// The names it goes between, and the wider one's width; null when no copy
   /// is made.
@@ -89,6 +101,8 @@ class _QualityMorphState extends State<QualityMorph>
     _sweep.dispose();
     _tint.dispose();
     _light.dispose();
+    _got.dispose();
+    _gotTint.dispose();
     super.dispose();
   }
 
@@ -109,8 +123,10 @@ class _QualityMorphState extends State<QualityMorph>
       _making = false;
       _finish();
     }
+    _arrive(stage == StreamStage.starting ? widget.arrived : null);
     final waits =
         !making &&
+        !_coming &&
         _names == null &&
         stage != null &&
         stage != StreamStage.playing &&
@@ -119,6 +135,26 @@ class _QualityMorphState extends State<QualityMorph>
       _light.repeat();
     } else if (!waits && _light.isAnimating) {
       _light.reset();
+    }
+  }
+
+  /// The first part is [part] here; null once it is, or isn't on the way.
+  void _arrive(double? part) {
+    const step = Duration(milliseconds: 450);
+    if (part != null) {
+      if (!_coming) {
+        _coming = true;
+        _got.value = 0;
+        _gotTint.value = 1;
+      }
+      // Never back: a part asked for again catches up first.
+      if (part > _got.value) {
+        _got.animateTo(part, duration: _still ? Duration.zero : step);
+      }
+    } else if (_coming) {
+      _coming = false;
+      _got.animateTo(1, duration: _still ? Duration.zero : step ~/ 2);
+      _gotTint.reverse();
     }
   }
 
@@ -190,6 +226,8 @@ class _QualityMorphState extends State<QualityMorph>
           front: _front,
           tint: _tint,
           light: _light,
+          got: _got,
+          gotTint: _gotTint,
           morphs: names != null,
           accent: widget.accent,
           base: context.tones.text,
@@ -245,12 +283,14 @@ class _PillPainter extends CustomPainter {
     required this.front,
     required this.tint,
     required this.light,
+    required this.got,
+    required this.gotTint,
     required this.morphs,
     required this.accent,
     required this.base,
-  }) : super(repaint: Listenable.merge([front, tint, light]));
+  }) : super(repaint: Listenable.merge([front, tint, light, got, gotTint]));
 
-  final Animation<double> front, tint, light;
+  final Animation<double> front, tint, light, got, gotTint;
   final bool morphs;
   final Color accent, base;
 
@@ -280,6 +320,15 @@ class _PillPainter extends CustomPainter {
               ],
               stops: [0, math.max(0, 1 - soft / x), 1],
             ).createShader(behind),
+        )
+        ..restore();
+    } else if (gotTint.value > 0) {
+      canvas
+        ..save()
+        ..clipRRect(shape)
+        ..drawRect(
+          Rect.fromLTWH(0, 0, size.width * got.value, size.height),
+          Paint()..color = base.withValues(alpha: .2 * gotTint.value),
         )
         ..restore();
     } else if (light.value > 0) {

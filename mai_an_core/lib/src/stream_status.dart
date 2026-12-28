@@ -33,6 +33,8 @@ class StreamStatus {
     this.behind = false,
     this.original = false,
     this.file,
+    this.into,
+    this.arrived,
   });
 
   /// The status of [s] playing at [position] (seconds). [waiting]: the
@@ -89,6 +91,24 @@ class StreamStatus {
   /// What the original is, "FLAC 24/96": also while a copy of it plays.
   final String? file;
 
+  /// What the Optimised copy is, "Opus 256", while it is made and sent.
+  final String? into;
+
+  /// How much of the first part came, as a fraction, while it is on the way
+  /// ([StreamStage.starting]). Null: not known.
+  final double? arrived;
+
+  /// The first part is on the way, [got] of [of] bytes here: a copy that
+  /// was being made is made by then.
+  StreamStatus arriving(int got, int of) => StreamStatus(
+    stage: StreamStage.starting,
+    from: from,
+    original: original,
+    file: file,
+    into: into,
+    arrived: of <= 0 ? null : (got / of).clamp(0.0, 1.0),
+  );
+
   /// With this much ahead a slow link isn't worth a word.
   static const enough = 20.0;
 
@@ -120,12 +140,13 @@ class StreamStatus {
   }
 
   /// [toJson] as another device sent it: the fields known, of the right
-  /// kind. Null when it isn't one.
+  /// kind. Null when it isn't one. Not [arrived]: it is old when it comes.
   static Map<String, Object?>? read(Object? v) {
     if (v is! Map || !StreamStage.values.any((s) => s.name == v['stage'])) {
       return null;
     }
     final words = v['words'], until = v['until'], file = v['file'];
+    final into = v['into'];
     return {
       'stage': v['stage'],
       if (words is String && words.isNotEmpty)
@@ -134,6 +155,7 @@ class StreamStatus {
       if (v['easier'] == true) 'easier': true,
       if (until is num && until.isFinite) 'until': until.clamp(0, 1),
       if (file is String && file.isNotEmpty && file.length <= 40) 'file': file,
+      if (into is String && into.isNotEmpty && into.length <= 40) 'into': into,
     };
   }
 
@@ -144,5 +166,7 @@ class StreamStatus {
     if (easier) 'easier': true,
     'until': ?until,
     'file': ?file,
+    'into': ?into,
+    'arrived': ?arrived,
   };
 }

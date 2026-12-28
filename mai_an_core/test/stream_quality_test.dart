@@ -297,7 +297,7 @@ void main() {
       m = mine.menu(relayed: false, metered: true);
       expect(
         (ticked(m), m.yours, m.setting),
-        ('Original', true, 'Optimised: this network is metered'),
+        ('Original', true, 'Optimised: metered network'),
       );
       m = mine.menu(relayed: false, metered: true, pinned: true);
       expect(ticked(m), isNull);
@@ -355,6 +355,27 @@ void main() {
       final stuck = at(waiting: true, ahead: 0);
       expect(stuck.words, 'Waiting for more of the song from Studio');
       expect((stuck.trouble, stuck.easier), (true, false));
+    });
+
+    test('a copy that is made and on its way, and how much of it came', () {
+      const making = StreamStatus(
+        stage: StreamStage.converting,
+        from: 'Studio',
+        file: 'FLAC 24/96',
+        into: 'Opus 256',
+      );
+      final comes = making.arriving(32, 128);
+      expect(comes.words, 'Getting the song from Studio…');
+      expect((comes.arrived, comes.into), (.25, 'Opus 256'));
+      expect(comes.toJson()['arrived'], .25);
+      expect(making.arriving(9, -1).arrived, isNull, reason: 'size unknown');
+      // Another device hears what it becomes, not how far it was back then.
+      expect(StreamStatus.read(comes.toJson()), {
+        'stage': 'starting',
+        'words': 'Getting the song from Studio…',
+        'file': 'FLAC 24/96',
+        'into': 'Opus 256',
+      });
     });
 
     test('as another device sent it: only what is known', () {

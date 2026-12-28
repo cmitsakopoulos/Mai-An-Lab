@@ -530,7 +530,8 @@ body.has-mini .content{padding-bottom:140px}
 #miniQual.making::before{opacity:1;animation:qualIn .7s cubic-bezier(.2,.8,.2,1) both,qualRest 1.1s .7s ease-in-out infinite alternate}
 #miniQual.made::before{animation:qualOut .9s ease-in-out both}
 #miniQual.made small,#miniQual.made .q-type{-webkit-mask:linear-gradient(90deg,#000 45%,transparent 55%) 0 0/220% 100% no-repeat;mask:linear-gradient(90deg,#000 45%,transparent 55%) 0 0/220% 100% no-repeat;animation:qualName .42s ease-in-out both}
-#miniQual.waits::before,#miniOn.waits::before{opacity:1;inset:0 30% 0 0;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--ink) 18%,transparent),transparent);animation:qualLight 1.6s linear infinite}
+#miniQual.arrives:not(.made)::before{opacity:1;inset:0 auto 0 0;width:var(--got,0%);transform:none;background:color-mix(in srgb,var(--ink) 17%,transparent);transition:width .4s linear}
+#miniQual.waits:not(.made)::before,#miniOn.waits::before{opacity:1;inset:0 30% 0 0;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--ink) 18%,transparent),transparent);animation:qualLight 1.6s linear infinite}
 @keyframes qualIn{from{transform:translateX(-101%)}to{transform:translateX(-40%)}}
 @keyframes qualRest{from{transform:translateX(-40%)}to{transform:translateX(-60%)}}
 @keyframes qualOut{from{opacity:1;transform:translateX(-50%)}47%{opacity:1;transform:none}to{opacity:0;transform:none}}

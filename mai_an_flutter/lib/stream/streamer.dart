@@ -536,10 +536,23 @@ class SongStreamer extends ChangeNotifier {
         from: p?.sources.firstOrNull?.name ?? p?.copy?.deviceName ?? _awaited,
         original: p != null && p.variant == null,
         file: p?.copy?.label,
+        into: p?.variant == null ? null : p!.label,
       ),
     );
     // The player shows it at once: a copy can be ready in a second.
     notifyListeners();
+  }
+
+  /// The first part of [copy] is on the way, [got] of [of] bytes here. For
+  /// the song being opened: its Optimised copy is made then, and what is
+  /// left of the wait is the connection's.
+  void arrives(SongCopy copy, int got, int of) {
+    final o = _opening, p = o == null ? null : _plans[o.uid]?.copy;
+    if (o == null || p == null || streamKey(p) != streamKey(copy)) return;
+    final made = o.status.stage == StreamStage.converting;
+    _opening = (uid: o.uid, status: o.status.arriving(got, of));
+    // How far it is, the player asks by itself.
+    if (made) notifyListeners();
   }
 
   /// The device waited for while none is connected, as named by its copies.

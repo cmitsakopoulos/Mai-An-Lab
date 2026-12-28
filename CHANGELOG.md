@@ -252,8 +252,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   and the next song comes in the new one too. This replaces the list of
   formats on both devices.
 - **You can see how a streamed song is doing** (phone and Companion). While
-  its Optimised copy is made, colour fills the quality button, and its name
-  changes when the copy is ready. A light passes over the button while the
+  its Optimised copy is made, colour fills the quality button; its name
+  changes to "Opus 256" when the copy is made. Then a light fills it by how
+  much of the start has arrived. A light passes over the button while the
   device is reached. The seek bar's lighter part is what has arrived. Words
   come only for trouble, or once a wait passes five seconds. When the
   original is too much for the connection, one tap switches to Optimised.

@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show CopyChoice, FormatProfile, QualityMenu, StreamQuality, sizeLabel;
+    show CopyChoice, FormatProfile, QualityMenu, sizeLabel;
 
 import '../../library/playlist_actions.dart';
 import '../../settings/friend_cards_ui.dart' show cardFriends, sendToFriend;
@@ -361,7 +361,8 @@ class _QualityButtonState extends State<QualityButton> {
     if (PlayerTransport(widget.player).remote case final computer?) {
       final now = computer.now;
       final label = [
-        if (now?['optimised'] == true) 'Optimised',
+        // The copy being made for it there.
+        if (now?['stream'] case {'into': final String into}) into,
         now?['label'],
         now?['format'],
       ].whereType<String>().where((s) => s.isNotEmpty).firstOrNull;
@@ -401,11 +402,12 @@ class _QualityButtonState extends State<QualityButton> {
         if (e.chosen) streamsAt = e.title;
       }
       final yours = q != null && q.yours && streamsAt != null;
-      // What plays, in the words of the menu: a file streamed as it is says
-      // which it is.
-      final label = widget.player.streamsAs?.call(_path ?? '') != null
-          ? StreamQuality.words(StreamQuality.optimised)
-          : now?.title ?? streamsAt ?? 'Quality';
+      // What plays, by its type: "FLAC 24/96", or "Opus 256" for a copy.
+      final label =
+          widget.player.streamsAs?.call(_path ?? '') ??
+          now?.title ??
+          streamsAt ??
+          'Quality';
       final choice = q != null || list.where((c) => c.playable).length > 1;
       final can = widget.player.copyChoices != null;
       // Quiet beside the controls; lit only by a choice of one's own.
@@ -484,6 +486,7 @@ class _QualityButtonState extends State<QualityButton> {
                   child: QualityMorph(
                     key: ValueKey(song),
                     stage: says.stage,
+                    arrived: says.arrived,
                     from: from,
                     to: label,
                     style: style,
@@ -543,12 +546,7 @@ class _QualityText extends StatelessWidget {
 List<PlayPlace> _placesOf(PlayerController player) =>
     player.playPlaces?.call() ??
     const <PlayPlace>[
-      (
-        name: 'This phone',
-        detail: 'Move the music here',
-        here: true,
-        why: null,
-      ),
+      (name: 'This phone', detail: 'Play here', here: true, why: null),
     ];
 
 bool _isOn(PlayPlace x, String? on) =>

@@ -11,7 +11,8 @@ import 'player_transport.dart';
 /// What the player shows of a streamed song: its [stage], how it does in
 /// [full] (for the menus; null: nothing to say), the [words] worth a line on
 /// the player itself, whether there is [trouble], whether Optimised would
-/// help ([easier]), and how far the song is here, as a fraction ([until]).
+/// help ([easier]), how far the song is here, as a fraction ([until]), and
+/// before it plays how much of its first part came ([arrived]).
 typedef StreamView = ({
   StreamStage? stage,
   String? full,
@@ -19,6 +20,7 @@ typedef StreamView = ({
   bool trouble,
   bool easier,
   double? until,
+  double? arrived,
 });
 
 /// How the song playing streams (5.3), here or on the computer that plays:
@@ -43,6 +45,7 @@ class StreamSays extends ValueNotifier<StreamView> {
     trouble: false,
     easier: false,
     until: null,
+    arrived: null,
   );
   static const every = Duration(milliseconds: 500);
 
@@ -105,6 +108,7 @@ class StreamSays extends ValueNotifier<StreamView> {
             trouble: false,
             easier: false,
             until: now.until,
+            arrived: now.arrived,
           );
   }
 
@@ -120,6 +124,7 @@ class StreamSays extends ValueNotifier<StreamView> {
         trouble: s['trouble'] == true,
         easier: s['easier'] == true && computer.canPick,
         until: (s['until'] as num?)?.toDouble(),
+        arrived: null,
       );
     }
     final StreamStatus? s = player.streamStatus?.call();
@@ -132,6 +137,7 @@ class StreamSays extends ValueNotifier<StreamView> {
             trouble: s.trouble,
             easier: s.easier && player.pickQuality != null,
             until: s.until,
+            arrived: s.arrived,
           );
   }
 

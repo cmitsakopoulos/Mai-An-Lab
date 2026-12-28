@@ -431,12 +431,15 @@ void main() {
 
       // By its location and path, as the catalogue names it.
       final c = copies.single;
+      final heard = <(int, int)>[];
       final part = await client.fileRange(
         loc: c.locationUid,
         path: c.path,
         start: 100,
         length: 50,
+        onBytes: (got, of) => heard.add((got, of)),
       );
+      expect((heard.first, heard.last), ((0, 50), (50, 50)));
       expect(part.total, bytes.length);
       expect(part.bytes, bytes.sublist(100, 150));
       await expectLater(

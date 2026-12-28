@@ -882,7 +882,7 @@ void main() {
     var menu = st.qualityMenu();
     expect(menu.yours, isFalse);
     expect(ticked(), 'Optimised');
-    expect(menu.setting, 'Optimised: this network is metered');
+    expect(menu.setting, 'Optimised: metered network');
     expect(menu.picks.map((e) => e.title), ['Original', 'Optimised']);
 
     // A pick holds: every song after asks for it.
@@ -991,6 +991,7 @@ void main() {
       final cache = StreamCache(await Directory.systemTemp.createTemp('opus'));
       final asks = <String>[];
       final said = <String?>[];
+      double? arrived;
       var opus = true;
       late final SongStreamer st;
       st = SongStreamer(
@@ -1012,7 +1013,17 @@ void main() {
             fetchConverted: (c, s, n, as) {
               if (s == 0) said.add(st.status('u')?.words);
               if (s == 0) asks.add(as);
-              if (makes.contains(as)) return FakeHolder(lite).fetch(s, n);
+              if (makes.contains(as)) {
+                if (s == 0) {
+                  // It starts to send: made, and on its way.
+                  st.arrives(copy(file: 9, device: 'mac', sha: 'other'), 1, 2);
+                  said.add(st.status('u')?.words);
+                  st.arrives(c, 300, 900);
+                  said.add(st.status('u')?.words);
+                  arrived = st.status('u')?.arrived;
+                }
+                return FakeHolder(lite).fetch(s, n);
+              }
               opus = false;
               throw const StreamFailed('Unknown quality');
             },
@@ -1030,6 +1041,12 @@ void main() {
       expect(said.first, 'Making the Optimised copy on Studio Mac…');
       if (label == null) {
         expect(said.last, 'Getting the song from Studio Mac…');
+      } else {
+        expect(said.sublist(said.length - 2), [
+          'Making the Optimised copy on Studio Mac…',
+          'Getting the song from Studio Mac…',
+        ]);
+        expect(arrived, closeTo(1 / 3, .001));
       }
       final now = st.status('u')!;
       expect((now.stage, now.words), (StreamStage.playing, null));

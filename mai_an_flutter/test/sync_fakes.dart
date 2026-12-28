@@ -113,6 +113,7 @@ class FakeCompanionClient extends CompanionClient {
     required int length,
     String? as,
     String? holder,
+    void Function(int got, int of)? onBytes,
     Duration timeout = const Duration(seconds: 20),
   }) async {
     _reach();

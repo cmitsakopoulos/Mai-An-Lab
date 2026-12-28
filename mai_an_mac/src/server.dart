@@ -1108,6 +1108,9 @@ class CompanionServer {
               start: start,
               end: start + length - 1,
               background: background,
+              onBytes: background || start != 0
+                  ? null
+                  : (got, of) => playback.arrives(c, got, of),
             );
             return (
               bytes: r.bytes is Uint8List
@@ -1132,6 +1135,9 @@ class CompanionServer {
                       end: start + length - 1,
                       as: as,
                       background: background,
+                      onBytes: background || start != 0
+                          ? null
+                          : (got, of) => playback.arrives(c, got, of),
                     );
                   } on PeerError catch (e) {
                     if (e.status == 409) _noConvert.add(p.uid);

@@ -795,7 +795,7 @@ class StreamQuality {
     if (!metered) return 'this network has no data limit';
     return originalsMetered
         ? 'your setting for mobile data'
-        : 'this network is metered';
+        : 'metered network';
   }
 
   /// "7 MB".

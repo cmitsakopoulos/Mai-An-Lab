@@ -464,6 +464,7 @@ class Peers {
   /// named by its hash [sha] or by location id [loc] and [path]. Returns
   /// the bytes, the file's whole size and its hash when [p] says it.
   /// Throws [PeerError] when it has no such file or can't be reached.
+  /// [onBytes] hears how much is here, first with 0 when [p] starts to send.
   Future<({List<int> bytes, int total, String? sha})> fetchRange(
     Peer p, {
     String? sha,
@@ -473,6 +474,7 @@ class Peers {
     required int end,
     String? as,
     bool background = false,
+    void Function(int got, int of)? onBytes,
   }) async {
     final c = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
@@ -503,9 +505,12 @@ class Peers {
       final resp = await req.close().timeout(
         Duration(seconds: as != null && start == 0 ? 120 : 30),
       );
+      final tell = resp.statusCode == 206 ? onBytes : null;
+      tell?.call(0, resp.contentLength);
       final out = BytesBuilder(copy: false);
       await for (final chunk in resp.timeout(const Duration(minutes: 1))) {
         out.add(chunk);
+        tell?.call(out.length, resp.contentLength);
       }
       if (resp.statusCode == 401) {
         throw const PeerError('Not paired any more: pair again');

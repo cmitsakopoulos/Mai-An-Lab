@@ -469,7 +469,13 @@ Future<void> _livePhone(
       );
     }
     return StreamStatus(
-      stage: s < 4 ? StreamStage.converting : StreamStage.playing,
+      stage: s < 4
+          ? StreamStage.converting
+          : s < 8
+          ? StreamStage.starting
+          : StreamStage.playing,
+      into: 'Opus 256',
+      arrived: s < 4 || s >= 8 ? null : (s - 4) / 4,
       from: from,
       ahead: 60,
       until: min(1, s / 20),
@@ -628,7 +634,7 @@ Future<void> _livePhone(
             // The third song plays as the original: a pick of one's own.
             'yours': picked.isNotEmpty || i == 2,
             'auto': 'Optimised',
-            'setting': 'Optimised: this network is metered',
+            'setting': 'Optimised: metered network',
           },
       };
     }

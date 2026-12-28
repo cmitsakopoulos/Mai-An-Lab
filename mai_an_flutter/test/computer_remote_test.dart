@@ -1426,7 +1426,7 @@ void main() {
     await tester.pumpAndSettle();
     // One line each: where it plays, and what a tap does.
     expect(find.text('Playing now'), findsOneWidget);
-    expect(find.text('Move the music there'), findsOneWidget);
+    expect(find.text('Play here'), findsOneWidget);
     await tester.tap(find.text('Studio Mac'));
     await tester.runAsync(() async {
       for (var k = 0; k < 20 && !remote.active; k++) {

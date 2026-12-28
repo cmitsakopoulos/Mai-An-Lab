@@ -61,11 +61,11 @@ List<PlayPlace> playPlacesFor(
     companions.add((uid: connected, name: connectedName));
   }
   return [
-    (name: 'This phone', detail: 'Move the music here', here: true, why: null),
+    (name: 'This phone', detail: 'Play here', here: true, why: null),
     for (final d in companions)
       (
         name: d.name.isEmpty ? 'A computer' : d.name,
-        detail: 'Move the music there',
+        detail: 'Play here',
         here: false,
         why: d.uid != connected
             ? 'Connect to ${d.name.isEmpty ? 'it' : d.name} to play there'

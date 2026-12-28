@@ -719,7 +719,20 @@ class MacPlayback {
       from: plan.sources.firstOrNull?.name ?? plan.copy!.deviceName,
       original: plan.variant == null,
       file: plan.copy?.label,
+      into: plan.variant == null ? null : plan.label,
     );
+  }
+
+  /// The first part of [copy] is on the way, [got] of [of] bytes here, for
+  /// the songs being opened from it: an Optimised copy is made then.
+  void arrives(SongCopy copy, int got, int of) {
+    final key = streamKey(copy);
+    for (final ref in _stages.keys.toList()) {
+      final from = _openedAs[ref]?.copy;
+      if (from != null && streamKey(from) == key) {
+        _stages[ref] = _stages[ref]!.arriving(got, of);
+      }
+    }
   }
 
   /// How the song [ref] does as the page's player streams it: [at] seconds
