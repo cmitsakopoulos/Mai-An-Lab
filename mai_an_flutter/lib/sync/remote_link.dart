@@ -453,6 +453,23 @@ class RemoteLink extends ChangeNotifier {
     }
   }
 
+  /// Enrolls with a computer this phone isn't on (5.3 H2), so that it can be
+  /// reached from anywhere later: its id, or null. The one dialled now stays,
+  /// and a computer that serves another phone keeps that one.
+  Future<String?> enrollAt(CompanionClient c, Map<String, Object?> ping) async {
+    final p = ping['p2p'];
+    if (!available || p is! Map) return null;
+    try {
+      await _secret();
+      if (p['phone'] == myId) return p['id'] as String?;
+      if (p['phone'] != null) return null;
+      return (await c.p2pEnroll(myId!))['id'] as String?;
+    } catch (e) {
+      debugPrint('Remote link: enroll failed: $e');
+      return null;
+    }
+  }
+
   /// Pair with the Mac whose code was scanned: on success it is the Mac
   /// this phone dials, and the reply carries `token` and `server_name`.
   /// Throws [P2pError] with a message for the user.

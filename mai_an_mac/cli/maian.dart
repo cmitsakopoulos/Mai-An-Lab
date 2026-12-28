@@ -32,6 +32,7 @@ maian: Mai An Companion
                            closed (what the app icon on Linux runs).
   maian send FILE...       Queue audio files for the phone (while serve runs).
   maian status             What serve is doing right now.
+  maian pin                The PIN that pairs a device with this computer.
   maian publish APP.apk    Offer this build of the phone app (or its Soulseek
                            engine) to the phone.
   maian build              Build the phone app here and offer it to the
@@ -56,7 +57,8 @@ maian: Mai An Companion
 serve options
   --port N          Phone-facing port (default 8945)
   --ui-port N       Control page port (default 8946)
-  --pin NNNN        Use this pairing PIN instead of a random one
+  --pin NNNN        Use this pairing PIN (4 digits) instead of a random
+                    one; MAIAN_PIN does the same
   --receive-dir D   Where tracks sent from the phone are saved
   --home D          Where maian keeps its files
   --no-open         Don't open the browser
@@ -140,6 +142,8 @@ Future<void> main(List<String> args) async {
       exit(await _service(rest));
     case 'server':
       exit(await _serverMode(rest));
+    case 'pin':
+      exit(await _pin(_Args(rest)));
     case 'page-link':
       exit(await _pageLink(_Args(rest)));
     case 'help':
@@ -285,7 +289,7 @@ Choose 1, 2 or 3 (Enter for Mirror): ''');
     _ => null,
   };
   if (pick == null) {
-    stdout.writeln('Not answered: the control page will ask.');
+    stdout.writeln('Not answered: your phone or the control page will ask.');
     return true;
   }
   LibraryLayout.store(settings, pick);
@@ -333,7 +337,18 @@ Future<bool> _claim(MaiAnHome home) async {
   return true;
 }
 
+/// The environment's [name], or null when it is unset or empty.
+String? _env(String name) {
+  final v = Platform.environment[name]?.trim() ?? '';
+  return v.isEmpty ? null : v;
+}
+
 Future<int> _serve(_Args a) async {
+  final pin = a.opts['pin'] ?? _env('MAIAN_PIN');
+  if (pin != null && !RegExp(r'^[0-9]{4}$').hasMatch(pin)) {
+    stderr.writeln('The pairing PIN is 4 digits, such as 4821.');
+    return 64;
+  }
   final home = MaiAnHome.resolve(a.opts['home']);
   if (!await _claim(home)) {
     stderr.writeln('Mai An Companion is already running on ${home.root.path}.');
@@ -399,7 +414,7 @@ Future<int> _serve(_Args a) async {
     settings: settings,
     ffmpeg: ffmpeg,
     port: a.intOpt('port') ?? defaultPort,
-    pin: a.opts['pin'],
+    pin: pin,
     deviceName: await HostOs.current.computerName(),
     // Hidden, for tests: pairing by PIN even over loopback.
     trustLoopback: !a.flags.contains('no-trust-loopback'),
@@ -531,12 +546,20 @@ Future<int> _serve(_Args a) async {
   Soulseek engine ${server.updates.engineWatchDir == null ? 'drop its APK on the control page' : 'watching ${server.updates.engineWatchDir}'}
 ''');
   if (headless) {
-    // Until the page can be opened from another device (stage B2), it is
-    // reached through an SSH tunnel.
     stdout.writeln(
-      '''  Running as a server. To open the control page from another computer:
-    ssh -L ${ui.port}:127.0.0.1:${ui.port} you@this-computer
-  then open http://localhost:${ui.port}
+      server.setup.due
+          ? '''
+  A new server. On your phone: Hub → Devices & Sync → Add a computer → Find it
+  nearby, then the PIN above. The phone asks the rest.
+'''
+          : ui.remoteOn
+          ? '''
+  Running as a server. Its page opens from your phone (Hub → Devices & Sync), or
+  in another computer's browser with the link that this gives:
+    maian page-link
+'''
+          : '''
+  Running as a server. Its page is closed to other devices.
 ''',
     );
   }
@@ -871,6 +894,26 @@ Future<int> _status(_Args a) async {
   } on StateError catch (e) {
     stderr.writeln(e.message);
     return 1;
+  }
+}
+
+/// `maian pin`: what a new device asks for, once serve runs. The service was
+/// often started a moment ago (install.sh), so it waits a little for it.
+Future<int> _pin(_Args a) async {
+  final until = DateTime.now().add(const Duration(seconds: 10));
+  while (true) {
+    try {
+      final s = await _call(a, 'GET', '/api/state');
+      final ips = (s['ips'] as List? ?? const []).join(', ');
+      stdout.writeln('PIN ${s['pin']}  (${ips.isEmpty ? 'no network' : ips})');
+      return 0;
+    } on StateError catch (e) {
+      if (DateTime.now().isAfter(until)) {
+        stderr.writeln(e.message);
+        return 1;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
   }
 }
 

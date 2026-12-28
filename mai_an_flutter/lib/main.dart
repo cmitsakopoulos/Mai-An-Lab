@@ -131,6 +131,7 @@ import 'network/phone_journal.dart';
 import 'sync/routes_rpc.dart';
 import 'sync/rpc.dart';
 import 'sync/search_rpc.dart';
+import 'sync/server_setup_sheet.dart';
 import 'sync/settings_rpc.dart';
 import 'sync/stations_rpc.dart';
 import 'sync/sync_manager.dart';
@@ -587,6 +588,10 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
             call: c.soulseek,
             name: sync.macName('your computer'),
           );
+  };
+  sync.onServerAsks = () {
+    final at = _navigator.currentContext;
+    if (at != null) unawaited(showServerSetupSheet(at, sync));
   };
   sync.auditLog = RemoteAuditLog(file: File('$dataDir/remote_audit.jsonl'));
   sync.reporter = reporter;

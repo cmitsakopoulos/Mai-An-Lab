@@ -107,6 +107,15 @@ class LibrarySyncer {
     return _current = f;
   }
 
+  /// A round with [c], whichever computer is in use, once the one that is on
+  /// has ended.
+  Future<SyncReport?> alone(CompanionClient c) async {
+    while (_current != null) {
+      await _current;
+    }
+    return run(c);
+  }
+
   Future<SyncReport?> _rounds(
     CompanionClient c,
     bool Function()? stop,

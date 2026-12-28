@@ -12,6 +12,10 @@ services:
     # which a bridged network doesn't pass, and the page stays on this
     # host's 127.0.0.1:8946.
     network_mode: host
+    # The PIN your phone asks for, 4 digits of your own. Without it, a new one
+    # at each start (docker compose logs).
+    # environment:
+    #   MAIAN_PIN: "4821"
     volumes:
       - ./data:/data
       - /srv/music:/music

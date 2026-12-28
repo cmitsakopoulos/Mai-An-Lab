@@ -18,7 +18,9 @@ import '../ui/choice_menu.dart';
 /// its best file, as the catalogue knows it.
 
 /// "480 MB", "1.2 GB" or "12 kB".
-String sizeLabel(int bytes) => bytes >= 1 << 30
+String sizeLabel(int bytes) => bytes >= 1 << 40
+    ? '${(bytes / (1 << 40)).toStringAsFixed(1)} TB'
+    : bytes >= 1 << 30
     ? '${(bytes / (1 << 30)).toStringAsFixed(1)} GB'
     : bytes >= 1 << 20
     ? '${(bytes / (1 << 20)).toStringAsFixed(bytes >= 100 << 20 ? 0 : 1)} MB'

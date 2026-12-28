@@ -45,12 +45,18 @@ function deviceRow(d) {
     btn('Forget', () => forgetHere({id: d.id, uid: d.uid, name: d.name || 'this device'}), 'ghost small'));
 }
 
+/// How a device this computer has no link with gets one (5.3 H2).
+const waitsOn = d => d.kind === 'phone' ? 'connects by itself when it is next on your network'
+  : d.joining ? 'connects by itself when both are on'
+  : (d.can || []).includes('joins') ? 'connects by itself soon'
+  : 'has an older version: update it, or add it with its PIN';
+
 /// A device paired with another computer, or gone quiet.
 function otherRow(d) {
   return el('div', {class: 'row', style: 'gap:8px;padding:6px 0'},
     el('div', {class: 'grow'},
       el('div', {}, d.name || 'Device'),
-      el('div', {class: 'tiny mute'}, (d.kind === 'phone' ? 'Phone' : 'Computer') + (d.seen ? ' · last heard of ' + agoMs(d.seen) : ''))),
+      el('div', {class: 'tiny mute'}, (d.kind === 'phone' ? 'Phone' : 'Computer') + ' · ' + waitsOn(d) + (d.seen ? ' · last heard of ' + agoMs(d.seen) : ''))),
     btn('Forget', () => forgetHere({uid: d.uid, name: d.name || 'this device'}), 'ghost small'));
 }
 
@@ -72,7 +78,7 @@ function addForm() {
   row = el('div', {class: 'row', style: 'gap:8px;flex-wrap:wrap'}, address, pin, go,
     btn('Cancel', () => { open = false; draw(); }, 'ghost'));
   return el('div', {style: 'padding:10px 0'},
-    el('div', {class: 'small mute', style: 'padding-bottom:8px'}, 'On the other computer, open Settings → Household to see its address and PIN.'),
+    el('div', {class: 'small mute', style: 'padding-bottom:8px'}, 'On the other computer, open Settings → Household to see its address and PIN. Once is enough: your other devices then know it too, without its PIN.'),
     row);
 }
 
@@ -93,7 +99,7 @@ function draw() {
     el('div', {class: 'small', style: 'font-weight:600;padding-top:6px;border-top:1px solid var(--line)'}, ds.length ? 'Paired devices' : 'No device is paired'),
     ...ds.map(deviceRow),
     ...(info.others || []).length ? [
-      el('div', {class: 'small', style: 'font-weight:600;padding-top:10px;border-top:1px solid var(--line)'}, 'Not paired with this computer'),
+      el('div', {class: 'small', style: 'font-weight:600;padding-top:10px;border-top:1px solid var(--line)'}, 'Not connected to this computer yet'),
       ...info.others.map(otherRow)] : []);
 }
 

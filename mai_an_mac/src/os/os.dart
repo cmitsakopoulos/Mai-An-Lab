@@ -136,6 +136,19 @@ abstract class HostOs {
     }
   }
 
+  /// The disks a server's music can go on, but the system's own.
+  List<({String name, String path})> musicDisks() => drives();
+
+  /// Whether this user may write in the folder [path]. True when it can't
+  /// be told.
+  Future<bool> canWrite(String path) async {
+    try {
+      return (await Process.run('test', ['-w', path])).exitCode == 0;
+    } on ProcessException {
+      return true;
+    }
+  }
+
   // ── the desktop ──
 
   /// Open [target] (a folder, a file or a URL) the way the desktop would.
@@ -273,6 +286,46 @@ List<({String name, String path})> mountsIn(String root) {
   }
 }
 
+/// The disks in [mountinfo] (`/proc/self/mountinfo`) that can hold music,
+/// wherever they are mounted: not the system's, not read only, each once.
+List<({String name, String path})> disksIn(String mountinfo) {
+  final seen = <String>{};
+  final out = <({String name, String path})>[];
+  for (final line in mountinfo.split('\n')) {
+    final halves = line.split(' - ');
+    if (halves.length < 2) continue;
+    final f = halves.first.split(' '), g = halves[1].split(' ');
+    if (f.length < 6 || g.length < 2) continue;
+    final at = _unescape(f[4]);
+    if (!_diskTypes.contains(g[0]) ||
+        g[1].startsWith('/dev/loop') ||
+        f[5].split(',').contains('ro') ||
+        _systemPath.hasMatch(at) && !_mediaPath.hasMatch(at) ||
+        // The same folder of the same disk, mounted twice.
+        !seen.add('${f[2]} ${f[3]}')) {
+      continue;
+    }
+    out.add((name: at.split('/').last, path: at));
+  }
+  return out..sort((a, b) => a.path.compareTo(b.path));
+}
+
+const _diskTypes = {
+  'ext2', 'ext3', 'ext4', 'xfs', 'btrfs', 'zfs', 'f2fs', 'jfs', //
+  'bcachefs', 'ntfs', 'ntfs3', 'fuseblk', 'exfat', 'vfat', 'hfsplus',
+  'nfs', 'nfs4', 'cifs', 'smb3', 'fuse.mergerfs', 'virtiofs', '9p',
+};
+final _systemPath = RegExp(
+  r'^/(home)?$|^/(boot|dev|efi|etc|nix|opt|proc|root|run|snap|sys|tmp|usr|var)(/|$)',
+);
+final _mediaPath = RegExp(r'^/(run/media|var/mnt)/');
+
+/// Spaces, tabs and backslashes are written as octal in mountinfo.
+String _unescape(String s) => s.replaceAllMapped(
+  RegExp(r'\\([0-7]{3})'),
+  (m) => String.fromCharCode(int.parse(m[1]!, radix: 8)),
+);
+
 /// The mount point in [mountinfo] (`/proc/self/mountinfo`) that holds
 /// [path], or null.
 String? mountHolding(String mountinfo, String path) {
@@ -280,11 +333,7 @@ String? mountHolding(String mountinfo, String path) {
   for (final line in mountinfo.split('\n')) {
     final f = line.split(' ');
     if (f.length < 5) continue;
-    // Spaces, tabs and backslashes are written as octal.
-    final at = f[4].replaceAllMapped(
-      RegExp(r'\\([0-7]{3})'),
-      (m) => String.fromCharCode(int.parse(m[1]!, radix: 8)),
-    );
+    final at = _unescape(f[4]);
     if (best != null && at.length < best.length) continue;
     if (at == '/' || path == at || path.startsWith('$at/')) best = at;
   }

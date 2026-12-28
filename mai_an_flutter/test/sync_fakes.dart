@@ -9,6 +9,7 @@ import 'package:maian_native/maian_native.dart';
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/sync/discovery.dart';
+import 'package:mai_an_lab/sync/server_setup.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
 
 /// The Mac, as the fake clients see it.
@@ -22,6 +23,11 @@ class FakeMac {
 
   /// What its ping says it is (5.0 D2.1); null like a computer before 5.0.
   String? role;
+
+  /// What a new server asks (H2), and the answers it got; null: set up.
+  ServerSetup? setup;
+  final setupAnswers = <Map<String, Object?>>[];
+  Object? setupError;
   List<Map<String, Object?>> pending = [];
   final acked = <String>[];
   final pushed = <String>[];
@@ -61,6 +67,9 @@ class FakeMac {
 
   /// Its LAN addresses, as its ping names them over the tunnel.
   List<String>? lan;
+
+  /// Keys it let in without its PIN (5.3 H2).
+  final letIn = <String>{};
 
   /// Its catalogue uid and remote-link offer, as its ping says them.
   String? uid;
@@ -137,12 +146,27 @@ class FakeCompanionClient extends CompanionClient {
       'device': 'macOS',
       'role': ?mac.role,
       'features_version': 5,
-      'authorized': authToken == mac.token,
+      'authorized': authToken == mac.token || mac.letIn.contains(authToken),
       'lan': ?mac.lan,
       'uid': ?mac.uid,
       'p2p': ?mac.p2p,
       'keeps': ?mac.keeps,
+      if (mac.setup != null) 'setup': true,
     };
+  }
+
+  @override
+  Future<ServerSetup> serverSetup() async {
+    _reach();
+    return mac.setup ?? ServerSetup(name: mac.name, due: false);
+  }
+
+  @override
+  Future<void> setUpServer(Map<String, Object?> answer) async {
+    _reach();
+    mac.setupAnswers.add(answer);
+    if (mac.setupError case final e?) throw e;
+    mac.setup = null;
   }
 
   @override

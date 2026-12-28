@@ -60,8 +60,9 @@ shuffle, repeat and queue.
 
 ## How the phone connects
 
-On the phone, go to **Settings → Companion & Sync**. Pairing takes a 4-digit
-PIN once. After that the phone finds the Mac by itself, in this order:
+On the phone, go to **Hub → Devices & Sync**. Pairing takes a 4-digit PIN, once
+per new device: your other devices then let it in by themselves. After that the
+phone finds the Mac by itself, in this order:
 
 - **Wi-Fi.** The Mac broadcasts a beacon every 2 s on UDP 54545. On a phone
   hotspot it sends the beacon straight to the phone, because Android may drop
@@ -113,6 +114,11 @@ Soulseek works there as on any computer: the VPN has to be on, and Mai An
 checks it before every login. A Linux computer without a desktop is always
 the server.
 
+A new server needs no terminal after it is installed. On the phone, **Hub →
+Devices & Sync → Find it nearby** lists it. Type its PIN, then choose what it
+keeps and which disk its music goes on. The installer prints the PIN, and
+`maian pin` shows it again.
+
 ## Phone app updates
 
 The **Updates** page offers a build to the phone. You can drop an APK on the
@@ -140,6 +146,7 @@ maian send A.flac B.flac   # queue files for the phone (--quality original|aac_2
 maian publish app.apk      # offer a phone app or Soulseek engine build
 maian status
 maian server on|off        # make this computer the always-on server, or a Companion
+maian pin                  # the PIN a new device types
 maian quit                 # stop it, also one that hangs (maian stop is the same)
 maian mcp                  # MCP over stdio for Claude or another client (Settings → Other apps)
 maian --help               # every option (ports, --no-usb, --pin, --home, …)

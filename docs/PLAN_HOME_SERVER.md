@@ -1,7 +1,7 @@
 # A home server that keeps your music safe (plan)
 
-2026-12-28. H1 is agreed and built; H2 (join once) is not started. Backups are
-left to the user. It builds on what 5.0 made
+2026-12-28. H1 (safe to rely on) and H2 (join once) are built. Backups are left
+to the user. It builds on what 5.0 made
 ([PLAN_5.0.md](archive/PLAN_5.0.md)): the server role, Mirror, Docker and the
 Linux service all exist.
 
@@ -39,7 +39,7 @@ Not tried: two real computers, a real drive, Wi-Fi, or a large library.
    disk. **Fixed** (H1).
 3. **No check for space** before a song was fetched. **Fixed** (H1).
 4. **Every device pairs with every other by hand.** A phone, a laptop, a desktop
-   and a server is up to 6 PINs.
+   and a server is up to 6 PINs. **Fixed** (H2): 3, one for each device added.
 5. **The laptop has to be open.** On a Linux desktop its Companion stops with
    its last page, and new songs wait for it.
 
@@ -68,12 +68,50 @@ nothing was written in its place; two damaged files were found and had the right
 bytes again within 15 s of the laptop coming back. Not tried: a real drive being
 pulled out, a disk with real bad sectors, macOS, a large library.
 
+## H2: join once (built)
+
+**Pair a new device with one of yours, and the others let it in.**
+
+- The new device makes a random key for each other computer. It writes only that
+  key's SHA-256 in its own device record, which syncs like the rest of the
+  library. The computer it is meant for then accepts that key as if it had paired
+  the device itself. The key never passes through a third device.
+- Two computers each do this for the other. If one is off, it happens once it is
+  back.
+- A forgotten device stays out: being forgotten wins over any older record.
+- All devices must run this version. An older one is still paired by hand, and
+  the Household page says so.
+- A phone stays on one computer at a time. After pairing with a new one it
+  briefly visits the others on the same network, so they hear of it.
+
+**A server is found and set up from the phone.**
+
+- **Find it nearby** (Hub → Devices & Sync) also works while the phone is
+  connected, and lists a new server as such.
+- A new server still asks for its PIN: being on the same network isn't enough.
+  The installer prints it, `maian pin` shows it again, and `MAIAN_PIN` or `--pin`
+  sets it.
+- The phone then asks what the server keeps and where its music goes. It offers
+  only the disks the server itself lists, with their free space, and warns when
+  the library doesn't fit. This works only until the question is answered; later
+  changes are made on the server's own page.
+
+Tried on one PC, over its network address. Four real Companions took 3 PINs
+instead of 6 and all met in under 10 s, also one that had been off; one that was
+forgotten stayed out. The phone's real code, in a test, found a real new server,
+paired and set it up, and the server and the laptop met about 11 s later. Not
+tried: a real phone, two computers over Wi-Fi, from outside the home, Docker, or
+the installer.
+
+Not covered: the link from outside the home serves one phone per computer, so a
+second phone that joined this way reaches the other computers at home only.
+
 ## Proposed order
 
 | Step | What | Why then |
 |---|---|---|
 | H1 | **Safe to rely on** (built, above) | Before any real library goes on it |
-| H2 | **Join once**: a new device pairs with one of yours and is known to all; a server is found and set up from the phone, without a terminal | What anyone new to the app meets first |
+| H2 | **Join once** (built, above): a new device pairs with one of yours and is known to all; a server is found and set up from the phone, without a terminal | What anyone new to the app meets first |
 
 ## Open question
 

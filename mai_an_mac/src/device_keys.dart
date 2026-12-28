@@ -1,7 +1,6 @@
-import 'dart:convert';
 import 'dart:math';
 
-import 'package:crypto/crypto.dart';
+import 'package:mai_an_core/catalogue.dart' show deviceKeyHash, newDeviceKey;
 
 import 'home.dart';
 
@@ -50,9 +49,19 @@ class DeviceKeys {
   /// A new key for a device called [name]. A device that says its
   /// catalogue id ([uid]) and pairs again replaces its old key.
   String issue({required String name, String kind = 'phone', String? uid}) {
-    final key = base64Url
-        .encode(List.generate(32, (_) => _random.nextInt(256)))
-        .replaceAll('=', '');
+    final key = newDeviceKey(_random);
+    adopt(deviceKeyHash(key), name: name, kind: kind, uid: uid);
+    return key;
+  }
+
+  /// Takes a key by its [hash] alone: one made here, or one a device made
+  /// itself and had introduced (`Joining`).
+  void adopt(
+    String hash, {
+    required String name,
+    String kind = 'phone',
+    String? uid,
+  }) {
     final now = _clock().toUtc().toIso8601String();
     final all = _all;
     // Its wake ticket is the phone's, not the key's: it stays.
@@ -64,7 +73,7 @@ class DeviceKeys {
         return true;
       });
     }
-    all[_hash(key)] = {
+    all[hash] = {
       'name': name,
       'kind': kind,
       'uid': ?(uid == null || uid.isEmpty ? null : uid),
@@ -73,14 +82,13 @@ class DeviceKeys {
       'wake': ?wake,
     };
     _save(all);
-    return key;
   }
 
   /// The device holding [key], if it is paired here; marks it seen (at
   /// most once a minute: every request asks).
   Map<String, Object?>? check(String key) {
     if (key.isEmpty) return null;
-    final h = _hash(key);
+    final h = deviceKeyHash(key);
     final all = _all;
     final d = all[h];
     if (d == null) return null;
@@ -204,7 +212,4 @@ class DeviceKeys {
         if (wakeOf(id) case final w? when seen.add(w.ticket)) id,
     ];
   }
-
-  static String _hash(String key) =>
-      sha256.convert(utf8.encode(key)).toString();
 }

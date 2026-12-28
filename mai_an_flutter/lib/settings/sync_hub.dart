@@ -21,6 +21,8 @@ import '../sync/p2p_link.dart' show P2pLib;
 import '../sync/problem_reports.dart';
 import '../sync/qr_scan_page.dart';
 import '../sync/reachability.dart';
+import '../sync/server_setup.dart' show NearbyComputer;
+import '../sync/server_setup_sheet.dart';
 import '../sync/state_bundles.dart';
 import '../stream/streamer.dart';
 import '../sync/sync_manager.dart';
@@ -302,10 +304,47 @@ class SyncHubGroupState extends State<SyncHubGroup> {
 
   bool get _found => m.isConnected || m.pinPromptOpen;
 
-  /// The ways to add a computer, in one dropdown. Looking on this network
-  /// is for a phone with none connected: connected, [_find] measures.
+  /// The computers [_findNearby] found, until one is added.
+  List<NearbyComputer> _nearby = const [];
+
+  /// Looks for one more computer, beside those this phone has: a new server,
+  /// say. Which one is up to the user.
+  Future<void> _findNearby() async {
+    if (_finding) return;
+    setState(() {
+      _finding = true;
+      _nearby = const [];
+      _diag = '';
+    });
+    List<NearbyComputer> found;
+    try {
+      found = await m.findNearby();
+    } catch (e) {
+      debugPrint('Find nearby failed: $e');
+      found = const [];
+    }
+    if (!mounted) return;
+    _finding = false;
+    _nearby = found;
+    if (found.isEmpty) {
+      _showDiagnosis(
+        'No other computer answered. Mai An Companion has to run on it, on '
+        'the same Wi-Fi as this phone. Some networks keep devices apart: then '
+        'type its address, or scan its QR code.',
+      );
+    }
+    setState(() {});
+  }
+
+  Future<void> _pairNearby(NearbyComputer c) async {
+    final said = await m.connectManual(c.host, c.port);
+    if (mounted && !m.pinPromptOpen && !m.isConnected) _showDiagnosis(said);
+  }
+
+  /// The ways to add a computer, in one dropdown.
   Future<void> _addComputer(BuildContext row) async {
     final lib = widget.manager.remote?.lib;
+    final more = m.isConnected || m.known.all.isNotEmpty;
     final pick = await showAnchoredMenu<String>(
       row,
       width: 300,
@@ -318,15 +357,14 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             subtitle: 'On the computer’s page. Works from anywhere',
             leading: Icon(Icons.qr_code_scanner_rounded, size: 20),
           ),
-        if (!m.isConnected)
-          AnchoredMenuItem(
-            value: 'find',
-            label: 'Find it nearby',
-            subtitle: Theme.of(context).platform == TargetPlatform.iOS
-                ? 'On this network'
-                : 'On this network or the cable',
-            leading: const Icon(Icons.radar_rounded, size: 20),
-          ),
+        AnchoredMenuItem(
+          value: 'find',
+          label: 'Find it nearby',
+          subtitle: more || Theme.of(context).platform == TargetPlatform.iOS
+              ? 'On this network'
+              : 'On this network or the cable',
+          leading: const Icon(Icons.radar_rounded, size: 20),
+        ),
         const AnchoredMenuItem(
           value: 'ip',
           label: 'Type its address',
@@ -340,7 +378,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       case 'qr' when lib != null && !_finding:
         await _scanQr(lib);
       case 'find':
-        await _find();
+        await (more ? _findNearby() : _find());
       case 'ip':
         setState(() => _manual = true);
     }
@@ -437,6 +475,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       children: [
         SettingsAnchor(id: 'companion.sync', child: _statusTile()),
         ?_awayTile(),
+        ?_setupTile(),
         ?_relayTile(),
         ?_waitingTile(),
         if (widget.openSoulseekLab != null)
@@ -706,6 +745,17 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     }
     return (dim, 'Not connected · looks for your computer when Mai An is open');
   }
+
+  /// The server still asks what it keeps, and where.
+  Widget? _setupTile() => !m.serverAsks
+      ? null
+      : SettingsTile.nav(
+          key: const ValueKey('server-setup'),
+          leading: SettingsIcon(Icons.dns_rounded, color: context.warning),
+          title: 'Set up ${m.macName('the server')}',
+          subtitle: 'It keeps no songs until you say which',
+          onTap: () => showServerSetupSheet(context, m),
+        );
 
   /// The network leaves only the slow relay: why, and what gets past it.
   Widget? _relayTile() {
@@ -1025,6 +1075,20 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             ),
           ),
         ),
+        for (final c in _nearby)
+          if (!known.any((k) => k.host == c.host && k.port == c.port))
+            SettingsTile(
+              key: ValueKey('nearby-${c.host}'),
+              leading: SettingsIcon(
+                c.role == DeviceRole.server
+                    ? Icons.dns_rounded
+                    : Icons.computer_rounded,
+                color: context.success,
+              ),
+              title: c.name,
+              subtitle: '${c.what} · ${c.host}\nTap to add it with its PIN',
+              onTap: () => _pairNearby(c),
+            ),
         if (_manual) ...[
           SettingsCustomTile(
             child: ModernTextField(
@@ -1166,7 +1230,12 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   }
 
   String _recordLine(DeviceRecord d) => [
-    d.isPhone ? 'Phone' : '${d.role.label} · not paired with this phone',
+    if (d.isPhone)
+      'Phone'
+    else if (m.joining.waitsFor(d.uid))
+      '${d.role.label} · connects by itself when it is on this network'
+    else
+      '${d.role.label} · not paired with this phone',
     if (d.seen case final t?) 'last heard of ${_daysAgo(t)}',
   ].join(' · ');
 

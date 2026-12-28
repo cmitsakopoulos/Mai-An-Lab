@@ -33,6 +33,7 @@ import 'household_login_bridge.dart';
 import 'companion_library.dart';
 import 'keep_here.dart';
 import '../network/graph_memory.dart';
+import 'joining.dart';
 import 'known_computers.dart';
 import 'library_sync.dart';
 import 'problem_reports.dart';
@@ -49,6 +50,7 @@ import 'p2p_link.dart'
         p2pRelayTip,
         p2pRelayed;
 import 'reachability.dart';
+import 'server_setup.dart';
 import 'remote_link.dart';
 import 'dsp_offload.dart';
 import 'now_share.dart';
@@ -237,10 +239,19 @@ abstract class SyncHost {
 
 /// The PIN dialog's contents and its Connect action.
 class PinPrompt {
-  PinPrompt._(this._manager, this.name, this.host, this.port);
+  PinPrompt._(
+    this._manager,
+    this.name,
+    this.host,
+    this.port, {
+    this.server = false,
+  });
   final CompanionSyncManager _manager;
   final String name, host;
   final int port;
+
+  /// A server: nobody sees its Settings.
+  final bool server;
   bool paired = false;
 
   /// "USB" for the tunnel, else the address.
@@ -897,6 +908,12 @@ class CompanionSyncManager extends ChangeNotifier {
     final p2p = info['p2p'];
     final mac = p2p is Map && p2p['id'] is String ? p2p['id'] as String : '';
     final r = remote;
+    if (known.byToken(t) == null && info['uid'] is String) {
+      final uid = info['uid']! as String;
+      await joining.paired(uid, librarySync?.repository());
+      await news.paired(uid, known.all);
+      _tellSoon();
+    }
     await known.remember(
       KnownComputer(
         token: t,
@@ -1000,6 +1017,92 @@ class CompanionSyncManager extends ChangeNotifier {
   /// it is drawn from has heard too.
   Set<String> goneDevices = const {};
 
+  /// Paired with one computer, known to all (5.3 H2).
+  late final joining = PhoneJoining(
+    known: known,
+    read: _pref,
+    write: _savePref,
+    client: (h, p, key) async => _newClient(h, p, key, await _deviceNameOf()),
+    now: () => _clock.elapsed,
+  );
+
+  /// Who still has to hear of a computer paired with this phone alone.
+  late final news = PhoneNews(
+    read: _pref,
+    write: _savePref,
+    now: () => _clock.elapsed,
+  );
+
+  /// Tries the computers that may have let this phone in meanwhile, on the
+  /// home network.
+  Future<void> _askOthers() async {
+    if (!joining.due || !_attending || !await _lanInReach()) return;
+    final n = known.all.length;
+    await joining.ask(
+      household,
+      joined: (c, info, k) async {
+        final id = await remote?.enrollAt(c, info);
+        final relay = (info['p2p'] as Map?)?['relay'];
+        return id == null
+            ? k
+            : k.copyWith(p2pMac: id, p2pRelay: relay is String ? relay : '');
+      },
+    );
+    if (known.all.length != n) notifyListeners();
+  }
+
+  Timer? _telling;
+
+  /// Not at the next heartbeat: the user is looking, and the new computer
+  /// tries the others less often the longer they don't know it. One that is
+  /// off is left to the heartbeats.
+  void _tellSoon() {
+    _telling?.cancel();
+    _telling = !_enabled || news.owed.isEmpty
+        ? null
+        : Timer(PhoneNews.soonest, () async {
+            final before = news.left;
+            await _tellOthers();
+            if (news.left < before) _tellSoon();
+          });
+  }
+
+  /// Tells the computers this phone isn't on of one it was just paired with.
+  Future<void> _tellOthers() async {
+    final sync = librarySync;
+    if (sync == null || !news.due || !_attending || !await _lanInReach()) {
+      return;
+    }
+    // What the new one wrote for them comes along, and their answer goes
+    // back to it.
+    Future<void> here() async {
+      final c = client;
+      if (isConnected && c != null) await sync.alone(c);
+    }
+
+    await here();
+    await news.tell(known.all, (k) async {
+      if (k.token == _token) return isConnected;
+      for (final (h, p) in _addrsOf(k)) {
+        final c = _newClient(h, p, k.token, await _deviceNameOf());
+        try {
+          final info = await c.ping(
+            timeout: const Duration(milliseconds: 1500),
+          );
+          if (info['authorized'] != true || info['sync'] is! Map) continue;
+          if (await sync.alone(c) == null) return false;
+          debugPrint('Household: ${k.name} was told');
+          return true;
+        } catch (_) {
+          continue;
+        }
+      }
+      return false;
+    });
+    await here();
+    await refreshHousehold();
+  }
+
   /// This phone's own id in the household, once the library was read.
   String? selfUid;
 
@@ -1013,6 +1116,7 @@ class CompanionSyncManager extends ChangeNotifier {
       ];
       selfUid = await librarySync?.deviceUid();
       await _heedGone(repo);
+      await joining.meet(repo, household, selfUid);
       notifyListeners();
     } catch (e) {
       debugPrint('household: $e');
@@ -1163,6 +1267,7 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// Unpairs this phone from [k]; the household keeps both.
   Future<void> unpairFrom(KnownComputer k) async {
+    await joining.unpaired(k.uid);
     await _letGo(k);
     final name = k.name.isEmpty ? 'Mai An Companion' : k.name;
     host.snack('Unpaired from $name.', icon: SyncIcon.linkOff);
@@ -1741,6 +1846,7 @@ class CompanionSyncManager extends ChangeNotifier {
   Future<void> stop() async {
     endPlaybackUploads();
     _enabled = false;
+    _telling?.cancel();
     isAsleep = false;
     await _savePref('companion_sync_enabled', false);
     isConnected = false;
@@ -1999,6 +2105,8 @@ class CompanionSyncManager extends ChangeNotifier {
       // What it keeps (5.3 H4): mirror, lower or independent. Not "sync":
       // the ping's sync is the library sync's protocol.
       'keeps': ?info['keeps'],
+      // A new server: it still asks what it keeps, and where (H2).
+      'setup': ?info['setup'],
     };
     // A USB session's 127.0.0.1 is useless for reconnecting over Wi-Fi
     // later; keep the last LAN address.
@@ -2618,7 +2726,12 @@ class CompanionSyncManager extends ChangeNotifier {
     if (host.inBackground) return;
     discoveredServer = {'name': name, 'ip': h, 'port': p};
     notifyListeners();
-    _promptPin(name, h, p);
+    _promptPin(
+      name,
+      h,
+      p,
+      server: DeviceRole.parse(info['role']) == DeviceRole.server,
+    );
   }
 
   /// The user asked for a sync ("Sync now", or the Hub pulled down): the
@@ -2752,6 +2865,172 @@ class CompanionSyncManager extends ChangeNotifier {
         '$_ownLink will work.';
   }
 
+  /// How long [findNearby] listens; computers answer a question at once and
+  /// speak every 2 s by themselves.
+  static const _nearbyWait = Duration(seconds: 3);
+
+  /// The computers on this network this phone isn't paired with, new servers
+  /// first. The link in use stays as it is, and none of this phone's keys is
+  /// shown to a computer only heard of.
+  Future<List<NearbyComputer>> findNearby() async {
+    touch();
+    final heard = <String, (String, int)>{};
+    void hear(String h, int p) {
+      if (h.isNotEmpty && !_loopback.contains(h)) heard['$h:$p'] = (h, p);
+    }
+
+    void onBeacon(Map<String, Object?> s) =>
+        hear('${s['ip'] ?? ''}', _toPort(s['port']));
+    final l =
+        _listenerFactory?.call(onBeacon) ??
+        BeaconListener(onDeviceFound: onBeacon, localIp: _askFrom);
+    // One at a time: an answer reaches a single listener.
+    _stopListener();
+    try {
+      await l.start();
+      await Future<void>.delayed(_nearbyWait);
+    } finally {
+      l.stop();
+      if (_enabled && !isAsleep && !isConnected) _startListener();
+    }
+    var found = await _strangers(heard.values);
+    if (found.isEmpty) {
+      // A network that drops broadcasts: every address is tried.
+      final me = await _localIp();
+      if (isPrivateIpv4(me) && !_loopback.contains(me)) {
+        for (final h in await _sweep(me, defaultCompanionPort)) {
+          hear(h, defaultCompanionPort);
+        }
+        found = await _strangers(heard.values);
+      }
+    }
+    return found;
+  }
+
+  Future<List<NearbyComputer>> _strangers(Iterable<(String, int)> at) async {
+    final mine = <String>{
+      if (isConnected && client != null) '${client!.host}:${client!.port}',
+      for (final k in known.all) '${k.host}:${k.port}',
+      for (final d in household)
+        if (known.all.any((k) => k.uid == d.uid) || joining.waitsFor(d.uid))
+          ...d.addrs,
+    };
+    final name = await _deviceNameOf();
+    final asked = await Future.wait([
+      for (final (h, p) in at)
+        if (!mine.contains('$h:$p'))
+          () async {
+            try {
+              final i = await _newClient(
+                h,
+                p,
+                null,
+                name,
+              ).ping(timeout: const Duration(seconds: 2));
+              if (i['status'] != 'ok') return null;
+              return NearbyComputer(
+                name: _firstNonEmpty([i['name']], 'Mai An Companion'),
+                host: h,
+                port: p,
+                os: i['device'] as String?,
+                role: DeviceRole.parse(i['role']),
+                isNew: i['setup'] == true,
+              );
+            } catch (_) {
+              return null;
+            }
+          }(),
+    ]);
+    int rank(NearbyComputer c) => c.isNew
+        ? 0
+        : c.role == DeviceRole.server
+        ? 1
+        : 2;
+    return asked.nonNulls.toList()..sort((a, b) {
+      final r = rank(a).compareTo(rank(b));
+      return r != 0 ? r : a.name.compareTo(b.name);
+    });
+  }
+
+  // ── a new server (H2) ──────────────────────────────────────────────────────
+
+  /// The connected server still asks what it keeps, and where.
+  bool get serverAsks => isConnected && discoveredServer?['setup'] == true;
+
+  /// This phone was just paired with a server that [serverAsks]: the app
+  /// shows the questions.
+  void Function()? onServerAsks;
+
+  /// How big the library is, null while it can't be read (tests set
+  /// [sizeOfLibrary]).
+  Future<int?> Function()? sizeOfLibrary;
+  Future<int?> librarySize() async {
+    try {
+      return await (sizeOfLibrary?.call() ??
+          librarySync?.repository()?.librarySize());
+    } catch (e) {
+      debugPrint('library size: $e');
+      return null;
+    }
+  }
+
+  /// What it asks. Answered meanwhile (on its page, or by another phone), it
+  /// stops asking here too.
+  Future<ServerSetup> serverSetup() async {
+    final c = client;
+    if (!isConnected || c == null) throw const SocketException('Not connected');
+    final s = await c.serverSetup();
+    if (!s.due) _serverAnswered(c);
+    return s;
+  }
+
+  /// Answers it. Null once it is set up, else why not, in words.
+  Future<String?> setUpServer(
+    SyncChoice choice, {
+    FormatProfile? lower,
+    String? place,
+  }) async {
+    final c = client;
+    if (!isConnected || c == null) {
+      return 'The server is out of reach just now.';
+    }
+    try {
+      await c.setUpServer({
+        'choice': choice.wire,
+        'format': ?lower?.wire,
+        'place': ?place,
+      });
+    } on CompanionHttpError catch (e) {
+      // Set up already: nothing left to ask here.
+      if (e.status == 409) {
+        _serverAnswered(c);
+        host.snack(e.message, icon: SyncIcon.check);
+        return null;
+      }
+      return e.message;
+    } catch (e) {
+      debugPrint('set up server: $e');
+      return 'The server didn’t answer. Try again.';
+    }
+    if (identical(client, c)) {
+      discoveredServer = {...?discoveredServer, 'keeps': choice.wire};
+    }
+    _serverAnswered(c);
+    host.snack('${macName('The server')} is ready', icon: SyncIcon.check);
+    return null;
+  }
+
+  void _serverAnswered(CompanionClient c) {
+    if (!identical(client, c)) return;
+    _noteSetup(false);
+  }
+
+  void _noteSetup(bool asks) {
+    if (asks == serverAsks) return;
+    discoveredServer = {...?discoveredServer, 'setup': asks};
+    notifyListeners();
+  }
+
   Future<String> connectManual(String h, int port) async {
     if (!_enabled || isAsleep) await start();
     touch();
@@ -2781,9 +3060,9 @@ class CompanionSyncManager extends ChangeNotifier {
         known.all.any((k) => k.host == h || (k.uid.isNotEmpty && k.uid == uid));
   }
 
-  void _promptPin(String name, String h, int port) {
+  void _promptPin(String name, String h, int port, {bool server = false}) {
     if (pinPromptOpen) return;
-    final p = _pinPrompt = PinPrompt._(this, name, h, port);
+    final p = _pinPrompt = PinPrompt._(this, name, h, port, server: server);
     host.showPinPrompt(p);
   }
 
@@ -2812,6 +3091,7 @@ class CompanionSyncManager extends ChangeNotifier {
       pinPromptClosed(p);
       _setConnected(c, info);
       host.snack('Connected to ${p.name}', icon: SyncIcon.check);
+      if (serverAsks) onServerAsks?.call();
       return null;
     } on CompanionAuthError {
       return 'Incorrect PIN. Check the code on your computer '
@@ -2871,6 +3151,7 @@ class CompanionSyncManager extends ChangeNotifier {
       isConnected ? 'Paired with $name' : 'Paired with $name; connecting…',
       icon: SyncIcon.check,
     );
+    if (serverAsks) onServerAsks?.call();
     return null;
   }
 
@@ -2920,6 +3201,8 @@ class CompanionSyncManager extends ChangeNotifier {
       return;
     }
     _offer(c, info);
+    // Set up meanwhile, on its page or by another phone.
+    _noteSetup(info['setup'] == true);
     _macLive = (info['live'] as num? ?? 0) >= 1;
     final blocked = c.linkBlocked != null;
     if (blocked != _linkWasBlocked) {
@@ -2946,6 +3229,8 @@ class CompanionSyncManager extends ChangeNotifier {
         unawaited(handleDiscoveredServer({'ip': '127.0.0.1', 'port': p}));
       } else {
         await _tryHomePath(info);
+        await _askOthers();
+        await _tellOthers();
         await _preferBetter();
       }
     }
@@ -3714,6 +3999,7 @@ class CompanionSyncManager extends ChangeNotifier {
   void dispose() {
     _cablePort?.removeListener(_cableChanged);
     _gen++;
+    _telling?.cancel();
     _changeTimer?.cancel();
     unawaited(_libraryChanges?.cancel());
     _stopListener();

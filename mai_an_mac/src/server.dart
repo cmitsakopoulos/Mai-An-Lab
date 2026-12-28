@@ -98,6 +98,7 @@ import 'download_credentials.dart';
 import 'download_jobs_page.dart';
 import 'wake.dart';
 import 'home.dart';
+import 'joining.dart';
 import 'page_access.dart';
 import 'peer_fetch.dart';
 import 'peers.dart';
@@ -130,6 +131,7 @@ import 'library_edit.dart';
 import 'lyrics_service.dart';
 import 'matching.dart';
 import 'mcp.dart';
+import 'server_setup.dart';
 
 const appVersion = '5.3.0';
 
@@ -2112,6 +2114,7 @@ class CompanionServer {
       can: {
         ...canFor(role),
         ..._downloadCapabilities,
+        DeviceCan.joins,
         if (_factsHere) DeviceCan.factsAble,
         if (_factsHere && facts.on) DeviceCan.facts,
         if (_factsHere && facts.refused) DeviceCan.factsOff,
@@ -2978,11 +2981,31 @@ class CompanionServer {
         ? deviceRecord(home.catalogue, uid)?.addrs ?? const []
         : const [],
     onPulled: (uid) => _syncAccepted(peers.byUid(uid)?.name ?? '', peer: uid),
-    onAdded: (uid) => _tookBack(uid, ''),
+    onAdded: (uid) {
+      _tookBack(uid, '');
+      joining.paired(uid);
+    },
+    onRefused: (_) => joining.meet(),
     onRound: _meetPeerKey,
     onStep: (p, s) =>
         s == null ? rounds.end(p.uid) : rounds.show(p.uid, s, hold: true),
     onChange: _changed,
+    log: _note,
+  );
+
+  /// Paired once, known to all (5.3 H2).
+  late final Joining joining = Joining(
+    settings: settings,
+    keys: keys,
+    peers: peers,
+    engine: () => home.catalogueOpen ? home.sync : null,
+    onLetIn: (name, kind) {
+      _notify(
+        kind == 'phone' ? 'Phone added' : 'Computer added',
+        '$name was paired with another of your computers',
+      );
+      _changed();
+    },
     log: _note,
   );
 
@@ -3839,6 +3862,25 @@ class CompanionServer {
     return null;
   }
 
+  /// A new server's two questions, answered on the phone ([ServerSetup]).
+  late final setup = ServerSetup(this);
+
+  Future<void> _setup(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    if (req.method == 'POST') {
+      final body = await _readJson(req);
+      if (body == null) return _json(req, {'error': 'Nothing chosen'}, 400);
+      try {
+        await setup.answer(body);
+      } on ArgumentError catch (e) {
+        return _json(req, {'error': '${e.message}'}, 400);
+      } on StateError catch (e) {
+        return _json(req, {'error': e.message}, 409);
+      }
+    }
+    await _json(req, await setup.toJson());
+  }
+
   /// Another computer sets this one's role (5.0 D2.2: the page's Network
   /// switches the role of any computer in the household).
   Future<void> _setRoleFromPeer(HttpRequest req) async {
@@ -3940,6 +3982,7 @@ class CompanionServer {
     settings.set('token', token);
     keys.removeAll();
     peers.removeAll();
+    joining.reset();
     friends.forgetOtherDevices();
     settings.set('last_client', null);
     away.back();
@@ -4142,6 +4185,9 @@ class CompanionServer {
           return await _fileRange(req);
         case 'POST /api/v1/peer/add':
           return await _peerAdd(req);
+        case 'GET /api/v1/setup':
+        case 'POST /api/v1/setup':
+          return await _setup(req);
         case 'POST /api/v1/role':
           return await _setRoleFromPeer(req);
         case 'GET /api/v1/player':
@@ -4375,11 +4421,16 @@ class CompanionServer {
     final uids = {
       home.sync.deviceUid,
       for (final p in peers.all) p.uid,
-      for (final k in paired) ?(k['uid'] as String? ?? _onlyPhoneNamed(k)),
+      // A computer that was let in here but hasn't let this one in yet is
+      // no peer: it is listed, or it would show nowhere.
+      for (final k in paired)
+        if (k['kind'] != 'computer')
+          ?(k['uid'] as String? ?? _onlyPhoneNamed(k)),
     };
     return [
       for (final d in householdDevices(home.catalogue))
-        if (!uids.contains(d.uid)) d.toJson(),
+        if (!uids.contains(d.uid))
+          {...d.toJson(), if (joining.waitsFor(d.uid)) 'joining': true},
     ];
   }
 
@@ -4623,6 +4674,8 @@ class CompanionServer {
       'device': HostOs.current.name,
       // Companion or server (5.0 D2.1): a server is never a place to play.
       'role': role.name,
+      // A server nobody has set up yet: the phone offers to (H2).
+      if (setup.due) 'setup': true,
       'features_version': featuresVersion,
       'total_tracks': 0,
       'requires_pairing': true,
@@ -5924,6 +5977,7 @@ class CompanionServer {
     library.synced();
     if (_factsHere) facts.settle();
     await letGoneGo();
+    joining.meet();
     // A song the phone edited may need its tags rewritten on this Mac's
     // copies.
     locations.projectSoon();
@@ -6014,6 +6068,7 @@ class CompanionServer {
   Expando<bool> _reachTold = Expando();
 
   void _peersWatch() {
+    joining.tick();
     if (peers.all.isEmpty) return;
     peers.tick();
     if (!home.catalogueOpen) return;

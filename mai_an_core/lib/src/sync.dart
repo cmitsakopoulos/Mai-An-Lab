@@ -995,14 +995,7 @@ class SyncEngine implements SyncHooks {
     }
     db.execute('SAVEPOINT sync_gone');
     try {
-      final at = clock(), seq = _int('seq') + 1;
-      _set('seq', seq);
-      db.execute(
-        'INSERT OR REPLACE INTO sync_log '
-        '(origin, seq, entity, key, field, value, clock) '
-        "VALUES (?, ?, 'device', ?, '$goneField', ?, ?)",
-        [deviceUid, seq, uid, '$gone', at],
-      );
+      _logDevice(uid, goneField, '$gone');
       quiet(
         () => _materialize({
           'device': {uid},
@@ -1015,6 +1008,31 @@ class SyncEngine implements SyncHooks {
       rethrow;
     }
     return true;
+  }
+
+  /// Writes [field] of this device's own record in the log alone: something
+  /// no column holds (`Introductions`).
+  void logOwnField(String field, String? value) {
+    db.execute('SAVEPOINT sync_own');
+    try {
+      _logDevice(deviceUid, field, value);
+      db.execute('RELEASE sync_own');
+    } catch (_) {
+      db.execute('ROLLBACK TO sync_own');
+      db.execute('RELEASE sync_own');
+      rethrow;
+    }
+  }
+
+  void _logDevice(String uid, String field, String? value) {
+    final at = clock(), seq = _int('seq') + 1;
+    _set('seq', seq);
+    db.execute(
+      'INSERT OR REPLACE INTO sync_log '
+      '(origin, seq, entity, key, field, value, clock) '
+      "VALUES (?, ?, 'device', ?, ?, ?, ?)",
+      [deviceUid, seq, uid, field, value, at],
+    );
   }
 
   void _dropDevice(String uid) {

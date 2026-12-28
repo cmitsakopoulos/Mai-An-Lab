@@ -9,6 +9,7 @@ import 'package:mai_an_core/catalogue.dart' show LyricsLookupError, SongLyrics;
 import '../core/py_text.dart';
 import 'link_protocol.dart';
 import 'multipart.dart';
+import 'server_setup.dart';
 
 /// utils/sync/client.py: the phone's half of the Companion protocol, spoken
 /// to the Mac's CompanionServer (Flet, on the Mac until phase 8).
@@ -702,6 +703,34 @@ class CompanionClient {
     return Uri.parse(
       '$baseUrl/signin',
     ).replace(queryParameters: {'code': code});
+  }
+
+  /// What a new server asks (H2); not [ServerSetup.due] once it was answered.
+  Future<ServerSetup> serverSetup() async {
+    final r = await _request(
+      'GET',
+      '/api/v1/setup',
+      total: const Duration(seconds: 10),
+    );
+    _check(r, 'Server set-up');
+    return ServerSetup.fromJson(r.json());
+  }
+
+  /// Answers it: how it syncs, and one of the places it offered.
+  Future<void> setUpServer(Map<String, Object?> answer) async {
+    final r = await _request(
+      'POST',
+      '/api/v1/setup',
+      total: const Duration(seconds: 15),
+      json: answer,
+    );
+    // It says why in words made for the user.
+    if (r.status == 400 || r.status == 409) {
+      if (r.json()['error'] case final String why) {
+        throw CompanionHttpError(why, status: r.status);
+      }
+    }
+    _check(r, 'Server set-up');
   }
 
   /// A problem report (the user's, or a caught error) for the Mac's page.

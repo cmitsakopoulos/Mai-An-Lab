@@ -262,9 +262,12 @@ linux_main() {
   local port
   port=$(cat "$home_dir/ui.port" 2>/dev/null || echo 8946)
   echo
-  echo "Its page: http://localhost:$port on this computer. From another computer:"
-  echo "  ssh -L $port:127.0.0.1:$port $USER@$(hostname)    then open http://localhost:$port"
-  echo "On the phone: Settings → Companion & Sync."
+  echo "On your phone: Hub → Devices & Sync → Add a computer → Find it nearby."
+  if ((has_systemd)); then "$dest/bin/maian" pin 2>/dev/null | sed 's/^/  /' || true; fi
+  echo "Your other devices then know it too. The PIN again: $dest/bin/maian pin"
+  echo
+  echo "Its page: http://localhost:$port here. For another computer's browser:"
+  echo "  $dest/bin/maian page-link"
 }
 
 if [[ $(uname -s) == Linux ]]; then

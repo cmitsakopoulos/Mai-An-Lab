@@ -50,6 +50,9 @@ class Peer {
   /// How the last round went (not saved).
   DateTime? lastSync;
   String? lastError;
+
+  /// It answered that this computer's key is no good there (any more).
+  bool refused = false;
   SyncReport? last;
   Future<SyncReport?>? round;
   bool get running => round != null;
@@ -102,6 +105,7 @@ class Peers {
     this.addrsOf,
     this.onPulled,
     this.onAdded,
+    this.onRefused,
     this.onRound,
     this.onStep,
     this.onChange,
@@ -127,6 +131,9 @@ class Peers {
   /// A computer was paired from here, before the first round with it.
   final void Function(String uid)? onAdded;
 
+  /// A computer doesn't take this one's key any more (`Joining` asks anew).
+  final void Function(String uid)? onRefused;
+
   /// After each good round with a computer (5.2 F11: the household key).
   final Future<void> Function(Peer p)? onRound;
 
@@ -136,6 +143,7 @@ class Peers {
   final void Function(String)? log;
 
   static const _key = 'peers';
+  static const _refused = 'Not paired any more: pair again';
 
   /// Rounds also run this often with nothing new here, to pick up the
   /// other's changes if its own round to here failed.
@@ -241,7 +249,43 @@ class Peers {
       role: role,
     );
     log?.call('Household: $name paired with this computer');
+    onAdded?.call(uid);
     return p;
+  }
+
+  /// [uid] let this computer in with [key], which it had not from pairing.
+  Peer joined({
+    required String uid,
+    required String name,
+    required String host,
+    required int port,
+    required String key,
+    DeviceRole role = DeviceRole.companion,
+  }) {
+    log?.call('Household: connected to $name, no PIN needed');
+    return _put(
+      uid: uid,
+      name: name,
+      host: host,
+      port: port,
+      key: key,
+      role: role,
+    );
+  }
+
+  /// What the computer at [host]:[port] says of itself to the holder of
+  /// [key]. Throws [PeerError] when none answers.
+  Future<Map<String, Object?>> ask(String host, int port, String key) async {
+    final (status, json) = await _send(
+      'GET',
+      host,
+      port,
+      '/api/v1/ping',
+      key,
+      null,
+    );
+    if (status != 200) throw PeerError('HTTP $status');
+    return json;
   }
 
   Peer _put({
@@ -335,7 +379,8 @@ class Peers {
       p
         ..last = r
         ..lastSync = DateTime.now()
-        ..lastError = null;
+        ..lastError = null
+        ..refused = false;
       if (r.pulled > 0) await onPulled?.call(p.uid);
       try {
         await onRound?.call(p);
@@ -346,7 +391,9 @@ class Peers {
     } catch (e) {
       final was = p.lastError;
       p.lastError = e is PeerError ? e.message : '$e';
+      p.refused = e is PeerError && e.message == _refused;
       if (was != p.lastError) log?.call('Household: ${p.name}: ${p.lastError}');
+      if (p.refused) onRefused?.call(p.uid);
       return null;
     } finally {
       onStep?.call(p, null);
@@ -359,7 +406,7 @@ class Peers {
     try {
       return await _ping(p);
     } on PeerError catch (e) {
-      if (e.message.startsWith('Not paired')) rethrow;
+      if (e.message == _refused) rethrow;
       final (host, port) = (p.host, p.port);
       for (final a in addrsOf?.call(p.uid) ?? const <String>[]) {
         final (String, int) at;
@@ -395,7 +442,7 @@ class Peers {
       'role': role.name,
     });
     if (status == 401) {
-      throw const PeerError('Not paired any more: pair again');
+      throw const PeerError(_refused);
     }
     if (status == 404) {
       throw PeerError('${p.name} is too old: update its Companion');
@@ -408,17 +455,9 @@ class Peers {
   /// Times a ping to [p] and keeps what it says (5.0 C2.1).
   Future<void> _ping(Peer p) async {
     final t = Stopwatch()..start();
-    final (status, json) = await _send(
-      'GET',
-      p.host,
-      p.port,
-      '/api/v1/ping',
-      p.key,
-      null,
-    );
-    if (status != 200) throw PeerError('HTTP $status');
+    final json = await ask(p.host, p.port, p.key);
     if (json['authorized'] != true) {
-      throw const PeerError('Not paired any more: pair again');
+      throw const PeerError(_refused);
     }
     p
       ..rtt = t.elapsedMilliseconds
@@ -450,7 +489,7 @@ class Peers {
       gzipped: true,
     );
     if (status == 401) {
-      throw const PeerError('Not paired any more: pair again');
+      throw const PeerError(_refused);
     }
     if (status != 200) {
       throw PeerError('${json['error'] ?? 'HTTP $status'}');
@@ -513,7 +552,7 @@ class Peers {
         tell?.call(out.length, resp.contentLength);
       }
       if (resp.statusCode == 401) {
-        throw const PeerError('Not paired any more: pair again');
+        throw const PeerError(_refused);
       }
       if (resp.statusCode == 404) {
         throw PeerError('${p.name} has no such file now');
@@ -585,7 +624,7 @@ class Peers {
       final resp = await req.close().timeout(const Duration(seconds: 30));
       if (resp.statusCode == 401) {
         await resp.drain<void>();
-        throw const PeerError('Not paired any more: pair again');
+        throw const PeerError(_refused);
       }
       if (resp.statusCode == 404) {
         await resp.drain<void>();

@@ -24,7 +24,7 @@ class DiskRoom {
   /// What fits is counted as taken for a few seconds; the disk is always
   /// asked before the answer is no (what was counted may never have come).
   Future<int?> lacks(String path, int bytes) async {
-    final dir = _there(path);
+    final dir = there(path);
     final d = _known[dir];
     if (d != null &&
         _now().difference(d.at) <= const Duration(seconds: 5) &&
@@ -44,7 +44,7 @@ class DiskRoom {
   }
 
   /// [path], or the nearest folder above it that is there.
-  static String _there(String path) {
+  static String there(String path) {
     var d = Directory(path);
     while (!d.existsSync() && d.parent.path != d.path) {
       d = d.parent;

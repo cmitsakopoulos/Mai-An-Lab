@@ -525,6 +525,13 @@ class LibraryRepository {
   Future<bool> setDeviceGone(String uid, {required bool gone}) =>
       _writeR((db) => setDeviceGoneJob(db, uid, gone));
 
+  /// Asks [computer] to let this phone in with the key [hash] is of.
+  Future<bool> knock(String computer, String? hash) =>
+      _writeR((db) => knockJob(db, computer, hash));
+
+  /// How big the library is, as every device sees it (bytes).
+  Future<int> librarySize() => _db.run(librarySizeJob);
+
   /// The devices forgotten and not paired since.
   Future<List<Map<String, Object?>>> goneDevices() => _db.run(goneDevicesJob);
 

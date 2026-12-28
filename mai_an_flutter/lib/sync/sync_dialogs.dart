@@ -23,9 +23,11 @@ Widget _title(IconData icon, Color color, String text) => Row(
 );
 
 /// An iPhone's text goes past 3x: with its keyboard up (or on its side) the
-/// dialogs scroll, and their buttons stay in reach.
+/// dialogs scroll, and their buttons stay in reach. So they do anywhere with
+/// large text.
 bool _scrolls(BuildContext context) =>
-    Theme.of(context).platform == TargetPlatform.iOS;
+    Theme.of(context).platform == TargetPlatform.iOS ||
+    MediaQuery.textScalerOf(context).scale(10) > 13;
 
 /// manager.py `prompt_pin_dialog`: the Mac's 4-digit PIN. Connect pairs
 /// (the manager closes the dialog on success); Not now, back or a tap
@@ -144,8 +146,11 @@ class _PinDialogState extends State<PinDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Found ${p.name} (${p.via}). Enter the 4-digit PIN shown in '
-              'Settings on your computer (Phone connection).',
+              p.server
+                  ? 'Found ${p.name} (${p.via}). Enter its 4-digit PIN; '
+                        '“maian pin” on the server shows it.'
+                  : 'Found ${p.name} (${p.via}). Enter the 4-digit PIN shown '
+                        'in Settings on your computer (Phone connection).',
               style: TextStyle(color: context.tones.dim, fontSize: 13),
             ),
             const SizedBox(height: 12),

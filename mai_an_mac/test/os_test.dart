@@ -190,4 +190,25 @@ destination: default
     expect(mountHolding(info, '/media/ana/My Drive/a'), '/media/ana/My Drive');
     expect(mountHolding('', '/mnt'), isNull);
   });
+
+  test('the disks a server\'s music can go on', () {
+    const info =
+        '44 1 259:6 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n'
+        '45 44 259:1 / /boot/efi rw - vfat /dev/sda2 rw\n'
+        '46 44 259:7 / /home rw - ext4 /dev/sda3 rw\n'
+        '47 44 7:1 / /snap/core/1 ro - squashfs /dev/loop1 ro\n'
+        '48 44 0:22 / /run/user/1000 rw - tmpfs tmpfs rw\n'
+        '50 44 8:1 / /srv/music rw - ext4 /dev/sdb1 rw\n'
+        '51 44 8:1 / /mnt/again rw - ext4 /dev/sdb1 rw\n'
+        '52 44 8:2 / /run/media/ana/My\\040Drive rw - exfat /dev/sdc1 rw\n'
+        '53 44 8:3 / /mnt/readonly ro - ext4 /dev/sdd1 ro\n'
+        '54 44 0:50 / /mnt/nas rw master:3 - nfs4 nas:/export rw\n'
+        '55 44 259:6 /var/lib/docker/hosts /etc/hosts rw - ext4 /dev/sda1 rw\n';
+    expect(disksIn(info), [
+      (name: 'nas', path: '/mnt/nas'),
+      (name: 'My Drive', path: '/run/media/ana/My Drive'),
+      (name: 'music', path: '/srv/music'),
+    ]);
+    expect(disksIn(''), isEmpty);
+  });
 }

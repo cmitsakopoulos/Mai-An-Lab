@@ -33,6 +33,10 @@ abstract final class DeviceCan {
   /// It can be picked to do it ([pickFacts]): it knows what that is.
   static const factsAble = 'facts-able';
 
+  /// It lets in a device another one of the household was paired with (5.3
+  /// H2, `Introductions`), without its own PIN. Computers only.
+  static const joins = 'joins';
+
   /// The covers its music files have are in the library (5.3): what is still
   /// missing may be looked up online. [sayWhoIAm] says it by itself.
   static const covers = 'covers';

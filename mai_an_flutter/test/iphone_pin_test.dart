@@ -10,6 +10,8 @@ import 'package:mai_an_lab/sync/sync_manager.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
 class _Pin implements PinPrompt {
+  @override
+  bool get server => false;
   _Pin(this.answer);
   final String answer;
   final sent = <String>[];

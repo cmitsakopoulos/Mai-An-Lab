@@ -69,6 +69,22 @@ List<Map<String, Object?>> householdDevicesJob(Database db) => [
 bool setDeviceGoneJob(Database db, String uid, bool gone) =>
     syncEngineOf(db).setDeviceGone(uid, gone: gone);
 
+/// Asks [computer] to let this phone in with the key [hash] is of (5.3 H2);
+/// null takes it back (`Introductions.knock`).
+bool knockJob(Database db, String computer, String? hash) =>
+    syncEngineOf(db).knock(computer, hash);
+
+/// How big the library is (bytes): each song once, its biggest file on any
+/// device.
+int librarySizeJob(Database db) =>
+    db
+            .select(
+              'SELECT COALESCE(SUM(b), 0) AS b FROM '
+              '(SELECT MAX(size) AS b FROM files GROUP BY song_id)',
+            )
+            .first['b']
+        as int;
+
 /// The devices forgotten and not paired since: uid, name and when (ms).
 List<Map<String, Object?>> goneDevicesJob(Database db) => [
   for (final d in syncEngineOf(db).goneDevices())

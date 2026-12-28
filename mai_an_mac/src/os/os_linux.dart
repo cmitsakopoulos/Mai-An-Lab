@@ -207,6 +207,21 @@ class LinuxOs extends HostOs {
     ];
   }
 
+  @override
+  List<({String name, String path})> musicDisks() {
+    try {
+      return [
+        for (final d in disksIn(
+          File('/proc/self/mountinfo').readAsStringSync(),
+        ))
+          // A container mounts single files too.
+          if (Directory(d.path).existsSync()) d,
+      ];
+    } on FileSystemException {
+      return drives();
+    }
+  }
+
   /// The filesystem UUID of the mount holding [path] (`findmnt`).
   @override
   String? volumeId(String path) {

@@ -25,8 +25,8 @@ USER maian
 ENV MAIAN_HOME=/data MAIAN_CONTAINER=1
 VOLUME ["/data", "/music"]
 
-# Phone link 8945, control page 8946 (on 127.0.0.1: reach it from the host
-# with host networking, or through an SSH tunnel), discovery 54545/udp.
+# Phone link 8945 (the page for other devices too), control page 8946 (on
+# 127.0.0.1, for the host itself), discovery 54545/udp.
 EXPOSE 8945 8946 54545/udp
 
 HEALTHCHECK --interval=1m --timeout=5s --start-period=30s \

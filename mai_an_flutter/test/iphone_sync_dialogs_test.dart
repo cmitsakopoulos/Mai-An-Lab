@@ -8,6 +8,8 @@ import 'package:mai_an_lab/sync/sync_manager.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
 class _Pin implements PinPrompt {
+  @override
+  bool get server => false;
   final sent = <String>[];
   @override
   String get name => 'Studio Mac';

@@ -13,6 +13,17 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Added
 
+- **Pair once** (phone and Companion). Pair a new device with one of your
+  devices and the others let it in by themselves; one that is off follows when
+  it is back. Every device needs this version. A device you forget stays out.
+  *(Untested on devices.)*
+- **Set up a home server from the phone.** Hub → Devices & Sync → Find it nearby
+  lists a new server, also while the phone is connected to another computer.
+  Type its PIN, then choose what it keeps and which disk its music goes on. The
+  phone says when your library doesn't fit there.
+  *(Untested on devices.)*
+- **`maian pin`** shows a server's PIN, and `MAIAN_PIN` sets it (Docker). The
+  installer ends with the PIN and the steps on the phone.
 - **Missing details can fill themselves in** (phone and Companion). Off until
   you agree: Home asks once, on the computer, or on the phone if there is no
   computer. Songs without a year, genre, track number, ISRC or MusicBrainz ID
