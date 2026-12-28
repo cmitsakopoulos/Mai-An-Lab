@@ -1,23 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/song_fork.dart';
 
 import 'autoplay.dart';
 import 'playback_backend.dart';
 import 'player_controller.dart';
 import 'queue_entry.dart';
-
-/// Where a side road leads.
-enum RouteKind {
-  /// Somewhere new. Looked at before it is taken.
-  offer,
-
-  /// Back to the listener's own queue.
-  home,
-
-  /// Back onto the route that was left last.
-  left,
-}
 
 /// Another way to go after the playing song: a run of songs, and in a word or
 /// two how they differ ("Jazz", "Calmer").
@@ -25,17 +14,19 @@ class SongRoute {
   const SongRoute({
     required this.label,
     required this.songs,
-    this.kind = RouteKind.offer,
+    this.kind = WayKind.offer,
   });
   final String label;
 
-  /// Empty only for a [RouteKind.home] with nothing left, or shuffled again.
+  /// Empty only for a [WayKind.home] with nothing left, or shuffled again.
   final List<QueueEntry> songs;
-  final RouteKind kind;
+  final WayKind kind;
 
   /// The listener has been there. One tap goes there: nothing is lost by it,
   /// because the road just left stays on the map.
-  bool get known => kind != RouteKind.offer;
+  bool get known => kind != WayKind.offer;
+
+  Way get way => Way(label, kind);
 }
 
 /// A turn that was just taken, for the road to turn with it: what was on
@@ -123,7 +114,7 @@ class SongRoutes extends ChangeNotifier {
   bool _looking = false;
 
   /// Whether one of the roads leads home.
-  bool get homeInSight => _routes.any((r) => r.kind == RouteKind.home);
+  bool get homeInSight => _routes.any((r) => r.kind == WayKind.home);
 
   bool get canGoBack => player?.autoplay?.back != null;
 
@@ -190,15 +181,7 @@ class SongRoutes extends ChangeNotifier {
     show(const []);
     if (from == null) return;
     _wait = Timer(settle, () async {
-      final left = canGoBack ? null : p.autoplay?.left;
-      final found =
-          await p.autoplay?.routesFrom(
-            from.path,
-            avoid: {
-              for (final r in left?.songs ?? const <QueueEntry>[]) r.path,
-            },
-          ) ??
-          const [];
+      final found = await p.autoplay?.offers() ?? const <SongRoute>[];
       if (_disposed || !identical(_from, from)) return;
       _looking = false;
       // Turned meanwhile: the roads are there already.
@@ -208,79 +191,72 @@ class SongRoutes extends ChangeNotifier {
     });
   }
 
-  /// A new song's roads. One leads to where the listener has been, if there
-  /// is such a place; the rest are [found].
+  /// A new song's roads ([SongFork.offer]).
   void _offer(List<SongRoute> found) {
     final ap = player!.autoplay;
-    final on = ap?.back;
-    if (on != null) {
-      final other = found.where((r) => r.label != on.label).firstOrNull;
-      return show([?other, _home(ap!)], mirrored: other == null);
-    }
-    final left = _leftRoad(ap);
+    if (ap == null) return;
+    final fork = SongFork.offer(
+      [for (final r in found) r.label],
+      on: ap.back?.label,
+      left: ap.left?.label,
+    );
+    _show(fork, found);
+  }
+
+  /// The roads of [fork], with what waits on each: the player's own record
+  /// for the known ones, [from] for the rest.
+  void _show(SongFork fork, List<SongRoute> from) {
+    final ap = player!.autoplay!;
     show([
-      ?left,
-      ...found.where((r) => r.label != left?.label).take(left == null ? 2 : 1),
-    ]);
+      for (final w in fork.ways)
+        if (w == Way.home)
+          _home(ap)
+        else
+          ?[?_leftRoad(ap), ...from].where((r) => r.way == w).firstOrNull,
+    ], mirrored: fork.mirrored);
   }
 
   static SongRoute _home(AutoPlay ap) => SongRoute(
-    label: 'My queue',
+    label: Way.home.label,
     songs: ap.homeRows.take(3).toList(),
-    kind: RouteKind.home,
+    kind: WayKind.home,
   );
 
-  static SongRoute? _leftRoad(AutoPlay? ap) => switch (ap?.left) {
+  static SongRoute? _leftRoad(AutoPlay ap) => switch (ap.left) {
     final l? => SongRoute(
-      label: l.label.isEmpty ? 'Last route' : l.label,
+      label: Way.left(l.label).label,
       songs: l.songs,
-      kind: RouteKind.left,
+      kind: WayKind.left,
     ),
     _ => null,
   };
 
-  /// The queue took a turn at this fork. The view turns with it: the road
-  /// that was ahead goes to the far side of the one taken, and what else was
-  /// on offer to the near side.
+  /// The queue took a turn at this fork, and the view turns with it
+  /// ([SongFork.turned]).
   void _turned(AutoPlay ap, bool wasAway) {
-    final before = _routes, on = ap.back;
-    final taken = before.indexWhere(
-      (r) => on == null
-          ? r.kind == RouteKind.home
-          : r.kind != RouteKind.home && r.label == on.label,
-    );
-    final ahead = wasAway ? _leftRoad(ap) : _home(ap);
-    final rest = [
-      for (final (i, r) in before.indexed)
-        if (i != taken && r.label != on?.label && r.label != ahead?.label)
-          if (r.kind == RouteKind.home) ...[if (on != null) _home(ap)] else r,
-    ];
-    // Straight from one route to another, the queue keeps its road even if
-    // it had none.
-    if (on != null && wasAway && rest.every((r) => r.kind != RouteKind.home)) {
-      rest.insert(0, _home(ap));
-    }
-    final near = rest.firstOrNull;
-    final right = taken >= 0 && !turnsLeft(taken);
-    final (a, b) = right ? (ahead, near) : (near, ahead);
-    final now = [?a, ?b];
-    _turn = taken < 0
-        ? null
-        : RouteTurn(
-            routes: before,
-            taken: taken,
-            picked: _picked,
-            main: ahead == null ? null : now.indexOf(ahead),
-          );
+    final before = _routes;
+    final turn = SongFork(
+      [for (final r in before) r.way],
+      mirrored: _mirrored,
+    ).turned(on: ap.back?.label, away: wasAway, left: ap.left?.label);
+    _turn = switch (turn.taken) {
+      final i? => RouteTurn(
+        routes: before,
+        taken: i,
+        picked: _picked,
+        main: turn.main,
+      ),
+      _ => null,
+    };
     _turnsHere++;
     _wait?.cancel();
     _looking = false;
-    show(now, mirrored: a == null);
+    _show(turn.fork, before);
   }
 
   /// Songs added on a route come first on the way home.
   void _refreshHome(AutoPlay? ap) {
-    final i = _routes.indexWhere((r) => r.kind == RouteKind.home);
+    final i = _routes.indexWhere((r) => r.kind == WayKind.home);
     if (i < 0 || ap?.back == null) return;
     final now = _home(ap!);
     if (listEquals(now.songs, _routes[i].songs)) return;
@@ -339,7 +315,7 @@ class SongRoutes extends ChangeNotifier {
     final ap = p.autoplay;
     if (ap == null) return null;
     final shuffled = p.shuffle, on = ap.enabled;
-    if (way.kind == RouteKind.home) {
+    if (way.kind == WayKind.home) {
       final b = ap.back;
       if (b == null) return null;
       ap.goBack();

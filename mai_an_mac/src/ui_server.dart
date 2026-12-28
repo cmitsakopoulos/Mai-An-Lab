@@ -21,6 +21,7 @@ import 'net.dart' show lanIp;
 import 'package:mai_an_core/friends.dart'
     show PlayerNow, FriendActionRefused, friendAction, kFriendLocalActions;
 import 'package:mai_an_core/song_graph.dart';
+import 'package:mai_an_core/song_fork.dart';
 import 'package:mai_an_core/song_road.dart';
 import 'package:mai_an_core/provider_credentials.dart';
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
@@ -1994,17 +1995,43 @@ class UiServer {
             (v is num ? v.toInt() : 0).clamp(0, most);
         final w = side(b['w']), h = side(b['h']);
         final ref = b['ref'];
+        // The roads at the fork, by the phone's own rules: a new song's
+        // (`found`), or after a turn at the ones it had (`ways`).
+        final f = b['fork'];
+        ForkTurn? turn;
+        if (f is Map) {
+          final on = f['on'] is String ? f['on'] as String : null;
+          final left = f['left'] is String ? f['left'] as String : null;
+          final found = f['found'];
+          turn = found is List
+              ? ForkTurn(
+                  fork: SongFork.offer(
+                    found.whereType<String>(),
+                    on: on,
+                    left: left,
+                  ),
+                )
+              : SongFork.fromJson(
+                  f,
+                ).turned(on: on, away: f['away'] == true, left: left);
+        }
         return _send(
           req,
           200,
           'application/json',
           jsonEncode({
+            if (turn != null) ...{
+              'fork': turn.fork.toJson(),
+              'taken': ?turn.taken,
+              'main': ?turn.main,
+            },
             if (w >= 160 && h >= 120)
               'road': SongRoad.lay(
                 width: w,
                 height: h,
                 stops: count(b['stops'], 20),
-                turns: count(b['turns'], 2),
+                turns: turn?.fork.ways.length ?? count(b['turns'], 2),
+                mirrored: turn?.fork.mirrored ?? b['mirrored'] == true,
                 preview: count(b['preview'], 4),
               ).toJson(),
             if (ref is String) 'phone': server.where.phoneFileOf(ref),

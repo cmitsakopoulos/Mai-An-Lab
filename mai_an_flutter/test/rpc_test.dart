@@ -130,6 +130,8 @@ class _FakeQueue extends ChangeNotifier implements RemoteQueue {
 
   @override
   int get orderHash => 0;
+  @override
+  int get turns => 0;
 
   @override
   List<(int, QueueEntry)> upcoming() => [

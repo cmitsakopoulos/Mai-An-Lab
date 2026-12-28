@@ -441,7 +441,9 @@ Future<void> _livePhone(
   var i = 0, playing = true, pos = 84000, rev = 1;
   var shuffle = false, repeat = 'none', autoplay = true;
   var at = DateTime.now();
-  List<Map<String, Object?>>? before;
+  // Where the listener has been on the drawer's road, as a phone keeps it.
+  List<Map<String, Object?>>? before, left;
+  var onRoute = '', leftRoute = '', turns = 0;
   int posNow() =>
       pos + (playing ? DateTime.now().difference(at).inMilliseconds : 0);
   void sendQueue() {
@@ -451,6 +453,7 @@ Future<void> _livePhone(
         'rev': ++rev,
         'current': i,
         'shuffle': false,
+        'turns': turns,
         'total': tracks.length - i,
         'rows': [
           for (var k = i; k < tracks.length; k++)
@@ -685,8 +688,23 @@ Future<void> _livePhone(
       };
       return [way('Jazz', 26), way('Calmer', 33)];
     }
-    ..onRoute = (paths) {
-      before ??= tracks.sublist(i + 1);
+    ..fork = () {
+      return {
+        'turns': turns,
+        if (before != null) ...{
+          'on': onRoute,
+          'home': before!.take(3).toList(),
+        },
+        if (left != null) 'left': {'label': leftRoute, 'songs': left},
+      };
+    }
+    ..onRoute = (label, paths) {
+      final ahead = tracks.sublist(i + 1);
+      left = before == null ? null : ahead;
+      leftRoute = onRoute;
+      before ??= ahead;
+      onRoute = label;
+      turns++;
       tracks
         ..removeRange(i + 1, tracks.length)
         ..addAll([
@@ -708,6 +726,9 @@ Future<void> _livePhone(
       sendQueue();
     }
     ..onRouteBack = () {
+      left = tracks.sublist(i + 1);
+      leftRoute = onRoute;
+      turns++;
       tracks
         ..removeRange(i + 1, tracks.length)
         ..addAll(before ?? const []);

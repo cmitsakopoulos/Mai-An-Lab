@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:mai_an_core/song_fork.dart';
 import 'package:mai_an_core/song_road.dart';
 import 'package:test/test.dart';
 
@@ -281,6 +282,45 @@ void main() {
         ),
       );
       expect(await road({'w': 'x', 'ref': 'song:99'}), {'phone': null});
+
+      // And so are the roads at the fork, and what a turn makes of them.
+      final offered = await road({
+        'w': 370,
+        'h': 520,
+        'stops': 3,
+        'fork': {
+          'found': ['Jazz', 'Calmer', 'House', 4],
+        },
+      });
+      expect(
+        jsonEncode(offered['fork']),
+        jsonEncode(SongFork.offer(['Jazz', 'Calmer']).toJson()),
+      );
+      expect((offered['road']! as Map)['turns'], hasLength(2));
+      final turned = await road({
+        'w': 370,
+        'h': 520,
+        'stops': 3,
+        'fork': {...offered['fork']! as Map, 'on': 'Calmer', 'away': false},
+      });
+      expect(turned['taken'], 1);
+      expect(turned['main'], 0);
+      expect(((turned['fork']! as Map)['ways'] as List).first, {
+        'label': 'My queue',
+        'kind': 'home',
+      });
+      // The only road left turns right, and is drawn there.
+      final single = await road({
+        'w': 370,
+        'h': 520,
+        'stops': 3,
+        'fork': {
+          'found': ['Jazz'],
+          'on': 'Jazz',
+        },
+      });
+      final only = ((single['road']! as Map)['turns'] as List).single as Map;
+      expect(only['left'], isFalse);
 
       final missReq = await c.getUrl(
         Uri.parse('http://localhost:${ui.port}/js/does_not_exist.js'),

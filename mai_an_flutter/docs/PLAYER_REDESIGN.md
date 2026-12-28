@@ -49,7 +49,7 @@ uncommitted changes), don't push, and mark what still needs a real phone as
 | D4 | Mini player: full cover, progress on the outline. Live bitrate | Done, needs phone |
 | D5 | Mini player: hold play/pause to go through the queue; no Next button | Done, needs phone |
 | D6 | Full player: everything centred on the middle of the screen | Done, needs phone |
-| R5 | Road: it turns with a turn; the old queue is a road (phone) | Done, needs phone |
+| R5 | Road: it turns with a turn; the old queue is a road (phone and Companion) | Done, needs phone |
 
 Order: P1, C1, L1, then P2 and P3 together, F1, P4, R1 to R4, P5, Z1. C1 comes
 early because the lyrics, the seek bar and the road all depend on it. F1 and P4
@@ -67,7 +67,8 @@ In order of risk. Details are under "Needs phone" in each entry below.
   gap, and **My queue** brings everything back. Also in a song's last seconds,
   and with headphone and lock-screen buttons right after.
 - [ ] **The road turning:** smooth on both phones, **My queue** and the route
-  left are found without being told, and a turn taken in the Companion shows.
+  left are found without being told, and a turn taken on one device shows on
+  the other.
 - [ ] **How good the routes are** on the real library: listen to about 10. How
   often is there one, and how soon after a song starts?
 - [ ] **Hidden gestures.** Are they found without being told: double tap for 10
@@ -553,9 +554,16 @@ On phones too small for the cover at full width it fills the page, as before.
 - **How.** `AutoPlay.turns` counts turns wherever they are taken, `SongRoutes`
   works out the new fork from the old one, and `RoadSwing` keeps how everything
   was drawn at that moment. The queue is changed first, as always.
-- **Not yet.** The Companion's own road still changes without turning, can show
-  a fork that was passed on the phone, and keeps its own way back. Starting a
-  radio on a route still removes the way back.
+- **The Companion** (same day). Its road shows the same roads and makes the
+  same turn. The rules for which roads there are moved to core (`SongFork`), so
+  the phone and the Companion can't differ. Whoever plays keeps the one record
+  of where the listener has been (`player.fork`; `macFork` for a queue playing
+  on the computer), and counts turns in the queue it sends: the songs and the
+  turn arrive together, so the road turns wherever the turn was taken. New ways
+  are looked for once per song (`AutoPlay.offers`), so both offer the same.
+  With an older phone it works as before, without the turn.
+- **Not yet.** The way back stays behind when playback moves between the phone
+  and the computer. Starting a radio on a route still removes the way back.
 - **Needs phone.** How smooth the turn is, and a real Companion taking one.
 
 ## Decisions

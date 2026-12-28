@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/song_fork.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/player/autoplay.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
@@ -56,6 +57,9 @@ class _Library extends ChangeNotifier implements AutoPlayLibrary {
 
   /// No routes to be found.
   bool none = false;
+
+  /// How often they were looked for.
+  int asked = 0;
   @override
   bool get stationsAvailable => true;
   @override
@@ -83,18 +87,18 @@ class _Library extends ChangeNotifier implements AutoPlayLibrary {
   Future<List<Alternative>> alternatives(
     String seed, {
     required Set<String> avoid,
-  }) async => none
-      ? const []
-      : [
-          (
-            label: 'Jazz',
-            paths: [for (var i = 0; i < 5; i++) '/jazz/$seed/$i'],
-          ),
-          (
-            label: 'Calmer',
-            paths: [for (var i = 0; i < 5; i++) '/calm/$seed/$i'],
-          ),
-        ];
+  }) async {
+    asked++;
+    return [
+      if (!none) ...[
+        (label: 'Jazz', paths: [for (var i = 0; i < 5; i++) '/jazz/$seed/$i']),
+        (
+          label: 'Calmer',
+          paths: [for (var i = 0; i < 5; i++) '/calm/$seed/$i'],
+        ),
+      ],
+    ];
+  }
 }
 
 void main() {
@@ -221,7 +225,7 @@ void main() {
     await play();
     final before = rows();
     await take(0);
-    expect(routes.routes.last.kind, RouteKind.home);
+    expect(routes.routes.last.kind, WayKind.home);
     expect(routes.routes.last.songs.map((r) => r.path), ['/b', '/c', '/d']);
     expect(routes.mirrored, isFalse);
 
@@ -230,7 +234,7 @@ void main() {
     await settle();
     expect(rows(), before);
     expect(labels(), ['Jazz', 'Calmer'], reason: 'as it was');
-    expect(routes.routes.first.kind, RouteKind.left);
+    expect(routes.routes.first.kind, WayKind.left);
 
     // And forward again, onto the same songs.
     await take(0);
@@ -253,16 +257,13 @@ void main() {
     await settle();
     expect(p.currentPath, '/b');
     expect(labels(), ['Jazz', 'Calmer']);
-    expect(routes.routes.first.kind, RouteKind.left);
+    expect(routes.routes.first.kind, WayKind.left);
     expect(routes.routes.first.songs.first.path, '/jazz//a/0');
     p.setQueueEntries([
       for (final s in ['/x', '/y']) QueueEntry.fromTrack(_track(s)),
     ]);
     await settle();
-    expect(routes.routes.map((r) => r.kind), [
-      RouteKind.offer,
-      RouteKind.offer,
-    ]);
+    expect(routes.routes.map((r) => r.kind), [WayKind.offer, WayKind.offer]);
   });
 
   test('a song added on a route comes first on the road home', () async {
@@ -537,15 +538,43 @@ void main() {
       });
       await settle();
       expect(done['said'], 'Jazz after this song. Auto-Play is on.');
+      expect(done['more'], isTrue);
+      final fork = done['fork']! as Map;
+      expect(fork['on'], 'Jazz');
+      expect(fork['turns'], ap.turns);
+      expect(
+        [for (final s in fork['home'] as List) (s as Map)['path']],
+        ['/b', '/c', '/d'],
+      );
+      expect(fork['left'], isNull);
       expect(queue().take(3), ['/a', '/jazz//a/0', '/jazz//a/1']);
       expect(routes.canGoBack, isTrue);
       expect(labels(), ['Calmer', 'My queue'], reason: 'the phone turns too');
       expect(routes.turn?.taken, 0);
-      rpc.back();
+      final home = rpc.back();
       await settle();
       expect(labels(), ['Jazz', 'Calmer']);
       expect(rows(), before);
+      expect(home['said'], 'Your queue after this song. Auto-Play is off.');
+      final now = home['fork']! as Map;
+      expect(now['on'], isNull);
+      expect(now['home'], isNull);
+      expect((now['left'] as Map)['label'], 'Jazz');
+      expect(((now['left'] as Map)['songs'] as List).length, greaterThan(1));
+      expect(rpc.fork(), now);
       expect(rpc.back, throwsA(isA<RpcException>()));
+    });
+
+    test('offers what the phone offers, looked for once', () async {
+      await play();
+      final asked = lib.asked;
+      final r = await rpc.routes({'path': '/a'});
+      expect(
+        [for (final x in r['routes']! as List) (x as Map)['label']],
+        ['Jazz', 'Calmer'],
+      );
+      expect(lib.asked, asked, reason: 'the phone has found them already');
+      expect((r['fork']! as Map)['turns'], 0);
     });
 
     test('not when the song moved on, repeats, or is nearly over', () async {

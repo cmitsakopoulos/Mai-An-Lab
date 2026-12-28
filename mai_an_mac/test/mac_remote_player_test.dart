@@ -573,4 +573,44 @@ await macRoute(['r1'], 'b');
 await macPlay(['x', 'y']);
 assert.equal(macNow().onRoute, false);
 ''');
+  check('it remembers the own queue and the route left, as the phone does', r'''
+globalThis.post = async (path, body) => path === '/api/play/resolve'
+  ? {_ok: true, items: body.refs.map(ref => ({ref, url: '/' + ref, title: ref}))}
+  : {_ok: true};
+globalThis.nTracks = n => n + ' tracks';
+const {macPlay, macRoute, macRouteBack, macQueue, macCmd, macEnqueue, macFork} = player;
+const of = songs => songs && songs.map(x => x.path).join();
+await macPlay(['a', 'b', 'c', 'd', 'e']);
+assert.deepEqual(macFork(), {turns: 0});
+assert.equal(macQueue().turns, 0);
+await macRoute(['j1', 'j2'], 'a', 'Jazz');
+let f = macFork();
+assert.equal(macQueue().turns, 1);
+assert.equal(f.on, 'Jazz');
+assert.equal(of(f.home), 'b,c,d');
+assert.equal(f.left, undefined);
+
+// Songs added on the way come first on the way home.
+await macEnqueue('queue_next', ['mine']);
+assert.equal(of(macFork().home), 'mine,b,c');
+
+// Straight onto another route: the queue is kept, and so is the one left.
+await macRoute(['k1'], 'a', 'Calmer');
+f = macFork();
+assert.equal(f.on, 'Calmer');
+assert.equal(f.left.label, 'Jazz');
+assert.equal(of(f.left.songs), 'j1,j2');
+assert.equal(of(f.home), 'mine,b,c');
+
+macRouteBack();
+f = macFork();
+assert.equal(f.turns, 3);
+assert.equal(f.on, undefined);
+assert.equal(f.left.label, 'Calmer');
+assert.equal(of(f.left.songs), 'k1');
+
+// Something else is played: the route is forgotten.
+await macPlay(['x', 'y']);
+assert.equal(macFork().left, undefined);
+''');
 }

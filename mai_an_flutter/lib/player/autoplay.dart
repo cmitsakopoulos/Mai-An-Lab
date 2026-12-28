@@ -156,6 +156,7 @@ class AutoPlay extends ChangeNotifier {
     // Something else was chosen: the way back led to a queue that is gone.
     back = null;
     _left = null;
+    _offersAt = null;
     _reset(path);
     _setAside();
     _scheduleFill(bufferTarget, replace: true);
@@ -240,6 +241,35 @@ class AutoPlay extends ChangeNotifier {
           ),
     ];
   }
+
+  /// [routesFrom] the playing song, looked for once: the phone's road and a
+  /// computer's offer the same ways, whichever of them asks first.
+  Future<List<SongRoute>> offers() {
+    final at = player.queue.current;
+    if (at == null) return Future.value(const []);
+    if (_offersAt case (final row, final found) when identical(row, at)) {
+      return found;
+    }
+    final found = routesFrom(
+      at.path,
+      avoid: {
+        if (back == null)
+          for (final r in left?.songs ?? const <QueueEntry>[]) r.path,
+      },
+    );
+    _offersAt = (at, found);
+    // Nothing yet: the library may not be ready. Asked again next time.
+    void again() {
+      if (identical(_offersAt?.$2, found)) _offersAt = null;
+    }
+
+    found.then((r) {
+      if (r.isEmpty) again();
+    }, onError: (_) => again());
+    return found;
+  }
+
+  (QueueEntry, Future<List<SongRoute>>)? _offersAt;
 
   /// Goes another way after the playing song, which carries on untouched:
   /// what was to come is set aside for [goBack], [songs] take its place, and

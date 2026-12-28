@@ -40,6 +40,8 @@ class _Queue extends ChangeNotifier implements RemoteQueue {
   @override
   int get orderHash => q.shuffle ? Object.hashAll(order) : 0;
   @override
+  int turns = 0;
+  @override
   void playAt(int index) {
     calls.add('play $index');
     q.currentIndex = index;
@@ -112,6 +114,18 @@ void main() {
   ];
   Future<Map<String, Object?>> cmd(Map<String, Object?> f) =>
       share.handle({'t': 'cmd', 'id': 'c1', ...f});
+
+  test('a turn goes with the queue it made', () async {
+    share.attach(sent.add);
+    expect(sent.single['turns'], 0);
+    // Even one that changes no row (an empty way home).
+    q
+      ..turns = 1
+      ..notifyListeners();
+    await settle();
+    expect(sent.last['turns'], 1);
+    expect(sent.last['rev'], greaterThan(sent.first['rev']! as int));
+  });
 
   test('a frame on attach: the playing row and the next [cap]', () {
     share.attach(sent.add);

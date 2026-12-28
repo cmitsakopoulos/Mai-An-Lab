@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:mai_an_core/song_fork.dart';
 import 'package:mai_an_core/song_road.dart';
 
 import '../../core/haptics.dart';
@@ -1080,9 +1081,9 @@ class _QueueRoadState extends State<QueueRoad> with TickerProviderStateMixin {
           selected: picked,
           sortKey: OrdinalSortKey(2.0 + i),
           label: switch (route.kind) {
-            RouteKind.offer => 'Another way: ${route.label}. $says',
-            RouteKind.home => 'Back to my queue',
-            RouteKind.left => 'Back to ${route.label}',
+            WayKind.offer => 'Another way: ${route.label}. $says',
+            WayKind.home => 'Back to my queue',
+            WayKind.left => 'Back to ${route.label}',
           },
           value: !route.known || song == null ? null : 'Next: $says',
           hint: picked || route.known

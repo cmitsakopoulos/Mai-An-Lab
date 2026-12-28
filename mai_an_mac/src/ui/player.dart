@@ -11,11 +11,11 @@ import {openSong} from '/js/song.js';
 import {sendToFriend} from '/js/friends.js';
 import {openEdit} from '/js/edit.js';
 import {mountLyrics, showLyrics, tickLyrics} from '/js/lyrics.js';
-import {mountRoad, showRoad, tickRoad, freshRoutes} from '/js/road.js';
+import {mountRoad, showRoad, tickRoad} from '/js/road.js';
 import {
   MAC_OPS, macNow, macQueue, macCmd, macPlay, macEnqueue, macTakeOver, macActive,
   chosenOutput, setOutput, onMacChange, onServer, SERVER_NO_PLAY, stopMac,
-  macCopy, macReplan, macRoute, macRouteBack, canPlay as browserPlays,
+  macCopy, macReplan, macRoute, macRouteBack, macFork, canPlay as browserPlays,
 } from '/js/macplayer.js';
 
 let npBase = 0, npAt = 0, npScrub = false, npWant = null, npArt;
@@ -79,11 +79,7 @@ export function renderMini(s) {
   if (app.qdOpen && qdMode === 'roadmap') {
     // Another song, or what the road shows of this one changed.
     const road = [n.path, n.repeat, n.shuffle, !!n.autoplay, !!n.onRoute].join('|');
-    if (road !== roadSig) {
-      if (roadWas && !n.onRoute) freshRoutes();
-      roadSig = road; showRoad();
-    }
-    roadWas = !!n.onRoute;
+    if (road !== roadSig) { roadSig = road; showRoad(); }
   }
   if (was !== n.path && app.qdOpen && qdMode === 'lyrics') showLyrics();
   npBase = n.pos + (runs(n) ? n.age : 0);
@@ -561,7 +557,7 @@ function setRepeat(mode) {
 // ── Play queue drawer: the queue, its road and the lyrics ──
 let QD = null, qdRev = null, qdDrag = null, npSig = '';
 let qdMode = 'list'; // 'list' | 'roadmap' | 'lyrics'
-let roadSig = '', roadWas = false;
+let roadSig = '';
 
 /// The queue, when there is one to show: the Mac's, or the phone's over a
 /// live link.
@@ -591,42 +587,53 @@ function syncQdMode() {
 // The phone's station engine finds them, whoever plays; an older phone, or
 // none connected, leaves the road without forks.
 async function findRoutes(n, rows) {
-  if (!rpcCan(app.S, 'player.routes')) return [];
-  const mac = isMac();
+  const mac = isMac(), none = {found: [], fork: mac ? macFork() : null};
+  if (!rpcCan(app.S, 'player.routes')) return none;
   let path = n.path;
   if (mac) {
     // The phone's own copy of the song playing here.
     const r = await post('/api/road', {ref: n.path});
     path = r.phone;
-    if (!path) return [];
+    if (!path) return none;
   }
-  const avoid = rows.map(r => r.path).filter(p => p && !macOnly(p));
-  const d = await rpcCall('player.routes', {path, here: mac, avoid}, {timeoutMs: 8000});
-  return (d && d.routes) || [];
+  const seen = mac ? [...rows, ...((none.fork.left || {}).songs || [])] : rows;
+  const avoid = seen.map(r => r.path).filter(p => p && !macOnly(p));
+  const d = await rpcCall('player.routes', {path, here: mac, avoid}, {timeoutMs: 8000}).catch(() => null);
+  return {found: (d && d.routes) || [], fork: mac ? macFork() : (d && d.fork) || null};
 }
 
+/// Where the listener has been, as whoever plays keeps it. Null from a phone
+/// that doesn't say.
+async function roadFork() {
+  if (isMac()) return macFork();
+  return rpcCan(app.S, 'player.fork') ? rpcCall('player.fork', {}, {timeoutMs: 8000}) : null;
+}
+
+/// Takes [way]. Null when that didn't work (said), or else what the phone
+/// answered. The road shows the turn: only what it can't show is said.
 async function takeRoute(n, way) {
-  const paths = way.songs.map(s => s.path);
   try {
     if (isMac()) {
-      // Nothing refills a queue here, so it gets a longer stretch at once.
-      const more = await rpcCall('stations.walk', {seed: paths[0], length: 15, avoid: paths}, {timeoutMs: 10000}).catch(() => null);
+      const paths = way.songs.map(s => s.path);
+      // Nothing refills a queue here, so a new route gets a longer stretch.
+      const more = way.kind === 'left' ? null
+        : await rpcCall('stations.walk', {seed: paths[0], length: 15, avoid: paths}, {timeoutMs: 10000}).catch(() => null);
       for (const s of (more && more.steps) || []) if (s.path && !paths.includes(s.path)) paths.push(s.path);
-      if (!await macRoute(paths, n.path)) return false;
-      notify(way.label + ' after this song');
-    } else {
-      const d = await rpcCall('player.take_route', {from: n.path, label: way.label, paths}, {timeoutMs: 8000});
-      notify((d && d.said) || way.label + ' after this song');
+      return await macRoute(paths, n.path, way.label) ? {} : null;
     }
-    return true;
-  } catch (e) { notify(e.message || 'That didn\'t work', {kind: 'problem'}); return false; }
+    const d = await rpcCall('player.take_route', {from: n.path, label: way.label, paths: way.songs.map(s => s.path)}, {timeoutMs: 8000});
+    if (!d || d.more !== false) notify((d && d.said) || way.label + ' after this song');
+    return d || {};
+  } catch (e) { notify(e.message || 'That didn\'t work', {kind: 'problem'}); return null; }
 }
 
 async function routeBack() {
-  if (isMac()) return macRouteBack();
-  try { await rpcCall('player.route_back', {}, {timeoutMs: 8000}); return true; } catch (e) {
-    notify(e.message || 'That didn\'t work', {kind: 'problem'}); return false;
-  }
+  if (isMac()) return macRouteBack() ? {} : null;
+  try {
+    const d = await rpcCall('player.route_back', {}, {timeoutMs: 8000});
+    if (d && d.more) notify(d.said);
+    return d || {};
+  } catch (e) { notify(e.message || 'That didn\'t work', {kind: 'problem'}); return null; }
 }
 
 /// What can be done with a song on the road.
@@ -755,7 +762,7 @@ export function openQueue(mode) {
   drawNP();
   syncQdMode();
   if (qdMode === 'roadmap') {
-    showRoad();
+    showRoad(true);
   } else if (qdMode === 'lyrics') {
     showLyrics();
   } else {
@@ -920,7 +927,7 @@ export function initPlayer() {
       if (!m || m === qdMode) return;
       qdMode = m;
       syncQdMode();
-      if (qdMode === 'roadmap') showRoad();
+      if (qdMode === 'roadmap') showRoad(true);
       else if (qdMode === 'lyrics') showLyrics();
       else fetchQueue();
     });
@@ -1003,7 +1010,7 @@ export function initPlayer() {
     pos: () => npPos(),
     seek: ms => { if (!app.NP) return; npBase = ms; npAt = performance.now(); tickMini(); nowCmd('seek', {ms}); },
     queue: () => isMac() ? Promise.resolve(macQueue()) : get('/api/now/queue'),
-    routes: findRoutes, take: takeRoute, back: routeBack,
+    routes: findRoutes, fork: roadFork, take: takeRoute, back: routeBack,
     onRoute: () => !!(app.NP && app.NP.onRoute),
     menu: roadMenu,
   });

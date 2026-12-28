@@ -16,7 +16,7 @@ import {rpcCall, rpcCan} from '/js/rpc.js';
 import {EQ_FILTERS, EQ_Q, filterGains} from '/js/sound.js';
 
 const OUT_KEY = 'maian.output', SOUND_KEY = 'maian.mac_sound';
-const MP = {q: [], base: [], i: -1, repeat: 'none', shuffle: false, rev: 0, fails: 0, started: 0, heard: 0, lastT: 0, source: 'you', art: null, seekTo: null, back: null, loading: false, want: false, turn: 0, turning: null};
+const MP = {q: [], base: [], i: -1, repeat: 'none', shuffle: false, rev: 0, fails: 0, started: 0, heard: 0, lastT: 0, source: 'you', art: null, seekTo: null, back: null, left: null, turns: 0, loading: false, want: false, turn: 0, turning: null};
 let audio = null, ctx = null, chain = null, onChange = () => {};
 // A 0-sample WAV, played inside the click: WebKit then lets the song start
 // after the Mac (or the phone) answers.
@@ -570,7 +570,7 @@ export async function macPlay(refs, start = 0, what = null, opts = {}) {
   MP.q = [...before, ...rest];
   MP.base = MP.q.slice();
   MP.shuffle = false;
-  MP.back = null;
+  MP.back = MP.left = null;
   load(before.length, opts.paused !== true, opts.at ?? null);
   if (!opts.quiet || skip) notify((opts.quiet ? '' : 'Playing ' + (what || (rest.length === 1 ? '“' + (rest[0].title || 'it') + '”' : nTracks(rest.length))) + ' on this computer. ') + (skip ? skip + '.' : ''));
   return true;
@@ -637,7 +637,8 @@ function shuffle(on) {
 
 /// Goes on with [refs] after the song playing ([from]), which plays on.
 /// What was to come waits for [macRouteBack]. False when it moved on.
-export async function macRoute(refs, from) {
+/// [label]: the route in a word or two. The phone's rules (`AutoPlay`).
+export async function macRoute(refs, from, label = '') {
   const it = MP.q[MP.i], requested = selection;
   if (!it || it.ref !== from) return false;
   const all = await resolve(refs), items = playable(all, 'you');
@@ -646,8 +647,15 @@ export async function macRoute(refs, from) {
   for (const x of items) x.route = true;
   const later = MP.q.slice(MP.i + 1);
   // Turning again keeps the first queue, and songs added since.
-  if (MP.back) MP.back.later.unshift(...later.filter(x => !x.route));
-  else MP.back = {later, base: MP.base.slice(), shuffle: MP.shuffle, at: MP.i};
+  if (MP.back) {
+    leaveRoute();
+    MP.back.label = label;
+    MP.back.later.unshift(...later.filter(x => !x.route));
+  } else {
+    MP.left = null;
+    MP.back = {label, later, base: MP.base.slice(), shuffle: MP.shuffle, at: MP.i};
+  }
+  MP.turns++;
   MP.q = [...MP.q.slice(0, MP.i + 1), ...items];
   MP.base = MP.q.slice();
   MP.shuffle = false;
@@ -656,14 +664,40 @@ export async function macRoute(refs, from) {
   return true;
 }
 
-/// Back to the queue from before [macRoute], without what was heard since.
+/// The rest of the route being followed, kept as it is left.
+function leaveRoute() {
+  const songs = MP.q.slice(MP.i + 1).filter(x => x.route);
+  MP.left = songs.length ? {label: MP.back.label, songs, at: MP.q[MP.i]} : null;
+}
+
+/// What [macRouteBack] goes on with: songs added meanwhile, then the queue
+/// from before without what was heard since.
+function homeRows() {
+  const b = MP.back;
+  const heard = new Set(MP.q.slice(b.at + 1, MP.i + 1).map(x => x.ref));
+  return [...MP.q.slice(MP.i + 1).filter(x => !x.route), ...b.later.filter(x => !heard.has(x.ref))];
+}
+
+/// Where the listener has been, as the phone's `player.fork` says it. The
+/// route left last is forgotten once something else is played.
+export function macFork() {
+  if (MP.left && !MP.q.includes(MP.left.at)) MP.left = null;
+  const song = x => ({path: x.ref, title: x.title, artist: x.artist, dur: x.dur});
+  return {
+    turns: MP.turns,
+    ...(MP.back ? {on: MP.back.label, home: homeRows().slice(0, 3).map(song)} : {}),
+    ...(MP.left ? {left: {label: MP.left.label, songs: MP.left.songs.map(song)}} : {}),
+  };
+}
+
+/// Back to the queue from before [macRoute].
 export function macRouteBack() {
   const b = MP.back;
   if (!b || !MP.q[MP.i]) return false;
+  const later = homeRows();
+  leaveRoute();
   MP.back = null;
-  const heard = new Set(MP.q.slice(b.at + 1, MP.i + 1).map(x => x.ref));
-  const added = MP.q.slice(MP.i + 1).filter(x => !x.route);
-  const later = [...added, ...b.later.filter(x => !heard.has(x.ref))];
+  MP.turns++;
   MP.q = [...MP.q.slice(0, MP.i + 1), ...later];
   const known = new Set(b.base);
   MP.base = [...b.base, ...MP.q.filter(x => !known.has(x))];
@@ -692,7 +726,7 @@ export function stopMac() {
   audio.pause();
   audio.removeAttribute('src');
   audio.load();
-  MP.q = []; MP.base = []; MP.i = -1; MP.handed = false; MP.back = null;
+  MP.q = []; MP.base = []; MP.i = -1; MP.handed = false; MP.back = MP.left = null;
   MP.turn++; MP.loading = false; MP.want = false; MP.seekTo = null; MP.turning = null;
   letGo();
   changed();
@@ -840,7 +874,7 @@ export function macNow() {
 /// The queue, as `/api/now/queue` answers.
 export function macQueue() {
   return {
-    rev: 'mac' + MP.rev, device: 'This computer', shuffle: MP.shuffle, total: Math.max(0, MP.q.length - MP.i),
+    rev: 'mac' + MP.rev, turns: MP.turns, device: 'This computer', shuffle: MP.shuffle, total: Math.max(0, MP.q.length - MP.i),
     rows: MP.q.slice(MP.i).map((x, k) => ({i: MP.i + k, path: x.ref, title: x.title, artist: x.artist, dur: x.dur, q: x.source === 'you'})),
   };
 }

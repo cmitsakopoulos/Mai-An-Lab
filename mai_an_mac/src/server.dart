@@ -401,6 +401,8 @@ class CompanionServer {
           'current': cur is num ? cur.toInt() : null,
           'shuffle': f['shuffle'] == true,
           'total': count(f['total']),
+          // Goes up with every turn of its road (/js/road.js).
+          if (f['turns'] is num) 'turns': count(f['turns']),
           'rows': rows,
         };
         _changed();

@@ -22,6 +22,10 @@ abstract interface class RemoteQueue implements Listenable {
   /// Something only the play order changes (shuffle), folded into the rev.
   int get orderHash;
 
+  /// Goes up with every turn onto another route or back ([AutoPlay.turns]).
+  /// It travels with the rows, so a computer's road can turn as they change.
+  int get turns;
+
   void playAt(int index);
   void removeAt(int index);
   void move(int from, int to);
@@ -64,6 +68,8 @@ class PlayerQueue implements RemoteQueue {
       p.queue.isEmpty ? const [] : p.queue.upcoming(p.shuffleIndices);
   @override
   int get orderHash => p.shuffle ? Object.hashAll(p.shuffleIndices) : 0;
+  @override
+  int get turns => p.autoplay?.turns ?? 0;
   @override
   void playAt(int index) => p.playTrackAt(index);
   @override
@@ -233,6 +239,7 @@ class QueueShare {
       queue.current,
       queue.shuffle,
       queue.orderHash,
+      queue.turns,
     );
   }
 
@@ -269,6 +276,7 @@ class QueueShare {
       'rev': _rev,
       'current': up.isEmpty ? null : up.first.$1,
       'shuffle': queue.shuffle,
+      'turns': queue.turns,
       'total': up.length,
       'rows': [
         for (final (i, r) in up.take(cap + 1))

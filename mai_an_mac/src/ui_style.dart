@@ -908,6 +908,11 @@ button.pill .clr svg{width:12px;height:12px}
 .rd-stop .cover{width:100%;height:100%;border-radius:11px;overflow:hidden}
 .rd-stop.next{box-shadow:0 0 0 2.5px var(--accent),0 0 0 6px var(--card)}
 .rd-stop.dim{background:var(--card)} .rd-stop.dim .cover{opacity:.35}
+.rd-sign.known{padding:0;overflow:hidden} .rd-sign.known .cover{width:100%;height:100%;border-radius:10px;overflow:hidden}
+.rd-sign.busy{opacity:.6}
+.rd-inner.turning>button,.rd-inner.turning>.rd-name{transition:none;transform-origin:0 100%}
+.rd-on{flex:none;max-width:45%;padding:4px 10px;border-radius:999px;background:var(--accent-soft);color:var(--ink);font-size:12px;font-weight:650}
+.rd-says{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .rd-stop.gone,.rd-name.gone{opacity:0;pointer-events:none}
 .rd-sign{width:36px;height:36px;padding:0;border:0;border-radius:10px;display:grid;place-items:center;background:var(--card3);color:var(--ink);box-shadow:0 0 0 4px var(--card);cursor:pointer}
 .rd-sign svg{width:20px;height:20px}

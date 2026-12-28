@@ -790,6 +790,7 @@ void main() {
       'rev': rev,
       'current': 3,
       'shuffle': false,
+      'turns': 2,
       'total': 3,
       'rows': [
         {'i': 3, 'path': '/m/a.flac', 'title': 'Teardrop', 'dur': 330000},
@@ -815,12 +816,18 @@ void main() {
         'count': 3,
       });
       final q = await pageGet('/api/now/queue');
+      // The road's turn, with the songs it brought.
+      expect(q['turns'], 2);
       final rows = (q['rows'] as List).cast<Map>();
       expect(rows.map((r) => r['i']), [3, 4, 5]);
       expect(rows[1]['q'], true);
       expect(rows[2]['ap'], true);
       expect((rows[2]['title'] as String).length, 300);
       expect(rows[1]['dur'], 0);
+      // A phone from before the turns sends none, and none is made up.
+      p.send({...queue(rev: 8)}..remove('turns'));
+      await until(() => srv.nowQueue?['rev'] == 8);
+      expect(await pageGet('/api/now/queue'), isNot(contains('turns')));
       await p.ws.close();
       await until(() => srv.nowQueue == null);
       expect((await pageGet('/api/now/queue'))['rows'], isEmpty);

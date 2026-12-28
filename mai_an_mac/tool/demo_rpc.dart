@@ -34,7 +34,8 @@ class DemoRpc {
 
   /// Other ways to go, on the drawer's road.
   List<Map<String, Object?>> Function()? routes;
-  void Function(List<String> paths)? onRoute;
+  Map<String, Object?> Function()? fork;
+  void Function(String label, List<String> paths)? onRoute;
   void Function()? onRouteBack;
 
   final List<Map<String, Object?>> _chat = [];
@@ -87,6 +88,7 @@ class DemoRpc {
     'player.autoplay': 1,
     'player.start_radio': 1,
     'player.routes': 1,
+    'player.fork': 1,
     'player.take_route': 1,
     'player.route_back': 1,
     'assistant.state': 1,
@@ -823,13 +825,31 @@ class DemoRpc {
         onRadio?.call('${p['path']}');
         return ok({'started': true});
       case 'player.routes':
-        return ok({'path': p['path'], 'routes': routes?.call() ?? const []});
+        return ok({
+          'path': p['path'],
+          'routes': routes?.call() ?? const [],
+          'fork': fork?.call(),
+        });
+      case 'player.fork':
+        return ok(fork?.call() ?? const <String, Object?>{});
       case 'player.take_route':
-        onRoute?.call([for (final x in p['paths'] as List) '$x']);
-        return ok({'ok': true, 'said': '${p['label']} after this song.'});
+        onRoute?.call('${p['label']}', [
+          for (final x in p['paths'] as List) '$x',
+        ]);
+        return ok({
+          'ok': true,
+          'said': '${p['label']} after this song.',
+          'more': false,
+          'fork': fork?.call(),
+        });
       case 'player.route_back':
         onRouteBack?.call();
-        return ok({'ok': true});
+        return ok({
+          'ok': true,
+          'said': 'Your queue after this song.',
+          'more': false,
+          'fork': fork?.call(),
+        });
       case 'assistant.state' || 'assistant.subscribe':
         return ok(
           f['m'] == 'assistant.state' ? _assistant() : {'state': _assistant()},
