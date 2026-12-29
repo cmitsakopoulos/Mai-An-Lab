@@ -717,6 +717,17 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **The PIN can't be guessed.** After five wrong PINs pairing pauses: a minute
+  the first time, then longer, up to a day. A new PIN on the computer, or
+  `maian pin --new` on a server, opens it again at once. Before, every PIN could
+  be tried in under a second by anything on the same network.
+- **A folder's scan no longer stops when the app saves something meanwhile.** It
+  ended with "database is locked" and left songs out until the next scan. Edits,
+  syncing and joining the same song on two devices could fail the same way.
+- **No second copy of a song you already have.** With Mirror on, a device could
+  fetch another device's file of the same recording before the two were known to
+  be one song, and then kept both for good. It now waits until they are joined,
+  or until you say in To review that they are two songs.
 - **No broken picture in Now playing** (Companion). A song without a cover
   shows the note there too, and the small pictures on Home, in Metadata and in
   Edit show a stand-in when one is missing.

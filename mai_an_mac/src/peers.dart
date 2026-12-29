@@ -188,6 +188,7 @@ class Peers {
     });
     final status = paired.$1;
     if (status == 403) throw const PeerError('Wrong PIN');
+    if (paired case (429, {'error': final String why})) throw PeerError(why);
     if (status == 404) {
       throw const PeerError('That address is not a Mai An Companion');
     }

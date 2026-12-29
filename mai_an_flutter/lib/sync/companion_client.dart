@@ -293,6 +293,10 @@ class CompanionClient {
       return authToken;
     }
     if (r.status == 403) throw const CompanionAuthError('Incorrect PIN');
+    // Paused after too many wrong ones: it says for how long.
+    if (r.status == 429) {
+      throw CompanionHttpError('${r.json()['error']}', status: 429);
+    }
     throw CompanionHttpError(
       'Pairing failed: HTTP ${r.status}',
       status: r.status,

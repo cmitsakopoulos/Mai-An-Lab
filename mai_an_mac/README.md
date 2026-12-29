@@ -119,6 +119,9 @@ Devices & Sync → Find it nearby** lists it. Type its PIN, then choose what it
 keeps and which disk its music goes on. The installer prints the PIN, and
 `maian pin` shows it again.
 
+Five wrong PINs in a row pause pairing, for a minute at first and longer each
+time. `maian pin --new`, or New PIN on the page, opens it again at once.
+
 ## Phone app updates
 
 The **Updates** page offers a build to the phone. You can drop an APK on the
@@ -147,6 +150,7 @@ maian publish app.apk      # offer a phone app or Soulseek engine build
 maian status
 maian server on|off        # make this computer the always-on server, or a Companion
 maian pin                  # the PIN a new device types
+maian pin --new            # another PIN; ends a pause after wrong ones
 maian quit                 # stop it, also one that hangs (maian stop is the same)
 maian mcp                  # MCP over stdio for Claude or another client (Settings → Other apps)
 maian --help               # every option (ports, --no-usb, --pin, --home, …)

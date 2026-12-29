@@ -64,7 +64,7 @@ function pairHero(s) {
   if (live || s.last_client) { hero.hidden = true; HM.sigs.hero = ''; return; }
   // The QR code too: shown, withdrawn or expired, and its minutes left.
   const r = s.remote || {}, qr = r.pairing;
-  if (!changed('hero', ['pair', s.pin, s.ips.join(','), !!r.available, qr ? qr.expires_at + ':' + Math.ceil((qr.expires_at - Date.now()) / 60000) : ''].join('|'))) return;
+  if (!changed('hero', ['pair', s.pin, s.pin_paused || '', s.ips.join(','), !!r.available, qr ? qr.expires_at + ':' + Math.ceil((qr.expires_at - Date.now()) / 60000) : ''].join('|'))) return;
   hero.hidden = false;
   hero.replaceChildren(el('div', {class: 'row', style: 'gap:18px;align-items:flex-start;flex-wrap:wrap'},
     el('div', {class: 'phone off'}, icon('phone')),
@@ -72,6 +72,7 @@ function pairHero(s) {
       el('h2', {}, 'Pair your phone'),
       el('div', {class: 'lede'}, 'On the phone: ' + PAIR_BY_PIN + ', then enter'),
       el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
+      s.pin_paused ? el('div', {class: 'small'}, s.pin_paused) : null,
       el('div', {class: 'small mute'}, 'Or by hand: ', el('span', {class: 'mono'}, s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network')),
       qrPair(s)),
     el('div', {class: 'btns'}, btn('New PIN', () => post('/api/rotate-pin'), 'ghost'))));

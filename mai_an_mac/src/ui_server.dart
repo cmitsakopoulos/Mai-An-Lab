@@ -682,6 +682,7 @@ class UiServer {
         for (final u in await pageUrls(server.port)) u.substring(7),
       ],
       'pin': server.pin,
+      'pin_paused': ?server.pinGuard.said,
     },
     'computers': [for (final p in server.peers.all) p.toPage()],
     'devices': server.keys.list(),

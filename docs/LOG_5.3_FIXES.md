@@ -8,6 +8,14 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Before the home server (M25–M27, 2026-12-29)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| M25 | Five wrong PINs pause pairing for 1, 4, 16, 64… minutes, up to a day, for every address and for the right PIN too; a quiet day after a pause forgives. `POST /pair` answers 429 with `error` in words. A new PIN (`maian pin --new`, or New PIN on the page) ends the pause. | `mai_an_mac/src/pin_guard.dart`, `server.dart`, `peers.dart`, `cli/maian.dart`, `lib/sync/companion_client.dart`, `sync_manager.dart` | all | Shared Dart |
+| M26 | Every write to the catalogue begins with `BEGIN IMMEDIATE` (`WriteTx`, a savepoint inside another). One that read first was refused with SQLITE_BUSY_SNAPSHOT (517) when another connection wrote in between, whatever the busy timeout: a folder's scan failed whole, and so could the matching. | `mai_an_core/lib/src/write_tx.dart` and what used `BEGIN` or `SAVEPOINT` | all | Shared Dart |
+| M27 | Mirror doesn't fetch a song that looks like one held here (`Catalogue.twinOn`, by the rules of `matchAcrossDevices`) until they are joined or told apart. With both files on both devices the matching left them as two songs for good. A song marked by hand still comes. | `mai_an_core/lib/src/catalogue.dart`, `layout.dart` | all | Shared Dart |
+
 ## The computer's quality, from the phone (M22–M24, 2026-12-28)
 
 | ID | Change | Files | Platforms | iOS |

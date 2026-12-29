@@ -17,6 +17,7 @@ import '../src/device_keys.dart';
 import '../src/download_credentials.dart';
 import '../src/addressed_download_runner.dart' show ActiveDownload;
 import '../src/home.dart';
+import '../src/pin_guard.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
 
@@ -661,6 +662,56 @@ void main() {
       expect(removed.status, 200);
       expect(srv.live.up, isTrue);
       expect((await srv.snapshot())['clients'], hasLength(1));
+    });
+
+    test('five wrong PINs also pause pairing, longer each time; a new PIN '
+        'asked for here opens it', () async {
+      var now = DateTime(2027);
+      srv.pinGuard = PinGuard(clock: () => now);
+      Future<({int status, dynamic json})> pair(String pin) async {
+        final r = await call('POST', '/api/v1/pair', json: {'pin': pin});
+        return (status: r.status, json: r.json);
+      }
+
+      Future<void> guess() async {
+        for (var i = 0; i < PinGuard.tries; i++) {
+          final wrong = srv.pin == '0000' ? '1111' : '0000';
+          expect((await pair(wrong)).status, 403);
+        }
+      }
+
+      await guess();
+      final no = await pair(srv.pin);
+      expect(no.status, 429, reason: 'the right one too');
+      expect(no.json['error'], contains('in 1 minute,'));
+      expect((await srv.snapshot())['pin_paused'], contains('1 minute'));
+      now = now.add(const Duration(minutes: 1));
+      await guess();
+      expect((await pair(srv.pin)).json['error'], contains('4 minutes'));
+      now = now.add(const Duration(minutes: 3));
+      expect((await pair(srv.pin)).status, 429);
+      srv.rotatePin();
+      expect((await srv.snapshot())['pin_paused'], isNull);
+      expect((await pair(srv.pin)).status, 200);
+      await guess();
+      expect(srv.pinGuard.paused, const Duration(minutes: 1));
+    });
+
+    test('a year of guessing gets a few hundred tries; a quiet day is '
+        'forgiven', () {
+      var now = DateTime(2027);
+      final g = PinGuard(clock: () => now);
+      var tried = 0;
+      while (now.isBefore(DateTime(2028))) {
+        if (g.paused case final p?) now = now.add(p);
+        g.wrong();
+        tried++;
+      }
+      expect(tried, lessThan(2000));
+      expect(g.paused ?? Duration.zero, lessThanOrEqualTo(PinGuard.longest));
+      now = now.add(const Duration(days: 3));
+      while (!g.wrong()) {}
+      expect(g.paused, const Duration(minutes: 1));
     });
 
     test('wrong PIN is 403, and five of them rotate the PIN', () async {

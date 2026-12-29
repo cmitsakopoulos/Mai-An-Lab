@@ -96,6 +96,7 @@ function draw() {
       cs.length ? btn('Sync now', syncNow, 'ghost', 'refresh') : null),
     el('div', {class: 'tiny mute', style: 'padding-bottom:10px'},
       'This one: ' + (me.addresses && me.addresses.length ? me.addresses.join(' or ') : 'no network address') + ' · PIN ', el('span', {class: 'mono'}, me.pin || '')),
+    me.pin_paused ? el('div', {class: 'small', style: 'padding-bottom:10px'}, me.pin_paused) : null,
     el('div', {class: 'small', style: 'font-weight:600;padding-top:6px;border-top:1px solid var(--line)'}, ds.length ? 'Paired devices' : 'No device is paired'),
     ...ds.map(deviceRow),
     ...(info.others || []).length ? [

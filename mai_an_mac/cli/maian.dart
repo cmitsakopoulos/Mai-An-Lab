@@ -33,6 +33,8 @@ maian: Mai An Companion
   maian send FILE...       Queue audio files for the phone (while serve runs).
   maian status             What serve is doing right now.
   maian pin                The PIN that pairs a device with this computer.
+                           --new: another one. That also opens pairing
+                           again after too many wrong PINs.
   maian publish APP.apk    Offer this build of the phone app (or its Soulseek
                            engine) to the phone.
   maian build              Build the phone app here and offer it to the
@@ -217,6 +219,7 @@ class _Args {
     }
   }
   static const _flags = {
+    'new',
     'no-open',
     'no-dsp',
     'help',
@@ -903,9 +906,11 @@ Future<int> _pin(_Args a) async {
   final until = DateTime.now().add(const Duration(seconds: 10));
   while (true) {
     try {
+      if (a.flags.contains('new')) await _call(a, 'POST', '/api/rotate-pin');
       final s = await _call(a, 'GET', '/api/state');
       final ips = (s['ips'] as List? ?? const []).join(', ');
       stdout.writeln('PIN ${s['pin']}  (${ips.isEmpty ? 'no network' : ips})');
+      if (s['pin_paused'] case final String why) stdout.writeln(why);
       return 0;
     } on StateError catch (e) {
       if (DateTime.now().isAfter(until)) {

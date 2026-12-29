@@ -3190,6 +3190,8 @@ class CompanionSyncManager extends ChangeNotifier {
     } on CompanionAuthError {
       return 'Incorrect PIN. Check the code on your computer '
           '(it changes after 5 wrong tries).';
+    } on CompanionHttpError catch (e) {
+      return e.status == 429 ? e.message : 'Connection failed: $e';
     } catch (e) {
       return 'Connection failed: $e';
     }

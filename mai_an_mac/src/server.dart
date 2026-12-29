@@ -87,6 +87,7 @@ import 'mac_soulseek.dart';
 import 'release_covers.dart';
 import 'mac_soulseek_rpc.dart';
 import 'soulseek_download_runner.dart';
+import 'pin_guard.dart';
 import 'playback.dart';
 import 'disk_room.dart';
 import 'file_check.dart';
@@ -162,10 +163,6 @@ int _linkOf(HttpRequest req) =>
     int.tryParse(req.headers.value('x-link-protocol') ?? '') ?? 1;
 
 const defaultPort = 8945;
-
-/// Wrong PINs tolerated before the PIN rotates: a 4-digit PIN falls to a
-/// scripted loop in seconds otherwise.
-const _maxPinFailures = 5;
 
 /// Tracks the phone may push to us; anything else is refused, so a token
 /// never becomes write access for arbitrary files.
@@ -2594,7 +2591,9 @@ class CompanionServer {
 
   HttpServer? _http;
   Beacon? _beacon;
-  int _pinFailures = 0;
+
+  /// Pauses pairing after wrong PINs. Swappable for tests.
+  PinGuard pinGuard = PinGuard();
   int _batchReceived = 0;
   int _seq = 0;
   int _sleepHolders = 0;
@@ -3993,9 +3992,10 @@ class CompanionServer {
     rotatePin();
   }
 
+  /// A new PIN, asked for here: pairing is open again too.
   void rotatePin() {
     pin = _newPin();
-    _pinFailures = 0;
+    pinGuard.reset();
     _changed();
   }
 
@@ -4967,8 +4967,12 @@ class CompanionServer {
     // pairing again replaces its key instead of adding one.
     final kind = body['kind'] == 'computer' ? 'computer' : 'phone';
     final uid = body['device'] is String ? body['device'] as String : null;
+    // Paused, the right PIN is refused too: a yes or no would tell.
+    if (pinGuard.said case final said?) {
+      return _json(req, {'error': said}, 429);
+    }
     if (_constEq(attempt, pin)) {
-      _pinFailures = 0;
+      pinGuard.reset();
       _note('Paired with $name');
       final token = keys.issue(name: name, kind: kind, uid: uid);
       _tookBack(uid, name);
@@ -4990,9 +4994,11 @@ class CompanionServer {
       });
     }
     _note('Wrong PIN from ${_from(req)}');
-    if (++_pinFailures >= _maxPinFailures) {
-      _note('Too many wrong PINs: new PIN');
-      rotatePin();
+    if (pinGuard.wrong()) {
+      pin = _newPin();
+      final wait = PinGuard.words(pinGuard.paused!);
+      _note('Too many wrong PINs: new PIN, and no pairing for $wait');
+      _changed();
     }
     await _json(req, {'error': 'Invalid PIN'}, 403);
   }
@@ -6474,6 +6480,7 @@ class CompanionServer {
       ],
       'port': port,
       'pin': pin,
+      'pin_paused': ?pinGuard.said,
       'remote': {
         ...remote.toJson(),
         'dial': ?remoteDialLine,

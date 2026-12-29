@@ -134,6 +134,18 @@ void main() {
         isA<PeerError>().having((e) => e.message, 'message', 'Wrong PIN'),
       ),
     );
+    while (!box.pinGuard.wrong()) {}
+    await expectLater(
+      mac.peers.add('127.0.0.1:${box.port}', box.pin),
+      throwsA(
+        isA<PeerError>().having(
+          (e) => e.message,
+          'message',
+          startsWith('Too many'),
+        ),
+      ),
+    );
+    box.rotatePin();
     final p = await mac.peers.add('127.0.0.1:${box.port}', box.pin);
     expect(p.uid, box.home.sync.deviceUid);
     expect(p.name, 'box');
